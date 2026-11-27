@@ -25,6 +25,14 @@ val ArtifactKindTest by testSuite(testConfig = TestConfig.testScope(false)) {
             }
         }
 
+        test("a folder edits its entry page as source only") {
+            with(it) {
+                val folder = info("html").copy(bundle = true)
+                assertEquals(listOf(EditorTab.Source, EditorTab.Preview), folder.editorTabs(wide = false, visual = true))
+                assertEquals(listOf(EditorTab.Source), folder.editorTabs(wide = true, visual = true))
+            }
+        }
+
         test("only svg is wrapped as a page") {
             with(it) {
                 assertEquals("<html><body style=\"margin:0\"><svg/></body></html>", info("svg").page("<svg/>"))
