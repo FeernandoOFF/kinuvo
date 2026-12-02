@@ -5,7 +5,13 @@ plugins {
 
 kinuvo { jvm(); android(); ios(); web() }
 
+compose.resources {
+    packageOfResClass = "ui.generated.resources"
+    customDirectory("commonMain", provider { layout.projectDirectory.dir("composeResources") })
+}
+
 dependencies {
+    "commonMainImplementation"(libs.compose.components.resources)
     "commonMainApi"(projects.client.app)
     "commonMainApi"(libs.compose.foundation)
     "commonMainApi"(libs.composables.ui)
