@@ -1,0 +1,26 @@
+// The `kinuvo` command: runs the Server (`serve`, the default) and manages a Server's Agents, Routines, Skills, MCP
+// servers, Knowledge and Tasks through the protocol.
+plugins {
+    id("kinuvo.jvm-lib")
+    application
+}
+
+application {
+    mainClass = "kinuvo.cli.MainKt"
+}
+
+dependencies {
+    implementation(projects.gateways.acpAgent)
+    implementation(projects.server.jvm)
+    implementation(projects.libs.diagnostics)
+    implementation(projects.libs.tailcat)
+    implementation(projects.plugins.cua)
+    implementation(projects.client.sdk)
+    implementation(libs.clikt.core)
+    implementation(libs.zxing.core)
+    implementation(libs.kotlinx.datetime)
+    implementation(libs.kotlinx.io.core)
+    testImplementation(projects.testing.harnessTesting)
+    testImplementation(projects.providers.codex)
+    testImplementation(libs.acp)
+}

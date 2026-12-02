@@ -30,3 +30,4 @@ client/ui/avatars/
 .wrangler/
 
 libs/*/prebuilt/
+.gradle/
