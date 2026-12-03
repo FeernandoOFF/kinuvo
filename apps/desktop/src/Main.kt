@@ -22,7 +22,7 @@ import kinuvo.ui.DesktopUriHandler
 import androidx.compose.ui.platform.LocalLayoutDirection
 import kinuvo.ui.design.WindowChrome
 import androidx.compose.ui.unit.dp
-import dev.nucleusframework.composenativetray.tray.api.Tray
+import dev.nucleusframework.tray.Tray
 import androidx.compose.ui.window.rememberWindowState
 import kinuvo.server.jvm.JvmAgentRuntime
 import kinuvo.server.jvm.JvmServerHost

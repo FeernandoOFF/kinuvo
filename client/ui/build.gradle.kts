@@ -34,7 +34,7 @@ dependencies {
     "jvmAndMobileMainImplementation"(projects.libs.diagnostics)
     "webMainImplementation"(libs.kotlinx.browser)
     "jvmMainImplementation"(libs.composewebview)
-    "jvmMainImplementation"(libs.nucleus.decorated.window.tao)
+    "jvmMainImplementation"(libs.nucleus.window.runtime)
     "jvmMainImplementation"(libs.filekit.dialogs)
     "jvmMainImplementation"(libs.webrtc.java)
     "jvmMainImplementation"(variantOf(libs.webrtc.java) { classifier("macos-aarch64") })
