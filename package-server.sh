@@ -4,11 +4,10 @@ set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 cd "$root"
 
-./kotlin build -m web -v release
-./kotlin package -m cli -f executable-jar
+./gradlew -q --console=plain :apps:web:wasmJsBrowserDistribution :apps:cli:bootJar
 
-web="$root/build/tasks/_web_buildWasmJsAppWasmJsRelease"
-jar="$root/build/tasks/_cli_executableJarJvm/cli-jvm-executable.jar"
+web="$root/apps/web/build/dist/wasmJs/productionExecutable"
+jar="$root/apps/cli/build/libs/cli-jvm-executable.jar"
 staging=$(mktemp -d)
 trap 'rm -rf "$staging"' EXIT HUP INT TERM
 cp -R "$web" "$staging/web"

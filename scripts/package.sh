@@ -49,31 +49,6 @@ archive() { # archive <dir-to-pack> <name-without-extension>
   fi
 }
 
-# The toolchain names nested jars <artifact>-<version>.jar, so same-named artifacts from different groups overwrite
-# each other (org.jetbrains.androidx.lifecycle vs androidx.lifecycle). Add them back under group-qualified names.
-restore_collisions() { # restore_collisions <module> <executable-jar>
-  local m2 dir=$work/collisions
-  for m2 in "$HOME/Library/Caches/JetBrains/Kotlin/.m2.cache" "${XDG_CACHE_HOME:-$HOME/.cache}/JetBrains/Kotlin/.m2.cache" \
-    "${LOCALAPPDATA:-/nonexistent}/JetBrains/Kotlin/.m2.cache"; do [ -d "$m2" ] && break; done
-  [ -d "$m2" ] || { echo "Kotlin Toolchain Maven cache not found" >&2; exit 1; }
-  mkdir -p "$dir/BOOT-INF/lib"
-  ./kotlin show dependencies -m "$1" | awk '{
-      for (i = 1; i <= NF; i++) if ($i ~ /^[^:]+:[^:]+:[^:]+$/) {
-        split($i, p, ":"); v = ($(i + 1) == "->") ? $(i + 2) : p[3]; print p[1], p[2], v
-      }
-    }' | sort -u | awk '{ g[$2 "-" $3] = g[$2 "-" $3] " " $1; n[$2 "-" $3]++; a[$2 "-" $3] = $2; v[$2 "-" $3] = $3 }
-      END { for (k in n) if (n[k] > 1) { split(substr(g[k], 2), gs, " "); for (j in gs) print gs[j], a[k], v[k] } }' |
-    while read -r group artifact ver; do
-      local file="$m2/${group//.//}/$artifact/$ver/$artifact-$ver.jar"
-      if [ -f "$file" ]; then cp "$file" "$dir/BOOT-INF/lib/$group-$artifact-$ver.jar"; else echo "Not in the Maven cache: $file" >&2; fi
-    done
-  [ -n "$(ls "$dir/BOOT-INF/lib")" ] || return 0
-  (cd "$dir" && "$java_home/bin/jar" xf "$2" BOOT-INF/classpath.idx &&
-    for f in BOOT-INF/lib/*.jar; do printf -- '- "%s"\n' "$f" >> BOOT-INF/classpath.idx; done &&
-    "$java_home/bin/jar" -u -0 -f "$2" BOOT-INF)
-  echo "Restored colliding jars: $(ls "$dir/BOOT-INF/lib" | tr '\n' ' ')"
-}
-
 allow_native_access() { # Skiko, QuickJS and Rive load native libraries
   printf 'Enable-Native-Access: ALL-UNNAMED\n' > "$work/native-access.mf"
   "$java_home/bin/jar" ufm "$1" "$work/native-access.mf"
@@ -99,8 +74,7 @@ copy_tailcat() { # platform destination
 
 package_jar() {
   KINUVO_VERSION=$version ./package-server.sh
-  cp build/tasks/_cli_executableJarJvm/cli-jvm-executable.jar "$dist/kinuvo.jar"
-  restore_collisions cli "$dist/kinuvo.jar"
+  cp apps/cli/build/libs/cli-jvm-executable.jar "$dist/kinuvo.jar"
   # The JAR is portable, so it carries every desktop Tailcat library whatever host packages it.
   local platform natives=$work/tailcat/BOOT-INF/classes/natives
   for platform in macos-arm64 macos-x64 linux-arm64 linux-x64 windows-x64; do
@@ -161,10 +135,9 @@ EOF
 }
 
 package_desktop() {
-  ./kotlin package -m desktop -p jvm -f executable-jar
+  ./gradlew -q --console=plain :apps:desktop:bootJar
   mkdir -p "$work/input"
-  cp build/tasks/_desktop_executableJarJvm/desktop-jvm-executable.jar "$work/input/kinuvo-desktop.jar"
-  restore_collisions desktop "$work/input/kinuvo-desktop.jar"
+  cp apps/desktop/build/libs/desktop-jvm-executable.jar "$work/input/kinuvo-desktop.jar"
   allow_native_access "$work/input/kinuvo-desktop.jar"
   printf '%s' "$version" > "$work/kinuvo-version"
   "$java_home/bin/jar" uf "$work/input/kinuvo-desktop.jar" -C "$work" kinuvo-version
