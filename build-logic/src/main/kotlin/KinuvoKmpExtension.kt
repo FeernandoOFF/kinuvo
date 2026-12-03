@@ -2,6 +2,8 @@ import com.android.build.api.dsl.KotlinMultiplatformAndroidLibraryExtension
 import org.gradle.api.Project
 import org.gradle.kotlin.dsl.getByType
 import org.jetbrains.kotlin.gradle.dsl.KotlinMultiplatformExtension
+import org.jetbrains.kotlin.gradle.plugin.mpp.Framework
+import org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTarget
 import javax.inject.Inject
 
 /** The platforms of a Kotlin Multiplatform module: `kinuvo { jvm(); android(); ios(); web() }`. */
@@ -29,6 +31,26 @@ abstract class KinuvoKmpExtension @Inject constructor(private val project: Proje
     fun web() {
         kotlin.js { browser() }
         kotlin.wasmJs { browser() }
+    }
+
+    /** A browser app: the wasmJs target with an executable binary. */
+    fun wasmJsApp() {
+        kotlin.wasmJs {
+            browser()
+            binaries.executable()
+        }
+    }
+
+    /** An iOS app: a static Kotlin framework (named `frameworkName`) that the Xcode project links. */
+    fun iosApp(frameworkName: String, configure: Framework.() -> Unit = {}) {
+        ios()
+        kotlin.targets.withType<KotlinNativeTarget>().configureEach {
+            binaries.framework {
+                baseName = frameworkName
+                isStatic = true
+                configure()
+            }
+        }
     }
 
     internal companion object {

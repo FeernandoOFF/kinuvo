@@ -10,6 +10,11 @@ application {
     mainClass = "kinuvo.cli.MainKt"
 }
 
+tasks.named<JavaExec>("run") {
+    workingDir = rootDir
+    standardInput = System.`in`
+}
+
 dependencies {
     implementation(projects.gateways.acpAgent)
     implementation(projects.server.jvm)

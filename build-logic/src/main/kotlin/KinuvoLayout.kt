@@ -9,6 +9,7 @@ internal fun KotlinSourceSet.useFlatLayout(project: Project) {
     val directory = flatDirectory(name) ?: return
     kotlin.setSrcDirs(listOf(project.layout.projectDirectory.dir(directory)))
     resources.setSrcDirs(emptyList<Any>())
+    if (name == "commonMain") resources.srcDir(project.layout.projectDirectory.dir("resources"))
     if (name == "jvmTest") resources.srcDir(project.layout.projectDirectory.dir("testResources"))
 }
 
