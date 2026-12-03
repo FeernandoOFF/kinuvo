@@ -138,3 +138,22 @@ Do not promise automatic rollback of data migrations. macOS script swap recovery
 - Should update downloads be automatic with an explicit restart prompt, and should `rc` remain the prerelease channel?
 - Which Windows signing provider and update-signature key custody/rotation policy should CI use?
 - What minimum Linux distributions and WebView2 prerequisite policy are supported? Are polkit prompts acceptable for DEB/RPM, with writable AppImage as the first no-root update path?
+
+## Nucleus `share`, `speech-recognition` and `authentication`
+
+**Share.** `rememberShare()` on the desktop opens the system share sheet through `nucleus.share` (`ShareSheet.share`, parented to the frontmost window; macOS `NSSharingServicePicker`, Windows Share UI). Linux keeps no text share: the portal only offers "Open With" for text. Files keep revealing in the file manager (`rememberShareFile`); Nucleus has no reveal.
+
+**Speech: not replaced.** `nucleus.speech-recognition` covers partial and final transcripts, a BCP-47 locale, `preferOnDevice` and the permission prompts on macOS (`SFSpeechRecognizer`) and Windows (SAPI, on-device). Kinuvo's `SpeechTransport` does more, so the native bridges stay:
+
+| Kinuvo needs | `speech-recognition` |
+|---|---|
+| `speak` / `stopSpeaking`: system speech for replies | none (recognition only) |
+| `playClip`: WAV playback for Server-synthesized speech | none |
+| `record`: raw audio returned for Server transcription | none (text only) |
+| `localListen` / `localFinish` / `localSpeak`: downloaded voice models | none |
+| `untilPause`: stop at the end of an utterance | recognition runs until `stop()` |
+| Linux | none (`isSupported` is false); `LinuxSpeechTransport` stays |
+
+Replacing only the macOS and Windows `listen` path would leave two stacks for one feature, so it is not done. Revisit if the transport ever shrinks to recognition.
+
+**Authentication: not wired.** `nucleus.authentication` (Touch ID, Windows Hello, polkit) is a gate, not a key. No client code reveals or copies a stored secret: secret values never leave the Server (`plugins/onepassword`, `bitwarden`, `protonpass` resolve them server-side, and a Server may be headless or remote), so there is no non-intrusive spot to gate. Candidates once UI exists: confirming a Secret-using tool approval card on the device that approves it, and removing a stored provider token in Settings → Secrets. Linux needs `linux { polkitActions { ... } }` in the plugin config and the `.policy` file only ships in deb/rpm, not AppImage.
