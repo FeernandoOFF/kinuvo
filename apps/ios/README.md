@@ -7,21 +7,21 @@ Agent avatars are Rive animations on Android and desktop; iOS shows their still 
 From the repository root:
 
 ```sh
-./kotlin run -m ios -p iosSimulatorArm64
+mise run ios -- -p iosSimulatorArm64   # scripts/run-ios.sh: xcodebuild, install and launch
 ```
 
-For an iPhone, open `apps/ios/module.xcodeproj` in Xcode, select the `ios` scheme and your connected iPhone, and run. Automatic signing is configured for Fernando's personal development team; change Signing & Capabilities to use another team. Trust the computer and enable Developer Mode on the phone if prompted. The Build Kotlin phase runs the repository's Kotlin Toolchain.
+For an iPhone, open `apps/ios/module.xcodeproj` in Xcode, select the `ios` scheme and your connected iPhone, and run. Automatic signing is configured for Fernando's personal development team; change Signing & Capabilities to use another team. Trust the computer and enable Developer Mode on the phone if prompted. The Build Kotlin phase runs `./gradlew :apps:ios:embedAndSignAppleFrameworkForXcode` and links the static `KotlinModules` framework from `apps/ios/build/xcode-frameworks`. Xcode scripts get a minimal PATH, so the phase adds mise's shims and Homebrew's bin to find a JDK.
 
 Or deploy to a connected device from the command line:
 
 ```sh
 xcrun devicectl list devices
-./kotlin run -m ios -p iosArm64 --device-id <device-id>
+mise run ios -- -p iosArm64 --device-id <device-id>
 ```
 
-The project uses Kotlin Toolchain 0.13.0 with incremental compilation enabled. Debug native linking reuses compiler caches; compilation to `.klib` files still runs in full.
+Kotlin/Native compiles incrementally and caches debug linking; set `kotlin.native.jvmArgs` in `gradle.properties` to change the compiler heap.
 
-Debug builds keep `ENABLE_DEBUG_DYLIB=NO` in the Xcode target. This works around unsigned debug dylibs observed with Kotlin Toolchain 0.12.2 during CLI device installs, which iOS refuses to load. Keep this setting when regenerating the Xcode project. The Debug target also defines `DEBUG` in `SWIFT_ACTIVE_COMPILATION_CONDITIONS` for the simulator test override; preserve it when regenerating.
+Debug builds keep `ENABLE_DEBUG_DYLIB=NO` in the Xcode target. This works around unsigned debug dylibs observed with CLI device installs, which iOS refuses to load. The Debug target also defines `DEBUG` in `SWIFT_ACTIVE_COMPILATION_CONDITIONS` for the simulator test override;
 
 ## TestFlight builds
 
@@ -33,7 +33,7 @@ _JAVA_OPTIONS=-Xmx10g xcodebuild -project apps/ios/module.xcodeproj -scheme ios 
 xcodebuild -exportArchive -archivePath build/Kinuvo.xcarchive -exportOptionsPlist apps/ios/store/ExportOptions.plist -exportPath build/export -allowProvisioningUpdates
 ```
 
-`apps/ios/store/ExportOptions.plist` sets `method` to `app-store-connect`, `destination` to `export` and `teamID`. Inspect the exported archive/IPA, then upload through Xcode Organizer or Transporter. The release framework's link needs more than the 3 GB heap the Kotlin Toolchain gives the native compiler; `_JAVA_OPTIONS` is the one JVM option that overrides it, passed as a build setting so the Build Kotlin phase sees it. Xcode must be signed in to the team's Apple account.
+`apps/ios/store/ExportOptions.plist` sets `method` to `app-store-connect`, `destination` to `export` and `teamID`. Inspect the exported archive/IPA, then upload through Xcode Organizer or Transporter. The release framework's link needs a large heap (`kotlin.native.jvmArgs` in `gradle.properties`; `_JAVA_OPTIONS` passed as a build setting still overrides it for the Build Kotlin phase). Xcode must be signed in to the team's Apple account.
 
 ## On-device demo
 
@@ -60,7 +60,7 @@ On iOS 27, Apple's larger server model (32K context, same privacy guarantees, a 
 1. Apply for Private Cloud Compute access at developer.apple.com/private-cloud-compute.
 2. Once granted, add `com.apple.developer.private-cloud-compute` (`true`) to `apps/ios/Kinuvo.entitlements`.
 3. Add `KINUVO_PCC` to the target's Active Compilation Conditions (`SWIFT_ACTIVE_COMPILATION_CONDITIONS`).
-4. Build with Xcode 27 (iOS 27 SDK), e.g. `DEVELOPER_DIR=/Applications/Xcode-27.0.0.app/Contents/Developer ./kotlin run -m ios -p iosArm64 --device-id <id>`.
+4. Build with Xcode 27 (iOS 27 SDK), e.g. `DEVELOPER_DIR=/Applications/Xcode-27.0.0.app/Contents/Developer mise run ios -- -p iosArm64 --device-id <id>`.
 
 Without the entitlement, Private Cloud Compute reports itself available but stops the app on its first request, so the model stays out of builds that don't set `KINUVO_PCC`.
 
@@ -96,7 +96,7 @@ To verify HTTPS and the secure WebSocket handshake against an existing Server wi
 
 ```sh
 SIMCTL_CHILD_KINUVO_TEST_TLS_ORIGIN=https://<machine>.<tailnet>.ts.net \
-  ./kotlin test -m sdk -p iosSimulatorArm64
+  ./gradlew :client:sdk:iosSimulatorArm64Test
 ```
 
 This opt-in integration test uses normal certificate verification and does not send credentials. Without `KINUVO_TEST_TLS_ORIGIN` in the test process, it performs no network requests.
