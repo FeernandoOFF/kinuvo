@@ -16,8 +16,8 @@ kotlin {
     applyDefaultHierarchyTemplate {
         common {
             group("jvmAndAndroid") { withJvm(); withCompilations { it.platformType == KotlinPlatformType.androidJvm } }
-            group("jvmAndMobile") { withJvm(); withCompilations { it.platformType == KotlinPlatformType.androidJvm }; withIosArm64(); withIosSimulatorArm64() }
-            group("iosAndWeb") { withIosArm64(); withIosSimulatorArm64(); withJs(); withWasmJs() }
+            group("jvmAndMobile") { withJvm(); withCompilations { it.platformType == KotlinPlatformType.androidJvm }; withIos() }
+            group("iosAndWeb") { withIos(); withJs(); withWasmJs() }
         }
     }
     sourceSets.configureEach { useFlatLayout(project) }
@@ -28,4 +28,17 @@ dependencies {
     "commonTestImplementation"(kotlin("test"))
 }
 
-afterEvaluate { checkFlatLayout(kotlin.sourceSets.names) }
+afterEvaluate {
+    // A group's code is visible to the narrower groups inside it: iOS and JVM+Android sit inside JVM+mobile, iOS inside iOS+web.
+    for (suffix in listOf("Main", "Test")) {
+        val sets = kotlin.sourceSets
+        val mobile = sets.findByName("jvmAndMobile$suffix")
+        val ios = sets.findByName("ios$suffix")
+        if (mobile != null) {
+            sets.findByName("jvmAndAndroid$suffix")?.dependsOn(mobile)
+            ios?.dependsOn(mobile)
+        }
+        sets.findByName("iosAndWeb$suffix")?.let { ios?.dependsOn(it) }
+    }
+    checkFlatLayout(kotlin.sourceSets.names)
+}
