@@ -5,5 +5,6 @@ plugins {
 
 tasks.named<org.springframework.boot.gradle.tasks.bundling.BootJar>("bootJar") {
     archiveFileName = "${project.name}-jvm-executable.jar"
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
 }
 tasks.named<Jar>("jar") { enabled = false }
