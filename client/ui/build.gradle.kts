@@ -30,6 +30,7 @@ dependencies {
     "commonMainImplementation"(libs.qrose)
     "commonMainImplementation"(libs.a2ui.compose)
     "jvmAndAndroidMainImplementation"(libs.rive.cmp)
+    "androidMainImplementation"(libs.rive.android)
     "jvmAndMobileMainImplementation"(projects.libs.diagnostics)
     "webMainImplementation"(libs.kotlinx.browser)
     "jvmMainImplementation"(libs.composewebview)
