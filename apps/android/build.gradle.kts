@@ -4,6 +4,8 @@ plugins {
 
 android {
     namespace = "dev.kinuvo.android"
+    // proot and its loader are shipped as lib*.so and must be executable from the app's native library directory.
+    packaging.jniLibs.useLegacyPackaging = true
     defaultConfig {
         applicationId = "com.feernandooff.kinuvo.full"
         // CI passes -PversionName / -PversionCode for releases.
