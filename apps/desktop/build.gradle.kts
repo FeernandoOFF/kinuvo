@@ -6,8 +6,6 @@ plugins {
 }
 
 val os = DefaultNativePlatform.getCurrentOperatingSystem()
-val arch = if (DefaultNativePlatform.getCurrentArchitecture().isArm64) "arm64" else "x64"
-val osName = if (os.isMacOsX) "macos" else if (os.isLinux) "linux" else "windows"
 val kinuvoVersion = providers.gradleProperty("kinuvoVersion")
 // The release version without a leading v; local builds are 1.0.0.
 val release = kinuvoVersion.map { it.removePrefix("v") }.getOrElse("1.0.0")
@@ -22,7 +20,7 @@ nucleus.application {
     nativeDistributions {
         packageName = "Kinuvo"
         packageVersion = release
-        artifactName = "Kinuvo-desktop-$osName-$arch.\${ext}"
+        artifactName = "Kinuvo-desktop-$hostPlatform.\${ext}"
         appResourcesRootDir.set(resourcesDir)
         vendor = "Kinuvo"
         description = "Kinuvo, a self-hosted personal assistant"
@@ -34,11 +32,19 @@ nucleus.application {
         )
         stripJreFonts = false
         cleanupNativeLibs = true
-        targetFormats(if (os.isMacOsX) TargetFormat.Dmg else if (os.isLinux) TargetFormat.Deb else TargetFormat.Zip)
+        // The updater replaces a macOS app from the ZIP (the DMG is the first install); Windows updates in place from a per-user NSIS installer.
+        targetFormats(
+            *when {
+                os.isMacOsX -> arrayOf(TargetFormat.Dmg, TargetFormat.Zip)
+                os.isLinux -> arrayOf(TargetFormat.Deb, TargetFormat.AppImage)
+                else -> arrayOf(TargetFormat.Nsis)
+            },
+        )
 
         macOS {
-            // macOS rejects a bundle version that starts with 0.
-            packageVersion = if (release.startsWith("0.")) "1.0.0" else release
+            // jpackage rejects a macOS version that starts with 0, so 0.x releases are 1.x here. The updater compares this
+            // version in the bundle and in latest-mac.yml, so both agree; the release tag keeps its own number.
+            packageVersion = if (release.startsWith("0.")) "1." + release.removePrefix("0.") else release
             bundleID = "dev.kinuvo.desktop"
             iconFile.set(file("icons/Kinuvo.icns"))
             entitlementsFile.set(file("entitlements.plist"))
@@ -80,12 +86,16 @@ nucleus.application {
         }
         windows {
             iconFile.set(file("icons/Kinuvo.ico"))
+            nsis {
+                perMachine = false
+                oneClick = true
+            }
         }
     }
 }
 
 // The voice worker, Tailcat and the Swift natives, built with the host toolchain.
-val stageResources by tasks.registering(Exec::class) {
+val stageResources = tasks.register<Exec>("stageResources") {
     val directory = resourcesDir.get().asFile
     commandLine(rootProject.file("scripts/stage-desktop-resources.sh"), directory)
     inputs.files(rootProject.fileTree("scripts") { include("stage-desktop-resources.sh", "build-*") })
@@ -105,8 +115,17 @@ if (os.isMacOsX) {
     }
 }
 
+// The on-device model engine downloads its JNI library on first use, so the jar's 380 MB of platform JNI stays out of the app.
+val litertJar = configurations.detachedConfiguration(dependencies.create(libs.litertlm.jvm.get())).apply { isTransitive = false }.singleFile
+val litertWithoutJni = tasks.register<Zip>("litertWithoutJni") {
+    archiveFileName = "litertlm-jvm-on-demand.jar"
+    destinationDirectory = layout.buildDirectory.dir("on-demand")
+    from(zipTree(litertJar)) { exclude("com/google/ai/edge/litertlm/jni/**") }
+}
+configurations.runtimeClasspath { exclude(group = "com.google.ai.edge.litertlm", module = "litertlm-jvm") }
+
 // The release version, read at run time as the /kinuvo-version resource.
-val versionResource by tasks.registering {
+val versionResource = tasks.register("versionResource") {
     val file = layout.buildDirectory.file("generated/version/kinuvo-version")
     val text = kinuvoVersion.map { it.removePrefix("v") }
     inputs.property("version", text.orElse(""))
@@ -125,8 +144,11 @@ dependencies {
     implementation(projects.libs.tailcat)
     implementation(projects.plugins.cua)
     implementation(libs.nucleus.tray)
-    implementation(compose.desktop.currentOs)
+    implementation(composeDesktopRuntime(libs.versions.compose.asProvider().get()))
     implementation(libs.nucleus.nucleus.application)
+    runtimeOnly(files(litertWithoutJni))
+    runtimeOnly(libs.gson)
+    runtimeOnly(libs.kotlin.reflect)
     testImplementation(projects.testing.serverTesting)
     testImplementation(projects.providers.codex)
     testImplementation(libs.webrtc.java)
