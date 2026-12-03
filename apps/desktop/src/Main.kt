@@ -50,6 +50,10 @@ import kinuvo.ui.startKinuvo
 import kinuvo.ui.design.LocalWindowChrome
 import kinuvo.ui.design.appIcon
 import kinuvo.ui.design.trayIcon
+import kinuvo.app.updates.AppUpdates
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -132,6 +136,7 @@ fun main(args: Array<String>) {
         single<EmbeddedServer> { HarnessEmbeddedServer }
         single<ComputerDriver> { CuaComputerDriver() }
         single<TailcatForwarder> { Tailcat }
+        single<AppUpdates> { desktopUpdates(CoroutineScope(SupervisorJob() + Dispatchers.Default)) }
     })
     nucleusApplication(args = args, enableSingleInstance = false) {
         val state = rememberWindowState(width = 1100.dp, height = 760.dp)
