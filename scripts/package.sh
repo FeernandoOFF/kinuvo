@@ -44,11 +44,6 @@ archive() { # archive <dir-to-pack> <name-without-extension>
   fi
 }
 
-allow_native_access() { # Skiko, QuickJS and Rive load native libraries
-  printf 'Enable-Native-Access: ALL-UNNAMED\n' > "$work/native-access.mf"
-  "$java_home/bin/jar" ufm "$1" "$work/native-access.mf"
-}
-
 tailcat_library() { # platform
   case "$1" in
     macos-arm64 | macos-x64) printf '%s/libKinuvoTailcat.dylib\n' "$1" ;;
@@ -82,7 +77,6 @@ package_jar() {
   else
     bundle_voice "$dist/kinuvo.jar"
   fi
-  allow_native_access "$dist/kinuvo.jar"
 }
 
 bundle_voice() {
