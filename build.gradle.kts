@@ -8,6 +8,6 @@ val jvmTestRest = tasks.register("jvmTestRest") {
 
 subprojects {
     if (path in namedSuites) return@subprojects
-    plugins.withId("org.jetbrains.kotlin.multiplatform") { jvmTestRest { dependsOn(tasks.named("jvmTest")) } }
+    plugins.withId("org.jetbrains.kotlin.multiplatform") { jvmTestRest { dependsOn(tasks.matching { it.name == "jvmTest" }) } }
     plugins.withId("org.jetbrains.kotlin.jvm") { jvmTestRest { dependsOn(tasks.named("test")) } }
 }
