@@ -1,15 +1,23 @@
 ---
 title: Desktop packaging and updates
-description: Proposed desktop distribution architecture using Amper outputs and Nucleus packaging.
+description: Desktop distribution architecture using the Gradle build and Nucleus packaging.
 ---
 
 # Desktop packaging and updates
 
 Status: proposed; no packaging or updater implementation is included in this document. The base is [#229](https://github.com/FeernandoOFF/kinuvo/pull/229), `spike/nucleus-webview`, inspected at `e81b4924222620c93ed491e54f8d90481f4d1adc`. Research date: 21 November 2026. Builds, packaging, app launches and installer tests were deliberately excluded from this research phase.
 
+## Gradle migration status
+
+The build moved from the Kotlin Toolchain to Gradle ([ADR 0045](../adr/0045-gradle-over-kotlin-toolchain.md)), so the packaging-only Gradle project proposed below is unnecessary: `apps/desktop` applies the `dev.nucleusframework` plugin (`3.0.0-dev-202611161221`, the version of the runtime libraries; Compose stays 1.12.1) next to Compose Hot Reload.
+
+- Done: `nucleus.application { nativeDistributions { … } }` in `apps/desktop/build.gradle.kts` carries the app name, version (`-PkinuvoVersion`), icons, JDK modules, macOS bundle ID, entitlements, Info.plist privacy strings, signing (`KINUVO_MACOS_SIGN_IDENTITY`, `KINUVO_MACOS_KEYCHAIN`) and notarization (`KINUVO_MACOS_NOTARY_PROFILE`) from the same environment variables as `scripts/package.sh`, and the Linux DEB and Windows settings. `./gradlew :apps:desktop:createDistributable` builds an app image; `:apps:desktop:packageDistributionForCurrentOS` builds DMG, DEB or ZIP.
+- Not yet: the release path is still `scripts/package.sh desktop`, now fed by `:apps:desktop:bootJar` (Spring Boot layout, so `scripts/package-natives.py` and the nested-JAR signing in `scripts/sign-macos.py` are unchanged). Moving it onto Nucleus needs the voice worker, the Swift dylibs (`build-mac-*.sh`), the login-service LaunchAgent plist (`AssociatedBundleIdentifiers`, `ThrottleInterval` and `EnvironmentVariables` are beyond the `launchAgents` DSL), the separate voice-worker entitlements and nested-JAR signing to be staged through `appResourcesRootDir` and verified on each OS, plus the auto-update feed described below.
+- Dependency collisions: Gradle names nested JARs `artifact-version.jar`, so the collision restoration step of the old flow is gone.
+
 ## Recommendation
 
-Keep Kotlin Toolchain (Amper) as the compiler. Add an isolated, packaging-only Gradle project using Nucleus's plugin, consuming files produced by Amper. Add `dev.nucleusframework:nucleus.updater-runtime:3.0.0-dev-202611161221` to the desktop Amper module, matching the Tao dependencies in #229. Use public GitHub Releases for installers and update metadata.
+Add `dev.nucleusframework:nucleus.updater-runtime:3.0.0-dev-202611161221` to the desktop Amper module, matching the Tao dependencies in #229. Use public GitHub Releases for installers and update metadata.
 
 Auto-update is the first acceptance criterion: an installed version must discover, download, authenticate and install the next version, preserve the owner's data and service settings, and relaunch successfully on each supported OS. Producing installers alone does not complete this work. Publisher authentication and background Server coordination are release gates described below.
 
@@ -17,10 +25,10 @@ This recommendation is based on source inspection, not a proven Amper-to-Nucleus
 
 ## Current repository behavior
 
-- `scripts/package.sh desktop` invokes `./kotlin package -m desktop -p jvm -f executable-jar`, copies `build/tasks/_desktop_executableJarJvm/desktop-jvm-executable.jar`, restores dependency filename collisions, prunes foreign natives and adds the native-access manifest flag. This is a Spring Boot **nested executable JAR**, not a flattened classpath. Nested dependency JARs must remain STORED.
+- `scripts/package.sh desktop` runs `./gradlew :apps:desktop:bootJar`, copies `apps/desktop/build/libs/desktop-jvm-executable.jar`, prunes foreign natives and adds the native-access manifest flag. This is a Spring Boot **nested executable JAR**, not a flattened classpath. Nested dependency JARs must remain STORED.
 - A JBR 25+ SDK supplies `jlink` and `jpackage`; an explicit module list covers service-loaded dependencies. macOS first creates an app-image, inserts the launch-agent plist and privacy text, signs the bundle and creates a DMG. Linux produces a DEB. Windows produces an app-image ZIP, with no installer upgrade identity. There is no desktop update feed or updater integration.
 - macOS bundles `libKinuvoSpeech.dylib`, `libKinuvoApple.dylib`, `libKinuvoService.dylib`, Tailcat and `voice-worker`. `scripts/build-mac-*.sh` compile Swift libraries with local ad-hoc signatures. `scripts/sign-macos.py` replaces these with release signatures, recursively signs Mach-O libraries inside nested JARs, then signs loose binaries, frameworks, runtime and enclosing app. Voice inference has separate entitlements. Preserve this nested-JAR coverage.
-- `scripts/run-desktop.sh` uses packaged `dist/Kinuvo.app` on macOS for TCC ownership, except its Compose hot-reload path. `scripts/launch-desktop.py` launches through LaunchServices, forwards the assigned home/port and tracks that launch for termination. Other platforms use the toolchain run command. Development launches must never update themselves from the production feed.
+- `scripts/run-desktop.sh` uses packaged `dist/Kinuvo.app` on macOS for TCC ownership, except its Compose hot-reload path. `scripts/launch-desktop.py` launches through LaunchServices, forwards the assigned home/port and tracks that launch for termination. Other platforms use `:apps:desktop:run`. Development launches must never update themselves from the production feed.
 - `apps/desktop/service/ServiceAgent.swift` is a dylib bridge to `SMAppService.agent`, not a separate login helper executable. `dev.kinuvo.server.plist` starts `Contents/MacOS/Kinuvo --serve` with `KeepAlive`. `LoginService.kt` loads the dylib using `compose.application.resources.dir` and preserves the Server's configured home.
 - `.github/workflows/release.yml` builds voice workers, the portable Server JAR, CLI archives, desktop artifacts and Android. Desktop runners cover Linux x64/arm64, macOS arm64 and Windows x64. macOS imports a Developer ID certificate into a temporary keychain, probes signing, stores notary credentials, packages/notarizes and cleans up. The release job gathers artifacts, generates SHA256SUMS, attests public releases and publishes tags as releases/prereleases. No Windows/Linux signing is configured there.
 - `.github/workflows/ci.yml` checks packaging Python helpers and shell syntax; JVM/UI suites and native voice checks do not prove installed application upgrades.
@@ -37,18 +45,9 @@ The [updater documentation](https://nucleusframework.dev/en/docs/packaging/auto-
 
 Documentation pages currently mix 2.1/2.5 examples. Source findings below distinguish the published `3.0.0-dev-202611161221` updater from the inspected upstream main snapshot `67e9920f171a6d569e520d95b53c8e594b44a4d4`. Pin all artifacts/actions and confirm plugin task names and hooks against the matching plugin before implementation.
 
-## Integration choices with Amper
+## Integration
 
-| Approach | Feasibility and ownership |
-| --- | --- |
-| Runtime dependency + existing scripts | Feasible. We must own installer generation, feed merging, launcher properties, signing, blockmaps and upgrade layouts. Useful fallback if the Gradle bridge fails. |
-| Invoke Nucleus packager JAR directly | No supported standalone Nucleus packager CLI was found. The inspected packager is an injected Gradle task. Do not invoke internal task classes as a Java main. |
-| Invoke electron-builder directly | Its CLI supports prepackaged inputs, but Nucleus wraps substantial layout/configuration logic. Direct use duplicates those responsibilities, especially versioned Windows installs. |
-| Packaging-only Gradle project | Recommended. Supported file-input DSL is the narrow boundary; no Kotlin source compilation or second dependency graph for application code. Prove nested executable-JAR support first. |
-
-The current [Kotlin Toolchain JVM application guide](https://github.com/JetBrains/kotlin-toolchain/blob/a4f1d664ba3bf0dce94870af6052f73bfd9986c9/docs/src/user-guide/product-types/jvm-app.md) documents regular and executable JAR packaging. The [plugin task API](https://github.com/JetBrains/kotlin-toolchain/blob/a4f1d664ba3bf0dce94870af6052f73bfd9986c9/docs/src/user-guide/plugins/topics/tasks.md) can consume runtime classpaths and module JARs, declare input/output tasks and expose commands. Its [overview](https://github.com/JetBrains/kotlin-toolchain/blob/a4f1d664ba3bf0dce94870af6052f73bfd9986c9/docs/src/user-guide/plugins/overview.md) still lists packaging/publishing plugin integration as future work. No native installer/updater equivalent is documented. A custom toolchain task could orchestrate packaging later; keep shell orchestration initially. Leave the vendor-managed `./kotlin` wrapper unchanged.
-
-Proposed packaging project: `packaging/desktop/`, with a pinned wrapper/plugin and its own output directory. `scripts/package.sh desktop` remains the entry point and stages Amper output, then invokes that project. Preserve `jar` and `cli` paths. Use file input with default source-set configuration disabled. Read the executable JAR's `Main-Class` and `Start-Class`; the launcher must enter the Boot loader, not assume `kinuvo.desktop.MainKt` is at the JAR root. Retain collision restoration, target-native pruning and required JVM modules. If that input is unsupported, export a group-qualified flat runtime classpath from Amper rather than adding Gradle source compilation.
+The packaging inputs come straight from the Gradle build: the Nucleus plugin consumes the desktop module's runtime classpath, and `:apps:desktop:bootJar` produces the Spring Boot executable JAR that `scripts/package.sh` hands to `jpackage`. The launcher must enter the Boot loader, not assume `kinuvo.desktop.MainKt` is at the JAR root, when the Nucleus path later takes over the Boot JAR (`mainJar` with `disableDefaultConfiguration()`).
 
 ## Artifacts and hosting
 
