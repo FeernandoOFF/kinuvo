@@ -59,9 +59,7 @@ jobs:
       - uses: actions/checkout@v5
       - run: |
           python3 scripts/test-package-natives.py
-          python3 scripts/test-sign-macos.py
-          python3 scripts/test-notarize-macos.py
-          bash -n scripts/package.sh scripts/notarize-macos.sh scripts/libs.sh
+          bash -n scripts/package.sh scripts/stage-desktop-resources.sh scripts/libs.sh
           libs/tailcat/stamp.sh check
 
   tailcat-abi:

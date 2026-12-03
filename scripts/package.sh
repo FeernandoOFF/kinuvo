@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
-# Builds release artifacts into dist/; cli and desktop target this machine's OS and architecture.
+# Builds release artifacts into dist/; cli targets this machine's OS and architecture. The desktop app is packaged by Gradle (:apps:desktop:packageDistributionForCurrentOS).
 #   scripts/package.sh jar [VERSION]         kinuvo.jar: the Server and CLI with the web app, for any Java 25+
 #   scripts/package.sh cli [VERSION] [JAR]   kinuvo-<os>-<arch>.tar.gz (.zip on Windows): bin/kinuvo, lib/kinuvo.jar, runtime/
-#   scripts/package.sh desktop [VERSION]     Kinuvo-desktop-<os>-<arch>.dmg | .deb | .zip
 # JAVA_HOME must be a JetBrains Runtime 25 SDK (jlink, jpackage and jmods).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-target=${1:?cli or desktop}
+target=${1:?jar or cli}
 version=${2:-dev}
 case "$(uname -s)" in
   Darwin) os=macos ;;
@@ -22,10 +21,6 @@ case "$(uname -m)" in
 esac
 
 java_home=${JAVA_HOME:?Set JAVA_HOME to a JetBrains Runtime 25 SDK}
-if [ "$target" = desktop ] && [ "$os" = macos ] && [ -n "${KINUVO_MACOS_NOTARY_PROFILE:-}" ]; then
-  : "${KINUVO_MACOS_SIGN_IDENTITY:?Notarization requires KINUVO_MACOS_SIGN_IDENTITY}"
-  [ "${KINUVO_DESKTOP_APP_IMAGE:-0}" != 1 ] || { echo 'Notarization requires a DMG, not KINUVO_DESKTOP_APP_IMAGE=1.' >&2; exit 1; }
-fi
 java_major=$(sed -n 's/^JAVA_VERSION="\([0-9]*\).*/\1/p' "$java_home/release")
 [ "${java_major:-0}" -ge 25 ] || { echo "Packaging requires Java 25+: $java_home" >&2; exit 1; }
 # From jdeps --print-module-deps, plus service-loaded jdk.zipfs and jdk.charsets.
@@ -134,94 +129,9 @@ EOF
   archive "$app" "kinuvo-$os-$arch"
 }
 
-package_desktop() {
-  ./gradlew -q --console=plain :apps:desktop:bootJar
-  mkdir -p "$work/input"
-  cp apps/desktop/build/libs/desktop-jvm-executable.jar "$work/input/kinuvo-desktop.jar"
-  allow_native_access "$work/input/kinuvo-desktop.jar"
-  printf '%s' "$version" > "$work/kinuvo-version"
-  "$java_home/bin/jar" uf "$work/input/kinuvo-desktop.jar" -C "$work" kinuvo-version
-  python3 scripts/package-natives.py "$work/input/kinuvo-desktop.jar" "$os" "$arch"
-  modules=$modules,jdk.accessibility runtime "$work/runtime"
-  local args=(--name Kinuvo --input "$work/input" --main-jar kinuvo-desktop.jar --runtime-image "$work/runtime" --dest "$work/out"
-    --java-options --enable-native-access=ALL-UNNAMED
-    --java-options '-Dcompose.application.resources.dir=$APPDIR')
-  # jpackage wants a numeric version, and macOS rejects a leading 0.
-  local numeric=${version#v}; numeric=${numeric%%-*}
-  if [[ $numeric =~ ^[0-9]+(\.[0-9]+){0,2}$ ]] && { [ "$os" != macos ] || [ "${numeric%%.*}" != 0 ]; }; then
-    args+=(--app-version "$numeric")
-  fi
-  if [ -n "$(tailcat_library "$os-$arch")" ]; then
-    copy_tailcat "$os-$arch" "$work/input"
-    cp libs/tailcat/LICENSE.tailcat libs/tailcat/LICENSE.tailpocket "$work/input/"
-  fi
-  if [ "$os" = macos ] || [ "$arch" = x64 ]; then
-    ./scripts/build-local-voice.sh
-    cp -R build/voice-worker "$work/input/"
-  fi
-  case $os in
-    macos)
-      args+=(--java-options -XstartOnFirstThread)
-      ./scripts/build-mac-speech.sh >/dev/null
-      ./scripts/build-mac-apple.sh >/dev/null
-      cp build/libKinuvoSpeech.dylib "$work/input/"
-      ./scripts/build-mac-service.sh >/dev/null
-      cp build/libKinuvoService.dylib "$work/input/"
-      cp build/libKinuvoApple.dylib "$work/input/"
-      local identity=dev.kinuvo.desktop
-      args+=(--mac-package-identifier "$identity")
-      "$java_home/bin/jpackage" --type app-image --icon apps/desktop/icons/Kinuvo.icns "${args[@]}"
-      local bundle="$work/out/Kinuvo.app"
-      # The login service: `kinuvo service install` registers this agent, which runs `Kinuvo --serve` under the app's identity.
-      mkdir -p "$bundle/Contents/Library/LaunchAgents"
-      cp apps/desktop/service/dev.kinuvo.server.plist "$bundle/Contents/Library/LaunchAgents/"
-      /usr/libexec/PlistBuddy -c 'Add :NSSpeechRecognitionUsageDescription string Kinuvo turns speech into messages for your Agent. Apple may process audio when on-device recognition is unavailable.' "$bundle/Contents/Info.plist"
-      /usr/libexec/PlistBuddy -c 'Add :NSRemindersFullAccessUsageDescription string Enabled Agents can read and change your reminders for you.' "$bundle/Contents/Info.plist"
-      /usr/libexec/PlistBuddy -c 'Add :NSCalendarsFullAccessUsageDescription string Enabled Agents can read and change your calendar events for you.' "$bundle/Contents/Info.plist"
-      /usr/libexec/PlistBuddy -c 'Set :NSMicrophoneUsageDescription Kinuvo listens while Voice chat or Dictation is active.' "$bundle/Contents/Info.plist"
-      if [ -n "${KINUVO_MACOS_SIGN_IDENTITY:-}" ]; then
-        python3 scripts/sign-macos.py "$bundle" "$KINUVO_MACOS_SIGN_IDENTITY"
-      else
-        codesign --force --options runtime --sign - --entitlements apps/desktop/voice/entitlements.plist "$bundle/Contents/app/voice-worker/MacOS/KinuvoVoiceInference"
-        codesign --force --sign - --entitlements apps/desktop/entitlements.plist "$bundle"
-      fi
-      if [ "${KINUVO_DESKTOP_APP_IMAGE:-0}" = 1 ]; then
-        # Replace only the generated app image; do not merge stale runtime files into it.
-        rm -rf "$dist/Kinuvo.app"
-        cp -R "$bundle" "$dist/"
-      else
-        local dmg="$work/Kinuvo-desktop-$os-$arch.dmg"
-        if [ -n "${KINUVO_MACOS_SIGN_IDENTITY:-}" ]; then
-          ln -s /Applications "$work/out/Applications"
-          hdiutil create -volname Kinuvo -srcfolder "$work/out" -format UDZO "$dmg"
-          local signing=(--timestamp --sign "$KINUVO_MACOS_SIGN_IDENTITY")
-          if [ -n "${KINUVO_MACOS_KEYCHAIN:-}" ]; then signing+=(--keychain "$KINUVO_MACOS_KEYCHAIN"); fi
-          codesign "${signing[@]}" "$dmg"
-          codesign --verify --strict "$dmg"
-          if [ -n "${KINUVO_MACOS_NOTARY_PROFILE:-}" ]; then
-            ./scripts/notarize-macos.sh "$dmg" "$dist"
-            spctl --assess --type execute --verbose=2 "$bundle"
-          fi
-        else
-          "$java_home/bin/jpackage" --type dmg --app-image "$bundle" --dest "$work/dmg"
-          cp "$work"/dmg/*.dmg "$dmg"
-        fi
-        cp "$dmg" "$dist/"
-      fi ;;
-    linux)
-      "$java_home/bin/jpackage" --type deb --linux-shortcut --linux-package-name kinuvo-desktop --icon apps/desktop/icons/Kinuvo.png "${args[@]}"
-      cp "$work"/out/*.deb "$dist/Kinuvo-desktop-$os-$arch.deb" ;;
-    windows)
-      powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-windows-speech.ps1 -OutputPath "$(cygpath -w "$work/input/KinuvoSpeech.exe")"
-      "$java_home/bin/jpackage" --type app-image --icon apps/desktop/icons/Kinuvo.ico "${args[@]}"
-      archive "$work/out/Kinuvo" "Kinuvo-desktop-$os-$arch" ;;
-  esac
-}
-
 case $target in
   jar) package_jar ;;
   cli) package_cli "${3:-}" ;;
-  desktop) package_desktop ;;
-  *) echo "Unknown target: $target (cli or desktop)" >&2; exit 1 ;;
+  *) echo "Unknown target: $target (jar or cli)" >&2; exit 1 ;;
 esac
 ls -lh "$dist"
