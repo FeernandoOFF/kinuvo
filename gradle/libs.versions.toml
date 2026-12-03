@@ -1,13 +1,13 @@
 [versions]
-kotlin = "2.4.20"
+kotlin = "2.4.21"
 agp = "9.5.3"
-compose = "1.12.1"
+compose = "1.13.0"
 compose-hot-reload = "1.2.0"
-nucleus-plugin = "3.0.0-dev-202611161221"
+nucleus-plugin = "3.0.0"
 kotlinx-serialization = "1.13.0"
 spring-boot = "4.1.1"
 koin = "4.2.2"
-nucleus = "3.0.0-dev-202611161221"
+nucleus = "3.0.0"
 webrtc = "0.20.0"
 coroutines = "1.11.0"
 a2ui = "0.3.0"
@@ -32,9 +32,9 @@ zxing-core = { module = "com.google.zxing:core", version = "3.5.3" }
 kotlinx-datetime = { module = "org.jetbrains.kotlinx:kotlinx-datetime", version = "0.8.0" }
 kotlinx-io-core = { module = "org.jetbrains.kotlinx:kotlinx-io-core", version = "0.9.1" }
 acp = { module = "com.agentclientprotocol:acp", version = "0.33.0" }
-composenativetray = { module = "dev.nucleusframework:composenativetray", version = "2.1.7" }
+nucleus-tray = { module = "dev.nucleusframework:nucleus.tray", version.ref = "nucleus" }
 nucleus-nucleus-application = { module = "dev.nucleusframework:nucleus.nucleus-application", version.ref = "nucleus" }
-nucleus-decorated-window-tao = { module = "dev.nucleusframework:nucleus.decorated-window-tao", version.ref = "nucleus" }
+nucleus-window-runtime = { module = "dev.nucleusframework:nucleus.window-runtime", version.ref = "nucleus" }
 webrtc-java = { module = "dev.onvoid.webrtc:webrtc-java", version.ref = "webrtc" }
 kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
 jetbrains-markdown = { module = "org.jetbrains:markdown", version = "0.7.17" }
