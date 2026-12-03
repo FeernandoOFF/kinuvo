@@ -44,9 +44,7 @@ plays WAV audio through the Device output instead of using an installed voice.
 After `mise run exec -- ./scripts/build-mac-speech.sh`, run:
 
 ```sh
-KINUVO_TEST_NATIVE_SPEECH="$PWD/build" mise run kotlin -- test -m ui -p jvm \
-  --include-classes='kinuvo.ui.Desktop*SpeechTest' \
-  --jvm-args=--enable-native-access=ALL-UNNAMED
+KINUVO_TEST_NATIVE_SPEECH="$PWD/build" ./gradlew :client:ui:jvmTest --tests 'kinuvo.ui.Desktop*SpeechTest'
 ```
 
 The native test exercises command dispatch and an invalid WAV error through the
