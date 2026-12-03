@@ -24,7 +24,7 @@ internal fun desktopSpeechTransport(platform: Platform = currentPlatform): Speec
 
 internal fun speechResources(): File {
     System.getProperty("compose.application.resources.dir")?.let { return File(it) }
-    val root = generateSequence(File(".").canonicalFile) { it.parentFile }.firstOrNull { File(it, "project.yaml").isFile }
+    val root = generateSequence(File(".").canonicalFile) { it.parentFile }.firstOrNull { File(it, "settings.gradle.kts").isFile }
     return File(root ?: File("."), "build")
 }
 
