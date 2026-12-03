@@ -1,0 +1,167 @@
+package kinuvo.desktop
+
+import dev.nucleusframework.updater.testing.FeedFault
+import dev.nucleusframework.updater.testing.UpdateFeedServer
+import kinuvo.app.updates.AppUpdater
+import kinuvo.app.updates.AvailableUpdate
+import kinuvo.app.updates.InstallFailure
+import kinuvo.app.updates.UpdateCheck
+import kinuvo.app.updates.UpdateProgress
+import kinuvo.app.updates.UpdateSource
+import kinuvo.app.updates.UpdateState
+import kinuvo.app.updates.UpdatedEvent
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import java.io.File
+import java.nio.file.Files
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.milliseconds
+
+private class FakeSource(
+    override val supported: Boolean = true,
+    var check: UpdateCheck = UpdateCheck.NoUpdate,
+    val downloads: Flow<UpdateProgress> = flow { emit(UpdateProgress(100f, "/tmp/update.zip")) },
+) : UpdateSource {
+    override val currentVersion = "1.0.0"
+    override val installedByOtherInstance = MutableStateFlow<String?>(null)
+    var installed: String? = null
+    var handedOff = 0
+    var checks = 0
+    var downloaded = 0
+    override suspend fun check(): UpdateCheck { checks++; return check }
+    override fun download(update: AvailableUpdate): Flow<UpdateProgress> { downloaded++; return downloads }
+    override fun install(file: String) { installed = file }
+    override fun restartToInstalled(): Boolean { handedOff++; return true }
+    override fun consumeUpdated(): UpdatedEvent? = null
+    override fun consumeInstallFailure(): InstallFailure? = null
+}
+
+class AppUpdaterTest {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    @AfterTest fun stop() = scope.cancel()
+
+    private fun updater(source: UpdateSource) = AppUpdater(source, scope, checkEvery = 1.hours, firstCheckAfter = 1.milliseconds)
+
+    private suspend fun AppUpdater.until(done: (UpdateState) -> Boolean) = withTimeout(10_000) { state.first(done) }
+
+    @Test fun unsupportedHostNeverChecks() = runBlocking<Unit> {
+        val source = FakeSource(supported = false)
+        val updater = updater(source).also { it.start() }
+        updater.checkNow()
+        assertEquals(UpdateState.Unsupported, updater.state.value)
+        assertNull(updater.currentVersion)
+        assertEquals(0, source.checks)
+    }
+
+    @Test fun minorUpdateDownloadsAndRestartsInstalls() = runBlocking<Unit> {
+        val source = FakeSource(check = UpdateCheck.Found(AvailableUpdate("1.1.0", major = false, handle = Unit)))
+        val updater = updater(source).also { it.start() }
+        assertEquals(UpdateState.ReadyToRestart("1.1.0"), updater.until { it is UpdateState.ReadyToRestart })
+        updater.restart()
+        assertEquals("/tmp/update.zip", source.installed)
+    }
+
+    @Test fun majorUpdateWaitsForApproval() = runBlocking<Unit> {
+        val source = FakeSource(check = UpdateCheck.Found(AvailableUpdate("2.0.0", major = true, handle = Unit)))
+        val updater = updater(source).also { it.start() }
+        assertEquals(UpdateState.AwaitingApproval("2.0.0"), updater.until { it is UpdateState.AwaitingApproval })
+        assertEquals(0, source.downloaded)
+        updater.restart()
+        assertNull(source.installed)
+        updater.download()
+        assertEquals(UpdateState.ReadyToRestart("2.0.0", major = true), updater.until { it is UpdateState.ReadyToRestart })
+    }
+
+    @Test fun failedCheckIsRetriedByCheckNow() = runBlocking<Unit> {
+        val source = FakeSource(check = UpdateCheck.Failed("offline"))
+        val updater = updater(source).also { it.start() }
+        assertEquals(UpdateState.Failed("offline"), updater.until { it is UpdateState.Failed })
+        source.check = UpdateCheck.NoUpdate
+        updater.checkNow()
+        updater.until { it == UpdateState.UpToDate }
+    }
+
+    @Test fun updateInstalledByAnotherInstanceHandsOff() = runBlocking<Unit> {
+        val source = FakeSource()
+        val updater = updater(source).also { it.start() }
+        source.installedByOtherInstance.value = "1.2.0"
+        assertEquals(UpdateState.ReadyToRestart("1.2.0", byOtherInstance = true), updater.until { it is UpdateState.ReadyToRestart })
+        updater.restart()
+        assertEquals(1, source.handedOff)
+        assertNull(source.installed)
+    }
+
+    @Test fun downloadWithoutAFileFails() = runBlocking<Unit> {
+        val source = FakeSource(
+            check = UpdateCheck.Found(AvailableUpdate("1.1.0", major = false, handle = Unit)),
+            downloads = flow { emit(UpdateProgress(50f, null)) },
+        )
+        val updater = updater(source).also { it.start() }
+        assertIs<UpdateState.Failed>(updater.until { it is UpdateState.Failed })
+    }
+
+    private fun feedArtifact(): File {
+        val os = System.getProperty("os.name").lowercase()
+        val arch = if (System.getProperty("os.arch").lowercase().let { "aarch64" in it || "arm64" in it }) "arm64" else "x64"
+        val name = when {
+            "mac" in os -> "Kinuvo-desktop-macos-$arch.zip"
+            "win" in os -> "Kinuvo-desktop-windows-$arch.exe"
+            else -> "Kinuvo-desktop-linux-$arch.AppImage"
+        }
+        return File(Files.createTempDirectory("kinuvo-update-").toFile(), name).apply { writeBytes(ByteArray(4096) { (it * 7).toByte() }) }
+    }
+
+    private fun feedUpdater(feed: UpdateFeedServer): AppUpdater {
+        System.setProperty("nucleus.updater.feedUrl", feed.baseUrl)
+        val nucleus = dev.nucleusframework.updater.NucleusUpdater {
+            provider = dev.nucleusframework.updater.provider.GitHubProvider("FeernandoOFF", "kinuvo")
+            currentVersion = "1.0.0"
+            differentialDownload = false
+        }
+        return updater(NucleusUpdateSource(nucleus)).also { it.start() }
+    }
+
+    @AfterTest fun clearFeed() { System.clearProperty("nucleus.updater.feedUrl") }
+
+    @Test fun nucleusFeedMinorUpdateDownloadsAndVerifies() = runBlocking<Unit> {
+        UpdateFeedServer().use { feed ->
+            val artifact = feedArtifact()
+            feed.publish("1.1.0", artifact)
+            val updater = feedUpdater(feed)
+            assertEquals(UpdateState.ReadyToRestart("1.1.0"), updater.until { it is UpdateState.ReadyToRestart })
+            assertTrue(feed.requests.any { it.path.endsWith(artifact.name) })
+        }
+    }
+
+    @Test fun nucleusFeedMajorWaitsAndDownloadFaultIsRetried() = runBlocking<Unit> {
+        UpdateFeedServer().use { feed ->
+            val artifact = feedArtifact()
+            feed.publish("2.0.0", artifact)
+            feed.fault(FeedFault.Status(503), path = artifact.name, times = 1)
+            val updater = feedUpdater(feed)
+            assertEquals(UpdateState.AwaitingApproval("2.0.0"), updater.until { it is UpdateState.AwaitingApproval })
+            updater.download()
+            assertIs<UpdateState.Failed>(updater.until { it is UpdateState.Failed })
+            updater.checkNow()
+            updater.until { it is UpdateState.AwaitingApproval }
+            updater.download()
+            assertEquals(UpdateState.ReadyToRestart("2.0.0", major = true), updater.until { it is UpdateState.ReadyToRestart })
+        }
+    }
+}

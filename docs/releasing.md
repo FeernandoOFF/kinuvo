@@ -21,6 +21,10 @@ git tag v0.1.0 && git push origin v0.1.0
 
 `scripts/package.sh` and the desktop task run locally too, for this machine's OS and architecture; `scripts/package.sh` needs `JAVA_HOME` set to a JDK 25 SDK. The desktop task builds the voice worker, Tailcat and Swift natives first, so run `mise run libs:fetch` once.
 
+## Desktop auto-update
+
+The desktop app (`apps/desktop/src/DesktopUpdates.kt`) reads the public GitHub releases through Nucleus's `GitHubProvider`: a check shortly after launch and every four hours, a background download for minor and patch versions, and a held major version until the UI approves it. Dev runs and Mac App Store style builds report `Unsupported`. A build whose version has a suffix (`1.2.0-rc.1`) follows only rc tags; a plain version follows only plain tags. The provider reads just the 10 newest releases, which is why the Tailcat prebuilts share the single `libs-tailcat` release instead of one release per stamp.
+
 ## Android signing
 
 Generate the key once and keep it backed up; installed apps only accept upgrades signed with the same key.
@@ -72,7 +76,7 @@ Windows desktop apps remain unsigned. Choose **More info → Run anyway** in Sma
 Tailcat packages prebuilt libraries for macOS and Linux (arm64 and x64), Windows
 x64, Android arm64-v8a and x86_64, and iOS. Releases need no native build toolchain.
 They are not in git: `libs/tailcat/prebuilt.json` pins each file by URL and sha256
-in a `libs-tailcat-<stamp>` prerelease, and `scripts/libs.sh fetch` (the
+in the rolling `libs-tailcat` prerelease (one release for every stamp, so the desktop updater's window of recent releases stays free for product releases; older stamps live in `libs-tailcat-<stamp>` releases), and `scripts/libs.sh fetch` (the
 `.github/actions/fetch-libs` step in CI and release jobs) downloads and verifies
 them. The Android apps pick theirs up through symlinks in `apps/android*/jniLibs`.
 CI checks `libs/tailcat/STAMP` and that `prebuilt.json` is published for it with
