@@ -1,5 +1,14 @@
+pluginManagement {
+    repositories {
+        // Google's Maven Central mirror first: CI hits Central's 429 rate limit without a warm cache.
+        maven("https://maven-central.storage-download.googleapis.com/maven2/")
+        gradlePluginPortal()
+    }
+}
+
 dependencyResolutionManagement {
     repositories {
+        maven("https://maven-central.storage-download.googleapis.com/maven2/")
         google()
         mavenCentral()
         gradlePluginPortal()
