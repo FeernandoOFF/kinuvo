@@ -7,22 +7,37 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class OpenSourceLicensesTest {
-    private val root = generateSequence(File("").absoluteFile) { it.parentFile }.first { File(it, "project.yaml").isFile }
+    private val root = generateSequence(File("").absoluteFile) { it.parentFile }.first { File(it, "settings.gradle.kts").isFile }
 
+    private fun catalog(): Map<String, String> {
+        var inLibraries = false
+        val modules = mutableMapOf<String, String>()
+        for (line in File(root, "gradle/libs.versions.toml").readLines()) {
+            if (line.startsWith("[")) inLibraries = line == "[libraries]"
+            val match = Regex("""^([\w-]+) = \{ module = "([^"]+)"""").find(line)
+            if (inLibraries && match != null && !match.groupValues[1].startsWith("plugin-")) modules[match.groupValues[1].replace('-', '.')] = match.groupValues[2]
+        }
+        return modules
+    }
+
+    private fun modules() = Regex("""include\(":([^"]+)"\)""").findAll(File(root, "settings.gradle.kts").readText())
+        .map { it.groupValues[1].replace(':', '/') }.toList()
+
+    /** The Maven coordinates (group:artifact) a module's build file declares for its main code, tests excluded. */
     private fun shipped(module: String): List<String> {
-        var section: String? = null
+        val catalog = catalog()
         val coordinates = mutableListOf<String>()
-        for (line in File(root, "$module/module.yaml").readLines()) {
-            if (line.isNotEmpty() && !line[0].isWhitespace() && !line.startsWith("#")) section = line.substringBefore(':').trim()
-            val entry = line.trim().removePrefix("- ").substringBefore(' ').trimEnd(':')
-            if (section?.startsWith("dependencies") == true && line.trim().startsWith("- ") && entry.count { it == ':' } >= 2) coordinates += entry.substringBeforeLast(':').let { if (it.count { c -> c == ':' } >= 2) it.substringBeforeLast(':') else it }
+        for (line in File(root, "$module/build.gradle.kts").readLines()) {
+            val configuration = Regex("""^\s*"?(\w+)"?\(""").find(line)?.groupValues?.get(1) ?: continue
+            if (configuration.contains("test", ignoreCase = true)) continue
+            Regex("""libs\.([\w.]+)""").findAll(line).forEach { ref -> catalog[ref.groupValues[1]]?.let(coordinates::add) }
         }
         return coordinates
     }
 
     @Test
-    fun `every direct Maven dependency in module yaml has a license entry`() {
-        val modules = File(root, "project.yaml").readLines().filter { it.startsWith("  - ") }.map { it.removePrefix("  - ").trim() }
+    fun `every direct Maven dependency in a build file has a license entry`() {
+        val modules = modules()
         val prefixes = openSourceLicenses.flatMap { it.maven }
         val missing = modules.flatMap { m -> shipped(m).map { "$it (in $m)" to it } }.filter { (_, c) -> prefixes.none { c.startsWith(it) } }.map { it.first }.distinct()
         assertEquals(emptyList(), missing, "Add these to openSourceLicenses in client/app/src/settings/OpenSourceLicenses.kt")

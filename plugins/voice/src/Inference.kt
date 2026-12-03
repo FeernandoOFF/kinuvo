@@ -88,7 +88,7 @@ class Inference(private val executable: File) {
             }
             val resources = System.getProperty("compose.application.resources.dir")
             if (resources != null) return File(resources, "voice-worker/$worker")
-            val root = generateSequence(File(".").canonicalFile) { it.parentFile }.firstOrNull { File(it, "project.yaml").isFile }
+            val root = generateSequence(File(".").canonicalFile) { it.parentFile }.firstOrNull { File(it, "settings.gradle.kts").isFile }
             return File(root ?: File("."), "build/voice-worker/$worker")
         }
         fun pcmToFloat(bytes: ByteArray): ByteArray {

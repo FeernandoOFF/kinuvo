@@ -362,7 +362,7 @@ private class InstallService : CoreSuspendingCliktCommand("install") {
         val manager = ServiceManager.current(install = true)
         if (computer && !manager.runsJar) throw CliktError("--computer isn't supported by the Kinuvo app's service yet; run `kinuvo serve --computer` instead")
         val installed = File(home, "bin/kinuvo.jar")
-        val source = if (manager.runsJar) File(jar ?: runningJar() ?: throw CliktError("Not running from a jar; build one with `./kotlin package -m cli -f executable-jar` and pass --jar")) else null
+        val source = if (manager.runsJar) File(jar ?: runningJar() ?: throw CliktError("Not running from a jar; build one with `./gradlew :apps:cli:bootJar` and pass --jar")) else null
         if (source != null && !source.isFile) throw CliktError("No jar at $source")
         installed.parentFile.mkdirs()
         val log = File(home, "logs/server.log")

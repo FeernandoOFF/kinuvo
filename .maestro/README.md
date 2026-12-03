@@ -6,7 +6,7 @@ which run the whole app in-process on JVM against the real Server runtime
 model and fakes for tools, Browser, Computers and external harnesses:
 
 ```sh
-./kotlin test -m ui -p jvm --include-classes='kinuvo.ui.e2e.*'
+./gradlew :client:ui:jvmTest --tests 'kinuvo.ui.e2e.*'
 ```
 
 Their screenshots go to `client/ui/build/screens/flows/`. Maestro keeps only the flows
@@ -25,8 +25,8 @@ Start the fixture Server, a real WebSocket Server on `127.0.0.1:18081` with seed
 scripted model (a test-only module, not part of the `kinuvo` CLI):
 
 ```sh
-./kotlin run -m fixture-server -- chat
-./kotlin run -m fixture-server -- showcase --port=18082
+./scripts/gradle-run.sh :testing:fixture-server:run chat
+./scripts/gradle-run.sh :testing:fixture-server:run showcase --port=18082
 ```
 
 It prints the URL and the pairing code (a new one when the code is used or expires). The

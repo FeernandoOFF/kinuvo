@@ -183,7 +183,7 @@ private fun AgentRules(p: Pane) {
             ToolRuleGroups(trusted, denyTools, d.rules)
             DetailGroup("Commands") {
                 Text("The rules for every Agent apply too; their blocks win over these.", color = color(mutedColor), style = TextStyles.secondary)
-                FormField("Always allowed commands", "Commands that run with any further arguments, one per line. High-risk ones must match exactly.") { TextArea(shell, "git push\n./kotlin test", lines = 3, capitalize = false) }
+                FormField("Always allowed commands", "Commands that run with any further arguments, one per line. High-risk ones must match exactly.") { TextArea(shell, "git push\n./gradlew test", lines = 3, capitalize = false) }
                 FormField("Blocked commands", "Patterns with * and ?, matched against each command and the whole line.") { TextArea(denyShell, "git push --force*", lines = 3, capitalize = false) }
             }
         }

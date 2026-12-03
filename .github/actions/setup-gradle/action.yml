@@ -1,0 +1,12 @@
+name: Set up Gradle
+description: JDK 25 (Temurin) and the Gradle wrapper with its cache, which CI saves on main and branches restore.
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-java@v5
+      with:
+        distribution: temurin
+        java-version: '25'
+    - uses: gradle/actions/setup-gradle@v5
+      with:
+        cache-read-only: ${{ github.ref != 'refs/heads/main' }}

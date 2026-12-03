@@ -117,7 +117,7 @@ class HarnessScreenshotTest {
     }
 
     @Test fun renderSession() {
-        val approval = PendingInteraction.HarnessApproval(InteractionId("p1"), "Run ./kotlin build", "In /Users/fer/dev/kinuvo",
+        val approval = PendingInteraction.HarnessApproval(InteractionId("p1"), "Run ./gradlew build", "In /Users/fer/dev/kinuvo",
             listOf(ExternalApprovalOption("once", "Allow once", "allow_once"), ExternalApprovalOption("always", "Always allow here", "allow_always"), ExternalApprovalOption("no", "Reject", "reject_once")))
         val form = PendingInteraction.Questions(InteractionId("q1"), ToolCallId("t1"), "Which branch should I review?", listOf(
             Question("branch", "Branch", QuestionKind.Single, listOf("main", "acp-v2"), required = true),

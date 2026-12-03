@@ -10,7 +10,7 @@ permissions:
 env:
   VERSION: ${{ github.ref_name }}
 
-# Kotlin Toolchain caches are saved by CI on main; tag runs can only restore from there (see .github/actions/restore-kotlin-cache).
+# Gradle caches are saved by CI on main; tag runs can only restore from there (setup-gradle is read-only here).
 
 jobs:
   voice-workers:
@@ -36,7 +36,9 @@ jobs:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/fetch-libs
       - run: scripts/jbr.sh
-      - uses: ./.github/actions/restore-kotlin-cache
+      - uses: gradle/actions/setup-gradle@v5
+        with:
+          cache-read-only: true
       - uses: actions/download-artifact@v4
         with:
           pattern: voice-*
@@ -130,25 +132,24 @@ jobs:
             --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_SPECIFIC_PASSWORD"
           printf 'KINUVO_MACOS_SIGN_IDENTITY=%s\nKINUVO_MACOS_NOTARY_PROFILE=kinuvo-notary\n' "$identity" >> "$GITHUB_ENV"
       - run: scripts/jbr.sh
-      - uses: ./.github/actions/restore-kotlin-cache
+      - uses: gradle/actions/setup-gradle@v5
+        with:
+          cache-read-only: true
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y fakeroot
-      - run: scripts/package.sh desktop "$VERSION"
+      - name: Package the desktop app
+        run: |
+          task=packageDistributionForCurrentOS
+          [ "$RUNNER_OS" != macOS ] || task=notarizeDistributionForCurrentOS
+          ./gradlew --console=plain -PkinuvoVersion="$VERSION" ":apps:desktop:$task"
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-${{ matrix.runner }}
           path: |
-            dist/Kinuvo-*.dmg
-            dist/Kinuvo-*.deb
-            dist/Kinuvo-*.zip
+            apps/desktop/build/compose/binaries/main/dmg/Kinuvo-desktop-*.dmg
+            apps/desktop/build/compose/binaries/main/deb/Kinuvo-desktop-*.deb
+            apps/desktop/build/compose/binaries/main/zip/Kinuvo-desktop-*.zip
           if-no-files-found: error
-      - name: Upload notarization reports
-        if: always() && runner.os == 'macOS'
-        uses: actions/upload-artifact@v4
-        with:
-          name: macos-notarization
-          path: dist/*.notarization*.json
-          if-no-files-found: ignore
       - name: Delete temporary signing Keychain
         if: always() && runner.os == 'macOS'
         run: |
@@ -163,11 +164,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/fetch-libs
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '21'
-      - uses: ./.github/actions/restore-kotlin-cache
+      - uses: ./.github/actions/setup-gradle
       - name: Build a universal APK signed with the release key
         if: env.KEYSTORE != ''
         env:
@@ -175,11 +172,8 @@ jobs:
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          sed -i -E \
-            -e "s/^    versionName: .*/    versionName: \"${VERSION#v}\"/" \
-            -e "s/^    versionCode: .*/    versionCode: $GITHUB_RUN_NUMBER/" apps/android/module.yaml
-          ./kotlin package -m android
-          aab=$(find build/tasks -name '*-release.aab' | head -1)
+          ./gradlew :apps:android:bundleRelease --console=plain "-PversionName=${VERSION#v}" "-PversionCode=$GITHUB_RUN_NUMBER"
+          aab=$(find apps/android/build/outputs/bundle/release -name '*.aab' | head -1)
           curl -fsSL -o bundletool.jar https://github.com/google/bundletool/releases/download/1.18.1/bundletool-all-1.18.1.jar
           echo "$KEYSTORE" | base64 -d > release.keystore
           java -jar bundletool.jar build-apks --mode=universal --bundle "$aab" --output app.apks \

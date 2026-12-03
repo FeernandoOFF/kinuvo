@@ -5,7 +5,7 @@ run = "./scripts/libs.sh fetch"
 [tasks.server]
 depends = ["libs:fetch"]
 description = "Run the Server (KINUVO_HOME selects its data)"
-run = '[ "$(uname -s)" != Darwin ] || ./scripts/build-local-voice.sh; ./kotlin run -m cli -- serve --host 127.0.0.1'
+run = '[ "$(uname -s)" != Darwin ] || ./scripts/build-local-voice.sh; ./scripts/gradle-run.sh :apps:cli:run serve --host 127.0.0.1'
 
 [tasks.desktop]
 depends = ["libs:fetch"]
@@ -25,22 +25,22 @@ run = 'KINUVO_HOME="${KINUVO_TEST_HOME:-$HOME/.kinuvo-test}" KINUVO_EMBEDDED_POR
 [tasks.android]
 depends = ["libs:fetch"]
 description = "Build, install and launch the Android app"
-run = "./kotlin run -m android"
+run = "./scripts/run-android.sh"
 
 [tasks.ios]
 depends = ["libs:fetch"]
 description = "Build, install and launch the iOS app"
-run = "./kotlin run -m ios"
+run = "./scripts/run-ios.sh"
 
 [tasks.cli]
 depends = ["libs:fetch"]
 description = "Run CLI commands (KINUVO_HOME selects its data)"
-run = "./kotlin run -m cli --"
+run = "./scripts/gradle-run.sh :apps:cli:run"
 
-[tasks.kotlin]
+[tasks.gradle]
 depends = ["libs:fetch"]
-description = "Run Kotlin Toolchain commands"
-run = "./kotlin"
+description = "Run Gradle commands"
+run = "./gradlew"
 
 [tasks.exec]
 description = "Run a command from the checkout root"

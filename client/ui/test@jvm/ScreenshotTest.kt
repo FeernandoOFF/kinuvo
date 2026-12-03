@@ -117,7 +117,7 @@ import javax.imageio.ImageIO
 import kotlin.io.encoding.Base64
 import kotlin.test.Test
 
-/** Renders the main screens to `build/screens/` for eyeballing UI changes: `./kotlin test -m ui -p jvm`. */
+/** Renders the main screens to `build/screens/` for eyeballing UI changes: `./gradlew :client:ui:jvmTest`. */
 class ScreenshotTest {
     @Test fun generatedImageInChat() {
         val bitmap = BufferedImage(320, 200, BufferedImage.TYPE_INT_RGB)
@@ -137,7 +137,7 @@ class ScreenshotTest {
     }
 
     @Test fun backgroundReportInChat() {
-        val report = ChatItem.ToolReport("report", "shell", ToolCallId("call"), "[bg1 exit 0] ./kotlin test -m core -p jvm\n[ 277 tests successful ]\n[ 0 tests failed ]")
+        val report = ChatItem.ToolReport("report", "shell", ToolCallId("call"), "[bg1 exit 0] ./gradlew :server:core:jvmTest\n[ 277 tests successful ]\n[ 0 tests failed ]")
         render("chat-tool-report", 420, 620) {
             KinuvoTheme(dark = true) {
                 ChatContent(state.copy(items = listOf(ChatItem.User("user", "Run the core tests"), ChatItem.Assistant("started", "Started the tests in the background."), report,
@@ -239,7 +239,7 @@ class ScreenshotTest {
         details = AgentDetails(
             agents.first(), AgentSettings("gpt-5.6-sol", "medium", "default", "host", listOf("~/projects"), listOf("memory", "web_fetch", "skills", "schedule")),
             "# Kinuvo\n\nA personal assistant. Curious, warm, direct.\n", "- Be concise; skip filler and flattery.\n- Say when you are unsure.\n",
-            TrustRules(shell = listOf("git commit", "./kotlin test"), deny = DenyRules(shell = listOf("git push --force*"))),
+            TrustRules(shell = listOf("git commit", "./gradlew test"), deny = DenyRules(shell = listOf("git push --force*"))),
         ),
         skills = listOf(
             SkillInfo("weekly-review", "Run the Friday review of open loops and next week's calendar."),
@@ -880,7 +880,7 @@ class ScreenshotTest {
         val status = ChatItem.ToolCall("t1", ToolCallId("t1"), "shell", """{"command":"git status --short"}""", result = " M core/src/Harness.kt", identity = ToolIdentity(PluginInstanceId("kinuvo.exec"), "shell"))
         val prs = ChatItem.ToolCall("t2", ToolCallId("t2"), "github__list_pull_requests", """{"repo":"harness"}""", result = "[]", identity = ToolIdentity(PluginInstanceId("kinuvo.mcp", "shared/github"), "list_pull_requests"))
         val read = ChatItem.ToolCall("t3", ToolCallId("t3"), "read_file", """{"path":"DESIGN.md"}""", result = "# Kinuvo")
-        val failed = ChatItem.ToolCall("t4", ToolCallId("t4"), "shell", """{"command":"./kotlin test -m core"}""", result = "exit 1: 2 tests failed", isError = true, identity = ToolIdentity(PluginInstanceId("kinuvo.exec"), "shell"))
+        val failed = ChatItem.ToolCall("t4", ToolCallId("t4"), "shell", """{"command":"./gradlew :server:core:jvmTest"}""", result = "exit 1: 2 tests failed", isError = true, identity = ToolIdentity(PluginInstanceId("kinuvo.exec"), "shell"))
         val fetch = ChatItem.ToolCall("t5", ToolCallId("t5"), "web_fetch", """{"url":"https://kotlinlang.org"}""", result = "ok")
         val push = ChatItem.ToolCall(
             "t6", ToolCallId("t6"), "shell", """{"command":"git push origin tier1"}""", identity = ToolIdentity(PluginInstanceId("kinuvo.exec"), "shell"),

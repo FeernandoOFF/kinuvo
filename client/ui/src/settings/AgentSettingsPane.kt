@@ -152,7 +152,7 @@ private fun AgentForm(d: AgentDetails, p: Pane, section: SettingsSection) {
                     Text("The rules for every Agent in Tools & MCP apply too; their blocks win over these.", color = color(mutedColor))
                     ToolRuleGroups(trusted, denyTools, d.rules)
                     FormField("Always allowed commands", "Commands that run with any further arguments, one per line. High-risk ones must match exactly.") {
-                        TextArea(shell, "git push\n./kotlin test", lines = 3, capitalize = false)
+                        TextArea(shell, "git push\n./gradlew test", lines = 3, capitalize = false)
                     }
                     FormField("Blocked commands", "Patterns with * and ?, matched against each command and the whole line.") {
                         TextArea(denyShell, "git push --force*", lines = 3, capitalize = false)

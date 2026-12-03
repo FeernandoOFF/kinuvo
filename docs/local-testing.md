@@ -41,13 +41,13 @@ KINUVO_HOME=/absolute/test-data mise run server -- --port 8791
 KINUVO_HOME=/absolute/test-data mise run cli -- pair --manage
 mise run android -- --device-id <android-serial>
 mise run ios -- -p iosSimulatorArm64 --device-id <simulator-udid>
-mise run kotlin -- test -m app -p jvm
+mise run gradle -- :client:app:jvmTest
 mise run exec -- <command> <args>
 mise run test:tasks
 ```
 
 Tasks run from the checkout root and forward arguments without requiring home or
-port files. The vendor-managed `./kotlin` wrapper is unchanged. Packaging and
+port files. The Gradle wrapper (`./gradlew`) is the only build entry point. Packaging and
 Mockstro inherit the caller's environment. Historical `.kinuvo-home` and
 `.kinuvo-port` files are no longer read; existing data directories are untouched.
 Keep machine-specific operating notes in ignored `docs/local-testing.local.md`

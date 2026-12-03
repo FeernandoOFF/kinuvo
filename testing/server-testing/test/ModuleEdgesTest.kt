@@ -43,24 +43,24 @@ class ModuleEdgesTest {
     /** Edges that break a rule today; each needs its reason, and the test fails once one is no longer needed. */
     private val exceptions = emptyMap<String, String>()
 
-    private val root = generateSequence(File("").absoluteFile) { it.parentFile }.first { File(it, "project.yaml").isFile }
+    private val root = generateSequence(File("").absoluteFile) { it.parentFile }.first { File(it, "settings.gradle.kts").isFile }
 
-    private fun modules() = File(root, "project.yaml").readLines().filter { it.startsWith("  - ") }.map { it.removePrefix("  - ").trim() }
+    private fun modules() = Regex("""include\(":([^"]+)"\)""").findAll(File(root, "settings.gradle.kts").readText())
+        .map { it.groupValues[1].replace(':', '/') }.toList()
+
+    /** The type-safe project accessor Gradle generates for a module path: `server/plugin-api` is `projects.server.pluginApi`. */
+    private fun accessor(module: String) = "projects." + module.split('/').joinToString(".") { segment ->
+        segment.split('-').mapIndexed { i, part -> if (i == 0) part else part.replaceFirstChar { it.uppercase() } }.joinToString("")
+    }
 
     private fun edges(module: String): List<Edge> {
-        var section: String? = null
+        val byAccessor = modules().associateBy(::accessor)
         val edges = mutableListOf<Edge>()
-        for (line in File(root, "$module/module.yaml").readLines()) {
-            if (line.isNotEmpty() && !line[0].isWhitespace() && !line.startsWith("#")) {
-                section = line.substringBefore(':').trim()
-                continue
-            }
-            val entry = line.trim()
-            val name = section ?: continue
-            if (!(name.startsWith("dependencies") || name.startsWith("test-dependencies")) || !entry.startsWith("- ../")) continue
-            val path = entry.removePrefix("- ").substringBefore(':').trim()
-            val target = File(root, module).resolve(path).canonicalFile.relativeTo(root.canonicalFile).invariantSeparatorsPath
-            edges += Edge(module, target, test = name.startsWith("test-dependencies"))
+        for (line in File(root, "$module/build.gradle.kts").readLines()) {
+            val match = Regex("""^\s*"?(\w+)"?\((projects(?:\.\w+)+)\)\s*$""").find(line) ?: continue
+            val (configuration, reference) = match.destructured
+            val target = byAccessor[reference] ?: error("$module/build.gradle.kts references $reference, which is not a module")
+            edges += Edge(module, target, test = configuration.contains("test", ignoreCase = true))
         }
         return edges
     }
@@ -94,7 +94,7 @@ class ModuleEdgesTest {
         val modules = modules().toSet()
         val edges = allEdges()
         val unknown = edges.filter { it.to !in modules }
-        assertTrue(unknown.isEmpty(), "Dependencies on modules missing from project.yaml:\n${unknown.joinToString("\n")}")
+        assertTrue(unknown.isEmpty(), "Dependencies on modules missing from settings.gradle.kts:\n${unknown.joinToString("\n")}")
 
         val violations = edges.filterNot(::allowed)
         assertTrue(

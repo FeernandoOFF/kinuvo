@@ -159,12 +159,12 @@ metadata. Input is never automatically retried after disconnect/error.
 Verification commands:
 
 ```sh
-mise run kotlin -- test -m browser -p jvm
-mise run kotlin -- test -m jvm -p jvm --include-classes='*BrowserServerTest'
-mise run kotlin -- test -m app -p jvm --include-classes='*LiveViewModelTest'
-mise run kotlin -- test -m ui -p jvm --include-classes='*LiveViewScreenTest'
-mise run kotlin -- package -m cli -f executable-jar
-mise run exec -- env KINUVO_BROWSER_PACKAGED_JAR="$PWD/build/tasks/_cli_executableJarJvm/cli-jvm-executable.jar" mise run kotlin -- test -m jvm -p jvm --include-classes='*BrowserServerTest'
+./gradlew :plugins:browser:jvmTest
+./gradlew :server:jvm:test --tests '*BrowserServerTest'
+./gradlew :client:app:jvmTest --tests '*LiveViewModelTest'
+./gradlew :client:ui:jvmTest --tests '*LiveViewScreenTest'
+./gradlew :apps:cli:bootJar
+mise run exec -- env KINUVO_BROWSER_PACKAGED_JAR="$PWD/build/tasks/_cli_executableJarJvm/cli-jvm-executable.jar" ./gradlew :server:jvm:test --tests '*BrowserServerTest'
 ```
 
 The runtime test uses a localhost fixture and proves persistent cookies/local

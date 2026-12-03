@@ -6,7 +6,7 @@ import kotlin.test.Test
 import kotlin.test.assertTrue
 
 class ArchitectureTest {
-    private val root = generateSequence(File("").absoluteFile) { it.parentFile }.first { File(it, "project.yaml").isFile }
+    private val root = generateSequence(File("").absoluteFile) { it.parentFile }.first { File(it, "settings.gradle.kts").isFile }
 
     // Explicit paths avoid project discovery, which expects .git to be a directory.
     private fun sources(directory: String) = File(root, directory).walkTopDown()
