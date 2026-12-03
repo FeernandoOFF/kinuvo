@@ -19,5 +19,6 @@ dependencies {
     "webMainImplementation"(libs.kstore.storage)
     "webMainImplementation"(libs.kotlinx.browser)
     "jvmTestImplementation"(projects.testing.harnessTesting)
+    "jvmTestImplementation"(projects.testing.serverTesting)
     "commonTestImplementation"(libs.kotlinx.coroutines.test)
 }
