@@ -61,6 +61,7 @@ nucleus.application {
             iconFile.set(file("icons/Kinuvo.ico"))
         }
     }
+}
 
 // Run from the checkout root so KINUVO_HOME, libs/*/prebuilt and build/ resolve as they always have.
 tasks.withType<JavaExec>().configureEach { workingDir = rootDir }
