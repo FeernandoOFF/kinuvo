@@ -10,8 +10,9 @@ dependencyResolutionManagement {
     repositories {
         maven("https://maven-central.storage-download.googleapis.com/maven2/")
         google()
-        mavenCentral()
+        // Plugin markers live only on the Portal; Central after it, since a 429 there ends resolution.
         gradlePluginPortal()
+        mavenCentral()
     }
     versionCatalogs {
         create("libs") { from(files("../gradle/libs.versions.toml")) }
