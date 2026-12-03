@@ -1,6 +1,8 @@
 pluginManagement {
     includeBuild("build-logic")
     repositories {
+        // Google's Maven Central mirror first: CI hits Central's 429 rate limit without a warm cache.
+        maven("https://maven-central.storage-download.googleapis.com/maven2/")
         gradlePluginPortal()
         google()
         mavenCentral()
@@ -21,6 +23,7 @@ dependencyResolutionManagement {
                 includeGroupByRegex("androidx.*")
             }
         }
+        maven("https://maven-central.storage-download.googleapis.com/maven2/")
         mavenCentral()
         maven("https://packages.jetbrains.team/maven/p/ij/intellij-dependencies")
         // Node.js, Yarn and Binaryen for the Kotlin/Wasm web app; the Kotlin plugin adds these only to project repositories.
