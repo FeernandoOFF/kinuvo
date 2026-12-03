@@ -1,5 +1,6 @@
 package kinuvo.ui
 
+import kinuvo.ui.updates.UpdateStrip
 import kinuvo.app.workflow.WorkflowViewModel
 import kinuvo.app.workflow.WorkflowsViewModel
 import kinuvo.app.team.NewTeamViewModel
@@ -661,6 +662,7 @@ fun KinuvoApp(app: AppViewModel = koinViewModel(), initialRoute: Route? = null, 
                 SettingsDiscardDialog(inspectorEdits)
                 StripHost(strips)
                 CrashPrompt()
+                UpdateStrip()
                 popovers.Host()
                 LiveCallHost(appState.agents)
                 (connection as? Connection.Ready)?.client?.let { client ->
