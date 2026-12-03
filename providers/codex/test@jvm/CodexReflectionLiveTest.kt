@@ -133,10 +133,10 @@ class CodexReflectionLiveTest {
         SessionEntry.AssistantMessage("Understood: Dublin, concise replies and a concrete example. Ana is your sister."),
         SessionEntry.UserMessage("Ana leads our Harbour migration project. We agreed the launch deadline is 15 December 2026; record that ownership and deadline for future planning."),
         SessionEntry.AssistantMessage("I'll use Ana as Harbour's lead and 15 December 2026 as its launch deadline."),
-        SessionEntry.UserMessage("Verify the release in order: run ./kotlin test -m core -p jvm, then ./kotlin test -m codex -p jvm. Stop if either fails; don't publish until both pass. Never run an unfiltered build."),
-        SessionEntry.ToolCall(ToolCallId("core-check"), "shell", """{"command":"./kotlin test -m core -p jvm"}"""),
+        SessionEntry.UserMessage("Verify the release in order: run ./gradlew :server:core:jvmTest, then ./gradlew :providers:codex:jvmTest. Stop if either fails; don't publish until both pass. Never run an unfiltered build."),
+        SessionEntry.ToolCall(ToolCallId("core-check"), "shell", """{"command":"./gradlew :server:core:jvmTest"}"""),
         SessionEntry.ToolResult(ToolCallId("core-check"), "shell", "Exit 0. All 179 core JVM tests passed."),
-        SessionEntry.ToolCall(ToolCallId("codex-check"), "shell", """{"command":"./kotlin test -m codex -p jvm"}"""),
+        SessionEntry.ToolCall(ToolCallId("codex-check"), "shell", """{"command":"./gradlew :providers:codex:jvmTest"}"""),
         SessionEntry.ToolResult(ToolCallId("codex-check"), "shell", "Exit 0. All Codex JVM tests passed; live tests were gated off."),
         SessionEntry.AssistantMessage("Both checks passed in order. The release verification is complete; nothing has been published."),
     )

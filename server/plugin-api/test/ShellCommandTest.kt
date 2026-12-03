@@ -35,7 +35,7 @@ class ShellCommandTest {
     @Test
     fun changesAreMediumAndDestructiveHigh() {
         listOf(
-            "npm install", "./kotlin test -m core", "git commit -m x", "git push", "sed -i s/a/b/ f", "echo x > f", "sort -o f f",
+            "npm install", "./gradlew test --tests core", "git commit -m x", "git push", "sed -i s/a/b/ f", "echo x > f", "sort -o f f",
             "cat ~/.ssh/id_rsa", "cat \$HOME/.ssh/id_rsa", "cat /etc/passwd", "echo ok >&important.txt", "cat <>new.txt",
             "sort -oimportant.txt in.txt", "sort --out=x in.txt", "git diff --out=x", "ls | xargs cat", "cat ../../secret", "FOO=1 ls", "env FOO=1 ls", "python3 script.py",
         ).forEach { assertEquals(Risk.Medium, risk(it), it) }
@@ -52,7 +52,7 @@ class ShellCommandTest {
     @Test
     fun trustKeysAndMatching() {
         assertEquals(listOf("git push", "npm install"), keys("git push origin main && npm install left-pad"))
-        assertEquals(listOf("./kotlin test"), keys("./kotlin test -m core"))
+        assertEquals(listOf("./gradlew test"), keys("./gradlew test --tests core"))
         assertEquals(listOf("rm -rf build"), keys("rm -rf build"))
         val push = ShellCommand.parse("git push --force").assess(roots).actions.single()
         assertFalse(push.matches(listOf("git", "push")))

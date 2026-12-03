@@ -8,9 +8,12 @@ plugins {
     id("dev.nucleusframework")
 }
 
-kotlin {
-    jvmToolchain {
-        languageVersion = JavaLanguageVersion.of(25)
-        vendor = JvmVendorSpec.JETBRAINS
+// Set -Pkinuvo.jbr=true to require a JetBrains Runtime (hot reload and packaging want one; any JDK 25 compiles).
+if (providers.gradleProperty("kinuvo.jbr").orNull == "true") {
+    kotlin {
+        jvmToolchain {
+            languageVersion = JavaLanguageVersion.of(25)
+            vendor = JvmVendorSpec.JETBRAINS
+        }
     }
 }

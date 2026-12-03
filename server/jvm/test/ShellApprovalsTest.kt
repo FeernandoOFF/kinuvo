@@ -30,15 +30,15 @@ class ShellApprovalsTest {
         val policy = ApprovalPolicy(base, FileTrustRules(files))
         val shell = kinuvo.server.plugin.PluginTools(listOf(ShellTool(HostBackend(listOf(File(files.agent(base.id).toString()))))))
             .ownedBy(kinuvo.protocol.plugin.PluginInstanceId("kinuvo.exec")).tools.single()
-        val args = """{"command":"./kotlin test -m core"}"""
+        val args = """{"command":"./gradlew test --tests core"}"""
 
         assertEquals(Verdict.Run, policy.decide(shell, """{"command":"git status && ls"}"""))
         val ask = assertIs<Verdict.Ask>(policy.decide(shell, args))
-        assertEquals(listOf("./kotlin test"), ask.trustKeys)
+        assertEquals(listOf("./gradlew test"), ask.trustKeys)
         policy.trust(shell, ask.trustKeys)
-        assertEquals(Verdict.Run, policy.decide(shell, """{"command":"./kotlin test -m desktop && git log"}"""))
-        assertIs<Verdict.Ask>(policy.decide(shell, """{"command":"./kotlin run"}"""))
-        assertEquals(listOf("./kotlin test"), policy.rules().shell)
+        assertEquals(Verdict.Run, policy.decide(shell, """{"command":"./gradlew test --tests desktop && git log"}"""))
+        assertIs<Verdict.Ask>(policy.decide(shell, """{"command":"./gradlew run"}"""))
+        assertEquals(listOf("./gradlew test"), policy.rules().shell)
         assertIs<Verdict.Block>(policy.decide(shell, """{"command":"rm -rf ~"}"""))
         for (command in listOf("git status", "ls", "true")) {
             FileTrustRules(files).update(base.id) { it.copy(shell = it.shell + command) }
