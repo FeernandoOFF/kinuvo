@@ -2,6 +2,7 @@
 // servers, Knowledge and Tasks through the protocol.
 plugins {
     id("kinuvo.jvm-lib")
+    id("kinuvo.boot-jar")
     application
 }
 
