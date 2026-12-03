@@ -72,7 +72,7 @@ permission goes through `authorizeAudio`. `UIBackgroundModes` audio keeps the ca
 Live Activity follows the active call. A phone's own Server offers these calls like any other once ChatGPT is
 signed in.
 
-The Kotlin Toolchain's `ios/app` product builds `module.xcodeproj`. The app target
+`module.xcodeproj` builds the Kotlin framework through Gradle (`:apps:ios:embedAndSignAppleFrameworkForXcode`). The app target
 depends on `liveactivity` and copies `KinuvoCalls.appex` into PlugIns using its
 existing extension copy phase. The extension identifier is
 `dev.kinuvo.ios.calls`, beneath `dev.kinuvo.ios`; automatic signing uses team
