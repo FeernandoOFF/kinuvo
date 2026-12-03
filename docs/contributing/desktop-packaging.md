@@ -24,7 +24,7 @@ Add `dev.nucleusframework:nucleus.updater-runtime:3.0.0` to the desktop module, 
 
 Auto-update is the first acceptance criterion: an installed version must discover, download, authenticate and install the next version, preserve the owner's data and service settings, and relaunch successfully on each supported OS. Producing installers alone does not complete this work. Publisher authentication and background Server coordination are release gates described below.
 
-This recommendation is based on source inspection, not a proven Amper-to-Nucleus packaging integration. Resolve the bridge in a small implementation step before replacing the existing release path. Do not upgrade unrelated Nucleus, Compose or Kotlin versions to match examples on the website.
+This recommendation is based on source inspection, not a proven updater integration. The packaging itself now runs on the Nucleus plugin (see above). Do not upgrade unrelated Nucleus, Compose or Kotlin versions to match examples on the website.
 
 ## Current repository behavior
 
@@ -112,11 +112,11 @@ Nucleus's authored code is MIT with separate third-party notices; it has no pack
 
 ## CI changes and implementation sequence
 
-1. Prove the packaging bridge on one OS using the exact plugin version and prebuilt Amper JAR. Verify Boot entry point, resources, modules, app ID and native loading. No application sources/dependency versions duplicated in Gradle. If file inputs fail, evaluate exported flat classpaths before direct electron-builder tooling.
+1. Packaging on the Nucleus plugin is in place (see the migration status); verify signing, notarization and each OS's package in the release job.
 2. Add the matched updater dependency and shared update state. Implement version/channel/architecture/format selection and the authenticated-install gate. Cover corrupt downloads, invalid signatures, missing architecture, prereleases, cancellation and offline checks with focused tests.
 3. Split desktop assembly into staging and final packaging while preserving CLI/JAR behavior. Stage natives, service files and privacy settings, then sign once at the correct boundary. Configure DMG/ZIP, NSIS, AppImage/DEB/RPM with stable identities and pinned tool versions.
 4. Implement service/embedded Server shutdown and recovery across install success, failure and interrupted relaunch. Preserve owner homes and settings. Prove disabled and requires-approval service states and multiple UI instances.
-5. Extend release desktop jobs on matching runners, retain JBR provisioning and ephemeral macOS signing. Install Node/Gradle and only required OS packaging tools. Keep caches/output directories separate from Amper. Do not copy Nucleus's setup action wholesale: its default JDK choices differ and its Linux setup starts Xvfb. Packaging without AOT training should not require an added virtual display. Inspect and pin any reused [Nucleus CI actions](https://nucleusframework.dev/en/docs/packaging/ci-cd/).
+5. Extend release desktop jobs on matching runners, retain JBR provisioning and ephemeral macOS signing. Install Node/Gradle and only required OS packaging tools. Do not copy Nucleus's setup action wholesale: its default JDK choices differ and its Linux setup starts Xvfb. Packaging without AOT training should not require an added virtual display. Inspect and pin any reused [Nucleus CI actions](https://nucleusframework.dev/en/docs/packaging/ci-cd/).
 6. In the release job, collect payloads/maps/signatures, merge one YAML per channel/OS, validate architecture completeness and hashes, then generate checksums/provenance. Upload to a draft release and publish only when every required platform succeeds. Preserve other release products. Secret-bearing work runs only in trusted release contexts; forks get unsigned packaging checks.
 7. Extend the existing CI packaging job with bridge/config validation and feed validation; add scoped installer smoke jobs on each OS. Keep source/JVM tests distinct from installed updater verification. Use disposable Kinuvo homes and assigned ports. Once implementation starts, run existing Compose UI flows before repeatable app verification as required by AGENTS.md.
 8. Perform installed N → N+1 upgrades on all supported OS/architectures, then another update to exercise cached differential downloads. Test fresh install, full fallback, interrupted install, insufficient disk/permissions, bad signature, missing feed, active voice/Server, restart failure and data preservation. Windows and Linux need their own runtime evidence. Publish a prerelease only after those gates pass; document one-time manual migration and recovery before enabling stable checks.
@@ -125,7 +125,7 @@ Do not promise automatic rollback of data migrations. macOS script swap recovery
 
 ## Alternatives
 
-| Option | Three-OS updates and Amper effort | Cost/license |
+| Option | Three-OS updates and effort | Cost/license |
 | --- | --- | --- |
 | Nucleus packaging bridge + updater | One runtime API, GitHub YAML, all target OSes; medium integration effort plus authentication/service gates. Fits the Tao migration. | MIT authored code, third-party notices; signing costs remain. |
 | Hydraulic Conveyor | Standalone packager consumes JVM inputs; native update mechanisms (Sparkle/macOS, Windows package updates, Linux apt). Strong fallback if Nucleus integration is unreliable; Linux behavior follows package-manager policy. Requires its generated update-site layout, not just release assets. | Proprietary; free for OSI open-source projects, otherwise currently $45/month standard, three apps, excluding VAT. Confirm Kinuvo eligibility. [Pricing](https://hydraulic.dev/pricing.html), [FAQ](https://conveyor.hydraulic.dev/15.0/faq/), [update modes](https://conveyor.hydraulic.dev/18.1/configs/update-modes/). |
@@ -134,8 +134,7 @@ Do not promise automatic rollback of data migrations. macOS script swap recovery
 
 ## Decisions needed before production release
 
-- Is the packaging-only Gradle boundary acceptable? The recommendation keeps all compilation in Amper.
-- Is initial coverage macOS arm64, Windows x64 and Linux x64/arm64 sufficient, with Intel macOS/Windows arm64 deferred until native dependencies are ready?
+- - Is initial coverage macOS arm64, Windows x64 and Linux x64/arm64 sufficient, with Intel macOS/Windows arm64 deferred until native dependencies are ready?
 - Should update downloads be automatic with an explicit restart prompt, and should `rc` remain the prerelease channel?
 - Which Windows signing provider and update-signature key custody/rotation policy should CI use?
 - What minimum Linux distributions and WebView2 prerequisite policy are supported? Are polkit prompts acceptable for DEB/RPM, with writable AppImage as the first no-root update path?

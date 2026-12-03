@@ -2,7 +2,7 @@ import org.gradle.api.Project
 import org.jetbrains.kotlin.gradle.plugin.KotlinSourceSet
 
 /**
- * Keeps the source layout of the Kotlin Toolchain era: `src` / `src@<fragment>` for main and `test` / `test@<fragment>`
+ * Keeps the source layout the repository used before the Gradle migration: `src` / `src@<fragment>` for main and `test` / `test@<fragment>`
  * for tests, instead of `src/<sourceSet>/kotlin`.
  */
 internal fun KotlinSourceSet.useFlatLayout(project: Project) {
