@@ -55,7 +55,7 @@ abstract class KinuvoKmpExtension @Inject constructor(private val project: Proje
     }
 
     internal companion object {
-        const val ANDROID_COMPILE_SDK = 36
+        const val ANDROID_COMPILE_SDK = 37
         const val ANDROID_MIN_SDK = 26
     }
 }
