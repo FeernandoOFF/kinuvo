@@ -25,7 +25,7 @@ private class NativeAppleSystem(library: File) : AppleSystem {
 /** Where the desktop app's bundle keeps `libKinuvoApple.dylib`, or the checkout's `build/` when run from source. */
 private fun libraries(): List<File> {
     val name = "libKinuvoApple.dylib"
-    val root = generateSequence(File(".").canonicalFile) { it.parentFile }.firstOrNull { File(it, "project.yaml").isFile }
+    val root = generateSequence(File(".").canonicalFile) { it.parentFile }.firstOrNull { File(it, "settings.gradle.kts").isFile }
     return listOfNotNull(System.getProperty("kinuvo.apple.library")?.let(::File), System.getProperty("compose.application.resources.dir")?.let { File(it, name) }, root?.let { File(it, "build/$name") })
 }
 

@@ -32,7 +32,7 @@ internal enum class AgentStatus { NotRegistered, Enabled, RequiresApproval, NotF
 internal object ServiceAgent {
     private val symbols by lazy {
         val resources = System.getProperty("compose.application.resources.dir")?.let(::File)
-            ?: File(generateSequence(File(".").canonicalFile) { it.parentFile }.firstOrNull { File(it, "project.yaml").isFile } ?: File("."), "build")
+            ?: File(generateSequence(File(".").canonicalFile) { it.parentFile }.firstOrNull { File(it, "settings.gradle.kts").isFile } ?: File("."), "build")
         SymbolLookup.libraryLookup(File(resources, "libKinuvoService.dylib").toPath(), Arena.global())
     }
     private fun function(name: String, descriptor: FunctionDescriptor) = Linker.nativeLinker().downcallHandle(symbols.find("kinuvo_service_$name").orElseThrow(), descriptor)

@@ -51,7 +51,7 @@ private fun library(): File {
         cpu == "x64" && currentPlatform == Platform.Windows -> "windows-x64" to "KinuvoTailcat.dll"
         else -> error("Tailcat is unavailable on ${currentPlatform.displayName} (${currentArch.displayName})")
     }
-    val root = generateSequence(File(".").canonicalFile) { it.parentFile }.firstOrNull { File(it, "project.yaml").isFile }
+    val root = generateSequence(File(".").canonicalFile) { it.parentFile }.firstOrNull { File(it, "settings.gradle.kts").isFile }
     val jar = runCatching { File(Tailcat::class.java.protectionDomain.codeSource.location.toURI()).parentFile }.getOrNull()
         ?: File(System.getProperty("java.class.path")).takeIf { it.extension == "jar" && it.isFile }?.absoluteFile?.parentFile
     val found = listOfNotNull(
