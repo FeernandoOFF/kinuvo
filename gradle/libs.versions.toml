@@ -32,6 +32,8 @@ zxing-core = { module = "com.google.zxing:core", version = "3.5.3" }
 kotlinx-datetime = { module = "org.jetbrains.kotlinx:kotlinx-datetime", version = "0.8.0" }
 kotlinx-io-core = { module = "org.jetbrains.kotlinx:kotlinx-io-core", version = "0.9.1" }
 acp = { module = "com.agentclientprotocol:acp", version = "0.33.0" }
+nucleus-updater-runtime = { module = "dev.nucleusframework:nucleus.updater-runtime", version.ref = "nucleus" }
+nucleus-updater-testing = { module = "dev.nucleusframework:nucleus.updater-testing", version.ref = "nucleus" }
 nucleus-tray = { module = "dev.nucleusframework:nucleus.tray", version.ref = "nucleus" }
 nucleus-nucleus-application = { module = "dev.nucleusframework:nucleus.nucleus-application", version.ref = "nucleus" }
 nucleus-window-runtime = { module = "dev.nucleusframework:nucleus.window-runtime", version.ref = "nucleus" }
