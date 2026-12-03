@@ -74,8 +74,8 @@ Building requires command line tools and a pinned C header download. Runtime lib
 included or downloaded automatically. `KINUVO_VOICE_WORKER` can explicitly select
 an alternate worker executable for development.
 
-Run routine storage/auth/routing tests with `mise run kotlin -- test -m voice -m
-jvm -m app -p jvm`. Set `KINUVO_TEST_SERVER_VOICE_INFERENCE=1` and an absolute `KINUVO_VOICE_WORKER`
+Run routine storage/auth/routing tests with `./gradlew :plugins:voice:test
+:server:jvm:test :client:app:jvmTest`. Set `KINUVO_TEST_SERVER_VOICE_INFERENCE=1` and an absolute `KINUVO_VOICE_WORKER`
 path for the explicit
 network integration test: cancel a download, download Tiny and Supertonic, select
 both on the Server, synthesize through an ordinary paired Device, transcribe the
