@@ -19,7 +19,7 @@ abstract class KinuvoKmpExtension @Inject constructor(private val project: Proje
         project.pluginManager.apply("com.android.kotlin.multiplatform.library")
         kotlin.extensions.getByType<KotlinMultiplatformAndroidLibraryExtension>().apply {
             namespace = "dev.kinuvo." + project.path.removePrefix(":").replace(Regex("[^A-Za-z0-9:]"), "").replace(':', '.')
-            compileSdk = ANDROID_COMPILE_SDK
+            compileSdk { version = release(ANDROID_COMPILE_SDK) { minorApiLevel = ANDROID_COMPILE_SDK_MINOR } }
             minSdk = ANDROID_MIN_SDK
         }
     }
@@ -56,6 +56,7 @@ abstract class KinuvoKmpExtension @Inject constructor(private val project: Proje
 
     internal companion object {
         const val ANDROID_COMPILE_SDK = 37
+        const val ANDROID_COMPILE_SDK_MINOR = 1
         const val ANDROID_MIN_SDK = 26
     }
 }
