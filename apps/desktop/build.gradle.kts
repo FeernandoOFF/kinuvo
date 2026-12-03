@@ -32,6 +32,7 @@ nucleus.application {
         )
         stripJreFonts = false
         cleanupNativeLibs = true
+        protocol("Kinuvo", "kinuvo")
         // The updater replaces a macOS app from the ZIP (the DMG is the first install); Windows updates in place from a per-user NSIS installer.
         targetFormats(
             *when {
