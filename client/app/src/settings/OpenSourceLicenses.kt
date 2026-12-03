@@ -24,7 +24,7 @@ private const val GO = "The Go Authors"
 private const val TAILSCALE = "Tailscale Inc."
 
 val openSourceLicenses = listOf(
-    OpenSourceLicense("Kotlin, kotlinx and Compose Multiplatform", "https://kotlinlang.org", "Apache-2.0", JB, maven = listOf("org.jetbrains.kotlinx:", "org.jetbrains:markdown", "org.jetbrains.androidx.", "org.jetbrains.compose")),
+    OpenSourceLicense("Kotlin, kotlinx and Compose Multiplatform", "https://kotlinlang.org", "Apache-2.0", JB, maven = listOf("org.jetbrains.kotlin:kotlin-reflect", "org.jetbrains.kotlinx:", "org.jetbrains:markdown", "org.jetbrains.androidx.", "org.jetbrains.compose")),
     OpenSourceLicense("AndroidX", "https://developer.android.com/jetpack/androidx", "Apache-2.0", AOSP, maven = listOf("androidx.")),
     OpenSourceLicense("Koog", "https://github.com/JetBrains/koog", "Apache-2.0", JB, maven = listOf("ai.koog:")),
     OpenSourceLicense("Ktor", "https://ktor.io", "Apache-2.0", JB, maven = listOf("io.ktor:")),
@@ -49,6 +49,7 @@ val openSourceLicenses = listOf(
     OpenSourceLicense("WebRTC", "https://webrtc.org", "BSD-3-Clause", "The WebRTC project authors", maven = listOf("io.getstream:stream-webrtc-android")),
     OpenSourceLicense("Nucleus", "https://github.com/NucleusFramework/Nucleus", "MIT", "Elie Gambache", maven = listOf("dev.nucleusframework:nucleus.")),
     OpenSourceLicense("FileKit", "https://github.com/vinceglb/FileKit", "MIT", "Vincent Guillebaud", maven = listOf("io.github.vinceglb:filekit")),
+    OpenSourceLicense("Gson", "https://github.com/google/gson", "Apache-2.0", "Google LLC", maven = listOf("com.google.code.gson:")),
     OpenSourceLicense("LiteRT-LM", "https://github.com/google-ai-edge/LiteRT-LM", "Apache-2.0", "Google LLC", maven = listOf("com.google.ai.edge.litertlm:")),
     OpenSourceLicense("ZXing", "https://github.com/zxing/zxing", "Apache-2.0", "ZXing authors", maven = listOf("com.google.zxing:")),
     OpenSourceLicense("Google Play services and Firebase Cloud Messaging", "https://developer.android.com/studio/terms.html", "LicenseRef-Android-SDK", "Google LLC", maven = listOf("com.google.android.gms:", "com.google.firebase:")),
