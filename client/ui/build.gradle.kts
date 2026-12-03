@@ -52,6 +52,6 @@ dependencies {
     "commonTestImplementation"(libs.kotlinx.coroutines.test)
     "jvmTestImplementation"(libs.kotlinx.coroutines.swing)
     "jvmTestImplementation"(projects.testing.harnessTesting)
-    "jvmTestImplementation"(compose.desktop.currentOs)
+    "jvmTestImplementation"(composeDesktopRuntime(libs.versions.compose.asProvider().get()))
     "jvmTestImplementation"(projects.testing.serverTesting)
 }

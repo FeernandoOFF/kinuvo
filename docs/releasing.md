@@ -13,7 +13,8 @@ git tag v0.1.0 && git push origin v0.1.0
 |---|---|
 | `kinuvo.jar` | `scripts/package.sh jar`: the Server and CLI with the web app, for any Java 25+ |
 | `kinuvo-<os>-<arch>.tar.gz` / `.zip` | `scripts/package.sh cli`: the same jar with a bundled runtime, for `install.sh` / `install.ps1` |
-| `Kinuvo-desktop-macos-arm64.dmg`, `Kinuvo-desktop-linux-<arch>.deb`, `Kinuvo-desktop-windows-x64.zip` | `./gradlew :apps:desktop:packageDistributionForCurrentOS -PkinuvoVersion=<version>` (the Nucleus plugin; macOS runs `notarizeDistributionForCurrentOS`) |
+| `Kinuvo-desktop-macos-arm64.dmg` and `.zip`, `Kinuvo-desktop-linux-<arch>.deb` and `.AppImage`, `Kinuvo-desktop-windows-x64.exe` (per-user NSIS installer) | `./gradlew :apps:desktop:packageDistributionForCurrentOS -PkinuvoVersion=<version>` (the Nucleus plugin; macOS runs `notarizeDistributionForCurrentOS`) |
+| `latest-mac.yml`, `latest.yml`, `latest-linux.yml` and the `*.blockmap` files | the desktop packaging tasks write them next to the installers; `scripts/merge-update-feeds.py` merges the runners' feeds. They are what the desktop auto-updater reads |
 | `Kinuvo-android.apk` | bundletool, from the release AAB |
 | `ghcr.io/<repo>:<version>` | the [Dockerfile](../Dockerfile), linux/amd64 and linux/arm64 |
 | `SHA256SUMS` | checksums of all of the above, with build provenance attestations |

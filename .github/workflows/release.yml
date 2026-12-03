@@ -35,10 +35,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/fetch-libs
-      - run: scripts/jbr.sh
-      - uses: gradle/actions/setup-gradle@v5
-        with:
-          cache-read-only: true
+      - uses: ./.github/actions/setup-gradle
       - uses: actions/download-artifact@v4
         with:
           pattern: voice-*
@@ -67,7 +64,7 @@ jobs:
       - uses: ilammy/msvc-dev-cmd@v1
         if: runner.os == 'Windows'
       - uses: ./.github/actions/fetch-libs
-      - run: scripts/jbr.sh
+      - uses: ./.github/actions/setup-gradle
       - uses: actions/download-artifact@v4
         with:
           name: jar
@@ -131,24 +128,29 @@ jobs:
           xcrun notarytool store-credentials kinuvo-notary --keychain "$keychain" \
             --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_SPECIFIC_PASSWORD"
           printf 'KINUVO_MACOS_SIGN_IDENTITY=%s\nKINUVO_MACOS_NOTARY_PROFILE=kinuvo-notary\n' "$identity" >> "$GITHUB_ENV"
-      - run: scripts/jbr.sh
-      - uses: gradle/actions/setup-gradle@v5
-        with:
-          cache-read-only: true
+      - uses: ./.github/actions/setup-gradle
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y fakeroot
+        run: sudo apt-get update && sudo apt-get install -y fakeroot rpm libarchive-tools
       - name: Package the desktop app
         run: |
           task=packageDistributionForCurrentOS
           [ "$RUNNER_OS" != macOS ] || task=notarizeDistributionForCurrentOS
           ./gradlew --console=plain -PkinuvoVersion="$VERSION" ":apps:desktop:$task"
+      - name: Collect the installers and update feeds
+        run: |
+          mkdir -p desktop-out/feeds
+          for directory in apps/desktop/build/compose/binaries/main/*/; do
+            format=$(basename "$directory")
+            cp "$directory"Kinuvo-desktop-* desktop-out/ 2>/dev/null || true
+            for feed in "$directory"latest*.yml; do
+              [ -f "$feed" ] && cp "$feed" "desktop-out/feeds/${format}-$(basename "$feed")"
+            done
+          done
+          ls desktop-out desktop-out/feeds
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-${{ matrix.runner }}
-          path: |
-            apps/desktop/build/compose/binaries/main/dmg/Kinuvo-desktop-*.dmg
-            apps/desktop/build/compose/binaries/main/deb/Kinuvo-desktop-*.deb
-            apps/desktop/build/compose/binaries/main/zip/Kinuvo-desktop-*.zip
+          path: desktop-out
           if-no-files-found: error
       - name: Delete temporary signing Keychain
         if: always() && runner.os == 'macOS'
@@ -239,6 +241,10 @@ jobs:
           path: dist
           pattern: '{jar,cli-*,desktop-*,android}'
           merge-multiple: true
+      - name: Merge the desktop update feeds
+        run: |
+          python3 scripts/merge-update-feeds.py dist/feeds dist
+          rm -r dist/feeds
       - run: |
           cp install.sh install.ps1 dist/
           cd dist && sha256sum * > SHA256SUMS
