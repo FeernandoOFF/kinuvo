@@ -61,7 +61,7 @@ val openSourceLicenses = listOf(
     OpenSourceLicense("Multiplatform Markdown Renderer", "https://github.com/mikepenz/multiplatform-markdown-renderer", "Apache-2.0", "Mike Penz", maven = listOf("com.mikepenz:")),
     OpenSourceLicense("a2ui-compose", "https://github.com/uny/a2ui-compose", "Apache-2.0", "Yuki Nagai", maven = listOf("dev.ynagai.a2ui:")),
     OpenSourceLicense("Rive Compose Multiplatform", "https://github.com/MuazKadan/rive-cmp", "Apache-2.0", "Muaz Kadan", maven = listOf("dev.muazkadan:")),
-    OpenSourceLicense("Rive runtime", "https://github.com/rive-app/rive-runtime", "MIT", "Rive, Inc."),
+    OpenSourceLicense("Rive runtime", "https://github.com/rive-app/rive-runtime", "MIT", "Rive, Inc.", maven = listOf("app.rive:")),
     OpenSourceLicense("Drawflow", "https://github.com/jerosoler/Drawflow", "MIT", "Jero Soler"),
     OpenSourceLicense("Inter", "https://github.com/rsms/inter", "OFL-1.1", "The Inter Project Authors", files = listOf("inter_")),
     OpenSourceLicense("Libron, Readerly and Newsreader", "https://github.com/nicoverbruggen/libron", "OFL-1.1", "Nico Verbruggen; The Newsreader Project Authors", files = listOf("libron_")),
