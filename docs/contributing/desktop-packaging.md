@@ -9,15 +9,18 @@ Status: proposed; no packaging or updater implementation is included in this doc
 
 ## Gradle migration status
 
-The build moved from the Kotlin Toolchain to Gradle ([ADR 0045](../adr/0045-gradle-over-kotlin-toolchain.md)), so the packaging-only Gradle project proposed below is unnecessary: `apps/desktop` applies the `dev.nucleusframework` plugin (`3.0.0-dev-202611161221`, the version of the runtime libraries; Compose stays 1.12.1) next to Compose Hot Reload.
+The build moved from the Kotlin Toolchain to Gradle ([ADR 0045](../adr/0045-gradle-over-kotlin-toolchain.md)), so the packaging-only Gradle project proposed below is unnecessary: `apps/desktop` applies the `dev.nucleusframework` plugin `3.0.0` (Compose 1.13.0, Kotlin 2.4.21, Nucleus runtime libraries `3.0.0`) next to Compose Hot Reload, and it replaces `scripts/package.sh desktop`.
 
-- Done: `nucleus.application { nativeDistributions { … } }` in `apps/desktop/build.gradle.kts` carries the app name, version (`-PkinuvoVersion`), icons, JDK modules, macOS bundle ID, entitlements, Info.plist privacy strings, signing (`KINUVO_MACOS_SIGN_IDENTITY`, `KINUVO_MACOS_KEYCHAIN`) and notarization (`KINUVO_MACOS_NOTARY_PROFILE`) from the same environment variables as `scripts/package.sh`, and the Linux DEB and Windows settings. `./gradlew :apps:desktop:createDistributable` builds an app image; `:apps:desktop:packageDistributionForCurrentOS` builds DMG, DEB or ZIP.
-- Not yet: the release path is still `scripts/package.sh desktop`, now fed by `:apps:desktop:bootJar` (Spring Boot layout, so `scripts/package-natives.py` and the nested-JAR signing in `scripts/sign-macos.py` are unchanged). Moving it onto Nucleus needs the voice worker, the Swift dylibs (`build-mac-*.sh`), the login-service LaunchAgent plist (`AssociatedBundleIdentifiers`, `ThrottleInterval` and `EnvironmentVariables` are beyond the `launchAgents` DSL), the separate voice-worker entitlements and nested-JAR signing to be staged through `appResourcesRootDir` and verified on each OS, plus the auto-update feed described below.
+- Done: `nucleus.application { nativeDistributions { … } }` in `apps/desktop/build.gradle.kts` carries the app name, version (`-PkinuvoVersion`), icons, JDK modules, macOS bundle ID, entitlements, Info.plist privacy strings, the `launchAgents` login service, signing (`KINUVO_MACOS_SIGN_IDENTITY`, `KINUVO_MACOS_KEYCHAIN`) and notarization (`KINUVO_MACOS_NOTARY_PROFILE`), and the DEB and ZIP settings. `./gradlew :apps:desktop:createDistributable` builds the app image; `:apps:desktop:packageDistributionForCurrentOS` builds `Kinuvo-desktop-<os>-<arch>.dmg|deb|zip` under `apps/desktop/build/compose/binaries/main/`; `:apps:desktop:notarizeDistributionForCurrentOS` also notarizes on macOS.
+- Staged natives: `scripts/stage-desktop-resources.sh` (the `stageResources` Gradle task, before `prepareAppResources`) builds the voice worker, the Swift dylibs and the Windows speech executable and copies Tailcat into `build/desktop-resources`, the `appResourcesRootDir`. They land in `Contents/app/resources`, which is `compose.application.resources.dir`, the directory the code already reads. The `kinuvo-version` resource comes from `-PkinuvoVersion`. A macOS bundle version cannot start with 0, so `0.x` releases get bundle version `1.0.0`.
+- LaunchAgent: the DSL writes `dev.kinuvo.server.plist`; `scripts/patch-launch-agent.sh` adds `AssociatedBundleIdentifiers`, `EnvironmentVariables` and `ThrottleInterval`, which the DSL lacks, after `createDistributable`.
+- Checked on macOS arm64 without signing: the app image and DMG build and the app starts. Not checked: Developer ID signing and notarization, whether the separate voice-worker entitlements survive Nucleus signing, signing of natives inside jars, and the Windows and Linux packages (CI's release job is the first run). The LiteRT-LM JNI payload (22 MB) is now bundled, where the old flow omitted it and downloaded it on demand.
+- Not yet: the auto-update feed described below. Nested-jar signing (`scripts/sign-macos.py`), `scripts/package-natives.py` for the desktop and `notarize-macos.sh` are gone; the CLI archive still uses `package-natives.py`.
 - Dependency collisions: Gradle names nested JARs `artifact-version.jar`, so the collision restoration step of the old flow is gone.
 
 ## Recommendation
 
-Add `dev.nucleusframework:nucleus.updater-runtime:3.0.0-dev-202611161221` to the desktop Amper module, matching the Tao dependencies in #229. Use public GitHub Releases for installers and update metadata.
+Add `dev.nucleusframework:nucleus.updater-runtime:3.0.0` to the desktop module, matching the other Nucleus dependencies. Use public GitHub Releases for installers and update metadata.
 
 Auto-update is the first acceptance criterion: an installed version must discover, download, authenticate and install the next version, preserve the owner's data and service settings, and relaunch successfully on each supported OS. Producing installers alone does not complete this work. Publisher authentication and background Server coordination are release gates described below.
 
@@ -25,13 +28,12 @@ This recommendation is based on source inspection, not a proven Amper-to-Nucleus
 
 ## Current repository behavior
 
-- `scripts/package.sh desktop` runs `./gradlew :apps:desktop:bootJar`, copies `apps/desktop/build/libs/desktop-jvm-executable.jar`, prunes foreign natives and adds the native-access manifest flag. This is a Spring Boot **nested executable JAR**, not a flattened classpath. Nested dependency JARs must remain STORED.
-- A JBR 25+ SDK supplies `jlink` and `jpackage`; an explicit module list covers service-loaded dependencies. macOS first creates an app-image, inserts the launch-agent plist and privacy text, signs the bundle and creates a DMG. Linux produces a DEB. Windows produces an app-image ZIP, with no installer upgrade identity. There is no desktop update feed or updater integration.
-- macOS bundles `libKinuvoSpeech.dylib`, `libKinuvoApple.dylib`, `libKinuvoService.dylib`, Tailcat and `voice-worker`. `scripts/build-mac-*.sh` compile Swift libraries with local ad-hoc signatures. `scripts/sign-macos.py` replaces these with release signatures, recursively signs Mach-O libraries inside nested JARs, then signs loose binaries, frameworks, runtime and enclosing app. Voice inference has separate entitlements. Preserve this nested-JAR coverage.
-- `scripts/run-desktop.sh` uses packaged `dist/Kinuvo.app` on macOS for TCC ownership, except its Compose hot-reload path. `scripts/launch-desktop.py` launches through LaunchServices, forwards the assigned home/port and tracks that launch for termination. Other platforms use `:apps:desktop:run`. Development launches must never update themselves from the production feed.
+- Desktop packaging is the Nucleus plugin (see the migration status above): jpackage builds the app image from the module's runtime classpath, electron-builder builds the DMG, DEB or ZIP. A JBR is not required.
+- macOS bundles `libKinuvoSpeech.dylib`, `libKinuvoApple.dylib`, `libKinuvoService.dylib`, Tailcat and `voice-worker`. `scripts/build-mac-*.sh` compile Swift libraries with local ad-hoc signatures; Nucleus signs the release bundle. The old flow signed Mach-O libraries inside the Spring Boot nested JARs itself and gave the voice worker separate entitlements; confirm the plugin covers both (see the status above).
+- `scripts/run-desktop.sh` uses the packaged `apps/desktop/build/compose/binaries/main/app/Kinuvo.app` on macOS for TCC ownership, except its Compose hot-reload path. `scripts/launch-desktop.py` launches through LaunchServices, forwards the assigned home/port and tracks that launch for termination. Other platforms use `:apps:desktop:run`. Development launches must never update themselves from the production feed.
 - `apps/desktop/service/ServiceAgent.swift` is a dylib bridge to `SMAppService.agent`, not a separate login helper executable. `dev.kinuvo.server.plist` starts `Contents/MacOS/Kinuvo --serve` with `KeepAlive`. `LoginService.kt` loads the dylib using `compose.application.resources.dir` and preserves the Server's configured home.
 - `.github/workflows/release.yml` builds voice workers, the portable Server JAR, CLI archives, desktop artifacts and Android. Desktop runners cover Linux x64/arm64, macOS arm64 and Windows x64. macOS imports a Developer ID certificate into a temporary keychain, probes signing, stores notary credentials, packages/notarizes and cleans up. The release job gathers artifacts, generates SHA256SUMS, attests public releases and publishes tags as releases/prereleases. No Windows/Linux signing is configured there.
-- `.github/workflows/ci.yml` checks packaging Python helpers and shell syntax; JVM/UI suites and native voice checks do not prove installed application upgrades.
+- `.github/workflows/ci.yml` checks the packaging Python helper and shell syntax; JVM/UI suites and native voice checks do not prove installed application upgrades.
 
 ## What Nucleus provides
 
@@ -47,7 +49,7 @@ Documentation pages currently mix 2.1/2.5 examples. Source findings below distin
 
 ## Integration
 
-The packaging inputs come straight from the Gradle build: the Nucleus plugin consumes the desktop module's runtime classpath, and `:apps:desktop:bootJar` produces the Spring Boot executable JAR that `scripts/package.sh` hands to `jpackage`. The launcher must enter the Boot loader, not assume `kinuvo.desktop.MainKt` is at the JAR root, when the Nucleus path later takes over the Boot JAR (`mainJar` with `disableDefaultConfiguration()`).
+The packaging inputs come straight from the Gradle build: the Nucleus plugin consumes the desktop module's runtime classpath, so there is no executable jar and no `mainJar` override. `:apps:cli:bootJar` still builds the Spring Boot executable jar for the CLI and portable Server.
 
 ## Artifacts and hosting
 

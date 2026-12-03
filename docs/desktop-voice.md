@@ -18,7 +18,7 @@ in the app process through `libKinuvoSpeech.dylib`, loaded using Java 25’s for
 function API. Only downloaded-model inference uses a compute worker. The app
 checks permission status when a voice action begins and reports denied and
 restricted access separately. Development requires Xcode command line tools and a
-JetBrains Runtime 25 SDK. `mise run desktop -- --compose-hot-reload` uses the JVM
+JDK 25. `mise run desktop -- --compose-hot-reload` uses the JVM
 launcher; use the normal launch to validate speech permissions.
 
 Recognition uses the system locale and prefers on-device processing. Apple may

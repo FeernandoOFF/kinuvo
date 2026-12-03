@@ -21,25 +21,7 @@ for argument in "$@"; do
     fi
 done
 # Launch the host app through LaunchServices so it owns in-process TCC requests.
-speech_java=${JAVA_HOME:-}
-case "$speech_java" in *jbr*) ;; *) speech_java= ;; esac
-find_speech_java() {
-    for release in "$HOME/.gradle/jdks/"*/*/Contents/Home/release "$HOME/.gradle/jdks/"*/Contents/Home/release; do
-        [ -f "$release" ] || continue
-        grep -q 'IMPLEMENTOR="JetBrains' "$release" || continue
-        case "$(head -n 1 "$release")" in
-            'JAVA_VERSION="25.'*) printf '%s\n' "${release%/release}"; return ;;
-        esac
-    done
-}
-if [ -z "$speech_java" ]; then speech_java=$(find_speech_java); fi
-if [ -z "$speech_java" ]; then
-    # Gradle provisions a JetBrains Runtime 25 toolchain for the desktop module.
-    ./gradlew -q --console=plain -Pkinuvo.jbr=true :apps:desktop:compileKotlin
-    speech_java=$(find_speech_java)
-fi
-[ -n "$speech_java" ] || { echo 'Set JAVA_HOME to a JetBrains Runtime 25 SDK to package macOS Voice chat.' >&2; exit 1; }
-JAVA_HOME="$speech_java" KINUVO_DESKTOP_APP_IMAGE=1 ./scripts/package.sh desktop
+./gradlew -q --console=plain :apps:desktop:createDistributable
 umask 077
 mkdir -p "$KINUVO_HOME/logs"
-exec python3 scripts/launch-desktop.py "$PWD/dist/Kinuvo.app" "$@"
+exec python3 scripts/launch-desktop.py "$PWD/apps/desktop/build/compose/binaries/main/app/Kinuvo.app" "$@"

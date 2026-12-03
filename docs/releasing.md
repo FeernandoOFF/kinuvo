@@ -13,12 +13,12 @@ git tag v0.1.0 && git push origin v0.1.0
 |---|---|
 | `kinuvo.jar` | `scripts/package.sh jar`: the Server and CLI with the web app, for any Java 25+ |
 | `kinuvo-<os>-<arch>.tar.gz` / `.zip` | `scripts/package.sh cli`: the same jar with a bundled runtime, for `install.sh` / `install.ps1` |
-| `Kinuvo-desktop-macos-arm64.dmg`, `Kinuvo-desktop-linux-<arch>.deb`, `Kinuvo-desktop-windows-x64.zip` | `scripts/package.sh desktop` |
+| `Kinuvo-desktop-macos-arm64.dmg`, `Kinuvo-desktop-linux-<arch>.deb`, `Kinuvo-desktop-windows-x64.zip` | `./gradlew :apps:desktop:packageDistributionForCurrentOS -PkinuvoVersion=<version>` (the Nucleus plugin; macOS runs `notarizeDistributionForCurrentOS`) |
 | `Kinuvo-android.apk` | bundletool, from the release AAB |
 | `ghcr.io/<repo>:<version>` | the [Dockerfile](../Dockerfile), linux/amd64 and linux/arm64 |
 | `SHA256SUMS` | checksums of all of the above, with build provenance attestations |
 
-`scripts/package.sh` runs locally too, for this machine's OS and architecture; set `JAVA_HOME` to a JetBrains Runtime 25 SDK.
+`scripts/package.sh` and the desktop task run locally too, for this machine's OS and architecture; `scripts/package.sh` needs `JAVA_HOME` set to a JDK 25 SDK. The desktop task builds the voice worker, Tailcat and Swift natives first, so run `mise run libs:fetch` once.
 
 ## Android signing
 
@@ -81,7 +81,7 @@ Android NDK `28.2.13676358` (set `ANDROID_HOME` or `ANDROID_NDK_HOME`), then
 `scripts/libs.sh publish tailcat` (needs `gh` and write access) and commit `STAMP`
 and `prebuilt.json`.
 
-Desktop and bundled-runtime CLI packages filter nested jars to the target OS and
+The desktop package keeps only the target OS and architecture's natives (`cleanupNativeLibs`). Bundled-runtime CLI packages filter nested jars to the target OS and
 architecture, including LiteRT-LM, zstd and WebRTC. The universal `kinuvo.jar`
 retains all platforms. WebRTC includes macOS arm64 and x64, Windows x64 and
 Linux x64; Linux arm64 does not offer Live voice. Nested jars remain uncompressed for the executable jar
@@ -106,15 +106,15 @@ required inference symbol, and does not depend on `DYLD_*` environment variables
 Upstream's arm64 libraries are ad hoc signed without a Team ID. The worker is
 signed with hardened runtime and its own `disable-library-validation` entitlement.
 The desktop launcher also declares that entitlement because downloaded LiteRT JNI
-runs in the JVM. Parent signing preserves the worker's separate entitlements.
+runs in the JVM. The old signing script kept the worker's separate entitlements; check that the Nucleus signing still does on a signed build.
 [Apple's library-validation rules](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.cs.disable-library-validation)
 require an exception for libraries without the executable's Team ID. SHA-256 pins
 establish download integrity; receipts detect later size/mtime changes, not hostile
 local tampering. Do not replace pins with runtime-fetched checksums.
 
-When invoking packaging through `mise run exec`, set `JAVA_HOME` with `env` after
-the task name so machine-level mise settings cannot replace the selected JBR.
-Packaging rejects a runtime SDK older than Java 25.
+When invoking `scripts/package.sh` through `mise run exec`, set `JAVA_HOME` with `env` after
+the task name so machine-level mise settings cannot replace the selected JDK.
+It rejects a runtime SDK older than Java 25.
 
 Developer ID packaging preserves the worker exception and the JVM's native-loading
 and JIT entitlements. Engine-load checks and notarization do not replace an
