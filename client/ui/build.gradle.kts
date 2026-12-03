@@ -33,7 +33,7 @@ dependencies {
     "androidMainImplementation"(libs.rive.android)
     "jvmAndMobileMainImplementation"(projects.libs.diagnostics)
     "webMainImplementation"(libs.kotlinx.browser)
-    "jvmMainImplementation"(libs.composewebview)
+    "jvmMainImplementation"(libs.nucleus.webview)
     "jvmMainImplementation"(libs.nucleus.window.runtime)
     "jvmMainImplementation"(libs.filekit.dialogs)
     "jvmMainImplementation"(libs.webrtc.java)
