@@ -1,5 +1,16 @@
 package kinuvo.plugins.caldav
 
+import kinuvo.plugins.caldav.CalDavTestFixture.Companion.multistatus
+import kinuvo.plugins.caldav.CalDavTestFixture.Companion.calendar
+import kinuvo.plugins.caldav.CalDavTestFixture.Companion.TASK
+import kinuvo.plugins.caldav.CalDavTestFixture.Companion.RECURRING
+
+import kinuvo.plugins.caldav.CalDavTestFixture.Request
+
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -13,11 +24,8 @@ import kinuvo.server.plugin.ProviderTask
 import kinuvo.server.plugin.TaskChange
 import kinuvo.server.plugin.TaskList
 import kinuvo.server.plugin.TaskApp
-import kotlinx.coroutines.test.runTest
 import kotlinx.datetime.LocalDate
 import kotlin.io.encoding.Base64
-import kotlin.test.AfterTest
-import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -25,13 +33,13 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-class CalDavTest {
-    private class Request(val method: String, val path: String, val headers: Map<String, String>, val body: String)
+private class CalDavTestFixture {
+    class Request(val method: String, val path: String, val headers: Map<String, String>, val body: String)
 
-    private val requests = mutableListOf<Request>()
-    private var stored = TASK
-    private var principal = "/remote.php/dav/principals/users/me/"
-    private val http = HttpClient(MockEngine { req ->
+    val requests = mutableListOf<Request>()
+    var stored = TASK
+    var principal = "/remote.php/dav/principals/users/me/"
+    val http = HttpClient(MockEngine { req ->
         val body = (req.body as? TextContent)?.text.orEmpty()
         requests += Request(req.method.value, req.url.encodedPath, req.headers.entries().associate { it.key to it.value.first() }, body)
         if (req.headers[HttpHeaders.Authorization] != "Basic " + Base64.encode("me:app-pass".encodeToByteArray())) return@MockEngine respond("", HttpStatusCode.Unauthorized)
@@ -56,11 +64,11 @@ class CalDavTest {
             else -> if (req.method.value == "PUT") { stored = body; respond("", HttpStatusCode.Created) } else respond("", HttpStatusCode.NotFound)
         }
     })
-    private val hosts = PluginHosts(http)
+    val hosts = PluginHosts(http)
 
-    @AfterTest fun close() { hosts.close(); http.close() }
+     fun close() { hosts.close(); http.close() }
 
-    private fun caldav(password: String = "app-pass"): TaskApp {
+    fun caldav(password: String = "app-pass"): TaskApp {
         val options = mapOf("url" to "https://cloud.test/remote.php/dav", "username" to "me", "password" to password)
         val plugin = CalDavPlugin()
         val provider = plugin.taskProviders.single()
@@ -69,83 +77,7 @@ class CalDavTest {
         return provider.configured(provider.effectiveOptions(options), hosts.bind(plugin.manifest, plugin.instance) { grants })
     }
 
-    @Test
-    fun findsTaskCalendarsFromThePrincipal() = runTest {
-        assertEquals(listOf(TaskList("calendars/me/tasks/", "Tasks & chores")), caldav().lists())
-        assertEquals("1", requests.last().headers["Depth"])
-    }
-
-    @Test
-    fun readsOpenTasks() = runTest {
-        val tasks = caldav().tasks("calendars/me/tasks/")
-        assertEquals(listOf(ProviderTask("calendars/me/tasks/a b.ics", "calendars/me/tasks/", "Call the bank about the mortgage renewal before the end of the month",
-            "Ask about rates, fees\nand the deadline", LocalDate(2026, 11, 5))), tasks)
-        assertContains(requests.last().body, """<c:prop-filter name="COMPLETED"><c:is-not-defined/></c:prop-filter>""")
-        assertNull(caldav().task("calendars/me/tasks/gone.ics"))
-    }
-
-    @Test
-    fun updatesInPlaceKeepingWhatItDoesNotKnow() = runTest {
-        val done = caldav().update("calendars/me/tasks/a b.ics", TaskChange(title = "Call the bank", clearDue = true, done = true))
-        assertTrue(done.done)
-        assertNull(done.due)
-        val put = requests.last()
-        assertEquals("PUT" to "\"e1\"", put.method to put.headers["If-Match"])
-        assertContains(put.body, "SUMMARY:Call the bank\r\n")
-        assertContains(put.body, "STATUS:COMPLETED\r\n")
-        assertContains(put.body, "X-APPLE-SORT-ORDER:12\r\n")
-        assertContains(put.body, "BEGIN:VALARM\r\nTRIGGER:-PT15M\r\n")
-        assertFalse("DUE" in put.body)
-        assertEquals("Ask about rates, fees\nand the deadline", ICalendar.parse(put.body).text("DESCRIPTION"))
-
-        val reopened = caldav().update("calendars/me/tasks/a b.ics", TaskChange(done = false, due = LocalDate(2026, 12, 1)))
-        assertFalse(reopened.done)
-        assertContains(requests.last().body, "DUE;VALUE=DATE:20261201\r\n")
-        assertFalse("COMPLETED:" in requests.last().body.replace("STATUS:", ""))
-    }
-
-    @Test
-    fun createsNewTasksWithoutOverwriting() = runTest {
-        val task = caldav().create("calendars/me/tasks/", "Water the plants", "Every pot, even the big one; twice", LocalDate(2026, 11, 7))
-        val put = requests.last()
-        assertEquals("*", put.headers["If-None-Match"])
-        assertTrue(put.path.startsWith("/remote.php/dav/calendars/me/tasks/") && put.path.endsWith(".ics"))
-        assertContains(put.body, "DESCRIPTION:Every pot\\, even the big one\\; twice\r\n")
-        assertEquals(ProviderTask(task.id, "calendars/me/tasks/", "Water the plants", "Every pot, even the big one; twice", LocalDate(2026, 11, 7)), task)
-        assertTrue(put.body.lines().all { it.encodeToByteArray().size <= 75 })
-    }
-
-    @Test
-    fun rejectsAReferenceAsTheUrlAndHrefsOnAnotherHost() = runTest {
-        val e = assertFailsWith<IllegalArgumentException> { CalDavProvider.checkOptions(mapOf("url" to "\${CALDAV_URL}", "username" to "me", "password" to "p")) }
-        assertEquals("Write the Server URL itself, not a reference", e.message)
-        val other = caldav()
-        principal = "https://p01-caldav.example.com/remote.php/dav/principals/users/me/"
-        assertContains(assertFailsWith<IllegalStateException> { other.lists() }.message!!, "another host, p01-caldav.example.com")
-    }
-
-    @Test
-    fun editsTheMainTaskOfARecurringOneAndKeepsDueMatchingATimedStart() = runTest {
-        stored = RECURRING
-        val task = caldav().update("calendars/me/tasks/a b.ics", TaskChange(due = LocalDate(2026, 11, 20)))
-        assertEquals("Weekly review", task.title)
-        val ics = requests.last().body
-        assertContains(ics, "DUE;TZID=Europe/Dublin:20261120T235959\r\n")
-        assertContains(ics, "RECURRENCE-ID:20261108T090000Z\r\nSUMMARY:Weekly review (moved)\r\nDUE:20261108T090000Z\r\n")
-        assertEquals(LocalDate(2026, 11, 20), task.due)
-
-        val earlier = caldav().update("calendars/me/tasks/a b.ics", TaskChange(due = LocalDate(2026, 10, 1)))
-        assertFalse("DTSTART" in requests.last().body.substringAfter("SUMMARY:Weekly review\r\n").substringBefore("END:VTODO"))
-        assertEquals(LocalDate(2026, 10, 1), earlier.due)
-    }
-
-    @Test
-    fun explainsARefusedPassword() = runTest {
-        assertEquals("The CalDAV server refused the username or password (HTTP 401)",
-            assertFailsWith<IllegalStateException> { caldav("wrong").lists() }.message)
-    }
-
-    private companion object {
+    companion object {
         fun multistatus(body: String) = """<?xml version="1.0"?><d:multistatus xmlns:d="DAV:" xmlns:cal="urn:ietf:params:xml:ns:caldav">$body</d:multistatus>"""
 
         fun calendar(href: String, name: String, type: String, comps: String) = """<d:response><d:href>$href</d:href><d:propstat><d:prop>
@@ -166,5 +98,106 @@ class CalDavTest {
             "BEGIN:VTODO", "UID:main", "SUMMARY:Weekly review", "DTSTART;TZID=Europe/Dublin:20261101T090000", "DUE;TZID=Europe/Dublin:20261101T100000",
             "RRULE:FREQ=WEEKLY", "END:VTODO", "END:VCALENDAR",
         ).joinToString("\r\n", postfix = "\r\n")
+    }
+}
+
+val CalDavTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    testFixture { CalDavTestFixture() } closeWith { close() } asContextForEach {
+        test("finds task calendars from the principal", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    assertEquals(listOf(TaskList("calendars/me/tasks/", "Tasks & chores")), caldav().lists())
+                    assertEquals("1", requests.last().headers["Depth"])
+                }
+            }
+        }
+
+        test("reads open tasks", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    val tasks = caldav().tasks("calendars/me/tasks/")
+                    assertEquals(listOf(ProviderTask("calendars/me/tasks/a b.ics", "calendars/me/tasks/", "Call the bank about the mortgage renewal before the end of the month",
+                        "Ask about rates, fees\nand the deadline", LocalDate(2026, 11, 5))), tasks)
+                    assertContains(requests.last().body, """<c:prop-filter name="COMPLETED"><c:is-not-defined/></c:prop-filter>""")
+                    assertNull(caldav().task("calendars/me/tasks/gone.ics"))
+                }
+            }
+        }
+
+        test("updates in place keeping what it does not know", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    val done = caldav().update("calendars/me/tasks/a b.ics", TaskChange(title = "Call the bank", clearDue = true, done = true))
+                    assertTrue(done.done)
+                    assertNull(done.due)
+                    val put = requests.last()
+                    assertEquals("PUT" to "\"e1\"", put.method to put.headers["If-Match"])
+                    assertContains(put.body, "SUMMARY:Call the bank\r\n")
+                    assertContains(put.body, "STATUS:COMPLETED\r\n")
+                    assertContains(put.body, "X-APPLE-SORT-ORDER:12\r\n")
+                    assertContains(put.body, "BEGIN:VALARM\r\nTRIGGER:-PT15M\r\n")
+                    assertFalse("DUE" in put.body)
+                    assertEquals("Ask about rates, fees\nand the deadline", ICalendar.parse(put.body).text("DESCRIPTION"))
+
+                    val reopened = caldav().update("calendars/me/tasks/a b.ics", TaskChange(done = false, due = LocalDate(2026, 12, 1)))
+                    assertFalse(reopened.done)
+                    assertContains(requests.last().body, "DUE;VALUE=DATE:20261201\r\n")
+                    assertFalse("COMPLETED:" in requests.last().body.replace("STATUS:", ""))
+                }
+            }
+        }
+
+        test("creates new tasks without overwriting", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    val task = caldav().create("calendars/me/tasks/", "Water the plants", "Every pot, even the big one; twice", LocalDate(2026, 11, 7))
+                    val put = requests.last()
+                    assertEquals("*", put.headers["If-None-Match"])
+                    assertTrue(put.path.startsWith("/remote.php/dav/calendars/me/tasks/") && put.path.endsWith(".ics"))
+                    assertContains(put.body, "DESCRIPTION:Every pot\\, even the big one\\; twice\r\n")
+                    assertEquals(ProviderTask(task.id, "calendars/me/tasks/", "Water the plants", "Every pot, even the big one; twice", LocalDate(2026, 11, 7)), task)
+                    assertTrue(put.body.lines().all { it.encodeToByteArray().size <= 75 })
+                }
+            }
+        }
+
+        test("rejects a reference as the url and hrefs on another host", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    val e = assertFailsWith<IllegalArgumentException> { CalDavProvider.checkOptions(mapOf("url" to "\${CALDAV_URL}", "username" to "me", "password" to "p")) }
+                    assertEquals("Write the Server URL itself, not a reference", e.message)
+                    val other = caldav()
+                    principal = "https://p01-caldav.example.com/remote.php/dav/principals/users/me/"
+                    assertContains(assertFailsWith<IllegalStateException> { other.lists() }.message!!, "another host, p01-caldav.example.com")
+                }
+            }
+        }
+
+        test("edits the main task of a recurring one and keeps due matching a timed start", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    stored = RECURRING
+                    val task = caldav().update("calendars/me/tasks/a b.ics", TaskChange(due = LocalDate(2026, 11, 20)))
+                    assertEquals("Weekly review", task.title)
+                    val ics = requests.last().body
+                    assertContains(ics, "DUE;TZID=Europe/Dublin:20261120T235959\r\n")
+                    assertContains(ics, "RECURRENCE-ID:20261108T090000Z\r\nSUMMARY:Weekly review (moved)\r\nDUE:20261108T090000Z\r\n")
+                    assertEquals(LocalDate(2026, 11, 20), task.due)
+
+                    val earlier = caldav().update("calendars/me/tasks/a b.ics", TaskChange(due = LocalDate(2026, 10, 1)))
+                    assertFalse("DTSTART" in requests.last().body.substringAfter("SUMMARY:Weekly review\r\n").substringBefore("END:VTODO"))
+                    assertEquals(LocalDate(2026, 10, 1), earlier.due)
+                }
+            }
+        }
+
+        test("explains a refused password", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    assertEquals("The CalDAV server refused the username or password (HTTP 401)",
+                        assertFailsWith<IllegalStateException> { caldav("wrong").lists() }.message)
+                }
+            }
+        }
     }
 }

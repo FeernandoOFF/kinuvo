@@ -1,5 +1,9 @@
 package kinuvo.providers.koog
 
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+
 import kinuvo.testing.harness.TemporaryDirectories
 import kinuvo.harness.AgentConfig
 import kinuvo.server.plugin.ModelProviderConfig
@@ -25,141 +29,156 @@ import kinuvo.protocol.model.CustomEndpointParams
 import kinuvo.protocol.model.ModelInfo
 import kinuvo.protocol.session.SessionEntry
 import kinuvo.protocol.session.ToolCallId
-import kotlinx.coroutines.test.runTest
 import kotlinx.io.files.Path
 import kotlinx.serialization.json.*
 import kotlin.test.*
 
-class CompatibleProviderTest {
-    private val temporaryDirectories = TemporaryDirectories()
+private class CompatibleProviderTestFixture {
+    val temporaryDirectories = TemporaryDirectories()
 
-    @AfterTest
     fun deleteTemporaryDirectories() = temporaryDirectories.close()
 
-    private fun keys(files: AgentFiles) = ProviderKeys(files, Secrets())
+    fun keys(files: AgentFiles) = ProviderKeys(files, Secrets())
+}
 
-    @Test
-    fun compatibleEndpointRetainsPathAndModelIdsAndUsesChatCompletions() = runTest {
-        val home = temporaryDirectories.create("koog-provider").toFile()
-        val files = AgentFiles(Path(home.path))
-        var token = "first-key"
-        var sent: JsonObject? = null
-        val engine = MockEngine { request ->
-            assertEquals("localhost", request.url.host)
-            assertEquals(1234, request.url.port)
-            assertEquals("Bearer $token", request.headers[HttpHeaders.Authorization])
-            when (request.url.encodedPath) {
-                "/custom/v1/models" -> respond("""{"data":[{"id":"vendor/local-model","architecture":{"output_modalities":["image","text"]}},{"id":"another-model"}]}""", headers = headersOf(HttpHeaders.ContentType, "application/json"))
-                "/custom/v1/chat/completions" -> {
-                    sent = Json.parseToJsonElement(request.body.text()).jsonObject
-                    respond("""{"id":"test","object":"chat.completion","created":0,"model":"vendor/local-model","choices":[{"index":0,"message":{"role":"assistant","content":"hello"},"finish_reason":"stop"}],"usage":{"prompt_tokens":4,"completion_tokens":2,"total_tokens":6}}""", headers = headersOf(HttpHeaders.ContentType, "application/json"))
+val CompatibleProviderTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    testFixture { CompatibleProviderTestFixture() } closeWith { deleteTemporaryDirectories() } asContextForEach {
+        test("compatible endpoint retains path and model ids and uses chat completions", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    val home = temporaryDirectories.create("koog-provider").toFile()
+                    val files = AgentFiles(Path(home.path))
+                    var token = "first-key"
+                    var sent: JsonObject? = null
+                    val engine = MockEngine { request ->
+                        assertEquals("localhost", request.url.host)
+                        assertEquals(1234, request.url.port)
+                        assertEquals("Bearer $token", request.headers[HttpHeaders.Authorization])
+                        when (request.url.encodedPath) {
+                            "/custom/v1/models" -> respond("""{"data":[{"id":"vendor/local-model","architecture":{"output_modalities":["image","text"]}},{"id":"another-model"}]}""", headers = headersOf(HttpHeaders.ContentType, "application/json"))
+                            "/custom/v1/chat/completions" -> {
+                                sent = Json.parseToJsonElement(request.body.text()).jsonObject
+                                respond("""{"id":"test","object":"chat.completion","created":0,"model":"vendor/local-model","choices":[{"index":0,"message":{"role":"assistant","content":"hello"},"finish_reason":"stop"}],"usage":{"prompt_tokens":4,"completion_tokens":2,"total_tokens":6}}""", headers = headersOf(HttpHeaders.ContentType, "application/json"))
+                            }
+                            else -> error("Unexpected path: ${request.url}")
+                        }
+                    }
+                    val key = StoredProviderKey("test", "Test", "TEST_KEY", Secrets(), PrivateFile(Path(home.path, "key")), PrivateFile(Path(home.path, "ref")), { mapOf("TEST_KEY" to token) })
+                    val provider = CompatibleProvider("local", ModelProviderConfig(baseUrl = "http://localhost:1234/custom/v1"), keys(files), null, engine, key)
+                    try {
+                        assertEquals(listOf("another-model", "vendor/local-model"), provider.models().map { it.id })
+                        assertEquals(listOf("image", "text"), provider.models().first { it.id == "vendor/local-model" }.output)
+                        token = "rotated-key"
+                        assertTrue(provider.availability("vendor/local-model").actionable)
+                        val model = provider.model(AgentConfig(provider = "local", model = "vendor/local-model"), ModelInfo("vendor/local-model", tools = true, reasoning = emptyList()))
+                        assertTrue(model.model.supports(LLMCapability.OpenAIEndpoint.Completions))
+                        val schema = Json.parseToJsonElement("""{"type":"object","properties":{"value":{"type":"string"}},"required":["value"]}""").jsonObject
+                        val history = listOf(SessionEntry.Reasoning("old summary", encrypted = "old-openai-state"), SessionEntry.UserMessage("hello"))
+                        val response = model.executor.execute(SessionMessages(model).prompt("instructions", history), model.model, listOf(RawSchemaToolDescriptor("echo", "Echo", schema)))
+                        assertEquals("hello", response.parts.filterIsInstance<MessagePart.Text>().single().text)
+                        val request = assertNotNull(sent)
+                        assertEquals("vendor/local-model", request.getValue("model").jsonPrimitive.content)
+                        assertEquals(schema, request.getValue("tools").jsonArray.single().jsonObject.getValue("function").jsonObject.getValue("parameters"))
+                        assertNull(request["reasoning"])
+                        assertNull(request["store"])
+                        assertEquals(listOf("system", "user"), request.getValue("messages").jsonArray.map { it.jsonObject.getValue("role").jsonPrimitive.content })
+                        assertFalse(request.toString().contains("old-openai-state"))
+                        val continuation = SessionMessages(model).prompt("", parallelToolHistory())
+                        model.executor.execute(continuation, model.model)
+                        assertParallelToolMessages(assertNotNull(sent))
+                        assertTrue(sent?.get("tools")?.jsonArray.orEmpty().isEmpty())
+                    } finally { provider.close(); home.deleteRecursively() }
                 }
-                else -> error("Unexpected path: ${request.url}")
             }
         }
-        val key = StoredProviderKey("test", "Test", "TEST_KEY", Secrets(), PrivateFile(Path(home.path, "key")), PrivateFile(Path(home.path, "ref")), { mapOf("TEST_KEY" to token) })
-        val provider = CompatibleProvider("local", ModelProviderConfig(baseUrl = "http://localhost:1234/custom/v1"), keys(files), null, engine, key)
-        try {
-            assertEquals(listOf("another-model", "vendor/local-model"), provider.models().map { it.id })
-            assertEquals(listOf("image", "text"), provider.models().first { it.id == "vendor/local-model" }.output)
-            token = "rotated-key"
-            assertTrue(provider.availability("vendor/local-model").actionable)
-            val model = provider.model(AgentConfig(provider = "local", model = "vendor/local-model"), ModelInfo("vendor/local-model", tools = true, reasoning = emptyList()))
-            assertTrue(model.model.supports(LLMCapability.OpenAIEndpoint.Completions))
-            val schema = Json.parseToJsonElement("""{"type":"object","properties":{"value":{"type":"string"}},"required":["value"]}""").jsonObject
-            val history = listOf(SessionEntry.Reasoning("old summary", encrypted = "old-openai-state"), SessionEntry.UserMessage("hello"))
-            val response = model.executor.execute(SessionMessages(model).prompt("instructions", history), model.model, listOf(RawSchemaToolDescriptor("echo", "Echo", schema)))
-            assertEquals("hello", response.parts.filterIsInstance<MessagePart.Text>().single().text)
-            val request = assertNotNull(sent)
-            assertEquals("vendor/local-model", request.getValue("model").jsonPrimitive.content)
-            assertEquals(schema, request.getValue("tools").jsonArray.single().jsonObject.getValue("function").jsonObject.getValue("parameters"))
-            assertNull(request["reasoning"])
-            assertNull(request["store"])
-            assertEquals(listOf("system", "user"), request.getValue("messages").jsonArray.map { it.jsonObject.getValue("role").jsonPrimitive.content })
-            assertFalse(request.toString().contains("old-openai-state"))
-            val continuation = SessionMessages(model).prompt("", parallelToolHistory())
-            model.executor.execute(continuation, model.model)
-            assertParallelToolMessages(assertNotNull(sent))
-            assertTrue(sent?.get("tools")?.jsonArray.orEmpty().isEmpty())
-        } finally { provider.close(); home.deleteRecursively() }
-    }
 
-    @Test
-    fun compatibleEndpointStreamsWithoutAuthentication() = runTest {
-        val home = temporaryDirectories.create("koog-stream").toFile()
-        val files = AgentFiles(Path(home.path))
-        var sent: JsonObject? = null
-        var authorization: String? = null
-        val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
-        server.createContext("/v1/chat/completions") { exchange ->
-            authorization = exchange.requestHeaders.getFirst(HttpHeaders.Authorization)
-            sent = Json.parseToJsonElement(exchange.requestBody.bufferedReader().readText()).jsonObject
-            val response = """data: {"id":"test","object":"chat.completion.chunk","created":0,"model":"local","choices":[{"index":0,"delta":{"role":"assistant","content":"hello"},"finish_reason":null}]}
+        test("compatible endpoint streams without authentication", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                            val home = temporaryDirectories.create("koog-stream").toFile()
+                            val files = AgentFiles(Path(home.path))
+                            var sent: JsonObject? = null
+                            var authorization: String? = null
+                            val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+                            server.createContext("/v1/chat/completions") { exchange ->
+                                authorization = exchange.requestHeaders.getFirst(HttpHeaders.Authorization)
+                                sent = Json.parseToJsonElement(exchange.requestBody.bufferedReader().readText()).jsonObject
+                                val response = """data: {"id":"test","object":"chat.completion.chunk","created":0,"model":"local","choices":[{"index":0,"delta":{"role":"assistant","content":"hello"},"finish_reason":null}]}
 
- data: {"id":"test","object":"chat.completion.chunk","created":0,"model":"local","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":4,"completion_tokens":2,"total_tokens":6}}
+                     data: {"id":"test","object":"chat.completion.chunk","created":0,"model":"local","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":4,"completion_tokens":2,"total_tokens":6}}
 
- data: [DONE]
+                     data: [DONE]
 
-""".replace("\n data:", "\ndata:").toByteArray()
-            exchange.responseHeaders.set(HttpHeaders.ContentType, "text/event-stream")
-            exchange.sendResponseHeaders(200, response.size.toLong())
-            exchange.responseBody.use { it.write(response) }
+                    """.replace("\n data:", "\ndata:").toByteArray()
+                                exchange.responseHeaders.set(HttpHeaders.ContentType, "text/event-stream")
+                                exchange.sendResponseHeaders(200, response.size.toLong())
+                                exchange.responseBody.use { it.write(response) }
+                            }
+                            server.start()
+                            val key = StoredProviderKey("test", "Test", "TEST_KEY", Secrets(), PrivateFile(Path(home.path, "key")), PrivateFile(Path(home.path, "ref")), { emptyMap() })
+                            val provider = CompatibleProvider("local", ModelProviderConfig(baseUrl = "http://127.0.0.1:${server.address.port}/v1/", apiKeyRequired = false), keys(files), null, key = key)
+                            try {
+                                assertTrue(provider.availability("local").actionable)
+                                val model = provider.model(AgentConfig(provider = "local", model = "local"), ModelInfo("local", tools = true, reasoning = emptyList()))
+                                val frames = model.executor.executeStreaming(prompt("test") { user("hello") }, model.model).toList()
+                                assertEquals("hello", frames.filterIsInstance<StreamFrame.TextDelta>().joinToString("") { it.text })
+                                assertTrue(frames.any { it is StreamFrame.End })
+                                assertNull(authorization)
+                                assertTrue(assertNotNull(sent).getValue("stream").jsonPrimitive.boolean)
+                                val continuation = SessionMessages(model).prompt("", parallelToolHistory())
+                                model.executor.executeStreaming(continuation, model.model).toList()
+                                assertParallelToolMessages(assertNotNull(sent))
+                            } finally { provider.close(); server.stop(0); home.deleteRecursively() }
+                }
+            }
         }
-        server.start()
-        val key = StoredProviderKey("test", "Test", "TEST_KEY", Secrets(), PrivateFile(Path(home.path, "key")), PrivateFile(Path(home.path, "ref")), { emptyMap() })
-        val provider = CompatibleProvider("local", ModelProviderConfig(baseUrl = "http://127.0.0.1:${server.address.port}/v1/", apiKeyRequired = false), keys(files), null, key = key)
-        try {
-            assertTrue(provider.availability("local").actionable)
-            val model = provider.model(AgentConfig(provider = "local", model = "local"), ModelInfo("local", tools = true, reasoning = emptyList()))
-            val frames = model.executor.executeStreaming(prompt("test") { user("hello") }, model.model).toList()
-            assertEquals("hello", frames.filterIsInstance<StreamFrame.TextDelta>().joinToString("") { it.text })
-            assertTrue(frames.any { it is StreamFrame.End })
-            assertNull(authorization)
-            assertTrue(assertNotNull(sent).getValue("stream").jsonPrimitive.boolean)
-            val continuation = SessionMessages(model).prompt("", parallelToolHistory())
-            model.executor.executeStreaming(continuation, model.model).toList()
-            assertParallelToolMessages(assertNotNull(sent))
-        } finally { provider.close(); server.stop(0); home.deleteRecursively() }
-    }
 
-    @Test
-    fun endpointConfigurationRoundTripsAndSeparatesCustomProviders() = runTest {
-        val home = temporaryDirectories.create("koog-config").toFile()
-        val files = AgentFiles(Path(home.path))
-        val options = ModelProviderConfig(baseUrl = "http://localhost:1234/v1/", models = listOf(ModelInfo("local", tools = true, reasoning = emptyList())), apiKeyRequired = false)
-        try {
-            files.updateConfig { it.copy(providers = mapOf("local" to options)) }
-            assertEquals(options, files.config().providers["local"])
-            val providers = compatibleProviders(keys(files), files)
-            try {
-                assertEquals(listOf("custom/local"), providers.modelSources.map { it.id })
-                val local = providers.providerAdmins.single()
-                assertEquals(options.models, local.models())
-                assertTrue(local.availability("local").actionable)
-            } finally { providers.close() }
-        } finally { home.deleteRecursively() }
-    }
+        test("endpoint configuration round trips and separates custom providers", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    val home = temporaryDirectories.create("koog-config").toFile()
+                    val files = AgentFiles(Path(home.path))
+                    val options = ModelProviderConfig(baseUrl = "http://localhost:1234/v1/", models = listOf(ModelInfo("local", tools = true, reasoning = emptyList())), apiKeyRequired = false)
+                    try {
+                        files.updateConfig { it.copy(providers = mapOf("local" to options)) }
+                        assertEquals(options, files.config().providers["local"])
+                        val providers = compatibleProviders(keys(files), files)
+                        try {
+                            assertEquals(listOf("custom/local"), providers.modelSources.map { it.id })
+                            val local = providers.providerAdmins.single()
+                            assertEquals(options.models, local.models())
+                            assertTrue(local.availability("local").actionable)
+                        } finally { providers.close() }
+                    } finally { home.deleteRecursively() }
+                }
+            }
+        }
 
-    @Test
-    fun newEndpointsAreSavedAndAvailableWithoutRestart() = runTest {
-        val home = temporaryDirectories.create("koog-endpoint").toFile()
-        val files = AgentFiles(Path(home.path))
-        val plugins = compatibleProviders(keys(files), files)
-        try {
-            val endpoints = assertNotNull(plugins.customEndpoints)
-            val params = CustomEndpointParams(id = "studio", baseUrl = "http://localhost:1234/v1", model = "my-model")
-            val ref = endpoints.save(params)
-            assertEquals("custom/studio", ref.provider)
-            assertEquals(listOf("my-model"), plugins.providerAdmins.single().models().map { it.id })
-            assertEquals("http://localhost:1234/v1/", files.config().providers["studio"]?.baseUrl)
-            assertFailsWith<IllegalArgumentException> { endpoints.save(params) }
-        } finally { plugins.close(); home.deleteRecursively() }
-    }
+        test("new endpoints are saved and available without restart", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    val home = temporaryDirectories.create("koog-endpoint").toFile()
+                    val files = AgentFiles(Path(home.path))
+                    val plugins = compatibleProviders(keys(files), files)
+                    try {
+                        val endpoints = assertNotNull(plugins.customEndpoints)
+                        val params = CustomEndpointParams(id = "studio", baseUrl = "http://localhost:1234/v1", model = "my-model")
+                        val ref = endpoints.save(params)
+                        assertEquals("custom/studio", ref.provider)
+                        assertEquals(listOf("my-model"), plugins.providerAdmins.single().models().map { it.id })
+                        assertEquals("http://localhost:1234/v1/", files.config().providers["studio"]?.baseUrl)
+                        assertFailsWith<IllegalArgumentException> { endpoints.save(params) }
+                    } finally { plugins.close(); home.deleteRecursively() }
+                }
+            }
+        }
 
-    @Test
-    fun validatesEndpoint() {
-        assertEquals("http://localhost:1234/v1/", endpoint("http://localhost:1234/v1"))
-        for (url in listOf("", "file:///tmp/model", "https://key@example.com", "https://example.com?key=secret")) assertFailsWith<IllegalArgumentException> { endpoint(url) }
+        test("validates endpoint") {
+            with(it) {
+                assertEquals("http://localhost:1234/v1/", endpoint("http://localhost:1234/v1"))
+                for (url in listOf("", "file:///tmp/model", "https://key@example.com", "https://example.com?key=secret")) assertFailsWith<IllegalArgumentException> { endpoint(url) }
+            }
+        }
     }
 }
 

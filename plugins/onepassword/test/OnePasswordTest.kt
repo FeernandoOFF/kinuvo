@@ -1,29 +1,31 @@
 package kinuvo.plugins.onepassword
 
-import kotlin.test.AfterTest
+import kinuvo.plugins.onepassword.OnePasswordTestFixture.FakeKeychain
+
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+
 import kinuvo.testing.harness.TemporaryDirectories
 import kinuvo.server.plugin.Keychain
 import kinuvo.protocol.secret.SecretEntry
-import kotlinx.coroutines.test.runTest
 import java.io.File
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-class OnePasswordTest {
-    private val temporaryDirectories = TemporaryDirectories()
+private class OnePasswordTestFixture {
+    val temporaryDirectories = TemporaryDirectories()
 
-    @AfterTest
     fun deleteTemporaryDirectories() = temporaryDirectories.close()
 
-    private val dir = temporaryDirectories.create("onepassword").toFile()
-    private val keychain = FakeKeychain()
+    val dir = temporaryDirectories.create("onepassword").toFile()
+    val keychain = FakeKeychain()
 
     /** A stand-in for op: token `ops_good` signs in; arguments are logged to check the token never is one. */
-    private val cli = File(dir, "op").apply {
+    val cli = File(dir, "op").apply {
         writeText(
             """
             #!/bin/bash
@@ -47,63 +49,82 @@ class OnePasswordTest {
         setExecutable(true)
     }
 
-    private fun op(env: Map<String, String> = emptyMap(), keychain: Keychain? = this.keychain, cli: String = this.cli.path) =
+    fun op(env: Map<String, String> = emptyMap(), keychain: Keychain? = this.keychain, cli: String = this.cli.path) =
         OnePassword(dir, { env }, keychain, cli)
 
-    @Test
-    fun readsReferencesWithTheTokenInTheEnvironment() = runTest {
-        keychain.token = "ops_good"
-        val op = op()
-        assertEquals("hunter2", op.resolve("op://Kinuvo/GitHub/password", "r"))
-        assertEquals("s2", op.resolve("op://Kinuvo/My API/Prod%2Fkey", "r"))
-        assertEquals("could not read secret", assertFailsWith<IllegalStateException> { op.resolve("op://Kinuvo/GitHub/nope", "r") }.message?.removePrefix("[ERROR] "))
-        assertFalse(File(dir, "args").readText().contains("ops_good"))
-    }
-
-    @Test
-    fun connectKeepsOnlyATokenThatSignsIn() = runTest {
-        val op = op()
-        assertFailsWith<IllegalArgumentException> { op.connect("not a token") }
-        assertFailsWith<IllegalStateException> { op.connect("ops_bad") }
-        assertNull(keychain.token)
-        op.connect(" ops_good ")
-        assertEquals("ops_good", keychain.token)
-        assertTrue(op.status().let { it.connected && "1 vaults" in it.detail })
-        op.disconnect()
-        assertFalse(op.status().connected)
-    }
-
-    @Test
-    fun fallsBackToTheEnvironmentWithoutAKeychain() = runTest {
-        val op = op(env = mapOf("OP_SERVICE_ACCOUNT_TOKEN" to "ops_good"), keychain = null)
-        assertEquals("hunter2", op.resolve("op://Kinuvo/GitHub/password", "r"))
-        assertTrue(File(dir, ".env").path in op.status().tokenStorage)
-        assertTrue(File(dir, ".env").path in assertFailsWith<IllegalStateException> { op.disconnect() }.message!!)
-    }
-
-    @Test
-    fun browsesNamesNotValues() = runTest {
-        keychain.token = "ops_good"
-        val op = op()
-        assertEquals(listOf(SecretEntry("Kinuvo")), op.browse(emptyList()))
-        assertEquals(listOf(SecretEntry("GitHub", "login"), SecretEntry("My API", "api_credential")), op.browse(listOf("Kinuvo")))
-        val fields = op.browse(listOf("Kinuvo", "My API"))
-        assertEquals(listOf("username", "Prod/key"), fields.map { it.name })
-        assertFalse(fields.toString().contains("s2"))
-    }
-
-    @Test
-    fun reportsAMissingCli() = runTest {
-        val status = op(cli = File(dir, "absent").path).status()
-        assertFalse(status.installed)
-        assertTrue("1password-cli" in status.detail)
-    }
-
-    private class FakeKeychain : Keychain {
+    class FakeKeychain : Keychain {
         var token: String? = null
         override val name = "Fake Keychain"
         override suspend fun read() = token
         override suspend fun write(token: String) { this.token = token }
         override suspend fun delete() { token = null }
+    }
+}
+
+val OnePasswordTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    testFixture { OnePasswordTestFixture() } closeWith { deleteTemporaryDirectories() } asContextForEach {
+        test("reads references with the token in the environment", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    keychain.token = "ops_good"
+                    val op = op()
+                    assertEquals("hunter2", op.resolve("op://Kinuvo/GitHub/password", "r"))
+                    assertEquals("s2", op.resolve("op://Kinuvo/My API/Prod%2Fkey", "r"))
+                    assertEquals("could not read secret", assertFailsWith<IllegalStateException> { op.resolve("op://Kinuvo/GitHub/nope", "r") }.message?.removePrefix("[ERROR] "))
+                    assertFalse(File(dir, "args").readText().contains("ops_good"))
+                }
+            }
+        }
+
+        test("connect keeps only a token that signs in", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    val op = op()
+                    assertFailsWith<IllegalArgumentException> { op.connect("not a token") }
+                    assertFailsWith<IllegalStateException> { op.connect("ops_bad") }
+                    assertNull(keychain.token)
+                    op.connect(" ops_good ")
+                    assertEquals("ops_good", keychain.token)
+                    assertTrue(op.status().let { it.connected && "1 vaults" in it.detail })
+                    op.disconnect()
+                    assertFalse(op.status().connected)
+                }
+            }
+        }
+
+        test("falls back to the environment without a keychain", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    val op = op(env = mapOf("OP_SERVICE_ACCOUNT_TOKEN" to "ops_good"), keychain = null)
+                    assertEquals("hunter2", op.resolve("op://Kinuvo/GitHub/password", "r"))
+                    assertTrue(File(dir, ".env").path in op.status().tokenStorage)
+                    assertTrue(File(dir, ".env").path in assertFailsWith<IllegalStateException> { op.disconnect() }.message!!)
+                }
+            }
+        }
+
+        test("browses names not values", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    keychain.token = "ops_good"
+                    val op = op()
+                    assertEquals(listOf(SecretEntry("Kinuvo")), op.browse(emptyList()))
+                    assertEquals(listOf(SecretEntry("GitHub", "login"), SecretEntry("My API", "api_credential")), op.browse(listOf("Kinuvo")))
+                    val fields = op.browse(listOf("Kinuvo", "My API"))
+                    assertEquals(listOf("username", "Prod/key"), fields.map { it.name })
+                    assertFalse(fields.toString().contains("s2"))
+                }
+            }
+        }
+
+        test("reports a missing cli", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    val status = op(cli = File(dir, "absent").path).status()
+                    assertFalse(status.installed)
+                    assertTrue("1password-cli" in status.detail)
+                }
+            }
+        }
     }
 }

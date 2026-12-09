@@ -1,5 +1,9 @@
 package kinuvo.plugins.cua
 
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+
 import java.io.File
 import java.nio.file.Files
 import kinuvo.protocol.computer.ComputerRequest
@@ -7,8 +11,8 @@ import kinuvo.protocol.device.*
 import kotlinx.coroutines.*
 import kotlin.test.*
 
-class CuaDownloadTest {
-    @Test fun assets() {
+val CuaDownloadTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    test("assets") {
         val home = File("unused")
         for (platform in listOf(Platform.MacOS, Platform.Windows, Platform.Linux)) for (arch in listOf(Arch.X64, Arch.Arm64)) {
             val engine = assertNotNull(cuaDriverEngine(home, platform, arch))
@@ -20,12 +24,12 @@ class CuaDownloadTest {
         assertNull(cuaDriverEngine(home, Platform.Windows, Arch.Unknown))
     }
 
-    @Test fun discoveryWins() = runBlocking {
+    test("discovery wins") {
         val source = CuaDriverDownload(File("unused"), discover = { "installed" }, download = { error("must not download") })
         try { assertEquals("installed", source.resolve()) } finally { source.close() }
     }
 
-    @Test fun downloadingAndFailure() = runBlocking {
+    test("downloading and failure") {
         val gate = CompletableDeferred<Unit>()
         var calls = 0
         val source = CuaDriverDownload(File("unused"), discover = { null }, download = { calls++; gate.await(); error("offline") })
@@ -46,8 +50,8 @@ class CuaDownloadTest {
         } finally { source.close(); computer.close() }
     }
 
-    @Test fun downloadedMacDriver() = runBlocking {
-        if (currentPlatform != Platform.MacOS || System.getenv("KINUVO_CUA_DOWNLOAD_TEST") != "1") return@runBlocking
+    test("downloaded mac driver") {
+        if (currentPlatform != Platform.MacOS || System.getenv("KINUVO_CUA_DOWNLOAD_TEST") != "1") return@test
         val home = Files.createTempDirectory("kinuvo-cua-download-").toFile()
         val engine = assertNotNull(cuaDriverEngine(home))
         val source = CuaDriverDownload(home, discover = { null }, engine = engine, grant = {})

@@ -1,5 +1,15 @@
 package kinuvo.plugins.anytype
 
+import kinuvo.plugins.anytype.AnytypeKnowledgeSourceTestFixture.Companion.ANA
+import kinuvo.plugins.anytype.AnytypeKnowledgeSourceTestFixture.Companion.PAGE
+import kinuvo.plugins.anytype.AnytypeKnowledgeSourceTestFixture.Companion.TEMPLATE
+import kinuvo.plugins.anytype.AnytypeKnowledgeSourceTestFixture.Companion.PHOTO
+import kinuvo.plugins.anytype.AnytypeKnowledgeSourceTestFixture.Companion.REPORT
+
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.MockRequestHandleScope
@@ -10,320 +20,371 @@ import io.ktor.http.content.TextContent
 import kinuvo.server.plugin.BodyEdit
 import kinuvo.server.plugin.NoteEdit
 import kinuvo.protocol.session.MAX_ATTACHMENT_BYTES
-import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.*
 import kotlin.test.*
 
-class AnytypeKnowledgeSourceTest {
-    private val config = mapOf("apiKey" to "secret", "space" to "space-1")
-    private val anytype = FakeAnytype()
-    private val source = AnytypeKnowledgeSource({ config }, HttpClient(MockEngine { anytype.handle(this, it) }))
+private class AnytypeKnowledgeSourceTestFixture {
+    val config = mapOf("apiKey" to "secret", "space" to "space-1")
+    val anytype = FakeAnytype()
+    val source = AnytypeKnowledgeSource({ config }, HttpClient(MockEngine { anytype.handle(this, it) }))
 
-    @Test
-    fun schemaHasTheSpacesTypesAndUserProperties() = runTest {
-        val schema = source.schema()
-        assertEquals(listOf("profile", "page"), schema.types.map { it.key })
-        val human = schema.types.first()
-        assertEquals("Human", human.name)
-        assertEquals("Someone I know", human.description)
-        assertEquals(listOf("email", "status", "tag", "met", "friend", "company"), human.properties)
-        assertFalse(schema.open)
-        assertEquals(listOf("email", "status", "tag", "met", "friend", "company", "age"), schema.properties.map { it.key })
-        assertEquals("Status", schema.properties.single { it.key == "status" }.name)
-        assertEquals("select", schema.properties.single { it.key == "status" }.format)
-    }
-
-    @Test
-    fun searchFiltersByTypeAndKeepsSnippets() = runTest {
-        anytype.add(ANA, "profile", "Ana Lopez", text = "Met Ana at the climbing gym")
-        anytype.add(PAGE, "page", "Ana's party")
-        anytype.add(TEMPLATE, "template", "Ana template")
-        val all = source.search("ana")
-        assertEquals(listOf(ANA, PAGE), all.map { it.ref })
-        assertEquals("Met Ana at the climbing gym", all.first().snippet)
-        assertEquals(listOf(ANA), source.search("ana", "profile").map { it.ref })
-        assertEquals("""type IN ("profile")""", anytype.bodies("search").last()["filter"]!!.jsonPrimitive.content)
-        assertEquals(1, source.search("ana", limit = 1).size)
-    }
-
-    @Test
-    fun readsFilesLinkedFromBodies() = runTest {
-        anytype.add(PHOTO, "image", "Climbing wall", properties = mapOf("file_ext" to JsonPrimitive("jpg")))
-        anytype.files[PHOTO] = ContentType.Image.JPEG to byteArrayOf(1, 2, 3)
-        anytype.add(ANA, "profile", "Ana", blocks = listOf(
-            block("image", null, extra = mapOf("object_id" to JsonPrimitive(PHOTO), "name" to JsonPrimitive("Climbing wall"))),
-        ))
-        assertEquals("[[$PHOTO|Climbing wall]] (image)", source.read(ANA)!!.body)
-        val file = assertNotNull(source.file(PHOTO))
-        assertEquals("Climbing wall.jpg", file.name)
-        assertEquals("image/jpeg", file.mimeType)
-        assertContentEquals(byteArrayOf(1, 2, 3), file.bytes)
-        assertNull(source.file(PAGE))
-
-        anytype.add(REPORT, "file", "report.txt")
-        anytype.files[REPORT] = ContentType.Text.Plain to "hi".encodeToByteArray()
-        assertEquals("report.txt", source.file(REPORT)!!.name)
-        anytype.files[REPORT] = ContentType.Application.Pdf to ByteArray(MAX_ATTACHMENT_BYTES + 1)
-        assertFailsWith<IllegalArgumentException> { source.file(REPORT) }
-    }
-
-    @Test
-    fun readsNativeValuesAndCanonicalLinks() = runTest {
-        anytype.add(PAGE, "page", "CBRE")
-        anytype.add(ANA, "profile", "Ana", properties = mapOf(
-            "email" to JsonPrimitive("ana@example.org"), "status" to JsonArray(listOf(JsonPrimitive("Active"))),
-            "tag" to JsonArray(listOf(JsonPrimitive("friends"), JsonPrimitive("climbing"))), "friend" to JsonPrimitive(true),
-            "met" to JsonPrimitive("2026-10-04T00:00:00Z"), "company" to JsonArray(listOf(JsonPrimitive(PAGE))), "age" to JsonPrimitive(33),
-            "created_date" to JsonPrimitive("2026-10-01T00:00:00Z"), "tag2" to JsonNull,
-        ), blocks = listOf(
-            block("paragraph", "Works at <mention object_id=\"$PAGE\">CBRE</mention> and [the office](anytype://object?objectId=$PAGE&spaceId=space-1)"),
-            block("paragraph", ""),
-            block("heading_2", "Hobbies"),
-            block("bulleted_list_item", "Climbing"),
-            block("bulleted_list_item", "Indoor", indent = 1),
-            block("checkbox", "Call her", extra = mapOf("checked" to JsonPrimitive(true))),
-            block("link", null, extra = mapOf("object_id" to JsonPrimitive(PAGE))),
-        ))
-        val note = assertNotNull(source.read(ANA))
-        assertEquals("profile", note.type)
-        assertEquals("Ana", note.title)
-        assertEquals(mapOf("email" to "ana@example.org", "status" to "Active", "tag" to """["friends","climbing"]""", "friend" to "true",
-            "met" to "2026-10-04T00:00:00Z", "company" to """["$PAGE"]""", "age" to "33"), note.properties)
-        assertEquals("""
-            Works at [[$PAGE|CBRE]] and [[$PAGE|the office]]
-
-            ## Hobbies
-
-            - Climbing
-              - Indoor
-            - [x] Call her
-
-            [[$PAGE|CBRE]]
-        """.trimIndent(), note.body)
-        val requests = anytype.requests.size
-        assertNull(source.read("Ana"))
-        assertEquals(requests, anytype.requests.size)
-        assertNull(source.read("bafyreimissingmissingmissing"))
-    }
-
-    @Test
-    fun createsObjectsAndUndoArchivesThem() = runTest {
-        anytype.add(PAGE, "page", "CBRE")
-        val written = source.write(NoteEdit(null, "profile", "Ana", mapOf("tag" to """["friends"]""", "friend" to "true", "age" to "33", "email" to null),
-            listOf(BodyEdit.Append("Works at [[$PAGE|CBRE]]"))))
-        val post = anytype.bodies("objects").single()
-        assertFalse("formatVersion" in post)
-        assertEquals("Ana", post["name"]!!.jsonPrimitive.content)
-        assertEquals("profile", post["type"]!!.jsonPrimitive.content)
-        assertEquals("none", post["template"]!!.jsonPrimitive.content)
-        assertEquals(Json.parseToJsonElement("""{"tag":["friends"],"friend":true,"age":33}"""), post["properties"])
-        val note = written.note
-        assertEquals("Works at [[$PAGE|CBRE]]", note.body)
-        assertEquals("Works at <mention object_id=\"$PAGE\">CBRE</mention>", anytype.objects.getValue(note.ref).blocks.single()["text"]!!.jsonPrimitive.content)
-        assertEquals(true, written.undo.jsonObject["created"]!!.jsonPrimitive.boolean)
-        source.undo(written.undo)
-        assertNull(source.read(note.ref))
-        source.undo(written.undo)
-    }
-
-    @Test
-    fun createsFromATemplateAndAppendsUnderItsHeadings() = runTest {
-        anytype.add(TEMPLATE, "template", "Contact", properties = mapOf("target_type" to JsonPrimitive("profile"), "email" to JsonPrimitive("x@example.org")),
-            blocks = listOf(block("heading_2", "Notes"), block("heading_2", "Links")))
-        anytype.add("bafyreitemplate2000000000000", "template", "Contact", properties = mapOf("target_type" to JsonPrimitive("profile")))
-        assertEquals(listOf("Contact ($TEMPLATE)", "Contact (bafyreitemplate2000000000000)"), source.schema().types.first().templates)
-        val written = source.write(NoteEdit(null, "profile", "Ana", mapOf("email" to null), listOf(BodyEdit.Append("Climbs", "Notes")), "Contact ($TEMPLATE)"))
-        assertEquals(TEMPLATE, anytype.bodies("objects").single()["template"]!!.jsonPrimitive.content)
-        assertEquals("## Notes\n\nClimbs\n\n## Links", written.note.body)
-        assertEquals(emptyMap(), written.note.properties)
-        source.undo(written.undo)
-        assertNull(source.read(written.note.ref))
-    }
-
-    @Test
-    fun updatesPropertiesAndBodyAndUndoesExactly() = runTest {
-        anytype.add(PAGE, "page", "CBRE")
-        anytype.add(ANA, "profile", "Ana", properties = mapOf("email" to JsonPrimitive("ana@example.org"), "status" to JsonArray(listOf(JsonPrimitive("Active")))),
-            blocks = listOf(
-                block("paragraph", "Joined [cbre](https://cbre.com) in August, cbre is great"),
-                block("heading_2", "Work"),
-                block("bulleted_list_item", "Analyst"),
-                block("bulleted_list_item", "Promoted once", indent = 1),
-                block("paragraph", ""),
-                block("heading_2", "Notes"),
-                block("paragraph", "Likes <mention object_id=\"$PAGE\">CBRE</mention> coffee"),
-            ))
-        val before = anytype.objects.getValue(ANA).copy()
-        val written = source.write(NoteEdit(ANA, title = "Ana Lopez", set = mapOf("status" to "Away", "email" to null, "age" to "34"), body = listOf(
-            BodyEdit.Append("- Promoted in October", under = "Work"),
-            BodyEdit.Append("Likes climbing.", under = "Hobbies"),
-            BodyEdit.Link("CBRE", PAGE),
-            BodyEdit.Replace("[[$PAGE|CBRE]] coffee", "[[$PAGE|CBRE]] tea"),
-        )))
-        assertEquals("Ana Lopez", written.note.title)
-        assertEquals(mapOf("status" to "Away", "age" to "34"), written.note.properties)
-        assertEquals("""
-            Joined [cbre](https://cbre.com) in August, [[$PAGE|cbre]] is great
-
-            ## Work
-
-            - Analyst
-              - Promoted once
-            - Promoted in October
-
-            ## Notes
-
-            Likes [[$PAGE|CBRE]] tea
-
-            ## Hobbies
-
-            Likes climbing.
-        """.trimIndent(), written.note.body)
-        val set = anytype.patches().first().single()
-        assertEquals(Json.parseToJsonElement("""{"op":"set_properties","set":{"status":["Away"],"age":34,"name":"Ana Lopez"},"unset":["email"]}"""), set)
-        assertTrue(anytype.patchIfMatch.all { it != null })
-        assertEquals("Likes <mention object_id=\"$PAGE\">CBRE</mention> tea", anytype.objects.getValue(ANA).blocks.last { it["type"]!!.jsonPrimitive.content == "paragraph" && it["text"]!!.jsonPrimitive.content.startsWith("Likes <") }["text"]!!.jsonPrimitive.content)
-
-        source.undo(written.undo)
-        val after = anytype.objects.getValue(ANA)
-        assertEquals(before.properties, after.properties)
-        assertEquals(before.blocks, after.blocks)
-        source.undo(written.undo)
-    }
-
-    @Test
-    fun undoRefusesWhenTheObjectChangedSince() = runTest {
-        anytype.add(ANA, "profile", "Ana", blocks = listOf(block("paragraph", "Hello")))
-        val written = source.write(NoteEdit(ANA, body = listOf(BodyEdit.Append("World"))))
-        val ana = anytype.objects.getValue(ANA)
-        ana.properties += "email" to JsonPrimitive("ana@example.org")
-        ana.etag++
-        assertFailsWith<IllegalStateException> { source.undo(written.undo) }
-        assertEquals(2, ana.blocks.size)
-    }
-
-    @Test
-    fun undoOfCreatedNoteUsesTheCheckedETag() = runTest {
-        val written = source.write(NoteEdit(null, "profile", "Ana"))
-        anytype.beforeDelete = { it.etag++ }
-        assertFailsWith<IllegalStateException> { source.undo(written.undo) }
-        assertNotNull(source.read(written.note.ref))
-    }
-
-    @Test
-    fun undoesNewestFirst() = runTest {
-        anytype.add(ANA, "profile", "Ana", blocks = listOf(block("paragraph", "Hello")))
-        val first = source.write(NoteEdit(ANA, set = mapOf("email" to "ana@example.org"), body = listOf(BodyEdit.Append("World"))))
-        val second = source.write(NoteEdit(ANA, body = listOf(BodyEdit.Replace("World", "Everyone"))))
-        assertFailsWith<IllegalStateException> { source.undo(first.undo) }
-        source.undo(second.undo)
-        assertEquals(first.note, source.read(ANA))
-        source.undo(first.undo)
-        assertEquals("Hello", source.read(ANA)!!.body)
-        assertEquals(emptyMap(), source.read(ANA)!!.properties)
-    }
-
-    @Test
-    fun writesFailOnStaleETags() = runTest {
-        anytype.add(ANA, "profile", "Ana", blocks = listOf(block("paragraph", "Hello")))
-        anytype.bumpBeforePatch = true
-        val error = assertFailsWith<IllegalStateException> { source.write(NoteEdit(ANA, body = listOf(BodyEdit.Append("World")))) }
-        assertTrue("changed" in error.message!!)
-        assertEquals(1, anytype.objects.getValue(ANA).blocks.size)
-    }
-
-    @Test
-    fun failedEditsRollBackOnlyAgainstTheirSavedETag() = runTest {
-        anytype.add(ANA, "profile", "Ana", properties = mapOf("email" to JsonPrimitive("old@x.com")))
-        assertFailsWith<IllegalArgumentException> {
-            source.write(NoteEdit(ANA, set = mapOf("email" to "new@x.com"), body = listOf(BodyEdit.Replace("missing", "text"))))
-        }
-        assertEquals("old@x.com", anytype.objects.getValue(ANA).properties["email"]!!.jsonPrimitive.content)
-        assertTrue(anytype.patchIfMatch.all { it != null })
-
-        var patches = 0
-        anytype.beforePatch = { o ->
-            if (++patches == 2) {
-                o.properties += "email" to JsonPrimitive("user@x.com")
-                o.etag++
-            }
-        }
-        assertFailsWith<IllegalStateException> {
-            source.write(NoteEdit(ANA, set = mapOf("email" to "new@x.com"), body = listOf(BodyEdit.Append("Hello"))))
-        }
-        assertEquals("user@x.com", anytype.objects.getValue(ANA).properties["email"]!!.jsonPrimitive.content)
-        assertTrue(anytype.patchIfMatch.all { it != null })
-    }
-
-    @Test
-    fun reloadingAfterWriteDoesntAbsorbConcurrentEditsIntoUndo() = runTest {
-        anytype.add(ANA, "profile", "Ana")
-        anytype.afterPatch = { o ->
-            o.properties += "email" to JsonPrimitive("user@x.com")
-            o.etag++
-        }
-        assertFailsWith<IllegalStateException> { source.write(NoteEdit(ANA, set = mapOf("email" to "agent@x.com"))) }
-        assertEquals("user@x.com", anytype.objects.getValue(ANA).properties["email"]!!.jsonPrimitive.content)
-    }
-
-    @Test
-    fun snapshotsKeepRequestsInOneSpace() = runTest {
-        anytype.add(ANA, "profile", "Ana")
-        var options = config
-        val changing = AnytypeKnowledgeSource({ options }, HttpClient(MockEngine {
-            options = config + ("space" to "space-2")
-            anytype.handle(this, it)
-        }))
-        val captured = changing.snapshot()
-        assertEquals("Ana", captured.read(ANA)!!.title)
-        assertEquals("anytype:http://127.0.0.1:31009:space-1", captured.scope)
-        assertTrue(anytype.requests.all { it.first.url.encodedPath.startsWith("/v2/spaces/space-1/") })
-    }
-
-    @Test
-    fun replaceAndLinkRefuseWhatTheyCantDoInOneBlock() = runTest {
-        anytype.add(ANA, "profile", "Ana", blocks = listOf(block("paragraph", "Hello there"), block("paragraph", "Hello world")))
-        assertFailsWith<IllegalArgumentException> { source.write(NoteEdit(ANA, body = listOf(BodyEdit.Replace("Hello", "Hi")))) }
-        assertFailsWith<IllegalArgumentException> { source.write(NoteEdit(ANA, body = listOf(BodyEdit.Replace("there\n\nHello", "Hi")))) }
-        assertFailsWith<IllegalArgumentException> { source.write(NoteEdit(ANA, body = listOf(BodyEdit.Replace("Bye", "Hi")))) }
-        assertFailsWith<IllegalArgumentException> { source.write(NoteEdit(ANA, body = listOf(BodyEdit.Link("Paris", PAGE)))) }
-        assertFailsWith<IllegalArgumentException> { source.write(NoteEdit(ANA, set = mapOf("age" to "old"))) }
-        assertFailsWith<IllegalArgumentException> { source.write(NoteEdit(ANA, set = mapOf("created_date" to "2026-01-01"))) }
-        assertTrue(anytype.patches().isEmpty())
-    }
-
-    @Test
-    fun checksOptionsAndHidesTheKey() = runTest {
-        source.checkOptions(config)
-        source.checkOptions(config + ("url" to "https://anytype.example.org:31009"))
-        assertFailsWith<IllegalArgumentException> { source.checkOptions(mapOf("space" to "s")) }
-        assertFailsWith<IllegalArgumentException> { source.checkOptions(config + ("url" to "ftp://host")) }
-        assertFailsWith<IllegalArgumentException> { source.checkOptions(config + ("url" to "http://u:p@host")) }
-        assertFailsWith<IllegalArgumentException> { source.checkOptions(config + ("url" to "http://host/?q=1")) }
-        val failing = AnytypeKnowledgeSource({ config }, HttpClient(MockEngine { respond("""{"message":"Rejected key secret"}""", HttpStatusCode.Unauthorized) }))
-        val error = assertFailsWith<IllegalStateException> { failing.schema() }
-        assertFalse("secret" in error.message!!)
-        val closed = AnytypeKnowledgeSource({ config }, HttpClient(MockEngine { throw kotlinx.io.IOException("refused") }))
-        assertEquals(
-            "Can't reach Anytype at http://127.0.0.1:31009: open the Anytype app on the Server (its API only runs while it's open), or check the API URL",
-            assertFailsWith<IllegalStateException> { closed.schema() }.message,
-        )
-        assertEquals("anytype:http://127.0.0.1:31009:space-1", source.scope)
-    }
-
-    private fun block(type: String, text: String?, indent: Int = 0, extra: Map<String, JsonElement> = emptyMap()) = buildJsonObject {
+    fun block(type: String, text: String?, indent: Int = 0, extra: Map<String, JsonElement> = emptyMap()) = buildJsonObject {
         put("type", type)
         text?.let { put("text", it) }
         if (indent > 0) put("indent", indent)
         extra.forEach { (k, v) -> put(k, v) }
     }
 
-    private companion object {
+    companion object {
         const val ANA = "bafyreiana00000000000000000000"
         const val PAGE = "bafyreicbre0000000000000000000"
         const val TEMPLATE = "bafyreitemplate00000000000000"
         const val PHOTO = "bafyreiphoto000000000000000000"
         const val REPORT = "bafyreireport00000000000000000"
+    }
+}
+
+val AnytypeKnowledgeSourceTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    testFixture { AnytypeKnowledgeSourceTestFixture() } asContextForEach {
+        test("schema has the spaces types and user properties", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    val schema = source.schema()
+                    assertEquals(listOf("profile", "page"), schema.types.map { it.key })
+                    val human = schema.types.first()
+                    assertEquals("Human", human.name)
+                    assertEquals("Someone I know", human.description)
+                    assertEquals(listOf("email", "status", "tag", "met", "friend", "company"), human.properties)
+                    assertFalse(schema.open)
+                    assertEquals(listOf("email", "status", "tag", "met", "friend", "company", "age"), schema.properties.map { it.key })
+                    assertEquals("Status", schema.properties.single { it.key == "status" }.name)
+                    assertEquals("select", schema.properties.single { it.key == "status" }.format)
+                }
+            }
+        }
+
+        test("search filters by type and keeps snippets", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    anytype.add(ANA, "profile", "Ana Lopez", text = "Met Ana at the climbing gym")
+                    anytype.add(PAGE, "page", "Ana's party")
+                    anytype.add(TEMPLATE, "template", "Ana template")
+                    val all = source.search("ana")
+                    assertEquals(listOf(ANA, PAGE), all.map { it.ref })
+                    assertEquals("Met Ana at the climbing gym", all.first().snippet)
+                    assertEquals(listOf(ANA), source.search("ana", "profile").map { it.ref })
+                    assertEquals("""type IN ("profile")""", anytype.bodies("search").last()["filter"]!!.jsonPrimitive.content)
+                    assertEquals(1, source.search("ana", limit = 1).size)
+                }
+            }
+        }
+
+        test("reads files linked from bodies", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    anytype.add(PHOTO, "image", "Climbing wall", properties = mapOf("file_ext" to JsonPrimitive("jpg")))
+                    anytype.files[PHOTO] = ContentType.Image.JPEG to byteArrayOf(1, 2, 3)
+                    anytype.add(ANA, "profile", "Ana", blocks = listOf(
+                        block("image", null, extra = mapOf("object_id" to JsonPrimitive(PHOTO), "name" to JsonPrimitive("Climbing wall"))),
+                    ))
+                    assertEquals("[[$PHOTO|Climbing wall]] (image)", source.read(ANA)!!.body)
+                    val file = assertNotNull(source.file(PHOTO))
+                    assertEquals("Climbing wall.jpg", file.name)
+                    assertEquals("image/jpeg", file.mimeType)
+                    assertContentEquals(byteArrayOf(1, 2, 3), file.bytes)
+                    assertNull(source.file(PAGE))
+
+                    anytype.add(REPORT, "file", "report.txt")
+                    anytype.files[REPORT] = ContentType.Text.Plain to "hi".encodeToByteArray()
+                    assertEquals("report.txt", source.file(REPORT)!!.name)
+                    anytype.files[REPORT] = ContentType.Application.Pdf to ByteArray(MAX_ATTACHMENT_BYTES + 1)
+                    assertFailsWith<IllegalArgumentException> { source.file(REPORT) }
+                }
+            }
+        }
+
+        test("reads native values and canonical links", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    anytype.add(PAGE, "page", "CBRE")
+                    anytype.add(ANA, "profile", "Ana", properties = mapOf(
+                        "email" to JsonPrimitive("ana@example.org"), "status" to JsonArray(listOf(JsonPrimitive("Active"))),
+                        "tag" to JsonArray(listOf(JsonPrimitive("friends"), JsonPrimitive("climbing"))), "friend" to JsonPrimitive(true),
+                        "met" to JsonPrimitive("2026-10-04T00:00:00Z"), "company" to JsonArray(listOf(JsonPrimitive(PAGE))), "age" to JsonPrimitive(33),
+                        "created_date" to JsonPrimitive("2026-10-01T00:00:00Z"), "tag2" to JsonNull,
+                    ), blocks = listOf(
+                        block("paragraph", "Works at <mention object_id=\"$PAGE\">CBRE</mention> and [the office](anytype://object?objectId=$PAGE&spaceId=space-1)"),
+                        block("paragraph", ""),
+                        block("heading_2", "Hobbies"),
+                        block("bulleted_list_item", "Climbing"),
+                        block("bulleted_list_item", "Indoor", indent = 1),
+                        block("checkbox", "Call her", extra = mapOf("checked" to JsonPrimitive(true))),
+                        block("link", null, extra = mapOf("object_id" to JsonPrimitive(PAGE))),
+                    ))
+                    val note = assertNotNull(source.read(ANA))
+                    assertEquals("profile", note.type)
+                    assertEquals("Ana", note.title)
+                    assertEquals(mapOf("email" to "ana@example.org", "status" to "Active", "tag" to """["friends","climbing"]""", "friend" to "true",
+                        "met" to "2026-10-04T00:00:00Z", "company" to """["$PAGE"]""", "age" to "33"), note.properties)
+                    assertEquals("""
+                        Works at [[$PAGE|CBRE]] and [[$PAGE|the office]]
+
+                        ## Hobbies
+
+                        - Climbing
+                          - Indoor
+                        - [x] Call her
+
+                        [[$PAGE|CBRE]]
+                    """.trimIndent(), note.body)
+                    val requests = anytype.requests.size
+                    assertNull(source.read("Ana"))
+                    assertEquals(requests, anytype.requests.size)
+                    assertNull(source.read("bafyreimissingmissingmissing"))
+                }
+            }
+        }
+
+        test("creates objects and undo archives them", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    anytype.add(PAGE, "page", "CBRE")
+                    val written = source.write(NoteEdit(null, "profile", "Ana", mapOf("tag" to """["friends"]""", "friend" to "true", "age" to "33", "email" to null),
+                        listOf(BodyEdit.Append("Works at [[$PAGE|CBRE]]"))))
+                    val post = anytype.bodies("objects").single()
+                    assertFalse("formatVersion" in post)
+                    assertEquals("Ana", post["name"]!!.jsonPrimitive.content)
+                    assertEquals("profile", post["type"]!!.jsonPrimitive.content)
+                    assertEquals("none", post["template"]!!.jsonPrimitive.content)
+                    assertEquals(Json.parseToJsonElement("""{"tag":["friends"],"friend":true,"age":33}"""), post["properties"])
+                    val note = written.note
+                    assertEquals("Works at [[$PAGE|CBRE]]", note.body)
+                    assertEquals("Works at <mention object_id=\"$PAGE\">CBRE</mention>", anytype.objects.getValue(note.ref).blocks.single()["text"]!!.jsonPrimitive.content)
+                    assertEquals(true, written.undo.jsonObject["created"]!!.jsonPrimitive.boolean)
+                    source.undo(written.undo)
+                    assertNull(source.read(note.ref))
+                    source.undo(written.undo)
+                }
+            }
+        }
+
+        test("creates from a template and appends under its headings", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    anytype.add(TEMPLATE, "template", "Contact", properties = mapOf("target_type" to JsonPrimitive("profile"), "email" to JsonPrimitive("x@example.org")),
+                        blocks = listOf(block("heading_2", "Notes"), block("heading_2", "Links")))
+                    anytype.add("bafyreitemplate2000000000000", "template", "Contact", properties = mapOf("target_type" to JsonPrimitive("profile")))
+                    assertEquals(listOf("Contact ($TEMPLATE)", "Contact (bafyreitemplate2000000000000)"), source.schema().types.first().templates)
+                    val written = source.write(NoteEdit(null, "profile", "Ana", mapOf("email" to null), listOf(BodyEdit.Append("Climbs", "Notes")), "Contact ($TEMPLATE)"))
+                    assertEquals(TEMPLATE, anytype.bodies("objects").single()["template"]!!.jsonPrimitive.content)
+                    assertEquals("## Notes\n\nClimbs\n\n## Links", written.note.body)
+                    assertEquals(emptyMap(), written.note.properties)
+                    source.undo(written.undo)
+                    assertNull(source.read(written.note.ref))
+                }
+            }
+        }
+
+        test("updates properties and body and undoes exactly", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    anytype.add(PAGE, "page", "CBRE")
+                    anytype.add(ANA, "profile", "Ana", properties = mapOf("email" to JsonPrimitive("ana@example.org"), "status" to JsonArray(listOf(JsonPrimitive("Active")))),
+                        blocks = listOf(
+                            block("paragraph", "Joined [cbre](https://cbre.com) in August, cbre is great"),
+                            block("heading_2", "Work"),
+                            block("bulleted_list_item", "Analyst"),
+                            block("bulleted_list_item", "Promoted once", indent = 1),
+                            block("paragraph", ""),
+                            block("heading_2", "Notes"),
+                            block("paragraph", "Likes <mention object_id=\"$PAGE\">CBRE</mention> coffee"),
+                        ))
+                    val before = anytype.objects.getValue(ANA).copy()
+                    val written = source.write(NoteEdit(ANA, title = "Ana Lopez", set = mapOf("status" to "Away", "email" to null, "age" to "34"), body = listOf(
+                        BodyEdit.Append("- Promoted in October", under = "Work"),
+                        BodyEdit.Append("Likes climbing.", under = "Hobbies"),
+                        BodyEdit.Link("CBRE", PAGE),
+                        BodyEdit.Replace("[[$PAGE|CBRE]] coffee", "[[$PAGE|CBRE]] tea"),
+                    )))
+                    assertEquals("Ana Lopez", written.note.title)
+                    assertEquals(mapOf("status" to "Away", "age" to "34"), written.note.properties)
+                    assertEquals("""
+                        Joined [cbre](https://cbre.com) in August, [[$PAGE|cbre]] is great
+
+                        ## Work
+
+                        - Analyst
+                          - Promoted once
+                        - Promoted in October
+
+                        ## Notes
+
+                        Likes [[$PAGE|CBRE]] tea
+
+                        ## Hobbies
+
+                        Likes climbing.
+                    """.trimIndent(), written.note.body)
+                    val set = anytype.patches().first().single()
+                    assertEquals(Json.parseToJsonElement("""{"op":"set_properties","set":{"status":["Away"],"age":34,"name":"Ana Lopez"},"unset":["email"]}"""), set)
+                    assertTrue(anytype.patchIfMatch.all { it != null })
+                    assertEquals("Likes <mention object_id=\"$PAGE\">CBRE</mention> tea", anytype.objects.getValue(ANA).blocks.last { it["type"]!!.jsonPrimitive.content == "paragraph" && it["text"]!!.jsonPrimitive.content.startsWith("Likes <") }["text"]!!.jsonPrimitive.content)
+
+                    source.undo(written.undo)
+                    val after = anytype.objects.getValue(ANA)
+                    assertEquals(before.properties, after.properties)
+                    assertEquals(before.blocks, after.blocks)
+                    source.undo(written.undo)
+                }
+            }
+        }
+
+        test("undo refuses when the object changed since", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    anytype.add(ANA, "profile", "Ana", blocks = listOf(block("paragraph", "Hello")))
+                    val written = source.write(NoteEdit(ANA, body = listOf(BodyEdit.Append("World"))))
+                    val ana = anytype.objects.getValue(ANA)
+                    ana.properties += "email" to JsonPrimitive("ana@example.org")
+                    ana.etag++
+                    assertFailsWith<IllegalStateException> { source.undo(written.undo) }
+                    assertEquals(2, ana.blocks.size)
+                }
+            }
+        }
+
+        test("undo of created note uses the checked e tag", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    val written = source.write(NoteEdit(null, "profile", "Ana"))
+                    anytype.beforeDelete = { it.etag++ }
+                    assertFailsWith<IllegalStateException> { source.undo(written.undo) }
+                    assertNotNull(source.read(written.note.ref))
+                }
+            }
+        }
+
+        test("undoes newest first", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    anytype.add(ANA, "profile", "Ana", blocks = listOf(block("paragraph", "Hello")))
+                    val first = source.write(NoteEdit(ANA, set = mapOf("email" to "ana@example.org"), body = listOf(BodyEdit.Append("World"))))
+                    val second = source.write(NoteEdit(ANA, body = listOf(BodyEdit.Replace("World", "Everyone"))))
+                    assertFailsWith<IllegalStateException> { source.undo(first.undo) }
+                    source.undo(second.undo)
+                    assertEquals(first.note, source.read(ANA))
+                    source.undo(first.undo)
+                    assertEquals("Hello", source.read(ANA)!!.body)
+                    assertEquals(emptyMap(), source.read(ANA)!!.properties)
+                }
+            }
+        }
+
+        test("writes fail on stale e tags", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    anytype.add(ANA, "profile", "Ana", blocks = listOf(block("paragraph", "Hello")))
+                    anytype.bumpBeforePatch = true
+                    val error = assertFailsWith<IllegalStateException> { source.write(NoteEdit(ANA, body = listOf(BodyEdit.Append("World")))) }
+                    assertTrue("changed" in error.message!!)
+                    assertEquals(1, anytype.objects.getValue(ANA).blocks.size)
+                }
+            }
+        }
+
+        test("failed edits roll back only against their saved e tag", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    anytype.add(ANA, "profile", "Ana", properties = mapOf("email" to JsonPrimitive("old@x.com")))
+                    assertFailsWith<IllegalArgumentException> {
+                        source.write(NoteEdit(ANA, set = mapOf("email" to "new@x.com"), body = listOf(BodyEdit.Replace("missing", "text"))))
+                    }
+                    assertEquals("old@x.com", anytype.objects.getValue(ANA).properties["email"]!!.jsonPrimitive.content)
+                    assertTrue(anytype.patchIfMatch.all { it != null })
+
+                    var patches = 0
+                    anytype.beforePatch = { o ->
+                        if (++patches == 2) {
+                            o.properties += "email" to JsonPrimitive("user@x.com")
+                            o.etag++
+                        }
+                    }
+                    assertFailsWith<IllegalStateException> {
+                        source.write(NoteEdit(ANA, set = mapOf("email" to "new@x.com"), body = listOf(BodyEdit.Append("Hello"))))
+                    }
+                    assertEquals("user@x.com", anytype.objects.getValue(ANA).properties["email"]!!.jsonPrimitive.content)
+                    assertTrue(anytype.patchIfMatch.all { it != null })
+                }
+            }
+        }
+
+        test("reloading after write doesnt absorb concurrent edits into undo", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    anytype.add(ANA, "profile", "Ana")
+                    anytype.afterPatch = { o ->
+                        o.properties += "email" to JsonPrimitive("user@x.com")
+                        o.etag++
+                    }
+                    assertFailsWith<IllegalStateException> { source.write(NoteEdit(ANA, set = mapOf("email" to "agent@x.com"))) }
+                    assertEquals("user@x.com", anytype.objects.getValue(ANA).properties["email"]!!.jsonPrimitive.content)
+                }
+            }
+        }
+
+        test("snapshots keep requests in one space", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    anytype.add(ANA, "profile", "Ana")
+                    var options = config
+                    val changing = AnytypeKnowledgeSource({ options }, HttpClient(MockEngine {
+                        options = config + ("space" to "space-2")
+                        anytype.handle(this, it)
+                    }))
+                    val captured = changing.snapshot()
+                    assertEquals("Ana", captured.read(ANA)!!.title)
+                    assertEquals("anytype:http://127.0.0.1:31009:space-1", captured.scope)
+                    assertTrue(anytype.requests.all { it.first.url.encodedPath.startsWith("/v2/spaces/space-1/") })
+                }
+            }
+        }
+
+        test("replace and link refuse what they cant do in one block", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    anytype.add(ANA, "profile", "Ana", blocks = listOf(block("paragraph", "Hello there"), block("paragraph", "Hello world")))
+                    assertFailsWith<IllegalArgumentException> { source.write(NoteEdit(ANA, body = listOf(BodyEdit.Replace("Hello", "Hi")))) }
+                    assertFailsWith<IllegalArgumentException> { source.write(NoteEdit(ANA, body = listOf(BodyEdit.Replace("there\n\nHello", "Hi")))) }
+                    assertFailsWith<IllegalArgumentException> { source.write(NoteEdit(ANA, body = listOf(BodyEdit.Replace("Bye", "Hi")))) }
+                    assertFailsWith<IllegalArgumentException> { source.write(NoteEdit(ANA, body = listOf(BodyEdit.Link("Paris", PAGE)))) }
+                    assertFailsWith<IllegalArgumentException> { source.write(NoteEdit(ANA, set = mapOf("age" to "old"))) }
+                    assertFailsWith<IllegalArgumentException> { source.write(NoteEdit(ANA, set = mapOf("created_date" to "2026-01-01"))) }
+                    assertTrue(anytype.patches().isEmpty())
+                }
+            }
+        }
+
+        test("checks options and hides the key", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    source.checkOptions(config)
+                    source.checkOptions(config + ("url" to "https://anytype.example.org:31009"))
+                    assertFailsWith<IllegalArgumentException> { source.checkOptions(mapOf("space" to "s")) }
+                    assertFailsWith<IllegalArgumentException> { source.checkOptions(config + ("url" to "ftp://host")) }
+                    assertFailsWith<IllegalArgumentException> { source.checkOptions(config + ("url" to "http://u:p@host")) }
+                    assertFailsWith<IllegalArgumentException> { source.checkOptions(config + ("url" to "http://host/?q=1")) }
+                    val failing = AnytypeKnowledgeSource({ config }, HttpClient(MockEngine { respond("""{"message":"Rejected key secret"}""", HttpStatusCode.Unauthorized) }))
+                    val error = assertFailsWith<IllegalStateException> { failing.schema() }
+                    assertFalse("secret" in error.message!!)
+                    val closed = AnytypeKnowledgeSource({ config }, HttpClient(MockEngine { throw kotlinx.io.IOException("refused") }))
+                    assertEquals(
+                        "Can't reach Anytype at http://127.0.0.1:31009: open the Anytype app on the Server (its API only runs while it's open), or check the API URL",
+                        assertFailsWith<IllegalStateException> { closed.schema() }.message,
+                    )
+                    assertEquals("anytype:http://127.0.0.1:31009:space-1", source.scope)
+                }
+            }
+        }
     }
 }
 

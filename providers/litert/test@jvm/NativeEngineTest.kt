@@ -1,13 +1,18 @@
 package kinuvo.providers.litert
 
+import kinuvo.testing.onlyIfEnv
+
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+
 import kotlinx.coroutines.runBlocking
 import java.io.File
-import kotlin.test.Test
 import kotlin.test.assertTrue
 
-class NativeEngineTest {
-    @Test fun downloadsAndLoadsJni() = runBlocking {
-        val home = System.getenv("KINUVO_TEST_ENGINE_HOME")?.let(::File) ?: return@runBlocking
+val NativeEngineTest by testSuite(testConfig = TestConfig.testScope(false).onlyIfEnv("KINUVO_TEST_ENGINE_HOME", expected = null)) {
+    test("downloads and loads jni") {
+        val home = System.getenv("KINUVO_TEST_ENGINE_HOME")?.let(::File) ?: error("KINUVO_TEST_ENGINE_HOME must be configured")
         val engine = nativeEngine(home)
         engine.ensure {}
         assertTrue(engine.installed)

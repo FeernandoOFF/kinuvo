@@ -1,17 +1,21 @@
 package kinuvo.providers.codex
 
+import kinuvo.testing.onlyIfEnv
+
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+
 import kinuvo.testing.harness.*
 import ai.koog.prompt.streaming.StreamFrame
 import kinuvo.harness.AgentConfig
 import kinuvo.protocol.session.SessionEntry
 import kotlinx.coroutines.runBlocking
-import kotlin.test.Test
 import kotlin.test.assertTrue
 
-class CodexReasoningLiveTest {
-    @Test
-    fun replaysReasoningAcrossTurns() {
-        if (System.getenv("KINUVO_LIVE") != "1") return
+val CodexReasoningLiveTest by testSuite(testConfig = TestConfig.testScope(false).onlyIfEnv("KINUVO_LIVE")) {
+    test("replays reasoning across turns") {
+
         val model = openAIModel(AgentConfig(reasoning = "medium"), codexLLMClient(CodexAuth()))
         val history = mutableListOf<SessionEntry>(SessionEntry.UserMessage("How many primes are between 100 and 150? Answer with the number only."))
         runBlocking {

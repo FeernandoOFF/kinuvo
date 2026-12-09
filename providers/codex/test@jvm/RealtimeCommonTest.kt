@@ -1,23 +1,24 @@
 package kinuvo.providers.codex
 
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Instant
 
-class RealtimeCommonTest {
-    @Test
-    fun emptyAndExactBoundary() {
+val RealtimeCommonTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    test("empty and exact boundary") {
         assertEquals(listOf(""), contextAppendChunks(""))
         assertEquals(listOf("a".repeat(500)), contextAppendChunks("a".repeat(500)))
         assertEquals(listOf("a".repeat(500), "b"), contextAppendChunks("a".repeat(500) + "b"))
     }
 
-    @Test
-    fun preservesMultibyteCharactersAtBoundary() {
+    test("preserves multibyte characters at boundary") {
         for (character in listOf("é", "界", "😀")) {
             for (prefix in 497..500) {
                 val text = "a".repeat(prefix) + character.repeat(600)
@@ -29,16 +30,14 @@ class RealtimeCommonTest {
         }
     }
 
-    @Test
-    fun preservesLongAnswer() {
+    test("preserves long answer") {
         val text = "A long answer with spaces. 界😀\n".repeat(10_000)
         val chunks = contextAppendChunks(text)
         assertEquals(text, chunks.joinToString(""))
         assertTrue(chunks.all { it.isNotEmpty() && it.encodeToByteArray().size <= 500 })
     }
 
-    @Test
-    fun onlyRequestErrorsAreRecoverable() {
+    test("only request errors are recoverable") {
         fun recoverable(type: String, code: String) = recoverableRealtimeError(buildJsonObject {
             put("type", type)
             put("code", code)
@@ -54,8 +53,7 @@ class RealtimeCommonTest {
         }
     }
 
-    @Test
-    fun callFailuresAreReadable() {
+    test("call failures are readable") {
         val limit = """{"error":{"type":"usage_limit_reached","message":"The usage limit has been reached","plan_type":"plus","resets_at":1793934081,"eligible_promo":null,"limit_window_minutes":300,"resets_in_seconds":2953}}"""
         assertEquals("ChatGPT's usage limit is reached. It resets in 49 minutes.", callFailure(429, limit))
         fun resetsIn(seconds: Long) = callFailure(429, """{"error":{"type":"usage_limit_reached","resets_in_seconds":$seconds}}""")
@@ -76,8 +74,7 @@ class RealtimeCommonTest {
         assertEquals("Couldn't start the call (HTTP 500).", callFailure(500, "<html>"))
     }
 
-    @Test
-    fun realtimeErrorsShowTheirMessage() {
+    test("realtime errors show their message") {
         assertEquals("Session expired", realtimeErrorMessage(buildJsonObject { put("type", "invalid_request_error"); put("message", "Session expired") }))
         assertEquals("The call ended unexpectedly.", realtimeErrorMessage(buildJsonObject { put("type", "server_error") }))
     }
