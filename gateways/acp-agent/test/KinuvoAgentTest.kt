@@ -57,14 +57,18 @@ private class KinuvoAgentTestFixture {
                 scope.launch { session.updates.collect { updates.send(it.update) } }
                 session.prompt(listOf(ContentBlock.Text("hello")))
                 backend.started.await()
-                backend.state = backend.state.copy(phase = ExecutionPhase.RequiresAction, pending = listOf(approval))
+                backend.edit { it.copy(phase = ExecutionPhase.RequiresAction, pending = listOf(approval)) }
                 block(updates)
             } finally { server.close(); peer.close(); scope.cancel() }
         }
     }
 
     class FakeExecution : ExecutionDispatch {
-        @Volatile var state = ExecutionSnapshot(SessionId("s"))
+        private val current = java.util.concurrent.atomic.AtomicReference(ExecutionSnapshot(SessionId("s")))
+        var state: ExecutionSnapshot
+            get() = current.get()
+            set(value) = current.set(value)
+        fun edit(change: (ExecutionSnapshot) -> ExecutionSnapshot) { current.updateAndGet(change) }
         val answers = java.util.concurrent.CopyOnWriteArrayList<RespondParams>()
         val answered = Channel<RespondParams>(Channel.UNLIMITED)
         @Volatile var refuse = 0
@@ -77,22 +81,22 @@ private class KinuvoAgentTestFixture {
         val link = CompletableDeferred<Unit>()
         override suspend fun create(agentId: AgentId) = kinuvo.protocol.session.SessionInfo(SessionId("s"), agentId, "ACP")
         override suspend fun snapshot(agentId: AgentId, sessionId: SessionId) = state
-        override suspend fun send(params: SendParams): SendResult { state = state.copy(phase = ExecutionPhase.Running); started.complete(Unit); return SendResult(SessionId("s"), RunId("run"), "accepted") }
-        override suspend fun stop(sessionId: SessionId) { stopped.add(sessionId.value); state = state.copy(phase = ExecutionPhase.Idle) }
+        override suspend fun send(params: SendParams): SendResult { edit { it.copy(phase = ExecutionPhase.Running) }; started.complete(Unit); return SendResult(SessionId("s"), RunId("run"), "accepted") }
+        override suspend fun stop(sessionId: SessionId) { stopped.add(sessionId.value); edit { it.copy(phase = ExecutionPhase.Idle) } }
         override suspend fun answer(answer: RespondParams): Boolean {
             answers.add(answer)
             answered.send(answer)
             if (staleStage) {
-                if (answer.requestId == InteractionId("ask")) { state = state.copy(staged = state.staged + answer.requestId); throw IllegalArgumentException("already answered") }
+                if (answer.requestId == InteractionId("ask")) { edit { it.copy(staged = it.staged + answer.requestId) }; throw IllegalArgumentException("already answered") }
                 return true
             }
             if (answer.requestId == InteractionId("ask")) {
                 if (refuse-- > 0) throw IllegalArgumentException("refused")
                 if (keepPending) return true
-                state = state.copy(phase = ExecutionPhase.Running, pending = emptyList()); approval.complete(Unit); return true
+                edit { it.copy(phase = ExecutionPhase.Running, pending = emptyList()) }; approval.complete(Unit); return true
             }
             if (answer.requestId == InteractionId("link") && answers.count { it.requestId == answer.requestId } == 1) { link.complete(Unit); throw IllegalArgumentException("refused") }
-            state = state.copy(phase = ExecutionPhase.Running, pending = emptyList())
+            edit { it.copy(phase = ExecutionPhase.Running, pending = emptyList()) }
             when (answer.requestId) {
                 InteractionId("approval") -> approval.complete(Unit)
                 InteractionId("link") -> Unit
@@ -130,13 +134,13 @@ val KinuvoAgentTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         session.prompt(listOf(ContentBlock.Text("hello")))
                         backend.started.await()
                         assertEquals(ExecutionPhase.Running, backend.state.phase)
-                        backend.state = backend.state.copy(phase = ExecutionPhase.RequiresAction, pending = listOf(PendingInteraction.HarnessApproval(InteractionId("approval"), "Run", null, listOf(ExternalApprovalOption("allow_once", "Allow once", "allow_once")))))
+                        backend.edit { it.copy(phase = ExecutionPhase.RequiresAction, pending = listOf(PendingInteraction.HarnessApproval(InteractionId("approval"), "Run", null, listOf(ExternalApprovalOption("allow_once", "Allow once", "allow_once"))))) }
                         backend.approval.await()
-                        backend.state = backend.state.copy(phase = ExecutionPhase.RequiresAction, pending = listOf(PendingInteraction.Questions(InteractionId("form"), ToolCallId("tool"), "Name", listOf(Question("name", "Name")))))
+                        backend.edit { it.copy(phase = ExecutionPhase.RequiresAction, pending = listOf(PendingInteraction.Questions(InteractionId("form"), ToolCallId("tool"), "Name", listOf(Question("name", "Name"))))) }
                         backend.form.await()
                         assertEquals(mapOf("name" to listOf("Ada")), (backend.answers.last().answer as InteractionAnswer.Questions).answers)
                         assertEquals(InteractionAnswer.Harness(buildJsonObject { put("optionId", "allow_once") }), backend.answers.first().answer)
-                        backend.state = backend.state.copy(phase = ExecutionPhase.RequiresAction, pending = listOf(PendingInteraction.Connect(InteractionId("link"), ToolCallId("tool"), AgentId("native"), "service")))
+                        backend.edit { it.copy(phase = ExecutionPhase.RequiresAction, pending = listOf(PendingInteraction.Connect(InteractionId("link"), ToolCallId("tool"), AgentId("native"), "service"))) }
                         backend.link.await()
                         assertEquals(InteractionAnswer.Connect(false), backend.answers.last().answer)
                         while (backend.answers.count { it.requestId == InteractionId("link") } < 2) delay(50)
@@ -195,13 +199,13 @@ val KinuvoAgentTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val prompts = AtomicInteger()
                 val ticks = Channel<Unit>()
                 acp(backend, prompts, awaitPoll = { ticks.receive() }) { updates ->
-                    backend.state = backend.state.copy(pending = listOf(approval, second))
+                    backend.edit { it.copy(pending = listOf(approval, second)) }
                     ticks.send(Unit)
                     repeat(2) { backend.answered.receive() }
                     repeat(6) { ticks.send(Unit) }
                     assertTrue(backend.stopped.isEmpty(), "a staged answer must not stop the execution")
                     assertEquals(1, backend.answers.count { it.requestId == approval.id })
-                    backend.state = backend.state.copy(phase = ExecutionPhase.Idle, pending = emptyList(), staged = emptySet())
+                    backend.edit { it.copy(phase = ExecutionPhase.Idle, pending = emptyList(), staged = emptySet()) }
                     ticks.send(Unit)
                     while (true) { val update = updates.receive(); if (update is SessionUpdate.StateUpdate && (update.state as? StateUpdate.Idle)?.stopReason == StopReason.EndTurn) break }
                     assertTrue(backend.stopped.isEmpty())
@@ -217,10 +221,10 @@ val KinuvoAgentTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 acp(backend, prompts, awaitPoll = { ticks.receive() }) { updates ->
                     ticks.send(Unit)
                     backend.answered.receive()
-                    backend.state = backend.state.copy(staged = setOf(approval.id))
+                    backend.edit { it.copy(staged = setOf(approval.id)) }
                     repeat(5) { ticks.send(Unit) }
                     assertEquals(1, backend.answers.size, "a staged answer is not resent")
-                    backend.state = backend.state.copy(staged = emptySet())
+                    backend.edit { it.copy(staged = emptySet()) }
                     ticks.send(Unit)
                     backend.answered.receive()
                     assertEquals(1, prompts.get())
