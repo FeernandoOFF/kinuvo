@@ -5,6 +5,7 @@ plugins {
     id("org.jetbrains.kotlin.multiplatform")
     id("org.jetbrains.kotlin.plugin.serialization")
     id("kinuvo.base")
+    id("kinuvo.testballoon")
 }
 
 extensions.create<KinuvoKmpExtension>("kinuvo", project)

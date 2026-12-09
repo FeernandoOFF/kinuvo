@@ -5,6 +5,7 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
     `java-library`
     id("kinuvo.base")
+    id("kinuvo.testballoon")
 }
 
 val catalog = extensions.getByType<VersionCatalogsExtension>().named("libs")

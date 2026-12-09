@@ -1,4 +1,5 @@
 import org.gradle.api.artifacts.VersionCatalogsExtension
+import org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension
 import org.jetbrains.kotlin.gradle.dsl.KotlinMultiplatformExtension
 
 plugins {
@@ -19,4 +20,13 @@ plugins.withId("org.jetbrains.kotlin.multiplatform") {
 }
 plugins.withId("org.jetbrains.kotlin.jvm") {
     dependencies.add("testImplementation", catalog.findLibrary("testballoon-core").get())
+}
+
+afterEvaluate {
+    extensions.findByType<KotlinMultiplatformExtension>()?.sourceSets?.named("commonTest") {
+        kotlin.srcDir(rootProject.file("testing/test-support"))
+    }
+    extensions.findByType<KotlinJvmProjectExtension>()?.sourceSets?.named("test") {
+        kotlin.srcDir(rootProject.file("testing/test-support"))
+    }
 }

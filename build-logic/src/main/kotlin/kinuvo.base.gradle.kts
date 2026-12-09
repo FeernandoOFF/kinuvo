@@ -1,6 +1,6 @@
 // Shared by every module: JUnit Platform tests with the temp dir inside the checkout.
 tasks.withType<Test>().configureEach {
-    useJUnitPlatform()
+    useJUnitPlatform { includeEngines("de.infix.testBalloon") }
     // Skiko, QuickJS and the native speech libraries load native code.
     jvmArgs("--enable-native-access=ALL-UNNAMED")
     val tmp = rootProject.layout.buildDirectory.dir("test-tmp")

@@ -31,3 +31,6 @@ client/ui/avatars/
 
 libs/*/prebuilt/
 .gradle/
+
+# Generated TestBalloon browser-runner parameters
+**/karma.config.d/testBalloonParameters.js
