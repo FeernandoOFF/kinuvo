@@ -26,7 +26,11 @@ private class ArtifactsTestFixture {
     var now = 1L
     val artifacts = Artifacts(FileArtifacts(home.files.artifacts)) { now++ }
     val workspace = mapOf("out/chart.html" to "<svg/>")
-    val tool = ArtifactTool(home.agent, SessionId("s1"), artifacts) { workspace[it] ?: error("missing $it") }
+    val tool = ArtifactTool(home.agent, SessionId("s1"), artifacts, object : WorkspaceFiles {
+        override suspend fun text(path: String) = workspace[path] ?: error("missing $path")
+        override suspend fun bytes(path: String, maxBytes: Int) = text(path).encodeToByteArray()
+        override suspend fun list(path: String, limit: Int) = emptyList<String>()
+    })
 
     suspend fun call(vararg args: Pair<String, String>) = tool.execute(JsonObject(args.associate { (k, v) -> k to JsonPrimitive(v) }))
 
