@@ -34,3 +34,4 @@ libs/*/prebuilt/
 
 # Generated TestBalloon browser-runner parameters
 **/karma.config.d/testBalloonParameters.js
+__pycache__/
