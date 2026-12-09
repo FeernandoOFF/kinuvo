@@ -1,5 +1,9 @@
 package kinuvo.server
 
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+
 import ai.koog.prompt.streaming.StreamFrame
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.capability.ServerCapabilities
@@ -9,7 +13,6 @@ import kinuvo.testing.harness.scriptedModel
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.flow
-import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /**
@@ -19,8 +22,8 @@ import kotlin.test.assertEquals
  * This covers that replay end to end through the real built-in harness: the steered message's own entry must still
  * land after the turn it interrupted finished replying, and before that later turn's own reply - never pinned below it.
  */
-class SteeredTurnOrderingTest {
-    @Test fun steeredMessageThatMissesItsTurnStillPrecedesItsOwnReply() = runBlocking {
+val SteeredTurnOrderingTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    test("steered message that misses its turn still precedes its own reply") {
         withTimeout(15_000) {
             val fixture = RuntimeFixture()
             val started = Channel<Int>(Channel.UNLIMITED)

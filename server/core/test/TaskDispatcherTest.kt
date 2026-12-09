@@ -1,6 +1,9 @@
 package kinuvo.server
 
-import kotlin.test.AfterTest
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+
 import kinuvo.protocol.agent.AgentId
 import kotlin.time.Duration.Companion.seconds
 import kinuvo.testing.harness.*
@@ -28,17 +31,16 @@ import kotlinx.io.files.Path
 import kotlinx.io.files.SystemTemporaryDirectory
 import kotlin.uuid.Uuid
 import kinuvo.server.store.AgentFiles
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-class TaskDispatcherTest {
-    @AfterTest
+private class TaskDispatcherTestFixture {
+
     fun cleanup() = runBlocking { scope.coroutineContext[kotlinx.coroutines.Job]?.cancelAndJoin(); harness.close(); kinuvo.server.plugin.deleteTree(home) }
-    private val home = Path(SystemTemporaryDirectory, "harness-tasks-${Uuid.random()}")
-    private var finish = true
-    private var fail = false
-    private val model = scriptedModel { prompt, tools ->
+    val home = Path(SystemTemporaryDirectory, "harness-tasks-${Uuid.random()}")
+    var finish = true
+    var fail = false
+    val model = scriptedModel { prompt, tools ->
         val history = prompt.messages
         assertTrue(tools.any { it.name == "tasks" })
         val prompt = history.filterIsInstance<Message.User>().first().textContent()
@@ -51,63 +53,70 @@ class TaskDispatcherTest {
             StreamFrame.ToolCallComplete("c1", "tasks", """{"action":"update","id":"$id","status":"done"}"""), StreamFrame.End(),
         ) else flowOf(StreamFrame.TextDelta("On it."), StreamFrame.End())
     }
-    private val harness = runBlocking { testRuntime(ServerInstallation.assemble(AgentFiles(home)), modelFactory = { model }) }
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val runs = Runs(harness.log, scope, harness.native)
-    private val dispatcher = TaskDispatcher(harness, runs, scope)
+    val harness = runBlocking { testRuntime(ServerInstallation.assemble(AgentFiles(home)), modelFactory = { model }) }
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    val runs = Runs(harness.log, scope, harness.native)
+    val dispatcher = TaskDispatcher(harness, runs, scope)
+}
 
-    @Test
-    fun agentsWorkOnReadyTasks() = runBlocking {
-        val agent = harness.store.agents().single()
-        harness.store.saveConfig(agent, agent.config.copy(tools = emptyList()))
-        val done = harness.tasks.create("Renew passport", notes = "Original instructions", assignee = AgentId("default"))
-        finish = false
-        dispatcher.tick()
-        awaitCondition("the first run to finish") { harness.tasks.get(done.id).let { it.status != TaskStatus.InProgress && it.sessionIds.isNotEmpty() } }
-        assertEquals(TaskStatus.Waiting, harness.tasks.get(done.id).status)
-        assertEquals("Original instructions\n\n${agent.name}: On it.", harness.tasks.get(done.id).notes)
+val TaskDispatcherTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    testFixture { TaskDispatcherTestFixture() } closeWith { cleanup() } asContextForEach {
+        test("agents work on ready tasks") {
+            with(it) {
+                val agent = harness.store.agents().single()
+                harness.store.saveConfig(agent, agent.config.copy(tools = emptyList()))
+                val done = harness.tasks.create("Renew passport", notes = "Original instructions", assignee = AgentId("default"))
+                finish = false
+                dispatcher.tick()
+                awaitCondition("the first run to finish") { harness.tasks.get(done.id).let { it.status != TaskStatus.InProgress && it.sessionIds.isNotEmpty() } }
+                assertEquals(TaskStatus.Waiting, harness.tasks.get(done.id).status)
+                assertEquals("Original instructions\n\n${agent.name}: On it.", harness.tasks.get(done.id).notes)
 
-        harness.tasks.update(done.id, status = TaskStatus.Todo)
-        finish = true
-        dispatcher.tick()
-        awaitCondition("the second run to finish") { harness.tasks.get(done.id).sessionIds.let { it.size >= 2 && !runs.isActive(it.last()) } }
-        val task = harness.tasks.all(includeDone = true).single()
-        assertEquals(TaskStatus.Done, task.status)
-        assertEquals("Original instructions\n\n${agent.name}: On it.\n\n${agent.name}: On it.", task.notes)
-        assertTrue(harness.tasks.all().isEmpty())
+                harness.tasks.update(done.id, status = TaskStatus.Todo)
+                finish = true
+                dispatcher.tick()
+                awaitCondition("the second run to finish") { harness.tasks.get(done.id).sessionIds.let { it.size >= 2 && !runs.isActive(it.last()) } }
+                val task = harness.tasks.all(includeDone = true).single()
+                assertEquals(TaskStatus.Done, task.status)
+                assertEquals("Original instructions\n\n${agent.name}: On it.\n\n${agent.name}: On it.", task.notes)
+                assertTrue(harness.tasks.all().isEmpty())
 
-        harness.tasks.create("Unassigned", assignee = AgentId(""))
-        dispatcher.tick()
-        assertTrue(harness.tasks.all().single().sessionIds.isEmpty())
-    }
-
-    @Test
-    fun failedRunsKeepPartialRepliesInTheSession() = runBlocking {
-        val agent = harness.store.agents().single()
-        harness.store.saveConfig(agent, agent.config.copy(tools = emptyList()))
-        val task = harness.tasks.create("Research", notes = "Original instructions", assignee = AgentId("default"))
-        fail = true
-        dispatcher.tick()
-        awaitCondition("the run to finish") { harness.tasks.get(task.id).sessionIds.let { it.isNotEmpty() && !runs.isActive(it.last()) } }
-        assertEquals(TaskStatus.Waiting, harness.tasks.get(task.id).status)
-        assertEquals("Original instructions", harness.tasks.get(task.id).notes)
-    }
-
-    @Test
-    fun runsCountWhilePreparingAndReleaseWhenPreparationFails() = runBlocking {
-        val agent = harness.store.agents().first()
-        val session = harness.newSession(agent)
-        val preparing = kotlinx.coroutines.CompletableDeferred<Unit>()
-        val failing = object : ExecutionFactory {
-            override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession { preparing.await(); error("no session") }
+                harness.tasks.create("Unassigned", assignee = AgentId(""))
+                dispatcher.tick()
+                assertTrue(harness.tasks.all().single().sessionIds.isEmpty())
+            }
         }
-        val failingRuns = Runs(harness.log, scope, failing)
-        val started = scope.async {
-            kotlin.runCatching { failingRuns.start(agent, session.id, ExecutionInput("hi")) }
+
+        test("failed runs keep partial replies in the session") {
+            with(it) {
+                val agent = harness.store.agents().single()
+                harness.store.saveConfig(agent, agent.config.copy(tools = emptyList()))
+                val task = harness.tasks.create("Research", notes = "Original instructions", assignee = AgentId("default"))
+                fail = true
+                dispatcher.tick()
+                awaitCondition("the run to finish") { harness.tasks.get(task.id).sessionIds.let { it.isNotEmpty() && !runs.isActive(it.last()) } }
+                assertEquals(TaskStatus.Waiting, harness.tasks.get(task.id).status)
+                assertEquals("Original instructions", harness.tasks.get(task.id).notes)
+            }
         }
-        awaitCondition("the run to be counted", 5.seconds) { failingRuns.activity.value.runs == 1 }
-        preparing.complete(Unit)
-        assertTrue(started.await().isFailure)
-        assertEquals(0, failingRuns.activity.value.runs)
+
+        test("runs count while preparing and release when preparation fails") {
+            with(it) {
+                val agent = harness.store.agents().first()
+                val session = harness.newSession(agent)
+                val preparing = kotlinx.coroutines.CompletableDeferred<Unit>()
+                val failing = object : ExecutionFactory {
+                    override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession { preparing.await(); error("no session") }
+                }
+                val failingRuns = Runs(harness.log, scope, failing)
+                val started = scope.async {
+                    kotlin.runCatching { failingRuns.start(agent, session.id, ExecutionInput("hi")) }
+                }
+                awaitCondition("the run to be counted", 5.seconds) { failingRuns.activity.value.runs == 1 }
+                preparing.complete(Unit)
+                assertTrue(started.await().isFailure)
+                assertEquals(0, failingRuns.activity.value.runs)
+            }
+        }
     }
 }

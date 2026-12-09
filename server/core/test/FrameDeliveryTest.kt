@@ -1,5 +1,9 @@
 package kinuvo.server
 
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+
 import kinuvo.server.rpc.serverRoutes
 import kinuvo.server.devices.*
 import kinuvo.protocol.*
@@ -12,8 +16,8 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlin.test.*
 
-class FrameDeliveryTest {
-    @Test fun validScreenAcksDoNotConsumeTheRequestAllowance() = runBlocking {
+val FrameDeliveryTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    test("valid screen acks do not consume the request allowance") {
         val requests = Channel<Frame>(Channel.UNLIMITED)
         val responses = Channel<Frame.Response>(Channel.UNLIMITED)
         val frames = Channel<ScreenFrame>(Channel.UNLIMITED)
@@ -65,7 +69,7 @@ class FrameDeliveryTest {
         } finally { serving.cancelAndJoin(); runtime.close() }
     }
 
-    @Test fun incompatibleProtocolsAreRejectedBeforeAuthentication() = runBlocking {
+    test("incompatible protocols are rejected before authentication") {
         for (params in listOf("""{"device":"legacy"}""", """{"device":"previous","protocolVersion":${ProtocolVersion.Current - 1}}""", """{"device":"future","protocolVersion":${ProtocolVersion.Current + 1}}""")) {
             val requests = Channel<Frame>(Channel.UNLIMITED)
             val response = CompletableDeferred<Frame.Response>()
@@ -93,7 +97,7 @@ class FrameDeliveryTest {
         }
     }
 
-    @Test fun aNewerDeviceSpeaksTheNewestVersionBothSpeak() = runBlocking {
+    test("a newer device speaks the newest version both speak") {
         val requests = Channel<Frame>(Channel.UNLIMITED)
         val response = CompletableDeferred<Frame.Response>()
         val auth = object : PeerRegistry {
@@ -117,7 +121,7 @@ class FrameDeliveryTest {
         } finally { serving.cancelAndJoin(); runtime.close() }
     }
 
-    @Test fun failedWriterClosesConnectionEvenWhenIncomingRemainsOpen() = runBlocking {
+    test("failed writer closes connection even when incoming remains open") {
         val requests = Channel<Frame>(Channel.UNLIMITED)
         val closed = CompletableDeferred<Unit>()
         val auth = object : PeerRegistry {

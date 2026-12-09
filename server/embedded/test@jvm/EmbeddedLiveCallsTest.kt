@@ -1,5 +1,9 @@
 package kinuvo.server.embedded
 
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+
 import kinuvo.client.KinuvoClient
 import kinuvo.protocol.Api
 import kinuvo.providers.codex.CodexAuth
@@ -11,21 +15,18 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemTemporaryDirectory
 import java.util.Base64
-import kotlin.test.AfterTest
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.hours
 import kotlin.uuid.Uuid
 
 /** A phone's Server offers Device-held live calls through the shared Codex provider once ChatGPT is signed in. */
-class EmbeddedLiveCallsTest {
-    private val home = Path(SystemTemporaryDirectory, "kinuvo-live-calls-${Uuid.random()}")
+private class EmbeddedLiveCallsTestFixture {
+    val home = Path(SystemTemporaryDirectory, "kinuvo-live-calls-${Uuid.random()}")
 
-    @AfterTest
     fun cleanup() { deleteTree(home) }
 
-    private fun keychain(signedIn: Boolean) = object : Keychain {
+    fun keychain(signedIn: Boolean) = object : Keychain {
         val payload = Base64.getUrlEncoder().withoutPadding().encodeToString("""{"exp":${(Clock.System.now() + 1.hours).epochSeconds}}""".toByteArray())
         var token: String? = """{"auth_mode":"chatgpt","tokens":{"id_token":"id","access_token":"h.$payload.s","refresh_token":"r","account_id":"acct"}}""".takeIf { signedIn }
         override val name = "test"
@@ -34,7 +35,7 @@ class EmbeddedLiveCallsTest {
         override suspend fun delete() { token = null }
     }
 
-    private fun liveCalls(signedIn: Boolean): Boolean = runBlocking {
+    fun liveCalls(signedIn: Boolean): Boolean = runBlocking {
         withTimeout(10_000) {
             val files = AgentFiles(home)
             val providers = sharedProviders(files, embeddedKeys(files), CodexAuth(store = keychain(signedIn)), { ByteArray(0) })
@@ -46,10 +47,20 @@ class EmbeddedLiveCallsTest {
             } finally { app.close(); server.close() }
         }
     }
+}
 
-    @Test
-    fun signedInOwnersGetLiveCalls() = assertEquals(true, liveCalls(signedIn = true))
+val EmbeddedLiveCallsTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    testFixture { EmbeddedLiveCallsTestFixture() } closeWith { cleanup() } asContextForEach {
+        test("signed in owners get live calls") {
+            with(it) {
+                assertEquals(true, liveCalls(signedIn = true))
+            }
+        }
 
-    @Test
-    fun signedOutOwnersDoNot() = assertEquals(false, liveCalls(signedIn = false))
+        test("signed out owners do not") {
+            with(it) {
+                assertEquals(false, liveCalls(signedIn = false))
+            }
+        }
+    }
 }

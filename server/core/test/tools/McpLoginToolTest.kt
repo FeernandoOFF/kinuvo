@@ -1,5 +1,11 @@
 package kinuvo.server.tools
 
+import kinuvo.server.tools.McpLoginToolTestFixture.FakeRun
+
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+
 import kinuvo.harness.Agent
 import kinuvo.harness.ExecutionBroker
 import kinuvo.harness.ExecutionFactory
@@ -28,16 +34,15 @@ import kinuvo.server.plugin.Tool
 import kinuvo.server.plugin.ToolRun
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlin.test.*
 
 /** [McpLogin]'s own business logic (site lookup, verifying after sign-in, message wording), driven with a fake [ToolRun]. */
-class McpLoginToolTest {
-    private var test = McpTestResult(tools = listOf("search", "fetch"))
-    private val mcp = object : McpManagement {
+private class McpLoginToolTestFixture {
+    var test = McpTestResult(tools = listOf("search", "fetch"))
+    inner class McpFixture : McpManagement  {
         override suspend fun mcpServers(agent: Agent) = listOf(McpServerInfo("server-1", url = "https://mcp.example.com/sse"))
         override suspend fun saveMcp(p: SaveMcpParams, createOnly: Boolean) = error("Not used")
         override suspend fun removeMcp(p: McpParams) = error("Not used")
@@ -47,8 +52,9 @@ class McpLoginToolTest {
         override suspend fun logoutMcp(p: McpParams) = error("Not used")
         override suspend fun removeAgent(id: AgentId) {}
     }
+    val mcp = McpFixture()
 
-    private class FakeRun(private val answer: InteractionAnswer.Connect) : ToolRun {
+    class FakeRun(private val answer: InteractionAnswer.Connect) : ToolRun {
         var requested: Triple<AgentId, String, String?>? = null
         override val tools = emptyList<ToolSpec>()
         override suspend fun call(name: String, args: String) = error("Not used")
@@ -58,12 +64,12 @@ class McpLoginToolTest {
         }
     }
 
-    private fun args(name: String) = buildJsonObject { put("name", name) }
+    fun args(name: String) = buildJsonObject { put("name", name) }
 
-    private suspend fun mcpLoginTool(): Tool {
+    suspend fun mcpLoginTool(): Tool {
         val plugin = object : ServerPlugin {
             override val definition = PluginDefinition("test-mcp", "Test MCP")
-            override val mcp: McpManagement = this@McpLoginToolTest.mcp
+            override val mcp: McpManagement = this@McpLoginToolTestFixture.mcp
         }
         val fixture = RuntimeFixture(plugins = listOf(plugin))
         val harness = fixture.runtime()
@@ -77,36 +83,60 @@ class McpLoginToolTest {
         val scope = AgentManageScope(fixture.agent.id, null)
         return AgentManageTools(management).tools(scope).first { it.descriptor.name == ToolNames.MCP_LOGIN }
     }
+}
 
-    @Test fun connectedSignInVerifiesAndReportsToolCount() = runTest {
-        val tool = mcpLoginTool()
-        val run = FakeRun(InteractionAnswer.Connect(true))
-        val result = tool.execute(args("server-1"), "call-1", run)
-        assertEquals("mcp.example.com", run.requested?.third)
-        assertEquals("server-1", run.requested?.second)
-        assertEquals("Signed in to 'server-1': 2 tools: search, fetch", result)
-    }
+val McpLoginToolTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    testFixture { McpLoginToolTestFixture() } asContextForEach {
+        test("connected sign in verifies and reports tool count", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    val tool = mcpLoginTool()
+                    val run = FakeRun(InteractionAnswer.Connect(true))
+                    val result = tool.execute(args("server-1"), "call-1", run)
+                    assertEquals("mcp.example.com", run.requested?.third)
+                    assertEquals("server-1", run.requested?.second)
+                    assertEquals("Signed in to 'server-1': 2 tools: search, fetch", result)
+                }
+            }
+        }
 
-    @Test fun verifyingFailsAfterSignIn() = runTest {
-        test = McpTestResult(error = "still unauthorized")
-        val result = mcpLoginTool().execute(args("server-1"), "call-1b", FakeRun(InteractionAnswer.Connect(true)))
-        assertEquals("Signed in to 'server-1', but it still fails: still unauthorized", result)
-    }
+        test("verifying fails after sign in", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    test = McpTestResult(error = "still unauthorized")
+                    val result = mcpLoginTool().execute(args("server-1"), "call-1b", FakeRun(InteractionAnswer.Connect(true)))
+                    assertEquals("Signed in to 'server-1', but it still fails: still unauthorized", result)
+                }
+            }
+        }
 
-    @Test fun skippedSignInReportsSkip() = runTest {
-        val result = mcpLoginTool().execute(args("server-1"), "call-2", FakeRun(InteractionAnswer.Connect(false)))
-        assertEquals("The user skipped the sign-in.", result)
-    }
+        test("skipped sign in reports skip", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    val result = mcpLoginTool().execute(args("server-1"), "call-2", FakeRun(InteractionAnswer.Connect(false)))
+                    assertEquals("The user skipped the sign-in.", result)
+                }
+            }
+        }
 
-    @Test fun failedSignInReportsError() = runTest {
-        val result = mcpLoginTool().execute(args("server-1"), "call-3", FakeRun(InteractionAnswer.Connect(false, "denied")))
-        assertEquals("Couldn't sign in to 'server-1': denied", result)
-    }
+        test("failed sign in reports error", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    val result = mcpLoginTool().execute(args("server-1"), "call-3", FakeRun(InteractionAnswer.Connect(false, "denied")))
+                    assertEquals("Couldn't sign in to 'server-1': denied", result)
+                }
+            }
+        }
 
-    @Test fun unknownServerFailsWithoutAskingTheUser() = runTest {
-        val run = FakeRun(InteractionAnswer.Connect(true))
-        val result = mcpLoginTool().execute(args("missing"), "call-4", run)
-        assertEquals("No MCP server named 'missing'; check mcp_list.", result)
-        assertNull(run.requested)
+        test("unknown server fails without asking the user", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    val run = FakeRun(InteractionAnswer.Connect(true))
+                    val result = mcpLoginTool().execute(args("missing"), "call-4", run)
+                    assertEquals("No MCP server named 'missing'; check mcp_list.", result)
+                    assertNull(run.requested)
+                }
+            }
+        }
     }
 }

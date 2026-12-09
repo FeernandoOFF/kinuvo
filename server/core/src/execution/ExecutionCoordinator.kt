@@ -59,13 +59,15 @@ class ExecutionCoordinator(
     suspend fun join(id: SessionId) { lock.withLock { turns[id] }?.done?.await() }
 
     @OptIn(DelicateCoroutinesApi::class)
-    private suspend fun finish(agent: AgentId, id: SessionId, lost: Boolean) {
-        val (turn, cancelled, rejected) = lock.withLock {
-            val turn = turns[id] ?: return
+    private suspend fun finish(agent: AgentId, id: SessionId, lost: Boolean, terminal: AgentEvent.ExecutionPhaseChanged) {
+        val finishing = lock.withLock {
+            val turn = turns[id] ?: return@withLock null
             if (turn.finishing) return
             turn.finishing = true
             Triple(turn, turn.cancelled, turn.rejected)
         }
+        if (finishing == null) { log.publish(agent, id, terminal); return }
+        val (turn, cancelled, rejected) = finishing
         scope.launch(start = CoroutineStart.ATOMIC) {
             try {
                 if (rejected && !cancelled && !lost) return@launch
@@ -74,7 +76,10 @@ class ExecutionCoordinator(
                     ?: if (lost) "Harness connection lost" else null
                 onFinish(agent, id, cancelled || (completion as? AgentEvent.RunFinished)?.cancelled == true, error)
             } finally {
-                withContext(NonCancellable) { release(id, turn) }
+                withContext(NonCancellable) {
+                    release(id, turn)
+                    log.publish(agent, id, terminal)
+                }
             }
         }
     }
@@ -229,7 +234,8 @@ class ExecutionCoordinator(
                         if (current.generation == initial.generation && revision == observed && current.checkpoint.isEmpty()) current.copy(draft = draft) else current
                     }
                 }
-                log.publish(r.agentId, id, event)
+                val terminal = event is AgentEvent.ExecutionPhaseChanged && event.phase in setOf(ExecutionPhase.Idle, ExecutionPhase.Lost)
+                if (!terminal) log.publish(r.agentId, id, event)
                 if (event is AgentEvent.ExecutionPhaseChanged) {
                     if (event.phase == ExecutionPhase.Running || event.phase == ExecutionPhase.RequiresAction) {
                         lock.withLock {
@@ -238,7 +244,7 @@ class ExecutionCoordinator(
                         }
                     }
                     if (event.phase == ExecutionPhase.Idle || event.phase == ExecutionPhase.Lost)
-                        finish(r.agentId, id, event.phase == ExecutionPhase.Lost)
+                        finish(r.agentId, id, event.phase == ExecutionPhase.Lost, event)
                     if (event.phase == ExecutionPhase.Lost) scope.launch { releaseLost(id, initial.generation); readinessChanged() }
                 }
             }
