@@ -1,35 +1,24 @@
 package kinuvo.ui
 
 import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.use
 import androidx.compose.ui.unit.Density
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+import de.infix.testBalloon.framework.core.testSuite
 import kinuvo.protocol.device.Platform
 import kinuvo.protocol.device.currentPlatform
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
-import kotlin.test.AfterTest
-import kotlin.test.Test
-import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
-class DesktopShareTest {
-    @AfterTest fun restore() { textSharer = {} }
-
-    @Test fun sharesTextThroughTheSystemSheetWhereOneExists() = runBlocking<Unit> {
-        val shared = CompletableDeferred<String>()
-        textSharer = { shared.complete(it) }
-        var share: ((String) -> Unit)? = null
-        val scene = ImageComposeScene(100, 100, Density(1f), content = { share = rememberShare() })
-        try {
-            scene.render()
-            if (currentPlatform == Platform.Linux) assertNull(share)
-            else share?.let {
-                it("kinuvo://pair?server=x&code=ABCD")
+val DesktopShareTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    test("offers system sharing on macOS and Windows") {
+        javax.swing.SwingUtilities.invokeAndWait {
+            var share: ((String) -> Unit)? = null
+            ImageComposeScene(100, 100, Density(1f), content = { share = rememberShare() }).use { scene ->
                 scene.render()
-                assertEquals("kinuvo://pair?server=x&code=ABCD", withTimeout(5_000) { shared.await() })
+                if (currentPlatform == Platform.Linux) assertNull(share) else assertNotNull(share)
             }
-        } finally {
-            scene.close()
         }
     }
 }

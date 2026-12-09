@@ -82,3 +82,16 @@ kotlin {
         }
     }
 }
+
+val jvmTests = tasks.named<Test>("jvmTest") {
+    filter.excludeTestsMatching("*Gallery*")
+}
+
+tasks.register<Test>("screenshotGallery") {
+    group = "verification"
+    description = "Renders the optional screenshot gallery into build/screens"
+    testClassesDirs = jvmTests.get().testClassesDirs
+    classpath = jvmTests.get().classpath
+    filter.includeTestsMatching("*Gallery*")
+    outputs.dir(layout.buildDirectory.dir("screens"))
+}

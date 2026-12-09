@@ -1,13 +1,17 @@
 package kinuvo.ui
 
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import java.net.URI
 import kotlin.test.*
 
-class ProviderLoopbackTest {
-    @Test fun catchesCallbackWithStateOnTheSelectedPort() = runBlocking {
+val ProviderLoopbackTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    test("catches callback with state on the selected port") {
         var redirect = ""
         val callback = providerLoopbackSignIn(
             authorize = { uri -> redirect = uri; "https://auth.test/?state=expected" },
@@ -15,7 +19,7 @@ class ProviderLoopbackTest {
             open = {
                 launch(Dispatchers.IO) {
                     java.net.Socket("127.0.0.1", URI(redirect).port).use {
-                        Thread.sleep(1200)
+                        assertEquals(-1, it.getInputStream().read(), "an idle connection is closed before the next callback")
                     }
                     java.net.Socket("127.0.0.1", URI(redirect).port).use {
                         it.getOutputStream().write(("GET /" + "x".repeat(20_000)).toByteArray())
