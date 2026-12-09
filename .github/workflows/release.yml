@@ -117,7 +117,7 @@ jobs:
           security import "$certificate" -k "$keychain" -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" >/dev/null
           security list-keychains -d user -s "$keychain"
-          identity=$(security find-identity -v -p codesigning "$keychain" | sed -nE 's/.*\) ([0-9A-F]+) "Developer ID Application:.*"/\1/p')
+          identity=$(security find-identity -v -p codesigning "$keychain" | sed -nE 's/.*\) [0-9A-F]+ "(Developer ID Application: .*)"/\1/p')
           if [ -z "$identity" ] || [[ "$identity" == *$'\n'* ]]; then
             echo 'Import a .p12 containing exactly one valid Developer ID Application identity and its private key.' >&2
             exit 1

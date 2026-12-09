@@ -84,6 +84,7 @@ nucleus.application {
         linux {
             iconFile.set(file("icons/Kinuvo.png"))
             packageName = "kinuvo-desktop"
+            debMaintainer = "Kinuvo <FeernandoOFF@users.noreply.github.com>"
             shortcut = true
         }
         windows {
