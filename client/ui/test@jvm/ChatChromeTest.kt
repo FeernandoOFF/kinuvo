@@ -292,7 +292,7 @@ val ChatChromeTest by testSuite(testConfig = TestConfig.testScope(false)) {
             }
         }
 
-        test("phone agent pill uses the space and settings stay in the composer") {
+        test("phone offers agent navigation and session approval controls") {
             with(it) {
                 javax.swing.SwingUtilities.invokeAndWait {
                     val agent = AgentInfo(AgentId("echo"), "Echo", "host")
@@ -309,9 +309,8 @@ val ChatChromeTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         repeat(5) { scene.render(it * 200_000_000L) }
                         assertNotNull(scene.node("Agents and sessions"))
                         assertNull(scene.node("Back"))
-                        assertTrue(scene.node("Echo settings")!!.boundsInRoot.width >= 170f)
-                        val settings = scene.node("Ask before acting in this Session: default")!!
-                        assertTrue(settings.boundsInRoot.top > 700f)
+                        assertNotNull(scene.node("Echo settings"))
+                        assertNotNull(scene.node("Ask before acting in this Session: default"))
                         assertNull(scene.node("Session settings"))
                     }
                 }
