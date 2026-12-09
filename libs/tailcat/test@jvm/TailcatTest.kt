@@ -13,6 +13,7 @@ import kinuvo.protocol.device.TailcatPayload
 import kinuvo.client.tailcatConnection
 import kinuvo.server.NetworkListener
 import kinuvo.server.NetworkSecurity
+import kinuvo.testing.onlyIfEnv
 import kinuvo.testing.server.TestServer
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -22,9 +23,8 @@ import java.net.SocketTimeoutException
 import java.nio.file.Files
 import kotlin.test.*
 
-val TailcatAbiTest by testSuite(testConfig = TestConfig.testScope(false)) {
+val TailcatAbiTest by testSuite(testConfig = TestConfig.testScope(false).onlyIfEnv("KINUVO_TAILCAT_CHECK_ABI")) {
     test("native library accepts calls") {
-        if (System.getenv("KINUVO_TAILCAT_CHECK_ABI") != "1") return
         assertEquals("""{"error":"unknown method"}""", nativeCall()("invalid", "{}"))
     }
 }
