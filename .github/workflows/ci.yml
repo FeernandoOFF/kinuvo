@@ -92,11 +92,11 @@ jobs:
       matrix:
         include:
           - suite: ui-settings
-            tasks: :client:ui:jvmTest --tests kinuvo.ui.e2e.SettingsFlowTest --tests kinuvo.ui.e2e.ExternalFlowTest
+            tasks: :client:ui:jvmTest --tests kinuvo.ui.e2e.SettingsFlowTest* --tests kinuvo.ui.e2e.ExternalFlowTest*
           - suite: ui-sessions
-            tasks: :client:ui:jvmTest --tests kinuvo.ui.e2e.SessionFlowTest --tests kinuvo.ui.e2e.ShowcaseFlowTest
+            tasks: :client:ui:jvmTest --tests kinuvo.ui.e2e.SessionFlowTest*
           - suite: ui-rest
-            tasks: :client:ui:jvmTest -Pkinuvo.test.exclude=kinuvo.ui.e2e.SettingsFlowTest,kinuvo.ui.e2e.ExternalFlowTest,kinuvo.ui.e2e.SessionFlowTest,kinuvo.ui.e2e.ShowcaseFlowTest
+            tasks: :client:ui:jvmTest -Pkinuvo.test.exclude=kinuvo.ui.e2e.SettingsFlowTest*,kinuvo.ui.e2e.ExternalFlowTest*,kinuvo.ui.e2e.SessionFlowTest*
           - suite: server
             tasks: :server:jvm:test :server:embedded:jvmTest :server:core:jvmTest :plugins:browser:jvmTest :apps:cli:test
           - suite: rest
@@ -111,7 +111,31 @@ jobs:
       - if: matrix.suite == 'server'
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Run JVM tests
-        run: ./gradlew $TASKS --continue --console=plain -Dorg.gradle.parallel=true -Dorg.gradle.workers.max=3
+        run: |
+          (
+            sleep 1200
+            mkdir -p build/thread-dumps
+            jcmd -l | while read -r pid description; do
+              case "$description" in
+                *GradleWorkerMain*|*GradleDaemon*)
+                  jcmd "$pid" Thread.print -l > "build/thread-dumps/$pid.txt" 2>&1 || true
+                  cat "build/thread-dumps/$pid.txt"
+                  ;;
+              esac
+            done
+          ) &
+          watchdog=$!
+          trap 'kill "$watchdog" 2>/dev/null || true' EXIT
+          ./gradlew $TASKS --continue --console=plain -Dorg.gradle.parallel=true -Dorg.gradle.workers.max=3
+      - name: Report discovered test counts
+        if: always()
+        run: python3 scripts/test-counts.py
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: thread-dumps-${{ matrix.suite }}
+          path: build/thread-dumps
+          if-no-files-found: ignore
       - if: always() && startsWith(matrix.suite, 'ui-')
         uses: actions/upload-artifact@v4
         with:
