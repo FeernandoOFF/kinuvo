@@ -33,7 +33,12 @@ import com.agentclientprotocol.model.v2.SessionUpdate
 private class KinuvoAgentTestFixture {
     val approval = PendingInteraction.HarnessApproval(InteractionId("ask"), "Run", null, listOf(ExternalApprovalOption("allow_once", "Allow once", "allow_once")))
 
-    fun acp(backend: FakeExecution, prompts: AtomicInteger, awaitPoll: suspend () -> Unit = { delay(100) }, block: suspend (Channel<SessionUpdate>) -> Unit) = runBlocking {
+    suspend fun acp(backend: FakeExecution, prompts: AtomicInteger, awaitPoll: suspend () -> Unit = { delay(100) }, block: suspend (Channel<SessionUpdate>) -> Unit) {
+        try { acpWithin(backend, prompts, awaitPoll, block) }
+        catch (e: TimeoutCancellationException) { throw AssertionError("Timed out at '${backend.step}': ${backend.state}, answered ${backend.answers.map { it.requestId.value }}, stopped ${backend.stopped}", e) }
+    }
+
+    private suspend fun acpWithin(backend: FakeExecution, prompts: AtomicInteger, awaitPoll: suspend () -> Unit, block: suspend (Channel<SessionUpdate>) -> Unit) {
         withTimeout(15000) {
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
             val toAgent = Channel<String>(Channel.UNLIMITED)
@@ -56,6 +61,7 @@ private class KinuvoAgentTestFixture {
                 val updates = Channel<SessionUpdate>(Channel.UNLIMITED)
                 scope.launch { session.updates.collect { updates.send(it.update) } }
                 session.prompt(listOf(ContentBlock.Text("hello")))
+                backend.step = "started"
                 backend.started.await()
                 backend.edit { it.copy(phase = ExecutionPhase.RequiresAction, pending = listOf(approval)) }
                 block(updates)
@@ -69,6 +75,7 @@ private class KinuvoAgentTestFixture {
             get() = current.get()
             set(value) = current.set(value)
         fun edit(change: (ExecutionSnapshot) -> ExecutionSnapshot) { current.updateAndGet(change) }
+        @Volatile var step = "setup"
         val answers = java.util.concurrent.CopyOnWriteArrayList<RespondParams>()
         val answered = Channel<RespondParams>(Channel.UNLIMITED)
         @Volatile var refuse = 0
@@ -200,13 +207,18 @@ val KinuvoAgentTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val ticks = Channel<Unit>()
                 acp(backend, prompts, awaitPoll = { ticks.receive() }) { updates ->
                     backend.edit { it.copy(pending = listOf(approval, second)) }
+                    backend.step = "first poll"
                     ticks.send(Unit)
+                    backend.step = "both answered"
                     repeat(2) { backend.answered.receive() }
+                    backend.step = "later polls"
                     repeat(6) { ticks.send(Unit) }
                     assertTrue(backend.stopped.isEmpty(), "a staged answer must not stop the execution")
                     assertEquals(1, backend.answers.count { it.requestId == approval.id })
                     backend.edit { it.copy(phase = ExecutionPhase.Idle, pending = emptyList(), staged = emptySet()) }
+                    backend.step = "idle poll"
                     ticks.send(Unit)
+                    backend.step = "end turn"
                     while (true) { val update = updates.receive(); if (update is SessionUpdate.StateUpdate && (update.state as? StateUpdate.Idle)?.stopReason == StopReason.EndTurn) break }
                     assertTrue(backend.stopped.isEmpty())
                 }
