@@ -144,7 +144,8 @@ jobs:
             format=$(basename "$directory")
             cp "$directory"Kinuvo-desktop-* desktop-out/ 2>/dev/null || true
             for feed in "$directory"latest*.yml; do
-              [ -f "$feed" ] && cp "$feed" "desktop-out/feeds/${format}-$(basename "$feed")"
+              # Runner-unique names: both Linux architectures write the same feed names, and artifacts merge into one directory.
+              [ -f "$feed" ] && cp "$feed" "desktop-out/feeds/${RUNNER_OS}-${RUNNER_ARCH}-${format}-$(basename "$feed")"
             done
           done
           ls desktop-out desktop-out/feeds
