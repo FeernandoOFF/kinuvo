@@ -5,6 +5,7 @@ import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
 
 import kinuvo.testing.harness.TemporaryDirectories
+import kinuvo.testing.onlyIfEnv
 import kotlinx.coroutines.runBlocking
 import java.io.File
 import kotlin.test.assertEquals
@@ -31,9 +32,8 @@ val ContainerBackendTest by testSuite(testConfig = TestConfig.testScope(false)) 
             }
         }
 
-        test("runs in isolated container with workspace mounted") {
+        test("runs in isolated container with workspace mounted", testConfig = TestConfig.onlyIfEnv("KINUVO_CONTAINER")) {
             with(it) {
-                if (System.getenv("KINUVO_CONTAINER") != "1") return
                 val ws = temporaryDirectories.create("harness-cws").toFile().canonicalFile
                 File(ws, "host.txt").writeText("from host")
                 val id = "test-${System.nanoTime()}"

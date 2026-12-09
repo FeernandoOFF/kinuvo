@@ -30,3 +30,6 @@ afterEvaluate {
         kotlin.srcDir(rootProject.file("testing/test-support"))
     }
 }
+
+// A module whose only suites are env-gated Live checks discovers no tests when they are disabled.
+tasks.withType<Test>().configureEach { failOnNoDiscoveredTests = false }

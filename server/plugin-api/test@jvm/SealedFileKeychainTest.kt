@@ -1,6 +1,6 @@
 package kinuvo.server.plugin
 
-import kinuvo.server.plugin.SealedFileKeychainTestFixture.Companion.newKey
+import kinuvo.server.plugin.SealedFileKeychainTestFixture.AesSealer.Companion.newKey
 
 import kinuvo.server.plugin.SealedFileKeychainTestFixture.AesSealer
 
