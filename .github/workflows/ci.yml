@@ -80,7 +80,7 @@ jobs:
         shell: bash
         env:
           KINUVO_TAILCAT_CHECK_ABI: '1'
-        run: ./gradlew :libs:tailcat:jvmTest --tests kinuvo.tailcat.TailcatAbiTest --console=plain
+        run: ./gradlew :libs:tailcat:jvmTest --tests "kinuvo.tailcat.TailcatAbiTest*" --console=plain
 
   tests:
     needs: changes
