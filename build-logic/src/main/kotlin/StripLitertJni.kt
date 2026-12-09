@@ -28,7 +28,8 @@ abstract class StripLitertJni : TransformAction<TransformParameters.None> {
             ZipOutputStream(outputs.file(jar.name).outputStream()).use { out ->
                 for (entry in source.entries()) {
                     if (entry.name.startsWith("com/google/ai/edge/litertlm/jni/") || signature.matches(entry.name)) continue
-                    out.putNextEntry(ZipEntry(entry.name))
+                    // Fixed times keep the output byte-identical across cache misses.
+                    out.putNextEntry(ZipEntry(entry.name).apply { time = entry.time })
                     source.getInputStream(entry).use { it.copyTo(out) }
                     out.closeEntry()
                 }
