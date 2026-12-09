@@ -2,6 +2,7 @@ package kinuvo.server.jvm
 
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
+import kinuvo.testing.onlyIfEnv
 import de.infix.testBalloon.framework.core.testScope
 
 import kinuvo.testing.harness.TemporaryDirectories
@@ -23,9 +24,8 @@ private class CodexExecLiveTestFixture {
 
 val CodexExecLiveTest by testSuite(testConfig = TestConfig.testScope(false)) {
     testFixture { CodexExecLiveTestFixture() } closeWith { deleteTemporaryDirectories() } asContextForEach {
-        test("writes and runs in host workspace") {
+        test("writes and runs in host workspace", testConfig = TestConfig.onlyIfEnv("KINUVO_LIVE")) {
             with(it) {
-                if (System.getenv("KINUVO_LIVE") != "1") return@test
                 val home = temporaryDirectories.create("harness-live-exec").toFile()
                 val ws = temporaryDirectories.create("harness-ws").toFile().canonicalFile
                 val harness = JvmAgentRuntime(Path(home.path))

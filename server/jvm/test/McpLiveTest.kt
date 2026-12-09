@@ -2,6 +2,7 @@ package kinuvo.server.jvm
 
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
+import kinuvo.testing.onlyIfEnv
 import de.infix.testBalloon.framework.core.testScope
 
 import kinuvo.testing.harness.TemporaryDirectories
@@ -29,9 +30,8 @@ private class McpLiveTestFixture {
 
 val McpLiveTest by testSuite(testConfig = TestConfig.testScope(false)) {
     testFixture { McpLiveTestFixture() } closeWith { deleteTemporaryDirectories() } asContextForEach {
-        test("lists and calls stdio server tools") {
+        test("lists and calls stdio server tools", testConfig = TestConfig.onlyIfEnv("KINUVO_LIVE")) {
             with(it) {
-                if (System.getenv("KINUVO_LIVE") != "1") return@test
                 val file = Files.createTempFile("mcp", ".json").toFile().apply { writeText(config) }
                 val manager = McpManager(listOf(Path(file.path)))
                 runBlocking {
@@ -47,9 +47,8 @@ val McpLiveTest by testSuite(testConfig = TestConfig.testScope(false)) {
             }
         }
 
-        test("codex uses mcp tool") {
+        test("codex uses mcp tool", testConfig = TestConfig.onlyIfEnv("KINUVO_LIVE")) {
             with(it) {
-                if (System.getenv("KINUVO_LIVE") != "1") return@test
                 val home = temporaryDirectories.create("harness-live-mcp").toFile()
                 File(home, "mcp.json").writeText(config.replace("\"args\"", "\"includeTools\": [\"echo\"], \"args\""))
                 val harness = JvmAgentRuntime(Path(home.path))

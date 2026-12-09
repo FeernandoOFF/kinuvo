@@ -2,6 +2,7 @@ package kinuvo.providers.litert
 
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
+import kinuvo.testing.onlyIfEnv
 import de.infix.testBalloon.framework.core.testScope
 
 import kinuvo.testing.harness.TemporaryDirectories
@@ -28,9 +29,9 @@ private class LiteRtModelTestFixture {
 
 val LiteRtModelTest by testSuite(testConfig = TestConfig.testScope(false)) {
     testFixture { LiteRtModelTestFixture() } closeWith { deleteTemporaryDirectories() } asContextForEach {
-        test("calls a tool then answers with its result") {
+        test("calls a tool then answers with its result", testConfig = TestConfig.onlyIfEnv("KINUVO_TEST_LITERT_MODEL", expected = null)) {
             with(it) {
-                val file = System.getenv("KINUVO_TEST_LITERT_MODEL")?.let(::File) ?: return@test
+                val file = File(System.getenv("KINUVO_TEST_LITERT_MODEL"))
                 val home = temporaryDirectories.create("kinuvo-litert").toFile()
                 try {
                     val model = localModels.single { it.id == "qwen3-0.6b" }
@@ -55,9 +56,8 @@ val LiteRtModelTest by testSuite(testConfig = TestConfig.testScope(false)) {
             }
         }
 
-        test("closing stops a download") {
+        test("closing stops a download", testConfig = TestConfig.onlyIfEnv("KINUVO_TEST_LITERT_MODEL", expected = null)) {
             with(it) {
-                if (System.getenv("KINUVO_TEST_LITERT_MODEL") == null) return@test
                 val home = temporaryDirectories.create("kinuvo-litert-close").toFile()
                 try {
                     val provider = LiteRtProvider(home)

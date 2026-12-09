@@ -2,6 +2,7 @@ package kinuvo.plugins.voice
 
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
+import kinuvo.testing.onlyIfEnv
 import de.infix.testBalloon.framework.core.testScope
 
 import kinuvo.testing.harness.TemporaryDirectories
@@ -88,9 +89,8 @@ val ModelStoreTest by testSuite(testConfig = TestConfig.testScope(false)) {
             }
         }
 
-        test("pinned downloads verify extract and remove and cancellation cleans staging") {
+        test("pinned downloads verify extract and remove and cancellation cleans staging", testConfig = TestConfig.onlyIfEnv("KINUVO_TEST_LOCAL_VOICE_DOWNLOADS")) {
             with(it) {
-                if (System.getenv("KINUVO_TEST_LOCAL_VOICE_DOWNLOADS") != "1") return@test
                 val root = temporaryDirectories.create("kinuvo-voice-model-test").toFile()
                 val values = mutableMapOf<String, String>()
                 val prefs = object : VoicePreferences {

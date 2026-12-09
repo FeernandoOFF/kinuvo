@@ -2,6 +2,7 @@ package kinuvo.server.jvm
 
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
+import kinuvo.testing.onlyIfEnv
 import de.infix.testBalloon.framework.core.testScope
 
 import kinuvo.testing.harness.TemporaryDirectories
@@ -30,9 +31,8 @@ private class ServerVoiceTestFixture {
 
 val ServerVoiceTest by testSuite(testConfig = TestConfig.testScope(false)) {
     testFixture { ServerVoiceTestFixture() } closeWith { deleteTemporaryDirectories() } asContextForEach {
-        test("real server downloads cancels and runs native inference") {
+        test("real server downloads cancels and runs native inference", testConfig = TestConfig.onlyIfEnv("KINUVO_TEST_SERVER_VOICE_INFERENCE")) {
             with(it) {
-                if (System.getenv("KINUVO_TEST_SERVER_VOICE_INFERENCE") != "1") return@test
                 val home = temporaryDirectories.create("server-voice-inference").toFile()
                 val jar = System.getenv("KINUVO_TEST_VOICE_JAR")
                 val server = if (jar == null) JvmServerHost(JvmAgentRuntime(Path(home.path))) else null

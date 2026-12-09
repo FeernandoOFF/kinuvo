@@ -2,6 +2,7 @@ package kinuvo.server.jvm
 
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
+import kinuvo.testing.onlyIfEnv
 import de.infix.testBalloon.framework.core.testScope
 
 import kinuvo.testing.harness.TemporaryDirectories
@@ -22,9 +23,8 @@ private class CodexSkillsLiveTestFixture {
 
 val CodexSkillsLiveTest by testSuite(testConfig = TestConfig.testScope(false)) {
     testFixture { CodexSkillsLiveTestFixture() } closeWith { deleteTemporaryDirectories() } asContextForEach {
-        test("manual skill chains into model skill") {
+        test("manual skill chains into model skill", testConfig = TestConfig.onlyIfEnv("KINUVO_LIVE")) {
             with(it) {
-                if (System.getenv("KINUVO_LIVE") != "1") return@test
                 val home = temporaryDirectories.create("harness-live-skills").toFile()
                 fun skill(name: String, text: String) = File(home, "skills/$name").apply { mkdirs() }.resolve("SKILL.md").writeText(text)
                 skill("grill-me", "---\nname: grill-me\ndescription: Grill the user about a plan\ndisable-model-invocation: true\n---\n\nCall the Skill tool with \"grilling\".\n")

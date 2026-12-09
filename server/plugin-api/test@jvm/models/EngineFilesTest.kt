@@ -2,6 +2,7 @@ package kinuvo.server.plugin.models
 
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
+import kinuvo.testing.onlyIfEnv
 import de.infix.testBalloon.framework.core.testScope
 
 import kinuvo.testing.harness.TemporaryDirectories
@@ -21,9 +22,9 @@ private class EngineFilesTestFixture {
 
 val EngineFilesTest by testSuite(testConfig = TestConfig.testScope(false)) {
     testFixture { EngineFilesTestFixture() } closeWith { deleteTemporaryDirectories() } asContextForEach {
-        test("downloads and verifies engines") {
+        test("downloads and verifies engines", testConfig = TestConfig.onlyIfEnv("KINUVO_TEST_ENGINE_HOME", expected = null)) {
             with(it) {
-                val home = System.getenv("KINUVO_TEST_ENGINE_HOME")?.let(::File) ?: return@test
+                val home = File(System.getenv("KINUVO_TEST_ENGINE_HOME"))
                 for (engine in listOf(liteRtEngine(home), voiceEngine(home))) {
                     var done = 0L
                     engine.ensure { done = it }
