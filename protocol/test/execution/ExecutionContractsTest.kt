@@ -1,5 +1,7 @@
 package kinuvo.protocol.execution
 
+import de.infix.testBalloon.framework.core.testSuite
+
 import kinuvo.protocol.approval.InteractionId
 import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.approval.PendingInteraction
@@ -16,14 +18,14 @@ import kinuvo.protocol.session.SessionId
 import kinuvo.protocol.session.ToolCallId
 import kotlin.test.*
 
-class ExecutionContractsTest {
-    @Test fun connectionsKeepTheirSerialNames() {
+val ExecutionContractsTest by testSuite {
+    test("connections keep their serial names") {
         assertEquals("""{"type":"builtin"}""", ProtocolJson.encodeToString(ExecutionConnection.serializer(), ExecutionConnection.BuiltIn))
         assertEquals(ExecutionConnection.Acp(listOf("agent")), ProtocolJson.decodeFromString(ExecutionConnection.serializer(), """{"type":"kinuvo.protocol.ExecutionConnection.Acp","command":["agent"]}"""))
         assertEquals(ExecutionConnection.Remote("source"), ProtocolJson.decodeFromString(ExecutionConnection.serializer(), """{"type":"kinuvo.protocol.ExecutionConnection.Remote","serverId":"source"}"""))
     }
 
-    @Test fun noticesAndNormalizedPromptsRoundTrip() {
+    test("notices and normalized prompts round trip") {
         val notice = SessionEntry.Notice("n", "interrupted", "Interrupted", listOf(
             SessionEntry.UserMessage("", submissionId = "s"), SessionEntry.AssistantMessage("draft", "m"),
         ))
@@ -43,7 +45,7 @@ class ExecutionContractsTest {
         assertNull(ProtocolJson.decodeFromString(SessionEntry.UserMessage.serializer(), """{"text":"old"}""").submissionId)
     }
 
-    @Test fun sessionOrderUsesKnownTimeThenFrozenLegacyOrder() {
+    test("session order uses known time then frozen legacy order") {
         val rows = listOf(
             SessionInfo(SessionId("uuid-z"), AgentId("a"), "Z", legacyOrder = 0),
             SessionInfo(SessionId("uuid-a"), AgentId("a"), "A", legacyOrder = 1),
@@ -54,7 +56,7 @@ class ExecutionContractsTest {
         assertEquals(listOf("new", "old", "uuid-z", "uuid-a", "tie-a", "tie-b"), rows.sortedWith(SessionOrder).map { it.id.value })
     }
 
-    @Test fun interleavedExternalUpdatesReplaceInPlaceAndCommitByTypedIdentity() {
+    test("interleaved external updates replace in place and commit by typed identity") {
         val call = SessionEntry.ToolCall(ToolCallId("t"), "shell", "{}")
         val result = SessionEntry.ToolResult(ToolCallId("t"), "shell", "done")
         val live = LiveState().on(AgentEvent.ExecutionPhaseChanged(ExecutionPhase.Running))
@@ -69,7 +71,7 @@ class ExecutionContractsTest {
         assertTrue(live.on(SessionEntry.Notice("n", "interrupted", "Draft", live.entries)).entries.isEmpty())
     }
 
-    @Test fun pendingRequestsAreIndependentAndLossClearsThem() {
+    test("pending requests are independent and loss clears them") {
         val a = PendingInteraction.Unsupported(InteractionId("a"), "Unsupported")
         val b = a.copy(id = InteractionId("b"))
         val live = LiveState().on(AgentEvent.ExecutionPhaseChanged(ExecutionPhase.Running))

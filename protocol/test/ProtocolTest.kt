@@ -1,5 +1,7 @@
 package kinuvo.protocol
 
+import de.infix.testBalloon.framework.core.testSuite
+
 import kinuvo.protocol.approval.InteractionId
 import kinuvo.protocol.approval.ApprovalDecision
 import kinuvo.protocol.approval.InteractionAnswer
@@ -32,16 +34,14 @@ import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.session.SessionId
 import kinuvo.protocol.session.RunId
 import kinuvo.protocol.session.ToolCallId
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
-class ProtocolTest {
-    @Test
-    fun serverPlatformRoundTripsAndOlderServersDefaultToUnknown() {
+val ProtocolTest by testSuite {
+    test("server platform round trips and older servers default to unknown") {
         Platform.entries.forEach { platform ->
             val capabilities = ServerCapabilities("server", platform = platform)
             val encoded = ProtocolJson.encodeToString(ServerCapabilities.serializer(), capabilities)
@@ -50,8 +50,7 @@ class ProtocolTest {
         assertEquals(Platform.Unknown, ProtocolJson.decodeFromString(ServerCapabilities.serializer(), """{"serverId":"old"}""").platform)
     }
 
-    @Test
-    fun requestMeasurementsAndContextRoundTripWithUnknownCacheFields() {
+    test("request measurements and context round trip with unknown cache fields") {
         val metrics = RequestMetrics("m1", 123, RequestKind.Reflection, "codex", "model", "high", 500, 100, 2000, 200, cachedTokens = 0)
         for (entry in listOf(SessionEntry.Context("runtime context"), SessionEntry.Measurement(metrics), SessionEntry.Outcome(report = true, summary = "Rent is due"),
             SessionEntry.Reflection("r1", 123, ReflectionResult(measurements = listOf(metrics))))) {
@@ -62,8 +61,7 @@ class ProtocolTest {
         assertEquals(null, metrics.copy(cachedTokens = null).cachedTokens)
     }
 
-    @Test
-    fun framesAndPayloadsRoundTrip() {
+    test("frames and payloads round trip") {
         val event = SessionUpdate(AgentId("default"), SessionId("s1"), SessionChange.Item(AgentEvent.InteractionRequested(PendingInteraction.Approval(InteractionId("a1"), ToolCallId("c1"), "shell", "{}", "git status"))))
         val frame = Frame.Event(Api.Update.name, ProtocolJson.encodeToJsonElement(Api.Update.payload, event), 7)
         val text = ProtocolJson.encodeToString(Frame.serializer(), frame)
@@ -94,15 +92,13 @@ class ProtocolTest {
         assertEquals(routines, ProtocolJson.decodeFromJsonElement(Api.RoutinesChanged.payload, ProtocolJson.encodeToJsonElement(Api.RoutinesChanged.payload, routines)))
     }
 
-    @Test
-    fun reflectionPromptSettingsRoundTripAndUnsetPromptsUseTheDefault() {
+    test("reflection prompt settings round trip and unset prompts use the default") {
         val settings = KnowledgeSettings(reflectionPrompt = "Remember lasting preferences.")
         assertEquals(settings, ProtocolJson.decodeFromString(KnowledgeSettings.serializer(), ProtocolJson.encodeToString(KnowledgeSettings.serializer(), settings)))
         assertEquals(null, ProtocolJson.decodeFromString(KnowledgeSettings.serializer(), "{}").reflectionPrompt)
     }
 
-    @Test
-    fun openFormMakesTheSessionWait() {
+    test("open form makes the session wait") {
         val asked = AgentEvent.InteractionRequested(PendingInteraction.Questions(InteractionId("q1"), ToolCallId("c1"), null, listOf(Question("a", "A"))))
         val live = LiveState().on(AgentEvent.RunStarted(RunId("r1"))).on(asked)
         assertEquals(SessionStatus.Waiting, live.status)
@@ -110,8 +106,7 @@ class ProtocolTest {
         assertEquals(emptyList(), live.on(AgentEvent.RunFinished(RunId("r1"))).pending)
     }
 
-    @Test
-    fun liveStateFoldsDeltasAndClearsAsEntriesLand() {
+    test("live state folds deltas and clears as entries land") {
         val approval = AgentEvent.InteractionRequested(PendingInteraction.Approval(InteractionId("a1"), ToolCallId("c1"), "shell", "{}", null))
         val live = listOf(
             AgentEvent.RunStarted(RunId("r1")),
@@ -125,8 +120,7 @@ class ProtocolTest {
         assertEquals(LiveState(messageId = "m1", text = "hello", reasoning = "hm"), live.on(AgentEvent.RunFinished(RunId("r1"))))
     }
 
-    @Test
-    fun reflectionRunsIndependentlyAndRoundTrips() {
+    test("reflection runs independently and round trips") {
         val started = AgentEvent.ReflectionStarted("reflection-1")
         assertEquals(started, ProtocolJson.decodeFromString(AgentEvent.serializer(), ProtocolJson.encodeToString(AgentEvent.serializer(), started)))
         val live = LiveState().on(started)
@@ -141,8 +135,7 @@ class ProtocolTest {
         assertEquals(SessionStatus.Running, chatting.on(entry).status)
     }
 
-    @Test
-    fun pairLinksRoundTrip() {
+    test("pair links round trip") {
         assertEquals(PairLink("http://192.168.1.5:8787", "123456"), Links.parsePair(Links.pair("http://192.168.1.5:8787", "123456")))
         assertEquals(PairLink("https://kinuvo.ts.net", "123456"), Links.parsePair(Links.webPair("https://kinuvo.ts.net/", "123456")))
         assertEquals(PairLink("http://10.0.0.2:8787", "654321"), Links.parsePair("http://10.0.0.2:8787/index.html#pair=654321"))
@@ -151,8 +144,7 @@ class ProtocolTest {
         assertEquals(null, Links.parsePair("kinuvo://chat/kai"))
     }
 
-    @Test
-    fun serverLinkInvitesAreBareOrLinks() {
+    test("server link invites are bare or links") {
         val invite = "kinuvo1:" + "aB3_-".repeat(8)
         assertEquals("kinuvo://link?tailcat=${invite.replace(":", "%3A")}", Links.tailcatLink(invite))
         assertEquals(invite, Links.parseTailcatLink(Links.tailcatLink(invite)))
@@ -165,8 +157,7 @@ class ProtocolTest {
         assertEquals(null, Links.parsePair(Links.tailcatLink(invite)))
     }
 
-    @Test
-    fun tailcatPayloadsKeepDeviceInvitesCompatible() {
+    test("tailcat payloads keep device invites compatible") {
         assertEquals(TailcatPayload("123456"), ProtocolJson.decodeFromString(TailcatPayload.serializer(), """{"code":"123456"}"""))
         assertEquals("""{"code":"123456"}""", ProtocolJson.encodeToString(TailcatPayload.serializer(), TailcatPayload("123456")))
         val link = ProtocolJson.encodeToString(TailcatPayload.serializer(), TailcatPayload(link = "secret"))
@@ -174,8 +165,7 @@ class ProtocolTest {
         assertEquals("", ProtocolJson.decodeFromString(TailcatPayload.serializer(), link).code)
     }
 
-    @Test
-    fun chatLinksRoundTrip() {
+    test("chat links round trip") {
         assertEquals(ChatLink(AgentId("kai"), SessionId("20261005-1200-ab12")), Links.parseChat(Links.chat(AgentId("kai"), SessionId("20261005-1200-ab12"))))
         assertEquals(ChatLink(AgentId("kai")), Links.parseChat("kinuvo://chat/kai"))
         assertEquals(ChatLink(AgentId("kai"), SessionId("s1"), "4f1c-9a"), Links.parseChat(Links.chat(AgentId("kai"), SessionId("s1"), "4f1c-9a")))

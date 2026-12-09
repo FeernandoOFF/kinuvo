@@ -1,10 +1,12 @@
 package kinuvo.protocol.mcp
 
+import de.infix.testBalloon.framework.core.testSuite
+
 import kinuvo.protocol.agent.ConfigScope
 import kotlin.test.*
 
-class McpCatalogTest {
-    @Test fun catalogHasUniqueSecureEntries() {
+val McpCatalogTest by testSuite {
+    test("catalog has unique secure entries") {
         assertEquals(McpCatalog.size, McpCatalog.map { it.id }.toSet().size)
         McpCatalog.forEach { preset ->
             assertTrue(preset.url.startsWith("https://"), preset.id)

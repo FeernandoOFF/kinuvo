@@ -1,5 +1,7 @@
 package kinuvo.protocol
 
+import de.infix.testBalloon.framework.core.testSuite
+
 import kinuvo.protocol.capability.ServerCapabilities
 import kinuvo.protocol.capability.ServerFeature
 import kinuvo.protocol.connection.ConnectParams
@@ -11,8 +13,8 @@ import kinuvo.protocol.session.UpdateSessionParams
 import kotlin.test.*
 import kotlinx.serialization.SerializationException
 
-class ProtocolVersionTest {
-    @Test fun sessionsWithoutInboxFieldsStillDecode() {
+val ProtocolVersionTest by testSuite {
+    test("sessions without inbox fields still decode") {
         val info = ProtocolJson.decodeFromString<SessionInfo>("""{"id":"session","agentId":"agent","title":"Chat","favorite":true}""")
         assertTrue(info.favorite)
         assertFalse(info.settled)
@@ -26,14 +28,14 @@ class ProtocolVersionTest {
         assertFalse(details.unread)
     }
 
-    @Test fun peersSpeakTheNewestVersionBothSpeak() {
+    test("peers speak the newest version both speak") {
         assertEquals(ProtocolVersion.Current, ProtocolVersion.negotiate(ProtocolVersion.Current))
         assertEquals(ProtocolVersion.Current, ProtocolVersion.negotiate(ProtocolVersion.Current + 3, ProtocolVersion.Current))
         assertNull(ProtocolVersion.negotiate(ProtocolVersion.Current + 1))
         assertNull(ProtocolVersion.negotiate(ProtocolVersion.Minimum - 1))
     }
 
-    @Test fun connectParamsNeedAVersion() {
+    test("connect params need a version") {
         assertFailsWith<SerializationException> {
             ProtocolJson.decodeFromString(ConnectParams.serializer(), """{"device":"old"}""")
         }
@@ -41,14 +43,14 @@ class ProtocolVersionTest {
         assertEquals(params, ProtocolJson.decodeFromString(ConnectParams.serializer(), ProtocolJson.encodeToString(ConnectParams.serializer(), params)))
     }
 
-    @Test fun connectParamsRegisterDeviceToolsByDefault() {
+    test("connect params register device tools by default") {
         val old = ProtocolJson.decodeFromString(ConnectParams.serializer(), """{"device":"old","protocolVersion":${ProtocolVersion.Current}}""")
         assertTrue(old.registerDeviceTools)
         val action = ConnectParams("action", registerDeviceTools = false)
         assertEquals(action, ProtocolJson.decodeFromString(ConnectParams.serializer(), ProtocolJson.encodeToString(ConnectParams.serializer(), action)))
     }
 
-    @Test fun aNewerPeersEnumValuesDoNotFailTheHandshake() {
+    test("a newer peers enum values do not fail the handshake") {
         val params = ProtocolJson.decodeFromString(ConnectParams.serializer(),
             """{"device":"new","protocolVersion":${ProtocolVersion.Current},"deviceTools":["Contacts","Future"]}""")
         assertEquals(setOf(DeviceToolKind.Contacts), params.deviceTools)
