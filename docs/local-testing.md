@@ -55,6 +55,34 @@ and device assignments in ignored `.maestro/mockstro.local.yaml`. Use only devic
 designated for this checkout and finish interactive device control before Mockstro;
 see [.maestro/README.md](../.maestro/README.md).
 
+## Tests and screenshot gallery
+
+Run one module at a time:
+
+```sh
+./gradlew :client:app:jvmTest
+./gradlew :client:ui:jvmTest --tests 'kinuvo.ui.e2e.SessionFlowTest*'
+./gradlew :protocol:jvmTest --tests ';kinuvo.protocol.model.ImageModelResolutionTest;prefers chat model'
+```
+
+Tests use TestBalloon. A suite's Kotlin property names its path; start a filter
+with `;` to select a readable test name within that suite. Use `--tests` more than
+once to include multiple paths. `-Pkinuvo.test.exclude=path*,other.path*` excludes
+suite paths. CI keeps separate server, UI sessions, UI settings, remaining UI,
+and remaining module suites. Test counts include disabled tests.
+
+Credentialed and native Live suites are skipped unless their documented
+`KINUVO_LIVE_*` or test-resource environment variable is set. Skips appear in the
+test report. `KINUVO_LIVE_NATIVE=1` enables the native JVM live-call peer tests.
+
+```sh
+./gradlew :client:ui:screenshotGallery
+```
+
+The gallery writes PNGs to `client/ui/build/screens`. It is excluded from normal
+UI tests, `check`, and CI suites. Behavioral UI tests still write their own
+screenshots. Rendering a gallery is a visual aid, not a regression assertion.
+
 ## Standalone services and mobile apps
 
 An installed service runs its installed jar, not the source checkout. Build a new

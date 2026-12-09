@@ -99,7 +99,7 @@ SIMCTL_CHILD_KINUVO_TEST_TLS_ORIGIN=https://<machine>.<tailnet>.ts.net \
   ./gradlew :client:sdk:iosSimulatorArm64Test
 ```
 
-This opt-in integration test uses normal certificate verification and does not send credentials. Without `KINUVO_TEST_TLS_ORIGIN` in the test process, it performs no network requests.
+This opt-in integration test uses normal certificate verification and does not send credentials. Without `KINUVO_TEST_TLS_ORIGIN` in the test process, TestBalloon reports the suite as skipped.
 
 ## SwiftUI integration proof
 

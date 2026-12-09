@@ -17,6 +17,8 @@ Self-hosted personal AI assistant. Terms: `CONTEXT.md`. Decisions: `docs/adr/`.
 
 Gradle (Kotlin DSL, convention plugins in `build-logic/`, versions in `gradle/libs.versions.toml`): `./gradlew :<module path>:compileKotlinJvm`, `./gradlew :<module path>:jvmTest` (`:test` for JVM-only modules). Never run an unscoped `./gradlew build`. UI screenshots render to `client/ui/build/screens/` via `./gradlew :client:ui:jvmTest`. Releases: [docs/releasing.md](docs/releasing.md).
 
+Tests use TestBalloon; kotlin-test supplies assertions only. Select a suite with `--tests 'kinuvo.ui.e2e.SessionFlowTest*'` or a test with `--tests ';package.Suite;readable test name'`. Live suites report skipped unless their environment gate is enabled. Run the optional `./gradlew :client:ui:screenshotGallery` for PNGs in `client/ui/build/screens/`; galleries are excluded from normal tests and `check`. See [local testing](docs/local-testing.md#tests-and-screenshot-gallery).
+
 ## Commits
 
 - Every commit follows [Conventional Commits](https://www.conventionalcommits.org): `type(scope): subject`. CI rejects pull requests with other commit subjects (merges excepted).

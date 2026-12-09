@@ -34,8 +34,10 @@ Built with Gradle (`./gradlew`, no install needed; JDK 25 is provisioned automat
 ```sh
 ./gradlew :apps:cli:run --args=serve   # the Server
 ./gradlew :apps:desktop:run            # the desktop app (:apps:desktop:hotRun for Compose Hot Reload)
-./gradlew :server:core:jvmTest         # one module's JVM tests
+./gradlew :server:core:jvmTest         # one module's TestBalloon suites
 ```
+
+Select one suite with `--tests 'kinuvo.protocol.model.ImageModelResolutionTest*'`; see [test filters and screenshot galleries](docs/local-testing.md#tests-and-screenshot-gallery).
 
 Build one module at a time (`:<path>:compileKotlinJvm`, `:<path>:jvmTest`); a bare `./gradlew build` compiles every module for every platform.
 
