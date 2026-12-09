@@ -14,6 +14,7 @@ import kinuvo.app.updates.UpdateProgress
 import kinuvo.app.updates.UpdateSource
 import kinuvo.app.updates.UpdateState
 import kinuvo.app.updates.UpdatedEvent
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -46,7 +47,8 @@ private class FakeSource(
     var handedOff = 0
     var checks = 0
     var downloaded = 0
-    override suspend fun check(): UpdateCheck { checks++; return check }
+    @Volatile var gate: CompletableDeferred<Unit>? = null
+    override suspend fun check(): UpdateCheck { checks++; gate?.await(); return check }
     override fun download(update: AvailableUpdate): Flow<UpdateProgress> { downloaded++; return downloads }
     override fun install(file: String) { installed = file }
     override fun restartToInstalled(): Boolean { handedOff++; return true }
@@ -129,6 +131,25 @@ val AppUpdaterTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     updater.checkNow()
                     updater.until { it == UpdateState.AwaitingApproval("3.0.0") }
                     assertEquals(0, source.downloaded)
+                }
+            }
+        }
+
+        test("another instance's install survives a check that finishes later") {
+            with(it) {
+                runBlocking<Unit> {
+                    val source = FakeSource()
+                    val updater = updater(source).also { it.start() }
+                    withTimeout(10_000) { while (source.checks < 1) delay(10) }
+                    updater.until { it == UpdateState.UpToDate }
+                    source.gate = CompletableDeferred()
+                    updater.checkNow()
+                    updater.until { it == UpdateState.Checking }
+                    source.installedByOtherInstance.value = "1.2.0"
+                    updater.until { it is UpdateState.ReadyToRestart }
+                    source.gate!!.complete(Unit)
+                    delay(200)
+                    assertEquals(UpdateState.ReadyToRestart("1.2.0", byOtherInstance = true), updater.state.value)
                 }
             }
         }

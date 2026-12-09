@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -65,9 +66,7 @@ class AppUpdater(
         started = true
         scope.launch {
             source.installedByOtherInstance.collect { version ->
-                if (version != null && mutableState.value !is UpdateState.ReadyToRestart) {
-                    mutableState.value = UpdateState.ReadyToRestart(version, byOtherInstance = true)
-                }
+                if (version != null) mutableState.update { it as? UpdateState.ReadyToRestart ?: UpdateState.ReadyToRestart(version, byOtherInstance = true) }
             }
         }
         scope.launch {
@@ -77,6 +76,11 @@ class AppUpdater(
                 delay(checkEvery)
             }
         }
+    }
+
+    /** Another instance's install wins: a check or download finishing later must not hide its restart prompt. */
+    private fun publish(state: UpdateState) {
+        mutableState.update { if (it is UpdateState.ReadyToRestart && it.byOtherInstance) it else state }
     }
 
     override fun checkNow() {
@@ -89,13 +93,13 @@ class AppUpdater(
             // A major version waiting for a yes keeps being checked, so a newer release replaces it.
             val awaiting = now is UpdateState.AwaitingApproval
             if (now !is UpdateState.UpToDate && now !is UpdateState.Failed && !awaiting) return
-            if (!awaiting) mutableState.value = UpdateState.Checking
+            if (!awaiting) publish(UpdateState.Checking)
             when (val result = source.check()) {
-                UpdateCheck.NoUpdate -> mutableState.value = UpdateState.UpToDate
-                is UpdateCheck.Failed -> if (!awaiting) mutableState.value = UpdateState.Failed(result.message)
+                UpdateCheck.NoUpdate -> publish(UpdateState.UpToDate)
+                is UpdateCheck.Failed -> if (!awaiting) publish(UpdateState.Failed(result.message))
                 is UpdateCheck.Found -> {
                     pending = result.update
-                    if (result.update.major) mutableState.value = UpdateState.AwaitingApproval(result.update.version)
+                    if (result.update.major) publish(UpdateState.AwaitingApproval(result.update.version))
                     else fetch(result.update)
                 }
             }
@@ -109,22 +113,22 @@ class AppUpdater(
     }
 
     private suspend fun fetch(update: AvailableUpdate) {
-        mutableState.value = UpdateState.Downloading(update.version, 0f)
+        publish(UpdateState.Downloading(update.version, 0f))
         try {
             source.download(update).collect { progress ->
                 val file = progress.file
                 if (file != null) {
                     staged = file
-                    mutableState.value = UpdateState.ReadyToRestart(update.version, update.major)
+                    publish(UpdateState.ReadyToRestart(update.version, update.major))
                 } else {
-                    mutableState.value = UpdateState.Downloading(update.version, progress.percent)
+                    publish(UpdateState.Downloading(update.version, progress.percent))
                 }
             }
-            if (mutableState.value !is UpdateState.ReadyToRestart) mutableState.value = UpdateState.Failed("The update download ended without a file")
+            if (mutableState.value !is UpdateState.ReadyToRestart) publish(UpdateState.Failed("The update download ended without a file"))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            mutableState.value = UpdateState.Failed(e.message ?: "The update download failed")
+            publish(UpdateState.Failed(e.message ?: "The update download failed"))
         }
     }
 
