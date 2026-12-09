@@ -9,3 +9,11 @@ tasks.withType<Test>().configureEach {
     providers.gradleProperty("kinuvo.test.exclude").orNull?.split(',')?.forEach { filter.excludeTestsMatching(it) }
     systemProperty("java.io.tmpdir", tmp.get().asFile.absolutePath)
 }
+
+// Transitive kotlinx-serialization artifacts (kstore's json-io) must match the catalog's, or Kotlin/Native fails to link them at runtime.
+val serialization = extensions.getByType<VersionCatalogsExtension>().named("libs").findVersion("kotlinx-serialization").get().requiredVersion
+configurations.configureEach {
+    resolutionStrategy.eachDependency {
+        if (requested.group == "org.jetbrains.kotlinx" && requested.name.startsWith("kotlinx-serialization-")) useVersion(serialization)
+    }
+}
