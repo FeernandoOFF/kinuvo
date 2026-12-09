@@ -216,10 +216,13 @@ val KinuvoAgentTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertTrue(backend.stopped.isEmpty(), "a staged answer must not stop the execution")
                     assertEquals(1, backend.answers.count { it.requestId == approval.id })
                     backend.edit { it.copy(phase = ExecutionPhase.Idle, pending = emptyList(), staged = emptySet()) }
-                    backend.step = "idle poll"
-                    ticks.send(Unit)
                     backend.step = "end turn"
-                    while (true) { val update = updates.receive(); if (update is SessionUpdate.StateUpdate && (update.state as? StateUpdate.Idle)?.stopReason == StopReason.EndTurn) break }
+                    coroutineScope {
+                        // The poll that took the last tick may already see Idle and end the loop.
+                        val nudge = launch { ticks.send(Unit) }
+                        while (true) { val update = updates.receive(); if (update is SessionUpdate.StateUpdate && (update.state as? StateUpdate.Idle)?.stopReason == StopReason.EndTurn) break }
+                        nudge.cancel()
+                    }
                     assertTrue(backend.stopped.isEmpty())
                 }
             }
