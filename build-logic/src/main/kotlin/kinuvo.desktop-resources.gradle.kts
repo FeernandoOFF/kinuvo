@@ -16,31 +16,11 @@ fun helper(name: String, script: String, sources: String, output: String, enable
         onlyIf { enabled }
     }
 
-val buildLocalVoice = tasks.register<Exec>("buildLocalVoice") {
-    workingDir = root.asFile
-    commandLine("bash", root.file("scripts/build-local-voice.sh").asFile)
-    inputs.file(root.file("scripts/build-local-voice.sh"))
-    inputs.files(rootProject.fileTree("apps/desktop/voice"))
-    inputs.property("platform", platform)
-    outputs.dir(nativeBuild.dir("voice-worker"))
-    val enabled = voiceSupported
-    onlyIf { enabled }
-}
-val buildMacSpeech = helper("buildMacSpeech", "build-mac-speech.sh", "client/ui/native/macos", "libKinuvoSpeech.dylib", mac)
-buildMacSpeech.configure { args("--skip-local-voice") }
+val buildLocalVoice = rootProject.tasks.named("buildLocalVoice")
+val buildMacSpeech = rootProject.tasks.named("buildMacSpeech")
+val buildWindowsSpeech = rootProject.tasks.named("buildWindowsSpeech")
 val buildMacApple = helper("buildMacApple", "build-mac-apple.sh", "plugins/apple-frameworks/native", "libKinuvoApple.dylib", mac)
 val buildMacService = helper("buildMacService", "build-mac-service.sh", "apps/desktop/service", "libKinuvoService.dylib", mac)
-val buildWindowsSpeech = tasks.register<Exec>("buildWindowsSpeech") {
-    workingDir = root.asFile
-    commandLine("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
-        root.file("scripts/build-windows-speech.ps1").asFile, "-OutputPath", nativeBuild.file("KinuvoSpeech.exe").get().asFile)
-    inputs.file(root.file("scripts/build-windows-speech.ps1"))
-    inputs.files(rootProject.fileTree("apps/desktop/speech"))
-    inputs.property("platform", platform)
-    outputs.file(nativeBuild.file("KinuvoSpeech.exe"))
-    val enabled = windows
-    onlyIf { enabled }
-}
 
 val stageDesktopResources = tasks.register<Sync>("stageDesktopResources") {
     dependsOn(buildLocalVoice, buildMacSpeech, buildMacApple, buildMacService, buildWindowsSpeech)

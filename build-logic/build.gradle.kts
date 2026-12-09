@@ -14,4 +14,5 @@ dependencies {
     implementation(libs.plugin.compose.hot.reload)
     implementation(libs.plugin.nucleus)
     implementation(libs.plugin.spring.boot)
+    testImplementation(kotlin("test-junit"))
 }

@@ -11,15 +11,15 @@ git tag v0.1.0 && git push origin v0.1.0
 
 | Asset | Built by |
 |---|---|
-| `kinuvo.jar` | `scripts/package.sh jar`: the Server and CLI with the web app, for any Java 25+ |
-| `kinuvo-<os>-<arch>.tar.gz` / `.zip` | `scripts/package.sh cli`: the same jar with a bundled runtime, for `install.sh` / `install.ps1` |
+| `kinuvo.jar` | `./gradlew :apps:cli:packageJar`: the Server and CLI with the web app, for any Java 25+ |
+| `kinuvo-<os>-<arch>.tar.gz` / `.zip` | `./gradlew :apps:cli:packageCli`: the same jar with a bundled runtime, for `install.sh` / `install.ps1` |
 | `Kinuvo-desktop-macos-arm64.dmg` and `.zip`, `Kinuvo-desktop-linux-<arch>.deb` and `.AppImage`, `Kinuvo-desktop-windows-x64.exe` (per-user NSIS installer) | `./gradlew :apps:desktop:packageDistributionForCurrentOS -PkinuvoVersion=<version>` (the Nucleus plugin; macOS runs `notarizeDistributionForCurrentOS`) |
 | `latest-mac.yml`, `latest.yml`, `latest-linux.yml` and the `*.blockmap` files | the desktop packaging tasks write them next to the installers; `scripts/merge-update-feeds.py` merges the runners' feeds. They are what the desktop auto-updater reads |
 | `Kinuvo-android.apk` | bundletool, from the release AAB |
 | `ghcr.io/<repo>:<version>` | the [Dockerfile](../Dockerfile), linux/amd64 and linux/arm64 |
 | `SHA256SUMS` | checksums of all of the above, with build provenance attestations |
 
-`scripts/package.sh` and the desktop task run locally too, for this machine's OS and architecture; `scripts/package.sh` needs `JAVA_HOME` set to a JDK 25 SDK. The desktop task builds the voice worker, Tailcat and Swift natives first, so run `mise run libs:fetch` once.
+The packaging tasks also run locally. CLI archives target this machine's OS and architecture and use Gradle's JBR 25 toolchain for the bundled runtime. Run `mise run libs:fetch` once to download Tailcat. Use `-PkinuvoVersion=<version>` to set the jar version and `-PkinuvoJar=/path/to/kinuvo.jar` to build a CLI archive from a prebuilt portable jar. `-PkinuvoVoiceWorkers=/path/to/workers` or `KINUVO_VOICE_WORKERS` supplies a directory containing `server-voice/`; otherwise the jar includes the local worker on supported hosts.
 
 ## Desktop auto-update
 
@@ -91,7 +91,7 @@ architecture, including LiteRT-LM, zstd and WebRTC. The universal `kinuvo.jar`
 retains all platforms. WebRTC includes macOS arm64 and x64, Windows x64 and
 Linux x64; Linux arm64 does not offer Live voice. Nested jars remain uncompressed for the executable jar
 loader; upstream license notices remain intact. Skiko and Rive resolve host
-artifacts; filtering also removes extra architectures inside those artifacts. Run `python3 scripts/test-package-natives.py` to
+artifacts; filtering also removes extra architectures inside those artifacts. Run `./gradlew :build-logic:test` to
 check the packaging filter.
 
 ## Downloaded desktop engines
@@ -117,9 +117,7 @@ require an exception for libraries without the executable's Team ID. SHA-256 pin
 establish download integrity; receipts detect later size/mtime changes, not hostile
 local tampering. Do not replace pins with runtime-fetched checksums.
 
-When invoking `scripts/package.sh` through `mise run exec`, set `JAVA_HOME` with `env` after
-the task name so machine-level mise settings cannot replace the selected JDK.
-It rejects a runtime SDK older than Java 25.
+Gradle resolves the JBR 25 SDK for CLI runtime packaging; no `JAVA_HOME` override is needed.
 
 Developer ID packaging preserves the worker exception and the JVM's native-loading
 and JIT entitlements. Engine-load checks and notarization do not replace an

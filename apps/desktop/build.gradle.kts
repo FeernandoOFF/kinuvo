@@ -68,7 +68,7 @@ nucleus.application {
                     <key>NSMicrophoneUsageDescription</key><string>Kinuvo listens while Voice chat or Dictation is active.</string>
                 """.trimIndent()
             }
-            // The same environment variables scripts/package.sh reads; release.yml exports them from a temporary Keychain.
+            // release.yml exports these from a temporary Keychain.
             val identity = providers.environmentVariable("KINUVO_MACOS_SIGN_IDENTITY")
             dmg { sign = identity.isPresent }
             signing {

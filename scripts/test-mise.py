@@ -56,9 +56,10 @@ class MiseTest(unittest.TestCase):
 
     def test_tasks_forward_arguments_without_setup(self):
         args = ["--device-id", "two words", "--literal", "$(false)"]
-        for task in ["android", "ios", "cli", "gradle", "desktop"]:
+        for task in ["android", "ios", "cli", "gradle", "desktop", "package:jar", "package:cli"]:
             result = self.run_mise(task, *args)
-            prefix = [":apps:cli:run"] if task == "cli" else []
+            prefix = {"cli": [":apps:cli:run"], "package:jar": [":apps:cli:packageJar"],
+                      "package:cli": [":apps:cli:packageCli"]}.get(task, [])
             self.assertEqual(result, [str(self.root.resolve()), None, None, prefix + args])
 
     def test_legacy_pins_are_ignored_and_environment_is_preserved(self):

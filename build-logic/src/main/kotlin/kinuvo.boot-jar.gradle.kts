@@ -1,4 +1,4 @@
-// An executable jar with nested dependency jars (Spring Boot loader layout), which scripts/package-natives.py prunes.
+// An executable jar with nested dependency jars (Spring Boot loader layout), pruned by the CLI packaging task.
 plugins {
     id("org.springframework.boot")
 }

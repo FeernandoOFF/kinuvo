@@ -66,7 +66,7 @@ synthesis characters and 8 MiB output audio. Ordinary authenticated paired
 Devices may infer; only management Devices may inspect or change model storage
 and settings. Execution links have no voice access.
 
-On macOS, `mise run server` builds the native worker. `package-server.sh`
+On macOS, `mise run server` builds the native worker. `./gradlew :apps:cli:packageJar`
 includes the worker and license notices inside the standalone
 Server jar. The installed Server extracts these to a temporary worker directory;
 it needs no microphone permission, desktop app bundle or developer Xcode tools.

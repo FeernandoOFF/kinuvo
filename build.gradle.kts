@@ -1,3 +1,5 @@
+plugins { id("kinuvo.native-speech") }
+
 // JVM tests of the modules a CI suite does not name, so `./gradlew jvmTestRest` covers the remaining modules.
 val namedSuites = setOf(":client:ui", ":server:jvm", ":server:embedded", ":server:core", ":plugins:browser", ":apps:cli")
 

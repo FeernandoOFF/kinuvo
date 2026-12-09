@@ -86,7 +86,7 @@ screenshots. Rendering a gallery is a visual aid, not a regression assertion.
 ## Standalone services and mobile apps
 
 An installed service runs its installed jar, not the source checkout. Build a new
-Server with `./package-server.sh`, preserve the previous jar, stop the service,
+Server with `./gradlew :apps:cli:packageJar` (`dist/kinuvo.jar`), preserve the previous jar, stop the service,
 replace the installed jar, then restart and verify it. Keep its existing home,
 port and network configuration. macOS uses one launch-service label across data
 homes; only its assigned checkout should manage it.

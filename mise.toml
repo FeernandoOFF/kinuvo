@@ -5,7 +5,7 @@ run = "./scripts/libs.sh fetch"
 [tasks.server]
 depends = ["libs:fetch"]
 description = "Run the Server (KINUVO_HOME selects its data)"
-run = '[ "$(uname -s)" != Darwin ] || ./gradlew -q :apps:desktop:buildLocalVoice >/dev/null; ./scripts/gradle-run.sh :apps:cli:run serve --host 127.0.0.1'
+run = './gradlew -q :buildLocalVoice >/dev/null; ./scripts/gradle-run.sh :apps:cli:run serve --host 127.0.0.1'
 
 [tasks.desktop]
 depends = ["libs:fetch"]
@@ -49,3 +49,13 @@ run = 'exec "$@"'
 [tasks."test:tasks"]
 description = "Test mise task arguments and desktop home selection"
 run = "python3 scripts/test-mise.py"
+
+[tasks."package:jar"]
+depends = ["libs:fetch"]
+description = "Package dist/kinuvo.jar with the web app and native workers"
+run = "./gradlew :apps:cli:packageJar"
+
+[tasks."package:cli"]
+depends = ["libs:fetch"]
+description = "Package a CLI archive for this machine with a bundled runtime"
+run = "./gradlew :apps:cli:packageCli"
