@@ -4,6 +4,9 @@
 set -eu
 plist=${1:?Kinuvo.app}/Contents/Library/LaunchAgents/dev.kinuvo.server.plist
 [ -f "$plist" ] || exit 0
+for key in AssociatedBundleIdentifiers EnvironmentVariables ThrottleInterval; do
+  /usr/libexec/PlistBuddy -c "Delete :$key" "$plist" 2>/dev/null || true
+done
 /usr/libexec/PlistBuddy \
   -c 'Add :AssociatedBundleIdentifiers array' \
   -c 'Add :AssociatedBundleIdentifiers:0 string dev.kinuvo.desktop' \

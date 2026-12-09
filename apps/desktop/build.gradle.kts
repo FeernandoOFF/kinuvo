@@ -1,11 +1,10 @@
 import dev.nucleusframework.desktop.application.dsl.TargetFormat
-import org.gradle.nativeplatform.platform.internal.DefaultNativePlatform
 
 plugins {
     id("kinuvo.desktop-app")
 }
 
-val os = DefaultNativePlatform.getCurrentOperatingSystem()
+val isMacOs = hostOs == "macos"
 val kinuvoVersion = providers.gradleProperty("kinuvoVersion")
 // The release version without a leading v; local builds are 1.0.0.
 val release = kinuvoVersion.map { it.removePrefix("v") }.getOrElse("1.0.0")
@@ -15,7 +14,7 @@ nucleus.application {
     mainClass = "kinuvo.desktop.MainKt"
     // Skiko, QuickJS and Rive load native libraries; macOS needs AppKit on the first thread.
     jvmArgs += "--enable-native-access=ALL-UNNAMED"
-    if (os.isMacOsX) jvmArgs += "-XstartOnFirstThread"
+    if (isMacOs) jvmArgs += "-XstartOnFirstThread"
 
     nativeDistributions {
         packageName = "Kinuvo"
@@ -36,8 +35,8 @@ nucleus.application {
         // The updater replaces a macOS app from the ZIP (the DMG is the first install); Windows updates in place from a per-user NSIS installer.
         targetFormats(
             *when {
-                os.isMacOsX -> arrayOf(TargetFormat.Dmg, TargetFormat.Zip)
-                os.isLinux -> arrayOf(TargetFormat.Deb, TargetFormat.AppImage)
+                isMacOs -> arrayOf(TargetFormat.Dmg, TargetFormat.Zip)
+                hostOs == "linux" -> arrayOf(TargetFormat.Deb, TargetFormat.AppImage)
                 else -> arrayOf(TargetFormat.Nsis)
             },
         )
@@ -105,17 +104,6 @@ val stageResources = tasks.register<Exec>("stageResources") {
 }
 tasks.matching { it.name == "prepareAppResources" }.configureEach { dependsOn(stageResources) }
 
-// launchd keys beyond the launchAgents DSL: AssociatedBundleIdentifiers, EnvironmentVariables and ThrottleInterval.
-if (os.isMacOsX) {
-    val patchScript = rootProject.file("scripts/patch-launch-agent.sh").path
-    val binaries = layout.buildDirectory.dir("compose/binaries").get().asFile
-    for ((task, type) in mapOf("createDistributable" to "main", "createReleaseDistributable" to "release")) {
-        tasks.matching { it.name == task }.configureEach {
-            doLast { ProcessBuilder(patchScript, "$binaries/$type/app/Kinuvo.app").inheritIO().start().waitFor().also { check(it == 0) { "patch-launch-agent.sh failed" } } }
-        }
-    }
-}
-
 // The on-device model engine downloads its JNI library on first use, so the jar's 380 MB of platform JNI stays out of the app.
 val litertJar = configurations.detachedConfiguration(dependencies.create(libs.litertlm.jvm.get())).apply { isTransitive = false }.singleFile
 val litertWithoutJni = tasks.register<Zip>("litertWithoutJni") {
@@ -124,16 +112,6 @@ val litertWithoutJni = tasks.register<Zip>("litertWithoutJni") {
     from(zipTree(litertJar)) { exclude("com/google/ai/edge/litertlm/jni/**") }
 }
 configurations.runtimeClasspath { exclude(group = "com.google.ai.edge.litertlm", module = "litertlm-jvm") }
-
-// The release version, read at run time as the /kinuvo-version resource.
-val versionResource = tasks.register("versionResource") {
-    val file = layout.buildDirectory.file("generated/version/kinuvo-version")
-    val text = kinuvoVersion.map { it.removePrefix("v") }
-    inputs.property("version", text.orElse(""))
-    outputs.file(file)
-    doLast { file.get().asFile.apply { parentFile.mkdirs(); if (text.isPresent) writeText(text.get()) else delete() } }
-}
-sourceSets.main { resources.srcDir(versionResource.map { it.outputs.files.singleFile.parentFile }) }
 
 // Run from the checkout root so KINUVO_HOME, libs/*/prebuilt and build/ resolve as they always have.
 tasks.withType<JavaExec>().configureEach { workingDir = rootDir }
