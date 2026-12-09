@@ -4,9 +4,6 @@ cd "$(dirname "$0")/.."
 export KINUVO_HOME="${KINUVO_HOME:-$HOME/.kinuvo}"
 export KINUVO_EMBEDDED_PORT="${KINUVO_EMBEDDED_PORT:-8787}"
 if [ "$(uname -s)" != Darwin ]; then
-    case "$(uname -s)" in
-        MINGW* | MSYS* | CYGWIN*) powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-windows-speech.ps1 ;;
-    esac
     for argument in "$@"; do
         [ "$argument" = --compose-hot-reload ] && exec ./gradlew -q --console=plain :apps:desktop:hotRun
     done
@@ -14,8 +11,6 @@ if [ "$(uname -s)" != Darwin ]; then
 fi
 for argument in "$@"; do
     if [ "$argument" = --compose-hot-reload ]; then
-        ./scripts/build-mac-speech.sh >/dev/null
-        ./scripts/build-mac-apple.sh >/dev/null
         # The desktop module adds -XstartOnFirstThread and native access to the hot-reload JVM on macOS.
         exec ./gradlew -q --console=plain :apps:desktop:hotRun
     fi

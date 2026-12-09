@@ -2,6 +2,7 @@ import dev.nucleusframework.desktop.application.dsl.TargetFormat
 
 plugins {
     id("kinuvo.desktop-app")
+    id("kinuvo.desktop-resources")
 }
 
 val isMacOs = hostOs == "macos"
@@ -93,16 +94,6 @@ nucleus.application {
         }
     }
 }
-
-// The voice worker, Tailcat and the Swift natives, built with the host toolchain.
-val stageResources = tasks.register<Exec>("stageResources") {
-    val directory = resourcesDir.get().asFile
-    commandLine(rootProject.file("scripts/stage-desktop-resources.sh"), directory)
-    inputs.files(rootProject.fileTree("scripts") { include("stage-desktop-resources.sh", "build-*") })
-    inputs.files(fileTree("voice"), fileTree("speech"), fileTree("service"), rootProject.fileTree("libs/tailcat/prebuilt"))
-    outputs.dir(directory)
-}
-tasks.matching { it.name == "prepareAppResources" }.configureEach { dependsOn(stageResources) }
 
 // The on-device model engine downloads its JNI library on first use, so the jar's 380 MB of platform JNI stays out of the app.
 val litertJar = configurations.detachedConfiguration(dependencies.create(libs.litertlm.jvm.get())).apply { isTransitive = false }.singleFile

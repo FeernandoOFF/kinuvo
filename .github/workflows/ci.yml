@@ -60,7 +60,7 @@ jobs:
       - run: |
           python3 scripts/test-package-natives.py
           python3 scripts/test-merge-update-feeds.py
-          bash -n scripts/package.sh scripts/stage-desktop-resources.sh scripts/libs.sh
+          bash -n scripts/package.sh scripts/libs.sh
           libs/tailcat/stamp.sh check
 
   tailcat-abi:
