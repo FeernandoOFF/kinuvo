@@ -4,8 +4,18 @@ plugins {
 
 kinuvo { jvm(); android(); ios() }
 
-dependencies {
-    "commonMainApi"(projects.protocol)
-    "commonMainApi"(libs.kotlinx.io.core)
-    "commonTestImplementation"(libs.kotlinx.coroutines.test)
+kotlin {
+    sourceSets {
+        commonMain {
+            dependencies {
+                api(projects.protocol)
+                api(libs.kotlinx.io.core)
+            }
+        }
+        commonTest {
+            dependencies {
+                implementation(libs.kotlinx.coroutines.test)
+            }
+        }
+    }
 }

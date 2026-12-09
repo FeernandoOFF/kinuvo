@@ -5,8 +5,18 @@ plugins {
 
 kinuvo { jvm(); android(); ios() }
 
-dependencies {
-    "commonMainApi"(projects.server.pluginApi)
-    "commonTestImplementation"(libs.ktor.client.mock)
-    "commonTestImplementation"(libs.kotlinx.coroutines.test)
+kotlin {
+    sourceSets {
+        commonMain {
+            dependencies {
+                api(projects.server.pluginApi)
+            }
+        }
+        commonTest {
+            dependencies {
+                implementation(libs.ktor.client.mock)
+                implementation(libs.kotlinx.coroutines.test)
+            }
+        }
+    }
 }

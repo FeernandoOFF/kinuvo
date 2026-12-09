@@ -4,27 +4,47 @@ plugins {
 
 kinuvo { jvm(); android(); ios() }
 
-dependencies {
-    "commonMainApi"(projects.harness.api)
-    "commonMainApi"(projects.server.pluginApi)
-    "commonMainApi"(libs.arrow.core)
-    "commonMainImplementation"(libs.kotlinx.datetime)
-    "commonMainImplementation"(libs.ktor.client.core)
-    "commonMainImplementation"(libs.kotlin.logging)
-    "commonMainImplementation"(libs.kaml)
-    "commonMainImplementation"(libs.stately.concurrency)
-    "commonMainImplementation"(libs.a2ui.core)
-    "commonMainImplementation"(libs.stately.concurrent.collections)
-    "commonMainImplementation"(libs.ktor.server.cio)
-    "commonMainImplementation"(libs.ktor.server.websockets)
-    "jvmAndAndroidMainImplementation"(libs.okhttp)
-    "jvmAndAndroidMainImplementation"(libs.ktor.client.cio)
-    "iosMainImplementation"(libs.ktor.client.darwin)
-    "jvmTestImplementation"(projects.testing.serverTesting)
-    "commonTestImplementation"(projects.testing.harnessTesting)
-    "commonTestImplementation"(projects.server.rpc)
-    "commonTestImplementation"(projects.client.sdk)
-    "commonTestImplementation"(projects.client.app)
-    "commonTestImplementation"(libs.ktor.client.mock)
-    "commonTestImplementation"(libs.kotlinx.coroutines.test)
+kotlin {
+    sourceSets {
+        commonMain {
+            dependencies {
+                api(projects.harness.api)
+                api(projects.server.pluginApi)
+                api(libs.arrow.core)
+                implementation(libs.kotlinx.datetime)
+                implementation(libs.ktor.client.core)
+                implementation(libs.kotlin.logging)
+                implementation(libs.kaml)
+                implementation(libs.stately.concurrency)
+                implementation(libs.a2ui.core)
+                implementation(libs.stately.concurrent.collections)
+                implementation(libs.ktor.server.cio)
+                implementation(libs.ktor.server.websockets)
+            }
+        }
+        getByName("jvmAndAndroidMain").dependencies {
+            implementation(libs.okhttp)
+            implementation(libs.ktor.client.cio)
+        }
+        iosMain {
+            dependencies {
+                implementation(libs.ktor.client.darwin)
+            }
+        }
+        jvmTest {
+            dependencies {
+                implementation(projects.testing.serverTesting)
+            }
+        }
+        commonTest {
+            dependencies {
+                implementation(projects.testing.harnessTesting)
+                implementation(projects.server.rpc)
+                implementation(projects.client.sdk)
+                implementation(projects.client.app)
+                implementation(libs.ktor.client.mock)
+                implementation(libs.kotlinx.coroutines.test)
+            }
+        }
+    }
 }

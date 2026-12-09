@@ -4,6 +4,12 @@ plugins {
 
 kinuvo { jvm(); android(); ios() }
 
-dependencies {
-    "commonMainApi"(projects.harness.builtin)
+kotlin {
+    sourceSets {
+        commonMain {
+            dependencies {
+                api(projects.harness.builtin)
+            }
+        }
+    }
 }

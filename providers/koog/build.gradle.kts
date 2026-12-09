@@ -4,18 +4,42 @@ plugins {
 
 kinuvo { jvm(); android(); ios() }
 
-dependencies {
-    "commonMainApi"(projects.harness.builtin)
-    "commonMainApi"(projects.server.pluginApi)
-    "commonMainImplementation"(libs.prompt.executor.openai.client)
-    "commonMainImplementation"(libs.http.client.ktor)
-    "commonMainImplementation"(libs.ktor.client.content.negotiation)
-    "commonMainImplementation"(libs.ktor.serialization.kotlinx.json)
-    "jvmMainImplementation"(libs.ktor.client.java)
-    "androidMainImplementation"(libs.ktor.client.okhttp)
-    "iosMainImplementation"(libs.ktor.client.darwin)
-    "jvmTestImplementation"(projects.testing.serverTesting)
-    "commonTestImplementation"(projects.testing.harnessTesting)
-    "commonTestImplementation"(libs.kotlinx.coroutines.test)
-    "commonTestImplementation"(libs.ktor.client.mock)
+kotlin {
+    sourceSets {
+        commonMain {
+            dependencies {
+                api(projects.harness.builtin)
+                api(projects.server.pluginApi)
+                implementation(libs.prompt.executor.openai.client)
+                implementation(libs.http.client.ktor)
+                implementation(libs.ktor.client.content.negotiation)
+                implementation(libs.ktor.serialization.kotlinx.json)
+            }
+        }
+        jvmMain {
+            dependencies {
+                implementation(libs.ktor.client.java)
+            }
+        }
+        getByName("androidMain").dependencies {
+            implementation(libs.ktor.client.okhttp)
+        }
+        iosMain {
+            dependencies {
+                implementation(libs.ktor.client.darwin)
+            }
+        }
+        jvmTest {
+            dependencies {
+                implementation(projects.testing.serverTesting)
+            }
+        }
+        commonTest {
+            dependencies {
+                implementation(projects.testing.harnessTesting)
+                implementation(libs.kotlinx.coroutines.test)
+                implementation(libs.ktor.client.mock)
+            }
+        }
+    }
 }

@@ -5,6 +5,12 @@ plugins {
 
 kinuvo { wasmJsApp() }
 
-dependencies {
-    "commonMainImplementation"(projects.client.ui)
+kotlin {
+    sourceSets {
+        commonMain {
+            dependencies {
+                implementation(projects.client.ui)
+            }
+        }
+    }
 }

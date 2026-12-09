@@ -5,15 +5,29 @@ plugins {
 
 kinuvo { jvm(); android(); ios() }
 
-dependencies {
-    "commonMainApi"(projects.harness.api)
-    "commonMainApi"(projects.protocol)
-    "commonMainApi"(libs.kotlinx.serialization.json)
-    "commonMainApi"(libs.kotlinx.coroutines.core)
-    "commonMainApi"(libs.kotlinx.datetime)
-    "commonMainApi"(libs.kotlinx.io.core)
-    "commonMainApi"(libs.ktor.client.core)
-    "commonTestImplementation"(libs.ktor.client.mock)
-    "commonTestImplementation"(libs.kotlinx.coroutines.test)
-    "jvmTestImplementation"(projects.testing.harnessTesting)
+kotlin {
+    sourceSets {
+        commonMain {
+            dependencies {
+                api(projects.harness.api)
+                api(projects.protocol)
+                api(libs.kotlinx.serialization.json)
+                api(libs.kotlinx.coroutines.core)
+                api(libs.kotlinx.datetime)
+                api(libs.kotlinx.io.core)
+                api(libs.ktor.client.core)
+            }
+        }
+        commonTest {
+            dependencies {
+                implementation(libs.ktor.client.mock)
+                implementation(libs.kotlinx.coroutines.test)
+            }
+        }
+        jvmTest {
+            dependencies {
+                implementation(projects.testing.harnessTesting)
+            }
+        }
+    }
 }

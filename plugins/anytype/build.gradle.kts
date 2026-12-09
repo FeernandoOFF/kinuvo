@@ -4,12 +4,32 @@ plugins {
 
 kinuvo { jvm(); android(); ios() }
 
-dependencies {
-    "commonMainApi"(projects.server.pluginApi)
-    "jvmMainImplementation"(libs.ktor.client.java)
-    "androidMainImplementation"(libs.ktor.client.okhttp)
-    "iosMainImplementation"(libs.ktor.client.darwin)
-    "commonTestImplementation"(libs.kaml)
-    "commonTestImplementation"(libs.ktor.client.mock)
-    "commonTestImplementation"(libs.kotlinx.coroutines.test)
+kotlin {
+    sourceSets {
+        commonMain {
+            dependencies {
+                api(projects.server.pluginApi)
+            }
+        }
+        jvmMain {
+            dependencies {
+                implementation(libs.ktor.client.java)
+            }
+        }
+        getByName("androidMain").dependencies {
+            implementation(libs.ktor.client.okhttp)
+        }
+        iosMain {
+            dependencies {
+                implementation(libs.ktor.client.darwin)
+            }
+        }
+        commonTest {
+            dependencies {
+                implementation(libs.kaml)
+                implementation(libs.ktor.client.mock)
+                implementation(libs.kotlinx.coroutines.test)
+            }
+        }
+    }
 }

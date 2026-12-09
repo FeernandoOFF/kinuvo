@@ -4,25 +4,37 @@ plugins {
 
 kinuvo { jvm(); android(); ios() }
 
-dependencies {
-    "commonMainApi"(projects.server.core)
-    "commonMainImplementation"(projects.server.rpc)
-    "commonMainApi"(projects.harness.builtin)
-    "commonMainImplementation"(projects.harness.remote)
-    "commonMainImplementation"(projects.providers.codex)
-    "commonMainImplementation"(projects.providers.koog)
-    "commonMainImplementation"(projects.plugins.mcp)
-    "commonMainImplementation"(projects.plugins.firecrawl)
-    "commonMainImplementation"(projects.plugins.ntfy)
-    "commonMainImplementation"(projects.plugins.todoist)
-    "commonMainImplementation"(projects.plugins.caldav)
-    "commonMainImplementation"(projects.plugins.executor)
-    "commonMainImplementation"(projects.plugins.anytype)
-    "androidMainImplementation"(projects.providers.litert)
-    "androidMainImplementation"(projects.plugins.browser)
-    "androidMainImplementation"(libs.webkit)
-    "commonTestImplementation"(projects.testing.harnessTesting)
-    "commonTestImplementation"(projects.client.sdk)
-    "commonTestImplementation"(libs.kotlinx.coroutines.test)
-    "commonTestImplementation"(libs.turbine)
+kotlin {
+    sourceSets {
+        commonMain {
+            dependencies {
+                api(projects.server.core)
+                implementation(projects.server.rpc)
+                api(projects.harness.builtin)
+                implementation(projects.harness.remote)
+                implementation(projects.providers.codex)
+                implementation(projects.providers.koog)
+                implementation(projects.plugins.mcp)
+                implementation(projects.plugins.firecrawl)
+                implementation(projects.plugins.ntfy)
+                implementation(projects.plugins.todoist)
+                implementation(projects.plugins.caldav)
+                implementation(projects.plugins.executor)
+                implementation(projects.plugins.anytype)
+            }
+        }
+        getByName("androidMain").dependencies {
+            implementation(projects.providers.litert)
+            implementation(projects.plugins.browser)
+            implementation(libs.webkit)
+        }
+        commonTest {
+            dependencies {
+                implementation(projects.testing.harnessTesting)
+                implementation(projects.client.sdk)
+                implementation(libs.kotlinx.coroutines.test)
+                implementation(libs.turbine)
+            }
+        }
+    }
 }

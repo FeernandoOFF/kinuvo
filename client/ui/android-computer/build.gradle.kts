@@ -4,7 +4,13 @@ plugins {
 
 kinuvo { android() }
 
-dependencies {
-    "commonMainApi"(projects.client.app)
-    "commonMainImplementation"(libs.koin.android)
+kotlin {
+    sourceSets {
+        commonMain {
+            dependencies {
+                api(projects.client.app)
+                implementation(libs.koin.android)
+            }
+        }
+    }
 }

@@ -4,9 +4,19 @@ plugins {
 
 kinuvo { jvm(); ios() }
 
-dependencies {
-    "commonMainApi"(projects.harness.builtin)
-    "commonMainApi"(projects.server.pluginApi)
-    "commonTestImplementation"(projects.testing.harnessTesting)
-    "commonTestImplementation"(libs.kotlinx.coroutines.test)
+kotlin {
+    sourceSets {
+        commonMain {
+            dependencies {
+                api(projects.harness.builtin)
+                api(projects.server.pluginApi)
+            }
+        }
+        commonTest {
+            dependencies {
+                implementation(projects.testing.harnessTesting)
+                implementation(libs.kotlinx.coroutines.test)
+            }
+        }
+    }
 }

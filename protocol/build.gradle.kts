@@ -4,8 +4,18 @@ plugins {
 
 kinuvo { jvm(); android(); ios(); web() }
 
-dependencies {
-    "commonMainApi"(libs.kotlinx.serialization.json)
-    "commonMainApi"(libs.kotlinx.coroutines.core)
-    "jvmTestImplementation"(libs.json.schema.validator)
+kotlin {
+    sourceSets {
+        commonMain {
+            dependencies {
+                api(libs.kotlinx.serialization.json)
+                api(libs.kotlinx.coroutines.core)
+            }
+        }
+        jvmTest {
+            dependencies {
+                implementation(libs.json.schema.validator)
+            }
+        }
+    }
 }

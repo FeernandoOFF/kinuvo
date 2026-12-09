@@ -11,10 +11,16 @@ kinuvo {
     }
 }
 
-dependencies {
-    "commonMainImplementation"(projects.client.ui)
-    "commonMainImplementation"(projects.libs.tailcat)
-    "commonMainImplementation"(projects.server.embedded)
-    "commonMainApi"(projects.plugins.appleFrameworks)
-    "commonMainApi"(projects.providers.apple)
+kotlin {
+    sourceSets {
+        commonMain {
+            dependencies {
+                implementation(projects.client.ui)
+                implementation(projects.libs.tailcat)
+                implementation(projects.server.embedded)
+                api(projects.plugins.appleFrameworks)
+                api(projects.providers.apple)
+            }
+        }
+    }
 }

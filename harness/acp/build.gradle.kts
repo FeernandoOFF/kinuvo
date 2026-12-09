@@ -4,9 +4,19 @@ plugins {
 
 kinuvo { jvm(); android() }
 
-dependencies {
-    "commonMainImplementation"(projects.harness.api)
-    "commonMainImplementation"(libs.acp)
-    "jvmTestImplementation"(projects.testing.harnessTesting)
-    "jvmTestImplementation"(libs.slf4j.api)
+kotlin {
+    sourceSets {
+        commonMain {
+            dependencies {
+                implementation(projects.harness.api)
+                implementation(libs.acp)
+            }
+        }
+        jvmTest {
+            dependencies {
+                implementation(projects.testing.harnessTesting)
+                implementation(libs.slf4j.api)
+            }
+        }
+    }
 }

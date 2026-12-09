@@ -5,10 +5,20 @@ plugins {
 
 kinuvo { jvm(); android(); ios() }
 
-dependencies {
-    "commonMainImplementation"(libs.kotlinx.serialization.json)
-    "commonMainApi"(libs.kotlinx.io.core)
-    "commonMainImplementation"(libs.kotlin.logging)
-    "commonMainImplementation"(libs.stately.concurrency)
-    "jvmMainImplementation"(libs.logback.classic)
+kotlin {
+    sourceSets {
+        commonMain {
+            dependencies {
+                implementation(libs.kotlinx.serialization.json)
+                api(libs.kotlinx.io.core)
+                implementation(libs.kotlin.logging)
+                implementation(libs.stately.concurrency)
+            }
+        }
+        jvmMain {
+            dependencies {
+                implementation(libs.logback.classic)
+            }
+        }
+    }
 }

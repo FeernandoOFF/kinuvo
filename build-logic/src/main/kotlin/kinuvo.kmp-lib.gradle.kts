@@ -23,9 +23,9 @@ kotlin {
     sourceSets.configureEach { useFlatLayout(project) }
 }
 
-dependencies {
-    "commonMainImplementation"(catalog.findLibrary("kotlinx-serialization-json").get())
-    "commonTestImplementation"(kotlin("test"))
+kotlin.sourceSets {
+    commonMain { dependencies { implementation(catalog.findLibrary("kotlinx-serialization-json").get()) } }
+    commonTest { dependencies { implementation(kotlin("test")) } }
 }
 
 afterEvaluate {

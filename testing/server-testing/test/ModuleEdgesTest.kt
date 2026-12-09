@@ -53,16 +53,47 @@ class ModuleEdgesTest {
         segment.split('-').mapIndexed { i, part -> if (i == 0) part else part.replaceFirstChar { it.uppercase() } }.joinToString("")
     }
 
-    private fun edges(module: String): List<Edge> {
+    private fun edges(module: String, build: String = File(root, "$module/build.gradle.kts").readText()): List<Edge> {
         val byAccessor = modules().associateBy(::accessor)
         val edges = mutableListOf<Edge>()
-        for (line in File(root, "$module/build.gradle.kts").readLines()) {
+        var sourceSet: String? = null
+        var depth = 0
+        var sourceSetDepth = 0
+        for (line in build.lineSequence()) {
+            Regex("""(?:getByName\("(\w+)"\)\.dependencies|\b(\w+(?:Main|Test)))\s*\{""").find(line)?.let {
+                sourceSet = it.groupValues[1].ifEmpty { it.groupValues[2] }
+                sourceSetDepth = depth + 1
+            }
+            depth += line.count { it == '{' } - line.count { it == '}' }
+            if (depth < sourceSetDepth) sourceSet = null
             val match = Regex("""^\s*"?(\w+)"?\((projects(?:\.\w+)+)\)\s*$""").find(line) ?: continue
             val (configuration, reference) = match.destructured
             val target = byAccessor[reference] ?: error("$module/build.gradle.kts references $reference, which is not a module")
-            edges += Edge(module, target, test = configuration.contains("test", ignoreCase = true))
+            edges += Edge(module, target, test = (sourceSet ?: configuration).contains("test", ignoreCase = true))
         }
         return edges
+    }
+
+    @Test fun dependencyScopesDistinguishMainAndTests() {
+        val build = """
+            commonTest {
+                dependencies {
+                    implementation(projects.protocol)
+                }
+            }
+            getByName("jvmAndMobileMain").dependencies {
+                api(projects.harness.api)
+            }
+            dependencies {
+                testImplementation(projects.client.sdk)
+                implementation(projects.server.core)
+            }
+        """.trimIndent()
+        assertEquals(
+            listOf(Edge("fixture", "protocol", true), Edge("fixture", "harness/api", false),
+                Edge("fixture", "client/sdk", true), Edge("fixture", "server/core", false)),
+            edges("fixture", build),
+        )
     }
 
     private fun matches(pattern: String, module: String) = when {

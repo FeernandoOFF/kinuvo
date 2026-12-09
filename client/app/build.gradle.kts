@@ -4,21 +4,39 @@ plugins {
 
 kinuvo { jvm(); android(); ios(); web() }
 
-dependencies {
-    "commonMainApi"(projects.client.sdk)
-    "commonMainApi"(libs.jetbrains.markdown)
-    "commonMainImplementation"(libs.a2ui.core)
-    "commonMainApi"(libs.lifecycle.viewmodel)
-    "commonMainImplementation"(libs.kotlinx.datetime)
-    "commonMainImplementation"(libs.ktor.http)
-    "commonMainImplementation"(libs.kstore)
-    "commonMainApi"(libs.koin.core)
-    "commonMainImplementation"(libs.koin.core.viewmodel)
-    "commonMainImplementation"(libs.kotlin.logging)
-    "jvmAndMobileMainImplementation"(libs.kstore.file)
-    "webMainImplementation"(libs.kstore.storage)
-    "webMainImplementation"(libs.kotlinx.browser)
-    "jvmTestImplementation"(projects.testing.harnessTesting)
-    "jvmTestImplementation"(projects.testing.serverTesting)
-    "commonTestImplementation"(libs.kotlinx.coroutines.test)
+kotlin {
+    sourceSets {
+        commonMain {
+            dependencies {
+                api(projects.client.sdk)
+                api(libs.jetbrains.markdown)
+                implementation(libs.a2ui.core)
+                api(libs.lifecycle.viewmodel)
+                implementation(libs.kotlinx.datetime)
+                implementation(libs.ktor.http)
+                implementation(libs.kstore)
+                api(libs.koin.core)
+                implementation(libs.koin.core.viewmodel)
+                implementation(libs.kotlin.logging)
+            }
+        }
+        getByName("jvmAndMobileMain").dependencies {
+            implementation(libs.kstore.file)
+        }
+        getByName("webMain").dependencies {
+            implementation(libs.kstore.storage)
+            implementation(libs.kotlinx.browser)
+        }
+        jvmTest {
+            dependencies {
+                implementation(projects.testing.harnessTesting)
+                implementation(projects.testing.serverTesting)
+            }
+        }
+        commonTest {
+            dependencies {
+                implementation(libs.kotlinx.coroutines.test)
+            }
+        }
+    }
 }

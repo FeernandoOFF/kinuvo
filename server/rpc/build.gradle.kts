@@ -5,6 +5,12 @@ plugins {
 
 kinuvo { jvm(); android(); ios() }
 
-dependencies {
-    "commonMainApi"(projects.server.core)
+kotlin {
+    sourceSets {
+        commonMain {
+            dependencies {
+                api(projects.server.core)
+            }
+        }
+    }
 }

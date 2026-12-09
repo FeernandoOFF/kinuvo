@@ -5,7 +5,17 @@ plugins {
 
 kinuvo { jvm(); ios() }
 
-dependencies {
-    "commonMainApi"(projects.server.pluginApi)
-    "commonTestImplementation"(libs.kotlinx.coroutines.test)
+kotlin {
+    sourceSets {
+        commonMain {
+            dependencies {
+                api(projects.server.pluginApi)
+            }
+        }
+        commonTest {
+            dependencies {
+                implementation(libs.kotlinx.coroutines.test)
+            }
+        }
+    }
 }

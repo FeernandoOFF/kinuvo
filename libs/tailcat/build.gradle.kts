@@ -5,12 +5,26 @@ plugins {
 
 kinuvo { jvm(); android(); ios() }
 
-dependencies {
-    "commonMainImplementation"(projects.protocol)
-    "commonMainImplementation"(projects.client.sdk)
-    "commonMainImplementation"(projects.server.pluginApi)
-    "commonMainImplementation"(libs.kotlinx.serialization.json)
-    "commonMainImplementation"(libs.stately.concurrent.collections)
-    "commonTestImplementation"(libs.kotlinx.coroutines.test)
-    "jvmTestImplementation"(projects.testing.serverTesting)
+kotlin {
+    sourceSets {
+        commonMain {
+            dependencies {
+                implementation(projects.protocol)
+                implementation(projects.client.sdk)
+                implementation(projects.server.pluginApi)
+                implementation(libs.kotlinx.serialization.json)
+                implementation(libs.stately.concurrent.collections)
+            }
+        }
+        commonTest {
+            dependencies {
+                implementation(libs.kotlinx.coroutines.test)
+            }
+        }
+        jvmTest {
+            dependencies {
+                implementation(projects.testing.serverTesting)
+            }
+        }
+    }
 }

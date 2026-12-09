@@ -4,11 +4,17 @@ plugins {
 
 kinuvo { android() }
 
-dependencies {
-    "commonMainImplementation"(projects.libs.tailcat)
-    "commonMainImplementation"(projects.client.app)
-    "commonMainImplementation"(projects.server.embedded)
-    "commonMainImplementation"(projects.plugins.exec)
-    "commonMainImplementation"(projects.harness.acp)
-    "commonMainImplementation"(libs.koin.android)
+kotlin {
+    sourceSets {
+        commonMain {
+            dependencies {
+                implementation(projects.libs.tailcat)
+                implementation(projects.client.app)
+                implementation(projects.server.embedded)
+                implementation(projects.plugins.exec)
+                implementation(projects.harness.acp)
+                implementation(libs.koin.android)
+            }
+        }
+    }
 }

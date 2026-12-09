@@ -24,15 +24,42 @@ class OpenSourceLicensesTest {
         .map { it.groupValues[1].replace(':', '/') }.toList()
 
     /** The Maven coordinates (group:artifact) a module's build file declares for its main code, tests excluded. */
-    private fun shipped(module: String): List<String> {
+    private fun shipped(module: String, build: String = File(root, "$module/build.gradle.kts").readText()): List<String> {
         val catalog = catalog()
         val coordinates = mutableListOf<String>()
-        for (line in File(root, "$module/build.gradle.kts").readLines()) {
+        var sourceSet: String? = null
+        var depth = 0
+        var sourceSetDepth = 0
+        for (line in build.lineSequence()) {
+            Regex("""(?:getByName\("(\w+)"\)\.dependencies|\b(\w+(?:Main|Test)))\s*\{""").find(line)?.let {
+                sourceSet = it.groupValues[1].ifEmpty { it.groupValues[2] }
+                sourceSetDepth = depth + 1
+            }
+            depth += line.count { it == '{' } - line.count { it == '}' }
+            if (depth < sourceSetDepth) sourceSet = null
             val configuration = Regex("""^\s*"?(\w+)"?\(""").find(line)?.groupValues?.get(1) ?: continue
-            if (configuration.contains("test", ignoreCase = true)) continue
+            if ((sourceSet ?: configuration).contains("test", ignoreCase = true)) continue
             Regex("""libs\.([\w.]+)""").findAll(line).forEach { ref -> catalog[ref.groupValues[1]]?.let(coordinates::add) }
         }
         return coordinates
+    }
+
+    @Test fun dependencyScopesExcludeTestLibraries() {
+        val build = """
+            commonTest {
+                dependencies {
+                    implementation(libs.kotlinx.coroutines.test)
+                }
+            }
+            getByName("jvmAndMobileMain").dependencies {
+                implementation(libs.kotlinx.coroutines.core)
+            }
+            dependencies {
+                testImplementation(libs.ktor.client.mock)
+                implementation(libs.ktor.client.core)
+            }
+        """.trimIndent()
+        assertEquals(listOf("org.jetbrains.kotlinx:kotlinx-coroutines-core", "io.ktor:ktor-client-core"), shipped("fixture", build))
     }
 
     @Test
