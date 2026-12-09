@@ -474,7 +474,7 @@ class AppViewModel(
                 agents = snapshot?.agents ?: it.agents, syncedAt = snapshot?.syncedAt)
         }
 
-        owner.activate()
+        if (!owner.activate(client)) return
         if (state.value.onboarding && (server is Server.Remote || client.lastConnect?.management == false)) finishOnboarding()
         watching = owner.scope.launch {
             launch { client.events(Api.Usage).collect { u -> state.update { it.copy(usage = u) } } }
