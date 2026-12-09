@@ -21,12 +21,12 @@ def target_native(name, os, arch):
     return True
 
 
-def prune(data, os, arch, on_demand=False):
+def prune(data, os, arch):
     result = io.BytesIO()
     with zipfile.ZipFile(io.BytesIO(data)) as source, zipfile.ZipFile(result, 'w') as out:
         removed = False
         for entry in source.infolist():
-            if re.search(r'\.(so(\.\d+)*|dylib|dll|jnilib)$', entry.filename) and (not target_native(entry.filename, os, arch) or on_demand):
+            if re.search(r'\.(so(\.\d+)*|dylib|dll|jnilib)$', entry.filename) and not target_native(entry.filename, os, arch):
                 removed = True
                 continue
             out.writestr(entry, source.read(entry))
@@ -49,7 +49,7 @@ def package(path, os, arch):
                 continue
             data = source.read(entry)
             if entry.filename.startswith('BOOT-INF/lib/') and entry.filename.endswith('.jar'):
-                data = prune(data, os, arch, on_demand="/litertlm-jvm-" in entry.filename)
+                data = prune(data, os, arch)
                 if len(data) != entry.file_size:
                     print(f'{entry.filename}: {entry.file_size} -> {len(data)} bytes')
                 entry.compress_type = zipfile.ZIP_STORED

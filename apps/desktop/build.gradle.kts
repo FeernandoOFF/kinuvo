@@ -3,6 +3,7 @@ import dev.nucleusframework.desktop.application.dsl.TargetFormat
 plugins {
     id("kinuvo.desktop-app")
     id("kinuvo.desktop-resources")
+    id("kinuvo.litert-on-demand")
 }
 
 val isMacOs = hostOs == "macos"
@@ -95,15 +96,6 @@ nucleus.application {
     }
 }
 
-// The on-device model engine downloads its JNI library on first use, so the jar's 380 MB of platform JNI stays out of the app.
-val litertJar = configurations.detachedConfiguration(dependencies.create(libs.litertlm.jvm.get())).apply { isTransitive = false }.singleFile
-val litertWithoutJni = tasks.register<Zip>("litertWithoutJni") {
-    archiveFileName = "litertlm-jvm-on-demand.jar"
-    destinationDirectory = layout.buildDirectory.dir("on-demand")
-    from(zipTree(litertJar)) { exclude("com/google/ai/edge/litertlm/jni/**") }
-}
-configurations.runtimeClasspath { exclude(group = "com.google.ai.edge.litertlm", module = "litertlm-jvm") }
-
 // Run from the checkout root so KINUVO_HOME, libs/*/prebuilt and build/ resolve as they always have.
 tasks.withType<JavaExec>().configureEach { workingDir = rootDir }
 
@@ -117,9 +109,6 @@ dependencies {
     implementation(libs.nucleus.updater.runtime)
     implementation(composeDesktopRuntime(libs.versions.compose.asProvider().get()))
     implementation(libs.nucleus.nucleus.application)
-    runtimeOnly(files(litertWithoutJni))
-    runtimeOnly(libs.gson)
-    runtimeOnly(libs.kotlin.reflect)
     testImplementation(projects.testing.serverTesting)
     testImplementation(libs.nucleus.updater.testing)
     testImplementation(projects.providers.codex)

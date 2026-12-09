@@ -3,6 +3,7 @@
 plugins {
     id("kinuvo.jvm-lib")
     id("kinuvo.boot-jar")
+    id("kinuvo.litert-on-demand")
     application
 }
 
