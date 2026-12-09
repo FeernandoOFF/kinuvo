@@ -34,7 +34,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
 /** One selected native Agent; only Sessions created by this connection are reachable. */
-class KinuvoAgent(private val dispatch: ExecutionDispatch, private val agentId: AgentId) : AgentSupport {
+class KinuvoAgent(private val dispatch: ExecutionDispatch, private val agentId: AgentId, private val awaitPoll: suspend () -> Unit = { delay(100) }) : AgentSupport {
     override suspend fun initialize(clientInfo: ClientInfo) = com.agentclientprotocol.agent.v2.AgentInfo(Implementation("kinuvo", "0.1"))
 
     override suspend fun createSession(parameters: SessionCreationParameters, client: ClientOperations): AgentSession {
@@ -112,7 +112,7 @@ class KinuvoAgent(private val dispatch: ExecutionDispatch, private val agentId: 
                                 } finally { inFlight.remove(request.id) }
                             }
                         }
-                        delay(100)
+                        awaitPoll()
                     }
                     coroutineContext.cancelChildren()
                 }
