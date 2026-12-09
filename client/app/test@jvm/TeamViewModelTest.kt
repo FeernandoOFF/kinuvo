@@ -1,4 +1,10 @@
+@file:OptIn(ExperimentalCoroutinesApi::class)
+
 package kinuvo.app
+
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
 
 import androidx.lifecycle.ViewModelStore
 import kinuvo.app.connection.*
@@ -15,9 +21,8 @@ import kotlinx.coroutines.test.resetMain
 import java.util.concurrent.Executors
 import kotlin.test.*
 
-@OptIn(ExperimentalCoroutinesApi::class)
-class TeamViewModelTest {
-    @Test fun mentionsAndMemberAttributionComeFromRealServer() = runBlocking {
+val TeamViewModelTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    test("mentions and member attribution come from real server") {
         Executors.newSingleThreadExecutor().asCoroutineDispatcher().use { main ->
             Dispatchers.setMain(main)
             try { withContext(main) { withTimeout(15000) {

@@ -1,5 +1,9 @@
 package kinuvo.app
 
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+
 import kinuvo.app.agent.*
 import kinuvo.app.session.*
 import kinuvo.protocol.agent.*
@@ -11,8 +15,8 @@ import kinuvo.protocol.session.*
 import kotlinx.serialization.json.*
 import kotlin.test.*
 
-class ExecutionSessionStateTest {
-    @Test fun voiceCallIsOneItemAfterDelegatedMessages() {
+val ExecutionSessionStateTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    test("voice call is one item after delegated messages") {
         val call = SessionEntry.VoiceCall("call", listOf(VoiceTurn(true, "hello"), VoiceTurn(false, "hi")), 1, 20)
         val items = SessionData(AgentId("agent"), entries = listOf(SessionEntry.UserMessage("task", voice = true), SessionEntry.AssistantMessage("done"), call)).items
         assertTrue(assertIs<ChatItem.User>(items.first()).voice)
@@ -20,14 +24,14 @@ class ExecutionSessionStateTest {
         assertEquals(ChatItem.VoiceCall(call.id, call.turns, 1, 20), items.last())
     }
 
-    @Test fun userMessagesKeepVoiceInLiveAndSavedItems() {
+    test("user messages keep voice in live and saved items") {
         val entries = listOf(SessionEntry.UserMessage("typed"), SessionEntry.UserMessage("spoken", voice = true))
         val live = SessionData(AgentId("agent"), live = LiveState(entries = entries))
         assertEquals(listOf(false, true), live.items.map { assertIs<ChatItem.User>(it).voice })
         assertEquals(live.items, SessionData(AgentId("agent"), entries = entries).items)
     }
 
-    @Test fun implicitResumeDoesNotBypassClosedArchivedOrUnsupportedSessions() {
+    test("implicit resume does not bypass closed archived or unsupported sessions") {
         val caps = SessionCapabilities(0, ServerCapabilities("server"), chat = CapabilityState.unavailable("Ended", "session_lost"), execution = ExecutionCapabilities(resume = true))
         assertTrue(resumeOnSend(ExecutionPhase.Lost, caps))
         assertFalse(resumeOnSend(ExecutionPhase.Lost, caps.copy(execution = ExecutionCapabilities(resume = false))))
@@ -36,7 +40,7 @@ class ExecutionSessionStateTest {
         assertFalse(resumeOnSend(ExecutionPhase.Lost, caps.copy(chat = CapabilityState.unavailable("Revoked", "access_revoked"))))
     }
 
-    @Test fun outputMediaSurvivesLiveCommitHistoryAndInterruptedDrafts() {
+    test("output media survives live commit history and interrupted drafts") {
         val attachment = Attachment("file", "output.png", "image/png", 8)
         val result = SessionEntry.ToolResult(ToolCallId("t"), "Image", "", attachments = listOf(attachment))
         val call = SessionEntry.ToolCall(ToolCallId("t"), "Image", "{}")
@@ -52,14 +56,14 @@ class ExecutionSessionStateTest {
         assertEquals(listOf(attachment), assertIs<ChatItem.ToolCall>(nested.draft.single()).attachments)
     }
 
-    @Test fun harnessAnswersKeepTheirOwnShape() {
+    test("harness answers keep their own shape") {
         assertEquals(InteractionAnswer.Harness(buildJsonObject { put("optionId", "once") }), approvalAnswer("once"))
         assertEquals(InteractionAnswer.Harness(JsonNull), approvalAnswer(null))
         assertEquals(InteractionAnswer.Harness(buildJsonObject { put("opened", true) }), openLinkAnswer(true))
         assertEquals(InteractionAnswer.Harness(JsonNull), declineAnswer)
     }
 
-    @Test fun liveEntriesKeepKeysAcrossMutationAndCommitWithoutDuplicateRows() {
+    test("live entries keep keys across mutation and commit without duplicate rows") {
         val live = LiveState(executionPhase = ExecutionPhase.Running, entries = listOf(SessionEntry.AssistantMessage("Hello", "a")))
         val initial = SessionData(AgentId("agent"), live = live).items.single()
         val changed = live.on(AgentEvent.ExecutionEntryChanged(SessionEntry.AssistantMessage("Hello world", "a")))
@@ -70,7 +74,7 @@ class ExecutionSessionStateTest {
         assertEquals(1, SessionData(AgentId("agent"), entries = listOf(saved), live = native).items.size)
     }
 
-    @Test fun noticesKeepInterruptedEvidenceNestedAndDoNotClaimItsIdentity() {
+    test("notices keep interrupted evidence nested and do not claim its identity") {
         val draft = SessionEntry.AssistantMessage("Partial", "a")
         val notice = SessionEntry.Notice("n", "interrupted", "Connection lost", listOf(draft))
         val data = SessionData(AgentId("agent"), entries = listOf(notice), live = LiveState(entries = listOf(draft)))
@@ -82,14 +86,14 @@ class ExecutionSessionStateTest {
         assertEquals("Recovered", assertIs<ChatItem.Assistant>(next.last()).text)
     }
 
-    @Test fun deniedToolKeepsTheUsersNote() {
+    test("denied tool keeps the users note") {
         val call = ChatItem.ToolCall("t", ToolCallId("t"), "shell", "{}", result = "The user denied this call. Note: not now", isError = true)
         assertTrue(call.denied)
         assertEquals("not now", call.denialNote)
         assertNull(call.copy(result = "The user denied this call.").denialNote)
     }
 
-    @Test fun externalCapabilitiesAndArchiveDoNotOfferNativeFallback() {
+    test("external capabilities and archive do not offer native fallback") {
         val server = ServerCapabilities("s", features = setOf(ServerFeature.Attachments))
         val caps = SessionCapabilities(server = server, chat = CapabilityState.unavailable("Saved history only", "archived"),
             attachments = mapOf("image/png" to CapabilityState()), execution = ExecutionCapabilities(supportedMimeTypes = setOf("image/png")))
@@ -105,7 +109,7 @@ class ExecutionSessionStateTest {
         assertTrue(requireNotNull(SessionEnd.of(ExecutionPhase.Lost, CapabilityState.unavailable("Closed", "session_closed"), false)).closed)
     }
 
-    @Test fun orderingUsesCreationAndLegacyOrdinalAndKeepsFavorites() {
+    test("ordering uses creation and legacy ordinal and keeps favorites") {
         val old = SessionInfo(SessionId("z"), AgentId("a"), "Legacy", legacyOrder = 0, favorite = true)
         val newer = SessionInfo(SessionId("a"), AgentId("a"), "New", createdAt = 20)
         val earlier = SessionInfo(SessionId("b"), AgentId("a"), "Earlier", createdAt = 10)

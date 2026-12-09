@@ -1,4 +1,10 @@
+@file:OptIn(ExperimentalCoroutinesApi::class)
+
 package kinuvo.app
+
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
 
 import androidx.lifecycle.ViewModelStore
 import kinuvo.app.connection.*
@@ -18,44 +24,8 @@ import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
 import kotlin.test.*
 
-@OptIn(ExperimentalCoroutinesApi::class)
-class ProviderSignInTest {
-    @Test fun pastedAddressesGetTheirScheme() {
-        assertEquals("http://127.0.0.1:1455/auth/callback?code=c&state=s", pastedCallback(" 127.0.0.1:1455/auth/callback?code=c&state=s\n"))
-        assertEquals("http://127.0.0.1:1455/auth/callback?code=c", pastedCallback("http://127.0.0.1:1455/auth/callback?code=c"))
-    }
-
-    @Test fun browserCompletionRefreshesModels() = runTest {
-        fixture("http://127.0.0.1:3456/auth/callback?state=test&code=ok") { vm, completed ->
-            vm.signInWithChatGPT(); runCurrent()
-            assertNull(vm.state.value.providerSignIn)
-            assertEquals(1, completed.size)
-            assertEquals("first", vm.state.value.model)
-        }
-    }
-    @Test fun pasteCompletionAndCancellation() = runTest {
-        val requests = mutableListOf<String>()
-        fixture(null, requests = requests) { vm, completed ->
-            vm.signInWithChatGPT(); runCurrent()
-            assertEquals(true, vm.state.value.providerSignIn?.awaitingPaste)
-            assertEquals("https://auth.test/?state=test", vm.state.value.providerSignIn?.url)
-            vm.completeChatGPTSignIn("http://127.0.0.1:3456/auth/callback?state=test&code=ok"); runCurrent()
-            assertNull(vm.state.value.providerSignIn)
-            assertEquals(1, completed.size)
-            vm.signInWithChatGPT(anotherAccount = true, requestConsent = true); runCurrent(); vm.cancelChatGPTSignIn(); runCurrent()
-            assertNull(vm.state.value.providerSignIn)
-            assertEquals(Api.CancelProviderSignIn.name, requests.last())
-        }
-    }
-    @Test fun completionErrorRemainsReviewable() = runTest {
-        fixture(null, fail = true) { vm, _ ->
-            vm.signInWithChatGPT(); runCurrent()
-            vm.completeChatGPTSignIn("bad"); runCurrent()
-            assertEquals(true, vm.state.value.providerSignIn?.awaitingPaste)
-            assertNotNull(vm.state.value.providerSignIn?.error)
-        }
-    }
-    private suspend fun TestScope.fixture(callback: String?, fail: Boolean = false, requests: MutableList<String> = mutableListOf(), block: suspend TestScope.(OnboardingViewModel, List<String>) -> Unit) {
+private class ProviderSignInTestFixture {
+    suspend fun TestScope.fixture(callback: String?, fail: Boolean = false, requests: MutableList<String> = mutableListOf(), block: suspend TestScope.(OnboardingViewModel, List<String>) -> Unit) {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val frames = Channel<Frame>(Channel.UNLIMITED)
         val completed = mutableListOf<String>()
@@ -115,5 +85,61 @@ class ProviderSignInTest {
             block(vm, completed)
             assertTrue(cancels >= starts)
         } finally { store.clearAndJoin(); server.close(); client.close(); runCurrent(); Dispatchers.resetMain() }
+    }
+}
+
+val ProviderSignInTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    testFixture { ProviderSignInTestFixture() } asContextForEach {
+        test("pasted addresses get their scheme") {
+            with(it) {
+                assertEquals("http://127.0.0.1:1455/auth/callback?code=c&state=s", pastedCallback(" 127.0.0.1:1455/auth/callback?code=c&state=s\n"))
+                assertEquals("http://127.0.0.1:1455/auth/callback?code=c", pastedCallback("http://127.0.0.1:1455/auth/callback?code=c"))
+            }
+        }
+
+        test("browser completion refreshes models", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    fixture("http://127.0.0.1:3456/auth/callback?state=test&code=ok") { vm, completed ->
+                        vm.signInWithChatGPT(); runCurrent()
+                        assertNull(vm.state.value.providerSignIn)
+                        assertEquals(1, completed.size)
+                        assertEquals("first", vm.state.value.model)
+                    }
+                }
+            }
+        }
+
+        test("paste completion and cancellation", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    val requests = mutableListOf<String>()
+                    fixture(null, requests = requests) { vm, completed ->
+                        vm.signInWithChatGPT(); runCurrent()
+                        assertEquals(true, vm.state.value.providerSignIn?.awaitingPaste)
+                        assertEquals("https://auth.test/?state=test", vm.state.value.providerSignIn?.url)
+                        vm.completeChatGPTSignIn("http://127.0.0.1:3456/auth/callback?state=test&code=ok"); runCurrent()
+                        assertNull(vm.state.value.providerSignIn)
+                        assertEquals(1, completed.size)
+                        vm.signInWithChatGPT(anotherAccount = true, requestConsent = true); runCurrent(); vm.cancelChatGPTSignIn(); runCurrent()
+                        assertNull(vm.state.value.providerSignIn)
+                        assertEquals(Api.CancelProviderSignIn.name, requests.last())
+                    }
+                }
+            }
+        }
+
+        test("completion error remains reviewable", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    fixture(null, fail = true) { vm, _ ->
+                        vm.signInWithChatGPT(); runCurrent()
+                        vm.completeChatGPTSignIn("bad"); runCurrent()
+                        assertEquals(true, vm.state.value.providerSignIn?.awaitingPaste)
+                        assertNotNull(vm.state.value.providerSignIn?.error)
+                    }
+                }
+            }
+        }
     }
 }

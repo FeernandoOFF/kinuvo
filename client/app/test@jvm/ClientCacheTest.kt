@@ -1,4 +1,13 @@
+@file:OptIn(ExperimentalCoroutinesApi::class)
+
 package kinuvo.app
+
+import kinuvo.app.ClientCacheTestFixture.MemoryCache
+import kinuvo.app.ClientCacheTestFixture.FakeServer
+
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
 
 import kinuvo.testing.harness.TemporaryDirectories
 import kinuvo.app.connection.*
@@ -20,87 +29,20 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlin.test.*
 
-@OptIn(ExperimentalCoroutinesApi::class)
-class ClientCacheTest {
-    private val temporaryDirectories = TemporaryDirectories()
+private class ClientCacheTestFixture {
+    val temporaryDirectories = TemporaryDirectories()
 
-    @AfterTest
     fun deleteTemporaryDirectories() = temporaryDirectories.close()
 
-    private val url = "ws://home:8787/ws"
-    private val cached = Snapshot(
+    val url = "ws://home:8787/ws"
+    val cached = Snapshot(
         syncedAt = 1_000,
         agents = listOf(AgentInfo(AgentId("agent"), "Cached", "none")),
         lists = mapOf(AgentId("agent") to SessionList(listOf(SessionInfo(SessionId("session"), AgentId("agent"), "Cached chat")))),
         sessions = mapOf(SessionId("session") to CachedSession(AgentId("agent"), 0, listOf(SessionEntry.UserMessage("hi"), SessionEntry.AssistantMessage("hello", "m1")))),
     )
 
-    @Test fun filesKeepSnapshotsPerServerAndDropOtherProtocols() = runBlocking {
-        val dir = temporaryDirectories.create("client-cache").toFile()
-        try {
-            val cache = deviceCache(dir.path)
-            cache.write(url, cached)
-            cache.write("ws://other/ws", cached.copy(syncedAt = 2_000))
-            assertEquals(cached, deviceCache(dir.path).read(url))
-            assertEquals(2_000, cache.read("ws://other/ws")?.syncedAt)
-            cache.write(url, cached.copy(protocol = ProtocolVersion.Current - 1))
-            assertNull(cache.read(url))
-            cache.clear()
-            assertNull(cache.read("ws://other/ws"))
-            assertTrue(dir.listFiles().isNullOrEmpty())
-        } finally { dir.deleteRecursively() }
-    }
-
-    @Test fun aCachedServerShowsOfflineThenCatchesUpFromWhatItHolds() = runBlocking {
-        val server = FakeServer()
-        val attempts = Channel<Unit>(Channel.UNLIMITED)
-        withApp(transport = { attempts.send(Unit); if (server.reachable.isCompleted) server else throw java.io.IOException("Unreachable") }) { app, cache ->
-            withTimeout(10_000) {
-                val offline = app.state.first { it.connection is Connection.Ready }
-                assertFalse(offline.online)
-                assertEquals(1_000, offline.syncedAt)
-                assertEquals(listOf("Cached"), offline.agents.map { it.name })
-                assertEquals(listOf("Cached chat"), offline.sessions.lists[AgentId("agent")]?.sessions?.map { it.title })
-                assertEquals(2, offline.sessions.sessions[SessionId("session")]?.entries?.size)
-
-                attempts.receive()
-                server.reachable.complete(Unit)
-                val online = app.state.first { it.online && it.agents.firstOrNull()?.name == "Live" }
-                assertTrue(online.connection is Connection.Ready)
-                assertEquals(2, server.catchUpAfter.await())
-                val saved = cache.writes.first { all -> all.any { it.agents.firstOrNull()?.name == "Live" } }.last()
-                assertTrue(saved.syncedAt > 1_000)
-                assertEquals(2, saved.sessions[SessionId("session")]?.entries?.size)
-            }
-        }
-    }
-
-    @Test fun resetRemovesServersCredentialsPreferencesAndCachedData() = runBlocking {
-        withApp(transport = { awaitCancellation() }) { app, cache ->
-            app.state.first { it.connection is Connection.Ready }
-            app.resetDevice().join()
-            val state = app.state.value
-            assertIs<Connection.Unpaired>(state.connection)
-            assertTrue(state.onboarding)
-            assertEquals(1, state.firstRun)
-            assertTrue(state.servers.isEmpty())
-            assertTrue(state.agents.isEmpty())
-            assertTrue(cache.snapshots.isEmpty())
-        }
-    }
-
-    @Test fun resetNeverShowsReadyOnceTheServerIsClosed() = runBlocking {
-        withApp(transport = { awaitCancellation() }) { app, cache ->
-            app.state.first { it.connection is Connection.Ready }
-            var duringReset: Connection? = null
-            cache.onClear = { duringReset = app.state.value.connection }
-            app.resetDevice().join()
-            assertNotNull(duringReset)
-            assertFalse(duringReset is Connection.Ready)
-        }
-    }
-
-    private suspend fun withApp(transport: suspend (String) -> FrameConnection, block: suspend (AppViewModel, MemoryCache) -> Unit) {
+    suspend fun withApp(transport: suspend (String) -> FrameConnection, block: suspend (AppViewModel, MemoryCache) -> Unit) {
         Dispatchers.setMain(Dispatchers.Unconfined)
         val store = ViewModelStore()
         val prefs = MemoryPreferences()
@@ -119,7 +61,7 @@ class ClientCacheTest {
         try { block(app, cache) } finally { store.clear(); owner.close(); Dispatchers.resetMain() }
     }
 
-    private class MemoryCache : ClientCache {
+    class MemoryCache : ClientCache {
         val snapshots = mutableMapOf<String, Snapshot>()
         val writes = MutableStateFlow<List<Snapshot>>(emptyList())
         override suspend fun read(server: String) = snapshots[server]
@@ -129,7 +71,7 @@ class ClientCacheTest {
         override suspend fun clear() { onClear(); snapshots.clear() }
     }
 
-    private class FakeServer : FrameConnection {
+    class FakeServer : FrameConnection {
         private val frames = Channel<Frame>(Channel.UNLIMITED)
         override val incoming = frames.receiveAsFlow()
         val reachable = CompletableDeferred<Unit>()
@@ -156,5 +98,82 @@ class ClientCacheTest {
         }
 
         override suspend fun close() { frames.close() }
+    }
+}
+
+val ClientCacheTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    testFixture { ClientCacheTestFixture() } closeWith { deleteTemporaryDirectories() } asContextForEach {
+        test("files keep snapshots per server and drop other protocols") {
+            with(it) {
+                val dir = temporaryDirectories.create("client-cache").toFile()
+                try {
+                    val cache = deviceCache(dir.path)
+                    cache.write(url, cached)
+                    cache.write("ws://other/ws", cached.copy(syncedAt = 2_000))
+                    assertEquals(cached, deviceCache(dir.path).read(url))
+                    assertEquals(2_000, cache.read("ws://other/ws")?.syncedAt)
+                    cache.write(url, cached.copy(protocol = ProtocolVersion.Current - 1))
+                    assertNull(cache.read(url))
+                    cache.clear()
+                    assertNull(cache.read("ws://other/ws"))
+                    assertTrue(dir.listFiles().isNullOrEmpty())
+                } finally { dir.deleteRecursively() }
+            }
+        }
+
+        test("a cached server shows offline then catches up from what it holds") {
+            with(it) {
+                val server = FakeServer()
+                val attempts = Channel<Unit>(Channel.UNLIMITED)
+                withApp(transport = { attempts.send(Unit); if (server.reachable.isCompleted) server else throw java.io.IOException("Unreachable") }) { app, cache ->
+                    withTimeout(10_000) {
+                        val offline = app.state.first { it.connection is Connection.Ready }
+                        assertFalse(offline.online)
+                        assertEquals(1_000, offline.syncedAt)
+                        assertEquals(listOf("Cached"), offline.agents.map { it.name })
+                        assertEquals(listOf("Cached chat"), offline.sessions.lists[AgentId("agent")]?.sessions?.map { it.title })
+                        assertEquals(2, offline.sessions.sessions[SessionId("session")]?.entries?.size)
+
+                        attempts.receive()
+                        server.reachable.complete(Unit)
+                        val online = app.state.first { it.online && it.agents.firstOrNull()?.name == "Live" }
+                        assertTrue(online.connection is Connection.Ready)
+                        assertEquals(2, server.catchUpAfter.await())
+                        val saved = cache.writes.first { all -> all.any { it.agents.firstOrNull()?.name == "Live" } }.last()
+                        assertTrue(saved.syncedAt > 1_000)
+                        assertEquals(2, saved.sessions[SessionId("session")]?.entries?.size)
+                    }
+                }
+            }
+        }
+
+        test("reset removes servers credentials preferences and cached data") {
+            with(it) {
+                withApp(transport = { awaitCancellation() }) { app, cache ->
+                    app.state.first { it.connection is Connection.Ready }
+                    app.resetDevice().join()
+                    val state = app.state.value
+                    assertIs<Connection.Unpaired>(state.connection)
+                    assertTrue(state.onboarding)
+                    assertEquals(1, state.firstRun)
+                    assertTrue(state.servers.isEmpty())
+                    assertTrue(state.agents.isEmpty())
+                    assertTrue(cache.snapshots.isEmpty())
+                }
+            }
+        }
+
+        test("reset never shows ready once the server is closed") {
+            with(it) {
+                withApp(transport = { awaitCancellation() }) { app, cache ->
+                    app.state.first { it.connection is Connection.Ready }
+                    var duringReset: Connection? = null
+                    cache.onClear = { duringReset = app.state.value.connection }
+                    app.resetDevice().join()
+                    assertNotNull(duringReset)
+                    assertFalse(duringReset is Connection.Ready)
+                }
+            }
+        }
     }
 }

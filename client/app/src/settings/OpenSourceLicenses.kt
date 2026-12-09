@@ -24,6 +24,7 @@ private const val GO = "The Go Authors"
 private const val TAILSCALE = "Tailscale Inc."
 
 val openSourceLicenses = listOf(
+    OpenSourceLicense("TestBalloon", "https://github.com/infix-de/testBalloon", "Apache-2.0", "infix Software-Systeme GmbH", maven = listOf("de.infix.testBalloon:")),
     OpenSourceLicense("Kotlin, kotlinx and Compose Multiplatform", "https://kotlinlang.org", "Apache-2.0", JB, maven = listOf("org.jetbrains.kotlin:kotlin-reflect", "org.jetbrains.kotlinx:", "org.jetbrains:markdown", "org.jetbrains.androidx.", "org.jetbrains.compose")),
     OpenSourceLicense("AndroidX", "https://developer.android.com/jetpack/androidx", "Apache-2.0", AOSP, maven = listOf("androidx.")),
     OpenSourceLicense("Koog", "https://github.com/JetBrains/koog", "Apache-2.0", JB, maven = listOf("ai.koog:")),

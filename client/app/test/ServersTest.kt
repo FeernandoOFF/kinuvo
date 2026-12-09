@@ -1,10 +1,12 @@
 package kinuvo.app
 
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+
 import kinuvo.app.agent.*
 import kinuvo.app.connection.*
 
-import kotlinx.coroutines.test.runTest
-import kotlin.test.Test
 import kotlin.test.assertTrue
 import kotlin.test.assertFalse
 import kotlin.test.assertEquals
@@ -40,190 +42,220 @@ private object FakeEmbedded : EmbeddedServer {
     override suspend fun endpoint() = Endpoint("ws://127.0.0.1:1/ws", "local")
 }
 
-class ServersTest {
-    @Test fun resetClearsEmbeddedSecretsAndSavedConnections() = runTest {
-        val prefs = MemoryPreferences()
-        var cleared = false
-        val embedded = object : EmbeddedServer {
-            override suspend fun endpoint() = Endpoint("local://test", "local")
-            override suspend fun erase() { cleared = true }
-        }
-        val servers = Servers(prefs, embedded, prefs.credentials)
-        servers.remember(Server.Remote("ws://remote"), "secret")
-        servers.onboardingComplete = true
-        servers.reset()
-        assertTrue(cleared)
-        assertNull(prefs.credentials.read("ws://remote"))
-        assertFalse(servers.onboardingComplete)
-        assertEquals(listOf(Server.Embedded), servers.all)
-    }
-
-    @Test fun resetDoesNotClaimSuccessWhenEmbeddedSecretsCannotBeCleared() = runTest {
-        val prefs = MemoryPreferences()
-        val embedded = object : EmbeddedServer {
-            override suspend fun endpoint() = Endpoint("local://test", "local")
-            override suspend fun erase() { error("Keychain locked") }
-        }
-        val servers = Servers(prefs, embedded, prefs.credentials)
-        servers.onboardingComplete = true
-        assertFailsWith<IllegalStateException> { servers.reset() }
-        assertTrue(servers.onboardingComplete)
-    }
-
-    private var link = "private-link-one"
-    private var code = "111111"
-    private val forwarder = object : TailcatForwarder {
+private class ServersTestFixture {
+    var link = "private-link-one"
+    var code = "111111"
+    inner class ForwarderFixture : TailcatForwarder  {
         override val supported = true
         override suspend fun pair(invite: String, device: String) = TailcatPairing(link, """{"code":"$code"}""", "Kitchen Mac")
         override suspend fun open(link: String): TailcatForward = error("Not used")
     }
-    private val invite = "kinuvo1:" + "a".repeat(140)
+    val forwarder = ForwarderFixture()
+    val invite = "kinuvo1:" + "a".repeat(140)
+}
 
-    @Test fun tailcatPairingStoresTheLinkInCredentialsAndKeepsTheServerOnRePair() = runBlocking {
-        val prefs = MemoryPreferences()
-        val servers = Servers(prefs, credentials = prefs.credentials, tailcat = forwarder)
-        val pairing = servers.pairTailcat(invite, "Phone")
-        assertEquals("111111", pairing.code)
-        assertEquals(RemoteTransport.Tailcat, pairing.server.transport)
-        assertNull(pairing.server.token)
-        val first = servers.remember(pairing.server, "first", "home", "Kitchen") as Server.Remote
-        servers.select(first)
-        assertEquals("private-link-one", first.tailcatLink)
-        link = "private-link-two"
-        val updated = servers.remember(servers.pairTailcat(invite, "Phone").server, "second", "home", "New name") as Server.Remote
-        assertEquals(first.key, updated.key)
-        assertEquals("Kitchen", updated.name)
-        assertEquals("private-link-two", updated.tailcatLink)
-        assertEquals(updated, servers.current)
-        assertEquals(listOf(updated), servers.all)
-        assertFalse(prefs["servers"]!!.contains(invite))
-        assertFalse(prefs["servers"]!!.contains("private-link"))
-        assertFalse(prefs["servers"]!!.contains("second"))
-        assertFalse(updated.toString().contains("private-link"))
-        assertEquals(updated.tailcatLink, (servers.unpair(updated)).tailcatLink)
-        val unpaired = servers.all.single() as Server.Remote
-        assertNull(unpaired.token)
-        assertEquals(updated.tailcatLink, unpaired.tailcatLink)
-        servers.forget(unpaired)
-        assertNull(prefs.credentials.read("${updated.key}.link"))
-        assertNull(servers.current)
-    }
+val ServersTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    testFixture { ServersTestFixture() } asContextForEach {
+        test("reset clears embedded secrets and saved connections", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    val prefs = MemoryPreferences()
+                    var cleared = false
+                    val embedded = object : EmbeddedServer {
+                        override suspend fun endpoint() = Endpoint("local://test", "local")
+                        override suspend fun erase() { cleared = true }
+                    }
+                    val servers = Servers(prefs, embedded, prefs.credentials)
+                    servers.remember(Server.Remote("ws://remote"), "secret")
+                    servers.onboardingComplete = true
+                    servers.reset()
+                    assertTrue(cleared)
+                    assertNull(prefs.credentials.read("ws://remote"))
+                    assertFalse(servers.onboardingComplete)
+                    assertEquals(listOf(Server.Embedded), servers.all)
+                }
+            }
+        }
 
-    @Test fun tailcatPairingNeedsAnInviteAndACodeFromTheServer() = runBlocking {
-        val prefs = MemoryPreferences()
-        val servers = Servers(prefs, credentials = prefs.credentials, tailcat = forwarder)
-        assertFailsWith<IllegalArgumentException> { servers.pairTailcat("tc" + "a".repeat(140), "Phone") }
-        val missing = Servers(prefs, credentials = prefs.credentials, tailcat = object : TailcatForwarder by forwarder {
-            override suspend fun pair(invite: String, device: String) = TailcatPairing("link", "", "Mac")
-        })
-        assertFailsWith<IllegalStateException> { missing.pairTailcat(invite, "Phone") }
-        assertTrue(servers.all.isEmpty())
-    }
+        test("reset does not claim success when embedded secrets cannot be cleared", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    val prefs = MemoryPreferences()
+                    val embedded = object : EmbeddedServer {
+                        override suspend fun endpoint() = Endpoint("local://test", "local")
+                        override suspend fun erase() { error("Keychain locked") }
+                    }
+                    val servers = Servers(prefs, embedded, prefs.credentials)
+                    servers.onboardingComplete = true
+                    assertFailsWith<IllegalStateException> { servers.reset() }
+                    assertTrue(servers.onboardingComplete)
+                }
+            }
+        }
 
-    @Test fun aServerLinkInviteIsRefusedWherePairingADevice() = runBlocking {
-        val prefs = MemoryPreferences()
-        val servers = Servers(prefs, credentials = prefs.credentials, tailcat = object : TailcatForwarder by forwarder {
-            override suspend fun pair(invite: String, device: String) = TailcatPairing("link", """{"link":"secret-code"}""", "Mac")
-        })
-        val error = assertFailsWith<IllegalStateException> { servers.pairTailcat(invite, "Phone") }
-        assertTrue(error.message!!.contains("Link a Kinuvo Server"))
-        assertFalse(error.toString().contains("secret-code"))
-        assertTrue(servers.all.isEmpty())
-    }
+        test("tailcat pairing stores the link in credentials and keeps the server on re pair") {
+            with(it) {
+                val prefs = MemoryPreferences()
+                val servers = Servers(prefs, credentials = prefs.credentials, tailcat = forwarder)
+                val pairing = servers.pairTailcat(invite, "Phone")
+                assertEquals("111111", pairing.code)
+                assertEquals(RemoteTransport.Tailcat, pairing.server.transport)
+                assertNull(pairing.server.token)
+                val first = servers.remember(pairing.server, "first", "home", "Kitchen") as Server.Remote
+                servers.select(first)
+                assertEquals("private-link-one", first.tailcatLink)
+                link = "private-link-two"
+                val updated = servers.remember(servers.pairTailcat(invite, "Phone").server, "second", "home", "New name") as Server.Remote
+                assertEquals(first.key, updated.key)
+                assertEquals("Kitchen", updated.name)
+                assertEquals("private-link-two", updated.tailcatLink)
+                assertEquals(updated, servers.current)
+                assertEquals(listOf(updated), servers.all)
+                assertFalse(prefs["servers"]!!.contains(invite))
+                assertFalse(prefs["servers"]!!.contains("private-link"))
+                assertFalse(prefs["servers"]!!.contains("second"))
+                assertFalse(updated.toString().contains("private-link"))
+                assertEquals(updated.tailcatLink, (servers.unpair(updated)).tailcatLink)
+                val unpaired = servers.all.single() as Server.Remote
+                assertNull(unpaired.token)
+                assertEquals(updated.tailcatLink, unpaired.tailcatLink)
+                servers.forget(unpaired)
+                assertNull(prefs.credentials.read("${updated.key}.link"))
+                assertNull(servers.current)
+            }
+        }
 
-    @Test fun tailcatPairingIsAnAdditionalChoice() {
-        val info = pairingInfo("tailcat:opaque", PairingCode("123456", "2026-10-10T04:00:00Z", 8787, tailcatInvite = invite))
-        assertEquals(Links.tailcatPair(invite), info.tailcatLink)
-        assertEquals(emptyList(), info.bases)
-    }
+        test("tailcat pairing needs an invite and a code from the server") {
+            with(it) {
+                val prefs = MemoryPreferences()
+                val servers = Servers(prefs, credentials = prefs.credentials, tailcat = forwarder)
+                assertFailsWith<IllegalArgumentException> { servers.pairTailcat("tc" + "a".repeat(140), "Phone") }
+                val missing = Servers(prefs, credentials = prefs.credentials, tailcat = object : TailcatForwarder by forwarder {
+                    override suspend fun pair(invite: String, device: String) = TailcatPairing("link", "", "Mac")
+                })
+                assertFailsWith<IllegalStateException> { missing.pairTailcat(invite, "Phone") }
+                assertTrue(servers.all.isEmpty())
+            }
+        }
 
-    @Test
-    fun remembersPairedServersAndUpdatesTokens() {
-        val prefs = MemoryPreferences()
-        val servers = Servers(prefs, credentials = prefs.credentials)
-        assertNull(servers.current)
-        servers.select(servers.remember(Server.Remote("ws://one:8787/ws"), "old"))
-        servers.remember(Server.Remote("ws://two:8787/ws"), "two")
-        servers.remember(Server.Remote("ws://one:8787/ws"), "new")
-        assertFalse(prefs["servers"]!!.contains("token"))
-        val again = Servers(prefs, credentials = prefs.credentials)
-        assertEquals(listOf(Server.Remote("ws://two:8787/ws", "two"), Server.Remote("ws://one:8787/ws", "new")), again.all)
-        assertEquals(Server.Remote("ws://one:8787/ws", "new"), again.current)
-    }
+        test("a server link invite is refused where pairing a device") {
+            with(it) {
+                val prefs = MemoryPreferences()
+                val servers = Servers(prefs, credentials = prefs.credentials, tailcat = object : TailcatForwarder by forwarder {
+                    override suspend fun pair(invite: String, device: String) = TailcatPairing("link", """{"link":"secret-code"}""", "Mac")
+                })
+                val error = assertFailsWith<IllegalStateException> { servers.pairTailcat(invite, "Phone") }
+                assertTrue(error.message!!.contains("Link a Kinuvo Server"))
+                assertFalse(error.toString().contains("secret-code"))
+                assertTrue(servers.all.isEmpty())
+            }
+        }
 
-    @Test
-    fun embeddedIsJustAnotherServer() = runTest {
-        val prefs = MemoryPreferences()
-        val servers = Servers(prefs, FakeEmbedded, prefs.credentials)
-        assertEquals(Server.Embedded, servers.current)
-        assertEquals(Endpoint("ws://127.0.0.1:1/ws", "local"), servers.endpoint(Server.Embedded))
-        assertEquals(Server.Embedded, servers.remember(Server.Embedded, "local"))
-        assertEquals(listOf(Server.Embedded), servers.all)
+        test("tailcat pairing is an additional choice") {
+            with(it) {
+                val info = pairingInfo("tailcat:opaque", PairingCode("123456", "2026-10-10T04:00:00Z", 8787, tailcatInvite = invite))
+                assertEquals(Links.tailcatPair(invite), info.tailcatLink)
+                assertEquals(emptyList(), info.bases)
+            }
+        }
 
-        servers.select(servers.remember(Server.Remote("ws://mini:8787/ws"), "tok"))
-        assertEquals(Server.Remote("ws://mini:8787/ws", "tok"), servers.current)
-        servers.select(Server.Embedded)
-        assertNull(Servers(prefs, credentials = prefs.credentials).current, "embedded choice without an embedded server")
-    }
+        test("remembers paired servers and updates tokens") {
+            with(it) {
+                val prefs = MemoryPreferences()
+                val servers = Servers(prefs, credentials = prefs.credentials)
+                assertNull(servers.current)
+                servers.select(servers.remember(Server.Remote("ws://one:8787/ws"), "old"))
+                servers.remember(Server.Remote("ws://two:8787/ws"), "two")
+                servers.remember(Server.Remote("ws://one:8787/ws"), "new")
+                assertFalse(prefs["servers"]!!.contains("token"))
+                val again = Servers(prefs, credentials = prefs.credentials)
+                assertEquals(listOf(Server.Remote("ws://two:8787/ws", "two"), Server.Remote("ws://one:8787/ws", "new")), again.all)
+                assertEquals(Server.Remote("ws://one:8787/ws", "new"), again.current)
+            }
+        }
 
-    @Test
-    fun findsSavedServersByServerId() {
-        val prefs = MemoryPreferences()
-        val servers = Servers(prefs, FakeEmbedded, prefs.credentials)
-        val office = servers.remember(Server.Remote("ws://office:8787/ws"), "tok", "office")
-        servers.remember(Server.Embedded, "local", "phone")
-        assertEquals(office, servers.find("office"))
-        assertEquals(Server.Embedded, servers.find("phone"))
-        assertNull(servers.find("other"))
-        assertNull(Servers(prefs, credentials = prefs.credentials).find("phone"))
-    }
+        test("embedded is just another server", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    val prefs = MemoryPreferences()
+                    val servers = Servers(prefs, FakeEmbedded, prefs.credentials)
+                    assertEquals(Server.Embedded, servers.current)
+                    assertEquals(Endpoint("ws://127.0.0.1:1/ws", "local"), servers.endpoint(Server.Embedded))
+                    assertEquals(Server.Embedded, servers.remember(Server.Embedded, "local"))
+                    assertEquals(listOf(Server.Embedded), servers.all)
 
-    @Test
-    fun remembersLastView() {
-        val prefs = MemoryPreferences()
-        Servers(prefs, credentials = prefs.credentials).lastView = LastView(AgentId("work"), SessionId("s1"))
-        assertEquals(LastView(AgentId("work"), SessionId("s1")), Servers(prefs, credentials = prefs.credentials).lastView)
-    }
+                    servers.select(servers.remember(Server.Remote("ws://mini:8787/ws"), "tok"))
+                    assertEquals(Server.Remote("ws://mini:8787/ws", "tok"), servers.current)
+                    servers.select(Server.Embedded)
+                    assertNull(Servers(prefs, credentials = prefs.credentials).current, "embedded choice without an embedded server")
+                }
+            }
+        }
 
-    @Test
-    fun mergesServerIdentityAndPreservesTheLocalAlias() {
-        val prefs = MemoryPreferences()
-        val servers = Servers(prefs, credentials = prefs.credentials)
-        val lan = servers.remember(Server.Remote("ws://192.168.1.2:8787/ws"), "first", "home", "Mac mini") as Server.Remote
-        servers.rename(lan, "Kitchen")
-        val vpn = servers.remember(Server.Remote("wss://home.ts.net:443/ws"), "second", "home", "Mac mini")
-        assertEquals(listOf(Server.Remote("wss://home.ts.net:443/ws", "second", "Kitchen", "home")), servers.all)
-        servers.select(vpn)
-        servers.lastView = LastView(AgentId("work"), SessionId("s1"))
-        servers.forget(vpn as Server.Remote)
-        assertNull(servers.current)
-        assertNull(servers.lastView)
-        assertEquals(emptyList(), servers.all)
-    }
+        test("finds saved servers by server id") {
+            with(it) {
+                val prefs = MemoryPreferences()
+                val servers = Servers(prefs, FakeEmbedded, prefs.credentials)
+                val office = servers.remember(Server.Remote("ws://office:8787/ws"), "tok", "office")
+                servers.remember(Server.Embedded, "local", "phone")
+                assertEquals(office, servers.find("office"))
+                assertEquals(Server.Embedded, servers.find("phone"))
+                assertNull(servers.find("other"))
+                assertNull(Servers(prefs, credentials = prefs.credentials).find("phone"))
+            }
+        }
 
-    @Test
-    fun keepsServerAliasesWhenUnpaired() {
-        val prefs = MemoryPreferences()
-        val servers = Servers(prefs, credentials = prefs.credentials)
-        val server = servers.remember(Server.Remote("ws://home:8787/ws"), "new", "home", "Mac mini") as Server.Remote
-        assertEquals("home", server.serverId)
-        assertEquals("Mac mini", server.label)
-        val renamed = servers.rename(server, "  Office  ")
-        assertEquals("Office", servers.unpair(renamed).name)
-        assertNull((servers.all.single() as Server.Remote).token)
-        assertEquals("home:8787", servers.rename(renamed, " ").label)
-        assertNull((servers.remember(server, "next", "home", "Mac mini") as Server.Remote).name)
-    }
+        test("remembers last view") {
+            with(it) {
+                val prefs = MemoryPreferences()
+                Servers(prefs, credentials = prefs.credentials).lastView = LastView(AgentId("work"), SessionId("s1"))
+                assertEquals(LastView(AgentId("work"), SessionId("s1")), Servers(prefs, credentials = prefs.credentials).lastView)
+            }
+        }
 
-    @Test
-    fun pairingAddressesPreferTheConnectedHostAndExcludeLoopback() {
-        val code = PairingCode("123456", "2026-10-10T04:00:00Z", 8787, listOf("192.168.1.2"))
-        assertEquals(listOf("https://home.ts.net:443", "http://192.168.1.2:8787"), pairingInfo("wss://home.ts.net:443/ws", code).bases)
-        assertEquals(listOf("http://192.168.1.2:8787"), pairingInfo("ws://127.0.0.1:8787/ws", code).bases)
-        assertEquals(listOf("http://192.168.1.2:8787"), pairingInfo("ws://[::1]:8787/ws", code).bases)
-        assertEquals(listOf("http://[2001:db8::1]:8787"), pairingInfo("local:test", code.copy(addresses = listOf("2001:db8::1"))).bases)
-        val servers = MemoryPreferences().let { Servers(it, credentials = it.credentials) }
-        servers.setPairingBase("home", "http://192.168.1.2:8787")
-        assertEquals("http://192.168.1.2:8787", servers.pairingBase("home"))
+        test("merges server identity and preserves the local alias") {
+            with(it) {
+                val prefs = MemoryPreferences()
+                val servers = Servers(prefs, credentials = prefs.credentials)
+                val lan = servers.remember(Server.Remote("ws://192.168.1.2:8787/ws"), "first", "home", "Mac mini") as Server.Remote
+                servers.rename(lan, "Kitchen")
+                val vpn = servers.remember(Server.Remote("wss://home.ts.net:443/ws"), "second", "home", "Mac mini")
+                assertEquals(listOf(Server.Remote("wss://home.ts.net:443/ws", "second", "Kitchen", "home")), servers.all)
+                servers.select(vpn)
+                servers.lastView = LastView(AgentId("work"), SessionId("s1"))
+                servers.forget(vpn as Server.Remote)
+                assertNull(servers.current)
+                assertNull(servers.lastView)
+                assertEquals(emptyList(), servers.all)
+            }
+        }
+
+        test("keeps server aliases when unpaired") {
+            with(it) {
+                val prefs = MemoryPreferences()
+                val servers = Servers(prefs, credentials = prefs.credentials)
+                val server = servers.remember(Server.Remote("ws://home:8787/ws"), "new", "home", "Mac mini") as Server.Remote
+                assertEquals("home", server.serverId)
+                assertEquals("Mac mini", server.label)
+                val renamed = servers.rename(server, "  Office  ")
+                assertEquals("Office", servers.unpair(renamed).name)
+                assertNull((servers.all.single() as Server.Remote).token)
+                assertEquals("home:8787", servers.rename(renamed, " ").label)
+                assertNull((servers.remember(server, "next", "home", "Mac mini") as Server.Remote).name)
+            }
+        }
+
+        test("pairing addresses prefer the connected host and exclude loopback") {
+            with(it) {
+                val code = PairingCode("123456", "2026-10-10T04:00:00Z", 8787, listOf("192.168.1.2"))
+                assertEquals(listOf("https://home.ts.net:443", "http://192.168.1.2:8787"), pairingInfo("wss://home.ts.net:443/ws", code).bases)
+                assertEquals(listOf("http://192.168.1.2:8787"), pairingInfo("ws://127.0.0.1:8787/ws", code).bases)
+                assertEquals(listOf("http://192.168.1.2:8787"), pairingInfo("ws://[::1]:8787/ws", code).bases)
+                assertEquals(listOf("http://[2001:db8::1]:8787"), pairingInfo("local:test", code.copy(addresses = listOf("2001:db8::1"))).bases)
+                val servers = MemoryPreferences().let { Servers(it, credentials = it.credentials) }
+                servers.setPairingBase("home", "http://192.168.1.2:8787")
+                assertEquals("http://192.168.1.2:8787", servers.pairingBase("home"))
+            }
+        }
     }
 }

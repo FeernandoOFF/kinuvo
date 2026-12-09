@@ -21,6 +21,8 @@ import kinuvo.protocol.routine.*
 import kinuvo.protocol.session.*
 import kinuvo.protocol.surface.*
 import kinuvo.protocol.usage.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -423,7 +425,7 @@ class AppViewModel(
     }
 
     /** Opens [server]; with a [Snapshot] of it, shows that right away and keeps trying to reach it. */
-    private suspend fun open(server: Server, code: String?) {
+    private suspend fun open(server: Server, code: String?) = withContext(Dispatchers.Main.immediate) {
         var active = server
         var client: KinuvoClient? = null
         var snapshot: Snapshot? = null
@@ -442,6 +444,8 @@ class AppViewModel(
                 ready(client, active, snapshot)
                 owner.run { client.connect(retry = true) }
             } else withTimeoutOrNull(ConnectTimeout) { owner.run { client.connect() } } ?: error("Timed out connecting to ${server.label}")
+            currentCoroutineContext().ensureActive()
+            if (owner.client !== client) throw CancellationException("Server changed")
             client.lastConnect?.let { result -> active = servers.remember(active, result.token, result.capabilities.serverId, result.serverName) }
             if (active.key != server.key) accessKey = active.key
             deviceAccess.attach(accessKey, client)
@@ -457,7 +461,7 @@ class AppViewModel(
             if (e is AuthException && server is Server.Remote && server.token != null) runCatching { active = servers.unpair(server) }
             val saved = runCatching { servers.all }.getOrDefault(state.value.servers)
             state.update { it.cleared().copy(connection = Connection.Unpaired(e.userMessage, active as? Server.Remote), servers = saved) }
-            return
+            return@withContext
         }
         if (snapshot == null) ready(client, active, null)
     }

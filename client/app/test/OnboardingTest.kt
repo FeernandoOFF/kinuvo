@@ -1,5 +1,9 @@
 package kinuvo.app
 
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+
 import kinuvo.app.connection.*
 import kinuvo.app.agent.*
 import kinuvo.app.device.DeviceAccess
@@ -11,20 +15,19 @@ import kinuvo.protocol.agent.*
 import kinuvo.protocol.capability.*
 import kinuvo.protocol.model.*
 import kinuvo.protocol.service.*
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-class OnboardingTest {
-    @Test fun androidModelsNeedThreeGigabytesAndArm64() {
+val OnboardingTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    test("android models need three gigabytes and arm64") {
         assertTrue(OnDeviceSupport.android(OnDeviceSupport.MinimumAndroidRam, false, true))
         assertFalse(OnDeviceSupport.android(OnDeviceSupport.MinimumAndroidRam - 1, false, true))
         assertFalse(OnDeviceSupport.android(8_000_000_000, true, true))
         assertFalse(OnDeviceSupport.android(8_000_000_000, false, false))
     }
 
-    @Test fun capabilityFilteringOnlyAppliesToTheLocalServer() {
+    test("capability filtering only applies to the local server") {
         val reader = object : DeviceReader {
             override val kinds = emptyList<String>()
             override fun authorize(kind: String, completion: (String?) -> Unit) = completion(null)
@@ -42,7 +45,7 @@ class OnboardingTest {
         connection.close()
     }
 
-    @Test fun unfinishedSetupSurvivesConnectionAndRestart() {
+    test("unfinished setup survives connection and restart") {
         val prefs = MemoryPreferences()
         val servers = Servers(prefs, credentials = prefs.credentials)
         assertFalse(servers.onboardingComplete)
@@ -53,7 +56,7 @@ class OnboardingTest {
         assertTrue(Servers(prefs, credentials = prefs.credentials).onboardingComplete)
     }
 
-    @Test fun modelSelectionNeedsAvailableModelAndProviderAccess() {
+    test("model selection needs available model and provider access") {
         val details = AgentDetails(AgentInfo(AgentId("main"), "Kinuvo", "none"), AgentSettings("model", "medium", "default", "none"), "", "")
         val state = OnboardingState(details = details, provider = "codex", model = "model", providers = listOf(ProviderInfo("codex", "Codex")))
         assertTrue(state.modelReady)
@@ -64,7 +67,7 @@ class OnboardingTest {
         assertFalse(state.copy(catalog = ModelsCatalog(listOf(ProviderModels("codex", "Codex", listOf(ModelInfo("model", state = CapabilityState.unavailable("Not installed"))))))).modelReady)
     }
 
-    @Test fun personalitySelectionsChangeTheInstructions() {
+    test("personality selections change the instructions") {
         val companion = personalityPrompt(listOf(0, 0, 0, 0, 0))
         val coworker = personalityPrompt(listOf(1, 1, 1, 1, 1))
         assertTrue("companion" in companion && "initiative" in companion && "humor" in companion)
@@ -72,14 +75,14 @@ class OnboardingTest {
         assertTrue("No emoji" in coworker && "No emoji" in companion)
     }
 
-    @Test fun notificationsAreSetUpWhenPushedOrSentThroughAProvider() {
+    test("notifications are set up when pushed or sent through a provider") {
         assertTrue(ServiceSettings().notifies(pushes = true))
         assertFalse(ServiceSettings().notifies(pushes = false))
         assertFalse(ServiceSettings(push = false).notifies(pushes = true))
         assertTrue(ServiceSettings("ntfy", push = false).notifies(pushes = false))
     }
 
-    @Test fun aNewAgentOnlyStepsThroughIdentityAndSoul() {
+    test("a new agent only steps through identity and soul") {
         val state = OnboardingState(step = 4, steps = AgentSteps)
         assertEquals(5, state.moved(1).step)
         assertEquals(5, state.moved(1).moved(1).step)
