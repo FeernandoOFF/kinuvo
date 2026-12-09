@@ -1,28 +1,30 @@
 package kinuvo.ui
 
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+
 import kinuvo.ui.artifacts.*
 import java.io.ByteArrayOutputStream
 import java.net.InetAddress
 import java.net.Socket
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
-class ArtifactLoopbackTest {
-    private fun port(origin: ArtifactOrigin) = origin.base.substringAfter("127.0.0.1:").substringBefore('/').toInt()
+val ArtifactLoopbackTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    fun port(origin: ArtifactOrigin) = origin.base.substringAfter("127.0.0.1:").substringBefore('/').toInt()
 
-    private fun request(port: Int, target: String, host: String = "127.0.0.1:$port", method: String = "GET"): String =
+    fun request(port: Int, target: String, host: String = "127.0.0.1:$port", method: String = "GET"): String =
         Socket(InetAddress.getByName("127.0.0.1"), port).use { socket ->
             socket.getOutputStream().write("$method $target HTTP/1.1\r\nHost: $host\r\nAccept: */*\r\n\r\n".encodeToByteArray())
             ByteArrayOutputStream().also { socket.getInputStream().copyTo(it) }.toString(Charsets.UTF_8)
         }
 
-    private fun get(origin: ArtifactOrigin, path: String, method: String = "GET") = request(port(origin), origin.base.substringAfter("127.0.0.1:${port(origin)}") + path, method = method)
+    fun get(origin: ArtifactOrigin, path: String, method: String = "GET") = request(port(origin), origin.base.substringAfter("127.0.0.1:${port(origin)}") + path, method = method)
 
-    @Test
-    fun anArtifactIsServedOnItsOwnLoopbackPortBehindAToken() {
+    test("an artifact is served on its own loopback port behind a token") {
         val origin = ArtifactLoopback.open(ArtifactSite.page("notes-1a2b", "<p>home</p>"))
         try {
             assertTrue(Regex("http://127\\.0\\.0\\.1:\\d+/[0-9a-f]{32}").matches(origin.base), origin.base)
@@ -42,8 +44,7 @@ class ArtifactLoopbackTest {
         }
     }
 
-    @Test
-    fun aRequestWithoutTheTokenOrTheRightHostGetsNothing() {
+    test("a request without the token or the right host gets nothing") {
         val a = ArtifactLoopback.open(ArtifactSite.page("a", "<p>a</p>"))
         val b = ArtifactLoopback.open(ArtifactSite.page("b", "<p>b</p>"))
         try {
@@ -67,16 +68,14 @@ class ArtifactLoopbackTest {
         }
     }
 
-    @Test
-    fun closingAnOriginStopsServingIt() {
+    test("closing an origin stops serving it") {
         val origin = ArtifactLoopback.open(ArtifactSite.page("gone-0001", "<p>x</p>"))
         val port = port(origin)
         ArtifactLoopback.close(origin)
         assertFailsWith<java.io.IOException> { request(port, "/index.html") }
     }
 
-    @Test
-    fun anOriginSeesItsArtifactsLatestContentAtTheSameAddress() {
+    test("an origin sees its artifact's latest content at the same address") {
         val origin = ArtifactLoopback.open(ArtifactSite.page("live-0001", "<p>one</p>"))
         try {
             val base = origin.base
