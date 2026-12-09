@@ -164,7 +164,7 @@ Verification commands:
 ./gradlew :client:app:jvmTest --tests '*LiveViewModelTest'
 ./gradlew :client:ui:jvmTest --tests '*LiveViewScreenTest'
 ./gradlew :apps:cli:bootJar
-mise run exec -- env KINUVO_BROWSER_PACKAGED_JAR="$PWD/build/tasks/_cli_executableJarJvm/cli-jvm-executable.jar" ./gradlew :server:jvm:test --tests '*BrowserServerTest'
+mise run exec -- env KINUVO_BROWSER_PACKAGED_JAR="$PWD/apps/cli/build/libs/cli-jvm-executable.jar" ./gradlew :server:jvm:test --tests '*BrowserServerTest'
 ```
 
 The runtime test uses a localhost fixture and proves persistent cookies/local
