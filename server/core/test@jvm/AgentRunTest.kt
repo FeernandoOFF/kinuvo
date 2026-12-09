@@ -359,35 +359,41 @@ val AgentRunTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 }
             }
         }
-    }
 
-    @Test
-    fun aToolTimingOutFailsOnlyThatCallAndTheRunGoesOn() = runTest {
-        val stuck = object : Tool {
-            override val descriptor = toolSpec("stuck", "times out")
-            override suspend fun execute(args: JsonObject): String = withTimeout(10) { awaitCancellation() }
+        test("a tool timing out fails only that call and the run goes on", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    val stuck = object : Tool {
+                        override val descriptor = toolSpec("stuck", "times out")
+                        override suspend fun execute(args: JsonObject): String = withTimeout(10) { awaitCancellation() }
+                    }
+                    var calls = 0
+                    val model = scriptedModel { _, _ ->
+                        if (calls++ == 0) flowOf(StreamFrame.ToolCallComplete("c1", "stuck", "{}"), StreamFrame.End())
+                        else flowOf(StreamFrame.TextDelta("It failed; moving on."), StreamFrame.End())
+                    }
+                    val session = store.createSession(agent.id, "")
+                    val events = AgentRun(agent, store, model, listOf(stuck)).run(session.id, "go").toList()
+
+                    assertIs<AgentEvent.RunFinished>(events.last())
+                    val result = store.entries(agent.id, session.id).filterIsInstance<SessionEntry.ToolResult>().single()
+                    assertTrue(result.isError && "timed out" in result.output, result.output)
+                    assertEquals("It failed; moving on.", store.entries(agent.id, session.id).filterIsInstance<SessionEntry.AssistantMessage>().last().text)
+                }
+            }
         }
-        var calls = 0
-        val model = scriptedModel { _, _ ->
-            if (calls++ == 0) flowOf(StreamFrame.ToolCallComplete("c1", "stuck", "{}"), StreamFrame.End())
-            else flowOf(StreamFrame.TextDelta("It failed; moving on."), StreamFrame.End())
+
+        test("a timeout outside tools fails the turn instead of cancelling it", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    val model = scriptedModel { _, _ -> flow<StreamFrame> { withTimeout(10) { awaitCancellation() } } }
+                    val session = store.createSession(agent.id, "")
+                    val events = AgentRun(agent, store, model, emptyList()).run(session.id, "go").toList()
+
+                    val error = assertIs<AgentEvent.RunError>(events.last())
+                    assertTrue("took too long" in error.message, error.message)
+                }
+            }
         }
-        val session = store.createSession(agent.id, "")
-        val events = AgentRun(agent, store, model, listOf(stuck)).run(session.id, "go").toList()
-
-        assertIs<AgentEvent.RunFinished>(events.last())
-        val result = store.entries(agent.id, session.id).filterIsInstance<SessionEntry.ToolResult>().single()
-        assertTrue(result.isError && "timed out" in result.output, result.output)
-        assertEquals("It failed; moving on.", store.entries(agent.id, session.id).filterIsInstance<SessionEntry.AssistantMessage>().last().text)
-    }
-
-    @Test
-    fun aTimeoutOutsideToolsFailsTheTurnInsteadOfCancellingIt() = runTest {
-        val model = scriptedModel { _, _ -> flow<StreamFrame> { withTimeout(10) { awaitCancellation() } } }
-        val session = store.createSession(agent.id, "")
-        val events = AgentRun(agent, store, model, emptyList()).run(session.id, "go").toList()
-
-        val error = assertIs<AgentEvent.RunError>(events.last())
-        assertTrue("took too long" in error.message, error.message)
     }
 }
