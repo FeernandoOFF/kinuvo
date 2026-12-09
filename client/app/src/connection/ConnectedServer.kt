@@ -60,7 +60,7 @@ class ConnectedServer(notifications: Notifications, private val deviceAccess: De
     }
 
     fun activate() {
-        val client = requireNotNull(client)
+        val client = client ?: return
         bound.forEach { it.attach(client) }
     }
 
