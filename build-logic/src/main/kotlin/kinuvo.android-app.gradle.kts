@@ -12,6 +12,7 @@ android {
     }
     sourceSets.named("main") {
         java.directories.add("src")
+        kotlin.directories.add("src")
         manifest.srcFile("src/AndroidManifest.xml")
         res.directories.add("res")
         jniLibs.directories.add("jniLibs")
