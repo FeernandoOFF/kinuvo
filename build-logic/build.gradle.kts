@@ -5,6 +5,7 @@ plugins {
 kotlin { jvmToolchain(21) }
 
 dependencies {
+    implementation(libs.plugin.testballoon)
     implementation(libs.plugin.kotlin)
     implementation(libs.plugin.kotlin.serialization)
     implementation(libs.plugin.kotlin.compose)
