@@ -76,9 +76,9 @@ class ExecutionCoordinator(
                     ?: if (lost) "Harness connection lost" else null
                 onFinish(agent, id, cancelled || (completion as? AgentEvent.RunFinished)?.cancelled == true, error)
             } finally {
+                // Terminal event before release, so a turn waiting in join() cannot publish Running ahead of it.
                 withContext(NonCancellable) {
-                    release(id, turn)
-                    log.publish(agent, id, terminal)
+                    try { log.publish(agent, id, terminal) } finally { release(id, turn) }
                 }
             }
         }
