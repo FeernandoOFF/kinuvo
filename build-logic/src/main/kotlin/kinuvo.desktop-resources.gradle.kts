@@ -18,7 +18,7 @@ fun helper(name: String, script: String, sources: String, output: String, enable
 
 val buildLocalVoice = tasks.register<Exec>("buildLocalVoice") {
     workingDir = root.asFile
-    commandLine(root.file("scripts/build-local-voice.sh").asFile)
+    commandLine("bash", root.file("scripts/build-local-voice.sh").asFile)
     inputs.file(root.file("scripts/build-local-voice.sh"))
     inputs.files(rootProject.fileTree("apps/desktop/voice"))
     inputs.property("platform", platform)
