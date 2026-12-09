@@ -1,15 +1,16 @@
 package kinuvo.protocol.session
 
+import de.infix.testBalloon.framework.core.testSuite
+
 import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.agent.AgentId
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.encodeToString
-import kotlin.test.Test
 import kotlin.test.assertEquals
 
-class TypedIdsTest {
-    @Test fun idsEncodeAsPlainJsonStrings() {
+val TypedIdsTest by testSuite {
+    test("ids encode as plain json strings") {
         assertEquals("\"main\"", ProtocolJson.encodeToString(AgentId("main")))
         assertEquals("\"s1\"", ProtocolJson.encodeToString(SessionId("s1")))
         assertEquals("\"r1\"", ProtocolJson.encodeToString(RunId("r1")))
@@ -17,7 +18,7 @@ class TypedIdsTest {
         assertEquals(SessionId("s1"), ProtocolJson.decodeFromString<SessionId>("\"s1\""))
     }
 
-    @Test fun dtosKeepTheirWireShape() {
+    test("dtos keep their wire shape") {
         val info = SessionInfo(SessionId("s1"), AgentId("main"), "Title")
         val json = ProtocolJson.parseToJsonElement(ProtocolJson.encodeToString(info)).toString()
         assertEquals(true, json.contains("\"id\":\"s1\"") && json.contains("\"agentId\":\"main\""))
@@ -25,7 +26,7 @@ class TypedIdsTest {
         assertEquals("""{"type":"RUN_STARTED","runId":"r1"}""", ProtocolJson.encodeToString<AgentEvent>(AgentEvent.RunStarted(RunId("r1"))))
     }
 
-    @Test fun idsWorkAsMapKeys() {
+    test("ids work as map keys") {
         val serializer = MapSerializer(SessionId.serializer(), Int.serializer())
         assertEquals("""{"s1":1}""", ProtocolJson.encodeToString(serializer, mapOf(SessionId("s1") to 1)))
     }

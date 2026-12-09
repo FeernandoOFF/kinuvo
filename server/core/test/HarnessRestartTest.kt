@@ -1,5 +1,9 @@
 package kinuvo.server
 
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+
 import kinuvo.server.rpc.serverRoutes
 import kotlin.time.Duration.Companion.seconds
 import kinuvo.testing.harness.awaitCondition
@@ -13,8 +17,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlin.test.*
 
-class HarnessRestartTest {
-    @Test fun restartRechecksSavedHarnessesAndIsolatesFailures() = runBlocking {
+val HarnessRestartTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    test("restart rechecks saved harnesses and isolates failures") {
         val configs = listOf("ready", "broken", "timeout").map { HarnessConnection(it, it, ExecutionConnection.Acp(listOf(it))) }
         val catalog = ExecutionCatalog(configs.map { HarnessConnectionStatus(it, ExecutionReadiness(true, true)) }, emptyList())
         val release = CompletableDeferred<Unit>()

@@ -1,5 +1,13 @@
 package kinuvo.plugins.mcp
 
+import kinuvo.plugins.mcp.McpAuthTestFixture.FakeKeychain
+import kinuvo.plugins.mcp.McpAuthTestFixture.FakeOAuthServer
+
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+import de.infix.testBalloon.framework.core.coroutineContext
+
 import kinuvo.testing.harness.TemporaryDirectories
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
@@ -23,192 +31,27 @@ import java.nio.file.Files
 import java.security.MessageDigest
 import java.util.Base64
 import kotlin.system.measureTimeMillis
-import kotlin.test.AfterTest
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-class McpAuthTest {
-    private val temporaryDirectories = TemporaryDirectories()
+private class McpAuthTestFixture {
+    val temporaryDirectories = TemporaryDirectories()
 
-    @AfterTest
     fun deleteTemporaryDirectories() = temporaryDirectories.close()
 
-    private val dir = temporaryDirectories.create("mcp-auth").toFile()
-    private val keychain = FakeKeychain()
-    private val auth = McpAuth(McpSignIns(dir, keychain))
-    private val fake = FakeOAuthServer()
-    private val server = McpServerConfig.Http("linear", "${fake.base}/mcp", signInId = "shared/linear")
-    private val owner = McpParams(AgentId("default"), "linear", ConfigScope.Shared)
+    val dir = temporaryDirectories.create("mcp-auth").toFile()
+    val keychain = FakeKeychain()
+    val auth = McpAuth(McpSignIns(dir, keychain))
+    val fake = FakeOAuthServer()
+    val server = McpServerConfig.Http("linear", "${fake.base}/mcp", signInId = "shared/linear")
+    val owner = McpParams(AgentId("default"), "linear", ConfigScope.Shared)
 
-    @AfterTest
     fun stop() = fake.stop()
 
-    @Test
-    fun signsInWithDiscoveryRegistrationAndPkce() = runBlocking {
-        val url = Url(auth.begin(server, McpRedirect.Loopback, owner))
-        val q = url.parameters
-        assertEquals("${fake.base}/authorize", url.toString().substringBefore('?'))
-        assertEquals("client-1", q["client_id"])
-        assertEquals(McpRedirect.Loopback.uri, q["redirect_uri"])
-        assertEquals("S256", q["code_challenge_method"])
-        assertEquals("read write", q["scope"])
-        assertEquals("${fake.base}/mcp", q["resource"])
-        assertEquals(McpRedirect.entries.map { it.uri }, fake.registeredRedirects)
-        fake.challenge = q["code_challenge"]!!
-
-        assertEquals(owner, auth.complete("${McpRedirect.Loopback.uri}?code=good&state=${q["state"]}"))
-
-        assertEquals("access-1", auth.accessToken(server))
-        assertEquals(McpAuthStatus.SignedIn, auth.status(server.signInId))
-        assertEquals(1, auth.generation(server.signInId))
-        assertFailsWith<IllegalStateException> { auth.complete("${McpRedirect.Loopback.uri}?code=good&state=${q["state"]}") }
-
-        assertEquals("access-2", auth.refresh(server, "access-1"))
-        assertEquals("refresh-1", auth.signIns.get(server.signInId)!!.refreshToken)
-        assertEquals("access-2", auth.refresh(server, "access-1"), "a stale token doesn't refresh twice")
-        assertEquals(1, fake.refreshes)
-
-        auth.logout(server.signInId)
-        assertNull(auth.accessToken(server))
-        assertEquals(McpAuthStatus.None, auth.status(server.signInId))
-    }
-
-    @Test
-    fun asksForMoreScopeWhenTheServerSaysItIsInsufficient() = runBlocking {
-        val first = Url(auth.begin(server, McpRedirect.Loopback, owner)).parameters
-        fake.challenge = first["code_challenge"]
-        auth.complete("${McpRedirect.Loopback.uri}?code=good&state=${first["state"]}")
-        fake.forbidden = true
-
-        val cfg = File(dir, "mcp.json").apply { writeText("""{"mcpServers": {"linear": {"type": "http", "url": "${fake.base}/mcp"}}}""") }
-        val manager = McpManager(listOf(Path(cfg.path)), auth = auth, signInScopes = listOf("shared"))
-        val warning = manager.tools().second.single()
-        manager.close()
-        assertTrue("more access (admin)" in warning, warning)
-        assertEquals(McpAuthStatus.Required, auth.status(server.signInId))
-        assertEquals("read write admin", Url(auth.begin(server, McpRedirect.Loopback, owner)).parameters["scope"])
-    }
-
-    @Test
-    fun refusesMetadataThatCouldLeakTokensOrSkipPkce() = runBlocking {
-        fake.resource = "https://victim.example/mcp"
-        assertTrue("not ${server.url}" in assertFailsWith<IllegalStateException> { auth.begin(server, McpRedirect.Loopback, owner) }.message!!)
-        fake.resource = "${fake.base}/mcp"
-        fake.authServer = "http://auth.example"
-        assertTrue("needs HTTPS" in assertFailsWith<IllegalStateException> { auth.begin(server, McpRedirect.Loopback, owner) }.message!!)
-        fake.authServer = fake.base
-        fake.pkce = false
-        assertTrue("PKCE" in assertFailsWith<IllegalStateException> { auth.begin(server, McpRedirect.Loopback, owner) }.message!!)
-    }
-
-    @Test
-    fun signOutDropsSignInsStillInTheBrowser() = runBlocking {
-        val state = Url(auth.begin(server, McpRedirect.Loopback, owner)).parameters["state"]
-        auth.logout(server.signInId)
-        assertFailsWith<IllegalStateException> { auth.complete("${McpRedirect.Loopback.uri}?code=good&state=$state") }
-        Unit
-    }
-
-    @Test
-    fun signOutDuringTheTokenExchangeWins() = runBlocking {
-        val q = Url(auth.begin(server, McpRedirect.Loopback, owner)).parameters
-        fake.challenge = q["code_challenge"]
-        fake.gate = CountDownLatch(1)
-        val completing = async(Dispatchers.IO) { runCatching { auth.complete("${McpRedirect.Loopback.uri}?code=good&state=${q["state"]}") } }
-        fake.exchanging.await()
-        auth.logout(server.signInId)
-        fake.gate!!.countDown()
-        assertTrue(completing.await().isFailure)
-        assertEquals(McpAuthStatus.None, auth.status(server.signInId))
-    }
-
-    @Test
-    fun findsBearerAmongChallenges() {
-        assertTrue(auth.forbidden("a", listOf("""Basic realm="path\\\\", Bearer error="insufficient_scope", scope="admin"""")))
-        assertEquals("admin", auth.wantedScope("a"))
-        assertTrue(auth.forbidden("b", listOf("Basic realm=x", """Bearer error="insufficient_scope", scope="read"""")))
-        assertEquals("read", auth.wantedScope("b"))
-        assertTrue(auth.forbidden("d", listOf("Bearer realm=default", """Bearer realm=admin, error="insufficient_scope", scope="admin"""")))
-        assertFalse(auth.forbidden("c", listOf("""Basic realm="a, Bearer error=insufficient_scope"""")))
-    }
-
-    @Test
-    fun reportsDeniedSignIn() = runBlocking {
-        val state = Url(auth.begin(server, McpRedirect.App, owner)).parameters["state"]
-        val e = assertFailsWith<IllegalStateException> { auth.complete("${McpRedirect.App.uri}?error=access_denied&error_description=No+thanks&state=$state") }
-        assertEquals("Sign-in failed: No thanks", e.message)
-    }
-
-    @Test
-    fun signInsAreEncryptedWithTheKeychainKeyElsePlainForTheOwner() = runBlocking<Unit> {
-        val signIn = McpSignIn("https://x/mcp", "https://x/token", "c", accessToken = "secret-token")
-        auth.signIns.put("agents/a/x", signIn)
-        val encrypted = File(dir, "agents/a/x.enc")
-        assertTrue(encrypted.exists() && "secret-token" !in encrypted.readText())
-        assertEquals(signIn, McpSignIns(dir, keychain).get("agents/a/x"))
-
-        val plainDir = temporaryDirectories.create("mcp-auth").toFile()
-        val plain = File(plainDir, "shared/x.json")
-        if (Files.getFileStore(plainDir.toPath()).supportsFileAttributeView("posix")) {
-            McpSignIns(plainDir, null).put("shared/x", signIn)
-            assertEquals("rw-------", java.nio.file.attribute.PosixFilePermissions.toString(Files.getPosixFilePermissions(plain.toPath())))
-            assertEquals(signIn, McpSignIns(plainDir, null).get("shared/x"))
-        } else {
-            assertFailsWith<IllegalStateException> { McpSignIns(plainDir, null).put("shared/x", signIn) }
-            assertFalse(plain.exists())
-        }
-
-        auth.signIns.removeAll("agents/a")
-        assertFalse(encrypted.exists())
-        assertFailsWith<IllegalArgumentException> { auth.signIns.get("../x") }
-    }
-
-    @Test
-    fun unavailableKeychainDoesNotDowngradeToPlaintext() = runBlocking {
-        val broken = object : Keychain {
-            override val name = "Locked keychain"
-            override suspend fun read(): String? = error("Locked")
-            override suspend fun write(token: String) = error("Locked")
-            override suspend fun delete() = Unit
-        }
-        val store = McpSignIns(dir, broken)
-        assertFailsWith<IllegalStateException> {
-            store.put("shared/x", McpSignIn("https://x/mcp", "https://x/token", "c", accessToken = "secret-token"))
-        }
-        assertFalse(File(dir, "shared/x.json").exists())
-        assertFalse(File(dir, "shared/x.enc").exists())
-    }
-
-    @Test
-    fun serverRefusingKinuvoNeedsSignIn() = runBlocking {
-        val cfg = File(dir, "mcp.json").apply { writeText("""{"mcpServers": {"linear": {"type": "http", "url": "${fake.base}/mcp"}}}""") }
-        val manager = McpManager(listOf(Path(cfg.path)), auth = auth, signInScopes = listOf("shared"))
-        val (tools, warnings) = manager.tools()
-        assertEquals(listOf("linear"), manager.needingSignIn().map { it.name })
-        manager.close()
-        assertTrue(tools.isEmpty())
-        assertTrue("needs sign-in" in warnings.single(), warnings.single())
-        assertEquals(McpAuthStatus.Required, auth.status("shared/linear"))
-    }
-
-    @Test
-    fun serverNeedingSignInStaysCachedInsteadOfRetryingEveryRun() = runBlocking {
-        val cfg = File(dir, "mcp.json").apply { writeText("""{"mcpServers": {"linear": {"type": "http", "url": "${fake.base}/mcp"}}}""") }
-        val manager = McpManager(listOf(Path(cfg.path)), auth = auth, signInScopes = listOf("shared"))
-        manager.tools()
-        val hitsAfterFirstRun = fake.mcpHits
-        val second = measureTimeMillis { manager.tools() }
-        manager.close()
-        assertTrue(hitsAfterFirstRun > 0)
-        assertEquals(hitsAfterFirstRun, fake.mcpHits, "a server known to need sign-in must not be re-contacted on the next run")
-        assertTrue(second < 200, "took ${second}ms")
-    }
-
-    private class FakeKeychain : Keychain {
+    class FakeKeychain : Keychain {
         var value: String? = null
         override val name = "Fake Keychain"
         override suspend fun read() = value
@@ -217,7 +60,7 @@ class McpAuthTest {
     }
 
     /** An MCP server that refuses unauthenticated requests, with its own authorization server. */
-    private class FakeOAuthServer {
+    class FakeOAuthServer {
         private val http = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         val base = "http://127.0.0.1:${http.address.port}"
         var registeredRedirects: List<String> = emptyList()
@@ -279,6 +122,182 @@ class McpAuthTest {
             val bytes = body.toByteArray()
             sendResponseHeaders(status, if (bytes.isEmpty()) -1 else bytes.size.toLong())
             responseBody.use { it.write(bytes) }
+        }
+    }
+}
+
+val McpAuthTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    testFixture { McpAuthTestFixture() } closeWith { deleteTemporaryDirectories(); stop() } asContextForEach {
+        test("signs in with discovery registration and pkce") {
+            with(it) {
+                val url = Url(auth.begin(server, McpRedirect.Loopback, owner))
+                val q = url.parameters
+                assertEquals("${fake.base}/authorize", url.toString().substringBefore('?'))
+                assertEquals("client-1", q["client_id"])
+                assertEquals(McpRedirect.Loopback.uri, q["redirect_uri"])
+                assertEquals("S256", q["code_challenge_method"])
+                assertEquals("read write", q["scope"])
+                assertEquals("${fake.base}/mcp", q["resource"])
+                assertEquals(McpRedirect.entries.map { it.uri }, fake.registeredRedirects)
+                fake.challenge = q["code_challenge"]!!
+
+                assertEquals(owner, auth.complete("${McpRedirect.Loopback.uri}?code=good&state=${q["state"]}"))
+
+                assertEquals("access-1", auth.accessToken(server))
+                assertEquals(McpAuthStatus.SignedIn, auth.status(server.signInId))
+                assertEquals(1, auth.generation(server.signInId))
+                assertFailsWith<IllegalStateException> { auth.complete("${McpRedirect.Loopback.uri}?code=good&state=${q["state"]}") }
+
+                assertEquals("access-2", auth.refresh(server, "access-1"))
+                assertEquals("refresh-1", auth.signIns.get(server.signInId)!!.refreshToken)
+                assertEquals("access-2", auth.refresh(server, "access-1"), "a stale token doesn't refresh twice")
+                assertEquals(1, fake.refreshes)
+
+                auth.logout(server.signInId)
+                assertNull(auth.accessToken(server))
+                assertEquals(McpAuthStatus.None, auth.status(server.signInId))
+            }
+        }
+
+        test("asks for more scope when the server says it is insufficient") {
+            with(it) {
+                val first = Url(auth.begin(server, McpRedirect.Loopback, owner)).parameters
+                fake.challenge = first["code_challenge"]
+                auth.complete("${McpRedirect.Loopback.uri}?code=good&state=${first["state"]}")
+                fake.forbidden = true
+
+                val cfg = File(dir, "mcp.json").apply { writeText("""{"mcpServers": {"linear": {"type": "http", "url": "${fake.base}/mcp"}}}""") }
+                val manager = McpManager(listOf(Path(cfg.path)), auth = auth, signInScopes = listOf("shared"))
+                val warning = manager.tools().second.single()
+                manager.close()
+                assertTrue("more access (admin)" in warning, warning)
+                assertEquals(McpAuthStatus.Required, auth.status(server.signInId))
+                assertEquals("read write admin", Url(auth.begin(server, McpRedirect.Loopback, owner)).parameters["scope"])
+            }
+        }
+
+        test("refuses metadata that could leak tokens or skip pkce") {
+            with(it) {
+                fake.resource = "https://victim.example/mcp"
+                assertTrue("not ${server.url}" in assertFailsWith<IllegalStateException> { auth.begin(server, McpRedirect.Loopback, owner) }.message!!)
+                fake.resource = "${fake.base}/mcp"
+                fake.authServer = "http://auth.example"
+                assertTrue("needs HTTPS" in assertFailsWith<IllegalStateException> { auth.begin(server, McpRedirect.Loopback, owner) }.message!!)
+                fake.authServer = fake.base
+                fake.pkce = false
+                assertTrue("PKCE" in assertFailsWith<IllegalStateException> { auth.begin(server, McpRedirect.Loopback, owner) }.message!!)
+            }
+        }
+
+        test("sign out drops sign ins still in the browser") {
+            with(it) {
+                val state = Url(auth.begin(server, McpRedirect.Loopback, owner)).parameters["state"]
+                auth.logout(server.signInId)
+                assertFailsWith<IllegalStateException> { auth.complete("${McpRedirect.Loopback.uri}?code=good&state=$state") }
+                Unit
+            }
+        }
+
+        test("sign out during the token exchange wins") {
+            with(it) {
+                val q = Url(auth.begin(server, McpRedirect.Loopback, owner)).parameters
+                fake.challenge = q["code_challenge"]
+                fake.gate = CountDownLatch(1)
+                val completing = async(Dispatchers.IO) { runCatching { auth.complete("${McpRedirect.Loopback.uri}?code=good&state=${q["state"]}") } }
+                fake.exchanging.await()
+                auth.logout(server.signInId)
+                fake.gate!!.countDown()
+                assertTrue(completing.await().isFailure)
+                assertEquals(McpAuthStatus.None, auth.status(server.signInId))
+            }
+        }
+
+        test("finds bearer among challenges") {
+            with(it) {
+                assertTrue(auth.forbidden("a", listOf("""Basic realm="path\\\\", Bearer error="insufficient_scope", scope="admin"""")))
+                assertEquals("admin", auth.wantedScope("a"))
+                assertTrue(auth.forbidden("b", listOf("Basic realm=x", """Bearer error="insufficient_scope", scope="read"""")))
+                assertEquals("read", auth.wantedScope("b"))
+                assertTrue(auth.forbidden("d", listOf("Bearer realm=default", """Bearer realm=admin, error="insufficient_scope", scope="admin"""")))
+                assertFalse(auth.forbidden("c", listOf("""Basic realm="a, Bearer error=insufficient_scope"""")))
+            }
+        }
+
+        test("reports denied sign in") {
+            with(it) {
+                val state = Url(auth.begin(server, McpRedirect.App, owner)).parameters["state"]
+                val e = assertFailsWith<IllegalStateException> { auth.complete("${McpRedirect.App.uri}?error=access_denied&error_description=No+thanks&state=$state") }
+                assertEquals("Sign-in failed: No thanks", e.message)
+            }
+        }
+
+        test("sign ins are encrypted with the keychain key else plain for the owner") {
+            with(it) {
+                val signIn = McpSignIn("https://x/mcp", "https://x/token", "c", accessToken = "secret-token")
+                auth.signIns.put("agents/a/x", signIn)
+                val encrypted = File(dir, "agents/a/x.enc")
+                assertTrue(encrypted.exists() && "secret-token" !in encrypted.readText())
+                assertEquals(signIn, McpSignIns(dir, keychain).get("agents/a/x"))
+
+                val plainDir = temporaryDirectories.create("mcp-auth").toFile()
+                val plain = File(plainDir, "shared/x.json")
+                if (Files.getFileStore(plainDir.toPath()).supportsFileAttributeView("posix")) {
+                    McpSignIns(plainDir, null).put("shared/x", signIn)
+                    assertEquals("rw-------", java.nio.file.attribute.PosixFilePermissions.toString(Files.getPosixFilePermissions(plain.toPath())))
+                    assertEquals(signIn, McpSignIns(plainDir, null).get("shared/x"))
+                } else {
+                    assertFailsWith<IllegalStateException> { McpSignIns(plainDir, null).put("shared/x", signIn) }
+                    assertFalse(plain.exists())
+                }
+
+                auth.signIns.removeAll("agents/a")
+                assertFalse(encrypted.exists())
+                assertFailsWith<IllegalArgumentException> { auth.signIns.get("../x") }
+            }
+        }
+
+        test("unavailable keychain does not downgrade to plaintext") {
+            with(it) {
+                val broken = object : Keychain {
+                    override val name = "Locked keychain"
+                    override suspend fun read(): String? = error("Locked")
+                    override suspend fun write(token: String) = error("Locked")
+                    override suspend fun delete() = Unit
+                }
+                val store = McpSignIns(dir, broken)
+                assertFailsWith<IllegalStateException> {
+                    store.put("shared/x", McpSignIn("https://x/mcp", "https://x/token", "c", accessToken = "secret-token"))
+                }
+                assertFalse(File(dir, "shared/x.json").exists())
+                assertFalse(File(dir, "shared/x.enc").exists())
+            }
+        }
+
+        test("server refusing kinuvo needs sign in") {
+            with(it) {
+                val cfg = File(dir, "mcp.json").apply { writeText("""{"mcpServers": {"linear": {"type": "http", "url": "${fake.base}/mcp"}}}""") }
+                val manager = McpManager(listOf(Path(cfg.path)), auth = auth, signInScopes = listOf("shared"))
+                val (tools, warnings) = manager.tools()
+                assertEquals(listOf("linear"), manager.needingSignIn().map { it.name })
+                manager.close()
+                assertTrue(tools.isEmpty())
+                assertTrue("needs sign-in" in warnings.single(), warnings.single())
+                assertEquals(McpAuthStatus.Required, auth.status("shared/linear"))
+            }
+        }
+
+        test("server needing sign in stays cached instead of retrying every run") {
+            with(it) {
+                val cfg = File(dir, "mcp.json").apply { writeText("""{"mcpServers": {"linear": {"type": "http", "url": "${fake.base}/mcp"}}}""") }
+                val manager = McpManager(listOf(Path(cfg.path)), auth = auth, signInScopes = listOf("shared"))
+                manager.tools()
+                val hitsAfterFirstRun = fake.mcpHits
+                val second = measureTimeMillis { manager.tools() }
+                manager.close()
+                assertTrue(hitsAfterFirstRun > 0)
+                assertEquals(hitsAfterFirstRun, fake.mcpHits, "a server known to need sign-in must not be re-contacted on the next run")
+                assertTrue(second < 200, "took ${second}ms")
+            }
         }
     }
 }

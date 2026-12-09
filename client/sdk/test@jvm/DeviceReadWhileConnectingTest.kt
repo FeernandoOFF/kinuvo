@@ -1,5 +1,9 @@
 package kinuvo.client
 
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+
 import kinuvo.protocol.*
 import kinuvo.protocol.capability.*
 import kinuvo.protocol.connection.*
@@ -9,9 +13,8 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlin.test.*
 
-class DeviceReadWhileConnectingTest {
-    /** The Server registers a Device before it answers Connect, so a waiting read can reach the Device first. */
-    @Test fun aReadThatArrivesBeforeTheConnectAnswerIsAnsweredOnceConnected() = runBlocking {
+val DeviceReadWhileConnectingTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    test("a read that arrives before the connect answer is answered once connected") {
         val responses = Channel<Frame>(Channel.UNLIMITED)
         val answers = Channel<Frame.Response>(Channel.UNLIMITED)
         val connected = ProtocolJson.encodeToJsonElement(ConnectResult.serializer(), ConnectResult("t", "Test", capabilities = ServerCapabilities("s"), management = false))

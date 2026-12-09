@@ -1,0 +1,42 @@
+plugins {
+    id("kinuvo.kmp-lib")
+}
+
+kinuvo { jvm(); android(); ios(); web() }
+
+kotlin {
+    sourceSets {
+        commonMain {
+            dependencies {
+                api(projects.client.sdk)
+                api(libs.jetbrains.markdown)
+                implementation(libs.a2ui.core)
+                api(libs.lifecycle.viewmodel)
+                implementation(libs.kotlinx.datetime)
+                implementation(libs.ktor.http)
+                implementation(libs.kstore)
+                api(libs.koin.core)
+                implementation(libs.koin.core.viewmodel)
+                implementation(libs.kotlin.logging)
+            }
+        }
+        getByName("jvmAndMobileMain").dependencies {
+            implementation(libs.kstore.file)
+        }
+        getByName("webMain").dependencies {
+            implementation(libs.kstore.storage)
+            implementation(libs.kotlinx.browser)
+        }
+        jvmTest {
+            dependencies {
+                implementation(projects.testing.harnessTesting)
+                implementation(projects.testing.serverTesting)
+            }
+        }
+        commonTest {
+            dependencies {
+                implementation(libs.kotlinx.coroutines.test)
+            }
+        }
+    }
+}

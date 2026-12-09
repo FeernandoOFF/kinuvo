@@ -1,5 +1,9 @@
 package kinuvo.client
 
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+
 import kinuvo.protocol.*
 import kinuvo.protocol.capability.ServerCapabilities
 import kinuvo.protocol.connection.ConnectResult
@@ -13,8 +17,8 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlin.test.*
 
-class ErrorCodesTest {
-    private fun client(error: WireError?, connectError: WireError? = null): KinuvoClient {
+private class ErrorCodesTestFixture {
+    fun client(error: WireError?, connectError: WireError? = null): KinuvoClient {
         val responses = Channel<Frame>(Channel.UNLIMITED)
         val connection = object : FrameConnection {
             override val incoming = responses.receiveAsFlow()
@@ -33,7 +37,7 @@ class ErrorCodesTest {
         return KinuvoClient("local:codes", "Device", token = "saved", connection = { connection })
     }
 
-    private fun failure(error: WireError?): KinuvoException = runBlocking {
+    fun failure(error: WireError?): KinuvoException = runBlocking {
         val client = client(error)
         try {
             withTimeout(5_000) {
@@ -42,73 +46,89 @@ class ErrorCodesTest {
             }
         } finally { client.close() }
     }
+}
 
-    @Test fun codesBecomeTypedExceptions() {
-        assertIs<KinuvoException.InvalidParams>(failure(WireError(WireErrorCode.InvalidParams, "Bad")))
-        assertIs<KinuvoException.NotFound>(failure(WireError(WireErrorCode.NotFound, "No agent 'x'")))
-        assertIs<KinuvoException.Conflict>(failure(WireError(WireErrorCode.Conflict, "Connection has live Sessions")))
-        assertIs<KinuvoException.Unavailable>(failure(WireError(WireErrorCode.Unavailable, "Offline")))
-        val data = JsonPrimitive("main")
-        val missing = failure(WireError(WireErrorCode.NotFound, "No agent 'x'", data))
-        assertEquals(WireErrorCode.NotFound, missing.code)
-        assertEquals("No agent 'x'", missing.message)
-        assertEquals(data, missing.data)
-    }
-
-    @Test fun managementRefusalsAreWordedByTheClient() {
-        val data = buildJsonObject { put("reason", WireErrorReason.Management) }
-        val forbidden = failure(WireError(WireErrorCode.Forbidden, "Something the Server worded", data))
-        assertIs<KinuvoException.Forbidden>(forbidden)
-        assertTrue(forbidden.management)
-        assertEquals(ManagementAccessMessage, forbidden.message)
-        assertEquals(ManagementAccessMessage, forbidden.userMessage)
-        assertEquals(data, forbidden.data)
-    }
-
-    @Test fun otherRefusalsShowTheServersMessage() {
-        val forbidden = failure(WireError(WireErrorCode.Forbidden, "Agent is not exposed"))
-        assertIs<KinuvoException.Forbidden>(forbidden)
-        assertFalse(forbidden.management)
-        assertEquals("Agent is not exposed", forbidden.message)
-        assertEquals("Agent is not exposed", assertIs<KinuvoException.Forbidden>(failure(WireError(WireErrorCode.Forbidden, "Agent is not exposed", buildJsonObject { put("reason", "other") }))).message)
-    }
-
-    @Test fun requestReturnsErrorsAsValues() = runBlocking {
-        val client = client(WireError(WireErrorCode.NotFound, "No agent 'x'"))
-        try {
-            withTimeout(5_000) {
-                client.connect()
-                assertEquals(KinuvoError.NotFound("No agent 'x'"), client.request(Api.Agents, Unit).leftOrNull())
+val ErrorCodesTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    testFixture { ErrorCodesTestFixture() } asContextForEach {
+        test("codes become typed exceptions") {
+            with(it) {
+                assertIs<KinuvoException.InvalidParams>(failure(WireError(WireErrorCode.InvalidParams, "Bad")))
+                assertIs<KinuvoException.NotFound>(failure(WireError(WireErrorCode.NotFound, "No agent 'x'")))
+                assertIs<KinuvoException.Conflict>(failure(WireError(WireErrorCode.Conflict, "Connection has live Sessions")))
+                assertIs<KinuvoException.Unavailable>(failure(WireError(WireErrorCode.Unavailable, "Offline")))
+                val data = JsonPrimitive("main")
+                val missing = failure(WireError(WireErrorCode.NotFound, "No agent 'x'", data))
+                assertEquals(WireErrorCode.NotFound, missing.code)
+                assertEquals("No agent 'x'", missing.message)
+                assertEquals(data, missing.data)
             }
-        } finally { client.close() }
-        val management = client(WireError(WireErrorCode.Forbidden, "Nope", buildJsonObject { put("reason", WireErrorReason.Management) }))
-        try {
-            withTimeout(5_000) {
-                management.connect()
-                val error = assertIs<KinuvoError.Forbidden>(management.request(Api.Agents, Unit).leftOrNull())
-                assertTrue(error.management)
-                assertEquals(ManagementAccessMessage, error.message)
+        }
+
+        test("management refusals are worded by the client") {
+            with(it) {
+                val data = buildJsonObject { put("reason", WireErrorReason.Management) }
+                val forbidden = failure(WireError(WireErrorCode.Forbidden, "Something the Server worded", data))
+                assertIs<KinuvoException.Forbidden>(forbidden)
+                assertTrue(forbidden.management)
+                assertEquals(ManagementAccessMessage, forbidden.message)
+                assertEquals(ManagementAccessMessage, forbidden.userMessage)
+                assertEquals(data, forbidden.data)
             }
-        } finally { management.close() }
-        val closed = client(null)
-        closed.close()
-        assertIs<KinuvoError.Disconnected>(closed.request(Api.Agents, Unit).leftOrNull())
-    }
+        }
 
-    @Test fun unknownCodesAreGenericServerErrors() {
-        val unknown = failure(WireError("from_the_future", "Newer failure"))
-        assertIs<KinuvoException.Server>(unknown)
-        assertEquals("from_the_future", unknown.code)
-        assertEquals("Newer failure", unknown.message)
-        assertEquals(WireErrorCode.Internal, assertIs<KinuvoException.Server>(failure(null)).code)
-    }
+        test("other refusals show the servers message") {
+            with(it) {
+                val forbidden = failure(WireError(WireErrorCode.Forbidden, "Agent is not exposed"))
+                assertIs<KinuvoException.Forbidden>(forbidden)
+                assertFalse(forbidden.management)
+                assertEquals("Agent is not exposed", forbidden.message)
+                assertEquals("Agent is not exposed", assertIs<KinuvoException.Forbidden>(failure(WireError(WireErrorCode.Forbidden, "Agent is not exposed", buildJsonObject { put("reason", "other") }))).message)
+            }
+        }
 
-    @Test fun connectKeepsAuthenticationAndProtocolFailures() = runBlocking {
-        val rejected = client(null, WireError(WireErrorCode.Forbidden, "This device was unpaired"))
-        try { assertEquals("This device was unpaired", assertFailsWith<AuthException> { withTimeout(5_000) { rejected.connect() } }.message) }
-        finally { rejected.close() }
-        val mismatch = client(null, WireError(WireErrorCode.ProtocolMismatch, ProtocolVersion.Mismatch))
-        try { assertFailsWith<ProtocolMismatchException> { withTimeout(5_000) { mismatch.connect() } } }
-        finally { mismatch.close() }
+        test("request returns errors as values") {
+            with(it) {
+                val client = client(WireError(WireErrorCode.NotFound, "No agent 'x'"))
+                try {
+                    withTimeout(5_000) {
+                        client.connect()
+                        assertEquals(KinuvoError.NotFound("No agent 'x'"), client.request(Api.Agents, Unit).leftOrNull())
+                    }
+                } finally { client.close() }
+                val management = client(WireError(WireErrorCode.Forbidden, "Nope", buildJsonObject { put("reason", WireErrorReason.Management) }))
+                try {
+                    withTimeout(5_000) {
+                        management.connect()
+                        val error = assertIs<KinuvoError.Forbidden>(management.request(Api.Agents, Unit).leftOrNull())
+                        assertTrue(error.management)
+                        assertEquals(ManagementAccessMessage, error.message)
+                    }
+                } finally { management.close() }
+                val closed = client(null)
+                closed.close()
+                assertIs<KinuvoError.Disconnected>(closed.request(Api.Agents, Unit).leftOrNull())
+            }
+        }
+
+        test("unknown codes are generic server errors") {
+            with(it) {
+                val unknown = failure(WireError("from_the_future", "Newer failure"))
+                assertIs<KinuvoException.Server>(unknown)
+                assertEquals("from_the_future", unknown.code)
+                assertEquals("Newer failure", unknown.message)
+                assertEquals(WireErrorCode.Internal, assertIs<KinuvoException.Server>(failure(null)).code)
+            }
+        }
+
+        test("connect keeps authentication and protocol failures") {
+            with(it) {
+                val rejected = client(null, WireError(WireErrorCode.Forbidden, "This device was unpaired"))
+                try { assertEquals("This device was unpaired", assertFailsWith<AuthException> { withTimeout(5_000) { rejected.connect() } }.message) }
+                finally { rejected.close() }
+                val mismatch = client(null, WireError(WireErrorCode.ProtocolMismatch, ProtocolVersion.Mismatch))
+                try { assertFailsWith<ProtocolMismatchException> { withTimeout(5_000) { mismatch.connect() } } }
+                finally { mismatch.close() }
+            }
+        }
     }
 }

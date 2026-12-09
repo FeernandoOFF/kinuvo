@@ -1,5 +1,9 @@
 package kinuvo.gateways.mcp
 
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+
 import kinuvo.harness.Agent
 import kinuvo.harness.AgentDoc
 import kinuvo.harness.acp.AcpExecutionFactory
@@ -23,8 +27,8 @@ import java.nio.file.Files
 import kotlin.test.*
 
 /** A real subprocess speaks ACP and calls the real Server's HTTP endpoint. */
-class McpAcpTest {
-    @Test fun twoTurnsReuseCredentialsAndCancelThenResume() = runBlocking {
+val McpAcpTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    test("two turns reuse credentials and cancel then resume") {
         val directory = Files.createTempDirectory("kinuvo-mcp-acp")
         val script = directory.resolve("agent.py")
         Files.writeString(script, """

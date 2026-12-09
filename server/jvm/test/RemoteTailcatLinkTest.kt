@@ -1,5 +1,15 @@
 package kinuvo.server.jvm
 
+import kinuvo.server.jvm.RemoteTailcatLinkTestFixture.Companion.PHONE
+
+import kinuvo.server.jvm.RemoteTailcatLinkTestFixture.Tunnel
+import kinuvo.server.jvm.RemoteTailcatLinkTestFixture.Serving
+import kinuvo.server.jvm.RemoteTailcatLinkTestFixture.Forwarder
+
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+
 import kinuvo.client.KinuvoClient
 import kinuvo.client.TailcatForward
 import kinuvo.client.TailcatForwarder
@@ -17,13 +27,12 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.io.files.Path
 import kotlin.test.*
 
-class RemoteTailcatLinkTest {
-    private val temporaryDirectories = TemporaryDirectories()
+private class RemoteTailcatLinkTestFixture {
+    val temporaryDirectories = TemporaryDirectories()
 
-    @AfterTest
     fun deleteTemporaryDirectories() = temporaryDirectories.close()
 
-    private class Tunnel(val port: Int) : TailcatTunnel {
+    class Tunnel(val port: Int) : TailcatTunnel {
         val payloads = mutableMapOf<String, String>()
         val revoked = mutableListOf<String>()
         override fun invite(code: String, payload: String, ttlSeconds: Int, boundPhones: Set<String>): TailcatInvite {
@@ -42,7 +51,7 @@ class RemoteTailcatLinkTest {
         override fun close() = Unit
     }
 
-    private class Serving : TailcatServing {
+    class Serving : TailcatServing {
         var tunnel: Tunnel? = null
         val offline = mutableListOf<String>()
         override fun serve(state: Path, port: Int, name: String) = Tunnel(port).also { tunnel = it }
@@ -50,7 +59,7 @@ class RemoteTailcatLinkTest {
         override fun revoke(state: Path, phone: String) { offline += phone }
     }
 
-    private class Forwarder(private val serving: Serving) : TailcatForwarder {
+    class Forwarder(private val serving: Serving) : TailcatForwarder {
         override val supported = true
         var payload: String? = null
         var opened = 0
@@ -69,75 +78,80 @@ class RemoteTailcatLinkTest {
         }
     }
 
-    @Test
-    fun aServerLinksAnotherThroughOneInviteAndRevocationUnpairsItsPhone() = runBlocking {
-        withTimeout(60_000) {
-            val dir = temporaryDirectories.create("kinuvo-link-tailcat").toFile()
-            val serving = Serving()
-            val forwarder = Forwarder(serving)
-            val source = JvmServerHost(JvmAgentRuntime(home = Path(dir.resolve("source").path)), tailcat = serving)
-            val local = JvmServerHost(JvmAgentRuntime(home = Path(dir.resolve("local").path)), forwarder = forwarder)
-            val clients = mutableListOf<KinuvoClient>()
-            suspend fun manager(server: JvmServerHost, port: Int) = KinuvoClient("ws://127.0.0.1:$port/ws", "manager", pairingCode = server.auth.pairing(false, true)!!.code).also { clients.add(it); it.connect() }
-            try {
-                val sourcePort = source.start("127.0.0.1", 0, schedule = false)
-                val origin = manager(source, sourcePort)
-                val destination = manager(local, local.start("127.0.0.1", 0, schedule = false))
-                val grant = ExposureGrant("studio", setOf(AgentId("default")))
-                origin.call(Api.GrantExecution, grant)
-                assertFalse(ServerFeature.LinkInvite in source.runtime.capabilities.features)
-                assertFails { origin.call(Api.InviteExecution, ExecutionRef("studio")) }
-                assertTrue(ServerFeature.LinkJoin in local.runtime.capabilities.features)
-                assertFalse(ServerFeature.LinkJoin in source.runtime.capabilities.features)
+    companion object { const val PHONE = "nodekey:linked" }
+}
 
-                source.shareTailcat(true)
-                assertTrue(ServerFeature.LinkInvite in source.runtime.capabilities.features)
-                assertFails { origin.call(Api.InviteExecution, ExecutionRef("missing")) }
-                val invite = origin.call(Api.InviteExecution, ExecutionRef("studio"))
-                assertTrue(invite.link.startsWith("kinuvo://link?tailcat="))
-                assertNull(source.runtime.remoteLinks.grant("studio")!!.phone)
+val RemoteTailcatLinkTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    testFixture { RemoteTailcatLinkTestFixture() } closeWith { deleteTemporaryDirectories() } asContextForEach {
+        test("a server links another through one invite and revocation unpairs its phone") {
+            with(it) {
+                withTimeout(60_000) {
+                    val dir = temporaryDirectories.create("kinuvo-link-tailcat").toFile()
+                    val serving = Serving()
+                    val forwarder = Forwarder(serving)
+                    val source = JvmServerHost(JvmAgentRuntime(home = Path(dir.resolve("source").path)), tailcat = serving)
+                    val local = JvmServerHost(JvmAgentRuntime(home = Path(dir.resolve("local").path)), forwarder = forwarder)
+                    val clients = mutableListOf<KinuvoClient>()
+                    suspend fun manager(server: JvmServerHost, port: Int) = KinuvoClient("ws://127.0.0.1:$port/ws", "manager", pairingCode = server.auth.pairing(false, true)!!.code).also { clients.add(it); it.connect() }
+                    try {
+                        val sourcePort = source.start("127.0.0.1", 0, schedule = false)
+                        val origin = manager(source, sourcePort)
+                        val destination = manager(local, local.start("127.0.0.1", 0, schedule = false))
+                        val grant = ExposureGrant("studio", setOf(AgentId("default")))
+                        origin.call(Api.GrantExecution, grant)
+                        assertFalse(ServerFeature.LinkInvite in source.runtime.capabilities.features)
+                        assertFails { origin.call(Api.InviteExecution, ExecutionRef("studio")) }
+                        assertTrue(ServerFeature.LinkJoin in local.runtime.capabilities.features)
+                        assertFalse(ServerFeature.LinkJoin in source.runtime.capabilities.features)
 
-                assertFails { destination.call(Api.SaveRemoteLink, SaveRemoteLink("x", "tailcat:abc", "token")) }
-                forwarder.payload = """{"code":"123456"}"""
-                val wrong = assertFails { destination.call(Api.JoinRemote, JoinRemoteLink("studio-source", invite.invite)) }
-                assertContains(wrong.message.orEmpty(), "pairs a Device")
-                assertFails { destination.call(Api.JoinRemote, JoinRemoteLink("studio-source", "https://example.com")) }
-                forwarder.payload = null
+                        source.shareTailcat(true)
+                        assertTrue(ServerFeature.LinkInvite in source.runtime.capabilities.features)
+                        assertFails { origin.call(Api.InviteExecution, ExecutionRef("missing")) }
+                        val invite = origin.call(Api.InviteExecution, ExecutionRef("studio"))
+                        assertTrue(invite.link.startsWith("kinuvo://link?tailcat="))
+                        assertNull(source.runtime.remoteLinks.grant("studio")!!.phone)
 
-                destination.call(Api.JoinRemote, JoinRemoteLink("studio-source", invite.link))
-                assertEquals(listOf("default"), destination.call(Api.DiscoverRemote, ExecutionRef("studio-source")).agents.map { it.id.value })
-                assertEquals(PHONE, source.runtime.remoteLinks.grant("studio")!!.phone)
-                assertTrue(forwarder.opened > 0)
-                val error = assertFails { origin.call(Api.InviteExecution, ExecutionRef("studio")) }
-                assertContains(error.message.orEmpty(), "already linked")
+                        assertFails { destination.call(Api.SaveRemoteLink, SaveRemoteLink("x", "tailcat:abc", "token")) }
+                        forwarder.payload = """{"code":"123456"}"""
+                        val wrong = assertFails { destination.call(Api.JoinRemote, JoinRemoteLink("studio-source", invite.invite)) }
+                        assertContains(wrong.message.orEmpty(), "pairs a Device")
+                        assertFails { destination.call(Api.JoinRemote, JoinRemoteLink("studio-source", "https://example.com")) }
+                        forwarder.payload = null
 
-                origin.call(Api.GrantExecution, grant)
-                assertEquals(listOf(PHONE), serving.tunnel!!.revoked)
-                assertNull(source.runtime.remoteLinks.grant("studio")!!.phone)
+                        destination.call(Api.JoinRemote, JoinRemoteLink("studio-source", invite.link))
+                        assertEquals(listOf("default"), destination.call(Api.DiscoverRemote, ExecutionRef("studio-source")).agents.map { it.id.value })
+                        assertEquals(PHONE, source.runtime.remoteLinks.grant("studio")!!.phone)
+                        assertTrue(forwarder.opened > 0)
+                        val error = assertFails { origin.call(Api.InviteExecution, ExecutionRef("studio")) }
+                        assertContains(error.message.orEmpty(), "already linked")
 
-                val again = origin.call(Api.InviteExecution, ExecutionRef("studio"))
-                destination.call(Api.JoinRemote, JoinRemoteLink("studio-source", again.invite))
-                destination.call(Api.DiscoverRemote, ExecutionRef("studio-source"))
-                assertEquals(PHONE, source.runtime.remoteLinks.grant("studio")!!.phone)
-                origin.call(Api.RevokeExecution, ExecutionRef("studio"))
-                assertEquals(listOf(PHONE, PHONE), serving.tunnel!!.revoked)
-                assertEquals(emptyList(), origin.call(Api.ExecutionGrants, Unit))
+                        origin.call(Api.GrantExecution, grant)
+                        assertEquals(listOf(PHONE), serving.tunnel!!.revoked)
+                        assertNull(source.runtime.remoteLinks.grant("studio")!!.phone)
 
-                origin.call(Api.GrantExecution, grant)
-                val last = origin.call(Api.InviteExecution, ExecutionRef("studio"))
-                destination.call(Api.JoinRemote, JoinRemoteLink("studio-source", last.invite))
-                destination.call(Api.DiscoverRemote, ExecutionRef("studio-source"))
-                source.shareTailcat(false)
-                assertFalse(ServerFeature.LinkInvite in source.runtime.capabilities.features)
-                origin.call(Api.RevokeExecution, ExecutionRef("studio"))
-                assertEquals(listOf(PHONE), serving.offline)
-            } finally {
-                clients.forEach { it.close() }
-                local.stop()
-                source.stop()
+                        val again = origin.call(Api.InviteExecution, ExecutionRef("studio"))
+                        destination.call(Api.JoinRemote, JoinRemoteLink("studio-source", again.invite))
+                        destination.call(Api.DiscoverRemote, ExecutionRef("studio-source"))
+                        assertEquals(PHONE, source.runtime.remoteLinks.grant("studio")!!.phone)
+                        origin.call(Api.RevokeExecution, ExecutionRef("studio"))
+                        assertEquals(listOf(PHONE, PHONE), serving.tunnel!!.revoked)
+                        assertEquals(emptyList(), origin.call(Api.ExecutionGrants, Unit))
+
+                        origin.call(Api.GrantExecution, grant)
+                        val last = origin.call(Api.InviteExecution, ExecutionRef("studio"))
+                        destination.call(Api.JoinRemote, JoinRemoteLink("studio-source", last.invite))
+                        destination.call(Api.DiscoverRemote, ExecutionRef("studio-source"))
+                        source.shareTailcat(false)
+                        assertFalse(ServerFeature.LinkInvite in source.runtime.capabilities.features)
+                        origin.call(Api.RevokeExecution, ExecutionRef("studio"))
+                        assertEquals(listOf(PHONE), serving.offline)
+                    } finally {
+                        clients.forEach { it.close() }
+                        local.stop()
+                        source.stop()
+                    }
+                }
             }
         }
     }
-
-    private companion object { const val PHONE = "nodekey:linked" }
 }

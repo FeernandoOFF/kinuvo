@@ -1,5 +1,9 @@
 package kinuvo.client
 
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+
 import kinuvo.protocol.*
 import kinuvo.protocol.capability.ServerCapabilities
 import kinuvo.protocol.connection.*
@@ -9,8 +13,8 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.serialization.json.JsonObject
 import kotlin.test.*
 
-class TailcatConnectionTest {
-    @Test fun droppedConnectionRecreatesForwardAndUsesToken() = runBlocking {
+val TailcatConnectionTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    test("dropped connection recreates forward and uses token") {
         var opened = 0
         var closed = 0
         val forwarder = object : TailcatForwarder {
@@ -58,7 +62,7 @@ class TailcatConnectionTest {
         withTimeout(5_000) { while (closed < 2) delay(10) }
     }
 
-    @Test fun parallelClientsShareUntilTheLastClosesAndDropsInvalidate() = runBlocking {
+    test("parallel clients share until the last closes and drops invalidate") {
         var opened = 0
         var closed = 0
         val pool = SharedTailcatForwarder(object : TailcatForwarder {
@@ -87,7 +91,7 @@ class TailcatConnectionTest {
         assertEquals(2, closed)
     }
 
-    @Test fun failedSocketClosesForward() = runBlocking {
+    test("failed socket closes forward") {
         var closed = false
         val forwarder = object : TailcatForwarder {
             override val supported = true

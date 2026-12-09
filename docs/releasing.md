@@ -11,14 +11,19 @@ git tag v0.1.0 && git push origin v0.1.0
 
 | Asset | Built by |
 |---|---|
-| `kinuvo.jar` | `scripts/package.sh jar`: the Server and CLI with the web app, for any Java 25+ |
-| `kinuvo-<os>-<arch>.tar.gz` / `.zip` | `scripts/package.sh cli`: the same jar with a bundled runtime, for `install.sh` / `install.ps1` |
-| `Kinuvo-desktop-macos-arm64.dmg`, `Kinuvo-desktop-linux-<arch>.deb`, `Kinuvo-desktop-windows-x64.zip` | `scripts/package.sh desktop` |
+| `kinuvo.jar` | `./gradlew :apps:cli:packageJar`: the Server and CLI with the web app, for any Java 25+ |
+| `kinuvo-<os>-<arch>.tar.gz` / `.zip` | `./gradlew :apps:cli:packageCli`: the same jar with a bundled runtime, for `install.sh` / `install.ps1` |
+| `Kinuvo-desktop-macos-arm64.dmg` and `.zip`, `Kinuvo-desktop-linux-<arch>.deb` and `.AppImage`, `Kinuvo-desktop-windows-x64.exe` (per-user NSIS installer) | `./gradlew :apps:desktop:packageDistributionForCurrentOS -PkinuvoVersion=<version>` (the Nucleus plugin; macOS runs `notarizeDistributionForCurrentOS`) |
+| `latest-mac.yml`, `latest.yml`, `latest-linux.yml` and the `*.blockmap` files | the desktop packaging tasks write them next to the installers; `scripts/merge-update-feeds.py` merges the runners' feeds. They are what the desktop auto-updater reads |
 | `Kinuvo-android.apk` | bundletool, from the release AAB |
 | `ghcr.io/<repo>:<version>` | the [Dockerfile](../Dockerfile), linux/amd64 and linux/arm64 |
 | `SHA256SUMS` | checksums of all of the above, with build provenance attestations |
 
-`scripts/package.sh` runs locally too, for this machine's OS and architecture; set `JAVA_HOME` to a JetBrains Runtime 25 SDK.
+The packaging tasks also run locally. CLI archives target this machine's OS and architecture and use Gradle's JBR 25 toolchain for the bundled runtime. Run `mise run libs:fetch` once to download Tailcat. Use `-PkinuvoVersion=<version>` to set the jar version and `-PkinuvoJar=/path/to/kinuvo.jar` to build a CLI archive from a prebuilt portable jar. `-PkinuvoVoiceWorkers=/path/to/workers` or `KINUVO_VOICE_WORKERS` supplies a directory containing `server-voice/`; otherwise the jar includes the local worker on supported hosts.
+
+## Desktop auto-update
+
+The desktop app (`apps/desktop/src/DesktopUpdates.kt`) reads the public GitHub releases through Nucleus's `GitHubProvider`: a check shortly after launch and every four hours, a background download for minor and patch versions, and a held major version until the UI approves it. Dev runs and Mac App Store style builds report `Unsupported`. A build whose version has a suffix (`1.2.0-rc.1`) follows only rc tags; a plain version follows only plain tags. The provider reads just the 10 newest releases, which is why the Tailcat prebuilts share the single `libs-tailcat` release instead of one release per stamp.
 
 ## Android signing
 
@@ -71,7 +76,7 @@ Windows desktop apps remain unsigned. Choose **More info → Run anyway** in Sma
 Tailcat packages prebuilt libraries for macOS and Linux (arm64 and x64), Windows
 x64, Android arm64-v8a and x86_64, and iOS. Releases need no native build toolchain.
 They are not in git: `libs/tailcat/prebuilt.json` pins each file by URL and sha256
-in a `libs-tailcat-<stamp>` prerelease, and `scripts/libs.sh fetch` (the
+in the rolling `libs-tailcat` prerelease (one release for every stamp, so the desktop updater's window of recent releases stays free for product releases; older stamps live in `libs-tailcat-<stamp>` releases), and `scripts/libs.sh fetch` (the
 `.github/actions/fetch-libs` step in CI and release jobs) downloads and verifies
 them. The Android apps pick theirs up through symlinks in `apps/android*/jniLibs`.
 CI checks `libs/tailcat/STAMP` and that `prebuilt.json` is published for it with
@@ -81,12 +86,12 @@ Android NDK `28.2.13676358` (set `ANDROID_HOME` or `ANDROID_NDK_HOME`), then
 `scripts/libs.sh publish tailcat` (needs `gh` and write access) and commit `STAMP`
 and `prebuilt.json`.
 
-Desktop and bundled-runtime CLI packages filter nested jars to the target OS and
+The desktop package keeps only the target OS and architecture's natives (`cleanupNativeLibs`). Bundled-runtime CLI packages filter nested jars to the target OS and
 architecture, including LiteRT-LM, zstd and WebRTC. The universal `kinuvo.jar`
 retains all platforms. WebRTC includes macOS arm64 and x64, Windows x64 and
 Linux x64; Linux arm64 does not offer Live voice. Nested jars remain uncompressed for the executable jar
 loader; upstream license notices remain intact. Skiko and Rive resolve host
-artifacts; filtering also removes extra architectures inside those artifacts. Run `python3 scripts/test-package-natives.py` to
+artifacts; filtering also removes extra architectures inside those artifacts. Run `./gradlew :build-logic:test` to
 check the packaging filter.
 
 ## Downloaded desktop engines
@@ -106,15 +111,13 @@ required inference symbol, and does not depend on `DYLD_*` environment variables
 Upstream's arm64 libraries are ad hoc signed without a Team ID. The worker is
 signed with hardened runtime and its own `disable-library-validation` entitlement.
 The desktop launcher also declares that entitlement because downloaded LiteRT JNI
-runs in the JVM. Parent signing preserves the worker's separate entitlements.
+runs in the JVM. The old signing script kept the worker's separate entitlements; check that the Nucleus signing still does on a signed build.
 [Apple's library-validation rules](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.cs.disable-library-validation)
 require an exception for libraries without the executable's Team ID. SHA-256 pins
 establish download integrity; receipts detect later size/mtime changes, not hostile
 local tampering. Do not replace pins with runtime-fetched checksums.
 
-When invoking packaging through `mise run exec`, set `JAVA_HOME` with `env` after
-the task name so machine-level mise settings cannot replace the selected JBR.
-Packaging rejects a runtime SDK older than Java 25.
+Gradle resolves the JBR 25 SDK for CLI runtime packaging; no `JAVA_HOME` override is needed.
 
 Developer ID packaging preserves the worker exception and the JVM's native-loading
 and JIT entitlements. Engine-load checks and notarization do not replace an

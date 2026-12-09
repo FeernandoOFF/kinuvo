@@ -1,5 +1,9 @@
 package kinuvo.gateways.mcp
 
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+
 import arrow.core.raise.context.either
 import kinuvo.harness.*
 import kinuvo.protocol.Api
@@ -13,8 +17,8 @@ import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 import kotlin.test.*
 
-class McpGatewayTest {
-    @Test fun rejectionIsUnsafeWhenAToolStartsBeforeTheLeaseDrains() = runBlocking {
+val McpGatewayTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    test("rejection is unsafe when a tool starts before the lease drains") {
         val external = FakeHarness()
         val agent = AgentId("external")
         TestServer.start(harnesses = listOf(external), scenario = { externalAgent(external, agent.value) }).use { server ->
@@ -58,7 +62,7 @@ class McpGatewayTest {
         }
     }
 
-    @Test fun localManagementToolsAreExposedButExternalIdentityIsExcluded() = runBlocking {
+    test("local management tools are exposed but external identity is excluded") {
         lateinit var agent: Agent
         val external = FakeHarness("external", "External host")
         val caller = Agent(AgentId("external"), "External", AgentConfig())
@@ -84,7 +88,7 @@ class McpGatewayTest {
         }
     }
 
-    @Test fun externalCallerCanSpawnAndWaitThroughServerTools() = runBlocking {
+    test("external caller can spawn and wait through server tools") {
         lateinit var agent: Agent
         val external = FakeHarness("external", "External host")
         val caller = Agent(AgentId("external"), "External", AgentConfig(approvals = "full"))
@@ -118,7 +122,7 @@ class McpGatewayTest {
         }
     }
 
-    @Test fun scopePolicyApprovalAuditAndRevocationUseTheRealServer() = runBlocking {
+    test("scope policy approval audit and revocation use the real server") {
         lateinit var agent: Agent
         val output = "deployed" + "😀".repeat(5000) + "TAIL"
         val server = TestServer.start(plugins = listOf(FakeTools(

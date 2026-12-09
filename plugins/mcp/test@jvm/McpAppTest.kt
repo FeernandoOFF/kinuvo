@@ -1,5 +1,11 @@
 package kinuvo.plugins.mcp
 
+import kinuvo.plugins.mcp.McpAppTestFixture.Companion.SERVER
+
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+
 import kinuvo.testing.harness.TemporaryDirectories
 import kinuvo.harness.ToolSpec
 import kinuvo.server.plugin.ToolRun
@@ -11,59 +17,18 @@ import kotlinx.serialization.json.*
 import java.io.File
 import kotlin.test.*
 
-class McpAppTest {
-    private val temporaryDirectories = TemporaryDirectories()
+private class McpAppTestFixture {
+    val temporaryDirectories = TemporaryDirectories()
 
-    @AfterTest
     fun deleteTemporaryDirectories() = temporaryDirectories.close()
 
-    private val run = object : ToolRun {
+    inner class RunFixture : ToolRun  {
         override val tools = emptyList<ToolSpec>()
         override suspend fun call(name: String, args: String) = SessionEntry.ToolResult(ToolCallId(name), name, "", isError = true)
     }
+    val run = RunFixture()
 
-    @Test
-    fun appToolsCarryTheirResourceAndAppOnlyToolsStayHiddenFromTheModel(): Unit = runBlocking {
-        val dir = temporaryDirectories.create("mcp-app").toFile()
-        val script = File(dir, "server.py").apply { writeText(SERVER) }
-        val cfg = File(dir, "mcp.json").apply {
-            writeText("""{"mcpServers": {"weather": {"command": "python3", "args": ["${script.path}", "${File(dir, "init.json").path}"]}}}""")
-        }
-        val manager = McpManager(listOf(Path(cfg.path)))
-        try {
-            val (tools, warnings) = manager.tools()
-            assertEquals(emptyList(), warnings)
-            assertEquals(listOf("show", "model_only"), tools.map { it.displayName })
-            val capabilities = Json.parseToJsonElement(File(dir, "init.json").readText()).jsonObject
-            assertEquals("text/html;profile=mcp-app", capabilities["extensions"]!!.jsonObject["io.modelcontextprotocol/ui"]!!.jsonObject["mimeTypes"]!!.jsonArray.single().jsonPrimitive.content)
-
-            val result = tools.first().executeResult(buildJsonObject { put("city", "Dublin") }, "call", run)
-            val ref = assertNotNull(result.app)
-            assertEquals("ui://weather/app.html", ref.resourceUri)
-            assertEquals(12, result.appResult!!["structuredContent"]!!.jsonObject["temp"]!!.jsonPrimitive.int)
-
-            val resource = manager.resource(ref)
-            assertTrue("<h1>Weather</h1>" in resource.html)
-            assertEquals("https://api.example.com", resource.ui["csp"]!!.jsonObject["connectDomains"]!!.jsonArray.single().jsonPrimitive.content)
-
-            assertEquals(resource, manager.resource(ref))
-            assertEquals("1", File(dir, "init.json.reads").readText())
-            assertFailsWith<IllegalStateException> { manager.appTool(ref, "model_only") }
-            assertFailsWith<IllegalStateException> { manager.appTool(ref.copy(serverId = "another-server"), "refresh") }
-            assertFailsWith<IllegalStateException> { manager.resource(ref.copy(hash = "changed")) }
-
-            val refresh = manager.appTool(ref, "refresh").executeResult(JsonObject(emptyMap()), "app", run)
-            assertTrue(refresh.output.startsWith("refreshed"))
-            assertFailsWith<IllegalStateException> { manager.appTool(ref, "missing") }
-
-            cfg.writeText("""{"mcpServers": {}}""")
-            assertFailsWith<IllegalStateException> { manager.appTool(ref, "refresh") }
-        } finally {
-            manager.close()
-        }
-    }
-
-    private companion object {
+    companion object {
         val SERVER = """
 import json, sys
 
@@ -96,5 +61,51 @@ for line in sys.stdin:
     elif i is not None:
         print(json.dumps({"jsonrpc": "2.0", "id": i, "error": {"code": -32601, "message": "nope"}}), flush=True)
 """
+    }
+}
+
+val McpAppTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    testFixture { McpAppTestFixture() } closeWith { deleteTemporaryDirectories() } asContextForEach {
+        test("app tools carry their resource and app only tools stay hidden from the model") {
+            with(it) {
+                val dir = temporaryDirectories.create("mcp-app").toFile()
+                val script = File(dir, "server.py").apply { writeText(SERVER) }
+                val cfg = File(dir, "mcp.json").apply {
+                    writeText("""{"mcpServers": {"weather": {"command": "python3", "args": ["${script.path}", "${File(dir, "init.json").path}"]}}}""")
+                }
+                val manager = McpManager(listOf(Path(cfg.path)))
+                try {
+                    val (tools, warnings) = manager.tools()
+                    assertEquals(emptyList(), warnings)
+                    assertEquals(listOf("show", "model_only"), tools.map { it.displayName })
+                    val capabilities = Json.parseToJsonElement(File(dir, "init.json").readText()).jsonObject
+                    assertEquals("text/html;profile=mcp-app", capabilities["extensions"]!!.jsonObject["io.modelcontextprotocol/ui"]!!.jsonObject["mimeTypes"]!!.jsonArray.single().jsonPrimitive.content)
+
+                    val result = tools.first().executeResult(buildJsonObject { put("city", "Dublin") }, "call", run)
+                    val ref = assertNotNull(result.app)
+                    assertEquals("ui://weather/app.html", ref.resourceUri)
+                    assertEquals(12, result.appResult!!["structuredContent"]!!.jsonObject["temp"]!!.jsonPrimitive.int)
+
+                    val resource = manager.resource(ref)
+                    assertTrue("<h1>Weather</h1>" in resource.html)
+                    assertEquals("https://api.example.com", resource.ui["csp"]!!.jsonObject["connectDomains"]!!.jsonArray.single().jsonPrimitive.content)
+
+                    assertEquals(resource, manager.resource(ref))
+                    assertEquals("1", File(dir, "init.json.reads").readText())
+                    assertFailsWith<IllegalStateException> { manager.appTool(ref, "model_only") }
+                    assertFailsWith<IllegalStateException> { manager.appTool(ref.copy(serverId = "another-server"), "refresh") }
+                    assertFailsWith<IllegalStateException> { manager.resource(ref.copy(hash = "changed")) }
+
+                    val refresh = manager.appTool(ref, "refresh").executeResult(JsonObject(emptyMap()), "app", run)
+                    assertTrue(refresh.output.startsWith("refreshed"))
+                    assertFailsWith<IllegalStateException> { manager.appTool(ref, "missing") }
+
+                    cfg.writeText("""{"mcpServers": {}}""")
+                    assertFailsWith<IllegalStateException> { manager.appTool(ref, "refresh") }
+                } finally {
+                    manager.close()
+                }
+            }
+        }
     }
 }

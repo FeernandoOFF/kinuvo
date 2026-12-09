@@ -1,5 +1,10 @@
 package kinuvo.server
 
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+import de.infix.testBalloon.framework.core.coroutineContext
+
 import kinuvo.protocol.*
 import kinuvo.protocol.approval.*
 import kinuvo.protocol.connection.*
@@ -15,8 +20,8 @@ import kotlinx.coroutines.flow.*
 import kotlinx.serialization.json.*
 import kotlin.test.*
 
-class DeviceRegistrationOrderTest {
-    @Test fun aDeviceReadWaitingForTheDeviceIsSentAfterTheConnectAnswer() = runBlocking(Dispatchers.Default) {
+val DeviceRegistrationOrderTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    test("a device read waiting for the device is sent after the connect answer", testConfig = TestConfig.coroutineContext(Dispatchers.Default)) {
         val device = ToolDevice("phone", "iPhone", setOf(DeviceToolKind.Contacts))
         val fixture = RuntimeFixture()
         val harness = fixture.runtime()

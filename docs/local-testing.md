@@ -41,13 +41,13 @@ KINUVO_HOME=/absolute/test-data mise run server -- --port 8791
 KINUVO_HOME=/absolute/test-data mise run cli -- pair --manage
 mise run android -- --device-id <android-serial>
 mise run ios -- -p iosSimulatorArm64 --device-id <simulator-udid>
-mise run kotlin -- test -m app -p jvm
+mise run gradle -- :client:app:jvmTest
 mise run exec -- <command> <args>
 mise run test:tasks
 ```
 
 Tasks run from the checkout root and forward arguments without requiring home or
-port files. The vendor-managed `./kotlin` wrapper is unchanged. Packaging and
+port files. The Gradle wrapper (`./gradlew`) is the only build entry point. Packaging and
 Mockstro inherit the caller's environment. Historical `.kinuvo-home` and
 `.kinuvo-port` files are no longer read; existing data directories are untouched.
 Keep machine-specific operating notes in ignored `docs/local-testing.local.md`
@@ -55,10 +55,38 @@ and device assignments in ignored `.maestro/mockstro.local.yaml`. Use only devic
 designated for this checkout and finish interactive device control before Mockstro;
 see [.maestro/README.md](../.maestro/README.md).
 
+## Tests and screenshot gallery
+
+Run one module at a time:
+
+```sh
+./gradlew :client:app:jvmTest
+./gradlew :client:ui:jvmTest --tests 'kinuvo.ui.e2e.SessionFlowTest*'
+./gradlew :protocol:jvmTest --tests ';kinuvo.protocol.model.ImageModelResolutionTest;prefers chat model'
+```
+
+Tests use TestBalloon. A suite's Kotlin property names its path; start a filter
+with `;` to select a readable test name within that suite. Use `--tests` more than
+once to include multiple paths. `-Pkinuvo.test.exclude=path*,other.path*` excludes
+suite paths. CI keeps separate server, UI sessions, UI settings, remaining UI,
+and remaining module suites. Test counts include disabled tests.
+
+Credentialed and native Live suites are skipped unless their documented
+`KINUVO_LIVE_*` or test-resource environment variable is set. Skips appear in the
+test report. `KINUVO_LIVE_NATIVE=1` enables the native JVM live-call peer tests.
+
+```sh
+./gradlew :client:ui:screenshotGallery
+```
+
+The gallery writes PNGs to `client/ui/build/screens`. It is excluded from normal
+UI tests, `check`, and CI suites. Behavioral UI tests still write their own
+screenshots. Rendering a gallery is a visual aid, not a regression assertion.
+
 ## Standalone services and mobile apps
 
 An installed service runs its installed jar, not the source checkout. Build a new
-Server with `./package-server.sh`, preserve the previous jar, stop the service,
+Server with `./gradlew :apps:cli:packageJar` (`dist/kinuvo.jar`), preserve the previous jar, stop the service,
 replace the installed jar, then restart and verify it. Keep its existing home,
 port and network configuration. macOS uses one launch-service label across data
 homes; only its assigned checkout should manage it.

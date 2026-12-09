@@ -1,10 +1,14 @@
 package kinuvo.server
 
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+
 import kinuvo.protocol.surface.UiCatalog
 import kotlin.test.*
 
-class SurfaceCatalogsTest {
-    @Test fun requestingConnectionNeverBorrowsAnotherDevicesCatalogs() {
+val SurfaceCatalogsTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    test("requesting connection never borrows another devices catalogs") {
         val catalogs = SurfaceCatalogs()
         val rendered = listOf(UiCatalog("basic"))
         catalogs.connect("app", rendered)
@@ -17,7 +21,7 @@ class SurfaceCatalogsTest {
         assertEquals(emptyList(), catalogs.forRun("app"))
     }
 
-    @Test fun unattachedRunsUseMostRecentlyConnectedActiveAdvertiser() {
+    test("unattached runs use most recently connected active advertiser") {
         val catalogs = SurfaceCatalogs()
         val first = listOf(UiCatalog("first"))
         val second = listOf(UiCatalog("second"))

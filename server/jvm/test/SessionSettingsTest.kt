@@ -1,6 +1,9 @@
 package kinuvo.server.jvm
 
-import kotlin.test.AfterTest
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+
 import kinuvo.testing.harness.TemporaryDirectories
 import arrow.core.getOrElse
 import arrow.core.raise.context.either
@@ -26,7 +29,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import kotlinx.io.files.Path
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.fail
@@ -35,72 +37,77 @@ import kinuvo.server.Runs
 import kinuvo.server.providers.ModelProvider
 import kinuvo.server.providers.ModelProviders
 
-class SessionSettingsTest {
-    private val temporaryDirectories = TemporaryDirectories()
+private class SessionSettingsTestFixture {
+    val temporaryDirectories = TemporaryDirectories()
 
-    @AfterTest
     fun deleteTemporaryDirectories() = temporaryDirectories.close()
 
-    private val home = temporaryDirectories.create("harness-settings").toFile()
+    val home = temporaryDirectories.create("harness-settings").toFile()
+}
 
-    @Test
-    fun modelPairsRouteAcrossPluginsAndSurviveRestart() = runBlocking {
-        val used = mutableListOf<String>()
-        fun plugin(id: String) = object : ProviderPlugin, TestModelProvider {
-            override val definition = kinuvo.protocol.plugin.PluginDefinition("test.$id", "Test")
-            override val id = id
-            override val providerAdmins get() = listOf(this)
-            override fun model(config: AgentConfig): AgentModel {
-                used += "$id/${config.model}"
-                return scriptedModel { _, _ -> flowOf(StreamFrame.TextDelta("ok"), StreamFrame.End()) }
+val SessionSettingsTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    testFixture { SessionSettingsTestFixture() } closeWith { deleteTemporaryDirectories() } asContextForEach {
+        test("model pairs route across plugins and survive restart") {
+            with(it) {
+                val used = mutableListOf<String>()
+                fun plugin(id: String) = object : ProviderPlugin, TestModelProvider {
+                    override val definition = kinuvo.protocol.plugin.PluginDefinition("test.$id", "Test")
+                    override val id = id
+                    override val providerAdmins get() = listOf(this)
+                    override fun model(config: AgentConfig): AgentModel {
+                        used += "$id/${config.model}"
+                        return scriptedModel { _, _ -> flowOf(StreamFrame.TextDelta("ok"), StreamFrame.End()) }
+                    }
+                }
+                val plugins = listOf(plugin("first"), plugin("second"))
+                val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+                var harness = JvmAgentRuntime(Path(home.path), providers = ModelProviders.of(plugins), plugins = plugins)
+                try {
+                    val admin = Admin(harness, Runs(harness.log, scope, harness.native)) {}
+                    either { admin.update(UpdateAgentParams(AgentId("default"), provider = "first", model = "shared-id")) }.getOrElse { fail(it.message) }
+                    val agent = harness.store.agents().single()
+                    val session = harness.newSession(agent).id
+                    harness.configure(agent, session, SessionSettings(provider = "second", model = "shared-id"))
+                    harness.composer.runner(agent, session).run(session, "hi").toList()
+                    assertEquals("second/shared-id", used.last())
+                    assertEquals("first", harness.store.agents().single().config.provider)
+                    assertFailsWith<IllegalArgumentException> { harness.configure(agent, session, SessionSettings(provider = "missing", model = "custom")) }
+                    assertFailsWith<IllegalArgumentException> { harness.configure(agent, session, SessionSettings(provider = "second")) }
+                    harness.close()
+                    harness = JvmAgentRuntime(Path(home.path), providers = ModelProviders.of(plugins), plugins = plugins)
+                    val restored = harness.store.agents().single()
+                    harness.composer.runner(restored, session).run(session, "again").toList()
+                    assertEquals("second/shared-id", used.last())
+                    harness.configure(restored, session, SessionSettings())
+                    harness.composer.runner(restored, session)
+                    assertEquals("first/shared-id", used.last())
+                } finally { harness.close(); scope.cancel() }
             }
         }
-        val plugins = listOf(plugin("first"), plugin("second"))
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        var harness = JvmAgentRuntime(Path(home.path), providers = ModelProviders.of(plugins), plugins = plugins)
-        try {
-            val admin = Admin(harness, Runs(harness.log, scope, harness.native)) {}
-            either { admin.update(UpdateAgentParams(AgentId("default"), provider = "first", model = "shared-id")) }.getOrElse { fail(it.message) }
-            val agent = harness.store.agents().single()
-            val session = harness.newSession(agent).id
-            harness.configure(agent, session, SessionSettings(provider = "second", model = "shared-id"))
-            harness.composer.runner(agent, session).run(session, "hi").toList()
-            assertEquals("second/shared-id", used.last())
-            assertEquals("first", harness.store.agents().single().config.provider)
-            assertFailsWith<IllegalArgumentException> { harness.configure(agent, session, SessionSettings(provider = "missing", model = "custom")) }
-            assertFailsWith<IllegalArgumentException> { harness.configure(agent, session, SessionSettings(provider = "second")) }
-            harness.close()
-            harness = JvmAgentRuntime(Path(home.path), providers = ModelProviders.of(plugins), plugins = plugins)
-            val restored = harness.store.agents().single()
-            harness.composer.runner(restored, session).run(session, "again").toList()
-            assertEquals("second/shared-id", used.last())
-            harness.configure(restored, session, SessionSettings())
-            harness.composer.runner(restored, session)
-            assertEquals("first/shared-id", used.last())
-        } finally { harness.close(); scope.cancel() }
-    }
 
-    @Test
-    fun aSessionRunsWithItsOwnSettings(): Unit = runBlocking {
-        val used = mutableListOf<String>()
-        val seen = mutableListOf<List<Message>>()
-        val harness = JvmAgentRuntime(Path(home.path), providers = ModelProviders.of(CodexProvider(CodexAuth(PrivateFile(Path(home.path, "none.json"))))), modelFactory = { config ->
-            used += "${config.model}/${config.reasoning}/${config.approvals}"
-            scriptedModel { prompt, _ -> seen += prompt.messages; flowOf(StreamFrame.TextDelta("ok"), StreamFrame.End()) }
-        }, plugins = emptyList())
-        val agent = harness.store.agents().single()
-        val session = harness.newSession(agent).id
+        test("a session runs with its own settings") {
+            with(it) {
+                val used = mutableListOf<String>()
+                val seen = mutableListOf<List<Message>>()
+                val harness = JvmAgentRuntime(Path(home.path), providers = ModelProviders.of(CodexProvider(CodexAuth(PrivateFile(Path(home.path, "none.json"))))), modelFactory = { config ->
+                    used += "${config.model}/${config.reasoning}/${config.approvals}"
+                    scriptedModel { prompt, _ -> seen += prompt.messages; flowOf(StreamFrame.TextDelta("ok"), StreamFrame.End()) }
+                }, plugins = emptyList())
+                val agent = harness.store.agents().single()
+                val session = harness.newSession(agent).id
 
-        val info = harness.configure(agent, session, SessionSettings(model = " gpt-mini ", approvals = "strict"))
-        assertEquals(SessionSettings("gpt-mini", null, "strict"), info.settings)
-        harness.composer.runner(agent, session).run(session, "hi").toList()
-        assertEquals("gpt-mini/medium/strict", used.last())
-        assertEquals(listOf("hi"), seen.last().filterIsInstance<Message.User>().map { it.textContent() })
+                val info = harness.configure(agent, session, SessionSettings(model = " gpt-mini ", approvals = "strict"))
+                assertEquals(SessionSettings("gpt-mini", null, "strict"), info.settings)
+                harness.composer.runner(agent, session).run(session, "hi").toList()
+                assertEquals("gpt-mini/medium/strict", used.last())
+                assertEquals(listOf("hi"), seen.last().filterIsInstance<Message.User>().map { it.textContent() })
 
-        harness.configure(agent, session, SessionSettings())
-        harness.composer.runner(agent, session)
-        assertEquals("${agent.config.model}/medium/default", used.last())
-        assertEquals(2, harness.store.entries(agent.id, session).count { it is SessionEntry.Settings })
-        assertFailsWith<IllegalArgumentException> { harness.configure(agent, session, SessionSettings(approvals = "yolo")) }
+                harness.configure(agent, session, SessionSettings())
+                harness.composer.runner(agent, session)
+                assertEquals("${agent.config.model}/medium/default", used.last())
+                assertEquals(2, harness.store.entries(agent.id, session).count { it is SessionEntry.Settings })
+                assertFailsWith<IllegalArgumentException> { harness.configure(agent, session, SessionSettings(approvals = "yolo")) }
+            }
+        }
     }
 }

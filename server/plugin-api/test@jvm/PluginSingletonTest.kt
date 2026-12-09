@@ -1,25 +1,36 @@
 package kinuvo.server.plugin
 
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+
 import kinuvo.protocol.plugin.PluginDefinition
-import kotlin.test.Test
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
-class PluginSingletonTest {
-    private fun plugin(id: String, check: ExecCheck? = null) = object : ServerPlugin {
+private class PluginSingletonTestFixture {
+    fun plugin(id: String, check: ExecCheck? = null) = object : ServerPlugin {
         override val definition = PluginDefinition(id, id)
         override val execCheck = check
     }
 
-    private val check = ExecCheck { _, _ -> error("Not used") }
+    val check = ExecCheck { _, _ -> error("Not used") }
+}
 
-    @Test fun aSecondPluginOfASingletonCapabilityFailsNamingBoth() {
-        val error = assertFailsWith<IllegalArgumentException> { listOf(plugin("a", check), plugin("b"), plugin("c", check)).checkPluginInstances() }
-        val message = error.message.orEmpty()
-        assertTrue("execCheck" in message && "a/default" in message && "c/default" in message && "b/default" !in message, message)
-    }
+val PluginSingletonTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    testFixture { PluginSingletonTestFixture() } asContextForEach {
+        test("a second plugin of a singleton capability fails naming both") {
+            with(it) {
+                val error = assertFailsWith<IllegalArgumentException> { listOf(plugin("a", check), plugin("b"), plugin("c", check)).checkPluginInstances() }
+                val message = error.message.orEmpty()
+                assertTrue("execCheck" in message && "a/default" in message && "c/default" in message && "b/default" !in message, message)
+            }
+        }
 
-    @Test fun oneOfEachSingletonCapabilityPasses() {
-        listOf(plugin("a", check), plugin("b")).checkPluginInstances()
+        test("one of each singleton capability passes") {
+            with(it) {
+                listOf(plugin("a", check), plugin("b")).checkPluginInstances()
+            }
+        }
     }
 }

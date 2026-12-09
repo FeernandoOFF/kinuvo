@@ -1,11 +1,15 @@
 package kinuvo.harness.acp
 
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+
 import kinuvo.harness.McpServerDescriptor
 import kotlinx.serialization.json.*
 import kotlin.test.*
 
-class KinuvoMcpPermissionTest {
-    @Test fun onlyAnOfferedKinuvoToolIsRecognised() {
+val KinuvoMcpPermissionTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    test("only an offered kinuvo tool is recognised") {
         val offered = McpServerDescriptor("http://127.0.0.1/mcp", "Bearer test", setOf("deploy"))
         fun request(server: String, name: String) = buildJsonObject {
             putJsonObject("subject") { putJsonObject("toolCall") {

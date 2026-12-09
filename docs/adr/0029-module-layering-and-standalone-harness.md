@@ -31,7 +31,7 @@ Target layout:
 
 **MCP gateway.** `gateways/kinuvo-mcp` may depend on `server/core`, `harness/api` and `protocol` to expose the existing tool service. Its JVM host installs it; harness adapters receive only a neutral descriptor. The directory avoids Amper's duplicate module name with `plugins/mcp`. Its integration tests may depend on `harness/acp` and `testing/*` for external-process tests against a real Server.
 
-**Enforcement.** `ModuleEdgesTest` in `testing/server-testing` parses `module.yaml` dependency edges against explicit per-layer rules, including the adapter and host edges, and checks that `harness/api` and `harness/builtin` reach only `harness/*` and `protocol`, and that `client/*` reaches only `client/*`, `protocol` and `libs/diagnostics`, and that only `apps/*` depend on native bindings. Test dependencies may also reach `testing/*`, and Server-side modules may use `client/*` in tests. Edges outside the rules need a commented entry in the test's exception list, which is empty today.
+**Enforcement.** `ModuleEdgesTest` in `testing/server-testing` parses the `projects.…` dependency edges of each `build.gradle.kts` against explicit per-layer rules, including the adapter and host edges, and checks that `harness/api` and `harness/builtin` reach only `harness/*` and `protocol`, and that `client/*` reaches only `client/*`, `protocol` and `libs/diagnostics`, and that only `apps/*` depend on native bindings. Test dependencies may also reach `testing/*`, and Server-side modules may use `client/*` in tests. Edges outside the rules need a commented entry in the test's exception list, which is empty today.
 
 Where today's `harness/core` code goes (the plugin-facing contract goes to plugin-api, its stateful implementation to core):
 

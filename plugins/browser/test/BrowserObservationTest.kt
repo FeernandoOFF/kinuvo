@@ -1,9 +1,13 @@
 package kinuvo.plugins.browser
 
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+
 import kotlin.test.*
 
-class BrowserObservationTest {
-    @Test fun referencesRequireTheExactCaptureAndControlGeneration() {
+val BrowserObservationTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    test("references require the exact capture and control generation") {
         val observation = BrowserObservation()
         assertFailsWith<IllegalStateException> { observation.requireReference("first", 0) }
         observation.capture("first", 0)

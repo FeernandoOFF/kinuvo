@@ -1,5 +1,9 @@
 package kinuvo.server
 
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+
 import kinuvo.harness.Agent
 import kinuvo.harness.ToolTurn
 import kinuvo.protocol.approval.*
@@ -10,8 +14,8 @@ import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 import kotlin.test.*
 
-class WorkflowToolTest {
-    @Test fun scriptedAgentSavesRunsAndReadsTheOutput() = runBlocking {
+val WorkflowToolTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    test("scripted agent saves runs and reads the output") {
         val workflow = """{"id":"proof","name":"Proof","steps":[{"type":"condition","id":"c","left":"yes","op":"Equals","right":"yes"}]}"""
         TestServer.start(script = { on("save proven work") {
             toolCall("workflows", """{"action":"save","workflow":$workflow}""")
@@ -34,7 +38,7 @@ class WorkflowToolTest {
         }
     }
 
-    @Test fun managementUsesTheGateAndReturnsValidationAndResults() = runBlocking {
+    test("management uses the gate and returns validation and results") {
         lateinit var agent: Agent
         TestServer.start(scenario = { agent = agent("work") { it.copy(approvals = "full") }; agent("research", "Research") }).use { server ->
             val session = server.startSession(agent.id)

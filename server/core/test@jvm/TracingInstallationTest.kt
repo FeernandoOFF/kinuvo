@@ -1,5 +1,9 @@
 package kinuvo.server
 
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+
 import kinuvo.server.plugin.children
 import kinuvo.server.plugin.deleteTree
 import kinuvo.server.plugin.exists
@@ -16,44 +20,50 @@ import kotlinx.io.files.SystemTemporaryDirectory
 import kotlin.test.*
 import kotlin.uuid.Uuid
 
-class TracingInstallationTest {
-    private val files = AgentFiles(Path(SystemTemporaryDirectory, "tracing-installation-${Uuid.random()}"))
-    @AfterTest
+private class TracingInstallationTestFixture {
+    val files = AgentFiles(Path(SystemTemporaryDirectory, "tracing-installation-${Uuid.random()}"))
+
     fun cleanup() = deleteTree(files.home)
+}
 
-    @Test
-    fun installationTracesChatAndReflectionByDefault() = runBlocking {
-        val runtime = testRuntime(ServerInstallation.assemble(files), modelFactory = {
-            scriptedModel { _, _ -> flowOf(StreamFrame.TextDelta("private-response-secret"), StreamFrame.End()) }
-        })
-        try {
-            val agent = runtime.store.agents().single()
-            val session = runtime.newSession(agent)
-            assertIs<AgentEvent.RunFinished>(runtime.composer.runner(agent, session.id).run(session.id, "private-input-secret").toList().last())
-            val history = runtime.store.entries(agent.id, session.id)
-            assertNull(runtime.reflect(agent, session.id, history).error)
-            val content = files.traces.children().filter { it.name.endsWith(".jsonl") }.joinToString("") { it.readText() }
-            assertTrue("invoke_agent ${agent.id}" in content)
-            assertTrue("chat scripted" in content)
-            assertTrue("Chat" in content)
-            assertTrue("Reflection" in content)
-            assertTrue(session.id.value in content)
-            assertFalse("private-" in content)
-        } finally { runtime.close() }
-    }
+val TracingInstallationTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    testFixture { TracingInstallationTestFixture() } closeWith { cleanup() } asContextForEach {
+        test("installation traces chat and reflection by default") {
+            with(it) {
+                val runtime = testRuntime(ServerInstallation.assemble(files), modelFactory = {
+                    scriptedModel { _, _ -> flowOf(StreamFrame.TextDelta("private-response-secret"), StreamFrame.End()) }
+                })
+                try {
+                    val agent = runtime.store.agents().single()
+                    val session = runtime.newSession(agent)
+                    assertIs<AgentEvent.RunFinished>(runtime.composer.runner(agent, session.id).run(session.id, "private-input-secret").toList().last())
+                    val history = runtime.store.entries(agent.id, session.id)
+                    assertNull(runtime.reflect(agent, session.id, history).error)
+                    val content = files.traces.children().filter { it.name.endsWith(".jsonl") }.joinToString("") { it.readText() }
+                    assertTrue("invoke_agent ${agent.id}" in content)
+                    assertTrue("chat scripted" in content)
+                    assertTrue("Chat" in content)
+                    assertTrue("Reflection" in content)
+                    assertTrue(session.id.value in content)
+                    assertFalse("private-" in content)
+                } finally { runtime.close() }
+            }
+        }
 
-    @Test
-    fun configCanDisableTracingWithoutCreatingTraceFiles() = runBlocking {
-        files.updateConfig { it.copy(tracing = false) }
-        val dependencies = ServerInstallation.assemble(files)
-        val runtime = testRuntime(dependencies, modelFactory = { scriptedModel { _, _ -> flowOf(StreamFrame.End()) } })
-        try {
-            assertNull(dependencies.traces)
-            val agent = runtime.store.agents().single()
-            val session = runtime.newSession(agent)
-            assertIs<AgentEvent.RunFinished>(runtime.composer.runner(agent, session.id).run(session.id, "go").toList().last())
-            assertFalse(files.traces.exists())
-            assertFalse(files.config().tracing)
-        } finally { runtime.close() }
+        test("config can disable tracing without creating trace files") {
+            with(it) {
+                files.updateConfig { it.copy(tracing = false) }
+                val dependencies = ServerInstallation.assemble(files)
+                val runtime = testRuntime(dependencies, modelFactory = { scriptedModel { _, _ -> flowOf(StreamFrame.End()) } })
+                try {
+                    assertNull(dependencies.traces)
+                    val agent = runtime.store.agents().single()
+                    val session = runtime.newSession(agent)
+                    assertIs<AgentEvent.RunFinished>(runtime.composer.runner(agent, session.id).run(session.id, "go").toList().last())
+                    assertFalse(files.traces.exists())
+                    assertFalse(files.config().tracing)
+                } finally { runtime.close() }
+            }
+        }
     }
 }

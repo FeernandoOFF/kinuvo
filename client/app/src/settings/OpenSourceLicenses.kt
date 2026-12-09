@@ -24,7 +24,8 @@ private const val GO = "The Go Authors"
 private const val TAILSCALE = "Tailscale Inc."
 
 val openSourceLicenses = listOf(
-    OpenSourceLicense("Kotlin, kotlinx and Compose Multiplatform", "https://kotlinlang.org", "Apache-2.0", JB, maven = listOf("org.jetbrains.kotlinx:", "org.jetbrains:markdown", "org.jetbrains.androidx.", "org.jetbrains.compose")),
+    OpenSourceLicense("TestBalloon", "https://github.com/infix-de/testBalloon", "Apache-2.0", "infix Software-Systeme GmbH", maven = listOf("de.infix.testBalloon:")),
+    OpenSourceLicense("Kotlin, kotlinx and Compose Multiplatform", "https://kotlinlang.org", "Apache-2.0", JB, maven = listOf("org.jetbrains.kotlin:kotlin-reflect", "org.jetbrains.kotlinx:", "org.jetbrains:markdown", "org.jetbrains.androidx.", "org.jetbrains.compose")),
     OpenSourceLicense("AndroidX", "https://developer.android.com/jetpack/androidx", "Apache-2.0", AOSP, maven = listOf("androidx.")),
     OpenSourceLicense("Koog", "https://github.com/JetBrains/koog", "Apache-2.0", JB, maven = listOf("ai.koog:")),
     OpenSourceLicense("Ktor", "https://ktor.io", "Apache-2.0", JB, maven = listOf("io.ktor:")),
@@ -48,9 +49,8 @@ val openSourceLicenses = listOf(
     OpenSourceLicense("webrtc-java", "https://github.com/devopvoid/webrtc-java", "Apache-2.0", "Alex Andres", maven = listOf("dev.onvoid.webrtc:")),
     OpenSourceLicense("WebRTC", "https://webrtc.org", "BSD-3-Clause", "The WebRTC project authors", maven = listOf("io.getstream:stream-webrtc-android")),
     OpenSourceLicense("Nucleus", "https://github.com/NucleusFramework/Nucleus", "MIT", "Elie Gambache", maven = listOf("dev.nucleusframework:nucleus.")),
-    OpenSourceLicense("ComposeNativeWebview", "https://github.com/NucleusFramework/ComposeNativeWebview", "Apache-2.0", "Elie Gambache", maven = listOf("dev.nucleusframework:composewebview")),
-    OpenSourceLicense("ComposeNativeTray", "https://github.com/NucleusFramework/ComposeNativeTray", "MIT", "Elie Gambache", maven = listOf("dev.nucleusframework:composenativetray")),
     OpenSourceLicense("FileKit", "https://github.com/vinceglb/FileKit", "MIT", "Vincent Guillebaud", maven = listOf("io.github.vinceglb:filekit")),
+    OpenSourceLicense("Gson", "https://github.com/google/gson", "Apache-2.0", "Google LLC", maven = listOf("com.google.code.gson:")),
     OpenSourceLicense("LiteRT-LM", "https://github.com/google-ai-edge/LiteRT-LM", "Apache-2.0", "Google LLC", maven = listOf("com.google.ai.edge.litertlm:")),
     OpenSourceLicense("ZXing", "https://github.com/zxing/zxing", "Apache-2.0", "ZXing authors", maven = listOf("com.google.zxing:")),
     OpenSourceLicense("Google Play services and Firebase Cloud Messaging", "https://developer.android.com/studio/terms.html", "LicenseRef-Android-SDK", "Google LLC", maven = listOf("com.google.android.gms:", "com.google.firebase:")),
@@ -61,7 +61,7 @@ val openSourceLicenses = listOf(
     OpenSourceLicense("Multiplatform Markdown Renderer", "https://github.com/mikepenz/multiplatform-markdown-renderer", "Apache-2.0", "Mike Penz", maven = listOf("com.mikepenz:")),
     OpenSourceLicense("a2ui-compose", "https://github.com/uny/a2ui-compose", "Apache-2.0", "Yuki Nagai", maven = listOf("dev.ynagai.a2ui:")),
     OpenSourceLicense("Rive Compose Multiplatform", "https://github.com/MuazKadan/rive-cmp", "Apache-2.0", "Muaz Kadan", maven = listOf("dev.muazkadan:")),
-    OpenSourceLicense("Rive runtime", "https://github.com/rive-app/rive-runtime", "MIT", "Rive, Inc."),
+    OpenSourceLicense("Rive runtime", "https://github.com/rive-app/rive-runtime", "MIT", "Rive, Inc.", maven = listOf("app.rive:")),
     OpenSourceLicense("Drawflow", "https://github.com/jerosoler/Drawflow", "MIT", "Jero Soler"),
     OpenSourceLicense("Inter", "https://github.com/rsms/inter", "OFL-1.1", "The Inter Project Authors", files = listOf("inter_")),
     OpenSourceLicense("Libron, Readerly and Newsreader", "https://github.com/nicoverbruggen/libron", "OFL-1.1", "Nico Verbruggen; The Newsreader Project Authors", files = listOf("libron_")),

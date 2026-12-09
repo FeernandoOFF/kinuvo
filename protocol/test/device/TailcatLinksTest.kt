@@ -1,9 +1,11 @@
 package kinuvo.protocol.device
 
+import de.infix.testBalloon.framework.core.testSuite
+
 import kotlin.test.*
 
-class TailcatLinksTest {
-    @Test fun roundTripAndBounds() {
+val TailcatLinksTest by testSuite {
+    test("round trip and bounds") {
         val invite = "kinuvo1:" + "aB_9-".repeat(80)
         assertTrue(Links.isTailcatInvite(invite))
         assertEquals(PairLink(invite, ""), Links.parsePair(Links.tailcatPair(invite)))

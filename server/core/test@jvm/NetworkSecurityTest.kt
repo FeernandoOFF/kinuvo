@@ -1,10 +1,13 @@
 package kinuvo.server
 
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+
 import kotlin.test.*
 
-class NetworkSecurityTest {
-    @Test
-    fun originsAreExactAndForwardedAddressesRequireTrustedProxies() {
+val NetworkSecurityTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    test("origins are exact and forwarded addresses require trusted proxies") {
         val security = NetworkSecurity("https://kinuvo.example.com")
         assertTrue(security.acceptsOrigin("https://kinuvo.example.com", "ignored", emptySet()))
         assertFalse(security.acceptsOrigin("https://kinuvo.example.com.evil.test", "ignored", emptySet()))
@@ -23,8 +26,7 @@ class NetworkSecurityTest {
         assertFalse(local.acceptsOrigin("http://evil.test:8787", "evil.test:8787", setOf("localhost")))
     }
 
-    @Test
-    fun trustedProxiesAcceptCidrRangesAndRejectMalformedOnes() {
+    test("trusted proxies accept cidr ranges and reject malformed ones") {
         val security = NetworkSecurity(trustedProxies = setOf("10.0.0.0/8", "192.168.1.5", "fd00::/8", "2001:db8::1"))
         for (peer in listOf("10.0.2.6", "192.168.1.5", "fd12::7", "2001:db8::1")) assertTrue(security.secureProxy(peer, "https"), peer)
         for (peer in listOf("11.0.0.1", "192.168.1.6", "fe00::1", "2001:db8::2", "127.0.0.1")) assertFalse(security.secureProxy(peer, "https"), peer)
@@ -35,8 +37,7 @@ class NetworkSecurityTest {
         assertTrue(NetworkSecurity(trustedProxies = setOf("0.0.0.0/0")).secureProxy("8.8.8.8", "https"))
     }
 
-    @Test
-    fun behindProxyDefaultsTrustLoopbackAndPrivateRangesOnly() {
+    test("behind proxy defaults trust loopback and private ranges only") {
         val proxied = NetworkSecurity(behindProxy = true)
         for (peer in listOf("127.0.0.1", "::1", "10.0.2.6", "172.16.0.1", "172.31.255.255", "192.168.0.9", "fc00::1", "fdff::1")) assertTrue(proxied.secureProxy(peer, "https"), peer)
         for (peer in listOf("172.32.0.1", "172.15.0.1", "8.8.8.8", "203.0.113.1", "2001:db8::1")) assertFalse(proxied.secureProxy(peer, "https"), peer)
@@ -46,8 +47,7 @@ class NetworkSecurityTest {
         assertFalse(NetworkSecurity(behindProxy = true, trustedProxies = setOf("10.0.0.0/8")).secureProxy("127.0.0.1", "https"))
     }
 
-    @Test
-    fun forwardedHostOriginsAreAcceptedOnlyFromTrustedHttpsProxies() {
+    test("forwarded host origins are accepted only from trusted https proxies") {
         val security = NetworkSecurity(behindProxy = true)
         fun accepts(origin: String?, peer: String = "10.0.2.6", proto: String? = "https", host: String = "internal:8787", forwarded: String? = "Kinuvo.Example.com") =
             security.acceptsBrowser(origin, host, emptySet(), peer, proto, forwarded)
@@ -69,8 +69,7 @@ class NetworkSecurityTest {
         assertFalse(NetworkSecurity(behindProxy = true, trustedProxies = setOf("127.0.0.1")).acceptsBrowser("https://kinuvo.example.com", "internal", emptySet(), "10.0.2.6", "https", "kinuvo.example.com"))
     }
 
-    @Test
-    fun configuredPublicUrlKeepsExactMatchPrecedenceAndLearnedOriginIsAdvertisedOnly() {
+    test("configured public url keeps exact match precedence and learned origin is advertised only") {
         val configured = NetworkSecurity("https://kinuvo.example.com", behindProxy = true)
         assertFalse(configured.acceptsBrowser("https://other.example.com", "internal", emptySet(), "10.0.2.6", "https", "other.example.com"))
         assertTrue(configured.acceptsBrowser("https://kinuvo.example.com", "internal", emptySet(), "10.0.2.6", "https", "other.example.com"))
@@ -92,8 +91,7 @@ class NetworkSecurityTest {
         assertNull(plain.learnedOrigin)
     }
 
-    @Test
-    fun attemptsAndConnectionsAreBoundedAcrossSources() {
+    test("attempts and connections are bounded across sources") {
         var time = 0L
         val limits = NetworkLimits { time }
         repeat(10) { assertTrue(limits.authenticate("source")) }
@@ -110,8 +108,7 @@ class NetworkSecurityTest {
         assertFalse(limits.open("too-many"))
     }
 
-    @Test
-    fun advertisedOriginSeedsTheLearnedOneWithoutBeingTrusted() {
+    test("advertised origin seeds the learned one without being trusted") {
         val security = NetworkSecurity(behindProxy = true, advertised = "https://coolify.example.com")
         assertEquals("https://coolify.example.com", security.learnedOrigin)
         assertFalse(security.acceptsBrowser("https://coolify.example.com", "other.example.com", emptySet(), "10.0.2.6", "https", null))

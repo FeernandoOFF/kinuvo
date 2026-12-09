@@ -59,9 +59,11 @@ class ConnectedServer(notifications: Notifications, private val deviceAccess: De
         deviceAccess.attach(address, client)
     }
 
-    fun activate() {
-        val client = requireNotNull(client)
+    /** Attaches the Repositories to [client]; false once another connection replaced it. */
+    fun activate(client: KinuvoClient? = this.client): Boolean {
+        if (client == null || this.client !== client) return false
         bound.forEach { it.attach(client) }
+        return true
     }
 
     /** Fills the Repositories from [snapshot] after [open], before the Server is reached. */

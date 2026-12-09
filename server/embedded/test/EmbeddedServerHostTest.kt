@@ -1,5 +1,9 @@
 package kinuvo.server.embedded
 
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+
 import kinuvo.harness.AgentConfig
 import kinuvo.harness.AgentDoc
 import kinuvo.server.plugin.ServerPlugin
@@ -42,11 +46,11 @@ import kotlin.test.*
 import kotlin.uuid.Uuid
 import kinuvo.server.providers.ModelProvider
 
-class EmbeddedServerHostTest {
-    private val home = Path(SystemTemporaryDirectory, "kinuvo-local-${Uuid.random()}")
-    private val seen = mutableListOf<List<Message>>()
-    private val offered = mutableListOf<List<String>>()
-    private val provider = object : TestModelProvider {
+private class EmbeddedServerHostTestFixture {
+    val home = Path(SystemTemporaryDirectory, "kinuvo-local-${Uuid.random()}")
+    val seen = mutableListOf<List<Message>>()
+    val offered = mutableListOf<List<String>>()
+    inner class ProviderFixture : TestModelProvider  {
         override val id = "test"
         override suspend fun models() = listOf(ModelInfo("local"))
         override fun model(config: AgentConfig) = scriptedModel { prompt, tools ->
@@ -62,259 +66,13 @@ class EmbeddedServerHostTest {
             }
         }
     }
+    val provider = ProviderFixture()
 
-    @AfterTest
     fun cleanup() { deleteTree(home) }
 
-    @Test
-    fun failedFreshInstallationClosesPluginsOnce() = runBlocking {
-        var closes = 0
-        val plugin = object : ServerPlugin {
-            override val definition = kinuvo.protocol.plugin.PluginDefinition("test.localservertest.1", "Test")
-            override suspend fun close() { closes++ }
-        }
-        val failing = object : TestModelProvider by provider {
-            override suspend fun models(): List<ModelInfo> = throw CancellationException("Discovery cancelled")
-        }
-        assertFailsWith<CancellationException> { EmbeddedServerHost.create(home, listOf(failing), listOf(plugin), modelSources = { listOf(provider) }) }
-        assertEquals(1, closes)
-    }
+    suspend fun client(server: EmbeddedServerHost) = KinuvoClient("local://kinuvo", "test", token = server.token, connection = server::connect).also { it.connect() }
 
-    @Test
-    fun freshInstallationKeepsTheDefaultModelBeforeSignIn() = runBlocking {
-        val signedOut = object : TestModelProvider by provider {
-            override suspend fun models(): List<ModelInfo> = error("No login")
-        }
-        val server = EmbeddedServerHost.create(home, listOf(signedOut), modelSources = { listOf(provider) })
-        try {
-            val config = server.runtime.harness.store.agents().single().config
-            assertEquals(provider.id, config.provider)
-            assertEquals(AgentConfig().model, config.model)
-        } finally { server.close() }
-    }
-
-    @Test
-    fun cancelledFreshInstallationFinishesPluginCleanup() = runBlocking {
-        withTimeout(10_000) {
-            var closes = 0
-            val discovering = CompletableDeferred<Unit>()
-            val plugin = object : ServerPlugin {
-                override val definition = kinuvo.protocol.plugin.PluginDefinition("test.localservertest.2", "Test")
-                override suspend fun close() { yield(); closes++ }
-            }
-            val waiting = object : TestModelProvider by provider {
-                override suspend fun models(): List<ModelInfo> { discovering.complete(Unit); awaitCancellation() }
-            }
-            val creation = launch { EmbeddedServerHost.create(home, listOf(waiting), listOf(plugin), modelSources = { listOf(provider) }) }
-            discovering.await()
-            creation.cancelAndJoin()
-            assertEquals(1, closes)
-        }
-    }
-
-    @Test
-    fun thePhoneRunningTheServerIsItsOwnComputer(): Unit = runBlocking {
-        withTimeout(10_000) {
-            val server = EmbeddedServerHost.create(home, listOf(provider), continuous = true, modelSources = { listOf(provider) })
-            val client = KinuvoClient("local://kinuvo", "Pixel", token = server.token, connection = server::connect,
-                deviceTools = { setOf(DeviceToolKind.Computer) }, computer = { ComputerResult(DeviceToolStatus.Ready, screen = ComputerScreen("a1", 10, 20, app = "com.example")) })
-            try {
-                client.connect()
-                client.setActive(false)
-                val computers = server.runtime.harness.computers
-                assertEquals(listOf("Pixel" to true), computers.list().map { it.name to it.available })
-                assertEquals("com.example", computers.all().single().perform(ComputerRequest()).screen?.app)
-            } finally { client.close(); server.close() }
-        }
-    }
-
-    @Test
-    fun erasingTheHomeMakesTheNextCreationAFreshInstall(): Unit = runBlocking {
-        withTimeout(10_000) {
-            var server = EmbeddedServerHost.create(home, listOf(provider), modelSources = { listOf(provider) })
-            var client = client(server)
-            val id = client.call(Api.CreateSession, AgentRef(AgentId("default"))).id
-            run(client, id.value, "remember tea")
-            assertEquals("- Prefers tea\n", FileAgentDocs(AgentFiles(home)).read(AgentId("default"), AgentDoc.UserNotes))
-            client.close()
-            server.close()
-
-            eraseEmbeddedHome(home)
-            assertTrue(AgentFiles(home).home.children().isEmpty())
-
-            server = EmbeddedServerHost.create(home, listOf(provider), modelSources = { listOf(provider) })
-            client = client(server)
-            try {
-                assertTrue(client.call(Api.Sessions, SessionsParams(AgentId("default"))).sessions.isEmpty())
-                assertEquals("", FileAgentDocs(AgentFiles(home)).read(AgentId("default"), AgentDoc.UserNotes))
-                assertEquals(listOf(AgentId("default")), server.runtime.harness.store.agents().map { it.id })
-            } finally { client.close(); server.close() }
-        }
-    }
-
-    @Test
-    fun memoryAndSessionsSurviveServerRecreation(): Unit = runBlocking {
-        withTimeout(10_000) {
-            var server = EmbeddedServerHost.create(home, listOf(provider), modelSources = { listOf(provider) })
-            var client = client(server)
-            try {
-                assertEquals("test", client.call(Api.Agent, AgentRef(AgentId("default"))).settings.provider)
-                val id = client.call(Api.CreateSession, AgentRef(AgentId("default"))).id
-                val updates = run(client, id.value, "remember tea")
-                val entries = updates.filterIsInstance<SessionChange.Entry>().map { it.entry }
-                assertTrue(entries.any { it is SessionEntry.ToolResult && !it.isError })
-                assertEquals("Saved.", entries.filterIsInstance<SessionEntry.AssistantMessage>().last().text)
-                assertEquals("- Prefers tea\n", FileAgentDocs(AgentFiles(home)).read(AgentId("default"), AgentDoc.UserNotes))
-                client.close()
-                server.close()
-                server = EmbeddedServerHost.create(home, listOf(provider), modelSources = { listOf(provider) })
-                client = client(server)
-                assertTrue(client.call(Api.Sessions, SessionsParams(AgentId("default"))).sessions.any { it.id == id })
-                val second = client.call(Api.CreateSession, AgentRef(AgentId("default"))).id
-                run(client, second.value, "what do I prefer?")
-                assertTrue(seen.last().filterIsInstance<Message.System>().last().textContent().contains("Prefers tea"))
-                assertFalse(seen.last().filterIsInstance<Message.User>().any { it.textContent() == "remember tea" })
-                assertFailsWith<IllegalStateException> { client.call(Api.Send, SendParams(AgentId("default"), SessionId("missing"), "hello")) }
-                assertFailsWith<IllegalStateException> { client.call(Api.ConfigureSession, ConfigureSessionParams(AgentId("default"), second, SessionSettings(provider = "cloud", model = "x"))) }
-            } finally { client.close(); server.close() }
-        }
-    }
-
-    @Test
-    fun pendingApprovalSurvivesReconnectAndAnApprovedRunFinishesInTheBackground(): Unit = runBlocking {
-        withTimeout(10_000) {
-            val server = EmbeddedServerHost.create(home, listOf(provider), modelSources = { listOf(provider) })
-            var client = client(server)
-            try {
-                val id = client.call(Api.CreateSession, AgentRef(AgentId("default"))).id
-                client.call(Api.ConfigureSession, ConfigureSessionParams(AgentId("default"), id, SessionSettings(approvals = "strict")))
-                client.call(Api.Subscribe, SubscribeParams(AgentId("default"), id))
-                val request = async(start = CoroutineStart.UNDISPATCHED) {
-                    client.events(Api.Update).mapNotNull { (it.change as? SessionChange.Item)?.event?.approval }.first()
-                }
-                client.call(Api.Send, SendParams(AgentId("default"), id, "remember tea"))
-                val approval = request.await()
-                assertEquals("", FileAgentDocs(AgentFiles(home)).read(AgentId("default"), AgentDoc.UserNotes))
-                val queued = client.call(Api.Send, SendParams(AgentId("default"), id, "again"))
-                client.call(Api.CancelQueued, CancelQueuedParams(AgentId("default"), id, queued.runId.value))
-                client.close()
-                client = client(server)
-                assertEquals(SessionStatus.Waiting, client.call(Api.Session, SessionParams(AgentId("default"), id)).status)
-                assertTrue(client.call(Api.Respond, RespondParams(id, approval.id, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))))
-                // An approved run doesn't wait on anyone, so leaving the app lets it finish.
-                client.call(Api.Presence, PresenceParams(false))
-                awaitCondition("the run to finish") { client.call(Api.Session, SessionParams(AgentId("default"), id)).status == SessionStatus.Idle }
-                assertTrue(server.runtime.runActivity.value.steps > 0)
-                assertFalse(client.call(Api.Respond, RespondParams(id, approval.id, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))))
-            } finally { client.close(); server.close() }
-        }
-    }
-
-    @Test
-    fun backgroundCancellationDoesNotSaveUnapprovedMemory(): Unit = runBlocking {
-        withTimeout(10_000) {
-            val server = EmbeddedServerHost.create(home, listOf(provider), modelSources = { listOf(provider) })
-            val client = client(server)
-            try {
-                val id = client.call(Api.CreateSession, AgentRef(AgentId("default"))).id
-                client.call(Api.ConfigureSession, ConfigureSessionParams(AgentId("default"), id, SessionSettings(approvals = "strict")))
-                client.call(Api.Subscribe, SubscribeParams(AgentId("default"), id))
-                val waiting = async(start = CoroutineStart.UNDISPATCHED) {
-                    client.events(Api.Update).mapNotNull { (it.change as? SessionChange.Item)?.event?.approval }.first()
-                }
-                client.call(Api.Send, SendParams(AgentId("default"), id, "remember tea"))
-                waiting.await()
-                client.call(Api.Presence, PresenceParams(false))
-                assertEquals(SessionStatus.Idle, client.call(Api.Session, SessionParams(AgentId("default"), id)).status)
-                assertEquals("", FileAgentDocs(AgentFiles(home)).read(AgentId("default"), AgentDoc.UserNotes))
-            } finally { client.close(); server.close() }
-        }
-    }
-
-    @Test
-    fun offersNoToolsForFeaturesTheServerLacks(): Unit = runBlocking {
-        withTimeout(10_000) {
-            val server = EmbeddedServerHost.create(home, listOf(provider), modelSources = { listOf(provider) })
-            val client = client(server)
-            try {
-                run(client, client.call(Api.CreateSession, AgentRef(AgentId("default"))).id.value, "hi")
-                assertTrue(ToolNames.MEMORY in offered.last())
-                for (local in listOf(ToolNames.ACTIVATE_SKILL, "read_skill_file", ToolNames.SCHEDULE, ToolNames.ARTIFACT))
-                    assertFalse(local in offered.last())
-                assertTrue(ToolNames.TASKS in offered.last())
-            } finally { client.close(); server.close() }
-        }
-    }
-
-    @Test
-    fun advertisesDeviceToolsAndTextOnlyInput(): Unit = runBlocking {
-        withTimeout(10_000) {
-            val server = EmbeddedServerHost.create(home, listOf(provider), modelSources = { listOf(provider) })
-            val client = client(server)
-            try {
-                assertEquals(setOf(ServerFeature.DeviceTools, ServerFeature.Computer, ServerFeature.Knowledge, ServerFeature.Tasks, ServerFeature.Screens, ServerFeature.SessionInbox), client.lastConnect?.capabilities?.features)
-                val offered = client.lastConnect?.capabilities
-                assertFalse(offered.offers(Integration.Exec) || offered.offers(Integration.Secrets) || offered.offers(Integration.Mcp))
-                assertTrue(offered.offers(Integration.Tasks, "local") && offered.offers(Integration.Knowledge, "markdown"))
-                assertTrue(offered.offers(Integration.Tools, "memory") && !offered.offers(Integration.Tools, "run_code"))
-                val capabilities = client.call(Api.Capabilities, CapabilitiesParams(AgentId("default")))
-                assertTrue(capabilities.chat.actionable)
-                assertFalse(capabilities.input("image").actionable)
-                assertFalse(capabilities.input("file").actionable)
-            } finally { client.close(); server.close() }
-        }
-    }
-
-    @Test
-    fun providerSignInHandsOutACodeAndReportsTheResult(): Unit = runBlocking {
-        withTimeout(10_000) {
-            val approve = CompletableDeferred<Unit>()
-            var signedIn = false
-            val auth = object : ProviderAuth {
-                override suspend fun account() = ProviderAccount(signedIn, "me@example.com".takeIf { signedIn })
-                override suspend fun login(show: (DeviceCode) -> Unit) { show(DeviceCode("https://sign.in", "ABCD", 0)); approve.await(); signedIn = true }
-                override suspend fun logout() { signedIn = false }
-            }
-            val server = EmbeddedServerHost.create(home, listOf(object : TestModelProvider by provider { override val auth = auth }), modelSources = { listOf(provider) })
-            val client = client(server)
-            try {
-                assertEquals(ProviderAccount(false), client.call(Api.Providers, Unit).single().account)
-                val changed = async(start = CoroutineStart.UNDISPATCHED) { client.events(Api.ProvidersChanged).first() }
-                assertEquals("ABCD", client.call(Api.LoginProvider, ProviderRef("test")).code)
-                approve.complete(Unit)
-                assertEquals(ProviderAccount(true, "me@example.com"), changed.await().single().account)
-                client.call(Api.LogoutProvider, ProviderRef("test"))
-                assertFalse(client.call(Api.Providers, Unit).single().account!!.signedIn)
-            } finally { client.close(); server.close() }
-        }
-    }
-
-    @Test
-    fun clientConfiguresApiKeyAndReceivesOnlyStatus(): Unit = runBlocking {
-        var value = ""
-        val key = object : ProviderApiKey {
-            override suspend fun status() = ProviderApiKeyStatus(value.isNotEmpty(), "Test storage", value.isNotEmpty())
-            override suspend fun save(value: String) { keyValue(value) }
-            private fun keyValue(next: String) { value = next }
-        }
-        val server = EmbeddedServerHost.create(home, listOf(object : TestModelProvider by provider { override val apiKey = key }), modelSources = { listOf(provider) })
-        val client = client(server)
-        try {
-            assertFalse(client.call(Api.Providers, Unit).single().apiKey!!.configured)
-            val changed = async(start = CoroutineStart.UNDISPATCHED) { client.events(Api.ProvidersChanged).first() }
-            client.call(Api.SetProviderApiKey, SetProviderApiKeyParams("test", "test-key"))
-            assertEquals("test-key", value)
-            val info = changed.await().single()
-            assertTrue(info.apiKey!!.configured)
-            assertFalse(ProtocolJson.encodeToString(info).contains("test-key"))
-            client.call(Api.SetProviderApiKey, SetProviderApiKeyParams("test", ""))
-            assertFalse(client.call(Api.Providers, Unit).single().apiKey!!.configured)
-        } finally { client.close(); server.close(); deleteTree(home) }
-    }
-
-    private suspend fun client(server: EmbeddedServerHost) = KinuvoClient("local://kinuvo", "test", token = server.token, connection = server::connect).also { it.connect() }
-
-    private suspend fun run(client: KinuvoClient, id: String, text: String): List<SessionChange> {
+    suspend fun run(client: KinuvoClient, id: String, text: String): List<SessionChange> {
         lateinit var changes: List<SessionChange>
         turbineScope {
             client.call(Api.Subscribe, SubscribeParams(AgentId("default"), SessionId(id)))
@@ -324,5 +82,267 @@ class EmbeddedServerHostTest {
             updates.cancel()
         }
         return changes
+    }
+}
+
+val EmbeddedServerHostTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    testFixture { EmbeddedServerHostTestFixture() } closeWith { cleanup() } asContextForEach {
+        test("failed fresh installation closes plugins once") {
+            with(it) {
+                var closes = 0
+                val plugin = object : ServerPlugin {
+                    override val definition = kinuvo.protocol.plugin.PluginDefinition("test.localservertest.1", "Test")
+                    override suspend fun close() { closes++ }
+                }
+                val failing = object : TestModelProvider by provider {
+                    override suspend fun models(): List<ModelInfo> = throw CancellationException("Discovery cancelled")
+                }
+                assertFailsWith<CancellationException> { EmbeddedServerHost.create(home, listOf(failing), listOf(plugin), modelSources = { listOf(provider) }) }
+                assertEquals(1, closes)
+            }
+        }
+
+        test("fresh installation keeps the default model before sign in") {
+            with(it) {
+                val signedOut = object : TestModelProvider by provider {
+                    override suspend fun models(): List<ModelInfo> = error("No login")
+                }
+                val server = EmbeddedServerHost.create(home, listOf(signedOut), modelSources = { listOf(provider) })
+                try {
+                    val config = server.runtime.harness.store.agents().single().config
+                    assertEquals(provider.id, config.provider)
+                    assertEquals(AgentConfig().model, config.model)
+                } finally { server.close() }
+            }
+        }
+
+        test("cancelled fresh installation finishes plugin cleanup") {
+            with(it) {
+                withTimeout(10_000) {
+                    var closes = 0
+                    val discovering = CompletableDeferred<Unit>()
+                    val plugin = object : ServerPlugin {
+                        override val definition = kinuvo.protocol.plugin.PluginDefinition("test.localservertest.2", "Test")
+                        override suspend fun close() { yield(); closes++ }
+                    }
+                    val waiting = object : TestModelProvider by provider {
+                        override suspend fun models(): List<ModelInfo> { discovering.complete(Unit); awaitCancellation() }
+                    }
+                    val creation = launch { EmbeddedServerHost.create(home, listOf(waiting), listOf(plugin), modelSources = { listOf(provider) }) }
+                    discovering.await()
+                    creation.cancelAndJoin()
+                    assertEquals(1, closes)
+                }
+            }
+        }
+
+        test("the phone running the server is its own computer") {
+            with(it) {
+                withTimeout(10_000) {
+                    val server = EmbeddedServerHost.create(home, listOf(provider), continuous = true, modelSources = { listOf(provider) })
+                    val client = KinuvoClient("local://kinuvo", "Pixel", token = server.token, connection = server::connect,
+                        deviceTools = { setOf(DeviceToolKind.Computer) }, computer = { ComputerResult(DeviceToolStatus.Ready, screen = ComputerScreen("a1", 10, 20, app = "com.example")) })
+                    try {
+                        client.connect()
+                        client.setActive(false)
+                        val computers = server.runtime.harness.computers
+                        assertEquals(listOf("Pixel" to true), computers.list().map { it.name to it.available })
+                        assertEquals("com.example", computers.all().single().perform(ComputerRequest()).screen?.app)
+                    } finally { client.close(); server.close() }
+                }
+            }
+        }
+
+        test("erasing the home makes the next creation a fresh install") {
+            with(it) {
+                withTimeout(10_000) {
+                    var server = EmbeddedServerHost.create(home, listOf(provider), modelSources = { listOf(provider) })
+                    var client = client(server)
+                    val id = client.call(Api.CreateSession, AgentRef(AgentId("default"))).id
+                    run(client, id.value, "remember tea")
+                    assertEquals("- Prefers tea\n", FileAgentDocs(AgentFiles(home)).read(AgentId("default"), AgentDoc.UserNotes))
+                    client.close()
+                    server.close()
+
+                    eraseEmbeddedHome(home)
+                    assertTrue(AgentFiles(home).home.children().isEmpty())
+
+                    server = EmbeddedServerHost.create(home, listOf(provider), modelSources = { listOf(provider) })
+                    client = client(server)
+                    try {
+                        assertTrue(client.call(Api.Sessions, SessionsParams(AgentId("default"))).sessions.isEmpty())
+                        assertEquals("", FileAgentDocs(AgentFiles(home)).read(AgentId("default"), AgentDoc.UserNotes))
+                        assertEquals(listOf(AgentId("default")), server.runtime.harness.store.agents().map { it.id })
+                    } finally { client.close(); server.close() }
+                }
+            }
+        }
+
+        test("memory and sessions survive server recreation") {
+            with(it) {
+                withTimeout(10_000) {
+                    var server = EmbeddedServerHost.create(home, listOf(provider), modelSources = { listOf(provider) })
+                    var client = client(server)
+                    try {
+                        assertEquals("test", client.call(Api.Agent, AgentRef(AgentId("default"))).settings.provider)
+                        val id = client.call(Api.CreateSession, AgentRef(AgentId("default"))).id
+                        val updates = run(client, id.value, "remember tea")
+                        val entries = updates.filterIsInstance<SessionChange.Entry>().map { it.entry }
+                        assertTrue(entries.any { it is SessionEntry.ToolResult && !it.isError })
+                        assertEquals("Saved.", entries.filterIsInstance<SessionEntry.AssistantMessage>().last().text)
+                        assertEquals("- Prefers tea\n", FileAgentDocs(AgentFiles(home)).read(AgentId("default"), AgentDoc.UserNotes))
+                        client.close()
+                        server.close()
+                        server = EmbeddedServerHost.create(home, listOf(provider), modelSources = { listOf(provider) })
+                        client = client(server)
+                        assertTrue(client.call(Api.Sessions, SessionsParams(AgentId("default"))).sessions.any { it.id == id })
+                        val second = client.call(Api.CreateSession, AgentRef(AgentId("default"))).id
+                        run(client, second.value, "what do I prefer?")
+                        assertTrue(seen.last().filterIsInstance<Message.System>().last().textContent().contains("Prefers tea"))
+                        assertFalse(seen.last().filterIsInstance<Message.User>().any { it.textContent() == "remember tea" })
+                        assertFailsWith<IllegalStateException> { client.call(Api.Send, SendParams(AgentId("default"), SessionId("missing"), "hello")) }
+                        assertFailsWith<IllegalStateException> { client.call(Api.ConfigureSession, ConfigureSessionParams(AgentId("default"), second, SessionSettings(provider = "cloud", model = "x"))) }
+                    } finally { client.close(); server.close() }
+                }
+            }
+        }
+
+        test("pending approval survives reconnect and an approved run finishes in the background") {
+            with(it) {
+                withTimeout(10_000) {
+                    val server = EmbeddedServerHost.create(home, listOf(provider), modelSources = { listOf(provider) })
+                    var client = client(server)
+                    try {
+                        val id = client.call(Api.CreateSession, AgentRef(AgentId("default"))).id
+                        client.call(Api.ConfigureSession, ConfigureSessionParams(AgentId("default"), id, SessionSettings(approvals = "strict")))
+                        client.call(Api.Subscribe, SubscribeParams(AgentId("default"), id))
+                        val request = async(start = CoroutineStart.UNDISPATCHED) {
+                            client.events(Api.Update).mapNotNull { (it.change as? SessionChange.Item)?.event?.approval }.first()
+                        }
+                        client.call(Api.Send, SendParams(AgentId("default"), id, "remember tea"))
+                        val approval = request.await()
+                        assertEquals("", FileAgentDocs(AgentFiles(home)).read(AgentId("default"), AgentDoc.UserNotes))
+                        val queued = client.call(Api.Send, SendParams(AgentId("default"), id, "again"))
+                        client.call(Api.CancelQueued, CancelQueuedParams(AgentId("default"), id, queued.runId.value))
+                        client.close()
+                        client = client(server)
+                        assertEquals(SessionStatus.Waiting, client.call(Api.Session, SessionParams(AgentId("default"), id)).status)
+                        assertTrue(client.call(Api.Respond, RespondParams(id, approval.id, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))))
+                        // An approved run doesn't wait on anyone, so leaving the app lets it finish.
+                        client.call(Api.Presence, PresenceParams(false))
+                        awaitCondition("the run to finish") { client.call(Api.Session, SessionParams(AgentId("default"), id)).status == SessionStatus.Idle }
+                        assertTrue(server.runtime.runActivity.value.steps > 0)
+                        assertFalse(client.call(Api.Respond, RespondParams(id, approval.id, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))))
+                    } finally { client.close(); server.close() }
+                }
+            }
+        }
+
+        test("background cancellation does not save unapproved memory") {
+            with(it) {
+                withTimeout(10_000) {
+                    val server = EmbeddedServerHost.create(home, listOf(provider), modelSources = { listOf(provider) })
+                    val client = client(server)
+                    try {
+                        val id = client.call(Api.CreateSession, AgentRef(AgentId("default"))).id
+                        client.call(Api.ConfigureSession, ConfigureSessionParams(AgentId("default"), id, SessionSettings(approvals = "strict")))
+                        client.call(Api.Subscribe, SubscribeParams(AgentId("default"), id))
+                        val waiting = async(start = CoroutineStart.UNDISPATCHED) {
+                            client.events(Api.Update).mapNotNull { (it.change as? SessionChange.Item)?.event?.approval }.first()
+                        }
+                        client.call(Api.Send, SendParams(AgentId("default"), id, "remember tea"))
+                        waiting.await()
+                        client.call(Api.Presence, PresenceParams(false))
+                        assertEquals(SessionStatus.Idle, client.call(Api.Session, SessionParams(AgentId("default"), id)).status)
+                        assertEquals("", FileAgentDocs(AgentFiles(home)).read(AgentId("default"), AgentDoc.UserNotes))
+                    } finally { client.close(); server.close() }
+                }
+            }
+        }
+
+        test("offers no tools for features the server lacks") {
+            with(it) {
+                withTimeout(10_000) {
+                    val server = EmbeddedServerHost.create(home, listOf(provider), modelSources = { listOf(provider) })
+                    val client = client(server)
+                    try {
+                        run(client, client.call(Api.CreateSession, AgentRef(AgentId("default"))).id.value, "hi")
+                        assertTrue(ToolNames.MEMORY in offered.last())
+                        for (local in listOf(ToolNames.ACTIVATE_SKILL, "read_skill_file", ToolNames.SCHEDULE, ToolNames.ARTIFACT))
+                            assertFalse(local in offered.last())
+                        assertTrue(ToolNames.TASKS in offered.last())
+                    } finally { client.close(); server.close() }
+                }
+            }
+        }
+
+        test("advertises device tools and text only input") {
+            with(it) {
+                withTimeout(10_000) {
+                    val server = EmbeddedServerHost.create(home, listOf(provider), modelSources = { listOf(provider) })
+                    val client = client(server)
+                    try {
+                        assertEquals(setOf(ServerFeature.DeviceTools, ServerFeature.Computer, ServerFeature.Knowledge, ServerFeature.Tasks, ServerFeature.Screens, ServerFeature.SessionInbox), client.lastConnect?.capabilities?.features)
+                        val offered = client.lastConnect?.capabilities
+                        assertFalse(offered.offers(Integration.Exec) || offered.offers(Integration.Secrets) || offered.offers(Integration.Mcp))
+                        assertTrue(offered.offers(Integration.Tasks, "local") && offered.offers(Integration.Knowledge, "markdown"))
+                        assertTrue(offered.offers(Integration.Tools, "memory") && !offered.offers(Integration.Tools, "run_code"))
+                        val capabilities = client.call(Api.Capabilities, CapabilitiesParams(AgentId("default")))
+                        assertTrue(capabilities.chat.actionable)
+                        assertFalse(capabilities.input("image").actionable)
+                        assertFalse(capabilities.input("file").actionable)
+                    } finally { client.close(); server.close() }
+                }
+            }
+        }
+
+        test("provider sign in hands out a code and reports the result") {
+            with(it) {
+                withTimeout(10_000) {
+                    val approve = CompletableDeferred<Unit>()
+                    var signedIn = false
+                    val auth = object : ProviderAuth {
+                        override suspend fun account() = ProviderAccount(signedIn, "me@example.com".takeIf { signedIn })
+                        override suspend fun login(show: (DeviceCode) -> Unit) { show(DeviceCode("https://sign.in", "ABCD", 0)); approve.await(); signedIn = true }
+                        override suspend fun logout() { signedIn = false }
+                    }
+                    val server = EmbeddedServerHost.create(home, listOf(object : TestModelProvider by provider { override val auth = auth }), modelSources = { listOf(provider) })
+                    val client = client(server)
+                    try {
+                        assertEquals(ProviderAccount(false), client.call(Api.Providers, Unit).single().account)
+                        val changed = async(start = CoroutineStart.UNDISPATCHED) { client.events(Api.ProvidersChanged).first() }
+                        assertEquals("ABCD", client.call(Api.LoginProvider, ProviderRef("test")).code)
+                        approve.complete(Unit)
+                        assertEquals(ProviderAccount(true, "me@example.com"), changed.await().single().account)
+                        client.call(Api.LogoutProvider, ProviderRef("test"))
+                        assertFalse(client.call(Api.Providers, Unit).single().account!!.signedIn)
+                    } finally { client.close(); server.close() }
+                }
+            }
+        }
+
+        test("client configures api key and receives only status") {
+            with(it) {
+                var value = ""
+                val key = object : ProviderApiKey {
+                    override suspend fun status() = ProviderApiKeyStatus(value.isNotEmpty(), "Test storage", value.isNotEmpty())
+                    override suspend fun save(value: String) { keyValue(value) }
+                    private fun keyValue(next: String) { value = next }
+                }
+                val server = EmbeddedServerHost.create(home, listOf(object : TestModelProvider by provider { override val apiKey = key }), modelSources = { listOf(provider) })
+                val client = client(server)
+                try {
+                    assertFalse(client.call(Api.Providers, Unit).single().apiKey!!.configured)
+                    val changed = async(start = CoroutineStart.UNDISPATCHED) { client.events(Api.ProvidersChanged).first() }
+                    client.call(Api.SetProviderApiKey, SetProviderApiKeyParams("test", "test-key"))
+                    assertEquals("test-key", value)
+                    val info = changed.await().single()
+                    assertTrue(info.apiKey!!.configured)
+                    assertFalse(ProtocolJson.encodeToString(info).contains("test-key"))
+                    client.call(Api.SetProviderApiKey, SetProviderApiKeyParams("test", ""))
+                    assertFalse(client.call(Api.Providers, Unit).single().apiKey!!.configured)
+                } finally { client.close(); server.close(); deleteTree(home) }
+            }
+        }
     }
 }

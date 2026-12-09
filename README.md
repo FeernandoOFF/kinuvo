@@ -27,15 +27,19 @@ The optional Tailcat transport uses prebuilt native libraries pinned by
 git-ignored `libs/tailcat/prebuilt` (`mise run libs:fetch`, run automatically
 by the `mise` tasks); building from source needs no Go or NDK. Only
 `libs/tailcat/build.sh` rebuilds them when the native build inputs change. Running
-`./kotlin` directly needs a prior `mise run libs:fetch` (or `scripts/libs.sh fetch`).
+`./gradlew` directly needs a prior `mise run libs:fetch` (or `scripts/libs.sh fetch`).
 
-Uses the [Kotlin Toolchain](https://kotlin-toolchain.org) (`./kotlin`, no install needed):
+Built with Gradle (`./gradlew`, no install needed; JDK 25 is provisioned automatically):
 
 ```sh
-./kotlin run -m cli          # the Server
-./kotlin run -m desktop      # the desktop app
-./kotlin test -p jvm
+./gradlew :apps:cli:run --args=serve   # the Server
+./gradlew :apps:desktop:run            # the desktop app (:apps:desktop:hotRun for Compose Hot Reload)
+./gradlew :server:core:jvmTest         # one module's TestBalloon suites
 ```
+
+Select one suite with `--tests 'kinuvo.protocol.model.ImageModelResolutionTest*'`; see [test filters and screenshot galleries](docs/local-testing.md#tests-and-screenshot-gallery).
+
+Build one module at a time (`:<path>:compileKotlinJvm`, `:<path>:jvmTest`); a bare `./gradlew build` compiles every module for every platform.
 
 In a pinned development checkout, use the mise commands in [local testing](docs/local-testing.md). See [AGENTS.md](AGENTS.md) for layout, [CONTEXT.md](CONTEXT.md) for terms and [releasing](docs/releasing.md) for packaging.
 

@@ -31,6 +31,7 @@ val appModule = module {
     single { getOrNull<MobileTestMode>()?.servers ?: Servers(get(), getOrNull(), get(), tailcat = getOrNull() ?: UnsupportedTailcatForwarder) }
     single { Notifications(getAll()) }
     single { NotificationActions(get(), get()) }
+    single<kinuvo.app.updates.AppUpdates> { kinuvo.app.updates.NoAppUpdates }
     single { LiveCalls() }
     single { AiConsent(get(), getOrNull<MobileTestMode>()?.let { it.override == null } == true) }
     single { DeviceAccess(get(), get(), getOrNull()) }

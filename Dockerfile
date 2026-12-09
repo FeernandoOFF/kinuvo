@@ -1,4 +1,4 @@
-# The Server in a container. Expects dist/kinuvo.jar from `scripts/package.sh jar`.
+# The Server in a container. Expects dist/kinuvo.jar from `./gradlew :apps:cli:packageJar`.
 #   docker run -d -p 127.0.0.1:8787:8787 -v kinuvo:/data ghcr.io/feernandooff/kinuvo
 #   docker exec -it <container> kinuvo pair --manage
 # Behind a proxy container (Coolify, Dokploy, ...): set the domain there, don't publish 8787; see docker-compose.yml.

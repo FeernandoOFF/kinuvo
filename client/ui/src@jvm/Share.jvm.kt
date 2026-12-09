@@ -2,12 +2,26 @@ package kinuvo.ui
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import dev.nucleusframework.share.ShareSheet
+import kotlinx.coroutines.launch
 import kinuvo.protocol.device.Platform
 import kinuvo.protocol.device.currentPlatform
 import java.io.File
 
 @Composable
-internal actual fun rememberShare(): ((String) -> Unit)? = null
+internal actual fun rememberShare(): ((String) -> Unit)? {
+    val scope = rememberCoroutineScope()
+    return remember(scope) {
+        if (!textShareAvailable()) null else { content -> scope.launch { runCatching { textSharer(content) } } }
+    }
+}
+
+/** Linux has no share sheet for text (the portal only offers "Open With"), so the UI keeps its copy action there. */
+private fun textShareAvailable() = currentPlatform != Platform.Linux && runCatching { ShareSheet.isSupported }.getOrDefault(false)
+
+/** Tests swap this to keep from opening the system share sheet. */
+internal var textSharer: suspend (String) -> Unit = { content -> ShareSheet.share { text(content) } }
 
 @Composable
 internal actual fun rememberShareFile(): ((String) -> Unit)? = remember { { path -> fileRevealer(path) } }

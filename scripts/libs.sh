@@ -67,10 +67,12 @@ publish() {
     "$dir/stamp.sh" sources
     stamp=$(sed -n 's/^sha256=//p' "$dir/STAMP")
     short=$(printf '%s' "$stamp" | cut -c1-12)
-    tag="libs-$name-$short"
+    # One rolling prerelease holds every stamp's assets (named <short>-<file>): the desktop updater reads only the
+    # newest GitHub releases, and a release per stamp would push product releases out of its window.
+    tag="libs-$name"
     repo=$(gh repo view --json nameWithOwner --jq .nameWithOwner)
-    if gh release view "$tag" >/dev/null 2>&1; then
-        echo "Release $tag already exists; change the sources and rebuild, or delete the release first" >&2
+    if gh release view "$tag" --json assets --jq '.assets[].name' 2>/dev/null | grep -q "^$short-"; then
+        echo "Stamp $short is already published in $tag; change the sources and rebuild, or delete its assets first" >&2
         exit 1
     fi
     work=$(mktemp -d)
@@ -78,18 +80,22 @@ publish() {
     mkdir "$work/assets"
     : > "$work/entries"
     (cd "$dir/prebuilt" && find . -mindepth 1 -maxdepth 1 -name '*.xcframework' -type d | sed 's|^\./||' | LC_ALL=C sort) | while read -r path; do
-        asset="$path.zip"
+        asset="$short-$path.zip"
         (cd "$dir/prebuilt" && zip -qry -X "$work/assets/$asset" "$path")
         printf '%s\t%s\t%s\n' "$path" "https://github.com/$repo/releases/download/$tag/$asset" "$(sha "$work/assets/$asset")" >> "$work/entries"
     done
     (cd "$dir/prebuilt" && find . -type f ! -name .DS_Store ! -name .fetched ! -path '*.xcframework/*' | sed 's|^\./||' | LC_ALL=C sort) | while read -r path; do
-        asset=$(printf '%s' "$path" | tr '/' '-')
+        asset="$short-$(printf '%s' "$path" | tr '/' '-')"
         cp "$dir/prebuilt/$path" "$work/assets/$asset"
         printf '%s\t%s\t%s\n' "$path" "https://github.com/$repo/releases/download/$tag/$asset" "$(sha "$dir/prebuilt/$path")" >> "$work/entries"
     done
-    gh release create "$tag" "$work"/assets/* --prerelease --latest=false \
-        --title "libs/$name prebuilt $short" \
-        --notes "Kinuvo's prebuilt native libraries for libs/$name (stamp $stamp), fetched by scripts/libs.sh. Not a product release."
+    if gh release view "$tag" >/dev/null 2>&1; then
+        gh release upload "$tag" "$work"/assets/*
+    else
+        gh release create "$tag" "$work"/assets/* --prerelease --latest=false \
+            --title "libs/$name prebuilt" \
+            --notes "Kinuvo's prebuilt native libraries for libs/$name, one set of files per stamp, fetched by scripts/libs.sh. Not a product release."
+    fi
     python3 -I -c 'import json, sys
 stamp, tag = sys.argv[1:3]
 files = [dict(zip(("path", "url", "sha256"), line.rstrip("\n").split("\t"))) for line in sys.stdin]

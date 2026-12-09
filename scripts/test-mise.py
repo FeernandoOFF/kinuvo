@@ -16,7 +16,7 @@ class MiseTest(unittest.TestCase):
         source = Path(__file__).resolve().parent.parent
         shutil.copy2(source / "mise.toml", self.root / "mise.toml")
         probe = "#!/usr/bin/env python3\nimport json, os, sys\nprint(json.dumps([os.getcwd(), os.environ.get('KINUVO_HOME'), os.environ.get('KINUVO_EMBEDDED_PORT'), sys.argv[1:]]))\n"
-        for name in ["kotlin", "scripts/run-desktop.sh"]:
+        for name in ["gradlew", "scripts/gradle-run.sh", "scripts/run-android.sh", "scripts/run-ios.sh", "scripts/run-desktop.sh"]:
             path = self.root / name
             path.write_text(probe)
             path.chmod(0o755)
@@ -56,11 +56,10 @@ class MiseTest(unittest.TestCase):
 
     def test_tasks_forward_arguments_without_setup(self):
         args = ["--device-id", "two words", "--literal", "$(false)"]
-        for task in ["android", "ios", "cli", "kotlin", "desktop"]:
+        for task in ["android", "ios", "cli", "gradle", "desktop", "package:jar", "package:cli"]:
             result = self.run_mise(task, *args)
-            prefix = ["run", "-m", task] if task in ["android", "ios", "cli"] else []
-            if task == "cli":
-                prefix.append("--")
+            prefix = {"cli": [":apps:cli:run"], "package:jar": [":apps:cli:packageJar"],
+                      "package:cli": [":apps:cli:packageCli"]}.get(task, [])
             self.assertEqual(result, [str(self.root.resolve()), None, None, prefix + args])
 
     def test_legacy_pins_are_ignored_and_environment_is_preserved(self):
@@ -69,10 +68,10 @@ class MiseTest(unittest.TestCase):
         env = {**self.env, "KINUVO_HOME": str(self.root / "chosen"), "KINUVO_EMBEDDED_PORT": "8792"}
         result = self.run_mise("server", "--port", "8792", env=env)
         self.assertEqual(result[1:3], [str(self.root / "chosen"), "8792"])
-        self.assertEqual(result[3], ["run", "-m", "cli", "--", "serve", "--host", "127.0.0.1", "--port", "8792"])
+        self.assertEqual(result[3], [":apps:cli:run", "serve", "--host", "127.0.0.1", "--port", "8792"])
 
     def test_exec_forwards_from_subdirectory(self):
-        result = self.run_mise("exec", "./kotlin", "two words", "$(false)", cwd=self.root / "scripts")
+        result = self.run_mise("exec", "./gradlew", "two words", "$(false)", cwd=self.root / "scripts")
         self.assertEqual(result, [str(self.root.resolve()), None, None, ["two words", "$(false)"]])
 
 

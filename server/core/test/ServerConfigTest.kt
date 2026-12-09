@@ -1,5 +1,9 @@
 package kinuvo.server
 
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+
 import kinuvo.server.knowledge.KnowledgeConfig
 import kinuvo.server.store.config
 import kinuvo.server.plugin.readText
@@ -9,15 +13,12 @@ import kinuvo.server.store.updateConfig
 import kinuvo.protocol.service.ServiceKind
 import kinuvo.protocol.service.ServiceSettings
 import kinuvo.protocol.approval.TrustRules
-import kotlinx.coroutines.test.runTest
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-class ServerConfigTest {
-    @Test
-    fun liveVoiceDefaultsOnAndExplicitOffSurvivesOtherSaves() {
+val ServerConfigTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    test("live voice defaults on and explicit off survives other saves") {
         val files = TestHome().files
         assertTrue(files.config().liveVoiceEnabled)
         files.updateConfig { it.copy(timezone = "Europe/Dublin") }
@@ -30,8 +31,7 @@ class ServerConfigTest {
         assertTrue(files.config().liveVoiceEnabled)
     }
 
-    @Test
-    fun eachSectionSavesWithoutTouchingTheOthers() {
+    test("each section saves without touching the others") {
         val files = TestHome().files
         files.saveKnowledgeConfig(KnowledgeConfig(provider = "anytype", options = mapOf("space" to "s")))
         files.saveServiceConfig(ServiceKind.Search, ServiceSettings("firecrawl", mapOf("apiKey" to "\${FIRECRAWL}")))
@@ -57,8 +57,7 @@ class ServerConfigTest {
         )
     }
 
-    @Test
-    fun reflectionModelRoundTripsAlongsideOtherSettings() {
+    test("reflection model round trips alongside other settings") {
         val files = TestHome().files
         files.updateConfig { it.copy(reflection = kinuvo.server.store.ReflectionConfig("codex", "gpt-6-luna")) }
         files.updateConfig { it.copy(timezone = "Europe/Dublin") }
@@ -66,14 +65,15 @@ class ServerConfigTest {
         assertEquals("Europe/Dublin", files.config().timezone)
     }
 
-    @Test
-    fun anAgentsRulesSurviveSavingItsConfig() = runTest {
-        val home = TestHome()
-        home.trustRules.update(home.agent.id) { TrustRules(trusted = listOf("web_fetch")) }
-        home.store.saveConfig(home.agent, home.agent.config.copy(approvals = "relaxed"))
-        assertEquals(listOf("web_fetch"), home.trustRules.get(home.agent.id).trusted)
-        assertEquals("relaxed", home.store.agents().single().config.approvals)
-        val copy = home.store.createAgent("copy", home.agent)
-        assertEquals(TrustRules(), home.trustRules.get(copy.id))
+    test("an agents rules survive saving its config", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            val home = TestHome()
+            home.trustRules.update(home.agent.id) { TrustRules(trusted = listOf("web_fetch")) }
+            home.store.saveConfig(home.agent, home.agent.config.copy(approvals = "relaxed"))
+            assertEquals(listOf("web_fetch"), home.trustRules.get(home.agent.id).trusted)
+            assertEquals("relaxed", home.store.agents().single().config.approvals)
+            val copy = home.store.createAgent("copy", home.agent)
+            assertEquals(TrustRules(), home.trustRules.get(copy.id))
+        }
     }
 }

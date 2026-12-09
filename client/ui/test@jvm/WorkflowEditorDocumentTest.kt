@@ -1,12 +1,16 @@
 package kinuvo.ui
 
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+
 import kinuvo.ui.workflow.workflowEditorDocument
 import kinuvo.ui.workflow.workflowEditorPage
 import kotlinx.coroutines.runBlocking
 import kotlin.test.*
 
-class WorkflowEditorDocumentTest {
-    @Test fun pageInlinesDrawflowAndTheEditorWithoutRemoteUrls() = runBlocking {
+val WorkflowEditorDocumentTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    test("page inlines drawflow and the editor without remote urls") {
         val page = workflowEditorPage()
         assertTrue(page.contains("Drawflow"))
         assertTrue(page.contains(".drawflow .drawflow-node"))
@@ -18,7 +22,7 @@ class WorkflowEditorDocumentTest {
         assertEquals(setOf("http://www.w3.org/2000/svg"), Regex("""https?://[^"'\s)]+""").findAll(page).map { it.value }.toSet())
     }
 
-    @Test fun documentRunsThePageInASandboxedFrameWithNoNetworkAndTheArtifactBridge() = runBlocking {
+    test("document runs the page in a sandboxed frame with no network and the artifact bridge") {
         val document = workflowEditorDocument("abc123")
         assertTrue(document.contains("sandbox=\"allow-scripts\""))
         assertFalse(document.contains("allow-same-origin"))
@@ -35,7 +39,7 @@ class WorkflowEditorDocumentTest {
         assertTrue(document.contains("d.kinuvo===\"workflow\""))
     }
 
-    @Test fun pagePostsEveryEventThroughTheBridgeAndOnlyTrustsItsParent() = runBlocking {
+    test("page posts every event through the bridge and only trusts its parent") {
         val page = workflowEditorPage("n")
         assertTrue(page.contains("parent.postMessage({ kinuvo: 'workflow', json: JSON.stringify("))
         assertTrue(page.contains("e.source !== parent"))

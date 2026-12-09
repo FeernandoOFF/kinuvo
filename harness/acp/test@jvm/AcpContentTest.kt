@@ -1,5 +1,10 @@
 @file:OptIn(com.agentclientprotocol.annotations.UnstableApi::class)
+
 package kinuvo.harness.acp
+
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
 
 import com.agentclientprotocol.model.v2.*
 import kinuvo.harness.ExecutionInput
@@ -11,20 +16,20 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlin.test.*
 
-class AcpContentTest {
-    @Test fun namedInputsAreSentAsTextBlocks() {
+val AcpContentTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    test("named inputs are sent as text blocks") {
         val input = ExecutionInput("Read", inputs = listOf(MessageInput("data", "value")))
         assertEquals("Read\n\n<input name=\"data\">\nvalue\n</input>", (input.content(ExecutionCapabilities()).single() as ContentBlock.Text).text)
     }
 
-    @Test fun surfaceActionIncludesResolvedContext() {
+    test("surface action includes resolved context") {
         val context = buildJsonObject { put("name", "Alex") }
         val action = SurfaceAction(ToolCallId("call"), "plan", "save", "submit", context, context)
         val text = (ExecutionInput("Save plan", action = action).content(ExecutionCapabilities()).single() as ContentBlock.Text).text
         assertEquals(action.modelText("Save plan"), text)
     }
 
-    @Test fun negotiatedImagesAndTextResourcesExcludeFiles() {
+    test("negotiated images and text resources exclude files") {
         assertTrue((null as PromptCapabilities?).supportedMimeTypes().isEmpty())
         val types = PromptCapabilities(image = PromptImageCapabilities(), embeddedContext = PromptEmbeddedContextCapabilities()).supportedMimeTypes()
         assertTrue("image/png" in types); assertTrue("application/json" in types); assertFalse("application/pdf" in types)

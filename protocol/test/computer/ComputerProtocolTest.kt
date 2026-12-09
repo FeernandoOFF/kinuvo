@@ -1,11 +1,13 @@
 package kinuvo.protocol.computer
 
+import de.infix.testBalloon.framework.core.testSuite
+
 import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.device.DeviceToolStatus
 import kotlin.test.*
 
-class ComputerProtocolTest {
-    @Test fun oldComputersKeepBasicActionsAndNewCapabilitiesRoundTrip() {
+val ComputerProtocolTest by testSuite {
+    test("old computers keep basic actions and new capabilities round trip") {
         val old = ProtocolJson.decodeFromString<ComputerScreen>("""{"capture":"old","width":100,"height":60}""")
         assertEquals(ComputerActionKind.basic, old.actions)
         val screen = old.copy(actions = ComputerActionKind.mac)
@@ -14,7 +16,7 @@ class ComputerProtocolTest {
         assertEquals(action, ProtocolJson.decodeFromString<ComputerAction>(ProtocolJson.encodeToString(action)))
     }
 
-    @Test fun appListingsPreserveUnknownRunningStatusAndSupportedActionNames() {
+    test("app listings preserve unknown running status and supported action names") {
         val result = ComputerResult(DeviceToolStatus.Ready, apps = listOf(ComputerApp("Notes", "example.notes")))
         assertNull(ProtocolJson.decodeFromString<ComputerResult>(ProtocolJson.encodeToString(result)).apps!!.single().running)
         val info = ComputerInfo("mac", "Mac", "macOS", true, actions = setOf("right_click", "clipboard_read"))

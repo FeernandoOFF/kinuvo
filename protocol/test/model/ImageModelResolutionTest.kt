@@ -1,19 +1,29 @@
 package kinuvo.protocol.model
 
-import kotlin.test.*
+import de.infix.testBalloon.framework.core.testSuite
+import kotlin.test.assertEquals
 
-class ImageModelResolutionTest {
-    private val chat = ProviderModelRef("custom/chat", "multimodal")
-    private val pinned = ProviderModelRef("openai", "gpt-image-1")
-    private val best = ProviderModelRef("openai", "gpt-image-1.5")
-    private val available = listOf(best, pinned, chat)
+val ImageModelResolutionTest by testSuite {
+    val chat = ProviderModelRef("custom/chat", "multimodal")
+    val pinned = ProviderModelRef("openai", "gpt-image-1")
+    val best = ProviderModelRef("openai", "gpt-image-1.5")
+    val available = listOf(best, pinned, chat)
+    data class Selection(val name: String, val chat: ProviderModelRef?, val pinned: ProviderModelRef?,
+        val available: List<ProviderModelRef>, val expected: ProviderModelRef?)
 
-    @Test fun prefersChatModel() = assertEquals(chat, resolveImageModel(chat, pinned, available))
-    @Test fun usesPinnedFallback() = assertEquals(pinned, resolveImageModel(null, pinned, available))
-    @Test fun automaticUsesBestAvailable() = assertEquals(best, resolveImageModel(null, null, available))
-    @Test fun skipsUnavailableChoices() = assertEquals(best, resolveImageModel(chat, pinned, listOf(best)))
-    @Test fun emptyCatalogHasNoSelection() = assertNull(resolveImageModel(chat, pinned, emptyList()))
-    @Test fun ranksImageFamilies() {
+    for (selection in listOf(
+        Selection("prefers chat model", chat, pinned, available, chat),
+        Selection("uses pinned fallback", null, pinned, available, pinned),
+        Selection("automatic uses best available", null, null, available, best),
+        Selection("skips unavailable choices", chat, pinned, listOf(best), best),
+        Selection("empty catalog has no selection", chat, pinned, emptyList(), null),
+    )) {
+        test(selection.name) {
+            assertEquals(selection.expected, resolveImageModel(selection.chat, selection.pinned, selection.available))
+        }
+    }
+
+    test("ranks image families") {
         val catalog = ModelsCatalog(listOf(ProviderModels("openai", "OpenAI",
             listOf("dall-e-2", "gpt-image-1-mini", "gpt-image-1", "gpt-image-1.5", "dall-e-3")
                 .map { ModelInfo(it, output = listOf("image")) })))

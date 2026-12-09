@@ -1,9 +1,11 @@
 package kinuvo.protocol.browser
 
+import de.infix.testBalloon.framework.core.testSuite
+
 import kotlin.test.*
 
-class BrowserAddressTest {
-    @Test fun resolvesHostsAndSearches() {
+val BrowserAddressTest by testSuite {
+    test("resolves hosts and searches") {
         assertEquals("https://youtube.com", browserAddress(" youtube.com "))
         assertEquals("https://example.com/a?b=1", browserAddress("example.com/a?b=1"))
         assertEquals("https://localhost:8080", browserAddress("localhost:8080"))

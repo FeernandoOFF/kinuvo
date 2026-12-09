@@ -14,19 +14,19 @@ Block edits and rollback use `If-Match` and full block IDs. Archiving a created 
 Tests use a mock API by default:
 
 ```sh
-./kotlin test -m anytype -p jvm
+./gradlew :plugins:anytype:jvmTest
 ```
 
 Live tests use `~/.kinuvo/config.yaml` with Anytype running. Read-only:
 
 ```sh
-KINUVO_LIVE_ANYTYPE=1 ./kotlin test -m anytype -p jvm
+KINUVO_LIVE_ANYTYPE=1 ./gradlew :plugins:anytype:jvmTest
 ```
 
 Writes, on one uniquely named temporary page that's archived (moved to Bin) in `finally`:
 
 ```sh
-KINUVO_LIVE_ANYTYPE_WRITES=1 ./kotlin test -m anytype -p jvm
+KINUVO_LIVE_ANYTYPE_WRITES=1 ./gradlew :plugins:anytype:jvmTest
 ```
 
 Never print the full configuration or an Authorization header.

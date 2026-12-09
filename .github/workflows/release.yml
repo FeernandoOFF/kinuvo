@@ -10,7 +10,7 @@ permissions:
 env:
   VERSION: ${{ github.ref_name }}
 
-# Kotlin Toolchain caches are saved by CI on main; tag runs can only restore from there (see .github/actions/restore-kotlin-cache).
+# Gradle caches are saved by CI on main; tag runs can only restore from there (setup-gradle is read-only here).
 
 jobs:
   voice-workers:
@@ -22,7 +22,8 @@ jobs:
       - uses: actions/checkout@v5
       - uses: ilammy/msvc-dev-cmd@v1
         if: runner.os == 'Windows'
-      - run: scripts/build-local-voice.sh
+      - uses: ./.github/actions/setup-gradle
+      - run: ./gradlew :buildLocalVoice --console=plain
         shell: bash
       - uses: actions/upload-artifact@v4
         with:
@@ -35,14 +36,13 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/fetch-libs
-      - run: scripts/jbr.sh
-      - uses: ./.github/actions/restore-kotlin-cache
+      - uses: ./.github/actions/setup-gradle
       - uses: actions/download-artifact@v4
         with:
           pattern: voice-*
           merge-multiple: true
           path: build/release-voice/server-voice
-      - run: scripts/package.sh jar "$VERSION"
+      - run: ./gradlew :apps:cli:packageJar --console=plain -PkinuvoVersion="$VERSION"
         env:
           KINUVO_VOICE_WORKERS: ${{ github.workspace }}/build/release-voice
       - uses: actions/upload-artifact@v4
@@ -65,12 +65,12 @@ jobs:
       - uses: ilammy/msvc-dev-cmd@v1
         if: runner.os == 'Windows'
       - uses: ./.github/actions/fetch-libs
-      - run: scripts/jbr.sh
+      - uses: ./.github/actions/setup-gradle
       - uses: actions/download-artifact@v4
         with:
           name: jar
           path: jar
-      - run: scripts/package.sh cli "$VERSION" "$PWD/jar/kinuvo.jar"
+      - run: ./gradlew :apps:cli:packageCli --console=plain -PkinuvoVersion="$VERSION" -PkinuvoJar="$PWD/jar/kinuvo.jar"
       - uses: actions/upload-artifact@v4
         with:
           name: cli-${{ matrix.runner }}
@@ -117,7 +117,7 @@ jobs:
           security import "$certificate" -k "$keychain" -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" >/dev/null
           security list-keychains -d user -s "$keychain"
-          identity=$(security find-identity -v -p codesigning "$keychain" | sed -nE 's/.*\) ([0-9A-F]+) "Developer ID Application:.*"/\1/p')
+          identity=$(security find-identity -v -p codesigning "$keychain" | sed -nE 's/.*\) [0-9A-F]+ "(Developer ID Application: .*)"/\1/p')
           if [ -z "$identity" ] || [[ "$identity" == *$'\n'* ]]; then
             echo 'Import a .p12 containing exactly one valid Developer ID Application identity and its private key.' >&2
             exit 1
@@ -129,26 +129,31 @@ jobs:
           xcrun notarytool store-credentials kinuvo-notary --keychain "$keychain" \
             --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_SPECIFIC_PASSWORD"
           printf 'KINUVO_MACOS_SIGN_IDENTITY=%s\nKINUVO_MACOS_NOTARY_PROFILE=kinuvo-notary\n' "$identity" >> "$GITHUB_ENV"
-      - run: scripts/jbr.sh
-      - uses: ./.github/actions/restore-kotlin-cache
+      - uses: ./.github/actions/setup-gradle
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y fakeroot
-      - run: scripts/package.sh desktop "$VERSION"
+        run: sudo apt-get update && sudo apt-get install -y fakeroot rpm libarchive-tools
+      - name: Package the desktop app
+        run: |
+          task=packageDistributionForCurrentOS
+          [ "$RUNNER_OS" != macOS ] || task=notarizeDistributionForCurrentOS
+          ./gradlew --console=plain -PkinuvoVersion="$VERSION" ":apps:desktop:$task"
+      - name: Collect the installers and update feeds
+        run: |
+          mkdir -p desktop-out/feeds
+          for directory in apps/desktop/build/compose/binaries/main/*/; do
+            format=$(basename "$directory")
+            cp "$directory"Kinuvo-desktop-* desktop-out/ 2>/dev/null || true
+            for feed in "$directory"latest*.yml; do
+              # Runner-unique names: both Linux architectures write the same feed names, and artifacts merge into one directory.
+              [ -f "$feed" ] && cp "$feed" "desktop-out/feeds/${RUNNER_OS}-${RUNNER_ARCH}-${format}-$(basename "$feed")"
+            done
+          done
+          ls desktop-out desktop-out/feeds
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-${{ matrix.runner }}
-          path: |
-            dist/Kinuvo-*.dmg
-            dist/Kinuvo-*.deb
-            dist/Kinuvo-*.zip
+          path: desktop-out
           if-no-files-found: error
-      - name: Upload notarization reports
-        if: always() && runner.os == 'macOS'
-        uses: actions/upload-artifact@v4
-        with:
-          name: macos-notarization
-          path: dist/*.notarization*.json
-          if-no-files-found: ignore
       - name: Delete temporary signing Keychain
         if: always() && runner.os == 'macOS'
         run: |
@@ -163,11 +168,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/fetch-libs
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '21'
-      - uses: ./.github/actions/restore-kotlin-cache
+      - uses: ./.github/actions/setup-gradle
       - name: Build a universal APK signed with the release key
         if: env.KEYSTORE != ''
         env:
@@ -175,11 +176,8 @@ jobs:
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          sed -i -E \
-            -e "s/^    versionName: .*/    versionName: \"${VERSION#v}\"/" \
-            -e "s/^    versionCode: .*/    versionCode: $GITHUB_RUN_NUMBER/" apps/android/module.yaml
-          ./kotlin package -m android
-          aab=$(find build/tasks -name '*-release.aab' | head -1)
+          ./gradlew :apps:android:bundleRelease --console=plain "-PversionName=${VERSION#v}" "-PversionCode=$GITHUB_RUN_NUMBER"
+          aab=$(find apps/android/build/outputs/bundle/release -name '*.aab' | head -1)
           curl -fsSL -o bundletool.jar https://github.com/google/bundletool/releases/download/1.18.1/bundletool-all-1.18.1.jar
           echo "$KEYSTORE" | base64 -d > release.keystore
           java -jar bundletool.jar build-apks --mode=universal --bundle "$aab" --output app.apks \
@@ -245,6 +243,10 @@ jobs:
           path: dist
           pattern: '{jar,cli-*,desktop-*,android}'
           merge-multiple: true
+      - name: Merge the desktop update feeds
+        run: |
+          python3 scripts/merge-update-feeds.py dist/feeds dist
+          rm -r dist/feeds
       - run: |
           cp install.sh install.ps1 dist/
           cd dist && sha256sum * > SHA256SUMS

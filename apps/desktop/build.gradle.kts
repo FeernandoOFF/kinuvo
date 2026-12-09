@@ -1,0 +1,118 @@
+import dev.nucleusframework.desktop.application.dsl.TargetFormat
+
+plugins {
+    id("kinuvo.desktop-app")
+    id("kinuvo.desktop-resources")
+    id("kinuvo.litert-on-demand")
+}
+
+val isMacOs = hostOs == "macos"
+val kinuvoVersion = providers.gradleProperty("kinuvoVersion")
+// The release version without a leading v; local builds are 1.0.0.
+val release = kinuvoVersion.map { it.removePrefix("v") }.getOrElse("1.0.0")
+val resourcesDir = layout.buildDirectory.dir("desktop-resources")
+
+nucleus.application {
+    mainClass = "kinuvo.desktop.MainKt"
+    // Skiko, QuickJS and Rive load native libraries; macOS needs AppKit on the first thread.
+    jvmArgs += "--enable-native-access=ALL-UNNAMED"
+    if (isMacOs) jvmArgs += "-XstartOnFirstThread"
+
+    nativeDistributions {
+        packageName = "Kinuvo"
+        packageVersion = release
+        artifactName = "Kinuvo-desktop-$hostPlatform.\${ext}"
+        appResourcesRootDir.set(resourcesDir)
+        vendor = "Kinuvo"
+        description = "Kinuvo, a self-hosted personal assistant"
+        homepage = "https://github.com/FeernandoOFF/kinuvo"
+        // From jdeps --print-module-deps, plus service-loaded jdk.zipfs and jdk.charsets.
+        modules(
+            "java.base", "java.desktop", "java.instrument", "java.logging", "java.management", "jdk.management", "java.naming",
+            "java.net.http", "jdk.httpserver", "jdk.unsupported", "jdk.zipfs", "jdk.charsets", "jdk.localedata", "jdk.accessibility",
+        )
+        stripJreFonts = false
+        cleanupNativeLibs = true
+        protocol("Kinuvo", "kinuvo")
+        // The updater replaces a macOS app from the ZIP (the DMG is the first install); Windows updates in place from a per-user NSIS installer.
+        targetFormats(
+            *when {
+                isMacOs -> arrayOf(TargetFormat.Dmg, TargetFormat.Zip)
+                hostOs == "linux" -> arrayOf(TargetFormat.Deb, TargetFormat.AppImage)
+                else -> arrayOf(TargetFormat.Nsis)
+            },
+        )
+
+        macOS {
+            // jpackage rejects a macOS version that starts with 0, so 0.x releases are 1.x here. The updater compares this
+            // version in the bundle and in latest-mac.yml, so both agree; the release tag keeps its own number.
+            packageVersion = if (release.startsWith("0.")) "1." + release.removePrefix("0.") else release
+            bundleID = "dev.kinuvo.desktop"
+            iconFile.set(file("icons/Kinuvo.icns"))
+            entitlementsFile.set(file("entitlements.plist"))
+            runtimeEntitlementsFile.set(file("entitlements.plist"))
+            // `kinuvo service install` registers this agent with SMAppService; it runs `Kinuvo --serve` under the app's identity.
+            launchAgents {
+                agent("dev.kinuvo.server") {
+                    bundleProgram("Contents/MacOS/Kinuvo")
+                    arguments("--serve")
+                    runAtLoad()
+                    keepAlive()
+                }
+            }
+            infoPlist {
+                extraKeysRawXml = """
+                    <key>NSSpeechRecognitionUsageDescription</key><string>Kinuvo turns speech into messages for your Agent. Apple may process audio when on-device recognition is unavailable.</string>
+                    <key>NSRemindersFullAccessUsageDescription</key><string>Enabled Agents can read and change your reminders for you.</string>
+                    <key>NSCalendarsFullAccessUsageDescription</key><string>Enabled Agents can read and change your calendar events for you.</string>
+                    <key>NSMicrophoneUsageDescription</key><string>Kinuvo listens while Voice chat or Dictation is active.</string>
+                """.trimIndent()
+            }
+            // release.yml exports these from a temporary Keychain.
+            val identity = providers.environmentVariable("KINUVO_MACOS_SIGN_IDENTITY")
+            dmg { sign = identity.isPresent }
+            signing {
+                sign.set(identity.isPresent)
+                this.identity.set(identity)
+                keychain.set(providers.environmentVariable("KINUVO_MACOS_KEYCHAIN"))
+            }
+            notarization {
+                keychainProfile.set(providers.environmentVariable("KINUVO_MACOS_NOTARY_PROFILE"))
+                keychainPath.set(providers.environmentVariable("KINUVO_MACOS_KEYCHAIN"))
+            }
+        }
+        linux {
+            iconFile.set(file("icons/Kinuvo.png"))
+            packageName = "kinuvo-desktop"
+            debMaintainer = "Kinuvo <FeernandoOFF@users.noreply.github.com>"
+            shortcut = true
+        }
+        windows {
+            iconFile.set(file("icons/Kinuvo.ico"))
+            nsis {
+                perMachine = false
+                oneClick = true
+            }
+        }
+    }
+}
+
+// Run from the checkout root so KINUVO_HOME, libs/*/prebuilt and build/ resolve as they always have.
+tasks.withType<JavaExec>().configureEach { workingDir = rootDir }
+
+dependencies {
+    implementation(projects.client.ui)
+    implementation(projects.server.jvm)
+    implementation(projects.libs.diagnostics)
+    implementation(projects.libs.tailcat)
+    implementation(projects.plugins.cua)
+    implementation(libs.nucleus.tray)
+    implementation(libs.nucleus.updater.runtime)
+    implementation(composeDesktopRuntime(libs.versions.compose.asProvider().get()))
+    implementation(libs.nucleus.nucleus.application)
+    testImplementation(projects.testing.serverTesting)
+    testImplementation(libs.nucleus.updater.testing)
+    testImplementation(projects.providers.codex)
+    testImplementation(libs.webrtc.java)
+    testImplementation(libs.kotlinx.coroutines.test)
+}

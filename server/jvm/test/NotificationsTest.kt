@@ -1,6 +1,9 @@
 package kinuvo.server.jvm
 
-import kotlin.test.AfterTest
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+
 import kinuvo.testing.harness.TemporaryDirectories
 import kinuvo.testing.harness.*
 
@@ -37,118 +40,124 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.files.Path
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kinuvo.server.Notifications
 import kinuvo.server.providers.ModelProviders
 
-class NotificationsTest {
-    private val temporaryDirectories = TemporaryDirectories()
+private class NotificationsTestFixture {
+    val temporaryDirectories = TemporaryDirectories()
 
-    @AfterTest
     fun deleteTemporaryDirectories() = temporaryDirectories.close()
 
-    private val home = temporaryDirectories.create("harness-notify").toFile()
-    private val sent = Channel<Notification>(Channel.UNLIMITED)
-    private val provider = object : NotificationProvider {
+    val home = temporaryDirectories.create("harness-notify").toFile()
+    val sent = Channel<Notification>(Channel.UNLIMITED)
+    inner class ProviderFixture : NotificationProvider  {
         override val id = "test"
         override val settings = SettingsSchema(listOf(SettingsField("token", "Token", sensitive = true), SettingsField("topic", "Topic")))
         override fun configured(options: Map<String, String>, host: kinuvo.server.plugin.PluginHost) = Notifier { sent.send(it) }
     }
+    val provider = ProviderFixture()
+}
 
-    @Test
-    fun notifiesWhenARoutineFindsAnMcpServerNeedingSignIn() = runBlocking {
-        var signInNeeded: (suspend (AgentId, String) -> Unit)? = null
-        val plugin = object : ServerPlugin {
-            override val definition = kinuvo.protocol.plugin.PluginDefinition("test.notificationstest.1", "Test")
-            override val notifications = listOf(provider)
-            override val mcp = object : McpManagement by McpManagement.Unavailable {
-                override fun onSignInNeeded(listener: suspend (agentId: AgentId, server: String) -> Unit) { signInNeeded = listener }
+val NotificationsTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    testFixture { NotificationsTestFixture() } closeWith { deleteTemporaryDirectories() } asContextForEach {
+        test("notifies when a routine finds an mcp server needing sign in") {
+            with(it) {
+                var signInNeeded: (suspend (AgentId, String) -> Unit)? = null
+                val plugin = object : ServerPlugin {
+                    override val definition = kinuvo.protocol.plugin.PluginDefinition("test.notificationstest.1", "Test")
+                    override val notifications = listOf(provider)
+                    override val mcp = object : McpManagement by McpManagement.Unavailable {
+                        override fun onSignInNeeded(listener: suspend (agentId: AgentId, server: String) -> Unit) { signInNeeded = listener }
+                    }
+                }
+                val harness = JvmAgentRuntime(Path(home.path), providers = ModelProviders.of(CodexProvider(CodexAuth(PrivateFile(Path(home.path, "none.json"))))), plugins = listOf(plugin))
+                harness.files.saveServiceConfig(ServiceKind.Notifications, ServiceSettings("test", emptyMap()))
+                val server = JvmServerHost(harness)
+                server.start("127.0.0.1", 0, schedule = false)
+                try {
+                    signInNeeded!!(AgentId("default"), "linear")
+                    assertEquals("MCP server 'linear' needs sign-in", withTimeout(5_000) { sent.receive() }.title)
+                } finally {
+                    server.stop()
+                }
             }
         }
-        val harness = JvmAgentRuntime(Path(home.path), providers = ModelProviders.of(CodexProvider(CodexAuth(PrivateFile(Path(home.path, "none.json"))))), plugins = listOf(plugin))
-        harness.files.saveServiceConfig(ServiceKind.Notifications, ServiceSettings("test", emptyMap()))
-        val server = JvmServerHost(harness)
-        server.start("127.0.0.1", 0, schedule = false)
-        try {
-            signInNeeded!!(AgentId("default"), "linear")
-            assertEquals("MCP server 'linear' needs sign-in", withTimeout(5_000) { sent.receive() }.title)
-        } finally {
-            server.stop()
-        }
-    }
 
-    @Test
-    fun notifiesWhenNoClientInTheForegroundWatches() = runBlocking {
-        val model = scriptedModel { _, _ -> flowOf(StreamFrame.TextDelta("All done"), StreamFrame.End()) }
-        val plugin = object : ServerPlugin {
-            override val definition = kinuvo.protocol.plugin.PluginDefinition("test.notificationstest.2", "Test")
-            override val notifications = listOf(provider) }
-        val harness = JvmAgentRuntime(Path(home.path), providers = ModelProviders.of(CodexProvider(CodexAuth(PrivateFile(Path(home.path, "none.json"))))), modelFactory = { model }, plugins = listOf(plugin))
-        val server = JvmServerHost(harness)
-        val port = server.start("127.0.0.1", 0, schedule = false)
-        val phone = KinuvoClient("ws://127.0.0.1:$port/ws", "phone", server.auth.sessionToken(), timeZone = "UTC")
-        try {
-            withTimeout(10_000) { phone.connect() }
-            assertEquals("No paired Device receives pushes yet", phone.call(Api.TestService, TestServiceParams(ServiceKind.Notifications)).error)
-            assertEquals("Pick a provider first", phone.call(Api.TestService, TestServiceParams(ServiceKind.Notifications, ServiceSettings(push = false))).error)
-            phone.call(Api.SaveService, SaveServiceParams(ServiceKind.Notifications, ServiceSettings("test", mapOf("topic" to "t")), mapOf("token" to SecretUpdate.Replace("tk"))))
-            assertEquals(mapOf("token" to KnowledgeSettings.SECRET, "topic" to "t"), phone.call(Api.Service, ServiceRef(ServiceKind.Notifications)).settings.options)
-            phone.call(Api.SaveService, SaveServiceParams(ServiceKind.Notifications, ServiceSettings("test", mapOf("topic" to "t2")), mapOf("token" to SecretUpdate.Keep)))
-            assertEquals(ServiceSettings("test", mapOf("token" to "tk", "topic" to "t2")), harness.files.serviceConfig(ServiceKind.Notifications))
-            val replacement = phone.call(Api.SaveService, SaveServiceParams(ServiceKind.Notifications, ServiceSettings("test", mapOf("topic" to "t2")),
-                mapOf("token" to SecretUpdate.Replace("tk2"))))
-            assertEquals(setOf("token"), replacement.configuredSecrets)
-            assertEquals("Token", replacement.providers.single().schema.fields.first().label)
-            assertEquals(KnowledgeSettings.SECRET, replacement.settings.options["token"])
-            phone.call(Api.SaveService, SaveServiceParams(ServiceKind.Notifications, ServiceSettings("test", mapOf("topic" to "t2")),
-                mapOf("token" to SecretUpdate.Keep)))
-            assertEquals("tk2", harness.files.serviceConfig(ServiceKind.Notifications).options["token"])
-            phone.call(Api.SaveService, SaveServiceParams(ServiceKind.Notifications, ServiceSettings("test", mapOf("topic" to "t2")),
-                mapOf("token" to SecretUpdate.Remove)))
-            assertNull(harness.files.serviceConfig(ServiceKind.Notifications).options["token"])
-            val sessionId = phone.call(Api.CreateSession, AgentRef(AgentId("default"))).id
-            phone.call(Api.Subscribe, SubscribeParams(AgentId("default"), sessionId))
-            suspend fun turn() = coroutineScope {
-                val idle = async(start = CoroutineStart.UNDISPATCHED) { phone.events(Api.SessionChanged).filter { it.id == sessionId && it.status == SessionStatus.Idle }.first() }
-                phone.call(Api.Send, SendParams(AgentId("default"), sessionId, "hi"))
-                withTimeout(10_000) { idle.await() }
+        test("notifies when no client in the foreground watches") {
+            with(it) {
+                val model = scriptedModel { _, _ -> flowOf(StreamFrame.TextDelta("All done"), StreamFrame.End()) }
+                val plugin = object : ServerPlugin {
+                    override val definition = kinuvo.protocol.plugin.PluginDefinition("test.notificationstest.2", "Test")
+                    override val notifications = listOf(provider) }
+                val harness = JvmAgentRuntime(Path(home.path), providers = ModelProviders.of(CodexProvider(CodexAuth(PrivateFile(Path(home.path, "none.json"))))), modelFactory = { model }, plugins = listOf(plugin))
+                val server = JvmServerHost(harness)
+                val port = server.start("127.0.0.1", 0, schedule = false)
+                val phone = KinuvoClient("ws://127.0.0.1:$port/ws", "phone", server.auth.sessionToken(), timeZone = "UTC")
+                try {
+                    withTimeout(10_000) { phone.connect() }
+                    assertEquals("No paired Device receives pushes yet", phone.call(Api.TestService, TestServiceParams(ServiceKind.Notifications)).error)
+                    assertEquals("Pick a provider first", phone.call(Api.TestService, TestServiceParams(ServiceKind.Notifications, ServiceSettings(push = false))).error)
+                    phone.call(Api.SaveService, SaveServiceParams(ServiceKind.Notifications, ServiceSettings("test", mapOf("topic" to "t")), mapOf("token" to SecretUpdate.Replace("tk"))))
+                    assertEquals(mapOf("token" to KnowledgeSettings.SECRET, "topic" to "t"), phone.call(Api.Service, ServiceRef(ServiceKind.Notifications)).settings.options)
+                    phone.call(Api.SaveService, SaveServiceParams(ServiceKind.Notifications, ServiceSettings("test", mapOf("topic" to "t2")), mapOf("token" to SecretUpdate.Keep)))
+                    assertEquals(ServiceSettings("test", mapOf("token" to "tk", "topic" to "t2")), harness.files.serviceConfig(ServiceKind.Notifications))
+                    val replacement = phone.call(Api.SaveService, SaveServiceParams(ServiceKind.Notifications, ServiceSettings("test", mapOf("topic" to "t2")),
+                        mapOf("token" to SecretUpdate.Replace("tk2"))))
+                    assertEquals(setOf("token"), replacement.configuredSecrets)
+                    assertEquals("Token", replacement.providers.single().schema.fields.first().label)
+                    assertEquals(KnowledgeSettings.SECRET, replacement.settings.options["token"])
+                    phone.call(Api.SaveService, SaveServiceParams(ServiceKind.Notifications, ServiceSettings("test", mapOf("topic" to "t2")),
+                        mapOf("token" to SecretUpdate.Keep)))
+                    assertEquals("tk2", harness.files.serviceConfig(ServiceKind.Notifications).options["token"])
+                    phone.call(Api.SaveService, SaveServiceParams(ServiceKind.Notifications, ServiceSettings("test", mapOf("topic" to "t2")),
+                        mapOf("token" to SecretUpdate.Remove)))
+                    assertNull(harness.files.serviceConfig(ServiceKind.Notifications).options["token"])
+                    val sessionId = phone.call(Api.CreateSession, AgentRef(AgentId("default"))).id
+                    phone.call(Api.Subscribe, SubscribeParams(AgentId("default"), sessionId))
+                    suspend fun turn() = coroutineScope {
+                        val idle = async(start = CoroutineStart.UNDISPATCHED) { phone.events(Api.SessionChanged).filter { it.id == sessionId && it.status == SessionStatus.Idle }.first() }
+                        phone.call(Api.Send, SendParams(AgentId("default"), sessionId, "hi"))
+                        withTimeout(10_000) { idle.await() }
+                    }
+                    turn()
+                    assertNull(withTimeoutOrNull(500) { sent.receive() })
+
+                    phone.call(Api.Presence, PresenceParams(active = false))
+                    turn()
+                    val n = withTimeout(5_000) { sent.receive() }
+                    assertEquals(listOf("Kinuvo", "All done", sessionId), listOf(n.title, n.body, n.sessionId))
+
+                    assertEquals("Sent", phone.call(Api.TestService, TestServiceParams(ServiceKind.Notifications, input = "ping")).summary)
+                    assertEquals("ping", withTimeout(5_000) { sent.receive() }.body)
+                } finally {
+                    phone.close()
+                    server.stop()
+                }
             }
-            turn()
-            assertNull(withTimeoutOrNull(500) { sent.receive() })
-
-            phone.call(Api.Presence, PresenceParams(active = false))
-            turn()
-            val n = withTimeout(5_000) { sent.receive() }
-            assertEquals(listOf("Kinuvo", "All done", sessionId), listOf(n.title, n.body, n.sessionId))
-
-            assertEquals("Sent", phone.call(Api.TestService, TestServiceParams(ServiceKind.Notifications, input = "ping")).summary)
-            assertEquals("ping", withTimeout(5_000) { sent.receive() }.body)
-        } finally {
-            phone.close()
-            server.stop()
         }
-    }
 
-    @Test
-    fun aRoutineRunInTheUsersSessionIsNotToldAsAReply(): Unit = runBlocking {
-        val plugin = object : ServerPlugin {
-            override val definition = kinuvo.protocol.plugin.PluginDefinition("test.notificationstest.3", "Test")
-            override val notifications = listOf(provider) }
-        val harness = JvmAgentRuntime(Path(home.path), providers = ModelProviders.of(CodexProvider(CodexAuth(PrivateFile(Path(home.path, "none.json"))))), plugins = listOf(plugin))
-        harness.saveService(ServiceKind.Notifications, ServiceSettings("test"))
-        val agent = harness.store.agents().single()
-        val session = harness.newSession(agent).id
-        harness.store.append(agent.id, session, SessionEntry.AssistantMessage("Nothing today"))
-        var routine: RoutineRef? = RoutineRef("hb", "Heartbeat")
-        val notifications = Notifications(harness, this, routineOf = { routine })
-        notifications.on(agent.id, session, AgentEvent.RunFinished(RunId("r1")))
-        assertNull(withTimeoutOrNull(500) { sent.receive() })
-        notifications.on(agent.id, session, AgentEvent.InteractionRequested(PendingInteraction.Questions(InteractionId("q1"), ToolCallId("f1"), "Which flight?", emptyList())))
-        assertEquals(listOf("Kinuvo has questions", "Which flight?"), withTimeout(5_000) { sent.receive() }.let { listOf(it.title, it.body) })
-        routine = null
-        notifications.on(agent.id, session, AgentEvent.RunFinished(RunId("r2")))
-        assertEquals("Nothing today", withTimeout(5_000) { sent.receive() }.body)
+        test("a routine run in the users session is not told as a reply") {
+            with(it) {
+                val plugin = object : ServerPlugin {
+                    override val definition = kinuvo.protocol.plugin.PluginDefinition("test.notificationstest.3", "Test")
+                    override val notifications = listOf(provider) }
+                val harness = JvmAgentRuntime(Path(home.path), providers = ModelProviders.of(CodexProvider(CodexAuth(PrivateFile(Path(home.path, "none.json"))))), plugins = listOf(plugin))
+                harness.saveService(ServiceKind.Notifications, ServiceSettings("test"))
+                val agent = harness.store.agents().single()
+                val session = harness.newSession(agent).id
+                harness.store.append(agent.id, session, SessionEntry.AssistantMessage("Nothing today"))
+                var routine: RoutineRef? = RoutineRef("hb", "Heartbeat")
+                val notifications = Notifications(harness, this, routineOf = { routine })
+                notifications.on(agent.id, session, AgentEvent.RunFinished(RunId("r1")))
+                assertNull(withTimeoutOrNull(500) { sent.receive() })
+                notifications.on(agent.id, session, AgentEvent.InteractionRequested(PendingInteraction.Questions(InteractionId("q1"), ToolCallId("f1"), "Which flight?", emptyList())))
+                assertEquals(listOf("Kinuvo has questions", "Which flight?"), withTimeout(5_000) { sent.receive() }.let { listOf(it.title, it.body) })
+                routine = null
+                notifications.on(agent.id, session, AgentEvent.RunFinished(RunId("r2")))
+                assertEquals("Nothing today", withTimeout(5_000) { sent.receive() }.body)
+            }
+        }
     }
 }

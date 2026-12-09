@@ -53,7 +53,7 @@ fun taskPrompt(id: String, title: String) = "[Task $id] $title"
 fun parseTaskPrompt(text: String): Pair<String, String>? =
     TASK_PROMPT.find(text)?.let { it.groupValues[1] to it.groupValues[2].trim() }
 
-private val TASK_PROMPT = Regex("""^\[Task ([^\]]+)] ([^\n]*)""")
+private val TASK_PROMPT = Regex("""^\[Task ([^\]]+)\] ([^\n]*)""")
 
 /** A Session's own model, reasoning effort and risk tolerance; null fields follow the Agent's. */
 @Serializable
@@ -153,10 +153,14 @@ sealed interface SessionEntry {
 }
 
 /** Shared by persisted listings and clients; legacy UUIDs carry no creation time. */
-val SessionOrder: Comparator<SessionInfo> = compareByDescending<SessionInfo> { it.createdAt != null }
-    .thenByDescending { it.createdAt }
-    .thenBy { it.legacyOrder ?: Long.MAX_VALUE }
-    .thenBy { it.id.value }
+object SessionOrder : Comparator<SessionInfo> {
+    private val order = compareByDescending<SessionInfo> { it.createdAt != null }
+        .thenByDescending { it.createdAt }
+        .thenBy { it.legacyOrder ?: Long.MAX_VALUE }
+        .thenBy { it.id.value }
+
+    override fun compare(a: SessionInfo, b: SessionInfo): Int = order.compare(a, b)
+}
 
 /** Type is part of identity: a tool call and its result deliberately share a tool ID. */
 @Serializable

@@ -1,7 +1,8 @@
 #!/bin/sh
 set -eu
 kinuvo_project_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
-"$kinuvo_project_root/scripts/build-local-voice.sh"
+[ "${1:-}" = --skip-local-voice ] || "$kinuvo_project_root/scripts/build-local-voice.sh"
+mkdir -p "$kinuvo_project_root/build"
 source="$kinuvo_project_root/client/ui/native/macos"
 library="$kinuvo_project_root/build/libKinuvoSpeech.dylib"
 swiftc -O -emit-library -module-name KinuvoSpeech -module-cache-path "$kinuvo_project_root/build/swift-module-cache" \

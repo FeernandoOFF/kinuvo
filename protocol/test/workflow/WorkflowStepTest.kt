@@ -1,17 +1,18 @@
 package kinuvo.protocol.workflow
 
+import de.infix.testBalloon.framework.core.testSuite
+
 import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.model.ProviderModelRef
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
-class WorkflowStepTest {
-    @Test fun conditionInputsAndBranchesRoundTrip() {
+val WorkflowStepTest by testSuite {
+    test("condition inputs and branches round trip") {
         val w = Workflow(WorkflowId("w"), "W", listOf(
             WorkflowStep.Condition(StepId("c"), "{{input.n}}", ConditionOp.GreaterThan, "2"),
             WorkflowStep.Tool(StepId("t"), "echo")),
@@ -23,7 +24,7 @@ class WorkflowStepTest {
         assertEquals(run, ProtocolJson.decodeFromString<WorkflowRun>(ProtocolJson.encodeToString(run)))
     }
 
-    @Test fun toolAndModelStepsRoundTrip() {
+    test("tool and model steps round trip") {
         val workflow = Workflow(WorkflowId("w"), "W", listOf(
             WorkflowStep.Tool(StepId("t"), "echo", buildJsonObject { put("a", "{{steps.x.output.a}}") }, Position(1f, 2f)),
             WorkflowStep.Model(StepId("m"), "summarise", "be brief", ProviderModelRef("p", "m1")),
@@ -33,12 +34,12 @@ class WorkflowStepTest {
         assertEquals(workflow, ProtocolJson.decodeFromString<Workflow>(text))
     }
 
-    @Test fun reviewStepUsesItsOwnTypeAndDefaultsToNoValue() {
+    test("review step uses its own type and defaults to no value") {
         val step = ProtocolJson.decodeFromString<WorkflowStep>("""{"type":"review","id":"r","text":"Ok?"}""")
         assertEquals(WorkflowStep.Review(StepId("r"), "Ok?"), step)
     }
 
-    @Test fun storedWorkflowsWithoutRunsAsAgentStayValid() {
+    test("stored workflows without runs as agent stay valid") {
         val old = """{"id":"w","name":"W","steps":[{"type":"approval","id":"a","text":"ok"}]}"""
         assertNull(ProtocolJson.decodeFromString<Workflow>(old).agentId)
     }

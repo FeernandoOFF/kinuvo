@@ -30,3 +30,8 @@ client/ui/avatars/
 .wrangler/
 
 libs/*/prebuilt/
+.gradle/
+
+# Generated TestBalloon browser-runner parameters
+**/karma.config.d/testBalloonParameters.js
+__pycache__/

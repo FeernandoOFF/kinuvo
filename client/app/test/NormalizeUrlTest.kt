@@ -1,18 +1,20 @@
 package kinuvo.app
 
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+
 import kinuvo.app.connection.*
 
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 
-class NormalizeUrlTest {
-    @Test fun tailcatSecretsAreNotConvertedToHostUrls() {
+val NormalizeUrlTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    test("tailcat secrets are not converted to host urls") {
         assertFailsWith<IllegalArgumentException> { normalizeUrl("kinuvo1:" + "a".repeat(140)) }
     }
 
-    @Test
-    fun acceptsBareHostsAndFullUrls() {
+    test("accepts bare hosts and full urls") {
         assertEquals("ws://100.82.82.99:8787/ws", normalizeUrl("100.82.82.99"))
         assertEquals("ws://10.0.2.2:9000/ws", normalizeUrl(" 10.0.2.2:9000 "))
         assertEquals("wss://box.ts.net:443/ws", normalizeUrl("https://box.ts.net"))

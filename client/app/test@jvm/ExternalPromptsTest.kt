@@ -1,4 +1,10 @@
+@file:OptIn(ExperimentalCoroutinesApi::class)
+
 package kinuvo.app
+
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
 
 import kinuvo.app.connection.*
 import kinuvo.app.device.*
@@ -26,148 +32,12 @@ import java.util.concurrent.Executors
 import kotlin.test.*
 
 /** An external Agent's pending requests reach the Session screen, from a reopened Session and as they arrive. */
-@OptIn(ExperimentalCoroutinesApi::class)
-class ExternalPromptsTest {
-    private val wren = AgentInfo(AgentId("wren"), "Wren", "external", executionKind = ExecutionKind.Acp, connectionId = "codex")
-    private val urlApproval = PendingInteraction.HarnessApproval(InteractionId("open"), "Open a page", "Reconnect Slack", listOf(ExternalApprovalOption("accept", "Allow", "allow_once")))
 
-    @Test fun reopenedSessionAndMultipleRequestsUseOnlySessionUpdates() = withServer(LiveState(executionPhase = ExecutionPhase.Running, pending = listOf(urlApproval))) { owner, script ->
-        val vm = SessionViewModel(owner.sessions, Route.Chat(AgentId("wren"), SessionId("s1")))
-        ViewModelStore().run {
-            put("chat", vm)
-            try {
-                vm.state.first { !it.resolving }
-                vm.shown()
-                assertIs<PendingInteraction.HarnessApproval>(vm.state.first { it.pending.isNotEmpty() }.pending.single())
-                val request = PendingInteraction.Questions(InteractionId("q"), ToolCallId("t"), "Details", listOf(Question("when", "When?", QuestionKind.Text, default = listOf("Tomorrow"))))
-                script.event(Api.Update, SessionUpdate(AgentId("wren"), SessionId("s1"), SessionChange.Item(AgentEvent.InteractionRequested(request))))
-                assertEquals(listOf("open", "q").map(::InteractionId), vm.state.first { it.pending.size == 2 }.pending.map { it.id })
-                script.acceptAnswer = false
-                vm.answerExternal(urlApproval, approvalAnswer("accept"))
-                assertTrue(vm.state.first { it.errors.isNotEmpty() }.errors.last().contains("Already answered"))
-                assertEquals(2, vm.state.value.pending.size)
-                script.event(Api.Update, SessionUpdate(AgentId("wren"), SessionId("s1"), SessionChange.Item(AgentEvent.InteractionResolved(InteractionId("open")))))
-                assertEquals(InteractionId("q"), vm.state.first { it.pending.size == 1 }.pending.single().id)
-                assertEquals(0, script.snapshotReads)
-            } finally { clearAndJoin() }
-        }
-    }
+private class ExternalPromptsTestFixture {
+    val wren = AgentInfo(AgentId("wren"), "Wren", "external", executionKind = ExecutionKind.Acp, connectionId = "codex")
+    val urlApproval = PendingInteraction.HarnessApproval(InteractionId("open"), "Open a page", "Reconnect Slack", listOf(ExternalApprovalOption("accept", "Allow", "allow_once")))
 
-    @Test fun resumeAndCloseWaitForSessionUpdates() = withServer(LiveState(executionPhase = ExecutionPhase.Lost)) { owner, script ->
-        val vm = SessionViewModel(owner.sessions, Route.Chat(AgentId("wren"), SessionId("s1")))
-        ViewModelStore().run {
-            put("chat", vm)
-            try {
-                vm.state.first { !it.resolving && it.capabilities != null }
-                vm.shown()
-                vm.state.first { it.phase == ExecutionPhase.Lost }
-                vm.resumeExternal()
-                vm.state.first { it.phase == ExecutionPhase.Idle && !it.resuming }
-                vm.closeExternal()
-                vm.state.first { it.phase == ExecutionPhase.Lost }
-                assertEquals(listOf(Api.ResumeExecution.name, Api.CloseExecution.name), script.actions)
-                assertEquals("s1", vm.state.value.route.sessionId?.value)
-                assertEquals(0, script.snapshotReads)
-            } finally { clearAndJoin() }
-        }
-    }
-
-    @Test fun sendingToLostSessionResumesOnceBeforeSendingOnlyTheNewMessage() = withServer(LiveState(executionPhase = ExecutionPhase.Lost)) { owner, script ->
-        val vm = SessionViewModel(owner.sessions, Route.Chat(AgentId("wren"), SessionId("s1")))
-        ViewModelStore().run {
-            put("chat", vm)
-            try {
-                vm.state.first { !it.resolving && it.capabilities != null }
-                vm.shown()
-                vm.state.first { it.phase == ExecutionPhase.Lost }
-                vm.send("Continue here")
-                vm.send("Continue here")
-                vm.state.first { !it.sending && script.sends.isNotEmpty() }
-                assertEquals(listOf(Api.ResumeExecution.name, Api.Send.name), script.dispatches)
-                assertEquals("Continue here", script.sends.single().text)
-                assertEquals("s1", script.sends.single().sessionId?.value)
-                assertEquals(0, script.snapshotReads)
-            } finally { clearAndJoin() }
-        }
-    }
-
-    @Test fun failedImplicitResumeRetainsDraftAndDoesNotSendUntilRetrySucceeds() = withServer(LiveState(executionPhase = ExecutionPhase.Lost)) { owner, script ->
-        val vm = SessionViewModel(owner.sessions, Route.Chat(AgentId("wren"), SessionId("s1")))
-        ViewModelStore().run {
-            put("chat", vm)
-            try {
-                vm.state.first { !it.resolving && it.capabilities != null }
-                vm.shown()
-                vm.state.first { it.phase == ExecutionPhase.Lost }
-                script.resumeError = "Resume failed"
-                vm.send("Keep this draft")
-                val failed = vm.state.first { !it.sending && it.unsent == "Keep this draft" }
-                assertEquals("Resume failed", failed.errors.last())
-                assertFalse(failed.resuming)
-                assertTrue(script.sends.isEmpty())
-                script.resumeError = null
-                vm.send("Keep this draft")
-                vm.state.first { !it.sending && script.sends.isNotEmpty() }
-                assertEquals(listOf(Api.ResumeExecution.name, Api.ResumeExecution.name, Api.Send.name), script.dispatches)
-                assertEquals("Keep this draft", script.sends.single().text)
-            } finally { clearAndJoin() }
-        }
-    }
-
-    @Test fun attachmentOnlyRetryKeepsSubmissionIdentityAndVoiceMetadata() = withServer(LiveState()) { owner, script ->
-        val vm = SessionViewModel(owner.sessions, Route.Chat(AgentId("wren"), SessionId("s1")))
-        ViewModelStore().run {
-            put("chat", vm)
-            try {
-                vm.state.first { !it.resolving && it.capabilities != null }
-                vm.addAttachments(listOf(UploadAttachmentParams("note.txt", "aGk=")))
-                assertEquals(1, vm.state.value.attachments.size)
-                script.failSend = true
-                vm.send("", voice = true)
-                vm.state.first { it.unsent == "" && !it.sending }
-                script.failSend = false
-                vm.send("", voice = true)
-                vm.state.first { !it.sending && it.unsent == null }
-                assertEquals(2, script.sends.size)
-                assertEquals(script.sends.first().submissionId, script.sends.last().submissionId)
-                assertNotNull(script.sends.last().submissionId)
-                assertEquals(listOf("file"), script.sends.last().attachments)
-                assertEquals("", script.sends.last().text)
-                assertTrue(script.sends.last().voice)
-            } finally { clearAndJoin() }
-        }
-    }
-
-    @Test fun idleAndLostNeverAnnounceSuccessfulReply() = withServer(LiveState(executionPhase = ExecutionPhase.Running, running = true)) { owner, script ->
-        owner.sessions.view(AgentId("wren"), SessionId("s1")).join()
-        owner.sessions.state.first { it.sessions[SessionId("s1")]?.loaded == true }
-        script.event(Api.SessionChanged, SessionInfo(SessionId("s1"), AgentId("wren"), "Test", SessionStatus.Running))
-        script.event(Api.Update, SessionUpdate(AgentId("wren"), SessionId("s1"), SessionChange.Item(AgentEvent.ExecutionPhaseChanged(ExecutionPhase.Lost))))
-        script.event(Api.SessionChanged, SessionInfo(SessionId("s1"), AgentId("wren"), "Test", SessionStatus.Idle))
-        owner.sessions.state.first { it.sessions[SessionId("s1")]?.live?.executionPhase == ExecutionPhase.Lost }
-        script.event(Api.Update, SessionUpdate(AgentId("wren"), SessionId("s1"), SessionChange.Item(AgentEvent.RunFinished(RunId("lost")))))
-        script.event(Api.Update, SessionUpdate(AgentId("wren"), SessionId("s1"), SessionChange.Item(AgentEvent.InteractionRequested(urlApproval))))
-        owner.sessions.state.first { it.sessions[SessionId("s1")]?.live?.pending?.isNotEmpty() == true }
-        assertTrue(script.notices.none { it is Notice.RunFinished })
-    }
-
-    @Test fun cancelledTurnKeepsPartialReplyWithoutAnnouncingIt() = withServer(LiveState(executionPhase = ExecutionPhase.Running, running = true)) { owner, script ->
-        val agent = AgentId("wren")
-        val session = SessionId("s1")
-        owner.sessions.view(agent, session).join()
-        owner.sessions.state.first { it.sessions[session]?.loaded == true }
-        owner.sessions.view(agent, null).join()
-        val reply = SessionEntry.AssistantMessage("Partial reply", "partial")
-        script.event(Api.Update, SessionUpdate(agent, session, SessionChange.Entry(0, reply)))
-        script.event(Api.Update, SessionUpdate(agent, session, SessionChange.Item(AgentEvent.RunFinished(RunId("cancelled"), cancelled = true))))
-        script.event(Api.Update, SessionUpdate(agent, session, SessionChange.Item(AgentEvent.InteractionRequested(urlApproval))))
-        val state = owner.sessions.state.first { it.sessions[session]?.live?.pending?.isNotEmpty() == true }
-        assertEquals(listOf(reply), state.sessions.getValue(session).entries)
-        assertFalse(session in state.finished)
-        assertTrue(script.notices.none { it is Notice.RunFinished })
-    }
-
-    private fun withServer(snapshot: LiveState, block: suspend (ConnectedServer, Script) -> Unit) = runBlocking {
+    fun withServer(snapshot: LiveState, block: suspend (ConnectedServer, Script) -> Unit) = runBlocking {
         Executors.newSingleThreadExecutor().asCoroutineDispatcher().use { main ->
             Dispatchers.setMain(main)
             try {
@@ -196,7 +66,7 @@ class ExternalPromptsTest {
         }
     }
 
-    private inner class Script(var snapshot: LiveState) : FrameConnection {
+    inner class Script(var snapshot: LiveState) : FrameConnection {
         private val frames = Channel<Frame>(Channel.UNLIMITED)
         override val incoming = frames.receiveAsFlow()
         val actions = mutableListOf<String>()
@@ -255,5 +125,173 @@ class ExternalPromptsTest {
             frames.send(Frame.Response(request.id, true, ProtocolJson.encodeToJsonElement(method.result, result)))
         }
         override suspend fun close() = Unit
+    }
+}
+
+val ExternalPromptsTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    testFixture { ExternalPromptsTestFixture() } asContextForEach {
+        test("reopened session and multiple requests use only session updates") {
+            with(it) {
+                withServer(LiveState(executionPhase = ExecutionPhase.Running, pending = listOf(urlApproval))) { owner, script ->
+                    val vm = SessionViewModel(owner.sessions, Route.Chat(AgentId("wren"), SessionId("s1")))
+                    ViewModelStore().run {
+                        put("chat", vm)
+                        try {
+                            vm.state.first { !it.resolving }
+                            vm.shown()
+                            assertIs<PendingInteraction.HarnessApproval>(vm.state.first { it.pending.isNotEmpty() }.pending.single())
+                            val request = PendingInteraction.Questions(InteractionId("q"), ToolCallId("t"), "Details", listOf(Question("when", "When?", QuestionKind.Text, default = listOf("Tomorrow"))))
+                            script.event(Api.Update, SessionUpdate(AgentId("wren"), SessionId("s1"), SessionChange.Item(AgentEvent.InteractionRequested(request))))
+                            assertEquals(listOf("open", "q").map(::InteractionId), vm.state.first { it.pending.size == 2 }.pending.map { it.id })
+                            script.acceptAnswer = false
+                            vm.answerExternal(urlApproval, approvalAnswer("accept"))
+                            assertTrue(vm.state.first { it.errors.isNotEmpty() }.errors.last().contains("Already answered"))
+                            assertEquals(2, vm.state.value.pending.size)
+                            script.event(Api.Update, SessionUpdate(AgentId("wren"), SessionId("s1"), SessionChange.Item(AgentEvent.InteractionResolved(InteractionId("open")))))
+                            assertEquals(InteractionId("q"), vm.state.first { it.pending.size == 1 }.pending.single().id)
+                            assertEquals(0, script.snapshotReads)
+                        } finally { clearAndJoin() }
+                    }
+                }
+            }
+        }
+
+        test("resume and close wait for session updates") {
+            with(it) {
+                withServer(LiveState(executionPhase = ExecutionPhase.Lost)) { owner, script ->
+                    val vm = SessionViewModel(owner.sessions, Route.Chat(AgentId("wren"), SessionId("s1")))
+                    ViewModelStore().run {
+                        put("chat", vm)
+                        try {
+                            vm.state.first { !it.resolving && it.capabilities != null }
+                            vm.shown()
+                            vm.state.first { it.phase == ExecutionPhase.Lost }
+                            vm.resumeExternal()
+                            vm.state.first { it.phase == ExecutionPhase.Idle && !it.resuming }
+                            vm.closeExternal()
+                            vm.state.first { it.phase == ExecutionPhase.Lost }
+                            assertEquals(listOf(Api.ResumeExecution.name, Api.CloseExecution.name), script.actions)
+                            assertEquals("s1", vm.state.value.route.sessionId?.value)
+                            assertEquals(0, script.snapshotReads)
+                        } finally { clearAndJoin() }
+                    }
+                }
+            }
+        }
+
+        test("sending to lost session resumes once before sending only the new message") {
+            with(it) {
+                withServer(LiveState(executionPhase = ExecutionPhase.Lost)) { owner, script ->
+                    val vm = SessionViewModel(owner.sessions, Route.Chat(AgentId("wren"), SessionId("s1")))
+                    ViewModelStore().run {
+                        put("chat", vm)
+                        try {
+                            vm.state.first { !it.resolving && it.capabilities != null }
+                            vm.shown()
+                            vm.state.first { it.phase == ExecutionPhase.Lost }
+                            vm.send("Continue here")
+                            vm.send("Continue here")
+                            vm.state.first { !it.sending && script.sends.isNotEmpty() }
+                            assertEquals(listOf(Api.ResumeExecution.name, Api.Send.name), script.dispatches)
+                            assertEquals("Continue here", script.sends.single().text)
+                            assertEquals("s1", script.sends.single().sessionId?.value)
+                            assertEquals(0, script.snapshotReads)
+                        } finally { clearAndJoin() }
+                    }
+                }
+            }
+        }
+
+        test("failed implicit resume retains draft and does not send until retry succeeds") {
+            with(it) {
+                withServer(LiveState(executionPhase = ExecutionPhase.Lost)) { owner, script ->
+                    val vm = SessionViewModel(owner.sessions, Route.Chat(AgentId("wren"), SessionId("s1")))
+                    ViewModelStore().run {
+                        put("chat", vm)
+                        try {
+                            vm.state.first { !it.resolving && it.capabilities != null }
+                            vm.shown()
+                            vm.state.first { it.phase == ExecutionPhase.Lost }
+                            script.resumeError = "Resume failed"
+                            vm.send("Keep this draft")
+                            val failed = vm.state.first { !it.sending && it.unsent == "Keep this draft" }
+                            assertEquals("Resume failed", failed.errors.last())
+                            assertFalse(failed.resuming)
+                            assertTrue(script.sends.isEmpty())
+                            script.resumeError = null
+                            vm.send("Keep this draft")
+                            vm.state.first { !it.sending && script.sends.isNotEmpty() }
+                            assertEquals(listOf(Api.ResumeExecution.name, Api.ResumeExecution.name, Api.Send.name), script.dispatches)
+                            assertEquals("Keep this draft", script.sends.single().text)
+                        } finally { clearAndJoin() }
+                    }
+                }
+            }
+        }
+
+        test("attachment only retry keeps submission identity and voice metadata") {
+            with(it) {
+                withServer(LiveState()) { owner, script ->
+                    val vm = SessionViewModel(owner.sessions, Route.Chat(AgentId("wren"), SessionId("s1")))
+                    ViewModelStore().run {
+                        put("chat", vm)
+                        try {
+                            vm.state.first { !it.resolving && it.capabilities != null }
+                            vm.addAttachments(listOf(UploadAttachmentParams("note.txt", "aGk=")))
+                            assertEquals(1, vm.state.value.attachments.size)
+                            script.failSend = true
+                            vm.send("", voice = true)
+                            vm.state.first { it.unsent == "" && !it.sending }
+                            script.failSend = false
+                            vm.send("", voice = true)
+                            vm.state.first { !it.sending && it.unsent == null }
+                            assertEquals(2, script.sends.size)
+                            assertEquals(script.sends.first().submissionId, script.sends.last().submissionId)
+                            assertNotNull(script.sends.last().submissionId)
+                            assertEquals(listOf("file"), script.sends.last().attachments)
+                            assertEquals("", script.sends.last().text)
+                            assertTrue(script.sends.last().voice)
+                        } finally { clearAndJoin() }
+                    }
+                }
+            }
+        }
+
+        test("idle and lost never announce successful reply") {
+            with(it) {
+                withServer(LiveState(executionPhase = ExecutionPhase.Running, running = true)) { owner, script ->
+                    owner.sessions.view(AgentId("wren"), SessionId("s1")).join()
+                    owner.sessions.state.first { it.sessions[SessionId("s1")]?.loaded == true }
+                    script.event(Api.SessionChanged, SessionInfo(SessionId("s1"), AgentId("wren"), "Test", SessionStatus.Running))
+                    script.event(Api.Update, SessionUpdate(AgentId("wren"), SessionId("s1"), SessionChange.Item(AgentEvent.ExecutionPhaseChanged(ExecutionPhase.Lost))))
+                    script.event(Api.SessionChanged, SessionInfo(SessionId("s1"), AgentId("wren"), "Test", SessionStatus.Idle))
+                    owner.sessions.state.first { it.sessions[SessionId("s1")]?.live?.executionPhase == ExecutionPhase.Lost }
+                    script.event(Api.Update, SessionUpdate(AgentId("wren"), SessionId("s1"), SessionChange.Item(AgentEvent.RunFinished(RunId("lost")))))
+                    script.event(Api.Update, SessionUpdate(AgentId("wren"), SessionId("s1"), SessionChange.Item(AgentEvent.InteractionRequested(urlApproval))))
+                    owner.sessions.state.first { it.sessions[SessionId("s1")]?.live?.pending?.isNotEmpty() == true }
+                    assertTrue(script.notices.none { it is Notice.RunFinished })
+                }
+            }
+        }
+
+        test("cancelled turn keeps partial reply without announcing it") {
+            with(it) {
+                withServer(LiveState(executionPhase = ExecutionPhase.Running, running = true)) { owner, script ->
+                    val agent = AgentId("wren")
+                    val session = SessionId("s1")
+                    owner.sessions.view(agent, session).join()
+                    owner.sessions.state.first { it.sessions[session]?.loaded == true }
+                    owner.sessions.view(agent, null).join()
+                    val reply = SessionEntry.AssistantMessage("Partial reply", "partial")
+                    script.event(Api.Update, SessionUpdate(agent, session, SessionChange.Entry(0, reply)))
+                    script.event(Api.Update, SessionUpdate(agent, session, SessionChange.Item(AgentEvent.RunFinished(RunId("cancelled"), cancelled = true))))
+                    script.event(Api.Update, SessionUpdate(agent, session, SessionChange.Item(AgentEvent.InteractionRequested(urlApproval))))
+                    val state = owner.sessions.state.first { it.sessions[session]?.live?.pending?.isNotEmpty() == true }
+                    assertEquals(listOf(reply), state.sessions.getValue(session).entries)
+                    assertFalse(session in state.finished)
+                    assertTrue(script.notices.none { it is Notice.RunFinished })
+                }
+            }
+        }
     }
 }
