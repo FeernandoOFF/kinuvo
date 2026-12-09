@@ -4,6 +4,9 @@ val windows = hostOs == "windows"
 val voiceSupported = mac || hostArch == "x64"
 val root = rootProject.layout.projectDirectory
 val nativeBuild = rootProject.layout.buildDirectory
+// Windows process lookup tries System32 (the WSL stub) before PATH, so pick Git Bash from PATH explicitly.
+val bash = if (!windows) "bash" else providers.environmentVariable("PATH").get().split(File.pathSeparator)
+    .map { File(it, "bash.exe") }.firstOrNull { it.isFile && !it.path.contains("system32", ignoreCase = true) }?.path ?: "bash"
 
 fun helper(name: String, script: String, sources: String, output: String, enabled: Boolean) =
     tasks.register<Exec>(name) {
@@ -18,7 +21,7 @@ fun helper(name: String, script: String, sources: String, output: String, enable
 
 val buildLocalVoice = tasks.register<Exec>("buildLocalVoice") {
     workingDir = root.asFile
-    commandLine("bash", root.file("scripts/build-local-voice.sh").asFile)
+    commandLine(bash, root.file("scripts/build-local-voice.sh").asFile)
     inputs.file(root.file("scripts/build-local-voice.sh"))
     inputs.files(rootProject.fileTree("apps/desktop/voice"))
     inputs.property("platform", platform)
