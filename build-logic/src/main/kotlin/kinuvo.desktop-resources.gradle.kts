@@ -39,6 +39,23 @@ val stageDesktopResources = tasks.register<Sync>("stageDesktopResources") {
     if (voiceSupported) from(buildLocalVoice) { into("voice-worker") }
     if (mac) from(buildMacSpeech, buildMacApple, buildMacService)
     if (windows) from(buildWindowsSpeech)
+    if (mac) {
+        // Nucleus signs the app's libraries but not helper executables, which notarization rejects unsigned. The worker
+        // loads the voice engine it downloads, which another team signed.
+        val entitlements = root.file("apps/desktop/voice/entitlements.plist").asFile
+        inputs.file(entitlements)
+        val identity = providers.environmentVariable("KINUVO_MACOS_SIGN_IDENTITY")
+        val keychain = providers.environmentVariable("KINUVO_MACOS_KEYCHAIN")
+        inputs.property("signIdentity", identity.orElse(""))
+        doLast {
+            val id = identity.orNull ?: return@doLast
+            (this as Sync).destinationDir.resolve("voice-worker").walk().filter { it.isFile && it.canExecute() }.forEach { binary ->
+                val command = listOf("codesign", "--force", "--timestamp", "--options", "runtime", "--entitlements", entitlements.path, "--sign", id) +
+                    keychain.orNull.let { if (it == null) emptyList() else listOf("--keychain", it) } + binary.path
+                check(ProcessBuilder(command).inheritIO().start().waitFor() == 0) { "codesign failed for $binary" }
+            }
+        }
+    }
 }
 tasks.matching { it.name == "prepareAppResources" }.configureEach { dependsOn(stageDesktopResources) }
 tasks.withType<JavaExec>().configureEach { dependsOn(stageDesktopResources) }
