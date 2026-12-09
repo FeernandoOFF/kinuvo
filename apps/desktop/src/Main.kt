@@ -22,7 +22,7 @@ import kinuvo.ui.DesktopUriHandler
 import androidx.compose.ui.platform.LocalLayoutDirection
 import kinuvo.ui.design.WindowChrome
 import androidx.compose.ui.unit.dp
-import dev.nucleusframework.composenativetray.tray.api.Tray
+import dev.nucleusframework.tray.Tray
 import androidx.compose.ui.window.rememberWindowState
 import kinuvo.server.jvm.JvmAgentRuntime
 import kinuvo.server.jvm.JvmServerHost
@@ -43,6 +43,7 @@ import java.io.File
 import kinuvo.plugins.cua.DesktopComputer
 import kinuvo.protocol.computer.ComputerRequest
 import kinuvo.app.connection.Endpoint
+import kinuvo.app.connection.openLink
 import kinuvo.app.connection.pendingLink
 import kinuvo.app.navigation.Route
 import kinuvo.ui.KinuvoApp
@@ -50,11 +51,16 @@ import kinuvo.ui.startKinuvo
 import kinuvo.ui.design.LocalWindowChrome
 import kinuvo.ui.design.appIcon
 import kinuvo.ui.design.trayIcon
+import kinuvo.app.updates.AppUpdates
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import org.koin.dsl.module
+import java.net.URI
 import kotlin.system.exitProcess
 
 /** Runs the Kinuvo server (the harness) inside the app; phones on the LAN can pair with it. */
@@ -132,14 +138,16 @@ fun main(args: Array<String>) {
         single<EmbeddedServer> { HarnessEmbeddedServer }
         single<ComputerDriver> { CuaComputerDriver() }
         single<TailcatForwarder> { Tailcat }
+        single<AppUpdates> { desktopUpdates(CoroutineScope(SupervisorJob() + Dispatchers.Default)) }
     })
-    nucleusApplication(args = args, enableSingleInstance = false) {
+    nucleusApplication(args = args) {
         val state = rememberWindowState(width = 1100.dp, height = 760.dp)
         var frame by remember { mutableStateOf<NucleusWindow?>(null) }
         val show: () -> Unit = {
             state.isMinimized = false
             frame?.run { toFront(); requestFocus() }
         }
+        onDeepLink { uri -> forwardDeepLink(uri, show) }
         trayIcon()?.let { icon ->
             Tray(icon, tooltip = "Kinuvo", primaryAction = show) {
                 Item(label = "Open Kinuvo", onClick = show)
@@ -165,6 +173,12 @@ fun main(args: Array<String>) {
             }
         }
     }
+}
+
+/** A `kinuvo://` link from the OS, or from a second launch handed to this instance: shows the window, then lets the app act on it. */
+internal fun forwardDeepLink(uri: URI, show: () -> Unit, open: (String) -> Unit = ::openLink) {
+    show()
+    open(uri.toString())
 }
 
 private val TitleBarHeight = 52.dp

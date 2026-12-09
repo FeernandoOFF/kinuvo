@@ -1,11 +1,15 @@
 package kinuvo.server
 
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+
 import kinuvo.server.screens.*
 import kinuvo.protocol.screen.*
 import kotlin.test.*
 
-class ScreenFrameLaneTest {
-    @Test fun subscriptionsShareADeviceBudgetAcrossConnections() {
+val ScreenFrameLaneTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    test("subscriptions share a device budget across connections") {
         val budget = ScreenBudget()
         repeat(4) { budget.acquire("device") }
         assertFailsWith<IllegalStateException> { budget.acquire("device") }
@@ -14,7 +18,7 @@ class ScreenFrameLaneTest {
         budget.acquire("device")
     }
 
-    @Test fun floodRetainsOnlyLatestPerWatchWithinByteAndWatchBudgets() {
+    test("flood retains only latest per watch within byte and watch budgets") {
         val lane = ScreenFrameLane()
         val ref = ScreenRef("computer", "phone")
         repeat(10_000) { n -> lane.offer(ScreenFrame(ref, "watch", "epoch", n.toLong(), ScreenSample("image", 100, 100, "g"))) }

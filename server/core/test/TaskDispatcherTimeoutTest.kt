@@ -1,4 +1,10 @@
+@file:OptIn(ExperimentalCoroutinesApi::class)
+
 package kinuvo.server
+
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
 
 import kinuvo.protocol.agent.AgentId
 import ai.koog.prompt.streaming.StreamFrame
@@ -23,22 +29,12 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemTemporaryDirectory
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.uuid.Uuid
 
-@OptIn(ExperimentalCoroutinesApi::class)
-class TaskDispatcherTimeoutTest {
-    @Test fun startupTimeoutDoesNotStopDispatching() = recovery(timeoutAtStartup = true)
-
-    @Test fun pollingContinuesAfterProviderTimeout() = recovery()
-
-    @Test fun assignmentWakesDispatcherAfterProviderTimeout() = recovery(wakeByAssignment = true)
-
-    @Test fun cancellationDuringProviderReadStopsDispatching() = recovery(cancelDuringRead = true)
-
-    private fun recovery(timeoutAtStartup: Boolean = false, wakeByAssignment: Boolean = false, cancelDuringRead: Boolean = false) = runTest {
+private class TaskDispatcherTimeoutTestFixture {
+    fun recovery(timeoutAtStartup: Boolean = false, wakeByAssignment: Boolean = false, cancelDuringRead: Boolean = false) = runTest {
         val home = Path(SystemTemporaryDirectory, "dispatcher-timeout-${Uuid.random()}")
         val files = AgentFiles(home)
         val local = LocalTaskApp(files.localTasks)
@@ -104,6 +100,34 @@ class TaskDispatcherTimeoutTest {
             backgroundScope.coroutineContext[Job]!!.cancelAndJoin()
             harness.close()
             deleteTree(home)
+        }
+    }
+}
+
+val TaskDispatcherTimeoutTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    testFixture { TaskDispatcherTimeoutTestFixture() } asContextForEach {
+        test("startup timeout does not stop dispatching") {
+            with(it) {
+                recovery(timeoutAtStartup = true)
+            }
+        }
+
+        test("polling continues after provider timeout") {
+            with(it) {
+                recovery()
+            }
+        }
+
+        test("assignment wakes dispatcher after provider timeout") {
+            with(it) {
+                recovery(wakeByAssignment = true)
+            }
+        }
+
+        test("cancellation during provider read stops dispatching") {
+            with(it) {
+                recovery(cancelDuringRead = true)
+            }
         }
     }
 }

@@ -1,31 +1,35 @@
 package kinuvo.plugins.protonpass
 
-import kotlin.test.AfterTest
+import kinuvo.plugins.protonpass.ProtonPassTestFixture.Companion.TOKEN_VAR
+
+import kinuvo.plugins.protonpass.ProtonPassTestFixture.FakeKeychain
+
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+
 import kinuvo.testing.harness.TemporaryDirectories
 import kinuvo.server.plugin.Keychain
 import kinuvo.protocol.secret.SecretEntry
-import kotlinx.coroutines.test.runTest
 import java.io.File
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-class ProtonPassTest {
-    private val temporaryDirectories = TemporaryDirectories()
+private class ProtonPassTestFixture {
+    val temporaryDirectories = TemporaryDirectories()
 
-    @AfterTest
     fun deleteTemporaryDirectories() = temporaryDirectories.close()
 
-    private val dir = temporaryDirectories.create("protonpass").toFile()
-    private val session = File(dir, "session")
-    private val reasons = File(dir, "reasons")
-    private val keychain = FakeKeychain()
+    val dir = temporaryDirectories.create("protonpass").toFile()
+    val session = File(dir, "session")
+    val reasons = File(dir, "reasons")
+    val keychain = FakeKeychain()
 
     /** A stand-in for pass-cli: token `good` signs in; items need a session and a reason. */
-    private val cli = File(dir, "pass-cli").apply {
+    val cli = File(dir, "pass-cli").apply {
         writeText(
             """
             #!/bin/bash
@@ -55,75 +59,94 @@ class ProtonPassTest {
         setExecutable(true)
     }
 
-    private fun pass(env: Map<String, String> = emptyMap(), keychain: Keychain? = this.keychain, cli: String = this.cli.path) =
+    fun pass(env: Map<String, String> = emptyMap(), keychain: Keychain? = this.keychain, cli: String = this.cli.path) =
         ProtonPass(dir, { env }, keychain, cli)
 
-    @Test
-    fun signsInWhenNeededAndSendsTheReason() = runTest {
-        keychain.token = "good"
-        val pass = pass()
-        assertEquals("hunter2", pass.resolve("pass://Kinuvo/GitHub/password", "Kinuvo: MCP server github (Agent default)"))
-        File(dir, "protonpass/session").delete()
-        assertEquals("hunter2", pass.resolve("pass://Kinuvo/GitHub/password", "again"))
-        assertEquals(listOf("Kinuvo: MCP server github (Agent default)", "again"), reasons.readLines())
-        val missing = assertFailsWith<IllegalStateException> { pass.resolve("pass://Kinuvo/GitHub/nope", "r") }
-        assertEquals("Field does not exist: x", missing.message)
-    }
-
-    @Test
-    fun connectKeepsOnlyATokenThatSignsIn() = runTest {
-        val pass = pass()
-        assertEquals("Invalid token", assertFailsWith<IllegalStateException> { pass.connect("bad") }.message)
-        assertNull(keychain.token)
-        pass.connect(" good ")
-        assertEquals("good", keychain.token)
-        keychain.token = null
-        pass.connect("# How to use pass-cli\n```\n$TOKEN_VAR=\"good\" pass-cli login\n```")
-        assertEquals("good", keychain.token)
-        assertTrue(pass.status().let { it.connected && "1 vaults" in it.detail })
-        pass.disconnect()
-        assertNull(keychain.token)
-        assertFalse(pass.status().connected)
-    }
-
-    @Test
-    fun fallsBackToTheEnvironmentWithoutAKeychain() = runTest {
-        val pass = pass(env = mapOf("PROTON_PASS_PERSONAL_ACCESS_TOKEN" to "good"), keychain = null)
-        assertEquals("hunter2", pass.resolve("pass://Kinuvo/GitHub/password", "r"))
-        assertTrue("ROTON_PASS_PERSONAL_ACCESS_TOKEN" in pass.status().tokenStorage)
-        assertTrue(File(dir, ".env").path in pass.status().tokenStorage)
-        assertTrue(File(dir, ".env").path in assertFailsWith<IllegalStateException> { pass.connect("good") }.message!!)
-        assertTrue(File(dir, ".env").path in assertFailsWith<IllegalStateException> { pass.disconnect() }.message!!)
-    }
-
-    @Test
-    fun browsesNamesNotValues() = runTest {
-        keychain.token = "good"
-        val pass = pass()
-        assertEquals(listOf(SecretEntry("Kinuvo")), pass.browse(emptyList()))
-        assertEquals(listOf(SecretEntry("anytype", "custom"), SecretEntry("GitHub", "login")), pass.browse(listOf("Kinuvo")))
-        val fields = pass.browse(listOf("Kinuvo", "GitHub"))
-        assertEquals(listOf("email", "password", "url", "totp", "api_key"), fields.map { it.name })
-        assertFalse(fields.toString().contains("hunter2"))
-        assertEquals(listOf("key", "Prod.key", "note"), pass.browse(listOf("Kinuvo", "anytype")).map { it.name })
-    }
-
-    @Test
-    fun reportsAMissingCli() = runTest {
-        val status = pass(cli = File(dir, "absent").path).status()
-        assertFalse(status.installed)
-        assertTrue("brew install protonpass/tap/pass-cli" in status.detail)
-    }
-
-    private companion object {
+    companion object {
         const val TOKEN_VAR = "PROTON_PASS_PERSONAL_ACCESS_TOKEN"
     }
 
-    private class FakeKeychain : Keychain {
+    class FakeKeychain : Keychain {
         var token: String? = null
         override val name = "Fake Keychain"
         override suspend fun read() = token
         override suspend fun write(token: String) { this.token = token }
         override suspend fun delete() { token = null }
+    }
+}
+
+val ProtonPassTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    testFixture { ProtonPassTestFixture() } closeWith { deleteTemporaryDirectories() } asContextForEach {
+        test("signs in when needed and sends the reason", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    keychain.token = "good"
+                    val pass = pass()
+                    assertEquals("hunter2", pass.resolve("pass://Kinuvo/GitHub/password", "Kinuvo: MCP server github (Agent default)"))
+                    File(dir, "protonpass/session").delete()
+                    assertEquals("hunter2", pass.resolve("pass://Kinuvo/GitHub/password", "again"))
+                    assertEquals(listOf("Kinuvo: MCP server github (Agent default)", "again"), reasons.readLines())
+                    val missing = assertFailsWith<IllegalStateException> { pass.resolve("pass://Kinuvo/GitHub/nope", "r") }
+                    assertEquals("Field does not exist: x", missing.message)
+                }
+            }
+        }
+
+        test("connect keeps only a token that signs in", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    val pass = pass()
+                    assertEquals("Invalid token", assertFailsWith<IllegalStateException> { pass.connect("bad") }.message)
+                    assertNull(keychain.token)
+                    pass.connect(" good ")
+                    assertEquals("good", keychain.token)
+                    keychain.token = null
+                    pass.connect("# How to use pass-cli\n```\n$TOKEN_VAR=\"good\" pass-cli login\n```")
+                    assertEquals("good", keychain.token)
+                    assertTrue(pass.status().let { it.connected && "1 vaults" in it.detail })
+                    pass.disconnect()
+                    assertNull(keychain.token)
+                    assertFalse(pass.status().connected)
+                }
+            }
+        }
+
+        test("falls back to the environment without a keychain", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    val pass = pass(env = mapOf("PROTON_PASS_PERSONAL_ACCESS_TOKEN" to "good"), keychain = null)
+                    assertEquals("hunter2", pass.resolve("pass://Kinuvo/GitHub/password", "r"))
+                    assertTrue("ROTON_PASS_PERSONAL_ACCESS_TOKEN" in pass.status().tokenStorage)
+                    assertTrue(File(dir, ".env").path in pass.status().tokenStorage)
+                    assertTrue(File(dir, ".env").path in assertFailsWith<IllegalStateException> { pass.connect("good") }.message!!)
+                    assertTrue(File(dir, ".env").path in assertFailsWith<IllegalStateException> { pass.disconnect() }.message!!)
+                }
+            }
+        }
+
+        test("browses names not values", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    keychain.token = "good"
+                    val pass = pass()
+                    assertEquals(listOf(SecretEntry("Kinuvo")), pass.browse(emptyList()))
+                    assertEquals(listOf(SecretEntry("anytype", "custom"), SecretEntry("GitHub", "login")), pass.browse(listOf("Kinuvo")))
+                    val fields = pass.browse(listOf("Kinuvo", "GitHub"))
+                    assertEquals(listOf("email", "password", "url", "totp", "api_key"), fields.map { it.name })
+                    assertFalse(fields.toString().contains("hunter2"))
+                    assertEquals(listOf("key", "Prod.key", "note"), pass.browse(listOf("Kinuvo", "anytype")).map { it.name })
+                }
+            }
+        }
+
+        test("reports a missing cli", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    val status = pass(cli = File(dir, "absent").path).status()
+                    assertFalse(status.installed)
+                    assertTrue("brew install protonpass/tap/pass-cli" in status.detail)
+                }
+            }
+        }
     }
 }

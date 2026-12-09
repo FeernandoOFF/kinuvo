@@ -1,11 +1,15 @@
 package kinuvo.desktop
 
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+
 import kinuvo.app.connection.SharingState
 import kotlinx.coroutines.runBlocking
 import kotlin.test.*
 
-class TailcatSharingTest {
-    @Test fun defaultOffRestoreToggleAndReset() = runBlocking {
+val TailcatSharingTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    test("default off restore toggle and reset") {
         var saved = false
         var active = false
         var resets = 0
@@ -27,7 +31,7 @@ class TailcatSharingTest {
         assertEquals(SharingState.Off, sharing.state)
     }
 
-    @Test fun failedRestoreIsVisibleAndDoesNotClearPreference() = runBlocking {
+    test("failed restore is visible and does not clear preference") {
         var saved = true
         var fail = true
         val sharing = TailcatSharing({ saved }, { saved = it }, { false }, { if (fail) error("unavailable") }, {})

@@ -1,4 +1,10 @@
+@file:OptIn(ExperimentalCoroutinesApi::class)
+
 package kinuvo.app
+
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
 
 import androidx.lifecycle.ViewModelStore
 import kinuvo.app.connection.*
@@ -17,62 +23,13 @@ import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
 import kotlin.test.*
 
-@OptIn(ExperimentalCoroutinesApi::class)
-class OnboardingRefreshTest {
-    @Test fun selectionRefreshesModelsAndKeepsOnlyValidChoices() = runTest {
-        withOnboarding {
-            vm.selectProvider("codex")
-            runCurrent()
-            assertEquals("first", vm.state.value.model)
-            assertEquals(1, refreshes)
-            vm.selectProvider("codex")
-            vm.edit { it.copy(model = "second") }
-            runCurrent()
-            assertEquals("second", vm.state.value.model)
-            catalog = models("replacement")
-            vm.selectProvider("codex")
-            runCurrent()
-            assertEquals("replacement", vm.state.value.model)
-            assertFalse(vm.state.value.busy)
-        }
-    }
-
-    @Test fun switchingProviderCancelsPendingSelection() = runTest {
-        withOnboarding {
-            holdModels = true
-            vm.selectProvider("codex")
-            runCurrent()
-            vm.selectProvider("openai")
-            runCurrent()
-            for (request in pending.toList()) frames.send(Frame.Response(request.id, true, ProtocolJson.encodeToJsonElement(catalog)))
-            runCurrent()
-            assertEquals("openai", vm.state.value.provider)
-            assertEquals("api", vm.state.value.model)
-            assertFalse(vm.state.value.busy)
-        }
-    }
-
-    @Test fun pushedSignInClearsDeviceCodeAndLoadsModels() = runTest {
-        withOnboarding {
-            vm.edit { it.copy(provider = "codex", model = "obsolete", deviceCode = DeviceCode("https://example.com", "code", 100)) }
-            accounts = listOf(ProviderInfo("codex", "Codex", account = ProviderAccount(true)))
-            frames.send(Frame.Event(Api.ProvidersChanged.name, ProtocolJson.encodeToJsonElement(accounts), 1))
-            runCurrent()
-            assertNull(vm.state.value.deviceCode)
-            assertEquals("first", vm.state.value.model)
-            assertEquals(1, refreshes)
-            frames.send(Frame.Event(Api.ProvidersChanged.name, ProtocolJson.encodeToJsonElement(accounts), 2))
-            runCurrent()
-            assertEquals(1, refreshes)
-        }
-    }
-
-    private fun models(vararg ids: String) = ModelsCatalog(listOf(
+private class OnboardingRefreshTestFixture {
+    fun models(vararg ids: String) = ModelsCatalog(listOf(
         ProviderModels("codex", "Codex", ids.map { ModelInfo(it) }),
         ProviderModels("openai", "OpenAI", listOf(ModelInfo("api"))),
     ))
 
-    private inner class Fixture {
+    inner class Fixture {
         val frames = Channel<Frame>(Channel.UNLIMITED)
         var catalog = models("first", "second")
         var accounts = listOf(ProviderInfo("codex", "Codex", account = ProviderAccount(false)))
@@ -82,7 +39,7 @@ class OnboardingRefreshTest {
         lateinit var vm: OnboardingViewModel
     }
 
-    private suspend fun TestScope.withOnboarding(block: suspend Fixture.() -> Unit) {
+    suspend fun TestScope.withOnboarding(block: suspend Fixture.() -> Unit) {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val f = Fixture()
         val transport = object : FrameConnection {
@@ -120,5 +77,69 @@ class OnboardingRefreshTest {
             runCurrent()
             f.block()
         } finally { store.clearAndJoin(); server.close(); client.close(); runCurrent(); Dispatchers.resetMain() }
+    }
+}
+
+val OnboardingRefreshTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    testFixture { OnboardingRefreshTestFixture() } asContextForEach {
+        test("selection refreshes models and keeps only valid choices", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    withOnboarding {
+                        vm.selectProvider("codex")
+                        runCurrent()
+                        assertEquals("first", vm.state.value.model)
+                        assertEquals(1, refreshes)
+                        vm.selectProvider("codex")
+                        vm.edit { it.copy(model = "second") }
+                        runCurrent()
+                        assertEquals("second", vm.state.value.model)
+                        catalog = models("replacement")
+                        vm.selectProvider("codex")
+                        runCurrent()
+                        assertEquals("replacement", vm.state.value.model)
+                        assertFalse(vm.state.value.busy)
+                    }
+                }
+            }
+        }
+
+        test("switching provider cancels pending selection", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    withOnboarding {
+                        holdModels = true
+                        vm.selectProvider("codex")
+                        runCurrent()
+                        vm.selectProvider("openai")
+                        runCurrent()
+                        for (request in pending.toList()) frames.send(Frame.Response(request.id, true, ProtocolJson.encodeToJsonElement(catalog)))
+                        runCurrent()
+                        assertEquals("openai", vm.state.value.provider)
+                        assertEquals("api", vm.state.value.model)
+                        assertFalse(vm.state.value.busy)
+                    }
+                }
+            }
+        }
+
+        test("pushed sign in clears device code and loads models", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    withOnboarding {
+                        vm.edit { it.copy(provider = "codex", model = "obsolete", deviceCode = DeviceCode("https://example.com", "code", 100)) }
+                        accounts = listOf(ProviderInfo("codex", "Codex", account = ProviderAccount(true)))
+                        frames.send(Frame.Event(Api.ProvidersChanged.name, ProtocolJson.encodeToJsonElement(accounts), 1))
+                        runCurrent()
+                        assertNull(vm.state.value.deviceCode)
+                        assertEquals("first", vm.state.value.model)
+                        assertEquals(1, refreshes)
+                        frames.send(Frame.Event(Api.ProvidersChanged.name, ProtocolJson.encodeToJsonElement(accounts), 2))
+                        runCurrent()
+                        assertEquals(1, refreshes)
+                    }
+                }
+            }
+        }
     }
 }

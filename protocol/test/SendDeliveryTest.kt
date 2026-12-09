@@ -1,13 +1,15 @@
 package kinuvo.protocol
 
+import de.infix.testBalloon.framework.core.testSuite
+
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.capability.ServerCapabilities
 import kinuvo.protocol.capability.SessionCapabilities
 import kinuvo.protocol.session.*
 import kotlin.test.*
 
-class SendDeliveryTest {
-    @Test fun olderMessagesDefaultToTurnAndOlderCapabilitiesDisableNewDelivery() {
+val SendDeliveryTest by testSuite {
+    test("older messages default to turn and older capabilities disable new delivery") {
         val send = ProtocolJson.decodeFromString<SendParams>("""{"agentId":"a","text":"hello"}""")
         assertEquals(SendDelivery.Turn, send.delivery)
         assertFalse(send.discovery)
@@ -16,7 +18,7 @@ class SendDeliveryTest {
         assertFalse(caps.steer)
     }
 
-    @Test fun queueSurvivesRunBoundariesAndRoundTrips() {
+    test("queue survives run boundaries and round trips") {
         val queue = listOf(QueuedMessage("q", "next"))
         val live = LiveState().on(AgentEvent.QueueChanged(queue))
             .on(AgentEvent.RunStarted(RunId("r"))).on(AgentEvent.RunFinished(RunId("r")))

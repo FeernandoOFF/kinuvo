@@ -156,8 +156,8 @@ class BrowserRuntime(private val home: File) : BrowserService {
             }
             return profile
         } catch (e: Exception) {
-            job.cancel(); process.destroy()
-            throw IllegalStateException("${e.message}: ${runCatching { log.readText().takeLast(500) }.getOrDefault("")}", e)
+            job.cancelAndJoin(); reap(process)
+            throw IllegalStateException("${e.message}: ${runCatching { log.readText() }.getOrDefault("")}", e)
         }
     }
 
@@ -166,7 +166,7 @@ class BrowserRuntime(private val home: File) : BrowserService {
         val portFile = File(directory, "DevToolsActivePort").apply { delete() }
         val args = mutableListOf(executable.path, "--user-data-dir=${directory.absolutePath}", "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0", "--no-first-run", "--no-default-browser-check", "--window-size=1280,800", "about:blank")
         if (headless) args.add(1, "--headless=new")
-        val process = ProcessBuilder(args).redirectErrorStream(true).redirectOutput(log).start()
+        val process = ProcessBuilder(args).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(log)).start()
         try {
             val port = withTimeoutOrNull(BROWSER_START_TIMEOUT_MILLIS) {
                 var port: Int? = null
@@ -179,10 +179,18 @@ class BrowserRuntime(private val home: File) : BrowserService {
             } ?: error("The browser did not start in time")
             return process to port
         } catch (e: CancellationException) {
-            process.destroy(); throw e
+            reap(process); throw e
         } catch (e: Exception) {
-            process.destroy()
-            throw IllegalStateException("${e.message}: ${runCatching { log.readText().takeLast(500) }.getOrDefault("")}", e)
+            reap(process)
+            throw IllegalStateException("${e.message}: ${runCatching { log.readText() }.getOrDefault("")}", e)
+        }
+    }
+
+    private suspend fun reap(process: Process) = withContext(NonCancellable + Dispatchers.IO) {
+        process.destroy()
+        if (!process.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)) {
+            process.destroyForcibly()
+            process.waitFor()
         }
     }
 

@@ -9,7 +9,7 @@ For private HTTPS through `kinuvo serve --tailscale`, temporary browser access a
 
 ## HTTPS deployment
 
-Build a Server jar with the web app using `./package-server.sh`. Install Caddy on the same machine, point a domain's DNS at it, and expose Caddy's ports 80 and 443. Keep Kinuvo's port 8787 inaccessible from other machines; use a firewall as well as the loopback binding. Caddy's data directory must be persistent so certificate renewal survives restarts.
+Build a Server jar with the web app using `./gradlew :apps:cli:packageJar` (output: `dist/kinuvo.jar`). Install Caddy on the same machine, point a domain's DNS at it, and expose Caddy's ports 80 and 443. Keep Kinuvo's port 8787 inaccessible from other machines; use a firewall as well as the loopback binding. Caddy's data directory must be persistent so certificate renewal survives restarts.
 
 ```sh
 kinuvo serve --host 127.0.0.1 --port 8787 --public-url https://kinuvo.example.com

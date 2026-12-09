@@ -3,7 +3,7 @@ title: "Kotlin Toolchain (Amper) instead of Gradle"
 description: "Use the Kotlin Toolchain for multiplatform builds and desktop Hot Reload."
 ---
 
-Status: Accepted
+Status: Superseded by [0045](0045-gradle-over-kotlin-toolchain.md)
 
 ## Context
 

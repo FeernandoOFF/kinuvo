@@ -1,15 +1,17 @@
 package kinuvo.providers.codex
 
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+
 import ai.koog.agents.core.tools.ToolDescriptor
 import kinuvo.harness.builtin.tools.RawSchemaToolDescriptor
 import kotlinx.serialization.json.*
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-class RawSchemaAwareGeneratorTest {
-    @Test
-    fun nestedSchemaObjectOrderDoesNotChangeSerialization() {
+val RawSchemaAwareGeneratorTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    test("nested schema object order does not change serialization") {
         val first = Json.parseToJsonElement("""{"properties":{"b":{"type":"string"},"a":{"description":"A","type":"integer"}},"required":["a","b"]}""").jsonObject
         val second = Json.parseToJsonElement("""{"required":["a","b"],"properties":{"a":{"type":"integer","description":"A"},"b":{"type":"string"}}}""").jsonObject
         val generator = RawSchemaAwareGenerator()
@@ -17,8 +19,7 @@ class RawSchemaAwareGeneratorTest {
             generator.generate(RawSchemaToolDescriptor("t", "d", second)).toString())
     }
 
-    @Test
-    fun rawSchemasPassThroughTheGenerator() {
+    test("raw schemas pass through the generator") {
         val schema = buildJsonObject {
             put("properties", buildJsonObject { put("q", buildJsonObject { put("oneOf", JsonArray(listOf(JsonPrimitive(1)))) }) })
         }

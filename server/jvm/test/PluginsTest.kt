@@ -1,6 +1,9 @@
 package kinuvo.server.jvm
 
-import kotlin.test.AfterTest
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+
 import kinuvo.testing.harness.TemporaryDirectories
 import kinuvo.server.plugin.ProviderPlugin
 import kinuvo.server.plugin.toolSpec
@@ -25,21 +28,19 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.io.files.Path
 import kotlinx.serialization.json.JsonObject
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kinuvo.server.providers.ModelProvider
 import kinuvo.server.providers.ModelProviders
 
-class PluginsTest {
-    private val temporaryDirectories = TemporaryDirectories()
+private class PluginsTestFixture {
+    val temporaryDirectories = TemporaryDirectories()
 
-    @AfterTest
     fun deleteTemporaryDirectories() = temporaryDirectories.close()
 
-    private val released = mutableListOf<AgentId>()
+    val released = mutableListOf<AgentId>()
 
-    private val plugin = object : ProviderPlugin, TestModelProvider {
+    inner class PluginFixture : ProviderPlugin, TestModelProvider {
         override val definition = kinuvo.protocol.plugin.PluginDefinition("test.pluginstest.1", "Test")
         override val id = "fake"
         override val providerAdmins get() = listOf(this)
@@ -54,43 +55,51 @@ class PluginsTest {
         override suspend fun instructions(agent: Agent) = InstructionSection("Fake", "Plugin section")
         override suspend fun release(agentId: AgentId) { released += agentId }
     }
+    val plugin = PluginFixture()
+}
 
-    @Test
-    fun authenticatedClientsDiscoverInstalledPluginModels() = runBlocking {
-        val harness = JvmAgentRuntime(home = Path(temporaryDirectories.create("plugin-model-list").toString()), providers = ModelProviders.of(plugin), plugins = listOf(plugin))
-        val server = JvmServerHost(harness)
-        val port = server.start("127.0.0.1", 0, schedule = false)
-        val client = KinuvoClient("ws://127.0.0.1:$port/ws", "test", pairingCode = server.auth.currentPairingCode())
-        try {
-            client.connect()
-            val catalog = client.call(Api.Models, ModelsParams())
-            assertEquals(listOf("fake"), catalog.providers.map { it.id })
-            assertEquals("plugin-model", catalog.providers.single().models.single().id)
-        } finally { client.close(); server.stop() }
-    }
+val PluginsTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    testFixture { PluginsTestFixture() } closeWith { deleteTemporaryDirectories() } asContextForEach {
+        test("authenticated clients discover installed plugin models") {
+            with(it) {
+                val harness = JvmAgentRuntime(home = Path(temporaryDirectories.create("plugin-model-list").toString()), providers = ModelProviders.of(plugin), plugins = listOf(plugin))
+                val server = JvmServerHost(harness)
+                val port = server.start("127.0.0.1", 0, schedule = false)
+                val client = KinuvoClient("ws://127.0.0.1:$port/ws", "test", pairingCode = server.auth.currentPairingCode())
+                try {
+                    client.connect()
+                    val catalog = client.call(Api.Models, ModelsParams())
+                    assertEquals(listOf("fake"), catalog.providers.map { it.id })
+                    assertEquals("plugin-model", catalog.providers.single().models.single().id)
+                } finally { client.close(); server.stop() }
+            }
+        }
 
-    @Test
-    fun pluginsContributeModelsToolsAndInstructions() = runBlocking {
-        val harness = JvmAgentRuntime(home = Path(temporaryDirectories.create("harness-plugins").toString()), providers = ModelProviders.of(plugin), plugins = listOf(plugin))
-        val agent = harness.store.agents().single().let { it.copy(config = it.config.copy(provider = "fake", tools = emptyList())) }
-        val session = harness.newSession(agent)
-        val started = harness.store.entries(agent.id, session.id).filterIsInstance<SessionEntry.Started>().single()
-        assertTrue("Plugin section" !in started.instructions)
+        test("plugins contribute models tools and instructions") {
+            with(it) {
+                val harness = JvmAgentRuntime(home = Path(temporaryDirectories.create("harness-plugins").toString()), providers = ModelProviders.of(plugin), plugins = listOf(plugin))
+                val agent = harness.store.agents().single().let { it.copy(config = it.config.copy(provider = "fake", tools = emptyList())) }
+                val session = harness.newSession(agent)
+                val started = harness.store.entries(agent.id, session.id).filterIsInstance<SessionEntry.Started>().single()
+                assertTrue("Plugin section" !in started.instructions)
 
-        val events = harness.composer.runner(agent, session.id).run(session.id, "hi").toList()
-        assertTrue(harness.store.entries(agent.id, session.id).filterIsInstance<SessionEntry.Context>().any { "## Fake\n\nPlugin section" in it.content })
-        assertTrue(events.any { it is kinuvo.protocol.session.AgentEvent.Warning && it.message == "half up" })
-        assertEquals("ping", harness.store.entries(agent.id, session.id).filterIsInstance<SessionEntry.AssistantMessage>().single().text)
+                val events = harness.composer.runner(agent, session.id).run(session.id, "hi").toList()
+                assertTrue(harness.store.entries(agent.id, session.id).filterIsInstance<SessionEntry.Context>().any { "## Fake\n\nPlugin section" in it.content })
+                assertTrue(events.any { it is kinuvo.protocol.session.AgentEvent.Warning && it.message == "half up" })
+                assertEquals("ping", harness.store.entries(agent.id, session.id).filterIsInstance<SessionEntry.AssistantMessage>().single().text)
 
-        harness.release(agent)
-        assertEquals(listOf(agent.id), released)
-    }
+                harness.release(agent)
+                assertEquals(listOf(agent.id), released)
+            }
+        }
 
-    @Test
-    fun unknownProviderIsReported() = runBlocking {
-        val harness = JvmAgentRuntime(home = Path(temporaryDirectories.create("harness-plugins").toString()), providers = ModelProviders.of(plugin), plugins = listOf(plugin))
-        val agent = harness.store.agents().single()
-        val error = runCatching { harness.composer.runner(agent) }.exceptionOrNull()
-        assertTrue("No model provider 'codex'" in error?.message.orEmpty())
+        test("unknown provider is reported") {
+            with(it) {
+                val harness = JvmAgentRuntime(home = Path(temporaryDirectories.create("harness-plugins").toString()), providers = ModelProviders.of(plugin), plugins = listOf(plugin))
+                val agent = harness.store.agents().single()
+                val error = runCatching { harness.composer.runner(agent) }.exceptionOrNull()
+                assertTrue("No model provider 'codex'" in error?.message.orEmpty())
+            }
+        }
     }
 }

@@ -1,12 +1,16 @@
 package kinuvo.app
 
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+
 import kinuvo.app.session.SessionData
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.session.*
 import kotlin.test.*
 
-class SubAgentStateTest {
-    @Test fun outOfOrderBatchResultsUseChildIdentityAndKeepCallIdentity() {
+val SubAgentStateTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    test("out of order batch results use child identity and keep call identity") {
         val agent = AgentId("agent")
         val first = SubAgentState(SessionId("first"), agent, ToolCallId("batch"), "one")
         val second = SubAgentState(SessionId("second"), agent, ToolCallId("batch"), "two")

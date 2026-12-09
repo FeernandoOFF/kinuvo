@@ -1,5 +1,9 @@
 package kinuvo.providers.apple
 
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+
 import ai.koog.prompt.streaming.StreamFrame
 import ai.koog.agents.core.tools.ToolDescriptor
 import kinuvo.harness.AgentConfig
@@ -11,15 +15,14 @@ import kinuvo.protocol.ProtocolJson
 import java.io.File
 import kotlin.test.*
 
-class FmLanguageModelTest {
-    @Test fun emptyToolsKeepOnlyReplyInSchema() {
+val FmLanguageModelTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    test("empty tools keep only reply in schema") {
         val command = fmSchemaCommand(emptyList())
         assertEquals(1, command.count { it == "--schema" })
         assertContains(command.last(), "reply")
     }
 
-    @Test
-    fun unacceptedLicenseOffersSetupWithoutInvokingTheModel() = runBlocking {
+    test("unaccepted license offers setup without invoking the model") {
         val calls = mutableListOf<List<String>>()
         val native = FmLanguageModel { args ->
             calls += args
@@ -40,8 +43,7 @@ class FmLanguageModelTest {
         } finally { provider.close() }
     }
 
-    @Test
-    fun readinessIsRecheckedAfterSetup() = runBlocking {
+    test("readiness is rechecked after setup") {
         var licensed = false
         var ready = false
         val native = FmLanguageModel { args -> when (args.first()) {
@@ -61,8 +63,7 @@ class FmLanguageModelTest {
         } finally { provider.close() }
     }
 
-    @Test
-    fun textIsPassedAsAnArgumentAndReturnedAsAReply() = runBlocking {
+    test("text is passed as an argument and returned as a reply") {
         var response: List<String>? = null
         val native = FmLanguageModel { args ->
             if (args.first() == "respond") { response = args; FmResult(0, "Hello!\n") }
@@ -80,8 +81,7 @@ class FmLanguageModelTest {
         } finally { provider.close() }
     }
 
-    @Test
-    fun toolRequestsUseTheCliSchemaAndReachTheHarness() = runBlocking {
+    test("tool requests use the cli schema and reach the harness") {
         var schemaRequested = false
         val native = FmLanguageModel { args -> when (args.first()) {
             "schema" -> { schemaRequested = true; FmResult(0, "{\"type\":\"object\"}") }
@@ -102,8 +102,7 @@ class FmLanguageModelTest {
         } finally { provider.close() }
     }
 
-    @Test
-    fun toolSchemaConstrainsTheToolAndItsTypedArgumentFields() {
+    test("tool schema constrains the tool and its typed argument fields") {
         val tools = listOf(AppleTool("memory", "Memory", listOf(
             AppleParameter("action", "Action", "string", true, values = listOf("add", "remove")),
             AppleParameter("tags", "Tags", "array", false, items = "string"))))
@@ -118,14 +117,12 @@ class FmLanguageModelTest {
         assertFalse("arguments" in properties)
     }
 
-    @Test
-    fun subprocessCapturesBothStreamsAndNonzeroStatus() = runBlocking {
+    test("subprocess captures both streams and nonzero status") {
         val result = fmCommand(listOf("-c", "printf output; printf error >&2; exit 7"), "/bin/sh")
         assertEquals(FmResult(7, "output", "error"), result)
     }
 
-    @Test
-    fun cancellationAndTimeoutStopTheSubprocess() = runBlocking {
+    test("cancellation and timeout stop the subprocess") {
         val started = File.createTempFile("kinuvo-fm-", ".pid")
         started.delete()
         try {

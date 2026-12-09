@@ -1,4 +1,12 @@
+@file:OptIn(ExperimentalCoroutinesApi::class)
+
 package kinuvo.app
+
+import kinuvo.app.AgentDefaultsTestFixture.Script
+
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
 
 import kinuvo.app.connection.*
 import kinuvo.app.device.*
@@ -26,179 +34,12 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import kotlin.test.*
 
-@OptIn(ExperimentalCoroutinesApi::class)
-class AgentDefaultsTest {
-    private val serverJobs = mutableListOf<Job>()
-    private val stores = mutableListOf<ViewModelStore>()
-    private fun store() = ViewModelStore().also(stores::add)
-    @Test fun deliveryCapabilitiesGateSendsAndQueueUpdatesReachTheVm() = withOwner { owner, _, _ ->
-        val script = Script()
-        connect(owner, script)
-        val vm = SessionViewModel(owner.sessions, Route.Chat(AgentId("agent"), SessionId("session")))
-        store().put("delivery", vm)
-        vm.state.first { it.capabilities != null && !it.resolving }
-        assertFalse(vm.state.value.canQueue)
-        vm.send("blocked", delivery = SendDelivery.Queue)
-        assertTrue(script.deliveries.isEmpty)
-        script.deliverySupported = true
-        script.event(Api.CapabilitiesChanged, Unit)
-        vm.state.first { it.canQueue && it.canSteer }
-        vm.shown()
-        vm.state.first { it.data != null }
-        val waiting = QueuedMessage("queued", "waiting")
-        script.event(Api.Update, SessionUpdate(AgentId("agent"), SessionId("session"), SessionChange.Snapshot(SessionSnapshot(0, 0, emptyList(), LiveState(running = true, queued = listOf(waiting))))))
-        vm.state.first { it.running && it.queued.size == 1 }
-        vm.send("blocked turn")
-        assertTrue(script.deliveries.isEmpty)
-        vm.send("queue", delivery = SendDelivery.Queue)
-        assertEquals(SendDelivery.Queue, script.deliveries.receive().delivery)
-        vm.state.first { !it.sending }
-        vm.send("adjust", delivery = SendDelivery.Steer)
-        assertEquals(SendDelivery.Steer, script.deliveries.receive().delivery)
-        vm.state.first { !it.sending }
-        vm.cancelQueued("queued")
-        assertEquals("queued", script.cancellations.receive().id)
-        script.event(Api.Update, SessionUpdate(AgentId("agent"), SessionId("session"), SessionChange.Item(AgentEvent.QueueChanged(emptyList()))))
-        vm.state.first { it.queued.isEmpty() }
-    }
+private class AgentDefaultsTestFixture {
+    val serverJobs = mutableListOf<Job>()
+    val stores = mutableListOf<ViewModelStore>()
+    fun store() = ViewModelStore().also(stores::add)
 
-    @Test fun readingReplacesStopsAndIgnoresStaleCallbacks() = withOwner { owner, _, _ ->
-        connect(owner, Script())
-        val reader = object : Synthesizer {
-            var done: () -> Unit = {}
-            var failure: (String) -> Unit = {}
-            var spoken = ""
-            override fun speak(text: String, onDone: () -> Unit) { spoken = text; done = onDone }
-            override fun speak(text: String, onDone: () -> Unit, onError: (String) -> Unit) { speak(text, onDone); failure = onError }
-            override fun stopSpeaking() { done() }
-        }
-        val vm = SessionViewModel(owner.sessions, Route.Chat(AgentId("agent"), null), reader = reader)
-        val store = store()
-        store.put("reading", vm)
-        vm.state.first { !it.resolving }
-        vm.readAloud("one", "**Hello** [world](https://example.com) ![image](x)")
-        assertEquals("Hello world", reader.spoken)
-        val stale = reader.done
-        vm.readAloud("two", "Second")
-        stale()
-        assertEquals("two", vm.state.value.readingAloud)
-        reader.failure("playback failed")
-        assertNull(vm.state.value.readingAloud)
-        assertTrue("playback failed" in vm.state.value.errors)
-        val other = Any()
-        assertTrue(DeviceAudio.acquire(reader, other))
-        vm.readAloud("busy", "Busy")
-        assertNull(vm.state.value.readingAloud)
-        DeviceAudio.release(reader, other)
-        vm.readAloud("voice", "Voice")
-        vm.voiceStarted()
-        assertNull(vm.state.value.readingAloud)
-        vm.readAloud("clear", "Clear")
-        store.clearAndJoin()
-        assertNull(vm.state.value.readingAloud)
-        assertTrue(DeviceAudio.acquire(reader, other))
-        DeviceAudio.release(reader, other)
-    }
-
-    @Test fun readingReleasesTheDeviceAudioWhenItEnds() = withOwner { owner, _, _ ->
-        connect(owner, Script())
-        val engine = object : SpeechEngine {
-            var done: () -> Unit = {}
-            var stops = 0
-            override fun authorize(completion: (String?) -> Unit) = completion(null)
-            override fun listen(untilPause: Boolean, onPartial: (String) -> Unit, onFinal: (String) -> Unit, onError: (String) -> Unit) {}
-            override fun speak(text: String, onDone: () -> Unit) { done = onDone }
-            override fun stopSpeaking() {}
-            override fun stop() { stops++ }
-        }
-        val vm = SessionViewModel(owner.sessions, Route.Chat(AgentId("agent"), null), reader = engine)
-        vm.state.first { !it.resolving }
-        vm.readAloud("one", "Hello")
-        engine.done()
-        assertNull(vm.state.value.readingAloud)
-        assertEquals(1, engine.stops)
-        vm.readAloud("two", "Again")
-        vm.stopReading()
-        assertEquals(2, engine.stops)
-    }
-
-    @Test fun savedDefaultsUpdateOpenAndFutureNewSessionsWithoutBecomingOverrides() = withOwner { owner, _, _ ->
-        val script = Script()
-        connect(owner, script)
-        val store = store()
-        fun newChat(key: String) = SessionViewModel(owner.sessions, Route.Chat(AgentId("agent"), null)).also { store.put(key, it) }
-        try {
-            val opened = newChat("opened")
-            opened.state.first { it.defaults != null && it.capabilities?.revision == 0L }
-            opened.configure(SessionSettings(approvals = "strict"))
-            owner.config.updateAgent(UpdateAgentParams(AgentId("agent"), model = "new-model", reasoning = "high"))
-            opened.state.first { it.defaults?.reasoning == "high" && it.capabilities?.revision == 1L }
-            assertEquals("new-model", opened.state.value.defaults?.model)
-            assertEquals(SessionSettings(approvals = "strict"), opened.state.value.settings)
-            val future = newChat("future")
-            future.state.first { it.defaults?.reasoning == "high" && !it.resolving }
-            future.send("hello")
-            assertEquals(SessionSettings(), script.sent.receive())
-            future.state.first { !it.sending }
-            val explicit = newChat("explicit")
-            explicit.state.first { it.defaults?.reasoning == "high" && !it.resolving }
-            explicit.configure(SessionSettings(reasoning = "low"))
-            owner.config.updateAgent(UpdateAgentParams(AgentId("agent"), reasoning = "medium"))
-            explicit.state.first { it.defaults?.reasoning == "medium" }
-            assertEquals("low", explicit.state.value.settings.reasoning)
-            explicit.send("hello")
-            assertEquals("low", script.sent.receive().reasoning)
-        } finally { store.clearAndJoin() }
-    }
-
-    @Test fun messagesWaitForPermissionBeforeReachingAThirdPartyProvider() = withOwner { owner, _, _ ->
-        val script = Script()
-        connect(owner, script)
-        val prefs = MemoryPreferences()
-        val consent = AiConsent(prefs, required = true)
-        val vm = SessionViewModel(owner.sessions, Route.Chat(AgentId("agent"), null), consent)
-        store().put("consent", vm)
-        vm.state.first { it.defaults != null && !it.resolving }
-        vm.send("hello")
-        assertEquals(AiConsentRequest("codex", "hello", false), vm.state.value.aiConsent)
-        vm.answerAiConsent(false)
-        assertEquals("hello", vm.state.value.unsent)
-        assertTrue(script.sent.isEmpty)
-        vm.send("hello")
-        vm.answerAiConsent(true)
-        script.sent.receive()
-        assertNull(vm.state.value.aiConsent)
-        assertFalse(AiConsent(prefs, required = true).needed("codex"))
-        assertFalse(consent.needed("apple"))
-        assertFalse(AiConsent(MemoryPreferences(), required = false).needed("codex"))
-    }
-
-    @Test fun reflectionReviewsSendTrimmedNotesForBothDecisions() = withOwner { owner, _, _ ->
-        val script = Script()
-        connect(owner, script)
-        val vm = SessionViewModel(owner.sessions, Route.Chat(AgentId("agent"), SessionId("session")))
-        store().put("review", vm)
-        for (approve in listOf(true, false)) {
-            vm.reviewReflection("proposal", approve, "  wrong date  ")
-            assertEquals(ReviewReflectionParams(AgentId("agent"), SessionId("session"), "proposal", approve, "wrong date"), script.reviews.receive())
-        }
-        vm.reviewReflection("proposal", false, "  ")
-        assertNull(script.reviews.receive().note)
-    }
-
-    @Test fun oldDetailsReadCannotOverwriteSavedDefaults() = withOwner { owner, _, _ ->
-        val script = Script()
-        connect(owner, script)
-        script.holdDetails = true
-        val old = owner.config.loadDetails(AgentId("agent"))
-        script.blocked.receive()
-        owner.config.updateAgent(UpdateAgentParams(AgentId("agent"), reasoning = "high"))
-        script.release.complete(Unit)
-        old.join()
-        assertEquals("high", owner.config.state.value[AgentId("agent")]?.details?.settings?.reasoning)
-    }
-
-    private fun withOwner(block: suspend (ConnectedServer, MutableList<Notice>, DeviceAccess) -> Unit) = runBlocking {
+    fun withOwner(block: suspend (ConnectedServer, MutableList<Notice>, DeviceAccess) -> Unit) = runBlocking {
         Executors.newSingleThreadExecutor().asCoroutineDispatcher().use { main ->
             Dispatchers.setMain(main)
             try {
@@ -225,7 +66,7 @@ class AgentDefaultsTest {
         }
     }
 
-    private suspend fun connect(owner: ConnectedServer, script: Script) {
+    suspend fun connect(owner: ConnectedServer, script: Script) {
         val client = KinuvoClient("local:test", "test", connection = { script })
         owner.open(client, "local:test")
         serverJobs += owner.scope.coroutineContext.job
@@ -233,7 +74,7 @@ class AgentDefaultsTest {
         owner.activate()
     }
 
-    private class Script : FrameConnection {
+    class Script : FrameConnection {
         private val frames = Channel<Frame>(Channel.UNLIMITED)
         override val incoming = frames.receiveAsFlow()
         var settings = AgentSettings("model", "medium", "default", "none")
@@ -290,5 +131,204 @@ class AgentDefaultsTest {
             frames.send(Frame.Response(request.id, true, ProtocolJson.encodeToJsonElement(method.result, result)))
         }
         override suspend fun close() = Unit
+    }
+}
+
+val AgentDefaultsTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    testFixture { AgentDefaultsTestFixture() } asContextForEach {
+        test("delivery capabilities gate sends and queue updates reach the vm") {
+            with(it) {
+                withOwner { owner, _, _ ->
+                    val script = Script()
+                    connect(owner, script)
+                    val vm = SessionViewModel(owner.sessions, Route.Chat(AgentId("agent"), SessionId("session")))
+                    store().put("delivery", vm)
+                    vm.state.first { it.capabilities != null && !it.resolving }
+                    assertFalse(vm.state.value.canQueue)
+                    vm.send("blocked", delivery = SendDelivery.Queue)
+                    assertTrue(script.deliveries.isEmpty)
+                    script.deliverySupported = true
+                    script.event(Api.CapabilitiesChanged, Unit)
+                    vm.state.first { it.canQueue && it.canSteer }
+                    vm.shown()
+                    vm.state.first { it.data != null }
+                    val waiting = QueuedMessage("queued", "waiting")
+                    script.event(Api.Update, SessionUpdate(AgentId("agent"), SessionId("session"), SessionChange.Snapshot(SessionSnapshot(0, 0, emptyList(), LiveState(running = true, queued = listOf(waiting))))))
+                    vm.state.first { it.running && it.queued.size == 1 }
+                    vm.send("blocked turn")
+                    assertTrue(script.deliveries.isEmpty)
+                    vm.send("queue", delivery = SendDelivery.Queue)
+                    assertEquals(SendDelivery.Queue, script.deliveries.receive().delivery)
+                    vm.state.first { !it.sending }
+                    vm.send("adjust", delivery = SendDelivery.Steer)
+                    assertEquals(SendDelivery.Steer, script.deliveries.receive().delivery)
+                    vm.state.first { !it.sending }
+                    vm.cancelQueued("queued")
+                    assertEquals("queued", script.cancellations.receive().id)
+                    script.event(Api.Update, SessionUpdate(AgentId("agent"), SessionId("session"), SessionChange.Item(AgentEvent.QueueChanged(emptyList()))))
+                    vm.state.first { it.queued.isEmpty() }
+                }
+            }
+        }
+
+        test("reading replaces stops and ignores stale callbacks") {
+            with(it) {
+                withOwner { owner, _, _ ->
+                    connect(owner, Script())
+                    val reader = object : Synthesizer {
+                        var done: () -> Unit = {}
+                        var failure: (String) -> Unit = {}
+                        var spoken = ""
+                        override fun speak(text: String, onDone: () -> Unit) { spoken = text; done = onDone }
+                        override fun speak(text: String, onDone: () -> Unit, onError: (String) -> Unit) { speak(text, onDone); failure = onError }
+                        override fun stopSpeaking() { done() }
+                    }
+                    val vm = SessionViewModel(owner.sessions, Route.Chat(AgentId("agent"), null), reader = reader)
+                    val store = store()
+                    store.put("reading", vm)
+                    vm.state.first { !it.resolving }
+                    vm.readAloud("one", "**Hello** [world](https://example.com) ![image](x)")
+                    assertEquals("Hello world", reader.spoken)
+                    val stale = reader.done
+                    vm.readAloud("two", "Second")
+                    stale()
+                    assertEquals("two", vm.state.value.readingAloud)
+                    reader.failure("playback failed")
+                    assertNull(vm.state.value.readingAloud)
+                    assertTrue("playback failed" in vm.state.value.errors)
+                    val other = Any()
+                    assertTrue(DeviceAudio.acquire(reader, other))
+                    vm.readAloud("busy", "Busy")
+                    assertNull(vm.state.value.readingAloud)
+                    DeviceAudio.release(reader, other)
+                    vm.readAloud("voice", "Voice")
+                    vm.voiceStarted()
+                    assertNull(vm.state.value.readingAloud)
+                    vm.readAloud("clear", "Clear")
+                    store.clearAndJoin()
+                    assertNull(vm.state.value.readingAloud)
+                    assertTrue(DeviceAudio.acquire(reader, other))
+                    DeviceAudio.release(reader, other)
+                }
+            }
+        }
+
+        test("reading releases the device audio when it ends") {
+            with(it) {
+                withOwner { owner, _, _ ->
+                    connect(owner, Script())
+                    val engine = object : SpeechEngine {
+                        var done: () -> Unit = {}
+                        var stops = 0
+                        override fun authorize(completion: (String?) -> Unit) = completion(null)
+                        override fun listen(untilPause: Boolean, onPartial: (String) -> Unit, onFinal: (String) -> Unit, onError: (String) -> Unit) {}
+                        override fun speak(text: String, onDone: () -> Unit) { done = onDone }
+                        override fun stopSpeaking() {}
+                        override fun stop() { stops++ }
+                    }
+                    val vm = SessionViewModel(owner.sessions, Route.Chat(AgentId("agent"), null), reader = engine)
+                    vm.state.first { !it.resolving }
+                    vm.readAloud("one", "Hello")
+                    engine.done()
+                    assertNull(vm.state.value.readingAloud)
+                    assertEquals(1, engine.stops)
+                    vm.readAloud("two", "Again")
+                    vm.stopReading()
+                    assertEquals(2, engine.stops)
+                }
+            }
+        }
+
+        test("saved defaults update open and future new sessions without becoming overrides") {
+            with(it) {
+                withOwner { owner, _, _ ->
+                    val script = Script()
+                    connect(owner, script)
+                    val store = store()
+                    fun newChat(key: String) = SessionViewModel(owner.sessions, Route.Chat(AgentId("agent"), null)).also { store.put(key, it) }
+                    try {
+                        val opened = newChat("opened")
+                        opened.state.first { it.defaults != null && it.capabilities?.revision == 0L }
+                        opened.configure(SessionSettings(approvals = "strict"))
+                        owner.config.updateAgent(UpdateAgentParams(AgentId("agent"), model = "new-model", reasoning = "high"))
+                        opened.state.first { it.defaults?.reasoning == "high" && it.capabilities?.revision == 1L }
+                        assertEquals("new-model", opened.state.value.defaults?.model)
+                        assertEquals(SessionSettings(approvals = "strict"), opened.state.value.settings)
+                        val future = newChat("future")
+                        future.state.first { it.defaults?.reasoning == "high" && !it.resolving }
+                        future.send("hello")
+                        assertEquals(SessionSettings(), script.sent.receive())
+                        future.state.first { !it.sending }
+                        val explicit = newChat("explicit")
+                        explicit.state.first { it.defaults?.reasoning == "high" && !it.resolving }
+                        explicit.configure(SessionSettings(reasoning = "low"))
+                        owner.config.updateAgent(UpdateAgentParams(AgentId("agent"), reasoning = "medium"))
+                        explicit.state.first { it.defaults?.reasoning == "medium" }
+                        assertEquals("low", explicit.state.value.settings.reasoning)
+                        explicit.send("hello")
+                        assertEquals("low", script.sent.receive().reasoning)
+                    } finally { store.clearAndJoin() }
+                }
+            }
+        }
+
+        test("messages wait for permission before reaching a third party provider") {
+            with(it) {
+                withOwner { owner, _, _ ->
+                    val script = Script()
+                    connect(owner, script)
+                    val prefs = MemoryPreferences()
+                    val consent = AiConsent(prefs, required = true)
+                    val vm = SessionViewModel(owner.sessions, Route.Chat(AgentId("agent"), null), consent)
+                    store().put("consent", vm)
+                    vm.state.first { it.defaults != null && !it.resolving }
+                    vm.send("hello")
+                    assertEquals(AiConsentRequest("codex", "hello", false), vm.state.value.aiConsent)
+                    vm.answerAiConsent(false)
+                    assertEquals("hello", vm.state.value.unsent)
+                    assertTrue(script.sent.isEmpty)
+                    vm.send("hello")
+                    vm.answerAiConsent(true)
+                    script.sent.receive()
+                    assertNull(vm.state.value.aiConsent)
+                    assertFalse(AiConsent(prefs, required = true).needed("codex"))
+                    assertFalse(consent.needed("apple"))
+                    assertFalse(AiConsent(MemoryPreferences(), required = false).needed("codex"))
+                }
+            }
+        }
+
+        test("reflection reviews send trimmed notes for both decisions") {
+            with(it) {
+                withOwner { owner, _, _ ->
+                    val script = Script()
+                    connect(owner, script)
+                    val vm = SessionViewModel(owner.sessions, Route.Chat(AgentId("agent"), SessionId("session")))
+                    store().put("review", vm)
+                    for (approve in listOf(true, false)) {
+                        vm.reviewReflection("proposal", approve, "  wrong date  ")
+                        assertEquals(ReviewReflectionParams(AgentId("agent"), SessionId("session"), "proposal", approve, "wrong date"), script.reviews.receive())
+                    }
+                    vm.reviewReflection("proposal", false, "  ")
+                    assertNull(script.reviews.receive().note)
+                }
+            }
+        }
+
+        test("old details read cannot overwrite saved defaults") {
+            with(it) {
+                withOwner { owner, _, _ ->
+                    val script = Script()
+                    connect(owner, script)
+                    script.holdDetails = true
+                    val old = owner.config.loadDetails(AgentId("agent"))
+                    script.blocked.receive()
+                    owner.config.updateAgent(UpdateAgentParams(AgentId("agent"), reasoning = "high"))
+                    script.release.complete(Unit)
+                    old.join()
+                    assertEquals("high", owner.config.state.value[AgentId("agent")]?.details?.settings?.reasoning)
+                }
+            }
+        }
     }
 }

@@ -1,29 +1,31 @@
 package kinuvo.plugins.bitwarden
 
-import kotlin.test.AfterTest
+import kinuvo.plugins.bitwarden.BitwardenTestFixture.FakeKeychain
+
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+
 import kinuvo.testing.harness.TemporaryDirectories
 import kinuvo.server.plugin.Keychain
 import kinuvo.protocol.secret.SecretEntry
-import kotlinx.coroutines.test.runTest
 import java.io.File
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-class BitwardenTest {
-    private val temporaryDirectories = TemporaryDirectories()
+private class BitwardenTestFixture {
+    val temporaryDirectories = TemporaryDirectories()
 
-    @AfterTest
     fun deleteTemporaryDirectories() = temporaryDirectories.close()
 
-    private val dir = temporaryDirectories.create("bitwarden").toFile()
-    private val keychain = FakeKeychain()
+    val dir = temporaryDirectories.create("bitwarden").toFile()
+    val keychain = FakeKeychain()
 
     /** A stand-in for bws: token `good` signs in; the server URL is echoed into the log. */
-    private val cli = File(dir, "bws").apply {
+    val cli = File(dir, "bws").apply {
         writeText(
             """
             #!/bin/bash
@@ -42,61 +44,80 @@ class BitwardenTest {
         setExecutable(true)
     }
 
-    private fun bws(env: Map<String, String> = emptyMap(), keychain: Keychain? = this.keychain, cli: String = this.cli.path) =
+    fun bws(env: Map<String, String> = emptyMap(), keychain: Keychain? = this.keychain, cli: String = this.cli.path) =
         Bitwarden(dir, { env }, keychain, cli)
 
-    @Test
-    fun readsByProjectAndKeyOrById() = runTest {
-        keychain.token = "good"
-        val bws = bws(mapOf("BWS_SERVER_URL" to "https://vault.bitwarden.eu"))
-        assertEquals("ghp_1", bws.resolve("bws://Kinuvo/GITHUB_TOKEN", "r"))
-        assertEquals("ghp_1", bws.resolve("bws://s1", "r"))
-        assertEquals("No secret NOPE in Kinuvo", assertFailsWith<IllegalStateException> { bws.resolve("bws://Kinuvo/NOPE", "r") }.message)
-        assertEquals("No project Missing shared with Kinuvo", assertFailsWith<IllegalStateException> { bws.resolve("bws://Missing/X", "r") }.message)
-        val args = File(dir, "args").readText()
-        assertFalse("good" in args)
-        assertTrue(args.lines().filter { it.isNotBlank() }.all { it.startsWith("https://vault.bitwarden.eu ") })
-    }
-
-    @Test
-    fun connectKeepsOnlyATokenThatSignsIn() = runTest {
-        val bws = bws()
-        assertEquals("Access token is not valid", assertFailsWith<IllegalStateException> { bws.connect("bad") }.message)
-        assertNull(keychain.token)
-        bws.connect(" good ")
-        assertEquals("good", keychain.token)
-        assertTrue(bws.status().let { it.connected && "2 projects" in it.detail && it.levels == 2 })
-        bws.disconnect()
-        assertFalse(bws.status().connected)
-    }
-
-    @Test
-    fun browsesKeysNotValues() = runTest {
-        keychain.token = "good"
-        val bws = bws()
-        assertEquals(listOf(SecretEntry("Kinuvo"), SecretEntry("Other")), bws.browse(emptyList()))
-        val keys = bws.browse(listOf("Kinuvo"))
-        assertEquals(listOf("ANYTYPE", "GITHUB_TOKEN"), keys.map { it.name })
-        assertFalse(keys.toString().contains("ghp_1"))
-    }
-
-    @Test
-    fun fallsBackToTheEnvironmentWithoutAKeychain() = runTest {
-        val bws = bws(env = mapOf("BWS_ACCESS_TOKEN" to "good"), keychain = null)
-        assertEquals("ghp_1", bws.resolve("bws://Kinuvo/GITHUB_TOKEN", "r"))
-        assertTrue(File(dir, ".env").path in assertFailsWith<IllegalStateException> { bws.connect("good") }.message!!)
-    }
-
-    @Test
-    fun reportsAMissingCli() = runTest {
-        assertFalse(bws(cli = File(dir, "absent").path).status().installed)
-    }
-
-    private class FakeKeychain : Keychain {
+    class FakeKeychain : Keychain {
         var token: String? = null
         override val name = "Fake Keychain"
         override suspend fun read() = token
         override suspend fun write(token: String) { this.token = token }
         override suspend fun delete() { token = null }
+    }
+}
+
+val BitwardenTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    testFixture { BitwardenTestFixture() } closeWith { deleteTemporaryDirectories() } asContextForEach {
+        test("reads by project and key or by id", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    keychain.token = "good"
+                    val bws = bws(mapOf("BWS_SERVER_URL" to "https://vault.bitwarden.eu"))
+                    assertEquals("ghp_1", bws.resolve("bws://Kinuvo/GITHUB_TOKEN", "r"))
+                    assertEquals("ghp_1", bws.resolve("bws://s1", "r"))
+                    assertEquals("No secret NOPE in Kinuvo", assertFailsWith<IllegalStateException> { bws.resolve("bws://Kinuvo/NOPE", "r") }.message)
+                    assertEquals("No project Missing shared with Kinuvo", assertFailsWith<IllegalStateException> { bws.resolve("bws://Missing/X", "r") }.message)
+                    val args = File(dir, "args").readText()
+                    assertFalse("good" in args)
+                    assertTrue(args.lines().filter { it.isNotBlank() }.all { it.startsWith("https://vault.bitwarden.eu ") })
+                }
+            }
+        }
+
+        test("connect keeps only a token that signs in", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    val bws = bws()
+                    assertEquals("Access token is not valid", assertFailsWith<IllegalStateException> { bws.connect("bad") }.message)
+                    assertNull(keychain.token)
+                    bws.connect(" good ")
+                    assertEquals("good", keychain.token)
+                    assertTrue(bws.status().let { it.connected && "2 projects" in it.detail && it.levels == 2 })
+                    bws.disconnect()
+                    assertFalse(bws.status().connected)
+                }
+            }
+        }
+
+        test("browses keys not values", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    keychain.token = "good"
+                    val bws = bws()
+                    assertEquals(listOf(SecretEntry("Kinuvo"), SecretEntry("Other")), bws.browse(emptyList()))
+                    val keys = bws.browse(listOf("Kinuvo"))
+                    assertEquals(listOf("ANYTYPE", "GITHUB_TOKEN"), keys.map { it.name })
+                    assertFalse(keys.toString().contains("ghp_1"))
+                }
+            }
+        }
+
+        test("falls back to the environment without a keychain", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    val bws = bws(env = mapOf("BWS_ACCESS_TOKEN" to "good"), keychain = null)
+                    assertEquals("ghp_1", bws.resolve("bws://Kinuvo/GITHUB_TOKEN", "r"))
+                    assertTrue(File(dir, ".env").path in assertFailsWith<IllegalStateException> { bws.connect("good") }.message!!)
+                }
+            }
+        }
+
+        test("reports a missing cli", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    assertFalse(bws(cli = File(dir, "absent").path).status().installed)
+                }
+            }
+        }
     }
 }

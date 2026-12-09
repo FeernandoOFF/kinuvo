@@ -1,17 +1,22 @@
 package kinuvo.app
 
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+
 import kinuvo.app.surface.*
 import kotlin.test.*
 
-class SurfaceValuesTest {
-    @Test fun sliderClampsAndSnapsDivisions() {
+val SurfaceValuesTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    test("slider clamps and snaps divisions") {
         assertEquals(25.0, sliderValue(31.0, 0.0, 100.0, 4))
         assertEquals(100.0, sliderValue(500.0, 0.0, 100.0, 4))
         assertEquals(0.0, sliderValue(Double.NaN, 0.0, 100.0))
         assertEquals(0.0, sliderValue(40.0, 0.0, 100.0, 1))
         assertNull(sliderValue(1.0, 2.0, 1.0))
     }
-    @Test fun validatesIsoDateAndTimeBounds() {
+
+    test("validates iso date and time bounds") {
         assertEquals("2026-11-06", dateTimeValue("2026-11-06", true, false))
         assertEquals("12:30", dateTimeValue("12:30:00", false, true))
         assertEquals("2026-11-06T12:30", dateTimeValue("2026-11-06T12:30:00", true, true))

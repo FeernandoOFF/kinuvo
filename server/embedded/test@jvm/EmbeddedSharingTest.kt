@@ -1,13 +1,19 @@
 package kinuvo.server.embedded
 
+import kinuvo.server.embedded.EmbeddedSharingTestFixture.Fixture
+
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+
 import kinuvo.server.plugin.TailcatServing
 import kinuvo.server.plugin.TailcatTunnel
 import kotlinx.coroutines.runBlocking
 import kotlinx.io.files.Path
 import kotlin.test.*
 
-class EmbeddedSharingTest {
-    private class Fixture {
+private class EmbeddedSharingTestFixture {
+    class Fixture {
         var lanSaved = false
         var tailcatSaved = false
         var lanActive = false
@@ -40,71 +46,81 @@ class EmbeddedSharingTest {
             { lanActive = it }, { events += "listen"; 1234 }, { events += "stop" },
             { value, allowed -> published = value; pairable = allowed })
     }
+}
 
-    @Test fun independentOptionsPersistenceAndServiceRestart() = runBlocking {
-        val f = Fixture()
-        val first = f.controller()
-        first.restore()
-        assertEquals(EmbeddedSharing.State.Off, first.state)
-        assertFalse(f.pairable)
-        first.shareLan(true)
-        assertTrue(f.lanActive)
-        assertTrue(f.pairable)
-        first.share(true)
-        assertEquals("secret", f.address)
-        first.shareLan(false)
-        assertFalse(f.lanActive)
-        assertTrue(f.pairable)
-        first.close()
-        assertNull(f.address)
-        assertFalse(f.pairable)
-        assertTrue(f.tailcatSaved)
-        val restarted = f.controller()
-        restarted.restore()
-        assertEquals(EmbeddedSharing.State.On, restarted.state)
-        assertTrue(f.pairable)
-        restarted.shareLan(true)
-        restarted.share(false)
-        assertTrue(f.lanActive)
-        assertTrue(f.pairable)
-        assertFalse(f.tailcatSaved)
-        restarted.shareLan(false)
-        assertFalse(f.pairable)
-    }
+val EmbeddedSharingTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    testFixture { EmbeddedSharingTestFixture() } asContextForEach {
+        test("independent options persistence and service restart") {
+            with(it) {
+                val f = Fixture()
+                val first = f.controller()
+                first.restore()
+                assertEquals(EmbeddedSharing.State.Off, first.state)
+                assertFalse(f.pairable)
+                first.shareLan(true)
+                assertTrue(f.lanActive)
+                assertTrue(f.pairable)
+                first.share(true)
+                assertEquals("secret", f.address)
+                first.shareLan(false)
+                assertFalse(f.lanActive)
+                assertTrue(f.pairable)
+                first.close()
+                assertNull(f.address)
+                assertFalse(f.pairable)
+                assertTrue(f.tailcatSaved)
+                val restarted = f.controller()
+                restarted.restore()
+                assertEquals(EmbeddedSharing.State.On, restarted.state)
+                assertTrue(f.pairable)
+                restarted.shareLan(true)
+                restarted.share(false)
+                assertTrue(f.lanActive)
+                assertTrue(f.pairable)
+                assertFalse(f.tailcatSaved)
+                restarted.shareLan(false)
+                assertFalse(f.pairable)
+            }
+        }
 
-    @Test fun resetStopsBeforeDeletingAndRestartsWhenOn() = runBlocking {
-        val f = Fixture()
-        val sharing = f.controller()
-        sharing.share(true)
-        f.events.clear()
-        sharing.reset()
-        assertEquals(listOf("close", "stop", "reset", "listen", "serve"), f.events)
-        assertTrue(sharing.enabled)
-        assertTrue(f.tailcatSaved)
-        sharing.share(false)
-        f.events.clear()
-        sharing.reset()
-        assertEquals(listOf("stop", "reset"), f.events)
-        assertFalse(sharing.enabled)
-    }
+        test("reset stops before deleting and restarts when on") {
+            with(it) {
+                val f = Fixture()
+                val sharing = f.controller()
+                sharing.share(true)
+                f.events.clear()
+                sharing.reset()
+                assertEquals(listOf("close", "stop", "reset", "listen", "serve"), f.events)
+                assertTrue(sharing.enabled)
+                assertTrue(f.tailcatSaved)
+                sharing.share(false)
+                f.events.clear()
+                sharing.reset()
+                assertEquals(listOf("stop", "reset"), f.events)
+                assertFalse(sharing.enabled)
+            }
+        }
 
-    @Test fun missingLibraryAndFailedRestoreKeepLanAvailable() = runBlocking {
-        val f = Fixture()
-        f.lanSaved = true
-        f.tailcatSaved = true
-        f.available = false
-        val missing = f.controller()
-        missing.restore()
-        assertEquals(EmbeddedSharing.State.Unavailable, missing.state)
-        assertTrue(f.lanActive)
-        f.available = true
-        f.fail = true
-        val failed = f.controller()
-        failed.restore()
-        assertEquals(EmbeddedSharing.State.Error, failed.state)
-        assertTrue(f.tailcatSaved)
-        assertTrue(f.lanActive)
-        assertNull(f.address)
-        assertTrue("stop" in f.events)
+        test("missing library and failed restore keep lan available") {
+            with(it) {
+                val f = Fixture()
+                f.lanSaved = true
+                f.tailcatSaved = true
+                f.available = false
+                val missing = f.controller()
+                missing.restore()
+                assertEquals(EmbeddedSharing.State.Unavailable, missing.state)
+                assertTrue(f.lanActive)
+                f.available = true
+                f.fail = true
+                val failed = f.controller()
+                failed.restore()
+                assertEquals(EmbeddedSharing.State.Error, failed.state)
+                assertTrue(f.tailcatSaved)
+                assertTrue(f.lanActive)
+                assertNull(f.address)
+                assertTrue("stop" in f.events)
+            }
+        }
     }
 }

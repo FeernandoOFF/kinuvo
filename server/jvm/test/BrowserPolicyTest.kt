@@ -1,5 +1,9 @@
 package kinuvo.plugins.browser
 
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+
 import kinuvo.harness.builtin.*
 import kinuvo.server.*
 import kinuvo.harness.Agent
@@ -15,8 +19,8 @@ import kotlinx.coroutines.runBlocking
 import java.io.File
 import kotlin.test.*
 
-class BrowserPolicyTest {
-    @Test fun browserToolsUseApprovalTrustAndServerDenyAndRequireSession(): Unit = runBlocking {
+val BrowserPolicyTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    test("browser tools use approval trust and server deny and require session") {
         val plugin = BrowserPlugin(File(System.getenv("KINUVO_HOME") ?: System.getProperty("java.io.tmpdir"), "policy-browser"))
         val agent = Agent(AgentId("policy-agent"), "Agent", AgentConfig(tools = listOf("browser")))
         var saved = TrustRules()

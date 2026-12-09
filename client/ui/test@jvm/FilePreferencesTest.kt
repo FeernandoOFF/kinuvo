@@ -1,29 +1,35 @@
 package kinuvo.ui
 
-import kotlin.test.AfterTest
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+
 import kinuvo.testing.harness.TemporaryDirectories
 import java.io.File
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
-class FilePreferencesTest {
-    private val temporaryDirectories = TemporaryDirectories()
+private class FilePreferencesTestFixture {
+    val temporaryDirectories = TemporaryDirectories()
 
-    @AfterTest
     fun deleteTemporaryDirectories() = temporaryDirectories.close()
+}
 
-    @Test
-    fun keepsEveryKeyInOneFile() {
-        val dir = File(temporaryDirectories.create("desktop").toFile(), "nested")
-        val prefs = FilePreferences(dir)
-        assertNull(prefs["view"])
-        prefs["view"] = "{}"
-        assertEquals("{}", FilePreferences(dir)["view"])
-        prefs["current"] = "local"
-        assertEquals(listOf("desktop.json"), dir.list()!!.toList())
-        prefs["view"] = null
-        assertNull(FilePreferences(dir)["view"])
-        assertEquals("local", FilePreferences(dir)["current"])
+val FilePreferencesTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    testFixture { FilePreferencesTestFixture() } closeWith { deleteTemporaryDirectories() } asContextForEach {
+        test("keeps every key in one file") {
+            with(it) {
+                val dir = File(temporaryDirectories.create("desktop").toFile(), "nested")
+                val prefs = FilePreferences(dir)
+                assertNull(prefs["view"])
+                prefs["view"] = "{}"
+                assertEquals("{}", FilePreferences(dir)["view"])
+                prefs["current"] = "local"
+                assertEquals(listOf("desktop.json"), dir.list()!!.toList())
+                prefs["view"] = null
+                assertNull(FilePreferences(dir)["view"])
+                assertEquals("local", FilePreferences(dir)["current"])
+            }
+        }
     }
 }

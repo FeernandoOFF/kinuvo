@@ -1,5 +1,9 @@
 package kinuvo.server
 
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+
 import kinuvo.harness.Agent
 import kinuvo.harness.AgentConfig
 import kinuvo.server.store.FileStore
@@ -31,7 +35,6 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import kotlin.test.Test
 import kinuvo.protocol.session.SessionStatus
 import kinuvo.server.plugin.appendText
 import kinuvo.server.store.CorruptSession
@@ -39,8 +42,8 @@ import kotlinx.io.files.Path
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 
-class SessionLogTest {
-    @Test fun deletingParentRescansForChildrenCreatedWhileStopping() = runBlocking {
+val SessionLogTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    test("deleting parent rescans for children created while stopping") {
         val fixture = RuntimeFixture()
         val log = SessionLog(fixture.store)
         val agent = fixture.agent.id
@@ -61,7 +64,7 @@ class SessionLogTest {
         assertTrue(log.sessions(agent).isEmpty())
     }
 
-    @Test fun inboxDetailsSurviveReopeningTheStore() = runBlocking {
+    test("inbox details survive reopening the store") {
         val home = TestHome()
         val agent = home.agent.id
         val log = SessionLog(home.store)
@@ -90,7 +93,7 @@ class SessionLogTest {
         assertFalse(SessionLog(FileStore(home.files)).page(agent, null, 10).sessions.single().unread)
     }
 
-    @Test fun onlyReportingRoutineRunsMarkTheSessionUnread() = runBlocking {
+    test("only reporting routine runs mark the session unread") {
         val log = SessionLog(RuntimeFixture().store)
         val agent = AgentId("test")
         val routine = RoutineRef("routine", "Routine")
@@ -107,7 +110,7 @@ class SessionLogTest {
         }
     }
 
-    @Test fun firstChatPageCountsSettledSessionsAcrossPages() = runBlocking {
+    test("first chat page counts settled sessions across pages") {
         val log = SessionLog(RuntimeFixture().store)
         val agent = AgentId("test")
         val routine = RoutineRef("routine", "Routine")
@@ -131,7 +134,7 @@ class SessionLogTest {
         assertEquals(2, log.page(agent, null, 1, routine.id).settledCount)
     }
 
-    @Test fun aPageLargerThanOneFrameArrivesAsASnapshotThenEntries() = runBlocking {
+    test("a page larger than one frame arrives as a snapshot then entries") {
         val fixture = RuntimeFixture()
         val log = SessionLog(fixture.store)
         val id = log.createSession(fixture.agent.id, "").id
@@ -149,7 +152,7 @@ class SessionLogTest {
         received.forEach { assertTrue(ProtocolJson.encodeToString(SessionChange.serializer(), it).length < 15 * 1024 * 1024) }
     }
 
-    @Test fun anActiveRunTooLargeForOneFrameReplaysAsSnapshotThenRunFrames() = runBlocking {
+    test("an active run too large for one frame replays as snapshot then run frames") {
         val fixture = RuntimeFixture()
         val log = SessionLog(fixture.store)
         val agent = fixture.agent.id
@@ -170,7 +173,7 @@ class SessionLogTest {
         assertEquals(deltas.joinToString(""), log.executionSnapshot(agent, id).messages.single { it.id == "assistant:m" }.text)
     }
 
-    @Test fun anOverflowOfManySmallItemsReplaysAsAFewFramesEntriesFirst() = runBlocking {
+    test("an overflow of many small items replays as a few frames entries first") {
         val fixture = RuntimeFixture()
         val log = SessionLog(fixture.store, snapshotEntryBytes = 4 * 1024)
         val agent = fixture.agent.id
@@ -189,7 +192,7 @@ class SessionLogTest {
         assertEquals(List(3000) { "d$it " }, (snapshot.run + continued.flatMap { it.run }).filterIsInstance<AgUiEvent.TextMessageContent>().map { it.delta })
     }
 
-    @Test fun aCaptureDoesNotSeeARunStartedAfterIt() = runBlocking {
+    test("a capture does not see a run started after it") {
         val fixture = RuntimeFixture()
         val log = SessionLog(fixture.store)
         val agent = fixture.agent.id
@@ -203,7 +206,7 @@ class SessionLogTest {
         assertTrue(log.capture(agent, id).filterIsInstance<SessionChange.Snapshot>().single().snapshot.run.isNotEmpty())
     }
 
-    @Test fun anExecutionSnapshotCountsAnAnswerStagedInTheOwningChildSession() = runBlocking {
+    test("an execution snapshot counts an answer staged in the owning child session") {
         val fixture = RuntimeFixture()
         val log = SessionLog(fixture.store)
         val agent = fixture.agent.id
@@ -222,7 +225,7 @@ class SessionLogTest {
         assertEquals(2, snapshot.pending.size)
     }
 
-    @Test fun anExecutionSnapshotKeepsEntriesPastTheInlineBudget() = runBlocking {
+    test("an execution snapshot keeps entries past the inline budget") {
         val fixture = RuntimeFixture()
         val log = SessionLog(fixture.store)
         val id = log.createSession(fixture.agent.id, "").id
@@ -231,7 +234,7 @@ class SessionLogTest {
         assertEquals(texts, log.executionSnapshot(fixture.agent.id, id).messages.map { it.text })
     }
 
-    @Test fun queuedMessagesReachLiveSubscribersAndReconnectWhileIdle() = runBlocking {
+    test("queued messages reach live subscribers and reconnect while idle") {
         val fixture = RuntimeFixture()
         val log = SessionLog(fixture.store)
         val id = log.createSession(fixture.agent.id, "").id
@@ -250,7 +253,7 @@ class SessionLogTest {
         assertEquals(AgentEvent.QueueChanged(emptyList()), (received.single().change as SessionChange.Item).event)
     }
 
-    @Test fun metadataUpdatesPreserveEachOther() = runBlocking {
+    test("metadata updates preserve each other") {
         val log = SessionLog(RuntimeFixture().store)
         val id = log.createSession(AgentId("external"), "").id
         log.append(AgentId("external"), id, SessionEntry.UserMessage("Automatic title"))
@@ -265,8 +268,7 @@ class SessionLogTest {
         assertEquals(false, favorite.favorite)
     }
 
-    @Test
-    fun batchPublishesOnceBeforeTerminalAndBrowserCleanupPrecedesRemoval() = runBlocking {
+    test("batch publishes once before terminal and browser cleanup precedes removal") {
         val log = SessionLog(RuntimeFixture().store) { 123L }
         val session = log.createSession(AgentId("external"), "").id
         val updates = mutableListOf<SessionUpdate>()
@@ -299,8 +301,7 @@ class SessionLogTest {
         assertFalse(log.watched(session))
     }
 
-    @Test
-    fun silentCleanupKeepsSettingsAndSerializesConcurrentChanges() = runBlocking {
+    test("silent cleanup keeps settings and serializes concurrent changes") {
         withTimeout(10_000) {
             val files = RuntimeFixture().store
             val truncating = CompletableDeferred<Unit>()
@@ -332,8 +333,7 @@ class SessionLogTest {
         }
     }
 
-    @Test
-    fun publishesNeverReadTranscriptsAgainAndKeepPerSessionOrder() = runBlocking {
+    test("publishes never read transcripts again and keep per session order") {
         val home = TestHome()
         val log = SessionLog(home.store)
         val agent = home.agent.id
@@ -364,8 +364,7 @@ class SessionLogTest {
         assertEquals(SessionStatus.Idle, log.status(a))
     }
 
-    @Test
-    fun publishToAnotherAgentsSessionFailsAndCorruptionStillSurfaces() = runBlocking {
+    test("publish to another agents session fails and corruption still surfaces") {
         val home = TestHome()
         val log = SessionLog(home.store)
         val other = home.store.createAgent("other")
@@ -377,8 +376,7 @@ class SessionLogTest {
         Unit
     }
 
-    @Test
-    fun pageDoesNotReadEveryTranscriptAgain() = runBlocking {
+    test("page does not read every transcript again") {
         val home = TestHome()
         val log = SessionLog(home.store)
         repeat(30) { log.createSession(home.agent.id, "s$it") }
@@ -388,8 +386,7 @@ class SessionLogTest {
         assertEquals(reads, home.store.transcriptReads)
     }
 
-    @Test
-    fun runErrorsAndWarningsAreOrderedEntriesThatSurviveAReconnect() = runBlocking {
+    test("run errors and warnings are ordered entries that survive a reconnect") {
         val home = TestHome()
         val agent = home.agent.id
         val log = SessionLog(home.store)
@@ -416,8 +413,7 @@ class SessionLogTest {
         assertEquals(entries.map { it.withWrittenAt(null) }, reopened.entries(agent, id).map { it.withWrittenAt(null) })
     }
 
-    @Test
-    fun stoppingARunClearsRunningAndAnyPendingInteractionItLeftBehind() = runBlocking {
+    test("stopping a run clears running and any pending interaction it left behind") {
         val log = SessionLog(RuntimeFixture().store)
         val agent = AgentId("test")
         val id = log.createSession(agent, "").id
@@ -445,8 +441,7 @@ class SessionLogTest {
         assertTrue(updates.isEmpty())
     }
 
-    @Test
-    fun recoverOrphanedToolCallsClosesOutCallsLeftRunningByAProcessRestart() = runBlocking {
+    test("recover orphaned tool calls closes out calls left running by a process restart") {
         val home = TestHome()
         val agent = home.agent.id
         val log = SessionLog(home.store)

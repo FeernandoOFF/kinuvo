@@ -1,9 +1,13 @@
 package kinuvo.plugins.voice
 
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+
 import kotlin.test.*
 
-class DownloadedVoiceTest {
-    @Test fun downloadedModelsReadWavRecordings() {
+val DownloadedVoiceTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    test("downloaded models read wav recordings") {
         val pcm = byteArrayOf(1, 2, 3, 4)
         val wav = java.nio.ByteBuffer.allocate(44 + pcm.size).order(java.nio.ByteOrder.LITTLE_ENDIAN)
             .put("RIFF".toByteArray()).putInt(36 + pcm.size).put("WAVEfmt ".toByteArray()).putInt(16).putShort(1).putShort(1)

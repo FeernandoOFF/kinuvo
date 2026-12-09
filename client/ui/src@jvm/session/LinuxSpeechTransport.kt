@@ -2,6 +2,7 @@ package kinuvo.ui.session
 
 import java.util.Locale
 import java.io.IOException
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.ConcurrentLinkedQueue
 import kotlinx.serialization.json.*
@@ -14,9 +15,9 @@ internal fun linuxSpeechCommand(program: String, text: String, language: String)
 internal class LinuxSpeechTransport(
     private val run: (List<String>) -> Process = { ProcessBuilder(it).redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD).start() },
     private val language: String = Locale.getDefault().language.ifBlank { "en" },
+    private val pending: ExecutorService = Executors.newSingleThreadExecutor { Thread(it, "kinuvo-linux-speech").apply { isDaemon = true } },
 ) : SpeechTransport {
     private val events = ConcurrentLinkedQueue<String>()
-    private val pending = Executors.newSingleThreadExecutor { Thread(it, "kinuvo-linux-speech").apply { isDaemon = true } }
     private var generation = 0
     private var process: Process? = null
     private var dispatcher = false

@@ -1,24 +1,30 @@
 package kinuvo.testing.server
 
+import kinuvo.testing.server.ModuleEdgesTestFixture.Edge
+import kinuvo.testing.server.ModuleEdgesTestFixture.Rule
+
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+
 import java.io.File
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /** Enforces the module layering of docs/adr/0029-module-layering-and-standalone-harness.md. */
-class ModuleEdgesTest {
-    private data class Edge(val from: String, val to: String, val test: Boolean) {
+private class ModuleEdgesTestFixture {
+    data class Edge(val from: String, val to: String, val test: Boolean) {
         override fun toString() = "$from -> $to" + if (test) " [test]" else ""
     }
 
     /** A module matching [from] may depend on modules matching [to]; test-dependencies may also reach [testTo]. A pattern ending in a slash and star matches every module under that directory. */
-    private class Rule(val from: String, val to: List<String>, val testTo: List<String> = emptyList())
+    class Rule(val from: String, val to: List<String>, val testTo: List<String> = emptyList())
 
-    private val hostTo = listOf("server/*", "harness/*", "providers/*", "plugins/*", "gateways/*", "protocol")
-    private val harnessTests = listOf("testing/*")
-    private val serverTests = listOf("testing/*", "client/*", "protocol")
+    val hostTo = listOf("server/*", "harness/*", "providers/*", "plugins/*", "gateways/*", "protocol")
+    val harnessTests = listOf("testing/*")
+    val serverTests = listOf("testing/*", "client/*", "protocol")
 
-    private val rules = listOf(
+    val rules = listOf(
         Rule("protocol", emptyList(), harnessTests),
         Rule("client/*", listOf("protocol", "client/*", "libs/diagnostics"), harnessTests),
         Rule("harness/api", listOf("protocol"), harnessTests),
@@ -41,94 +47,143 @@ class ModuleEdgesTest {
     )
 
     /** Edges that break a rule today; each needs its reason, and the test fails once one is no longer needed. */
-    private val exceptions = emptyMap<String, String>()
+    val exceptions = emptyMap<String, String>()
 
-    private val root = generateSequence(File("").absoluteFile) { it.parentFile }.first { File(it, "project.yaml").isFile }
+    val root = generateSequence(File("").absoluteFile) { it.parentFile }.first { File(it, "settings.gradle.kts").isFile }
 
-    private fun modules() = File(root, "project.yaml").readLines().filter { it.startsWith("  - ") }.map { it.removePrefix("  - ").trim() }
+    fun modules() = Regex("""include\(":([^"]+)"\)""").findAll(File(root, "settings.gradle.kts").readText())
+        .map { it.groupValues[1].replace(':', '/') }.toList()
 
-    private fun edges(module: String): List<Edge> {
-        var section: String? = null
+    /** The type-safe project accessor Gradle generates for a module path: `server/plugin-api` is `projects.server.pluginApi`. */
+    fun accessor(module: String) = "projects." + module.split('/').joinToString(".") { segment ->
+        segment.split('-').mapIndexed { i, part -> if (i == 0) part else part.replaceFirstChar { it.uppercase() } }.joinToString("")
+    }
+
+    fun edges(module: String, build: String = File(root, "$module/build.gradle.kts").readText()): List<Edge> {
+        val byAccessor = modules().associateBy(::accessor)
         val edges = mutableListOf<Edge>()
-        for (line in File(root, "$module/module.yaml").readLines()) {
-            if (line.isNotEmpty() && !line[0].isWhitespace() && !line.startsWith("#")) {
-                section = line.substringBefore(':').trim()
-                continue
+        var sourceSet: String? = null
+        var depth = 0
+        var sourceSetDepth = 0
+        for (line in build.lineSequence()) {
+            Regex("""(?:getByName\("(\w+)"\)\.dependencies|\b(\w+(?:Main|Test)))\s*\{""").find(line)?.let {
+                sourceSet = it.groupValues[1].ifEmpty { it.groupValues[2] }
+                sourceSetDepth = depth + 1
             }
-            val entry = line.trim()
-            val name = section ?: continue
-            if (!(name.startsWith("dependencies") || name.startsWith("test-dependencies")) || !entry.startsWith("- ../")) continue
-            val path = entry.removePrefix("- ").substringBefore(':').trim()
-            val target = File(root, module).resolve(path).canonicalFile.relativeTo(root.canonicalFile).invariantSeparatorsPath
-            edges += Edge(module, target, test = name.startsWith("test-dependencies"))
+            depth += line.count { it == '{' } - line.count { it == '}' }
+            if (depth < sourceSetDepth) sourceSet = null
+            val match = Regex("""^\s*"?(\w+)"?\((projects(?:\.\w+)+)\)\s*$""").find(line) ?: continue
+            val (configuration, reference) = match.destructured
+            val target = byAccessor[reference] ?: error("$module/build.gradle.kts references $reference, which is not a module")
+            edges += Edge(module, target, test = (sourceSet ?: configuration).contains("test", ignoreCase = true))
         }
         return edges
     }
 
-    private fun matches(pattern: String, module: String) = when {
+    fun matches(pattern: String, module: String) = when {
         pattern == "*" -> true
         pattern.endsWith("/*") -> module.startsWith(pattern.removeSuffix("*"))
         else -> module == pattern
     }
 
-    private fun allEdges() = modules().flatMap(::edges).distinct()
+    fun allEdges() = modules().flatMap(::edges).distinct()
 
-    private fun allowed(edge: Edge): Boolean {
+    fun allowed(edge: Edge): Boolean {
         val rule = rules.firstOrNull { matches(it.from, edge.from) } ?: return false
         return (rule.to + if (edge.test) rule.testTo else emptyList()).any { matches(it, edge.to) } || "${edge.from} -> ${edge.to}" in exceptions
     }
 
-    private fun closure(start: String): Set<String> {
+    fun closure(start: String): Set<String> {
         val seen = mutableSetOf(start)
         val queue = ArrayDeque(listOf(start))
         while (queue.isNotEmpty()) edges(queue.removeFirst()).filter { !it.test }.forEach { if (seen.add(it.to)) queue += it.to }
         return seen - start
     }
+}
 
-    @Test fun everyModuleHasALayerRule() {
-        val missing = modules().filter { module -> rules.none { matches(it.from, module) } }
-        assertTrue(missing.isEmpty(), "Modules without a layer rule in ModuleEdgesTest:\n${missing.joinToString("\n")}")
-    }
-
-    @Test fun dependenciesStayWithinTheTargetLayering() {
-        val modules = modules().toSet()
-        val edges = allEdges()
-        val unknown = edges.filter { it.to !in modules }
-        assertTrue(unknown.isEmpty(), "Dependencies on modules missing from project.yaml:\n${unknown.joinToString("\n")}")
-
-        val violations = edges.filterNot(::allowed)
-        assertTrue(
-            violations.isEmpty(),
-            """
-            Module dependency edges outside the layering of docs/adr/0029-module-layering-and-standalone-harness.md:
-            ${violations.joinToString("\n") { "  $it" }}
-
-            Remove the dependency, or change the layering: update the rules in ModuleEdgesTest and the ADR together.
-            """.trimIndent(),
-        )
-    }
-
-    @Test fun exceptionsAreStillNeeded() {
-        val actual = allEdges().map { it.toString() }.toSet()
-        val stale = exceptions.keys.filter { it !in actual }
-        assertTrue(stale.isEmpty(), "Layering exceptions no longer needed; remove them:\n${stale.joinToString("\n")}")
-    }
-
-    @Test fun builtInHarnessIsStandalone() {
-        for (module in listOf("harness/api", "harness/builtin")) {
-            val reached = closure(module).filter { it != "protocol" && !it.startsWith("harness/") }
-            assertEquals(emptyList(), reached, "$module reaches modules outside harness/ and protocol")
+val ModuleEdgesTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    testFixture { ModuleEdgesTestFixture() } asContextForEach {
+        test("dependency scopes distinguish main and tests") {
+            with(it) {
+                val build = """
+                    commonTest {
+                        dependencies {
+                            implementation(projects.protocol)
+                        }
+                    }
+                    getByName("jvmAndMobileMain").dependencies {
+                        api(projects.harness.api)
+                    }
+                    dependencies {
+                        testImplementation(projects.client.sdk)
+                        implementation(projects.server.core)
+                    }
+                """.trimIndent()
+                assertEquals(
+                    listOf(Edge("fixture", "protocol", true), Edge("fixture", "harness/api", false),
+                        Edge("fixture", "client/sdk", true), Edge("fixture", "server/core", false)),
+                    edges("fixture", build),
+                )
+            }
         }
-    }
 
-    @Test fun clientsReachNoServerCode() {
-        val reached = modules().filter { it.startsWith("client/") }.flatMap { module -> closure(module).map { "$module -> $it" } }
-            .filter { !it.substringAfter(" -> ").let { to -> to == "protocol" || to == "libs/diagnostics" || to.startsWith("client/") } }
-        assertEquals(emptyList(), reached, "client modules reach Server, harness, plugin or provider modules")
-    }
+        test("every module has a layer rule") {
+            with(it) {
+                val missing = modules().filter { module -> rules.none { matches(it.from, module) } }
+                assertTrue(missing.isEmpty(), "Modules without a layer rule in ModuleEdgesTest:\n${missing.joinToString("\n")}")
+            }
+        }
 
-    @Test fun onlyAppsDependOnNativeBindings() {
-        val users = allEdges().filter { it.to.startsWith("native/") && !it.test && !it.from.startsWith("apps/") && !it.from.startsWith("native/") }
-        assertEquals(emptyList(), users, "Only apps/* may depend on native bindings")
+        test("dependencies stay within the target layering") {
+            with(it) {
+                val modules = modules().toSet()
+                val edges = allEdges()
+                val unknown = edges.filter { it.to !in modules }
+                assertTrue(unknown.isEmpty(), "Dependencies on modules missing from settings.gradle.kts:\n${unknown.joinToString("\n")}")
+
+                val violations = edges.filterNot(::allowed)
+                assertTrue(
+                    violations.isEmpty(),
+                    """
+                    Module dependency edges outside the layering of docs/adr/0029-module-layering-and-standalone-harness.md:
+                    ${violations.joinToString("\n") { "  $it" }}
+
+                    Remove the dependency, or change the layering: update the rules in ModuleEdgesTest and the ADR together.
+                    """.trimIndent(),
+                )
+            }
+        }
+
+        test("exceptions are still needed") {
+            with(it) {
+                val actual = allEdges().map { it.toString() }.toSet()
+                val stale = exceptions.keys.filter { it !in actual }
+                assertTrue(stale.isEmpty(), "Layering exceptions no longer needed; remove them:\n${stale.joinToString("\n")}")
+            }
+        }
+
+        test("built in harness is standalone") {
+            with(it) {
+                for (module in listOf("harness/api", "harness/builtin")) {
+                    val reached = closure(module).filter { it != "protocol" && !it.startsWith("harness/") }
+                    assertEquals(emptyList(), reached, "$module reaches modules outside harness/ and protocol")
+                }
+            }
+        }
+
+        test("clients reach no server code") {
+            with(it) {
+                val reached = modules().filter { it.startsWith("client/") }.flatMap { module -> closure(module).map { "$module -> $it" } }
+                    .filter { !it.substringAfter(" -> ").let { to -> to == "protocol" || to == "libs/diagnostics" || to.startsWith("client/") } }
+                assertEquals(emptyList(), reached, "client modules reach Server, harness, plugin or provider modules")
+            }
+        }
+
+        test("only apps depend on native bindings") {
+            with(it) {
+                val users = allEdges().filter { it.to.startsWith("native/") && !it.test && !it.from.startsWith("apps/") && !it.from.startsWith("native/") }
+                assertEquals(emptyList(), users, "Only apps/* may depend on native bindings")
+            }
+        }
     }
 }

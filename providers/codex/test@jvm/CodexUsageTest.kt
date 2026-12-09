@@ -1,15 +1,17 @@
 package kinuvo.providers.codex
 
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+
 import kinuvo.protocol.usage.Usage
 
 import io.ktor.http.headersOf
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
-class CodexUsageTest {
-    @Test
-    fun parsesUsageHeaders() {
+val CodexUsageTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    test("parses usage headers") {
         val usage = codexUsageFrom(
             headersOf(
                 "x-codex-primary-used-percent" to listOf("12.5"),
@@ -25,6 +27,7 @@ class CodexUsageTest {
         assertEquals("team", usage.plan)
     }
 
-    @Test
-    fun noHeadersMeansNoUsage() = assertNull(codexUsageFrom(headersOf()))
+    test("no headers means no usage") {
+        assertNull(codexUsageFrom(headersOf()))
+    }
 }

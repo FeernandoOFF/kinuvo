@@ -14,8 +14,9 @@ Compose e2e tests use a mock Server over WireMock fixtures, which drift from the
 - `TestServer` (JVM) wraps the Server runtime with a temporary home, a scripted harness, scenario seeding (transcripts, Board, Knowledge, Routines, Skills, fake Browser and Computers, external-session state) and a request spy for call counts.
 - Compose e2e tests run on `TestServer` from `test@jvm`. WireMock and `MockServer` are removed entirely.
 - Maestro keeps a narrow set of device flows against a real fixture Server started by a test-only launcher, not shipped in the `kinuvo` CLI. Mockstro adaptation is deferred, so `mockstrow` regression runs pause until then.
-- Turbine asserts flows. `runTest` with an injected clock is used where virtual time is intended; sleeps are removed.
-- TestBalloon is introduced first in JVM-only test sources. `client/ui` and tests compiled for iOS stay on kotlin-test until TestBalloon failures fail runs on every target.
+- Turbine and `StateFlow.first` assert flows. TestBalloon provides coroutine test scopes where virtual time is intended; process and network tests explicitly use real time.
+- TestBalloon runs every suite on Gradle; kotlin-test supplies assertions only. A deliberate failing protocol test failed `iosSimulatorArm64Test`, `jsBrowserTest` and `wasmJsBrowserTest` with a nonzero exit status. The previous Amper failure-reporting limitation no longer blocks the migration.
+- UI tests install Swing Main once per test session. Optional screenshot galleries run separately from `check` and CI.
 - Tests are audited by covered behaviour: keep public-interface tests, rewrite sleepy ones, delete private-detail and duplicate tests, tag credentialed tests `Live`.
 
 ## Consequences

@@ -1,5 +1,11 @@
 package kinuvo.plugins.cua
 
+import kinuvo.testing.onlyIfEnv
+
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+
 import kinuvo.protocol.computer.ComputerRequest
 import kinuvo.protocol.device.DeviceToolStatus
 import kotlinx.coroutines.runBlocking
@@ -7,10 +13,9 @@ import kotlin.io.encoding.Base64
 import kotlin.test.*
 
 /** Captures this machine's screen through the installed cua-driver; runs with KINUVO_CUA_SMOKE=1. */
-class CuaSmokeTest {
-    @Test
-    fun capturesThisDesktop() = runBlocking {
-        if (System.getenv("KINUVO_CUA_SMOKE") != "1") return@runBlocking
+val CuaSmokeTest by testSuite(testConfig = TestConfig.testScope(false).onlyIfEnv("KINUVO_CUA_SMOKE")) {
+    test("captures this desktop") {
+
         // Without this, converting screenshots makes the test JVM an app in front of the one being captured.
         System.setProperty("java.awt.headless", "true")
         val driver = requireNotNull(findDriver()) { "cua-driver isn't installed" }

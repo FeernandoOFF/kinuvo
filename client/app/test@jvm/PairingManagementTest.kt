@@ -1,4 +1,12 @@
+@file:OptIn(ExperimentalCoroutinesApi::class)
+
 package kinuvo.app
+
+import kinuvo.app.PairingManagementTestFixture.DeviceConnection
+
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
 
 import kinuvo.app.agent.*
 import kinuvo.app.connection.*
@@ -22,149 +30,8 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlin.test.*
 
-@OptIn(ExperimentalCoroutinesApi::class)
-class PairingManagementTest {
-    @Test
-    fun pairingLinkSurvivesTryingAnExpiredSavedBrowserSession() = runBlocking {
-        withTimeout(5_000) {
-            val port = java.net.ServerSocket(0).use { it.localPort }
-            withApp { app, servers, owner ->
-                val url = "ws://127.0.0.1:$port/ws"
-                servers.remember(Server.Remote(url), "browser-session")
-                val link = PairLink("http://127.0.0.1:$port", "a".repeat(64))
-                app.openPairLink(link)
-                assertEquals(link, app.state.value.pendingPair)
-                app.state.first { it.connection is Connection.Unpaired }
-                assertEquals(link, app.state.value.pendingPair)
-            }
-        }
-    }
-    @Test
-    fun ordinaryDevicesSkipOwnerSetupWhileManagementDevicesKeepIt() = runBlocking {
-        withTimeout(10_000) {
-            for (management in listOf(false, true)) {
-                val connection = DeviceConnection(management = management)
-                val embedded = object : EmbeddedServer {
-                    override suspend fun endpoint() = Endpoint("local:test", "token", { connection })
-                }
-                withApp(embedded) { app, servers, owner ->
-                    assertTrue(app.state.value.onboarding)
-                    assertIs<Connection.Unpaired>(app.state.value.connection)
-                    app.use(Server.Embedded)
-                    app.state.first { it.connection is Connection.Ready && it.onboarding == management }
-                    assertEquals(!management, servers.onboardingComplete)
-                }
-            }
-        }
-    }
-
-    @Test
-    fun forgettingDoesNotReplaceANewerReadyOrConnectingServer() = runBlocking {
-        withTimeout(10_000) {
-            for (connecting in listOf(false, true)) {
-                val release = CompletableDeferred<Unit>()
-                val connection = DeviceConnection(release)
-                val client = KinuvoClient("local:test", "test", connection = { connection })
-                client.connect()
-                withApp { app, servers, owner ->
-                    val first = servers.remember(Server.Remote("ws://first:8787/ws", name = "Office"), "first-token") as Server.Remote
-                    val second = servers.remember(Server.Remote("ws://second:8787/ws"), "second-token")
-                    servers.select(first)
-                    val state = app.state as MutableStateFlow<AppState>
-                    state.value = state.value.copy(connection = Connection.Ready(client, first), servers = servers.all)
-                    val forgotten = app.forget(first)
-                    connection.listed.await()
-                    val selected = if (connecting) Connection.Connecting(second) else Connection.Ready(client, second)
-                    state.value = state.value.copy(connection = selected)
-                    servers.select(second)
-                    release.complete(Unit)
-                    forgotten.join()
-                    assertEquals(selected, app.state.value.connection)
-                    assertEquals(listOf(second), app.state.value.servers)
-                    assertEquals(second, servers.current)
-                    assertTrue(connection.revoked)
-                }
-                client.close()
-            }
-        }
-    }
-
-    @Test
-    fun forgettingTheConnectingServerCancelsItAndShowsConnect() = runBlocking {
-        withApp { app, servers, owner ->
-            val server = servers.remember(Server.Remote("ws://home:8787/ws"), "token") as Server.Remote
-            val state = app.state as MutableStateFlow<AppState>
-            state.value = state.value.copy(connection = Connection.Connecting(server), servers = servers.all)
-            app.forget(server.copy(token = null)).join()
-            assertIs<Connection.Unpaired>(app.state.value.connection)
-            assertEquals(emptyList(), app.state.value.servers)
-        }
-    }
-
-    @Test
-    fun revokingThisDeviceKeepsItsServerAddressAndAlias() = runBlocking {
-        withTimeout(10_000) {
-            val connection = DeviceConnection()
-            val client = KinuvoClient("local:test", "test", connection = { connection })
-            client.connect()
-            withApp { app, servers, owner ->
-                val server = servers.remember(Server.Remote("ws://home:8787/ws", name = "Office"), "token", "home") as Server.Remote
-                servers.select(server)
-                val state = app.state as MutableStateFlow<AppState>
-                state.value = state.value.copy(connection = Connection.Ready(client, server), servers = servers.all)
-                owner.open(client, "local:test")
-                app.revokeDevice(connection.device)
-                app.state.first { it.connection is Connection.Unpaired }
-                val unpaired = server.copy(token = null)
-                assertEquals(listOf(unpaired), app.state.value.servers)
-                assertEquals(unpaired, servers.current)
-                assertEquals(unpaired, (app.state.value.connection as Connection.Unpaired).server)
-                assertTrue(connection.revoked)
-            }
-            client.close()
-        }
-    }
-
-    @Test
-    fun aNotificationsLinkSwitchesToTheServerThatSentIt() = runBlocking {
-        withTimeout(5_000) {
-            withApp { app, servers, _ ->
-                val home = servers.remember(Server.Remote("ws://127.0.0.1:1/ws"), "home-token", "home-id")
-                val office = servers.remember(Server.Remote("ws://127.0.0.1:2/ws"), "office-token", "office-id")
-                fun selected() = when (val c = app.state.value.connection) {
-                    is Connection.Ready -> c.server
-                    is Connection.Connecting -> c.server
-                    is Connection.Unpaired -> c.server
-                }
-                app.use(home)
-                pendingLink.value = null
-                openLink(Links.chat(AgentId("kai"), SessionId("s1"), "office-id"))
-                pendingLink.first { it?.agentId?.value == "kai" && it.sessionId?.value == "s1" }
-                assertEquals(office.key, selected()?.key)
-                assertEquals(AgentId("kai") to SessionId("s1"), pendingLink.value?.let { it.agentId to it.sessionId })
-                app.openChat(ChatLink(AgentId("kai"), SessionId("s2"), "unknown"))
-                assertEquals(office.key, selected()?.key)
-                assertEquals("s2", pendingLink.value?.sessionId?.value)
-                pendingLink.value = null
-            }
-        }
-    }
-
-    @Test
-    fun opensAChatBeforeAskingForNotifications() = runBlocking {
-        var asked = 0
-        withApp(permission = { asked++ }) { app, _, _ ->
-            app.showView(Route.Chat(AgentId("kai")))
-            assertEquals(0, asked)
-            app.finishOnboarding()
-            app.showView(Route.Board)
-            assertEquals(0, asked)
-            app.showView(Route.Chat(AgentId("kai")))
-            assertEquals(1, asked)
-        }
-    }
-
-    private suspend fun withApp(embedded: EmbeddedServer? = null, permission: NotificationPermission = NotificationPermission.None, block: suspend (AppViewModel, Servers, ConnectedServer) -> Unit) {
+private class PairingManagementTestFixture {
+    suspend fun withApp(embedded: EmbeddedServer? = null, permission: NotificationPermission = NotificationPermission.None, block: suspend (AppViewModel, Servers, ConnectedServer) -> Unit) {
         Dispatchers.setMain(Dispatchers.Unconfined)
         val store = ViewModelStore()
         val prefs = MemoryPreferences()
@@ -189,7 +56,7 @@ class PairingManagementTest {
         }
     }
 
-    private class DeviceConnection(private val releaseList: CompletableDeferred<Unit>? = null, private val management: Boolean = true) : FrameConnection {
+    class DeviceConnection(private val releaseList: CompletableDeferred<Unit>? = null, private val management: Boolean = true) : FrameConnection {
         private val frames = Channel<Frame>(Channel.UNLIMITED)
         override val incoming = frames.receiveAsFlow()
         val listed = CompletableDeferred<Unit>()
@@ -220,5 +87,157 @@ class PairingManagementTest {
         }
 
         override suspend fun close() { frames.close() }
+    }
+}
+
+val PairingManagementTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    testFixture { PairingManagementTestFixture() } asContextForEach {
+        test("pairing link survives trying an expired saved browser session") {
+            with(it) {
+                withTimeout(5_000) {
+                    val port = java.net.ServerSocket(0).use { it.localPort }
+                    withApp { app, servers, owner ->
+                        val url = "ws://127.0.0.1:$port/ws"
+                        servers.remember(Server.Remote(url), "browser-session")
+                        val link = PairLink("http://127.0.0.1:$port", "a".repeat(64))
+                        app.openPairLink(link)
+                        assertEquals(link, app.state.value.pendingPair)
+                        app.state.first { it.connection is Connection.Unpaired }
+                        assertEquals(link, app.state.value.pendingPair)
+                    }
+                }
+            }
+        }
+
+        test("ordinary devices skip owner setup while management devices keep it") {
+            with(it) {
+                withTimeout(10_000) {
+                    for (management in listOf(false, true)) {
+                        val connection = DeviceConnection(management = management)
+                        val embedded = object : EmbeddedServer {
+                            override suspend fun endpoint() = Endpoint("local:test", "token", { connection })
+                        }
+                        withApp(embedded) { app, servers, owner ->
+                            assertTrue(app.state.value.onboarding)
+                            assertIs<Connection.Unpaired>(app.state.value.connection)
+                            app.use(Server.Embedded)
+                            app.state.first { it.connection is Connection.Ready && it.onboarding == management }
+                            assertEquals(!management, servers.onboardingComplete)
+                        }
+                    }
+                }
+            }
+        }
+
+        test("forgetting does not replace a newer ready or connecting server") {
+            with(it) {
+                withTimeout(10_000) {
+                    for (connecting in listOf(false, true)) {
+                        val release = CompletableDeferred<Unit>()
+                        val connection = DeviceConnection(release)
+                        val client = KinuvoClient("local:test", "test", connection = { connection })
+                        client.connect()
+                        withApp { app, servers, owner ->
+                            val first = servers.remember(Server.Remote("ws://first:8787/ws", name = "Office"), "first-token") as Server.Remote
+                            val second = servers.remember(Server.Remote("ws://second:8787/ws"), "second-token")
+                            servers.select(first)
+                            val state = app.state as MutableStateFlow<AppState>
+                            state.value = state.value.copy(connection = Connection.Ready(client, first), servers = servers.all)
+                            val forgotten = app.forget(first)
+                            connection.listed.await()
+                            val selected = if (connecting) Connection.Connecting(second) else Connection.Ready(client, second)
+                            state.value = state.value.copy(connection = selected)
+                            servers.select(second)
+                            release.complete(Unit)
+                            forgotten.join()
+                            assertEquals(selected, app.state.value.connection)
+                            assertEquals(listOf(second), app.state.value.servers)
+                            assertEquals(second, servers.current)
+                            assertTrue(connection.revoked)
+                        }
+                        client.close()
+                    }
+                }
+            }
+        }
+
+        test("forgetting the connecting server cancels it and shows connect") {
+            with(it) {
+                withApp { app, servers, owner ->
+                    val server = servers.remember(Server.Remote("ws://home:8787/ws"), "token") as Server.Remote
+                    val state = app.state as MutableStateFlow<AppState>
+                    state.value = state.value.copy(connection = Connection.Connecting(server), servers = servers.all)
+                    app.forget(server.copy(token = null)).join()
+                    assertIs<Connection.Unpaired>(app.state.value.connection)
+                    assertEquals(emptyList(), app.state.value.servers)
+                }
+            }
+        }
+
+        test("revoking this device keeps its server address and alias") {
+            with(it) {
+                withTimeout(10_000) {
+                    val connection = DeviceConnection()
+                    val client = KinuvoClient("local:test", "test", connection = { connection })
+                    client.connect()
+                    withApp { app, servers, owner ->
+                        val server = servers.remember(Server.Remote("ws://home:8787/ws", name = "Office"), "token", "home") as Server.Remote
+                        servers.select(server)
+                        val state = app.state as MutableStateFlow<AppState>
+                        state.value = state.value.copy(connection = Connection.Ready(client, server), servers = servers.all)
+                        owner.open(client, "local:test")
+                        app.revokeDevice(connection.device)
+                        app.state.first { it.connection is Connection.Unpaired }
+                        val unpaired = server.copy(token = null)
+                        assertEquals(listOf(unpaired), app.state.value.servers)
+                        assertEquals(unpaired, servers.current)
+                        assertEquals(unpaired, (app.state.value.connection as Connection.Unpaired).server)
+                        assertTrue(connection.revoked)
+                    }
+                    client.close()
+                }
+            }
+        }
+
+        test("a notifications link switches to the server that sent it") {
+            with(it) {
+                withTimeout(5_000) {
+                    withApp { app, servers, _ ->
+                        val home = servers.remember(Server.Remote("ws://127.0.0.1:1/ws"), "home-token", "home-id")
+                        val office = servers.remember(Server.Remote("ws://127.0.0.1:2/ws"), "office-token", "office-id")
+                        fun selected() = when (val c = app.state.value.connection) {
+                            is Connection.Ready -> c.server
+                            is Connection.Connecting -> c.server
+                            is Connection.Unpaired -> c.server
+                        }
+                        app.use(home)
+                        pendingLink.value = null
+                        openLink(Links.chat(AgentId("kai"), SessionId("s1"), "office-id"))
+                        pendingLink.first { it?.agentId?.value == "kai" && it.sessionId?.value == "s1" }
+                        assertEquals(office.key, selected()?.key)
+                        assertEquals(AgentId("kai") to SessionId("s1"), pendingLink.value?.let { it.agentId to it.sessionId })
+                        app.openChat(ChatLink(AgentId("kai"), SessionId("s2"), "unknown"))
+                        assertEquals(office.key, selected()?.key)
+                        assertEquals("s2", pendingLink.value?.sessionId?.value)
+                        pendingLink.value = null
+                    }
+                }
+            }
+        }
+
+        test("opens a chat before asking for notifications") {
+            with(it) {
+                var asked = 0
+                withApp(permission = { asked++ }) { app, _, _ ->
+                    app.showView(Route.Chat(AgentId("kai")))
+                    assertEquals(0, asked)
+                    app.finishOnboarding()
+                    app.showView(Route.Board)
+                    assertEquals(0, asked)
+                    app.showView(Route.Chat(AgentId("kai")))
+                    assertEquals(1, asked)
+                }
+            }
+        }
     }
 }

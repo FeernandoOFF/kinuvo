@@ -1,5 +1,9 @@
 package kinuvo.client
 
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+
 import kinuvo.protocol.*
 import kinuvo.protocol.capability.*
 import kinuvo.protocol.connection.*
@@ -8,8 +12,8 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlin.test.*
 
-class RequestLimitTest {
-    @Test fun keepsWithinTheServersRequestLimit() = runBlocking {
+val RequestLimitTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    test("keeps within the servers request limit") {
         val responses = Channel<Frame>(Channel.UNLIMITED)
         val held = mutableListOf<Frame.Request>()
         var open = 0

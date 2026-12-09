@@ -1,13 +1,16 @@
 package kinuvo.cli
 
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+
 import kinuvo.testing.harness.TemporaryDirectories
 import kotlin.test.*
 import java.util.Base64
 import javax.xml.parsers.DocumentBuilderFactory
 
-class WindowsServiceTest {
-    @Test
-    fun taskPreservesArgumentsAndUsesLimitedLogon() {
+val WindowsServiceTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    test("task preserves arguments and uses limited logon") {
         TemporaryDirectories().use { temporary ->
             val home = temporary.create("windows-service").toFile()
             val calls = mutableListOf<List<String>>()

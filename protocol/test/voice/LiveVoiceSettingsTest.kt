@@ -1,10 +1,12 @@
 package kinuvo.protocol.voice
 
+import de.infix.testBalloon.framework.core.testSuite
+
 import kinuvo.protocol.ProtocolJson
 import kotlin.test.*
 
-class LiveVoiceSettingsTest {
-    @Test fun defaultsOnWithoutClaimingAvailabilityAndPreservesExplicitOff() {
+val LiveVoiceSettingsTest by testSuite {
+    test("defaults on without claiming availability and preserves explicit off") {
         val defaults = ProtocolJson.decodeFromString(LiveVoiceSettings.serializer(), "{}")
         assertTrue(defaults.enabled)
         assertFalse(defaults.available)
@@ -12,7 +14,7 @@ class LiveVoiceSettingsTest {
         assertEquals(disabled, ProtocolJson.decodeFromString(LiveVoiceSettings.serializer(), ProtocolJson.encodeToString(LiveVoiceSettings.serializer(), disabled)))
     }
 
-    @Test fun settingsFromAServerWithoutAFixDecodeAndOneWithAFixRoundTrips() {
+    test("settings from a server without a fix decode and one with a fix round trips") {
         val older = ProtocolJson.decodeFromString(LiveVoiceSettings.serializer(), """{"available":true,"enabled":false}""")
         assertEquals(LiveVoiceSettings(available = true, enabled = false), older)
         assertNull(older.unavailable)

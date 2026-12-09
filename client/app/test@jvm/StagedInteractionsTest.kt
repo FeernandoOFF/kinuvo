@@ -1,4 +1,10 @@
+@file:OptIn(ExperimentalCoroutinesApi::class)
+
 package kinuvo.app
+
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
 
 import kinuvo.app.connection.*
 import kinuvo.app.device.*
@@ -26,64 +32,15 @@ import java.util.concurrent.Executors
 import kotlin.test.*
 
 /** After answering one of several interactions, [SessionViewModel] offers the next one that still needs an answer. */
-@OptIn(ExperimentalCoroutinesApi::class)
-class StagedInteractionsTest {
-    private val main = AgentInfo(AgentId("main"), "Main", "native")
-    private fun approval(id: String) = PendingInteraction.Approval(InteractionId(id), ToolCallId("c-$id"), "deploy", "{}", null, Risk.High, null, false)
-    private fun SessionState.shownRequest() = pendingRequests(items, pending, staged).first().id
-    private val first = approval("a1")
-    private val second = approval("a2")
 
-    @Test fun theNextApprovalIsShownOnceTheFirstIsStaged() = withServer(LiveState(pending = listOf(first, second))) { owner, script ->
-        val vm = SessionViewModel(owner.sessions, Route.Chat(AgentId("main"), SessionId("s1")))
-        ViewModelStore().run {
-            put("chat", vm)
-            try {
-                vm.state.first { !it.resolving }
-                vm.shown()
-                vm.state.first { it.pending.size == 2 }
-                vm.respond(first.id, ApprovalDecision.AllowOnce)
-                vm.state.first { first.id in it.staged }
-                assertEquals(second.id, vm.state.value.shownRequest())
-                vm.respond(second.id, ApprovalDecision.AllowOnce)
-                withTimeout(5_000) { while (script.responded.size < 2) delay(10) }
-                assertEquals(listOf(first.id, second.id), script.responded)
-            } finally { clearAndJoin() }
-        }
-    }
+private class StagedInteractionsTestFixture {
+    val main = AgentInfo(AgentId("main"), "Main", "native")
+    fun approval(id: String) = PendingInteraction.Approval(InteractionId(id), ToolCallId("c-$id"), "deploy", "{}", null, Risk.High, null, false)
+    fun SessionState.shownRequest() = pendingRequests(items, pending, staged).first().id
+    val first = approval("a1")
+    val second = approval("a2")
 
-    @Test fun aSnapshotWithStagedAnswersOffersTheOthers() = withServer(LiveState(pending = listOf(first, second), staged = setOf(first.id))) { owner, script ->
-        val vm = SessionViewModel(owner.sessions, Route.Chat(AgentId("main"), SessionId("s1")))
-        ViewModelStore().run {
-            put("chat", vm)
-            try {
-                vm.state.first { !it.resolving }
-                vm.shown()
-                vm.state.first { it.pending.size == 2 }
-                assertEquals(second.id, vm.state.value.shownRequest())
-                vm.respond(second.id, ApprovalDecision.AllowOnce)
-                withTimeout(5_000) { while (script.responded.isEmpty()) delay(10) }
-                assertEquals(listOf(second.id), script.responded)
-            } finally { clearAndJoin() }
-        }
-    }
-
-    @Test fun anAnswerTargetsTheCardItCameFromNotTheFirstPendingOne() = withServer(LiveState(pending = listOf(first, second))) { owner, script ->
-        val vm = SessionViewModel(owner.sessions, Route.Chat(AgentId("main"), SessionId("s1")))
-        ViewModelStore().run {
-            put("chat", vm)
-            try {
-                vm.state.first { !it.resolving }
-                vm.shown()
-                vm.state.first { it.pending.size == 2 }
-                vm.respond(second.id, ApprovalDecision.AllowOnce)
-                withTimeout(5_000) { while (script.responded.isEmpty()) delay(10) }
-                assertEquals(listOf(second.id), script.responded)
-            } finally { clearAndJoin() }
-        }
-    }
-
-    private fun withServer(snapshot: LiveState, block: suspend (ConnectedServer, Script) -> Unit) = runBlocking {
+    fun withServer(snapshot: LiveState, block: suspend (ConnectedServer, Script) -> Unit) = runBlocking {
         val script = Script(snapshot)
         var stage = "starting"
         Executors.newSingleThreadExecutor().asCoroutineDispatcher().use { mainDispatcher ->
@@ -120,9 +77,10 @@ class StagedInteractionsTest {
         }
     }
 
-    private inner class Script(private val snapshot: LiveState) : FrameConnection {
+    inner class Script(private val snapshot: LiveState) : FrameConnection {
         private val frames = Channel<Frame>(Channel.UNLIMITED)
         override val incoming = frames.receiveAsFlow()
+        val answered = Channel<Unit>(Channel.UNLIMITED)
         val responded = mutableListOf<InteractionId>()
         val methods = java.util.concurrent.CopyOnWriteArrayList<String>()
         override suspend fun send(frame: Frame) {
@@ -143,6 +101,7 @@ class StagedInteractionsTest {
                 Api.Respond.name -> {
                     val params = ProtocolJson.decodeFromJsonElement(Api.Respond.params, request.params)
                     responded += params.requestId
+                    answered.send(Unit)
                     reply(request, Api.Respond, true)
                     event(Api.Update, SessionUpdate(AgentId("main"), SessionId("s1"), SessionChange.Item(AgentEvent.InteractionStaged(params.requestId))))
                 }
@@ -154,5 +113,70 @@ class StagedInteractionsTest {
             frames.send(Frame.Response(request.id, true, ProtocolJson.encodeToJsonElement(method.result, result)))
         }
         override suspend fun close() = Unit
+    }
+}
+
+val StagedInteractionsTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    testFixture { StagedInteractionsTestFixture() } asContextForEach {
+        test("the next approval is shown once the first is staged") {
+            with(it) {
+                withServer(LiveState(pending = listOf(first, second))) { owner, script ->
+                    val vm = SessionViewModel(owner.sessions, Route.Chat(AgentId("main"), SessionId("s1")))
+                    ViewModelStore().run {
+                        put("chat", vm)
+                        try {
+                            vm.state.first { !it.resolving }
+                            vm.shown()
+                            vm.state.first { it.pending.size == 2 }
+                            vm.respond(first.id, ApprovalDecision.AllowOnce)
+                            vm.state.first { first.id in it.staged }
+                            assertEquals(second.id, vm.state.value.shownRequest())
+                            vm.respond(second.id, ApprovalDecision.AllowOnce)
+                            withTimeout(5_000) { repeat(2) { script.answered.receive() } }
+                            assertEquals(listOf(first.id, second.id), script.responded)
+                        } finally { clearAndJoin() }
+                    }
+                }
+            }
+        }
+
+        test("a snapshot with staged answers offers the others") {
+            with(it) {
+                withServer(LiveState(pending = listOf(first, second), staged = setOf(first.id))) { owner, script ->
+                    val vm = SessionViewModel(owner.sessions, Route.Chat(AgentId("main"), SessionId("s1")))
+                    ViewModelStore().run {
+                        put("chat", vm)
+                        try {
+                            vm.state.first { !it.resolving }
+                            vm.shown()
+                            vm.state.first { it.pending.size == 2 }
+                            assertEquals(second.id, vm.state.value.shownRequest())
+                            vm.respond(second.id, ApprovalDecision.AllowOnce)
+                            withTimeout(5_000) { script.answered.receive() }
+                            assertEquals(listOf(second.id), script.responded)
+                        } finally { clearAndJoin() }
+                    }
+                }
+            }
+        }
+
+        test("an answer targets the card it came from not the first pending one") {
+            with(it) {
+                withServer(LiveState(pending = listOf(first, second))) { owner, script ->
+                    val vm = SessionViewModel(owner.sessions, Route.Chat(AgentId("main"), SessionId("s1")))
+                    ViewModelStore().run {
+                        put("chat", vm)
+                        try {
+                            vm.state.first { !it.resolving }
+                            vm.shown()
+                            vm.state.first { it.pending.size == 2 }
+                            vm.respond(second.id, ApprovalDecision.AllowOnce)
+                            withTimeout(5_000) { script.answered.receive() }
+                            assertEquals(listOf(second.id), script.responded)
+                        } finally { clearAndJoin() }
+                    }
+                }
+            }
+        }
     }
 }

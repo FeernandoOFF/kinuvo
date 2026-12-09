@@ -1,14 +1,19 @@
 package kinuvo.plugins.voice
 
+import kinuvo.testing.onlyIfEnv
+
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+
 import kinuvo.server.plugin.models.voiceEngine
 import kotlinx.coroutines.runBlocking
 import java.io.File
-import kotlin.test.Test
 import kotlin.test.assertEquals
 
-class VoiceEngineTest {
-    @Test fun downloadedLibrariesStartWorker() = runBlocking {
-        val home = System.getenv("KINUVO_TEST_ENGINE_HOME")?.let(::File) ?: return@runBlocking
+val VoiceEngineTest by testSuite(testConfig = TestConfig.testScope(false).onlyIfEnv("KINUVO_TEST_ENGINE_HOME", expected = null)) {
+    test("downloaded libraries start worker") {
+        val home = System.getenv("KINUVO_TEST_ENGINE_HOME")?.let(::File) ?: error("KINUVO_TEST_ENGINE_HOME must be configured")
         val engine = voiceEngine(home)
         engine.ensure()
         val worker = Inference.bundled()

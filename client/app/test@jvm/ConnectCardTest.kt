@@ -1,4 +1,12 @@
+@file:OptIn(ExperimentalCoroutinesApi::class)
+
 package kinuvo.app
+
+import kinuvo.app.ConnectCardTestFixture.ScriptedBrowser
+
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
 
 import kinuvo.app.connection.*
 import kinuvo.app.device.*
@@ -26,90 +34,19 @@ import java.util.concurrent.Executors
 import kotlin.test.*
 
 /** [SessionViewModel.connect]/[SessionViewModel.completeConnect]/[SessionViewModel.skipConnect] driving an `mcp_login` Connect card. */
-@OptIn(ExperimentalCoroutinesApi::class)
-class ConnectCardTest {
-    private val main = AgentInfo(AgentId("main"), "Main", "native")
-    private val interaction = PendingInteraction.Connect(InteractionId("x1"), ToolCallId("c1"), AgentId("main"), "linear", site = "linear.app")
 
-    @Test fun connectRunsOAuthAndAnswersConnected() = withServer(LiveState(pending = listOf(interaction))) { owner, script, browser ->
-        browser.callback = "http://localhost:33418/callback?code=ok"
-        val vm = SessionViewModel(owner.sessions, Route.Chat(AgentId("main"), SessionId("s1")), browser = browser)
-        ViewModelStore().run {
-            put("chat", vm)
-            try {
-                vm.state.first { !it.resolving }
-                vm.shown()
-                vm.state.first { it.pending.isNotEmpty() }
-                vm.connect(interaction)
-                withTimeout(5_000) { while (script.respondedConnected.isEmpty() || vm.state.value.connecting.isNotEmpty()) delay(10) }
-                assertEquals(listOf(true), script.respondedConnected)
-                assertEquals("linear", script.logins.single().name)
-                assertEquals("http://localhost:33418/callback?code=ok", script.completions.single())
-                assertTrue(browser.opened != null)
-            } finally { clearAndJoin() }
-        }
-    }
+private class ConnectCardTestFixture {
+    val main = AgentInfo(AgentId("main"), "Main", "native")
+    val interaction = PendingInteraction.Connect(InteractionId("x1"), ToolCallId("c1"), AgentId("main"), "linear", site = "linear.app")
 
-    @Test fun awaitingPasteThenCompleteConnectFinishes() = withServer(LiveState(pending = listOf(interaction))) { owner, script, browser ->
-        browser.callback = null
-        val vm = SessionViewModel(owner.sessions, Route.Chat(AgentId("main"), SessionId("s1")), browser = browser)
-        ViewModelStore().run {
-            put("chat", vm)
-            try {
-                vm.state.first { !it.resolving }
-                vm.shown()
-                vm.state.first { it.pending.isNotEmpty() }
-                vm.connect(interaction)
-                vm.state.first { it.connecting[interaction.id] is ConnectState.AwaitingPaste }
-                vm.completeConnect(interaction, "localhost:33418/callback?code=pasted")
-                vm.state.first { it.connecting.isEmpty() }
-                assertEquals(listOf(true), script.respondedConnected)
-                assertEquals("http://localhost:33418/callback?code=pasted", script.completions.single())
-            } finally { clearAndJoin() }
-        }
-    }
-
-    @Test fun skipDeclinesWithoutAnyOAuthCall() = withServer(LiveState(pending = listOf(interaction))) { owner, script, browser ->
-        val vm = SessionViewModel(owner.sessions, Route.Chat(AgentId("main"), SessionId("s1")), browser = browser)
-        ViewModelStore().run {
-            put("chat", vm)
-            try {
-                vm.state.first { !it.resolving }
-                vm.shown()
-                vm.state.first { it.pending.isNotEmpty() }
-                vm.skipConnect(interaction)
-                withTimeout(5_000) { while (script.respondedConnected.isEmpty() && vm.state.value.errors.isEmpty()) delay(10) }
-                assertEquals(listOf(false), script.respondedConnected)
-                assertTrue(script.logins.isEmpty())
-            } finally { clearAndJoin() }
-        }
-    }
-
-    @Test fun failedLoginShowsAnError() = withServer(LiveState(pending = listOf(interaction))) { owner, script, browser ->
-        script.loginError = "Discovery failed"
-        val vm = SessionViewModel(owner.sessions, Route.Chat(AgentId("main"), SessionId("s1")), browser = browser)
-        ViewModelStore().run {
-            put("chat", vm)
-            try {
-                vm.state.first { !it.resolving }
-                vm.shown()
-                vm.state.first { it.pending.isNotEmpty() }
-                vm.connect(interaction)
-                val failed = vm.state.first { it.connecting[interaction.id] is ConnectState.Failed }.connecting[interaction.id] as ConnectState.Failed
-                assertEquals("Discovery failed", failed.message)
-                assertTrue(script.respondedConnected.isEmpty())
-            } finally { clearAndJoin() }
-        }
-    }
-
-    private class ScriptedBrowser : OAuthBrowser {
+    class ScriptedBrowser : OAuthBrowser {
         override val redirect = McpRedirect.Loopback
         var callback: String? = null
         var opened: String? = null
         override suspend fun signIn(url: String): String? { opened = url; return callback }
     }
 
-    private fun withServer(snapshot: LiveState, block: suspend (ConnectedServer, Script, ScriptedBrowser) -> Unit) = runBlocking {
+    fun withServer(snapshot: LiveState, block: suspend (ConnectedServer, Script, ScriptedBrowser) -> Unit) = runBlocking {
         val script = Script(snapshot)
         var stage = "starting"
         Executors.newSingleThreadExecutor().asCoroutineDispatcher().use { mainDispatcher ->
@@ -146,11 +83,12 @@ class ConnectCardTest {
         }
     }
 
-    private inner class Script(private val snapshot: LiveState) : FrameConnection {
+    inner class Script(private val snapshot: LiveState) : FrameConnection {
         private val frames = Channel<Frame>(Channel.UNLIMITED)
         override val incoming = frames.receiveAsFlow()
         val logins = mutableListOf<McpLoginParams>()
         val completions = mutableListOf<String>()
+        val answered = Channel<Unit>(Channel.UNLIMITED)
         val respondedConnected = mutableListOf<Boolean>()
         var loginError: String? = null
         val methods = java.util.concurrent.CopyOnWriteArrayList<String>()
@@ -184,6 +122,7 @@ class ConnectCardTest {
                     val params = ProtocolJson.decodeFromJsonElement(Api.Respond.params, request.params)
                     (params.answer as? InteractionAnswer.Connect)?.let { respondedConnected += it.connected }
                     reply(request, Api.Respond, true)
+                    answered.send(Unit)
                 }
                 else -> frames.send(Frame.Response(request.id, false, error = WireError(WireErrorCode.Internal, "Unsupported in test: ${request.method}")))
             }
@@ -193,5 +132,96 @@ class ConnectCardTest {
             frames.send(Frame.Response(request.id, true, ProtocolJson.encodeToJsonElement(method.result, result)))
         }
         override suspend fun close() = Unit
+    }
+}
+
+val ConnectCardTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    testFixture { ConnectCardTestFixture() } asContextForEach {
+        test("connect runs o auth and answers connected") {
+            with(it) {
+                withServer(LiveState(pending = listOf(interaction))) { owner, script, browser ->
+                    browser.callback = "http://localhost:33418/callback?code=ok"
+                    val vm = SessionViewModel(owner.sessions, Route.Chat(AgentId("main"), SessionId("s1")), browser = browser)
+                    ViewModelStore().run {
+                        put("chat", vm)
+                        try {
+                            vm.state.first { !it.resolving }
+                            vm.shown()
+                            vm.state.first { it.pending.isNotEmpty() }
+                            vm.connect(interaction)
+                            withTimeout(5_000) { script.answered.receive(); vm.state.first { it.connecting.isEmpty() } }
+                            assertEquals(listOf(true), script.respondedConnected)
+                            assertEquals("linear", script.logins.single().name)
+                            assertEquals("http://localhost:33418/callback?code=ok", script.completions.single())
+                            assertTrue(browser.opened != null)
+                        } finally { clearAndJoin() }
+                    }
+                }
+            }
+        }
+
+        test("awaiting paste then complete connect finishes") {
+            with(it) {
+                withServer(LiveState(pending = listOf(interaction))) { owner, script, browser ->
+                    browser.callback = null
+                    val vm = SessionViewModel(owner.sessions, Route.Chat(AgentId("main"), SessionId("s1")), browser = browser)
+                    ViewModelStore().run {
+                        put("chat", vm)
+                        try {
+                            vm.state.first { !it.resolving }
+                            vm.shown()
+                            vm.state.first { it.pending.isNotEmpty() }
+                            vm.connect(interaction)
+                            vm.state.first { it.connecting[interaction.id] is ConnectState.AwaitingPaste }
+                            vm.completeConnect(interaction, "localhost:33418/callback?code=pasted")
+                            vm.state.first { it.connecting.isEmpty() }
+                            assertEquals(listOf(true), script.respondedConnected)
+                            assertEquals("http://localhost:33418/callback?code=pasted", script.completions.single())
+                        } finally { clearAndJoin() }
+                    }
+                }
+            }
+        }
+
+        test("skip declines without any o auth call") {
+            with(it) {
+                withServer(LiveState(pending = listOf(interaction))) { owner, script, browser ->
+                    val vm = SessionViewModel(owner.sessions, Route.Chat(AgentId("main"), SessionId("s1")), browser = browser)
+                    ViewModelStore().run {
+                        put("chat", vm)
+                        try {
+                            vm.state.first { !it.resolving }
+                            vm.shown()
+                            vm.state.first { it.pending.isNotEmpty() }
+                            vm.skipConnect(interaction)
+                            withTimeout(5_000) { script.answered.receive() }
+                            assertEquals(listOf(false), script.respondedConnected)
+                            assertTrue(script.logins.isEmpty())
+                        } finally { clearAndJoin() }
+                    }
+                }
+            }
+        }
+
+        test("failed login shows an error") {
+            with(it) {
+                withServer(LiveState(pending = listOf(interaction))) { owner, script, browser ->
+                    script.loginError = "Discovery failed"
+                    val vm = SessionViewModel(owner.sessions, Route.Chat(AgentId("main"), SessionId("s1")), browser = browser)
+                    ViewModelStore().run {
+                        put("chat", vm)
+                        try {
+                            vm.state.first { !it.resolving }
+                            vm.shown()
+                            vm.state.first { it.pending.isNotEmpty() }
+                            vm.connect(interaction)
+                            val failed = vm.state.first { it.connecting[interaction.id] is ConnectState.Failed }.connecting[interaction.id] as ConnectState.Failed
+                            assertEquals("Discovery failed", failed.message)
+                            assertTrue(script.respondedConnected.isEmpty())
+                        } finally { clearAndJoin() }
+                    }
+                }
+            }
+        }
     }
 }

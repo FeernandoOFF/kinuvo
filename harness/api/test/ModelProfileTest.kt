@@ -1,17 +1,20 @@
 package kinuvo.harness
 
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+
 import kinuvo.protocol.capability.ExecutionLocation
 import kinuvo.protocol.model.ModelInfo
 import kinuvo.protocol.model.ModelTier
 import kinuvo.protocol.tool.ToolGroup
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
-class ModelProfileTest {
-    @Test fun infersTiers() {
+val ModelProfileTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    testSuite("model tiers") {
         fun tier(id: String, tools: Boolean? = null, context: Int? = null, location: ExecutionLocation = ExecutionLocation.External, declared: ModelTier? = null) =
-            inferTier(ModelInfo(id, tools = tools, context = context, location = location, tier = declared))
+            ModelInfo(id, tools = tools, context = context, location = location, tier = declared)
         val table = listOf(
             tier("any", declared = ModelTier.Mid) to ModelTier.Mid,
             tier("gpt-5.6-sol", tools = false, context = 128_000) to ModelTier.NoTools,
@@ -34,14 +37,14 @@ class ModelProfileTest {
             tier("gpt-5.6-sol", tools = true, context = 400_000) to ModelTier.Frontier,
             tier("custom-model") to ModelTier.Frontier,
         )
-        table.forEachIndexed { i, (actual, expected) -> assertEquals(expected, actual, "row $i") }
+        for ((info, expected) in table + (tier("qwen2.5-7b", tools = false, declared = ModelTier.Frontier) to ModelTier.Frontier)) {
+            test("${info.id} with tools ${info.tools} and declared ${info.tier} resolves to $expected") {
+                assertEquals(expected, inferTier(info))
+            }
+        }
     }
 
-    @Test fun declaredTierBeatsEverythingElse() {
-        assertEquals(ModelTier.Frontier, inferTier(ModelInfo("qwen2.5-7b", tools = false, tier = ModelTier.Frontier)))
-    }
-
-    @Test fun parsesParameterCounts() {
+    test("parses parameter counts") {
         assertEquals(7.0, parameterBillions("qwen2.5-7b"))
         assertEquals(0.6, parameterBillions("qwen3-0.6b"))
         assertEquals(56.0, parameterBillions("mixtral-8x7b"))
@@ -51,7 +54,7 @@ class ModelProfileTest {
         assertNull(parameterBillions("gpt-4o"))
     }
 
-    @Test fun defaultsPerTier() {
+    test("defaults per tier") {
         val micro = ModelProfile.of(ModelTier.Micro)
         assertEquals(PromptStyle.Basic, micro.prompt)
         assertEquals(setOf(ToolGroup.Core), micro.tools.groups)

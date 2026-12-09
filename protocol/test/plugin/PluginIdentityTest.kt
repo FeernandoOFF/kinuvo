@@ -1,5 +1,7 @@
 package kinuvo.protocol.plugin
 
+import de.infix.testBalloon.framework.core.testSuite
+
 import kinuvo.protocol.approval.InteractionId
 import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.approval.PendingInteraction
@@ -8,8 +10,8 @@ import kinuvo.protocol.session.SessionEntry
 import kinuvo.protocol.session.ToolCallId
 import kotlin.test.*
 
-class PluginIdentityTest {
-    @Test fun identitiesAreUnambiguousAndRoundTripWithTranscripts() {
+val PluginIdentityTest by testSuite {
+    test("identities are unambiguous and round trip with transcripts") {
         val first = ToolIdentity(PluginInstanceId("example.plugin", "a/b"), "c")
         val second = ToolIdentity(PluginInstanceId("example.plugin", "a"), "b/c")
         assertNotEquals(first.key, second.key)

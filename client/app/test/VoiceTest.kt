@@ -1,12 +1,16 @@
 package kinuvo.app
 
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+import de.infix.testBalloon.framework.core.coroutineContext
+
 import kinuvo.app.session.*
 
-import kotlin.test.Test
 import kotlin.test.assertEquals
 
-class VoiceTest {
-    @Test fun speechChunksKeepWordsAndSurrogatePairsTogether() {
+val VoiceTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    test("speech chunks keep words and surrogate pairs together") {
         val text = "hello ".repeat(60).trim()
         val chunks = speechChunks(text)
         assertEquals(text, chunks.joinToString(" "))
@@ -14,8 +18,8 @@ class VoiceTest {
         val emoji = "a".repeat(239) + "😀 tail"
         assertEquals(emoji, speechChunks(emoji).joinToString(""))
     }
-    @Test
-    fun speaksOnlyFinishedSentences() {
+
+    test("speaks only finished sentences") {
         val text = "Sure. It's 3.5 km away! Want the"
         assertEquals(listOf("Sure.".length, "Sure. It's 3.5 km away!".length), sentenceEnds(text, 0))
         assertEquals(listOf("Sure. It's 3.5 km away!".length), sentenceEnds(text, "Sure.".length))
@@ -23,13 +27,11 @@ class VoiceTest {
         assertEquals(listOf("One\n".length), sentenceEnds("One\nTwo", 0))
     }
 
-    @Test
-    fun readsMarkdownAsPlainText() {
+    test("reads markdown as plain text") {
         assertEquals("Buy milk\nCall Ana, see notes", speakable("- **Buy** milk\n1. Call `Ana`, see [notes](https://x.y)"))
     }
 
-    @Test
-    fun onlyRecentWordsThatArentTheReplyInterruptIt() {
+    test("only recent words that arent the reply interrupt it") {
         val said = words("Sure, the weather in Dublin is mild today with light rain later").toSet()
         assertEquals(false, interrupts("the weather in dublin is mild today", said))
         assertEquals(false, interrupts("sure the whether in dub lynn is mild today with light rain", said))
@@ -37,8 +39,9 @@ class VoiceTest {
         assertEquals(true, interrupts("the weather in dublin wait stop that what about cork", said))
     }
 
-    @Test
-    fun splitsWords() = assertEquals(listOf("hello", "whos", "there"), words("Hello, who's there?"))
+    test("splits words") {
+        assertEquals(listOf("hello", "whos", "there"), words("Hello, who's there?"))
+    }
 }
 
 private open class FakeSpeech : Transcriber {
@@ -53,8 +56,9 @@ private open class FakeSpeech : Transcriber {
     override fun stop() { stops++ }
 }
 
-class DictationTest {
-    @Test fun offlineDictationFinalizesOnToggleAndDropsCallbacksAfterDisposal() {
+
+val DictationTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    test("offline dictation finalizes on toggle and drops callbacks after disposal") {
         var complete: (String) -> Unit = {}
         val speech = object : FakeSpeech() {
             override fun finish(text: String, onFinal: (String) -> Unit, onError: (String) -> Unit) { complete = onFinal }
@@ -75,8 +79,7 @@ class DictationTest {
         dictation.stop()
     }
 
-    @Test
-    fun keepsTheFinalWordsAfterStopping() {
+    test("keeps the final words after stopping") {
         val speech = FakeSpeech()
         val dictation = DictationViewModel(speech)
         dictation.toggle()
@@ -88,8 +91,7 @@ class DictationTest {
         assertEquals(DictationState(), dictation.state.value)
     }
 
-    @Test
-    fun dictationGoesAfterTheDraftAndKeepsEditsMadeMeanwhile() {
+    test("dictation goes after the draft and keeps edits made meanwhile") {
         var draft = DictationDraft("Hi")
         draft = draft.next("Hi", "call me")
         assertEquals("Hi call me", draft.shown)
@@ -101,8 +103,7 @@ class DictationTest {
         assertEquals("Hi, call me later tomorrow at 5", draft.shown)
     }
 
-    @Test
-    fun anErrorReleasesTheMicrophone() {
+    test("an error releases the microphone") {
         val speech = FakeSpeech()
         val dictation = DictationViewModel(speech)
         dictation.toggle()
