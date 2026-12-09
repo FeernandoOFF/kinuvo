@@ -35,7 +35,7 @@ jobs:
             echo 'code=false' >> "$GITHUB_OUTPUT"
           fi
           if ! git cat-file -e "$BASE^{commit}" 2>/dev/null ||
-            git diff --name-only "$BASE" "$HEAD" | grep -qE '^(apps/desktop/(voice|speech)/|client/ui/native/macos/|scripts/(build-local-voice\.sh|build-mac-speech\.sh|build-windows-speech\.ps1|test-voice-worker\.py)$|build-logic/src/main/kotlin/kinuvo\.(native-speech|desktop-resources)\.gradle\.kts$|\.github/(workflows/(ci|release)\.yml|actions/setup-gradle/))'; then
+            git diff --name-only "$BASE" "$HEAD" | grep -qE '^(apps/desktop/(voice|speech)/|client/ui/native/macos/|scripts/(build-local-voice\.sh|build-mac-speech\.sh|build-windows-speech\.ps1|test-voice-worker\.py)$|build-logic/src/main/kotlin/(kinuvo\.(native-speech|desktop-resources)\.gradle\.kts|KinuvoHost\.kt)$|build\.gradle\.kts$|settings\.gradle\.kts$|gradle/wrapper/|gradle\.properties$|\.github/(workflows/(ci|release)\.yml|actions/setup-gradle/))'; then
             echo 'voice=true' >> "$GITHUB_OUTPUT"
           else
             echo 'voice=false' >> "$GITHUB_OUTPUT"
@@ -158,7 +158,7 @@ jobs:
           if-no-files-found: ignore
 
   test:
-    needs: [changes, tests, commits, windows-speech, voice-worker]
+    needs: [changes, tests, commits, packaging, windows-speech, voice-worker]
     if: always()
     runs-on: ubuntu-24.04
     steps:
@@ -169,12 +169,14 @@ jobs:
           COMMITS: ${{ needs.commits.result }}
           WINDOWS_SPEECH: ${{ needs.windows-speech.result }}
           VOICE_WORKER: ${{ needs.voice-worker.result }}
+          PACKAGING: ${{ needs.packaging.result }}
         run: |
           test "$CHANGES" = success
           test "$COMMITS" = success || test "$COMMITS" = skipped
           test "$CODE" = false || test "$TESTS" = success
           test "$WINDOWS_SPEECH" = success || test "$WINDOWS_SPEECH" = skipped
           test "$VOICE_WORKER" = success || test "$VOICE_WORKER" = skipped
+          test "$PACKAGING" = success
 
   secrets:
     needs: changes
