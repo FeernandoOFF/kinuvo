@@ -40,7 +40,7 @@ interface AppUpdates {
     /** The running version as the updater sees it, or null where updates are unsupported. */
     val currentVersion: String?
 
-    /** Checks now instead of at the next interval; ignored while checking, downloading or ready. */
+    /** Checks now instead of at the next interval; ignored while checking, downloading or ready to restart. */
     fun checkNow()
 
     /** Starts downloading the version in [UpdateState.AwaitingApproval]. */

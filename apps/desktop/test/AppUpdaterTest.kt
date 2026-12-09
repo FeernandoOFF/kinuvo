@@ -18,6 +18,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -109,6 +110,25 @@ val AppUpdaterTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertEquals(UpdateState.ReadyToRestart("1.1.0"), updater.until { it is UpdateState.ReadyToRestart })
                     updater.restart()
                     assertEquals("/tmp/update.zip", source.installed)
+                }
+            }
+        }
+
+        test("a waiting major update is replaced by a newer one and survives a failed check") {
+            with(it) {
+                runBlocking<Unit> {
+                    val source = FakeSource(check = UpdateCheck.Found(AvailableUpdate("2.0.0", major = true, handle = Unit)))
+                    val updater = updater(source).also { it.start() }
+                    updater.until { it == UpdateState.AwaitingApproval("2.0.0") }
+                    source.check = UpdateCheck.Failed("offline")
+                    val checks = source.checks
+                    updater.checkNow()
+                    withTimeout(10_000) { while (source.checks == checks) delay(10) }
+                    assertEquals(UpdateState.AwaitingApproval("2.0.0"), updater.state.value)
+                    source.check = UpdateCheck.Found(AvailableUpdate("3.0.0", major = true, handle = Unit))
+                    updater.checkNow()
+                    updater.until { it == UpdateState.AwaitingApproval("3.0.0") }
+                    assertEquals(0, source.downloaded)
                 }
             }
         }

@@ -86,11 +86,13 @@ class AppUpdater(
     private suspend fun check() {
         busy.withLock {
             val now = mutableState.value
-            if (now !is UpdateState.UpToDate && now !is UpdateState.Failed) return
-            mutableState.value = UpdateState.Checking
+            // A major version waiting for a yes keeps being checked, so a newer release replaces it.
+            val awaiting = now is UpdateState.AwaitingApproval
+            if (now !is UpdateState.UpToDate && now !is UpdateState.Failed && !awaiting) return
+            if (!awaiting) mutableState.value = UpdateState.Checking
             when (val result = source.check()) {
                 UpdateCheck.NoUpdate -> mutableState.value = UpdateState.UpToDate
-                is UpdateCheck.Failed -> mutableState.value = UpdateState.Failed(result.message)
+                is UpdateCheck.Failed -> if (!awaiting) mutableState.value = UpdateState.Failed(result.message)
                 is UpdateCheck.Found -> {
                     pending = result.update
                     if (result.update.major) mutableState.value = UpdateState.AwaitingApproval(result.update.version)
