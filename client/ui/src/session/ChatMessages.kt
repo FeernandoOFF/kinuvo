@@ -140,7 +140,7 @@ internal fun Messages(
     val wheelScope = rememberCoroutineScope()
     val density = androidx.compose.ui.platform.LocalDensity.current.density
     val wheel = remember(listState, density) { { dy: Float -> wheelScope.launch { listState.scrollBy(dy * density) }; Unit } }
-    CompositionLocalProvider(LocalHtmlSurfaces provides htmlSurfaces, LocalHtmlHeights provides htmlHeights, LocalSurfaceRenderers provides surfaceRenderers, LocalSurfaceItems provides items, LocalSubAgents provides subAgents, LocalWebWheel provides wheel) {
+    CompositionLocalProvider(LocalHtmlSurfaces provides htmlSurfaces, LocalHtmlHeights provides htmlHeights, LocalSurfaceRenderers provides surfaceRenderers, LocalSurfaceItems provides items, LocalSubAgents provides subAgents, LocalWebWheel provides wheel, LocalImagePreview provides actions.onPreviewImage) {
         Box(modifier.fillMaxWidth()) {
             SelectionContainer {
                 LazyColumn(

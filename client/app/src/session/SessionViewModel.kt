@@ -619,6 +619,11 @@ class SessionViewModel(
         if (id != null && state.value.attachments.none { it.id == id }) loadAttachment(id)
     }
 
+    /** Shows an image that isn't a Session attachment, such as one in Markdown, in the same previewer. */
+    fun previewImage(data: AttachmentData) {
+        state.update { it.copy(downloads = (it.downloads + (data.attachment.id to data)).entries.toList().takeLast(8).associate { e -> e.toPair() }, preview = data.attachment.id) }
+    }
+
     fun saveAttachment(id: String, save: (AttachmentData) -> Unit) {
         viewModelScope.launch { attempt { save(state.value.downloads[id] ?: client.call(Api.Attachment, AttachmentRef(id))) } }
     }
