@@ -140,7 +140,7 @@ sealed interface SessionEntry {
 
     /** An Approval or question was answered: [authority] says who decided, Kinuvo's policy or the harness's own prompt. */
     @Serializable @SerialName("interaction_resolved")
-    data class InteractionResolved(val requestId: String, val summary: String, val decision: String, val answeredBy: String? = null, val authority: InteractionAuthority = InteractionAuthority.Kinuvo, override val writtenAt: Long? = null) : SessionEntry
+    data class InteractionResolved(val requestId: String, val summary: String, val decision: String, val answeredBy: String? = null, val authority: InteractionAuthority = InteractionAuthority.Kinuvo, val toolCallId: String? = null, override val writtenAt: Long? = null) : SessionEntry
 
     /** Stands where entries were dropped, so positions never repeat. */
     @Serializable @SerialName("discarded")

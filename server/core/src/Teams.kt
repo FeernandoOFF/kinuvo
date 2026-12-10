@@ -190,9 +190,9 @@ class Teams internal constructor(
     context(_: Raise<TeamError>)
     suspend fun stop(id: TeamId) { lock.withLock { find(id); turns[id]?.job?.cancel() } }
     context(_: Raise<TeamError>)
-    suspend fun respond(p: TeamRespondParams): Boolean {
+    suspend fun respond(p: TeamRespondParams, deviceId: String? = null): Boolean {
         val pending = lock.withLock { find(p.id); turns[p.id]?.pending?.get(p.requestId) } ?: return false
-        return dispatch.answer(RespondParams(pending.sessionId, p.requestId, p.answer))
+        return dispatch.answer(RespondParams(pending.sessionId, p.requestId, p.answer, deviceId))
     }
 
     suspend fun tools(agent: AgentId, session: SessionId): List<Tool> = lock.withLock {

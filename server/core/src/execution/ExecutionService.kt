@@ -23,9 +23,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.contentOrNull
 
 /** Harness connections, external Agents, remote links and the Agent list that merges them with native Agents. */
 class ExecutionService internal constructor(
@@ -81,20 +78,13 @@ class ExecutionService internal constructor(
     /** Deciding any Approval takes management access, however the answer is shaped. */
     context(_: Raise<AccessError>)
     suspend fun respond(answer: RespondParams, management: Boolean, deviceId: String? = null): Boolean {
-        val externalSession = external.owns(answer.sessionId)
-        val pending = if (externalSession) external.snapshot(answer.sessionId).pending else harness.log.pending(answer.sessionId)
-        val request = pending.firstOrNull { it.id == answer.requestId }
         if (!management) {
+            val pending = if (external.owns(answer.sessionId)) external.snapshot(answer.sessionId).pending else harness.log.pending(answer.sessionId)
             val approving = answer.answer is InteractionAnswer.Approval ||
-                request is PendingInteraction.Approval || request is PendingInteraction.HarnessApproval
+                pending.any { p -> p.id == answer.requestId && (p is PendingInteraction.Approval || p is PendingInteraction.HarnessApproval) }
             if (approving) raise(AccessError.ManagementRequired)
         }
-        return dispatch.answer(answer).also { answered ->
-            if (answered && request != null) {
-                val authority = if (externalSession || request is PendingInteraction.HarnessApproval) InteractionAuthority.Harness else InteractionAuthority.Kinuvo
-                harness.log.appendToOwner(answer.sessionId, SessionEntry.InteractionResolved(answer.requestId.value, request.summary(), answer.answer.decision(), deviceId, authority))
-            }
-        }
+        return dispatch.answer(answer.copy(answeredBy = deviceId))
     }
 
     suspend fun grant(grant: ExposureGrant): String {
@@ -234,23 +224,3 @@ class ExecutionService internal constructor(
     }
 }
 
-private fun PendingInteraction.summary(): String = when (this) {
-    is PendingInteraction.Approval -> reason ?: toolCallName
-    is PendingInteraction.Questions -> title ?: questions.firstOrNull()?.label.orEmpty()
-    is PendingInteraction.HarnessApproval -> title
-    is PendingInteraction.OpenLink -> message
-    is PendingInteraction.Unsupported -> message
-    is PendingInteraction.Connect -> "Connect $server"
-}
-
-private fun InteractionAnswer.decision(): String = when (this) {
-    is InteractionAnswer.Approval -> when (decision) {
-        ApprovalDecision.AllowOnce -> "allow_once"
-        ApprovalDecision.AllowForSession -> "allow_session"
-        ApprovalDecision.AlwaysAllow -> "always_allow"
-        is ApprovalDecision.Deny -> "deny"
-    }
-    is InteractionAnswer.Questions -> if (answers == null) "declined" else "answered"
-    is InteractionAnswer.Harness -> (answer as? JsonPrimitive)?.contentOrNull ?: (answer as? JsonObject)?.let { (it["optionId"] as? JsonPrimitive)?.contentOrNull } ?: "answered"
-    is InteractionAnswer.Connect -> if (connected) "connected" else "not_connected"
-}

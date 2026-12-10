@@ -57,6 +57,7 @@ val SessionLogPathTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 assertEquals(listOf(request.id.value, "allow_once", "Runs a test command"), listOf(decision.requestId, decision.decision, decision.summary))
                 assertEquals(InteractionAuthority.Kinuvo, decision.authority)
                 assertTrue(entries.indexOf(started) < entries.indexOf(decision))
+                assertTrue(entries.indexOf(decision) < entries.indexOfFirst { it is SessionEntry.ToolResult && it.id.value == decision.toolCallId })
             }
         }
     }
@@ -80,7 +81,7 @@ val SessionLogPathTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 assertEquals("fake", started.connectionId)
                 assertEquals(RunEndOutcome.Completed, entries.filterIsInstance<SessionEntry.RunEnded>().single { it.runId == started.runId }.outcome)
                 val decision = entries.filterIsInstance<SessionEntry.InteractionResolved>().single()
-                assertEquals(InteractionAuthority.Harness, decision.authority)
+                assertEquals(InteractionAuthority.Kinuvo, decision.authority)
                 assertEquals("answered", decision.decision)
             }
         }

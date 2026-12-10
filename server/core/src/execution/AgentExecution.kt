@@ -18,6 +18,9 @@ import kinuvo.server.ServerError
 import kinuvo.server.SessionError
 import kinuvo.server.throwing
 import kotlin.uuid.Uuid
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
@@ -114,7 +117,10 @@ class AgentExecution(
     }
 
     private suspend fun release(answer: RespondParams): Boolean {
-        log.pending(answer.sessionId).firstOrNull { it.id == answer.requestId }?.let { if (harness.respondToTool(it, answer.answer)) return true }
+        val request = log.pending(answer.sessionId).firstOrNull { it.id == answer.requestId }
+        // Logged before the tool resumes, so the decision precedes its result.
+        if (request != null) withContext(NonCancellable) { log.appendToOwner(answer.sessionId, request.resolution(answer)) }
+        request?.let { if (harness.respondToTool(it, answer.answer)) return true }
         return forSession(answer.sessionId).answer(answer)
     }
 
@@ -163,4 +169,36 @@ class AgentExecution(
             runs.join(id)
         }
     }
+}
+
+internal fun PendingInteraction.resolution(answer: RespondParams) = SessionEntry.InteractionResolved(
+    id.value, summary(), answer.answer.decision(), answer.answeredBy,
+    if (this is PendingInteraction.HarnessApproval) InteractionAuthority.Harness else InteractionAuthority.Kinuvo,
+    when (this) {
+        is PendingInteraction.Approval -> toolCallId.value
+        is PendingInteraction.Questions -> toolCallId.value
+        is PendingInteraction.Connect -> toolCallId.value
+        else -> null
+    },
+)
+
+private fun PendingInteraction.summary(): String = when (this) {
+    is PendingInteraction.Approval -> reason ?: toolCallName
+    is PendingInteraction.Questions -> title ?: questions.firstOrNull()?.label.orEmpty()
+    is PendingInteraction.HarnessApproval -> title
+    is PendingInteraction.OpenLink -> message
+    is PendingInteraction.Unsupported -> message
+    is PendingInteraction.Connect -> "Connect $server"
+}
+
+private fun InteractionAnswer.decision(): String = when (this) {
+    is InteractionAnswer.Approval -> when (decision) {
+        ApprovalDecision.AllowOnce -> "allow_once"
+        ApprovalDecision.AllowForSession -> "allow_session"
+        ApprovalDecision.AlwaysAllow -> "always_allow"
+        is ApprovalDecision.Deny -> "deny"
+    }
+    is InteractionAnswer.Questions -> if (answers == null) "declined" else "answered"
+    is InteractionAnswer.Harness -> (answer as? JsonPrimitive)?.contentOrNull ?: (answer as? JsonObject)?.let { (it["optionId"] as? JsonPrimitive)?.contentOrNull } ?: "answered"
+    is InteractionAnswer.Connect -> if (connected) "connected" else "not_connected"
 }
