@@ -88,6 +88,11 @@ val SessionDiscoveryTest by testSuite(testConfig = TestConfig.testScope(false)) 
                 assertEquals(4, sent.size)
                 assertTrue(sent.last().voice)
                 assertFalse(sent.last().discovery)
+                val image = AttachmentData(Attachment("image:1", "chart.png", "image/png", 3), "AAAA")
+                existing.previewImage(image)
+                runCurrent()
+                assertEquals("image:1", existing.state.value.preview)
+                assertEquals(image, existing.state.value.downloads["image:1"])
             } finally { store.clear(); server.close(); client.close(); Dispatchers.resetMain() }
         }
     }

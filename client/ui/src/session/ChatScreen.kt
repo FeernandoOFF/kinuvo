@@ -189,6 +189,7 @@ fun ChatScreen(
                 onLoadAttachment = session::loadAttachment,
                 onSaveAttachment = { session.saveAttachment(it, saveAttachment) },
                 onPreviewAttachment = session::preview,
+                onPreviewImage = session::previewImage,
                 downloads = current.downloads,
                 onConfigure = session::configure,
                 onRefreshModels = { session.loadModels(true) },
@@ -258,6 +259,8 @@ class ChatActions(
     val onSaveAttachment: (String) -> Unit = {},
     /** Opens an attachment full screen; null closes it. */
     val onPreviewAttachment: (String?) -> Unit = {},
+    /** Opens an image shown in Markdown full screen, like an attachment. */
+    val onPreviewImage: (kinuvo.protocol.session.AttachmentData) -> Unit = {},
     val downloads: Map<String, kinuvo.protocol.session.AttachmentData> = emptyMap(),
     val onConfigure: (SessionSettings) -> Unit = {},
     val onRefreshModels: () -> Unit = {},

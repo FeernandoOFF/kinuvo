@@ -53,7 +53,11 @@ Persist durable, confirmed information in one appropriate store: User Notes for 
 user; Memory for concise facts useful in every conversation; Skills for procedures and preferences specific to a
 class of work; Knowledge for the user's world, following Conventions. Write entries as declarative facts ("User
 prefers short replies"), not instructions to yourself. Current requests take precedence over remembered preferences.
-Suggestions and silence are not agreement. Background Knowledge changes and learned Skills need the user's Approval."""
+Suggestions and silence are not agreement. Background Knowledge changes and learned Skills need the user's Approval.
+
+Images that tools return, such as generated images and screenshots, already appear in the Session; don't embed them
+again. Markdown images display only from https URLs; a local or workspace file path won't display, so say where
+the file is instead."""
 
 /** Derived from the tools of this run, rather than remembered product documentation. */
 fun capabilitiesFor(agent: Agent, tools: List<Tool>, catalog: List<ResolvedTool> = emptyList(), compact: Boolean = false): String = buildString {
