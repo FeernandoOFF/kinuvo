@@ -20,6 +20,7 @@ import kotlinx.io.files.Path
 import kotlinx.io.files.SystemTemporaryDirectory
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.uuid.Uuid
@@ -188,6 +189,16 @@ val RunInboxTest by testSuite(testConfig = TestConfig.testScope(false)) {
             inbox.owe(agent, session, listOf("child:1"))
             inbox.requeue(agent, session, listOf(queued("y")))
             assertEquals(emptyList(), journal.load())
+        }
+
+        test("vetoed attempts slow delivery down but never warn the Session; a real failure does, once") {
+            val backoff = Backoff(DeliveryRetry(first = 1, cap = 4, slow = 100, failures = 2))
+            assertEquals(listOf(false, false, false, false), List(4) { backoff.failed(veto = true) })
+            assertEquals(100, backoff.delay)
+            assertTrue(backoff.failed(veto = false))
+            assertFalse(backoff.failed(veto = false))
+            assertTrue(backoff.reset())
+            assertEquals(0, backoff.delay)
         }
     }
 }

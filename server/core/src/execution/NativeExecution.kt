@@ -57,7 +57,8 @@ class NativeExecution(
     private class ChildReport(val agent: Agent, val take: suspend () -> SubAgentWake?, val restore: suspend (SubAgentWake, Exception?) -> Boolean)
     private val inbox = RunInbox<Pending, ChildReport>(journal)
     internal var takeRetryWakes: suspend (SessionId) -> List<SubAgentWake> = { emptyList() }
-    private val pumping = mutableSetOf<SessionId>()
+    /** Each running pump's retry state, so a new trigger can cut its wait short. */
+    private val pumping = mutableMapOf<SessionId, Backoff>()
     /** Sessions whose next queued message waits for its model or attachments to be ready; see [retry]. */
     private val blocked = mutableSetOf<SessionId>()
     /** Set as the Server shuts down, so no queued message starts a run that would only be cut short. */
@@ -137,14 +138,14 @@ class NativeExecution(
     }
 
     private fun pump(session: SessionId) {
-        if (!pumping.add(session)) return
+        pumping[session]?.let { it.kick(); return }
+        val backoff = Backoff(retry).also { pumping[session] = it }
         scope.launch {
-            val backoff = Backoff(retry)
             try {
                 while (true) {
                     runs.join(session)
                     harness.interactions.awaitClear(session)
-                    if (backoff.delay > 0) delay(backoff.delay)
+                    backoff.await()
                     val started = try { deliveryLock.withLock {
                         if (closing) return@withLock false
                         if (runs.isActive(session) || harness.interactions.open(session)) return@withLock true
@@ -205,11 +206,11 @@ class NativeExecution(
                     catch (e: Exception) {
                         // E.g. its journal couldn't be written: the message stays queued, so try again a little later.
                         if (inbox.closed(session)) break
-                        if (backoff.failed(counted = e !is VetoedRun)) {
+                        if (backoff.failed(veto = e is VetoedRun)) {
                             log.error(e) { "Queued delivery in Session $session keeps failing; retrying every ${retry.slow}ms" }
                             inbox.agent(session)?.let { a -> try { harness.log.deliveryStalled(a, session, e) } catch (n: Exception) { log.warn(n) { "Stalled delivery notice not saved" } } }
                         }
-                        log.warn(e) { "Queued delivery failed in Session $session; retrying in ${backoff.delay}ms" }
+                        log.warn { "Queued delivery failed in Session $session; retrying in ${backoff.delay}ms: ${e.message}" }
                         continue
                     }
                     if (backoff.reset()) log.info { "Queued delivery in Session $session recovered" }

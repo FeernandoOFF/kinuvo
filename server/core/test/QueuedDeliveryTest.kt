@@ -337,6 +337,26 @@ val QueuedDeliveryTest by testSuite(testConfig = TestConfig.testScope(false)) {
             }
         }
 
+        test("a new send cuts a slow retry's wait short") {
+            with(it) {
+                retry = DeliveryRetry(first = 5, cap = 10, slow = 60_000, failures = 2)
+                exercise { native, started, release, _, session ->
+                    native.send(SendParams(agent, session, "first"))
+                    started.receive()
+                    native.send(SendParams(agent, session, "waiting", delivery = SendDelivery.Queue))
+                    failing = true
+                    release.send(Unit)
+                    withTimeout(5_000) { while (entries(session).none { it is SessionEntry.Notice && it.code == "warning" }) delay(10) }
+                    failing = false
+                    native.send(SendParams(agent, session, "next", delivery = SendDelivery.Queue))
+                    assertEquals("waiting", started.receive())
+                    release.send(Unit)
+                    assertEquals("next", started.receive())
+                    release.send(Unit)
+                }
+            }
+        }
+
         test("a Stop whose pause can't be journalled still stops the run and pauses until a restart") {
             with(it) {
                 exercise { native, started, _, runs, session ->

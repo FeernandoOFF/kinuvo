@@ -59,7 +59,8 @@ class AgentExecution(
     private val delivery = Mutex()
     /** Orders a Stop's pause against the pump taking and starting a queued message. */
     private val admission = Mutex()
-    private val pumping = mutableSetOf<SessionId>()
+    /** Each running pump's retry state, so a new trigger can cut its wait short. */
+    private val pumping = mutableMapOf<SessionId, Backoff>()
     /** Set as the Server shuts down, so queued messages stay journalled instead of racing closing harnesses. */
     @Volatile private var closing = false
     internal var retry = DeliveryRetry()
@@ -157,14 +158,14 @@ class AgentExecution(
 
     /** Delivers [id]'s wake, then its queued messages, each once the external harness is idle with nothing to answer. */
     private fun pump(agent: AgentId, id: SessionId) {
-        if (!pumping.add(id)) return
+        pumping[id]?.let { it.kick(); return }
+        val backoff = Backoff(retry).also { pumping[id] = it }
         scope.launch {
-            val backoff = Backoff(retry)
             try {
                 while (true) {
                     external.join(id)
                     harness.interactions.awaitClear(id)
-                    if (backoff.delay > 0) delay(backoff.delay)
+                    backoff.await()
                     val more = try { management.withLock {
                         if (closing) return@withLock false
                         if (external.isActive(id) || harness.interactions.open(id)) return@withLock true
@@ -204,11 +205,11 @@ class AgentExecution(
                     } } catch (e: CancellationException) { throw e }
                     catch (e: Exception) {
                         if (inbox.closed(id)) break
-                        if (backoff.failed(counted = e !is VetoedRun)) {
+                        if (backoff.failed(veto = e is VetoedRun)) {
                             logger.error(e) { "Queued delivery in Session $id keeps failing; retrying every ${retry.slow}ms" }
                             agent?.let { a -> try { harness.log.deliveryStalled(a, id, e) } catch (n: Exception) { logger.warn(n) { "Stalled delivery notice not saved" } } }
                         }
-                        logger.warn(e) { "Queued delivery failed in Session $id; retrying in ${backoff.delay}ms" }
+                        logger.warn { "Queued delivery failed in Session $id; retrying in ${backoff.delay}ms: ${e.message}" }
                         continue
                     }
                     if (backoff.reset()) logger.info { "Queued delivery in Session $id recovered" }

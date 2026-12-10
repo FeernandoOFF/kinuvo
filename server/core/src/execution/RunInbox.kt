@@ -18,6 +18,8 @@ import kinuvo.server.plugin.readTextOrNull
 import kinuvo.server.plugin.writeAtomically
 import co.touchlab.stately.concurrency.Lock
 import co.touchlab.stately.concurrency.withLock
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.files.Path
 import kotlin.uuid.Uuid
 import kotlinx.io.files.SystemFileSystem
@@ -208,7 +210,7 @@ class RunInbox<T, W>(private val journal: InboxJournal) {
         box.written = record
     } }
 
-    /** Settles [session]'s journal against its [log]: claims its runs took are acked, the rest queued again, reported results forgotten. */
+    /** Settles [session]'s journal against its [log]: claims its runs took are acked, the rest queued again reported results forgotten. */
     fun reconcile(session: SessionId, log: List<SessionEntry>) {
         val reported = reportedChildren(log)
         change(null, session, create = false) {
@@ -320,22 +322,31 @@ internal suspend fun SessionLog.queuedFailed(agent: AgentId, session: SessionId,
 /** How a pump retries delivery that keeps failing: doubling from [first] to [cap], then every [slow] after [failures] in a row. */
 internal data class DeliveryRetry(val first: Long = 1_000, val cap: Long = 30_000, val slow: Long = 300_000, val failures: Int = 8)
 
-/** One pump's retry state under [retry]; vetoed runs back off without counting toward slow retries. */
+/** One pump's retry state under [retry]; a [kick], e.g. a new send or a run's end, cuts the current wait short. */
 internal class Backoff(private val retry: DeliveryRetry) {
     var delay = 0L; private set
     private var failed = 0
+    private var warned = false
+    @Volatile private var kicked = CompletableDeferred<Unit>()
     val slow get() = failed > retry.failures
 
-    /** Counts a failure and returns whether it just entered slow retries. */
-    fun failed(counted: Boolean): Boolean {
-        val was = slow
-        if (counted) failed++
+    /** Counts a failure; returns whether to warn the Session that delivery slowed down, once, and never for a [veto]. */
+    fun failed(veto: Boolean): Boolean {
+        failed++
         delay = if (slow) retry.slow else (delay * 2).coerceIn(retry.first, retry.cap)
-        return slow && !was
+        return (slow && !veto && !warned).also { if (it) warned = true }
     }
 
     /** Resets after a delivery step went through; returns whether it was retrying slowly. */
-    fun reset(): Boolean = slow.also { delay = 0; failed = 0 }
+    fun reset(): Boolean = slow.also { delay = 0; failed = 0; warned = false }
+
+    /** Waits out [delay], or less if kicked. */
+    suspend fun await() {
+        if (delay > 0) withTimeoutOrNull(delay) { kicked.await() }
+        kicked = CompletableDeferred()
+    }
+
+    fun kick() { kicked.complete(Unit) }
 }
 
 /** An observer vetoed a queued message's run, e.g. its parent was stopped; it stays queued. */
