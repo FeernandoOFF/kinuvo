@@ -24,6 +24,7 @@ class FileAttachments(private val dir: Path) {
             bytes.decodeToString(throwOnInvalidSequence = true)
             require(0.toByte() !in bytes) { "This file isn't plain text" }
         }
+        if (mime == "video/mp4") require(bytes.size >= 12 && bytes.copyOfRange(4, 8).decodeToString() == "ftyp") { "This file isn't an MP4 video" }
         if (mime == "application/pdf") require(bytes.take(5).toByteArray().decodeToString() == "%PDF-") { "This file isn't a PDF" }
         if (mime == "image/webp") require(bytes.size >= 12 && bytes.copyOfRange(0, 4).decodeToString() == "RIFF" && bytes.copyOfRange(8, 12).decodeToString() == "WEBP") { "This file isn't a WebP image" }
         val a = Attachment(Uuid.random().toString(), p.name, mime, bytes.size)

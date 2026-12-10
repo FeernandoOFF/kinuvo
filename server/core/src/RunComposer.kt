@@ -270,6 +270,7 @@ class RunComposer internal constructor(
         val attachments = ATTACHMENT_MIME_TYPES.associateWith { mime ->
             when {
                 ServerFeature.Attachments !in server.features -> CapabilityState.unsupported("Attachments are not installed on this Server")
+                attachmentInput(mime) == "video" -> chat
                 attachmentInput(mime) != "file" -> input(attachmentInput(mime))
                 mime in fileTypes -> chat
                 else -> CapabilityState.unsupported("This file type isn't supported by this provider and model")

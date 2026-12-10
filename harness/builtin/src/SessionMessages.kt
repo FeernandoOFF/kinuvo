@@ -51,7 +51,7 @@ class SessionMessages(private val model: AgentModel, private val imageReferences
         if (entry is SessionEntry.ToolCall && entry.parent != null || entry is SessionEntry.ToolResult && entry.parent != null) return@flatMap emptyList()
         if (entry is SessionEntry.Compaction) return@flatMap messages(entry.history)
         val toolFiles = (entry as? SessionEntry.ToolResult)?.attachments.orEmpty()
-            .filter { model.attachments != null || !it.mimeType.startsWith("image/") }
+            .filter { !it.mimeType.startsWith("video/") && (model.attachments != null || !it.mimeType.startsWith("image/")) }
         val block = prompt("session") {
             when (entry) {
                 is SessionEntry.Context -> system(entry.content)
@@ -59,7 +59,7 @@ class SessionMessages(private val model: AgentModel, private val imageReferences
                 is SessionEntry.AssistantMessage -> assistant(entry.text)
                 is SessionEntry.ToolCall -> toolCall(MessagePart.Tool.Call(entry.id.value, entry.name, entry.args))
                 is SessionEntry.ToolResult -> toolResult(MessagePart.Tool.Result(entry.id.value, entry.name,
-                    entry.output + if (toolFiles.size < entry.attachments.size) "\n(Tool screenshot omitted; use the semantic text.)" else "", entry.isError))
+                    entry.output + if (toolFiles.size < entry.attachments.size) "\n(Some tool attachments are available in the Session.)" else "", entry.isError))
                 is SessionEntry.Reasoning -> if (model.replayReasoning && entry.encrypted != null) reasoning(
                     MessagePart.Reasoning(content = emptyList(), summary = listOf(entry.text), encrypted = entry.encrypted, id = entry.id)
                 )
@@ -101,6 +101,7 @@ class SessionMessages(private val model: AgentModel, private val imageReferences
     private fun entry(message: Message) = entries.lastOrNull { it.first === message }?.second
 
     private fun RequestMessagePartsBuilder.attach(list: List<Attachment>) = list.forEach { a ->
+        if (kinuvo.protocol.session.attachmentInput(a.mimeType) == "video") return@forEach text("\n\n(Video ${a.name} is available in the Session only.)\n\n")
         val bytes = requireNotNull(model.attachments) { "This provider has no attachment storage" }(a)
         val content = AttachmentContent.Binary.Bytes(bytes)
         if (kinuvo.protocol.session.attachmentInput(a.mimeType) == "text") text(
