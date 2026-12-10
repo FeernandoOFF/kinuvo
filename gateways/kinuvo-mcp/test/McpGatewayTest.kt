@@ -62,6 +62,41 @@ val McpGatewayTest by testSuite(testConfig = TestConfig.testScope(false)) {
         }
     }
 
+    test("a late Lost doesn't close a newer execution's lease") {
+        val external = FakeHarness()
+        val agent = AgentId("external")
+        TestServer.start(harnesses = listOf(external), scenario = { externalAgent(external, agent.value) }).use { server ->
+            val id = server.startSession(agent).id
+            val access = McpAccess()
+            val delegate = object : ExecutionFactory {
+                override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope) =
+                    object : ExecutionSession {
+                        override val acceptsMcp = true
+                        override val capabilities = ExecutionCapabilities()
+                        override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance {
+                            assertNotNull(either { access.resolve(requireNotNull(input.mcp).authorization) }.getOrNull()?.run)
+                            return ExecutionAcceptance()
+                        }
+                        override suspend fun cancel() {}
+                        override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
+                    }
+            }
+            val factory = McpExecutionFactory(delegate, server.harness, access) { "http://127.0.0.1" }
+            val config = HarnessConnection("acp", "ACP", ExecutionConnection.Acp(listOf("mock")))
+            val registration = AgentRegistration(agent, "External", "acp")
+            fun state() = ExecutionState(id, sink = object : ExecutionSink {
+                override suspend fun publish(event: AgentEvent) {}
+                override suspend fun commit(entries: List<SessionEntry>) {}
+            })
+            val old = state().let { factory.open(config, registration, it, ExecutionBroker(it), this) }
+            val replacement = state().let { factory.open(config, registration, it, ExecutionBroker(it), this) }
+            try {
+                server.harness.log.publish(agent, id, AgentEvent.ExecutionPhaseChanged(ExecutionPhase.Lost))
+                replacement.prompt(ExecutionInput("still leased"))
+            } finally { old.close(); replacement.close() }
+        }
+    }
+
     test("local management tools are exposed but external identity is excluded") {
         lateinit var agent: Agent
         val external = FakeHarness("external", "External host")

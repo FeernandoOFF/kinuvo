@@ -46,10 +46,9 @@ class McpExecutionFactory(
     }
     private val leases = ConcurrentHashMap<SessionId, Lease>()
     init {
+        // A lost execution closes its own lease in close(): a late Lost names only the Session, not which execution.
         harness.log.onEvent { _, id, event ->
-            if (event is AgentEvent.ExecutionPhaseChanged && event.phase == ExecutionPhase.Lost) {
-                leases.remove(id)?.close()
-            } else if (event is AgentEvent.RunFinished || event is AgentEvent.RunError ||
+            if (event is AgentEvent.RunFinished || event is AgentEvent.RunError ||
                 event is AgentEvent.ExecutionPhaseChanged && event.phase == ExecutionPhase.Idle) {
                 leases[id]?.end()
             }
