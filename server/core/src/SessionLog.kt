@@ -509,7 +509,10 @@ class SessionLog(
 
     suspend fun unsubscribeAll(subscriber: Subscriber) = lock.withLock { removeEverywhere(subscriber) }
 
-    /** Up to [limit] entries before seq [before]. Entries never change, so this needs no lock. */
+    /**
+     * Entries before seq [before] holding up to [limit] a client shows. Read without the lock: a page read during a
+     * [truncate] may still show entries it discards, and the resync snapshot that follows replaces them.
+     */
     suspend fun history(agentId: AgentId, sessionId: SessionId, before: Int, limit: Int): List<SessionChange.Entry> {
         // Reads the whole file for one page; a DB fetches just the range.
         val entries = store.entries(agentId, sessionId)
@@ -545,6 +548,13 @@ class SessionLog(
     }
 }
 
+/** Whether chats show [this]; entries the client's chat leaves out don't count toward a window's limit. */
+private val SessionEntry.shownInChat get() = !isRecord && when (this) {
+    is SessionEntry.Discarded, is SessionEntry.Context, is SessionEntry.Started, is SessionEntry.Settings, is SessionEntry.Details,
+    is SessionEntry.Measurement, is SessionEntry.Outcome, is SessionEntry.ContextHandoff, is SessionEntry.Unknown -> false
+    else -> true
+}
+
 /** How many entries, shown or not, a window may hold per entry it shows. */
 private const val RAW_WINDOW = 4
 
@@ -552,7 +562,7 @@ private const val RAW_WINDOW = 4
 private fun windowStart(entries: List<SessionEntry>, end: Int, limit: Int): Int {
     var shown = 0
     var i = end
-    while (i > 0 && shown < limit && end - i < limit.toLong() * RAW_WINDOW) { i--; if (entries[i] !is SessionEntry.Discarded && !entries[i].isRecord) shown++ }
+    while (i > 0 && shown < limit && end - i < limit.toLong() * RAW_WINDOW) { i--; if (entries[i].shownInChat) shown++ }
     return i
 }
 
