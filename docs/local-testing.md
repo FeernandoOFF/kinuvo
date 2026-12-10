@@ -81,7 +81,7 @@ Each adapter must be on `PATH` and signed in (`claude`, `codex login`); a missin
 one is skipped. It uses your subscription, so run it by hand only, never in CI:
 
 ```sh
-KINUVO_LIVE_ACP=1 ./gradlew :testing:server-testing:test --tests 'kinuvo.testing.server.LiveAcpTest*'
+KINUVO_LIVE_ACP=1 ./gradlew :testing:server-testing:test --tests 'kinuvo.testing.server.LiveAcpTest*' --rerun
 ```
 
 ```sh
