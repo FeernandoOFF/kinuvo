@@ -29,6 +29,8 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.ListSerializer
+import kinuvo.server.execution.ExecutionRecovery
+import kinuvo.server.execution.ExecutionRecoveryStore
 import kinuvo.server.execution.MemoryExecutionRecovery
 import kinuvo.testing.harness.TemporaryDirectories
 import kotlinx.io.files.Path
@@ -378,8 +380,8 @@ val SessionLogPathTest by testSuite(testConfig = TestConfig.testScope(false)) {
     test("a reset whose intent can't be saved is refused and leaves the Session resumable", testConfig = TestConfig.testScope(true)) {
         val saved = MemoryExecutionRecovery()
         var failing = false
-        val recovery = object : kinuvo.server.execution.ExecutionRecoveryStore by saved {
-            override fun save(record: kinuvo.server.execution.ExecutionRecovery) { check(!failing || record.handoff == null) { "disk full" }; saved.save(record) }
+        val recovery = object : ExecutionRecoveryStore by saved {
+            override fun save(record: ExecutionRecovery) { check(!failing || record.handoff == null) { "disk full" }; saved.save(record) }
         }
         val harness = FakeHarness("fake", capabilities = customModes)
         val server = TestServer.start(harnesses = listOf(harness), recovery = recovery, scenario = { externalAgent(harness, "ext", "External") })

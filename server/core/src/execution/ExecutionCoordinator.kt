@@ -54,14 +54,18 @@ class ExecutionCoordinator(
         var cancelled = false
         var rejected = false
         var finishing = false
-        /** Its RunEnded is written or being written, by its finish or by a drain that gave up on it. */
+        /** Its RunEnded is written or being written, by its finish, a failed send or a drain that gave up on it. */
         var sealed = false
+        /** Its terminal phase was published, by its finish or by a drain that gave up on it. */
+        var published = false
         var runId: String? = null
     }
     private val turns = mutableMapOf<SessionId, Turn>()
     /** How long closing waits for an old turn's finish before sealing it itself. */
     internal var drainTimeout = 10.seconds
     internal var onFinish: suspend (AgentId, SessionId, Boolean, String?) -> Unit = { _, _, _, _ -> }
+    /** Test seam: true drops a terminal event before it reaches its turn, as if it never came. */
+    internal var dropsTerminal: (ExecutionPhase) -> Boolean = { false }
 
     internal suspend fun isActive(id: SessionId) = lock.withLock { id in turns }
 
@@ -69,6 +73,7 @@ class ExecutionCoordinator(
 
     @OptIn(DelicateCoroutinesApi::class)
     private suspend fun finish(agent: AgentId, id: SessionId, generation: String, nativeRef: () -> String?, lost: Boolean, terminal: AgentEvent.ExecutionPhaseChanged) {
+        if (dropsTerminal(terminal.phase)) return
         val finishing = lock.withLock {
             // Another generation's turn, or a newer execution: a late terminal event of a replaced one changes neither.
             if (states[id]?.let { it.generation != generation } == true && turns[id]?.generation != generation) return
@@ -81,17 +86,10 @@ class ExecutionCoordinator(
         val (turn, cancelled, rejected) = finishing
         scope.launch(start = CoroutineStart.ATOMIC) {
             try {
-                if (rejected && !cancelled && !lost) return@launch
                 val completion = log.completion(id)
-                val error = (completion as? AgentEvent.RunError)?.message
-                    ?: if (lost) "Harness connection lost" else null
-                onFinish(agent, id, cancelled || (completion as? AgentEvent.RunFinished)?.cancelled == true, error)
-            } finally {
-                // Terminal event before release, so a turn waiting in join() cannot publish Running ahead of it.
+                // The run's outcome is written before onFinish, so a slow onFinish never leaves it to the drain.
                 withContext(NonCancellable) {
-                    turn.runId?.takeIf { lock.withLock { !turn.sealed.also { turn.sealed = true } } }?.let { runId -> runCatching {
-                        val nativeRef = nativeRef()
-                        val completion = log.completion(id)
+                    lock.withLock { turn.runId?.takeUnless { turn.sealed }?.also { turn.sealed = true } }?.let { runId -> runCatching {
                         val outcome = when {
                             cancelled || (completion as? AgentEvent.RunFinished)?.cancelled == true -> RunEndOutcome.Cancelled
                             lost -> RunEndOutcome.Failed("Harness connection lost")
@@ -99,9 +97,19 @@ class ExecutionCoordinator(
                             completion is AgentEvent.RunError -> RunEndOutcome.Failed(completion.message)
                             else -> RunEndOutcome.Completed
                         }
-                        log.appendAll(agent, id, listOf(SessionEntry.RunEnded(runId, outcome, nativeRef = nativeRef)))
+                        log.appendAll(agent, id, listOf(SessionEntry.RunEnded(runId, outcome, nativeRef = nativeRef())))
                     }.onFailure { logger.warn { "run.end.unsaved session=${id.value} run=$runId: ${it.message}" } } }
-                    try { log.publish(agent, id, terminal) } finally { release(id, turn) }
+                }
+                if (rejected && !cancelled && !lost) return@launch
+                val error = (completion as? AgentEvent.RunError)?.message
+                    ?: if (lost) "Harness connection lost" else null
+                onFinish(agent, id, cancelled || (completion as? AgentEvent.RunFinished)?.cancelled == true, error)
+            } finally {
+                // Terminal event before release, so a turn waiting in join() cannot publish Running ahead of it. Checked
+                // after onFinish: a drain that gave up on this turn published already, and a newer execution owns the phase.
+                withContext(NonCancellable) {
+                    val publish = lock.withLock { !turn.published.also { turn.published = true } && states[id].let { it == null || it.generation == generation } }
+                    try { if (publish) log.publish(agent, id, terminal) } finally { release(id, turn) }
                 }
             }
         }
@@ -372,8 +380,8 @@ class ExecutionCoordinator(
             val input = report ?: SessionEntry.UserMessage(p.text, attachments = attachments.map { it.attachment }, voice = p.voice, submissionId = submission, action = p.action)
             val handoff = if (r.handoff != null) buildContextHandoff(log.entries(p.agentId, id).withIndex().toList(), handoffBudget(currentInput = tokens(p.text)), freshSession = true) else null
             // A native session opened by this prompt has no reference yet, so RunEnded's nativeRef may differ from this one.
-            log.appendAll(p.agentId, id, listOf(SessionEntry.RunStarted(submission, kind, r.connection.id, nativeRef = r.externalSessionId)))
             lock.withLock { turn.runId = submission }
+            log.appendAll(p.agentId, id, listOf(SessionEntry.RunStarted(submission, kind, r.connection.id, nativeRef = r.externalSessionId)))
             mutate(id) { current -> current.copy(submissions = current.submissions + (submission to null), inputCheckpoint = input as? SessionEntry.UserMessage, reportCheckpoint = report) }
             log.appendAll(p.agentId, id, listOf(input))
             mutate(id) { it.copy(inputCheckpoint = null, reportCheckpoint = null) }
@@ -419,8 +427,9 @@ class ExecutionCoordinator(
             turn.submitted.complete(true)
         } catch (e: Throwable) {
             withContext(NonCancellable) {
-                val runId = lock.withLock { turn.runId.takeUnless { turn.finishing } }
-                if (runId != null) runCatching { log.appendAll(p.agentId, id, listOf(SessionEntry.RunEnded(runId, RunEndOutcome.Failed(e.message ?: "Send failed"), nativeRef = r.externalSessionId))) }
+                val runId = lock.withLock { turn.runId.takeUnless { turn.finishing || turn.sealed }?.also { turn.sealed = true } }
+                // Only a run whose RunStarted was written gets its end.
+                if (runId != null) runCatching { log.endInterruptedRuns(p.agentId, id, runId = runId, nativeRef = r.externalSessionId, outcome = RunEndOutcome.Failed(e.message ?: "Send failed")) }
                     .onFailure { logger.warn { "run.end.unsaved session=${id.value} run=$runId: ${it.message}" } }
                 release(id, turn)
             }
@@ -528,10 +537,14 @@ class ExecutionCoordinator(
     }
     /** Releases a turn whose finish never came, sealing its run as interrupted unless its finish already did. */
     private suspend fun sealAbandoned(id: SessionId, turn: Turn) {
-        val runId = lock.withLock { turn.runId?.takeIf { !turn.sealed }?.also { turn.sealed = true } }
-        if (runId != null && owns(id)) runCatching { log.endInterruptedRuns(record(id).agentId, id, runId = runId, nativeRef = turn.nativeRef()) }
+        val (runId, publish) = lock.withLock {
+            turn.runId?.takeIf { !turn.sealed }?.also { turn.sealed = true } to !turn.published.also { turn.published = true }
+        }
+        val agent = if (owns(id)) record(id).agentId else null
+        if (runId != null && agent != null) runCatching { log.endInterruptedRuns(agent, id, runId = runId, nativeRef = turn.nativeRef()) }
             .onFailure { logger.warn { "run.end.unsaved session=${id.value} run=$runId: ${it.message}" } }
-        release(id, turn)
+        // Its own finish, if it ever comes, publishes nothing: this Lost is the turn's last word.
+        try { if (publish && agent != null) log.publish(agent, id, AgentEvent.ExecutionPhaseChanged(ExecutionPhase.Lost)) } finally { release(id, turn) }
     }
     /** Closes [id]'s execution, only if it is still [generation] when given, and marks it lost. */
     suspend fun discard(id: SessionId, generation: String? = null) = withContext(NonCancellable) {

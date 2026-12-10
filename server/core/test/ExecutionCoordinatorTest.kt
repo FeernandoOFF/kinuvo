@@ -51,43 +51,64 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
             }
         }
 
-        test("a turn whose finish never comes is sealed once when its execution closes") {
-            with(it) {
-                val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-                try {
-                    val log = SessionLog(InMemoryStore())
-                    val factory = object : ExecutionFactory {
-                        override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession {
-                            state.reference("native-1")
-                            return object : ExecutionSession {
-                                override val capabilities = ExecutionCapabilities(cancel = true)
-                                override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance {
-                                    scope.launch {
-                                        state.boundSink().publish(AgentEvent.ExecutionPhaseChanged(ExecutionPhase.Idle))
-                                        state.update(ExecutionPhase.Idle, "end_turn")
-                                    }
-                                    return ExecutionAcceptance()
+        suspend fun ExecutionCoordinatorTestFixture.stuckTurn(endsItself: Boolean, check: suspend (SessionLog, ExecutionCoordinator, AgentId, SessionId, CompletableDeferred<Unit>) -> Unit) {
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            try {
+                val log = SessionLog(InMemoryStore())
+                val factory = object : ExecutionFactory {
+                    override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession {
+                        state.reference("native-1")
+                        return object : ExecutionSession {
+                            override val capabilities = ExecutionCapabilities(cancel = true)
+                            override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance {
+                                if (endsItself) scope.launch {
+                                    state.boundSink().publish(AgentEvent.ExecutionPhaseChanged(ExecutionPhase.Idle))
+                                    state.update(ExecutionPhase.Idle, "end_turn")
                                 }
-                                override suspend fun cancel() {}
-                                override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
+                                return ExecutionAcceptance()
                             }
+                            override suspend fun cancel() {}
+                            override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
                         }
                     }
-                    val coordinator = ExecutionCoordinator(registry(), factory, scope, log)
-                    val stuck = CompletableDeferred<Unit>()
-                    coordinator.onFinish = { _, _, _, _ -> stuck.await() }
-                    coordinator.drainTimeout = 200.milliseconds
-                    val agent = AgentId("a")
-                    val id = coordinator.send(SendParams(agent, null, "Go")).sessionId
-                    withTimeout(5_000) { while (log.entries(agent, id).none { it is SessionEntry.RunStarted } || !coordinator.isActive(id)) delay(10) }
-                    delay(100)
+                }
+                val coordinator = ExecutionCoordinator(registry(), factory, scope, log)
+                val stuck = CompletableDeferred<Unit>()
+                coordinator.onFinish = { _, _, _, _ -> stuck.await() }
+                coordinator.drainTimeout = 200.milliseconds
+                val agent = AgentId("a")
+                val id = coordinator.send(SendParams(agent, null, "Go")).sessionId
+                withTimeout(5_000) { while (log.entries(agent, id).none { it is SessionEntry.RunStarted } || !coordinator.isActive(id)) delay(10) }
+                delay(100)
+                check(log, coordinator, agent, id, stuck)
+            } finally { scope.cancel() }
+        }
+
+        test("a turn that ended keeps its outcome when only its onFinish is slow") {
+            with(it) {
+                stuckTurn(endsItself = true) { log, coordinator, agent, id, stuck ->
                     coordinator.closeExecution(id)
                     stuck.complete(Unit)
                     delay(200)
-                    val ended = log.entries(agent, id).filterIsInstance<SessionEntry.RunEnded>()
-                    assertEquals(listOf<Any?>(RunEndOutcome.Failed("interrupted"), "native-1"), ended.map { listOf(it.outcome, it.nativeRef) }.single())
+                    val ended = log.entries(agent, id).filterIsInstance<SessionEntry.RunEnded>().single()
+                    assertEquals(listOf<Any?>(RunEndOutcome.Completed, "native-1"), listOf(ended.outcome, ended.nativeRef))
                     assertFalse(coordinator.isActive(id))
-                } finally { scope.cancel() }
+                }
+            }
+        }
+
+        test("a turn whose terminal event never comes is sealed as interrupted once when its execution closes") {
+            with(it) {
+                stuckTurn(endsItself = false) { log, coordinator, agent, id, _ ->
+                    val phases = mutableListOf<ExecutionPhase>()
+                    log.onEvent { _, _, event -> if (event is AgentEvent.ExecutionPhaseChanged) synchronized(phases) { phases += event.phase } }
+                    coordinator.dropsTerminal = { true }
+                    coordinator.closeExecution(id)
+                    val ended = log.entries(agent, id).filterIsInstance<SessionEntry.RunEnded>().single()
+                    assertEquals(listOf<Any?>(RunEndOutcome.Failed("interrupted"), "native-1"), listOf(ended.outcome, ended.nativeRef))
+                    assertEquals(listOf(ExecutionPhase.Lost), synchronized(phases) { phases.toList() })
+                    assertFalse(coordinator.isActive(id))
+                }
             }
         }
 
