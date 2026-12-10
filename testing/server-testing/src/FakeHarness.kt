@@ -48,6 +48,10 @@ class FakeHarness(
     val connection = HarnessConnection(id, name, ExecutionConnection.Acp(command))
     val sessions = CopyOnWriteArrayList<FakeExternalSession>()
     val probes = AtomicInteger()
+    /** The native reference each open was asked to resume; null opens a fresh native session. */
+    val opened = CopyOnWriteArrayList<String?>()
+    /** Opens left to fail, e.g. to test a fresh session that can't start. */
+    val failingOpens = AtomicInteger()
 
     override suspend fun probe(config: HarnessConnection): ExecutionProbe {
         probes.incrementAndGet()
@@ -56,9 +60,13 @@ class FakeHarness(
 
     override suspend fun open(
         config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope,
-    ): ExecutionSession = FakeExternalSession(capabilities, state, broker, scope, turn, refusedOptions).also {
-        state.reference("fake-${sessions.size + 1}")
-        sessions += it
+    ): ExecutionSession {
+        opened += state.snapshot().externalSessionId
+        check(failingOpens.getAndUpdate { maxOf(0, it - 1) } == 0) { "Fake harness failed to open" }
+        return FakeExternalSession(capabilities, state, broker, scope, turn, refusedOptions).also {
+            state.reference("fake-${sessions.size + 1}")
+            sessions += it
+        }
     }
 }
 

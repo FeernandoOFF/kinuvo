@@ -221,7 +221,8 @@ class ExecutionCoordinator(
     suspend fun resume(id: SessionId): ExecutionSnapshot {
         val old = record(id)
         if (!old.lost || old.closed || old.archived) raise(SessionError.CannotResume)
-        requireNotNull(old.externalSessionId)
+        // Without a native reference the harness starts a fresh session, told the history by a handoff.
+        if (old.externalSessionId == null) mutate(id) { it.copy(handoff = true) }
         check(old.connection == registry.configured(old.agentId) && old.registration == registry.registration(old.agentId)) { "Execution configuration changed" }
         discard(id)
         sealInterrupted(id)
@@ -236,7 +237,7 @@ class ExecutionCoordinator(
         var revision = 0L
         var draftFlush: Job? = null
         var written = TimeSource.Monotonic.markNow()
-        suspend fun persist() { r = mutate(id) { r.copy(submissions = it.submissions, acceptedSubmissions = it.acceptedSubmissions, inputCheckpoint = it.inputCheckpoint, reportCheckpoint = it.reportCheckpoint, archived = it.archived, closed = it.closed) }; written = TimeSource.Monotonic.markNow() }
+        suspend fun persist() { r = mutate(id) { r.copy(submissions = it.submissions, acceptedSubmissions = it.acceptedSubmissions, inputCheckpoint = it.inputCheckpoint, reportCheckpoint = it.reportCheckpoint, archived = it.archived, closed = it.closed, handoff = it.handoff) }; written = TimeSource.Monotonic.markNow() }
         val sink = object : ExecutionSink {
             override suspend fun publish(event: AgentEvent) {
                 revision++
@@ -343,11 +344,15 @@ class ExecutionCoordinator(
             state.begin()
             state.boundSink().publish(AgentEvent.ExecutionPhaseChanged(ExecutionPhase.Running))
             val input = report ?: SessionEntry.UserMessage(p.text, attachments = attachments.map { it.attachment }, voice = p.voice, submissionId = submission, action = p.action)
+            val handoff = if (r.handoff) buildContextHandoff(log.entries(p.agentId, id).withIndex().toList(), handoffBudget(currentInput = tokens(p.text))) else null
+            // A native session opened by this prompt has no reference yet, so RunEnded's nativeRef may differ from this one.
             log.appendAll(p.agentId, id, listOf(SessionEntry.RunStarted(submission, kind, r.connection.id, nativeRef = r.externalSessionId)))
             lock.withLock { turn.runId = submission }
             mutate(id) { current -> current.copy(submissions = current.submissions + (submission to null), inputCheckpoint = input as? SessionEntry.UserMessage, reportCheckpoint = report) }
             log.appendAll(p.agentId, id, listOf(input))
             mutate(id) { it.copy(inputCheckpoint = null, reportCheckpoint = null) }
+            handoff?.takeIf { it.text.isNotEmpty() }?.let { h -> log.appendAll(p.agentId, id, listOf(SessionEntry.ContextHandoff("handoff:$submission", r.connection.id, r.connection.name,
+                resumed = false, itemCount = h.selected.size, fromSeq = h.selected.minOrNull(), toSeq = h.selected.maxOrNull(), omittedCount = h.omitted.size, fallbackReason = "mode_reset"))) }
             if (lock.withLock { turn.cancelled }) {
                 turn.submitted.complete(false)
                 try {
@@ -361,8 +366,10 @@ class ExecutionCoordinator(
             val job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 try {
                     val options = clampModes(r.registration.serverToolAgent(), log.storedSettings(p.agentId, id)).harnessOptions[r.connection.id].orEmpty()
-                    val accepted = session.prompt(ExecutionInput(if (p.voice) "$liveVoiceInstructions\n\n${p.text}" else p.text, attachments, p.action, options = options))
-                    if (lock.withLock { states[id] === state }) mutate(id) { current -> current.copy(submissions = current.submissions + (submission to accepted.messageId), acceptedSubmissions = current.acceptedSubmissions + submission) }
+                    val text = listOfNotNull(handoff?.text?.ifEmpty { null }, liveVoiceInstructions.takeIf { p.voice }, p.text).joinToString("\n\n")
+                    val accepted = session.prompt(ExecutionInput(text, attachments, p.action, options = options))
+                    if (lock.withLock { states[id] === state }) mutate(id) { current -> current.copy(submissions = current.submissions + (submission to accepted.messageId), acceptedSubmissions = current.acceptedSubmissions + submission,
+                        handoff = current.handoff && handoff == null) }
                 } catch (e: Exception) {
                     withContext(NonCancellable) {
                         val rejected = e is ExecutionRejected && report != null
@@ -402,19 +409,55 @@ class ExecutionCoordinator(
         }
         if (turn == null || turn.submitted.await()) session?.cancel()
     }
-    /** [settings] with each saved harness mode no looser than the Session's Risk tolerance under [agent]. */
-    suspend fun clampModes(agent: Agent, settings: SessionSettings): SessionSettings {
+    /**
+     * [settings] with each saved harness mode no looser than the Session's Risk tolerance under [agent]. Refused while
+     * [sessionId] runs when that drops its harness's mode, since the drop restarts the native session.
+     */
+    suspend fun clampModes(agent: Agent, settings: SessionSettings, sessionId: SessionId? = null): SessionSettings {
         if (settings.harnessOptions.isEmpty()) return settings
         val tolerance = Tolerance.of(settings.approvals ?: agent.config.approvals)
         val catalog = registry.catalog().connections.associateBy { it.config.id }
-        return settings.copy(harnessOptions = settings.harnessOptions.mapValues { (id, chosen) ->
+        val clamped = settings.copy(harnessOptions = settings.harnessOptions.mapValues { (id, chosen) ->
             catalog[id]?.let { clampModes(it.config, it.capabilities.options, chosen, tolerance) } ?: chosen
         })
+        check(sessionId == null || !isActive(sessionId) || !dropsMode(sessionId, settings, clamped)) { "Stop the run before lowering the Risk tolerance: it restarts the harness session" }
+        return clamped
+    }
+
+    /** Whether [new] no longer sets a mode [old] set for [id]'s connection, so its native session can't be told to reset it. */
+    private suspend fun dropsMode(id: SessionId, old: SessionSettings, new: SessionSettings): Boolean {
+        if (!owns(id)) return false
+        val connection = record(id).connection.id
+        val modes = registry.catalog().connections.firstOrNull { it.config.id == connection }?.capabilities?.options.orEmpty()
+            .filter { it.category == HarnessOptionCategory.MODE }.map { it.id }.ifEmpty { listOf(HarnessOptionCategory.MODE) }
+        val after = new.harnessOptions[connection].orEmpty()
+        return old.harnessOptions[connection].orEmpty().keys.any { it in modes && it !in after }
+    }
+
+    /**
+     * Replaces [id]'s native session, whose mode can't be reset: forgets its reference durably, so neither resume nor a
+     * restart reopens it, and opens a fresh one if it was open. Its next prompt carries a context handoff.
+     */
+    private suspend fun restartNative(id: SessionId) = withContext(NonCancellable) {
+        val open = lock.withLock { id in live }
+        // Closed first: the old execution's last write would otherwise restore its reference.
+        if (open) discard(id)
+        val r = mutate(id) { it.copy(externalSessionId = null, handoff = true) }
+        log.appendAll(r.agentId, id, listOf(SessionEntry.Notice("restarted:${Uuid.random()}", "harness_session_restarted",
+            "Started a new ${r.connection.name} session because its mode could no longer be reset after the Risk tolerance changed; it gets a summary of earlier messages.")))
+        if (!open) return@withContext
+        try { open(record(id).copy(generation = Uuid.random().toString(), lost = false, failure = null)) }
+        catch (e: Exception) {
+            mutate(id) { it.copy(lost = true) }
+            log.publish(r.agentId, id, AgentEvent.ExecutionPhaseChanged(ExecutionPhase.Lost))
+            logger.warn { "native.restart.failed session=${id.value}: ${e.message}" }
+        }
     }
 
     /** Applies the options for [id]'s connection that changed from [old] to [new] to its open harness session. */
     suspend fun applyOptions(id: SessionId, old: SessionSettings, new: SessionSettings) {
         if (!owns(id)) return
+        if (dropsMode(id, old, new)) return restartNative(id)
         val connection = record(id).connection.id
         val before = old.harnessOptions[connection].orEmpty()
         new.harnessOptions[connection].orEmpty().filter { (option, value) -> before[option] != value }.forEach { (option, value) ->

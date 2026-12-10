@@ -26,6 +26,8 @@ data class ExecutionRecovery(
     val legacyOrder: Long? = null,
     val migrationId: String? = null,
     val reportCheckpoint: SessionEntry.ToolReport? = null,
+    /** The native session was replaced: the next accepted prompt carries a context handoff from the Session log. */
+    val handoff: Boolean = false,
 )
 
 /** Host-supplied atomic persistence; tests need no filesystem or process adapter. */

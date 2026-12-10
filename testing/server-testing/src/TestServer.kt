@@ -16,6 +16,7 @@ import kinuvo.server.ServerInstallation
 import kinuvo.server.ServerRuntime
 import kinuvo.server.execution.ExecutionRegistry
 import kinuvo.server.execution.MemoryExecutionRecovery
+import kinuvo.server.execution.ExecutionRecoveryStore
 import kinuvo.server.execution.RemoteLinks
 import kinuvo.testing.harness.TemporaryDirectories
 import kinuvo.testing.harness.ModelScript
@@ -161,6 +162,7 @@ class TestServer private constructor(
             executionFactory: ((AgentRuntime) -> ExecutionFactory)? = null,
             scenario: suspend Scenario.() -> Unit = {},
             modelDelayMillis: Long = 0,
+            recovery: ExecutionRecoveryStore = MemoryExecutionRecovery(),
         ): TestServer {
             val temporary = TemporaryDirectories()
             val directory = home ?: Path(temporary.create("kinuvo-test-server").toString())
@@ -173,7 +175,6 @@ class TestServer private constructor(
             fun model(): AgentModel = modelScript.model.let { m -> if (modelDelayMillis <= 0) m else m.copy(executor = DelayedExecutor(m.executor, modelDelayMillis)) }
             val harness = AgentRuntime(dependencies, { NativeExecutionFactory(it, models, { model() }).recording(prompts) }, unmanagedModels = true)
             val registry = ExecutionRegistry()
-            val recovery = MemoryExecutionRecovery()
             try {
                 Scenario(harness, directory, registry, recovery).scenario()
                 val auth = DeviceAuth(Path(directory, "server-devices.json"))
