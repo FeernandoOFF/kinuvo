@@ -13,6 +13,8 @@ import kinuvo.protocol.session.SessionEntry
 import kinuvo.protocol.session.SessionInfo
 import kinuvo.protocol.session.SessionOrder
 import kinuvo.protocol.session.SessionStatus
+import kinuvo.protocol.session.identity
+import kinuvo.protocol.session.withWrittenAt
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.session.SessionId
 import kinuvo.protocol.session.ToolCallId
@@ -23,6 +25,18 @@ val ExecutionContractsTest by testSuite {
         assertEquals("""{"type":"builtin"}""", ProtocolJson.encodeToString(ExecutionConnection.serializer(), ExecutionConnection.BuiltIn))
         assertEquals(ExecutionConnection.Acp(listOf("agent")), ProtocolJson.decodeFromString(ExecutionConnection.serializer(), """{"type":"kinuvo.protocol.ExecutionConnection.Acp","command":["agent"]}"""))
         assertEquals(ExecutionConnection.Remote("source"), ProtocolJson.decodeFromString(ExecutionConnection.serializer(), """{"type":"kinuvo.protocol.ExecutionConnection.Remote","serverId":"source"}"""))
+    }
+
+    test("context handoffs and harness options are additive") {
+        val handoff = SessionEntry.ContextHandoff("h", "codex", "Codex", resumed = false, itemCount = 3, fromSeq = 2, toSeq = 9, omittedCount = 4)
+        val json = ProtocolJson.encodeToString(SessionEntry.serializer(), handoff)
+        assertTrue(""""type":"context_handoff"""" in json)
+        assertEquals(handoff, ProtocolJson.decodeFromString(SessionEntry.serializer(), json))
+        assertEquals(kinuvo.protocol.session.SessionEntryIdentity("context_handoff", "h"), handoff.identity())
+        assertEquals(5L, handoff.withWrittenAt(5L).writtenAt)
+        assertEquals(ExecutionCapabilities(resume = true), ProtocolJson.decodeFromString(ExecutionCapabilities.serializer(), """{"resume":true}"""))
+        val option = HarnessConfigOption("mode", "Mode", HarnessOptionCategory.MODE, listOf(HarnessOptionValue("default", "Manual")), "default")
+        assertEquals(option, ProtocolJson.decodeFromString(HarnessConfigOption.serializer(), ProtocolJson.encodeToString(HarnessConfigOption.serializer(), option)))
     }
 
     test("notices and normalized prompts round trip") {

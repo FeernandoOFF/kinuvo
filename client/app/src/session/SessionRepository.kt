@@ -602,7 +602,7 @@ private fun SessionData.chatItems(): List<ChatItem> {
                 entry.code == "warning" -> items += ChatItem.Error(key("notice-${entry.id}", seq), "⚠ ${entry.message}")
                 entry.child == null -> items += ChatItem.Notice(key("notice-${entry.id}", seq), entry.code, entry.message, SessionData(agentId, entries = entry.draft).items)
             }
-            is SessionEntry.Started, is SessionEntry.Settings, is SessionEntry.Details, is SessionEntry.Context, is SessionEntry.Outcome -> Unit
+            is SessionEntry.Started, is SessionEntry.Settings, is SessionEntry.Details, is SessionEntry.Context, is SessionEntry.Outcome, is SessionEntry.ContextHandoff -> Unit
         }
     }
     live.pending.forEach { request ->

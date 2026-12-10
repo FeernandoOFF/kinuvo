@@ -55,9 +55,9 @@ fun parseTaskPrompt(text: String): Pair<String, String>? =
 
 private val TASK_PROMPT = Regex("""^\[Task ([^\]]+)\] ([^\n]*)""")
 
-/** A Session's own model, reasoning effort and risk tolerance; null fields follow the Agent's. */
+/** A Session's own model, reasoning effort, risk tolerance and Harness connection; null fields follow the Agent's. */
 @Serializable
-data class SessionSettings(val model: String? = null, val reasoning: String? = null, val approvals: String? = null, val provider: String? = null)
+data class SessionSettings(val model: String? = null, val reasoning: String? = null, val approvals: String? = null, val provider: String? = null, val connectionId: String? = null)
 
 /** [Waiting]: a run is paused on an Approval or an `ask_user` form. */
 @Serializable
@@ -84,6 +84,24 @@ sealed interface SessionEntry {
 
     @Serializable @SerialName("context_break")
     data class ContextBreak(override val writtenAt: Long? = null) : SessionEntry
+
+    /**
+     * A harness switch and the context handed to [toConnectionId]: [itemCount] items from seq [fromSeq] to [toSeq],
+     * [omittedCount] left out. [resumed] when its native session resumed; [fallbackReason] when resume failed.
+     */
+    @Serializable @SerialName("context_handoff")
+    data class ContextHandoff(
+        val id: String,
+        val toConnectionId: String,
+        val toHarnessName: String,
+        val resumed: Boolean,
+        val itemCount: Int,
+        val fromSeq: Int? = null,
+        val toSeq: Int? = null,
+        val omittedCount: Int = 0,
+        val fallbackReason: String? = null,
+        override val writtenAt: Long? = null,
+    ) : SessionEntry
 
     /** Instructions frozen at Session start (Identity, Soul, Memory, User Notes). */
     @Serializable @SerialName("started")
@@ -174,12 +192,14 @@ fun SessionEntry.identity(): SessionEntryIdentity? = when (this) {
     is SessionEntry.ToolCall -> SessionEntryIdentity("tool_call", id.value)
     is SessionEntry.ToolResult -> SessionEntryIdentity("tool_result", id.value)
     is SessionEntry.Notice -> SessionEntryIdentity("notice", id)
+    is SessionEntry.ContextHandoff -> SessionEntryIdentity("context_handoff", id)
     is SessionEntry.ToolReport -> children.firstOrNull()?.let { SessionEntryIdentity("sub_agent_report", "${it.sessionId.value}:${it.turnId ?: it.callId.value}") }
     else -> null
 }
 
 fun SessionEntry.withWrittenAt(at: Long?): SessionEntry = when (this) {
     is SessionEntry.ContextBreak -> copy(writtenAt = at)
+    is SessionEntry.ContextHandoff -> copy(writtenAt = at)
     is SessionEntry.VoiceCall -> copy(writtenAt = at)
     is SessionEntry.Notice -> copy(writtenAt = at)
     is SessionEntry.Started -> copy(writtenAt = at)
