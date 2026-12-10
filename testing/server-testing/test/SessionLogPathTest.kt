@@ -343,7 +343,7 @@ val SessionLogPathTest by testSuite(testConfig = TestConfig.testScope(false)) {
         }
     }
 
-    test("a reset during a resume in flight never makes the old native session live", testConfig = TestConfig.testScope(true)) {
+    test("a reset during a resume in flight waits for it, then replaces the resumed native session before any prompt", testConfig = TestConfig.testScope(true)) {
         val harness = FakeHarness("fake", capabilities = customModes, turn = dropping)
         val server = TestServer.start(harnesses = listOf(harness), scenario = { externalAgent(harness, "ext", "External") })
         server.use {
@@ -355,20 +355,50 @@ val SessionLogPathTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 awaitCondition("the drop", 5.seconds) { client.phase(session) == ExecutionPhase.Lost }
                 val gate = CompletableDeferred<Unit>()
                 harness.openGates += gate
-                val resuming = async { runCatching { client.call(Api.ResumeExecution, ExecutionRef(session.value)) } }
+                val resuming = async { client.call(Api.ResumeExecution, ExecutionRef(session.value)) }
                 awaitCondition("the resume to be opening", 5.seconds) { harness.opened.size == 2 }
                 assertEquals("fake-1", harness.opened.last())
-                client.lower(agent, session)
+                val lowering = async { client.lower(agent, session) }
                 gate.complete(Unit)
-                assertTrue(resuming.await().isFailure)
-                val fresh = harness.sessions.single { it.previous == null && it !== harness.sessions.first() }
+                resuming.await(); lowering.await()
+                assertEquals(listOf<String?>(null, "fake-1", null), harness.opened)
+                val fresh = harness.sessions.last()
+                assertEquals(null, fresh.previous)
                 val snapshot = client.call(Api.ExecutionSnapshot, ExecutionRef(session.value))
                 assertEquals(ExecutionPhase.Idle, snapshot.phase)
+                assertTrue(snapshot.externalSessionId != null && snapshot.externalSessionId != "fake-1")
                 client.call(Api.Send, SendParams(agent, session, "Second"))
                 awaitCondition("the prompt", 5.seconds) { fresh.prompts.isNotEmpty() }
                 assertTrue(fresh.prompts.single().text.startsWith("<kinuvo_handoff"))
                 assertTrue(harness.sessions.none { it.previous == "fake-1" && it.prompts.isNotEmpty() })
-                assertTrue(snapshot.externalSessionId != null && snapshot.externalSessionId != "fake-1")
+            }
+        }
+    }
+
+    test("a reset whose intent can't be saved is refused and leaves the Session resumable", testConfig = TestConfig.testScope(true)) {
+        val saved = MemoryExecutionRecovery()
+        var failing = false
+        val recovery = object : kinuvo.server.execution.ExecutionRecoveryStore by saved {
+            override fun save(record: kinuvo.server.execution.ExecutionRecovery) { check(!failing || record.handoff == null) { "disk full" }; saved.save(record) }
+        }
+        val harness = FakeHarness("fake", capabilities = customModes)
+        val server = TestServer.start(harnesses = listOf(harness), recovery = recovery, scenario = { externalAgent(harness, "ext", "External") })
+        server.use {
+            withContext(Dispatchers.Default) {
+                val agent = AgentId("ext")
+                val session = server.startSession(agent).id
+                val client = server.client().also { it.connect() }
+                client.looseRun(agent, session)
+                failing = true
+                awaitValue("the reset to be refused", 5.seconds) {
+                    runCatching { client.call(Api.ConfigureSession, ConfigureSessionParams(agent, session, SessionSettings(approvals = "default"))) }
+                        .exceptionOrNull()?.takeUnless { "Stop the run" in it.message.orEmpty() }
+                }
+                failing = false
+                assertEquals("yolo", client.call(Api.Session, SessionParams(agent, session)).settings.harnessOptions["fake"]?.get("mode"))
+                assertEquals(ExecutionPhase.Lost, client.phase(session))
+                client.call(Api.ResumeExecution, ExecutionRef(session.value))
+                assertEquals(ExecutionPhase.Idle, client.phase(session))
             }
         }
     }
