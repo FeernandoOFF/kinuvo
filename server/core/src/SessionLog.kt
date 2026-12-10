@@ -2,6 +2,7 @@ package kinuvo.server
 
 import kinuvo.server.store.Store
 import kinuvo.protocol.session.AgentEvent
+import kinuvo.protocol.session.RunEndOutcome
 import kinuvo.protocol.session.LiveState
 import kinuvo.protocol.approval.PendingInteraction
 import kinuvo.protocol.execution.ExecutionPhase
@@ -365,17 +366,23 @@ class SessionLog(
      * At startup no run can still be active, so a tool call a Session's run never answered (the process restarted
      * mid-turn, e.g. while waiting on an `mcp_login` sign-in) would otherwise stay unresolved forever: no result
      * means no further event ever arrives to tell a client it stopped running. [owned] names Sessions an external
-     * harness already recovers on its own (its own draft/checkpoint bookkeeping handles those).
+     * harness already recovers on its own (its own draft/checkpoint bookkeeping handles those). Any run without its
+     * [SessionEntry.RunEnded], on either path, ends as interrupted.
      */
     suspend fun recoverOrphanedToolCalls(owned: suspend (SessionId) -> Boolean) {
         for (agent in store.agents()) {
             for (info in store.sessions(agent.id)) {
-                if (owned(info.id)) continue
                 val entries = store.entries(agent.id, info.id)
-                val answered = entries.filterIsInstance<SessionEntry.ToolResult>().mapTo(mutableSetOf()) { it.id }
-                val orphaned = entries.filterIsInstance<SessionEntry.ToolCall>().filter { it.parent == null && it.id !in answered }
-                for (call in orphaned)
-                    append(agent.id, info.id, SessionEntry.ToolResult(call.id, call.name, "The Server restarted before this tool call finished.", isError = true, identity = call.identity))
+                if (!owned(info.id)) {
+                    val answered = entries.filterIsInstance<SessionEntry.ToolResult>().mapTo(mutableSetOf()) { it.id }
+                    val orphaned = entries.filterIsInstance<SessionEntry.ToolCall>().filter { it.parent == null && it.id !in answered }
+                    for (call in orphaned)
+                        append(agent.id, info.id, SessionEntry.ToolResult(call.id, call.name, "The Server restarted before this tool call finished.", isError = true, identity = call.identity))
+                }
+                val ended = entries.filterIsInstance<SessionEntry.RunEnded>().mapTo(mutableSetOf()) { it.runId }
+                val unfinished = entries.filterIsInstance<SessionEntry.RunStarted>().filter { it.runId !in ended }
+                if (unfinished.isNotEmpty())
+                    appendAll(agent.id, info.id, unfinished.map { SessionEntry.RunEnded(it.runId, RunEndOutcome.Failed("interrupted")) })
             }
         }
     }

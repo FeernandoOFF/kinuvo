@@ -50,6 +50,7 @@ class ExecutionCoordinator(
         var cancelled = false
         var rejected = false
         var finishing = false
+        var runId: String? = null
     }
     private val turns = mutableMapOf<SessionId, Turn>()
     internal var onFinish: suspend (AgentId, SessionId, Boolean, String?) -> Unit = { _, _, _, _ -> }
@@ -78,6 +79,17 @@ class ExecutionCoordinator(
             } finally {
                 // Terminal event before release, so a turn waiting in join() cannot publish Running ahead of it.
                 withContext(NonCancellable) {
+                    turn.runId?.let { runId -> runCatching {
+                        val completion = log.completion(id)
+                        val outcome = when {
+                            cancelled || (completion as? AgentEvent.RunFinished)?.cancelled == true -> RunEndOutcome.Cancelled
+                            lost -> RunEndOutcome.Failed("Harness connection lost")
+                            rejected -> RunEndOutcome.Failed("Rejected by the harness")
+                            completion is AgentEvent.RunError -> RunEndOutcome.Failed(completion.message)
+                            else -> RunEndOutcome.Completed
+                        }
+                        log.appendAll(agent, id, listOf(SessionEntry.RunEnded(runId, outcome)))
+                    } }
                     try { log.publish(agent, id, terminal) } finally { release(id, turn) }
                 }
             }
@@ -324,6 +336,8 @@ class ExecutionCoordinator(
             state.begin()
             state.boundSink().publish(AgentEvent.ExecutionPhaseChanged(ExecutionPhase.Running))
             val input = report ?: SessionEntry.UserMessage(p.text, attachments = attachments.map { it.attachment }, voice = p.voice, submissionId = submission, action = p.action)
+            log.appendAll(p.agentId, id, listOf(SessionEntry.RunStarted(submission, if (report != null) "report" else "user", r.connection.id, nativeRef = r.externalSessionId)))
+            lock.withLock { turn.runId = submission }
             mutate(id) { current -> current.copy(submissions = current.submissions + (submission to null), inputCheckpoint = input as? SessionEntry.UserMessage, reportCheckpoint = report) }
             log.appendAll(p.agentId, id, listOf(input))
             mutate(id) { it.copy(inputCheckpoint = null, reportCheckpoint = null) }

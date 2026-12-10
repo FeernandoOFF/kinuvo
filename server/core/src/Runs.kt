@@ -16,6 +16,8 @@ import kinuvo.protocol.session.SessionEntry
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.session.SessionId
 import kinuvo.protocol.session.RunId
+import kinuvo.protocol.session.RunEndOutcome
+import kinuvo.protocol.session.RunUsage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -112,11 +114,19 @@ class Runs(private val log: SessionLog, private val scope: CoroutineScope, priva
         try {
             onBegin(agent.id, sessionId, kind)
             reserved()
+            var error: String? = null
+            var usage: RunUsage? = null
             val sink = object : ExecutionSink {
                 override suspend fun publish(event: AgentEvent) {
+                    if (event is AgentEvent.RunError) error = event.message
                     onEvent(event); log.publish(agent.id, sessionId, event); activity.update { a -> a.copy(steps = a.steps + 1) }
                 }
-                override suspend fun commit(entries: List<SessionEntry>) { log.appendAll(agent.id, sessionId, entries) }
+                override suspend fun commit(entries: List<SessionEntry>) {
+                    entries.filterIsInstance<SessionEntry.Measurement>().forEach { m ->
+                        usage = (usage ?: RunUsage()).let { it.copy(inputTokens = it.inputTokens + (m.metrics.inputTokens ?: 0), outputTokens = it.outputTokens + (m.metrics.outputTokens ?: 0)) }
+                    }
+                    log.appendAll(agent.id, sessionId, entries)
+                }
             }
             val state = ExecutionState(sessionId, sink = sink)
             val session = factory.open(BUILT_IN_HARNESS, builtInRegistration(agent), state, ExecutionBroker(state), scope)
@@ -129,10 +139,14 @@ class Runs(private val log: SessionLog, private val scope: CoroutineScope, priva
                     var stopped = false
                     var setupFailed = false
                     var failure: Throwable? = null
+                    var started = false
                     val began = TimeSource.Monotonic.markNow()
                     logger.info { "run.start session=${sessionId.value} agent=${agent.id.value} run=${runId.value}" }
                     try {
                         ensureActive()
+                        val settings = log.session(agent.id, sessionId).settings
+                        log.appendAll(agent.id, sessionId, listOf(SessionEntry.RunStarted(runId.value, kind.name.lowercase(), BUILT_IN_HARNESS.id, model = settings.model)))
+                        started = true
                         session.prompt(input.copy(runId = runId, onSetupFailure = input.onSetupFailure?.let { failed ->
                             { error ->
                                 setupFailed = true
@@ -151,6 +165,14 @@ class Runs(private val log: SessionLog, private val scope: CoroutineScope, priva
                         else logger.info { "run.finish session=${sessionId.value} run=${runId.value} stopped=$stopped duration=${took}ms" }
                         withContext(NonCancellable) {
                             try { session.close() } finally {
+                                if (started) runCatching {
+                                    val outcome = when {
+                                        stopped -> RunEndOutcome.Cancelled
+                                        failure != null || error != null -> RunEndOutcome.Failed(error ?: failure?.message ?: "Run failed")
+                                        else -> RunEndOutcome.Completed
+                                    }
+                                    log.appendAll(agent.id, sessionId, listOf(SessionEntry.RunEnded(runId.value, outcome, usage)))
+                                }.onFailure { logger.warn { "run.end.unsaved session=${sessionId.value} run=${runId.value}: ${it.message}" } }
                                 if (stopped) {
                                     if (log.completion(sessionId) != AgentEvent.RunFinished(runId, cancelled = true))
                                         sink.publish(AgentEvent.RunFinished(runId, cancelled = true))
