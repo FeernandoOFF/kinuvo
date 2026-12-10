@@ -144,6 +144,24 @@ val AcpReducerTest by testSuite(testConfig = TestConfig.testScope(false)) {
             }
         }
 
+        test("tool kind, files and exit code are kept and compaction is noted") {
+            with(it) {
+                val sink = Recording()
+                val reducer = AcpReducer(ExecutionState(SessionId("s"), generation = "g", sink = sink))
+                reducer.submitted()
+                reducer.update(raw("""{"sessionUpdate":"tool_call","toolCallId":"t","title":"make","kind":"execute","locations":[{"path":"/w/Makefile"}]}"""))
+                reducer.update(raw("""{"sessionUpdate":"tool_call_update","toolCallId":"t","status":"failed","rawOutput":{"exit_code":2}}"""))
+                reducer.update(raw("""{"sessionUpdate":"compaction_update","compactionId":"c","status":"completed"}"""))
+                reducer.update(raw("""{"sessionUpdate":"state_update","state":"idle","stopReason":"end_turn"}"""))
+                val batch = sink.batches.single()
+                val result = batch.filterIsInstance<SessionEntry.ToolResult>().single()
+                assertEquals(ToolKind.Execute, result.kind)
+                assertEquals(2, result.exitCode)
+                assertEquals(listOf("/w/Makefile"), batch.filterIsInstance<SessionEntry.ToolCall>().single().files)
+                assertEquals("harness_compacted", batch.filterIsInstance<SessionEntry.Notice>().single().code)
+            }
+        }
+
         test("kinuvo mcp calls and their followup updates are omitted") {
             with(it) {
                 val sink = Recording()

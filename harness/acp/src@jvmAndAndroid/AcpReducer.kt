@@ -58,6 +58,14 @@ internal class AcpReducer(private val state: ExecutionState,
             }
             return@withLock
         }
+        if (kind == "compaction_update") {
+            val update = raw["update"] as? JsonObject ?: raw
+            if (update.string("status") == "completed") {
+                val notice = SessionEntry.Notice("compacted:${update.string("compactionId") ?: Uuid.random()}", "harness_compacted", "The harness compacted its context.")
+                if (active) put(notice) else sink.commit(listOf(notice))
+            }
+            return@withLock
+        }
         if (kind.startsWith("user_message")) return@withLock // Runtime owns local submission and acceptance binding.
         if (kind == "plan" || kind == "plan_update") {
             if (!active) return@withLock
@@ -97,13 +105,15 @@ internal class AcpReducer(private val state: ExecutionState,
                 JsonObject(fields + ("content" to JsonArray(content + listOfNotNull(raw["content"]))))
             } else JsonObject(fields)
             tools[source] = merged
-            put(SessionEntry.ToolCall(ToolCallId(local), merged.string("title") ?: "Tool", merged["rawInput"]?.toString().orEmpty()))
+            val toolKind = merged.toolKind()
+            val files = (merged["locations"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonObject)?.string("path") }
+            put(SessionEntry.ToolCall(ToolCallId(local), merged.string("title") ?: "Tool", merged["rawInput"]?.toString().orEmpty(), kind = toolKind, files = files))
             val status = merged.string("status")
             if (status in setOf("completed", "failed", "cancelled") || "rawOutput" in merged || "content" in raw) {
                 val media = media(merged["content"])
                 put(SessionEntry.ToolResult(ToolCallId(local), merged.string("title") ?: "Tool",
                     merged["rawOutput"]?.let { (it as? JsonPrimitive)?.content ?: it.toString() } ?: text(merged["content"]),
-                    status in setOf("failed", "cancelled"), media))
+                    status in setOf("failed", "cancelled"), media, kind = toolKind, exitCode = merged.exitCode(), files = files))
             }
         } else {
             val identity = SessionEntryIdentity(role, local)
@@ -222,6 +232,17 @@ internal class AcpReducer(private val state: ExecutionState,
         }
     }
 }
+
+private fun JsonObject.toolKind(): ToolKind? = when (string("kind")) {
+    null -> null
+    "execute" -> ToolKind.Execute
+    "edit", "delete", "move" -> ToolKind.Edit
+    "read", "search" -> ToolKind.Read
+    "fetch" -> ToolKind.Fetch
+    else -> ToolKind.Other
+}
+
+private fun JsonObject.exitCode(): Int? = (get("rawOutput") as? JsonObject)?.let { it["exitCode"] ?: it["exit_code"] }?.let { (it as? JsonPrimitive)?.intOrNull }
 
 internal fun JsonObject.string(key: String) = (get(key) as? JsonPrimitive)?.contentOrNull
 private fun text(content: JsonElement?): String = when (content) {
