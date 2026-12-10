@@ -22,6 +22,8 @@ import kotlinx.serialization.json.*
 import kotlin.time.TimeSource
 import kotlin.uuid.Uuid
 
+private val logger = KotlinLogging.logger("kinuvo.harness.execution")
+
 fun AgentRegistration.serverToolAgent() = Agent(id, name, AgentConfig(workspace = listOfNotNull(cwd)))
 
 @Serializable
@@ -80,6 +82,7 @@ class ExecutionCoordinator(
                 // Terminal event before release, so a turn waiting in join() cannot publish Running ahead of it.
                 withContext(NonCancellable) {
                     turn.runId?.let { runId -> runCatching {
+                        val nativeRef = lock.withLock { states[id] }?.snapshot()?.externalSessionId ?: record(id).externalSessionId
                         val completion = log.completion(id)
                         val outcome = when {
                             cancelled || (completion as? AgentEvent.RunFinished)?.cancelled == true -> RunEndOutcome.Cancelled
@@ -88,8 +91,8 @@ class ExecutionCoordinator(
                             completion is AgentEvent.RunError -> RunEndOutcome.Failed(completion.message)
                             else -> RunEndOutcome.Completed
                         }
-                        log.appendAll(agent, id, listOf(SessionEntry.RunEnded(runId, outcome)))
-                    } }
+                        log.appendAll(agent, id, listOf(SessionEntry.RunEnded(runId, outcome, nativeRef = nativeRef)))
+                    }.onFailure { logger.warn { "run.end.unsaved session=${id.value} run=$runId: ${it.message}" } } }
                     try { log.publish(agent, id, terminal) } finally { release(id, turn) }
                 }
             }
@@ -307,6 +310,7 @@ class ExecutionCoordinator(
         onRejected: suspend (ExecutionRejected) -> Unit = {},
         onStopped: suspend () -> Unit = {},
         onBegin: suspend (SessionId) -> Unit = {},
+        kind: String = if (report != null) "wake" else "user",
     ): SendResult {
         require(p.delivery == SendDelivery.Turn) { "This external harness does not support Queue or Steer" }
         require(p.text.isNotBlank() || p.attachments.isNotEmpty())
@@ -336,7 +340,7 @@ class ExecutionCoordinator(
             state.begin()
             state.boundSink().publish(AgentEvent.ExecutionPhaseChanged(ExecutionPhase.Running))
             val input = report ?: SessionEntry.UserMessage(p.text, attachments = attachments.map { it.attachment }, voice = p.voice, submissionId = submission, action = p.action)
-            log.appendAll(p.agentId, id, listOf(SessionEntry.RunStarted(submission, if (report != null) "report" else "user", r.connection.id, nativeRef = r.externalSessionId)))
+            log.appendAll(p.agentId, id, listOf(SessionEntry.RunStarted(submission, kind, r.connection.id, nativeRef = r.externalSessionId)))
             lock.withLock { turn.runId = submission }
             mutate(id) { current -> current.copy(submissions = current.submissions + (submission to null), inputCheckpoint = input as? SessionEntry.UserMessage, reportCheckpoint = report) }
             log.appendAll(p.agentId, id, listOf(input))
@@ -375,7 +379,12 @@ class ExecutionCoordinator(
             lock.withLock { if (states[id] === state && turns[id] === turn) dispatch[id] = job }
             turn.submitted.complete(true)
         } catch (e: Throwable) {
-            withContext(NonCancellable) { release(id, turn) }
+            withContext(NonCancellable) {
+                val runId = lock.withLock { turn.runId.takeUnless { turn.finishing } }
+                if (runId != null) runCatching { log.appendAll(p.agentId, id, listOf(SessionEntry.RunEnded(runId, RunEndOutcome.Failed(e.message ?: "Send failed"), nativeRef = r.externalSessionId))) }
+                    .onFailure { logger.warn { "run.end.unsaved session=${id.value} run=$runId: ${it.message}" } }
+                release(id, turn)
+            }
             throw e
         }
         return SendResult(id, RunId(submission), p.text)

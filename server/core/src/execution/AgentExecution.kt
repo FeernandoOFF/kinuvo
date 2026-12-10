@@ -78,9 +78,9 @@ class AgentExecution(
                     val wake = take() ?: return
                     try {
                         external.send(SendParams(agent, id, wake.report.content), wake.saved,
-                            onRejected = { restore(wake, it) }, onStopped = { restore(wake, null) }) {
+                            onRejected = { restore(wake, it) }, onStopped = { restore(wake, null) }, onBegin = {
                             subAgents?.begin(agent, id, Runs.Kind.Wake)
-                        }
+                        }, kind = Runs.Kind.Wake.name.lowercase())
                     } catch (e: Exception) {
                         withContext(NonCancellable) { restore(wake, e) }
                         throw e
@@ -137,7 +137,7 @@ class AgentExecution(
         if (session != null && action != null && workflowSurface(params.agentId, session, action))
             return SendResult(session, RunId(Uuid.random().toString()), params.text)
         return if (registry.registration(params.agentId) != null) management.withLock {
-            external.send(params, null) { id -> subAgents?.begin(params.agentId, id, kind) }
+            external.send(params, null, onBegin = { id -> subAgents?.begin(params.agentId, id, kind) }, kind = kind.name.lowercase())
         }
         else native.send(params, catalogs, kind, onEvent)
     }

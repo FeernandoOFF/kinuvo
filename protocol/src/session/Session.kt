@@ -136,7 +136,7 @@ sealed interface SessionEntry {
     data class RunStarted(val runId: String, val kind: String, val connectionId: String, val nativeRef: String? = null, val model: String? = null, val instructionsHash: String? = null, override val writtenAt: Long? = null) : SessionEntry
 
     @Serializable @SerialName("run_ended")
-    data class RunEnded(val runId: String, val outcome: RunEndOutcome, val usage: RunUsage? = null, override val writtenAt: Long? = null) : SessionEntry
+    data class RunEnded(val runId: String, val outcome: RunEndOutcome, val usage: RunUsage? = null, val nativeRef: String? = null, override val writtenAt: Long? = null) : SessionEntry
 
     /** An Approval or question was answered: [authority] says who decided, Kinuvo's policy or the harness's own prompt. */
     @Serializable @SerialName("interaction_resolved")
