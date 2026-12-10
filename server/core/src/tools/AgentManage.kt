@@ -24,8 +24,11 @@ class AgentManagement(private val harness: AgentRuntime, private val admin: Admi
     suspend fun check(agent: AgentId, session: SessionId, settings: SessionSettings) {
         harness.checkConfigure(harness.store.agents().first { it.id == agent }, session, settings)
     }
+    /** Changes the model, reasoning and Risk tolerance only, on the Session's settings as they are now. */
     suspend fun configure(agent: AgentId, session: SessionId, settings: SessionSettings) =
-        harness.configure(harness.store.agents().first { it.id == agent }, session, settings)
+        harness.updateSettings(harness.store.agents().first { it.id == agent }, session) {
+            it.copy(model = settings.model, reasoning = settings.reasoning, approvals = settings.approvals, provider = settings.provider)
+        }
     suspend fun mcpServers(id: AgentId) = harness.mcp.mcpServers(harness.store.agents().first { it.id == id })
     suspend fun saveMcp(p: SaveMcpParams, createOnly: Boolean) = harness.mcp.saveMcp(p, createOnly)
     suspend fun removeMcp(p: McpParams) = harness.mcp.removeMcp(p)

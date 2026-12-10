@@ -9,6 +9,7 @@ import kinuvo.harness.*
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kinuvo.server.store.SessionCommitConflict
 import kinuvo.server.SessionLog
+import kinuvo.server.Tolerance
 import kinuvo.protocol.approval.*
 import kinuvo.protocol.capability.*
 import kinuvo.protocol.execution.*
@@ -357,7 +358,7 @@ class ExecutionCoordinator(
             }
             val job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 try {
-                    val options = log.session(p.agentId, id).settings.harnessOptions[r.connection.id].orEmpty()
+                    val options = clampModes(r.registration.serverToolAgent(), log.storedSettings(p.agentId, id)).harnessOptions[r.connection.id].orEmpty()
                     val accepted = session.prompt(ExecutionInput(if (p.voice) "$liveVoiceInstructions\n\n${p.text}" else p.text, attachments, p.action, options = options))
                     if (lock.withLock { states[id] === state }) mutate(id) { current -> current.copy(submissions = current.submissions + (submission to accepted.messageId), acceptedSubmissions = current.acceptedSubmissions + submission) }
                 } catch (e: Exception) {
@@ -399,6 +400,26 @@ class ExecutionCoordinator(
         }
         if (turn == null || turn.submitted.await()) session?.cancel()
     }
+    /** [settings] with each saved harness mode no looser than the Session's Risk tolerance under [agent]. */
+    suspend fun clampModes(agent: Agent, settings: SessionSettings): SessionSettings {
+        if (settings.harnessOptions.isEmpty()) return settings
+        val tolerance = Tolerance.of(settings.approvals ?: agent.config.approvals)
+        val catalog = registry.catalog().connections.associateBy { it.config.id }
+        return settings.copy(harnessOptions = settings.harnessOptions.mapValues { (id, chosen) ->
+            catalog[id]?.let { clampModes(it.config, it.capabilities.options, chosen, tolerance) } ?: chosen
+        })
+    }
+
+    /** Applies the options for [id]'s connection that changed from [old] to [new] to its open harness session. */
+    suspend fun applyOptions(id: SessionId, old: SessionSettings, new: SessionSettings) {
+        if (!owns(id)) return
+        val connection = record(id).connection.id
+        val before = old.harnessOptions[connection].orEmpty()
+        new.harnessOptions[connection].orEmpty().filter { (option, value) -> before[option] != value }.forEach { (option, value) ->
+            runCatching { setOption(id, option, value) }.onFailure { logger.warn { "option.unapplied session=${id.value} $option=$value: ${it.message}" } }
+        }
+    }
+
     /** Applies a harness option to [id]'s open harness session; false when none is open or it can't take options. */
     suspend fun setOption(id: SessionId, optionId: String, value: String): Boolean = lock.withLock { live[id] }?.setOption(optionId, value) ?: false
     suspend fun closeExecution(id: SessionId) { discard(id); sealInterrupted(id); mutate(id) { it.copy(closed = true, lost = true) }; readinessChanged() }

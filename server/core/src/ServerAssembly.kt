@@ -116,7 +116,9 @@ internal class ServerAssembly(
             }
         }
         harness.log.executionMetadata = { info -> if (external.owns(info.id)) info.copy(legacyOrder = external.record(info.id).legacyOrder) else info }
-        harness.log.onDelete = dispatch::delete; harness.computers.browserService = { harness.browser }; harness.devices.paired = auth::toolDevices; harness.computers.paired = auth::toolDevices
+        harness.log.onDelete = { agent, id -> dispatch.delete(agent, id); harness.forgetSettings(id) }
+        harness.settingsPolicy = { agent, _, settings -> external.clampModes(agent, settings) }
+        harness.settingsChanged = { _, id, old, new -> external.applyOptions(id, old, new) }; harness.computers.browserService = { harness.browser }; harness.devices.paired = auth::toolDevices; harness.computers.paired = auth::toolDevices
     }
 
     private suspend fun catalogChanged() { execution.catalogChanged() }

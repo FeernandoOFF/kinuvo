@@ -158,4 +158,28 @@ val SessionLogPathTest by testSuite(testConfig = TestConfig.testScope(false)) {
             }
         }
     }
+
+    test("lowering Risk tolerance clamps a saved and live mode", testConfig = TestConfig.testScope(true)) {
+        val modes = listOf(HarnessConfigOption("mode", "Mode", HarnessOptionCategory.MODE, listOf("default", "acceptEdits", "plan", "bypassPermissions").map { HarnessOptionValue(it, it) }))
+        val harness = FakeHarness("claude", capabilities = ExecutionCapabilities(cancel = true, questions = true, approvals = true, options = modes), command = listOf("claude-agent-acp"))
+        val server = TestServer.start(harnesses = listOf(harness), scenario = { externalAgent(harness, "ext", "External") })
+        server.use {
+            withContext(Dispatchers.Default) {
+                val agent = AgentId("ext")
+                val session = server.startSession(agent)
+                val client = server.client().also { it.connect() }
+                fun option(value: String) = SetHarnessOptionParams(agent, session.id, "claude", "mode", value)
+                client.call(Api.SetHarnessOption, option("plan"))
+                assertFailsWith<Exception> { client.call(Api.SetHarnessOption, option("bypassPermissions")) }
+                client.call(Api.ConfigureSession, ConfigureSessionParams(agent, session.id, SessionSettings(approvals = "full")))
+                client.call(Api.SetHarnessOption, option("bypassPermissions"))
+                val lowered = client.call(Api.ConfigureSession, ConfigureSessionParams(agent, session.id, SessionSettings(approvals = "default")))
+                assertEquals("default", lowered.settings.harnessOptions["claude"]?.get("mode"))
+                assertEquals("mode" to "default", harness.sessions.single().options.last())
+                client.call(Api.Send, SendParams(agent, session.id, "Go"))
+                awaitCondition("the prompt", 5.seconds) { harness.sessions.single().prompts.isNotEmpty() }
+                assertEquals("default", harness.sessions.single().prompts.single().options["mode"])
+            }
+        }
+    }
 }

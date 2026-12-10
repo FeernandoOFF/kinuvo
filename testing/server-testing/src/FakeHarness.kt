@@ -42,9 +42,10 @@ class FakeHarness(
     val capabilities: ExecutionCapabilities = ExecutionCapabilities(cancel = true, questions = true, approvals = true),
     /** Option values the fake refuses to set. */
     val refusedOptions: Set<String> = emptySet(),
+    command: List<String> = listOf("fake-harness"),
     private val turn: suspend FakeExternalSession.(String) -> Unit = { reply("Fake harness replied") },
 ) : ExecutionFactory {
-    val connection = HarnessConnection(id, name, ExecutionConnection.Acp(listOf("fake-harness")))
+    val connection = HarnessConnection(id, name, ExecutionConnection.Acp(command))
     val sessions = CopyOnWriteArrayList<FakeExternalSession>()
     val probes = AtomicInteger()
 
@@ -98,6 +99,7 @@ class FakeExternalSession internal constructor(
 
     override suspend fun setOption(optionId: String, value: String): Boolean {
         check(value !in refusedOptions) { "Refused $optionId=$value" }
+        if (options.lastOrNull { it.first == optionId }?.second == value) return true
         options += optionId to value
         return true
     }

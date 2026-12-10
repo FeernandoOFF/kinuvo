@@ -46,6 +46,7 @@ class AcpSession internal constructor(
     private var mcp: McpServerDescriptor? = null
     private val session get() = requireNotNull(sessions.value)
     private val applied = mutableMapOf<String, String>()
+    private val refusedSeen = mutableSetOf<Triple<String, String, String>>()
 
     override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance = coroutineScope {
         if (sessions.value == null || input.mcp?.let { acceptsMcp && (it.url != mcp?.url || it.authorization != mcp?.authorization) } == true) {
@@ -61,7 +62,7 @@ class AcpSession internal constructor(
             input.options.filter { (option, value) -> applied[option] != value }.mapNotNull { (option, value) ->
                 try { connection.setOption(session, option, value); applied[option] = value; null }
                 catch (e: CancellationException) { throw e }
-                catch (e: Exception) { "$option=$value (${e.message})" }
+                catch (e: Exception) { "$option=$value (${e.message})".takeIf { refusedSeen.add(Triple(session.sessionId.toString(), option, value)) } }
             }
         }
         if (refused.isNotEmpty()) state.boundSink().commit(listOf(SessionEntry.Notice("option-refused:${state.generation}:${Uuid.random()}", "harness_option_refused",
@@ -92,6 +93,7 @@ class AcpSession internal constructor(
 
     override suspend fun setOption(optionId: String, value: String): Boolean = commands.withLock {
         val active = sessions.value ?: return@withLock false
+        if (applied[optionId] == value) return@withLock true
         connection.setOption(active, optionId, value)
         applied[optionId] = value
         true
