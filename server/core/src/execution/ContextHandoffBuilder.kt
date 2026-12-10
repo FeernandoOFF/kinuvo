@@ -1,6 +1,9 @@
 package kinuvo.server.execution
 
+import kinuvo.harness.messageText
 import kinuvo.protocol.session.SessionEntry
+import kinuvo.protocol.session.identity
+import kinuvo.protocol.surface.modelText
 import kinuvo.protocol.tool.ToolNames
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -61,8 +64,10 @@ fun handoffItems(entries: List<IndexedValue<SessionEntry>>, messageChars: Int = 
     }
     return entries.mapNotNull { (seq, entry) ->
         when (entry) {
-            is SessionEntry.UserMessage -> if (entry.text.isBlank() && entry.attachments.isEmpty()) null else HandoffItem(seq, HandoffItem.Kind.User,
-                entry.text.head(messageChars) + if (entry.attachments.isEmpty()) "" else "\n[${entry.attachments.size} attachment(s) not replayed]")
+            is SessionEntry.UserMessage -> messageText(entry.action?.modelText(entry.text) ?: entry.text, entry.inputs).let { text ->
+                if (text.isBlank() && entry.attachments.isEmpty()) null else HandoffItem(seq, HandoffItem.Kind.User,
+                    text.head(messageChars) + if (entry.attachments.isEmpty()) "" else "\n[${entry.attachments.size} attachment(s) not replayed]")
+            }
             is SessionEntry.AssistantMessage -> entry.text.takeIf { it.isNotBlank() }?.let { HandoffItem(seq, HandoffItem.Kind.Assistant, it.head(messageChars)) }
             is SessionEntry.VoiceCall -> entry.turns.takeIf { it.isNotEmpty() }?.let { turns ->
                 HandoffItem(seq, HandoffItem.Kind.User, ("Voice call:\n" + turns.joinToString("\n") { "${if (it.user) "User" else "Assistant"}: ${it.text}" }).head(messageChars))
@@ -78,17 +83,23 @@ fun handoffItems(entries: List<IndexedValue<SessionEntry>>, messageChars: Int = 
 
 /**
  * What the model history covers, like the built-in harness's active history: entries after the last Context break and,
- * past the latest Compaction, its summary and what follows. Earlier items of that span are returned as omitted.
+ * from the latest Compaction on, its summary, the items it retained (matched by identity) and what follows. The other
+ * items of that span are returned second, as omitted.
  */
 private fun candidates(entries: List<IndexedValue<SessionEntry>>, after: Int?): Pair<List<HandoffItem>, List<HandoffItem>> {
     val start = entries.lastOrNull { it.value is SessionEntry.ContextBreak }?.index ?: -1
     val span = entries.filter { it.index > start && (after == null || it.index > after) }
-    val compaction = entries.lastOrNull { it.index > start && (it.value as? SessionEntry.Compaction)?.history?.isNotEmpty() == true }?.index
-    val items = handoffItems(span)
-    return if (compaction == null) items to emptyList() else items.partition { it.seq >= compaction }
+    val compaction = entries.lastOrNull { it.index > start && (it.value as? SessionEntry.Compaction)?.history?.isNotEmpty() == true } ?: return handoffItems(span) to emptyList()
+    val retained = (compaction.value as SessionEntry.Compaction).history.mapNotNull { it.identity() }.toSet()
+    val live = span.filter { it.index < compaction.index && it.value.identity()?.let { id -> id in retained } == true }.map { it.index }.toSet()
+    return handoffItems(span).partition { it.seq >= compaction.index || it.seq in live }
 }
 
-private fun HandoffItem.render() = "[#$seq ${kind.name.lowercase()}]\n${text.replace("</kinuvo_handoff>", "<\\/kinuvo_handoff>")}\n"
+private val ClosingTag = Regex("</\\s*kinuvo_handoff", RegexOption.IGNORE_CASE)
+private val ItemHeader = Regex("^(\\s*)\\[#", RegexOption.MULTILINE)
+
+/** Item text can't close the handoff or pass for another item: closing tags are escaped and header-like lines indented. */
+private fun HandoffItem.render() = "[#$seq ${kind.name.lowercase()}]\n${text.replace(ClosingTag, "<\\\\/kinuvo_handoff").replace(ItemHeader, "$1 [#")}\n"
 
 private fun ranges(seqs: List<Int>): List<String> = buildList {
     var start = -1
@@ -115,6 +126,7 @@ fun buildContextHandoff(entries: List<IndexedValue<SessionEntry>>, budget: Int, 
     val delta = after != null
     val (items, compacted) = candidates(entries, after)
     val all = (compacted + items).map { it.seq }
+    if (all.isEmpty()) return ContextHandoffText("", emptyList(), emptyList(), delta)
     val header = "<kinuvo_handoff strategy=\"${if (delta) "delta" else "full"}\">\n" +
         (if (delta) "You worked on this Session earlier, up to position #$after. These are its items since then, from Kinuvo's transcript.\n"
             else "This Session continues from another harness. These are its earlier items, from Kinuvo's transcript.\n") +
