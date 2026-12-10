@@ -74,23 +74,31 @@ class AgentExecution(
         // A record that can't be restored is kept as it is rather than overwritten by new queue sends.
         fun quarantine(id: SessionId) { inbox.quarantine(id); native.quarantine(id) }
         journal.rejected().forEach(::quarantine)
-        for (record in records) try {
-            val entries = harness.store.entries(record.agentId, record.sessionId)
-            if (record.stopped) subAgents?.markStopped(record.sessionId)
-            if (external.owns(record.sessionId)) delivery.withLock {
-                inbox.restore(record)
-                inbox.reconcile(record.sessionId, entries)
-                publishQueue(record.agentId, record.sessionId)
-                pump(record.agentId, record.sessionId)
-            } else native.recover(record, entries)
-            subAgents?.let { agents ->
-                val owed = owed(record.sessionId)
-                if (owed.isNotEmpty()) delivered(record.sessionId, owed - agents.recoverWake(record.agentId, record.sessionId, owed))
+        for (record in records) {
+            val id = record.sessionId
+            val external = try {
+                val entries = harness.store.entries(record.agentId, id)
+                this.external.owns(id).also { owned ->
+                    if (owned) delivery.withLock { inbox.restore(record); inbox.reconcile(id, entries) } else native.restore(record, entries)
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                quarantine(id)
+                logger.error(e) { "Inbox of Session $id could not be restored; its journal is kept as it was" }
+                continue
             }
-        } catch (e: CancellationException) { throw e }
-        catch (e: Exception) {
-            quarantine(record.sessionId)
-            logger.error(e) { "Inbox of Session ${record.sessionId} could not be recovered; its journal is kept as it was" }
+            try {
+                if (record.stopped) subAgents?.markStopped(id)
+                subAgents?.let { agents ->
+                    val owed = owed(id)
+                    if (owed.isNotEmpty()) delivered(id, owed - agents.recoverWake(record.agentId, id, owed))
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { logger.error(e) { "Owed Sub-agent results of Session $id could not be recovered" } }
+            try {
+                if (external) delivery.withLock { publishQueue(record.agentId, id); pump(record.agentId, id) } else native.deliverRestored(record)
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { logger.error(e) { "Inbox of Session $id could not start delivering" } }
         }
     }
 
@@ -151,6 +159,8 @@ class AgentExecution(
         if (!pumping.add(id)) return
         scope.launch {
             var backoff = 0L
+            var failures = 0
+            var gaveUp = false
             try {
                 while (true) {
                     external.join(id)
@@ -194,18 +204,24 @@ class AgentExecution(
                         }
                     } } catch (e: CancellationException) { throw e }
                     catch (e: Exception) {
+                        if (inbox.closed(id) || ++failures > MAX_DELIVERY_FAILURES) {
+                            logger.error(e) { "Queued delivery in Session $id gave up until its next send" }
+                            gaveUp = true
+                            break
+                        }
                         backoff = (backoff * 2).coerceIn(1_000, 30_000)
                         logger.warn(e) { "Queued delivery failed in Session $id; retrying in ${backoff}ms" }
                         continue
                     }
                     backoff = 0
+                    failures = 0
                     if (!more) break
                 }
             } finally {
                 withContext(NonCancellable) {
                     delivery.withLock {
                         pumping.remove(id)
-                        if (!closing && (inbox.hasWake(id) || (!inbox.paused(id) && inbox.hasQueued(id) && ready(id)))) pump(agent, id)
+                        if (!closing && !gaveUp && (inbox.hasWake(id) || (!inbox.paused(id) && inbox.hasQueued(id) && ready(id)))) pump(agent, id)
                     }
                 }
             }
@@ -310,7 +326,7 @@ class AgentExecution(
         val active = if (external.owns(sessionId)) external.isActive(sessionId) else runs.isActive(sessionId)
         if (active) harness.interactions.stop(sessionId)
         if (external.owns(sessionId)) {
-            admission.withLock { delivery.withLock { inbox.pause(null, sessionId, durable = true); inbox.settleWake(sessionId) } }
+            admission.withLock { delivery.withLock { try { inbox.pauseForStop(sessionId) } finally { inbox.settleWake(sessionId) } } }
             subAgents?.cancelChildren(sessionId)
             external.stop(sessionId)
         } else {

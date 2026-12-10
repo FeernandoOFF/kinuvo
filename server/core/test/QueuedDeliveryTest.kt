@@ -30,6 +30,9 @@ private class QueuedDeliveryTestFixture {
     var opening: CompletableDeferred<Unit>? = null
     val openingStarted = CompletableDeferred<Unit>()
     val journal = MemoryInboxJournal()
+    /** Holds the first run of "held" after its RunStarted and before its user message, until it is stopped. */
+    val holding = CompletableDeferred<Unit>()
+    private var held = false
     /** The current exercise's Session log. */
     lateinit var entries: suspend (SessionId) -> List<SessionEntry>
     /** Whether the Agent's model is ready; the provider reports it while [managed]. */
@@ -60,6 +63,7 @@ private class QueuedDeliveryTestFixture {
                     override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance {
                         val sink = state.boundSink()
                         sink.publish(AgentEvent.RunStarted(requireNotNull(input.runId)))
+                        if (input.text == "held" && !held) { held = true; holding.complete(Unit); awaitCancellation() }
                         sink.commit(listOf(SessionEntry.UserMessage(input.text, submissionId = input.submissionId)))
                         started.send(input.text)
                         release.receive()
@@ -262,6 +266,47 @@ val QueuedDeliveryTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     native.cancelQueued(CancelQueuedParams(agent, session, "blocked"))
                     assertEquals("next", started.receive())
                     release.send(Unit)
+                }
+            }
+        }
+
+        test("a queued run stopped before it took its message runs again under a new run id") {
+            with(it) {
+                exercise { native, started, release, runs, session ->
+                    val queued = native.send(SendParams(agent, session, "held", delivery = SendDelivery.Queue))
+                    holding.await()
+                    native.stop(session)
+                    runs.join(session)
+                    native.send(SendParams(agent, session, "resume"))
+                    assertEquals("resume", started.receive())
+                    release.send(Unit)
+                    assertEquals("held", started.receive())
+                    release.send(Unit)
+                    runs.join(session)
+                    withTimeout(5_000) { while (entries(session).filterIsInstance<SessionEntry.RunEnded>().size < 3) delay(10) }
+                    val log = entries(session)
+                    val ids = log.filterIsInstance<SessionEntry.RunStarted>().map { it.runId }
+                    assertEquals(3, ids.distinct().size)
+                    assertEquals(queued.runId.value, ids.first())
+                    assertEquals(listOf(RunEndOutcome.Cancelled, RunEndOutcome.Completed, RunEndOutcome.Completed), log.filterIsInstance<SessionEntry.RunEnded>().map { it.outcome })
+                    assertEquals(listOf(queued.runId.value), log.filterIsInstance<SessionEntry.UserMessage>().filter { it.text == "held" }.map { it.submissionId })
+                    assertEquals(emptyList(), journal.load())
+                }
+            }
+        }
+
+        test("an explicit turn in a quarantined Session delivers none of its stored messages") {
+            with(it) {
+                exercise { native, started, release, _, session ->
+                    val record = InboxRecord(agent, session, listOf(InboxMessage("stored", SendParams(agent, session, "stored"), "User")), stopped = true)
+                    journal.save(record)
+                    native.restore(record, emptyList())
+                    native.quarantine(session)
+                    native.send(SendParams(agent, session, "hello"))
+                    assertEquals("hello", started.receive())
+                    release.send(Unit)
+                    assertTrue(withTimeoutOrNull(300) { started.receive() } == null)
+                    assertEquals(listOf(record), journal.load())
                 }
             }
         }
