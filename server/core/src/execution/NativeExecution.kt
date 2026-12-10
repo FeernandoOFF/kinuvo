@@ -62,6 +62,7 @@ class NativeExecution(
     private val blocked = mutableSetOf<SessionId>()
     /** Set as the Server shuts down, so no queued message starts a run that would only be cut short. */
     @Volatile private var closing = false
+    internal var retry = DeliveryRetry()
 
     fun close() { closing = true }
 
@@ -138,14 +139,12 @@ class NativeExecution(
     private fun pump(session: SessionId) {
         if (!pumping.add(session)) return
         scope.launch {
-            var backoff = 0L
-            var failures = 0
-            var gaveUp = false
+            val backoff = Backoff(retry)
             try {
                 while (true) {
                     runs.join(session)
                     harness.interactions.awaitClear(session)
-                    if (backoff > 0) delay(backoff)
+                    if (backoff.delay > 0) delay(backoff.delay)
                     val started = try { deliveryLock.withLock {
                         if (closing) return@withLock false
                         if (runs.isActive(session) || harness.interactions.open(session)) return@withLock true
@@ -184,7 +183,7 @@ class NativeExecution(
                             withContext(NonCancellable) { logged("put back $id", session) { inbox.unclaim(session, id) { it.retried() } } }
                             currentCoroutineContext().ensureActive()
                             // An observer vetoed the run, e.g. a stopped parent: try again later, not right away.
-                            throw IllegalStateException("Run vetoed", e)
+                            throw VetoedRun(e)
                         }
                         catch (e: InputNotReady) {
                             inbox.unclaim(session, id)
@@ -205,24 +204,22 @@ class NativeExecution(
                     } } catch (e: CancellationException) { throw e }
                     catch (e: Exception) {
                         // E.g. its journal couldn't be written: the message stays queued, so try again a little later.
-                        if (inbox.closed(session) || ++failures > MAX_DELIVERY_FAILURES) {
-                            log.error(e) { "Queued delivery in Session $session gave up until its next send" }
-                            gaveUp = true
-                            break
+                        if (inbox.closed(session)) break
+                        if (backoff.failed(counted = e !is VetoedRun)) {
+                            log.error(e) { "Queued delivery in Session $session keeps failing; retrying every ${retry.slow}ms" }
+                            inbox.agent(session)?.let { a -> try { harness.log.deliveryStalled(a, session, e) } catch (n: Exception) { log.warn(n) { "Stalled delivery notice not saved" } } }
                         }
-                        backoff = (backoff * 2).coerceIn(1_000, 30_000)
-                        log.warn(e) { "Queued delivery failed in Session $session; retrying in ${backoff}ms" }
+                        log.warn(e) { "Queued delivery failed in Session $session; retrying in ${backoff.delay}ms" }
                         continue
                     }
-                    backoff = 0
-                    failures = 0
+                    if (backoff.reset()) log.info { "Queued delivery in Session $session recovered" }
                     if (!started) break
                 }
             } finally {
                 withContext(NonCancellable) {
                     deliveryLock.withLock {
                         pumping.remove(session)
-                        if (!closing && !gaveUp && (inbox.hasWake(session) || (!inbox.paused(session) && session !in blocked && inbox.hasQueued(session)))) pump(session)
+                        if (!closing && (inbox.hasWake(session) || (!inbox.paused(session) && session !in blocked && inbox.hasQueued(session)))) pump(session)
                     }
                 }
             }
@@ -422,9 +419,6 @@ class NativeExecution(
         }
     }
 }
-
-/** Consecutive failures after which a pump stops retrying until the Session's next send or run end. */
-internal const val MAX_DELIVERY_FAILURES = 8
 
 /** Pauses [session] for a Stop, durably if its journal can be written and otherwise only until a restart. */
 internal fun RunInbox<*, *>.pauseForStop(session: SessionId) =

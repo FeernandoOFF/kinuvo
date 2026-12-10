@@ -62,6 +62,7 @@ class AgentExecution(
     private val pumping = mutableSetOf<SessionId>()
     /** Set as the Server shuts down, so queued messages stay journalled instead of racing closing harnesses. */
     @Volatile private var closing = false
+    internal var retry = DeliveryRetry()
 
     fun close() { closing = true; native.close() }
 
@@ -158,14 +159,12 @@ class AgentExecution(
     private fun pump(agent: AgentId, id: SessionId) {
         if (!pumping.add(id)) return
         scope.launch {
-            var backoff = 0L
-            var failures = 0
-            var gaveUp = false
+            val backoff = Backoff(retry)
             try {
                 while (true) {
                     external.join(id)
                     harness.interactions.awaitClear(id)
-                    if (backoff > 0) delay(backoff)
+                    if (backoff.delay > 0) delay(backoff.delay)
                     val more = try { management.withLock {
                         if (closing) return@withLock false
                         if (external.isActive(id) || harness.interactions.open(id)) return@withLock true
@@ -193,7 +192,7 @@ class AgentExecution(
                                 withContext(NonCancellable) { delivery.withLock { inbox.unclaim(id, message.id); publishQueue(agent, id) } }
                                 currentCoroutineContext().ensureActive()
                                 // An observer vetoed the run, e.g. a stopped parent: try again later, not right away.
-                                throw IllegalStateException("Run vetoed", e)
+                                throw VetoedRun(e)
                             }
                             catch (e: Exception) {
                                 settle(agent, id, message.id, e)
@@ -204,24 +203,22 @@ class AgentExecution(
                         }
                     } } catch (e: CancellationException) { throw e }
                     catch (e: Exception) {
-                        if (inbox.closed(id) || ++failures > MAX_DELIVERY_FAILURES) {
-                            logger.error(e) { "Queued delivery in Session $id gave up until its next send" }
-                            gaveUp = true
-                            break
+                        if (inbox.closed(id)) break
+                        if (backoff.failed(counted = e !is VetoedRun)) {
+                            logger.error(e) { "Queued delivery in Session $id keeps failing; retrying every ${retry.slow}ms" }
+                            agent?.let { a -> try { harness.log.deliveryStalled(a, id, e) } catch (n: Exception) { logger.warn(n) { "Stalled delivery notice not saved" } } }
                         }
-                        backoff = (backoff * 2).coerceIn(1_000, 30_000)
-                        logger.warn(e) { "Queued delivery failed in Session $id; retrying in ${backoff}ms" }
+                        logger.warn(e) { "Queued delivery failed in Session $id; retrying in ${backoff.delay}ms" }
                         continue
                     }
-                    backoff = 0
-                    failures = 0
+                    if (backoff.reset()) logger.info { "Queued delivery in Session $id recovered" }
                     if (!more) break
                 }
             } finally {
                 withContext(NonCancellable) {
                     delivery.withLock {
                         pumping.remove(id)
-                        if (!closing && !gaveUp && (inbox.hasWake(id) || (!inbox.paused(id) && inbox.hasQueued(id) && ready(id)))) pump(agent, id)
+                        if (!closing && (inbox.hasWake(id) || (!inbox.paused(id) && inbox.hasQueued(id) && ready(id)))) pump(agent, id)
                     }
                 }
             }

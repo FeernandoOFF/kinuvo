@@ -14,6 +14,7 @@ import kinuvo.harness.builtin.AgentModel
 import kinuvo.protocol.capability.CapabilityState
 import kinuvo.protocol.model.ModelInfo
 import kinuvo.server.execution.InboxJournal
+import kinuvo.server.execution.DeliveryRetry
 import kinuvo.server.execution.InboxMessage
 import kinuvo.server.execution.InboxRecord
 import kinuvo.server.execution.MemoryInboxJournal
@@ -29,7 +30,15 @@ private class QueuedDeliveryTestFixture {
     /** When set, opening a run's execution waits for it, to stop the run while it is still being set up. */
     var opening: CompletableDeferred<Unit>? = null
     val openingStarted = CompletableDeferred<Unit>()
-    val journal = MemoryInboxJournal()
+    /** A journal whose writes fail while [failing]. */
+    @Volatile var failing = false
+    val journal = object : InboxJournal {
+        val inner = MemoryInboxJournal()
+        override fun load() = inner.load()
+        override fun save(record: InboxRecord) { check(!failing) { "Disk full" }; inner.save(record) }
+        override fun delete(agentId: AgentId, sessionId: SessionId) { check(!failing) { "Disk full" }; inner.delete(agentId, sessionId) }
+    }
+    var retry = DeliveryRetry()
     /** Holds the first run of "held" after its RunStarted and before its user message, until it is stopped. */
     val holding = CompletableDeferred<Unit>()
     private var held = false
@@ -80,7 +89,7 @@ private class QueuedDeliveryTestFixture {
             val runs = Runs(runtime.log, scope, factory)
             val session = runtime.newSession(fixture.agent).id
             entries = { runtime.store.entries(fixture.agent.id, it) }
-            val native = NativeExecution(runtime, runs, scope, { fixture.agent }, { ServerCapabilities("test") }, { _, _ -> }, { _, _ -> }, journal)
+            val native = NativeExecution(runtime, runs, scope, { fixture.agent }, { ServerCapabilities("test") }, { _, _ -> }, { _, _ -> }, journal).also { it.retry = retry }
             try { test(native, started, release, runs, session); runs.join(session) }
             finally { scope.cancel(); scope.coroutineContext.job.join(); runtime.close() }
         }
@@ -307,6 +316,56 @@ val QueuedDeliveryTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     release.send(Unit)
                     assertTrue(withTimeoutOrNull(300) { started.receive() } == null)
                     assertEquals(listOf(record), journal.load())
+                }
+            }
+        }
+
+        test("a journal that keeps failing slows delivery down but delivers once it recovers, without a new send") {
+            with(it) {
+                retry = DeliveryRetry(first = 5, cap = 10, slow = 200, failures = 2)
+                exercise { native, started, release, _, session ->
+                    native.send(SendParams(agent, session, "first"))
+                    started.receive()
+                    native.send(SendParams(agent, session, "waiting", delivery = SendDelivery.Queue))
+                    failing = true
+                    release.send(Unit)
+                    withTimeout(5_000) { while (entries(session).none { it is SessionEntry.Notice && it.code == "warning" }) delay(10) }
+                    failing = false
+                    assertEquals("waiting", started.receive())
+                    release.send(Unit)
+                }
+            }
+        }
+
+        test("a Stop whose pause can't be journalled still stops the run and pauses until a restart") {
+            with(it) {
+                exercise { native, started, _, runs, session ->
+                    native.send(SendParams(agent, session, "first"))
+                    started.receive()
+                    native.send(SendParams(agent, session, "waiting", delivery = SendDelivery.Queue))
+                    failing = true
+                    native.stop(session)
+                    runs.join(session)
+                    assertFalse(runs.isActive(session))
+                    failing = false
+                    assertTrue(withTimeoutOrNull(300) { started.receive() } == null)
+                    assertFalse(journal.load().single().stopped)
+                }
+            }
+        }
+
+        test("steering reaches a running quarantined Session") {
+            with(it) {
+                exercise { native, started, release, runs, session ->
+                    native.restore(InboxRecord(agent, session, listOf(InboxMessage("stored", SendParams(agent, session, "stored"), "User")), stopped = true), emptyList())
+                    native.quarantine(session)
+                    native.send(SendParams(agent, session, "first"))
+                    started.receive()
+                    native.send(SendParams(agent, session, "adjust", delivery = SendDelivery.Steer))
+                    release.send(Unit)
+                    runs.join(session)
+                    assertTrue(entries(session).any { it is SessionEntry.UserMessage && it.text == "adjust" })
+                    assertTrue(withTimeoutOrNull(300) { started.receive() } == null)
                 }
             }
         }
