@@ -543,8 +543,10 @@ class ExecutionCoordinator(
         val agent = if (owns(id)) record(id).agentId else null
         if (runId != null && agent != null) runCatching { log.endInterruptedRuns(agent, id, runId = runId, nativeRef = turn.nativeRef()) }
             .onFailure { logger.warn { "run.end.unsaved session=${id.value} run=$runId: ${it.message}" } }
-        // Its own finish, if it ever comes, publishes nothing: this Lost is the turn's last word.
-        try { if (publish && agent != null) log.publish(agent, id, AgentEvent.ExecutionPhaseChanged(ExecutionPhase.Lost)) } finally { release(id, turn) }
+        // A finish that claimed publishing is past onFinish and only publishes then releases, so wait for it rather than
+        // let a replacement start before its terminal lands. Otherwise this Lost is the turn's last word.
+        if (!publish) { turn.done.await(); return }
+        try { if (agent != null) log.publish(agent, id, AgentEvent.ExecutionPhaseChanged(ExecutionPhase.Lost)) } finally { release(id, turn) }
     }
     /** Closes [id]'s execution, only if it is still [generation] when given, and marks it lost. */
     suspend fun discard(id: SessionId, generation: String? = null) = withContext(NonCancellable) {
