@@ -40,10 +40,10 @@ val ExecutionContractsTest by testSuite {
     }
 
     test("entry types from a newer Server read as Unknown and write back unchanged") {
-        val raw = """{"type":"run_started","runId":"r","nested":{"a":[1,2]},"writtenAt":7}"""
+        val raw = """{"type":"run_paused","runId":"r","nested":{"a":[1,2]},"writtenAt":7}"""
         val entry = ProtocolJson.decodeFromString(SessionEntry.serializer(), raw)
         assertIs<SessionEntry.Unknown>(entry)
-        assertEquals("run_started" to 7L, entry.kind to entry.writtenAt)
+        assertEquals("run_paused" to 7L, entry.kind to entry.writtenAt)
         assertEquals(ProtocolJson.parseToJsonElement(raw), ProtocolJson.parseToJsonElement(ProtocolJson.encodeToString(SessionEntry.serializer(), entry)))
         assertEquals(9L, entry.withWrittenAt(9L).writtenAt)
         val list = kotlinx.serialization.builtins.ListSerializer(SessionEntry.serializer())
