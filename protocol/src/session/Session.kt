@@ -13,6 +13,11 @@ import kinuvo.protocol.agent.AgentId
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.DeserializationStrategy
+import kotlinx.serialization.SerializationStrategy
+import kotlinx.serialization.encoding.Encoder
+import kotlinx.serialization.json.JsonEncoder
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.descriptors.buildClassSerialDescriptor
 import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.json.JsonDecoder
@@ -111,11 +116,14 @@ sealed interface SessionEntry {
     ) : SessionEntry
 
     /**
-     * An entry of a type this build doesn't know ([kind]), written by a newer Server; read so the rest of the transcript
-     * still loads, and ignored everywhere else. A new entry type ships only after readers that tolerate it.
+     * An entry of a type this build doesn't know, written by a newer Server: [raw] is the whole object, `type` included,
+     * written back unchanged so a rewrite or relay keeps it. Ignored everywhere else. A new entry type ships only after
+     * readers that tolerate it. Not @Serializable: [SessionEntryModule] reads and writes it.
      */
-    @Serializable @SerialName("unknown")
-    data class Unknown(val kind: String? = null, override val writtenAt: Long? = null) : SessionEntry
+    data class Unknown(val raw: JsonObject) : SessionEntry {
+        val kind: String get() = raw.getValue("type").jsonPrimitive.content
+        override val writtenAt: Long? get() = (raw["writtenAt"] as? JsonPrimitive)?.longOrNull
+    }
 
     /** Instructions frozen at Session start (Identity, Soul, Memory, User Notes). */
     @Serializable @SerialName("started")
@@ -214,7 +222,7 @@ fun SessionEntry.identity(): SessionEntryIdentity? = when (this) {
 fun SessionEntry.withWrittenAt(at: Long?): SessionEntry = when (this) {
     is SessionEntry.ContextBreak -> copy(writtenAt = at)
     is SessionEntry.ContextHandoff -> copy(writtenAt = at)
-    is SessionEntry.Unknown -> copy(writtenAt = at)
+    is SessionEntry.Unknown -> copy(raw = JsonObject(if (at == null) raw - "writtenAt" else raw + ("writtenAt" to JsonPrimitive(at))))
     is SessionEntry.VoiceCall -> copy(writtenAt = at)
     is SessionEntry.Notice -> copy(writtenAt = at)
     is SessionEntry.Started -> copy(writtenAt = at)
@@ -235,15 +243,22 @@ fun SessionEntry.withWrittenAt(at: Long?): SessionEntry = when (this) {
     is SessionEntry.ToolResult -> copy(writtenAt = at)
 }
 
-private class UnknownEntryReader(private val kind: String?) : DeserializationStrategy<SessionEntry> {
-    override val descriptor = buildClassSerialDescriptor("kinuvo.protocol.session.UnknownEntry")
-    override fun deserialize(decoder: Decoder): SessionEntry =
-        SessionEntry.Unknown(kind, (((decoder as? JsonDecoder)?.decodeJsonElement() as? JsonObject)?.get("writtenAt") as? JsonPrimitive)?.longOrNull)
+private class UnknownEntryReader(kind: String) : DeserializationStrategy<SessionEntry> {
+    override val descriptor = buildClassSerialDescriptor(kind)
+    override fun deserialize(decoder: Decoder): SessionEntry = SessionEntry.Unknown((decoder as JsonDecoder).decodeJsonElement().jsonObject)
 }
 
-/** Reads [SessionEntry] types this build doesn't know as [SessionEntry.Unknown]; every Json that decodes Session entries installs it. */
+/** Writes an Unknown entry's original type as the discriminator, then its other fields as read. */
+private class UnknownEntryWriter(kind: String) : SerializationStrategy<SessionEntry> {
+    override val descriptor = buildClassSerialDescriptor(kind)
+    override fun serialize(encoder: Encoder, value: SessionEntry) =
+        (encoder as JsonEncoder).encodeJsonElement(JsonObject((value as SessionEntry.Unknown).raw - "type"))
+}
+
+/** Reads [SessionEntry] types this build doesn't know as [SessionEntry.Unknown] and writes them back; every Json that reads or writes Session entries installs it. */
 val SessionEntryModule = SerializersModule {
-    polymorphicDefaultDeserializer(SessionEntry::class) { UnknownEntryReader(it) }
+    polymorphicDefaultDeserializer(SessionEntry::class) { kind -> kind?.let(::UnknownEntryReader) }
+    polymorphicDefaultSerializer(SessionEntry::class) { value -> (value as? SessionEntry.Unknown)?.let { UnknownEntryWriter(it.kind) } }
 }
 
 @Serializable data class MessageInput(val name: String, val text: String)

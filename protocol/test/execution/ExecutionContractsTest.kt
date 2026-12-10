@@ -39,11 +39,19 @@ val ExecutionContractsTest by testSuite {
         assertEquals(option, ProtocolJson.decodeFromString(HarnessConfigOption.serializer(), ProtocolJson.encodeToString(HarnessConfigOption.serializer(), option)))
     }
 
-    test("entry types from a newer Server read as Unknown") {
-        assertEquals(SessionEntry.Unknown("run_started", 7), ProtocolJson.decodeFromString(SessionEntry.serializer(), """{"type":"run_started","runId":"r","writtenAt":7}"""))
-        val entries = ProtocolJson.decodeFromString(kotlinx.serialization.builtins.ListSerializer(SessionEntry.serializer()),
-            """[{"type":"user","text":"hi"},{"type":"future","x":{"y":1}},{"type":"assistant","text":"yo"}]""")
-        assertEquals(listOf(SessionEntry.UserMessage("hi"), SessionEntry.Unknown("future"), SessionEntry.AssistantMessage("yo")), entries)
+    test("entry types from a newer Server read as Unknown and write back unchanged") {
+        val raw = """{"type":"run_started","runId":"r","nested":{"a":[1,2]},"writtenAt":7}"""
+        val entry = ProtocolJson.decodeFromString(SessionEntry.serializer(), raw)
+        assertIs<SessionEntry.Unknown>(entry)
+        assertEquals("run_started" to 7L, entry.kind to entry.writtenAt)
+        assertEquals(ProtocolJson.parseToJsonElement(raw), ProtocolJson.parseToJsonElement(ProtocolJson.encodeToString(SessionEntry.serializer(), entry)))
+        assertEquals(9L, entry.withWrittenAt(9L).writtenAt)
+        val list = kotlinx.serialization.builtins.ListSerializer(SessionEntry.serializer())
+        val entries = ProtocolJson.decodeFromString(list, """[{"type":"user","text":"hi"},{"type":"future","x":{"y":1}},{"type":"assistant","text":"yo"}]""")
+        assertEquals(SessionEntry.UserMessage("hi"), entries[0])
+        assertEquals("future", (entries[1] as SessionEntry.Unknown).kind)
+        assertEquals(entries, ProtocolJson.decodeFromString(list, ProtocolJson.encodeToString(list, entries)))
+        assertFails { ProtocolJson.decodeFromString(SessionEntry.serializer(), """{"text":"no type"}""") }
     }
 
     test("notices and normalized prompts round trip") {
