@@ -1,0 +1,117 @@
+package kinuvo.testing.server
+
+import de.infix.testBalloon.framework.core.testSuite
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+
+import kotlin.time.Duration.Companion.seconds
+import kinuvo.testing.harness.awaitValue
+import kinuvo.testing.harness.awaitCondition
+import kinuvo.client.KinuvoClient
+import kinuvo.protocol.Api
+import kinuvo.protocol.Frame
+import kinuvo.protocol.ProtocolJson
+import kinuvo.protocol.agent.AgentId
+import kinuvo.protocol.agent.AgentRef
+import kinuvo.protocol.approval.ApprovalDecision
+import kinuvo.protocol.approval.InteractionAnswer
+import kinuvo.protocol.approval.Question
+import kinuvo.protocol.approval.QuestionKind
+import kinuvo.protocol.approval.RespondParams
+import kinuvo.protocol.approval.Risk
+import kinuvo.protocol.connection.ConnectParams
+import kinuvo.protocol.execution.ExecutionRef
+import kinuvo.protocol.session.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.builtins.ListSerializer
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+private suspend fun KinuvoClient.history(agent: AgentId, session: SessionId) =
+    call(Api.History, HistoryParams(agent, session, 100)).map { it.entry }
+
+val SessionLogPathTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    test("a built-in run is bracketed by run boundaries and an approval leaves a decision", testConfig = TestConfig.testScope(true)) {
+        val server = TestServer.start(
+            plugins = listOf(FakeTools(FakeTool("shell", Risk.Medium, reason = "Runs a test command") { "test" })),
+            script = { on("run") { toolCall("shell"); reply("Done") } },
+        )
+        server.use {
+            withContext(Dispatchers.Default) {
+                val agent = AgentId("default")
+                val client = server.client().also { it.connect() }
+                val session = client.call(Api.CreateSession, AgentRef(agent))
+                client.call(Api.Send, SendParams(agent, session.id, "please run it"))
+                val request = awaitValue("an approval", 5.seconds) { server.harness.log.pending(session.id).firstOrNull() }
+                assertTrue(client.call(Api.Respond, RespondParams(session.id, request.id, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))))
+                awaitCondition("the run to end", 5.seconds) { client.history(agent, session.id).any { it is SessionEntry.RunEnded } }
+                val entries = client.history(agent, session.id)
+                val started = entries.filterIsInstance<SessionEntry.RunStarted>().single()
+                assertEquals("kinuvo", started.connectionId)
+                assertEquals("user", started.kind)
+                assertEquals(SessionEntry.RunEnded(started.runId, RunEndOutcome.Completed), entries.filterIsInstance<SessionEntry.RunEnded>().single().copy(usage = null, writtenAt = null))
+                val decision = entries.filterIsInstance<SessionEntry.InteractionResolved>().single()
+                assertEquals(listOf(request.id.value, "allow_once", "Runs a test command"), listOf(decision.requestId, decision.decision, decision.summary))
+                assertEquals(InteractionAuthority.Kinuvo, decision.authority)
+                assertTrue(entries.indexOf(started) < entries.indexOf(decision))
+            }
+        }
+    }
+
+    test("an external run is bracketed by run boundaries and its question is a harness decision", testConfig = TestConfig.testScope(true)) {
+        val harness = FakeHarness("fake") { prompt ->
+            askQuestions("Pick a limit", Question("limit", "Limit", QuestionKind.Number))
+            reply("Limit accepted")
+        }
+        val server = TestServer.start(harnesses = listOf(harness), scenario = { externalAgent(harness, "ext", "External") })
+        server.use {
+            withContext(Dispatchers.Default) {
+                val agent = AgentId("ext")
+                val session = server.startSession(agent, "Start")
+                val client = server.client().also { it.connect() }
+                val pending = awaitValue("a pending request", 5.seconds) { client.call(Api.ExecutionSnapshot, ExecutionRef(session.id.value)).pending.firstOrNull() }
+                assertTrue(client.call(Api.Respond, RespondParams(session.id, pending.id, InteractionAnswer.Questions(emptyMap()))))
+                awaitCondition("the run to end", 5.seconds) { client.history(agent, session.id).any { it is SessionEntry.RunEnded } }
+                val entries = client.history(agent, session.id)
+                val started = entries.filterIsInstance<SessionEntry.RunStarted>().single()
+                assertEquals("fake", started.connectionId)
+                assertEquals(RunEndOutcome.Completed, entries.filterIsInstance<SessionEntry.RunEnded>().single { it.runId == started.runId }.outcome)
+                val decision = entries.filterIsInstance<SessionEntry.InteractionResolved>().single()
+                assertEquals(InteractionAuthority.Harness, decision.authority)
+                assertEquals("answered", decision.decision)
+            }
+        }
+    }
+
+    test("a client that doesn't tolerate new entry types gets empty context in their place", testConfig = TestConfig.testScope(true)) {
+        val server = TestServer.start(script = { on("Hello") { reply("Hi") } })
+        server.use {
+            withContext(Dispatchers.Default) {
+                val agent = AgentId("default")
+                val modern = server.client().also { it.connect() }
+                val session = modern.call(Api.CreateSession, AgentRef(agent))
+                modern.call(Api.Send, SendParams(agent, session.id, "Hello"))
+                awaitCondition("the run to end", 5.seconds) { modern.history(agent, session.id).any { it is SessionEntry.RunEnded } }
+                val current = modern.history(agent, session.id)
+
+                val legacy = server.connect()
+                suspend fun request(id: String, method: String, params: kotlinx.serialization.json.JsonElement): Frame.Response {
+                    legacy.send(Frame.Request(id, method, params))
+                    return legacy.incoming.first { it is Frame.Response && it.id == id } as Frame.Response
+                }
+                val connect = ConnectParams("legacy", pairingCode = server.pairingCode)
+                assertTrue(request("1", Api.Connect.name, ProtocolJson.encodeToJsonElement(ConnectParams.serializer(), connect)).ok)
+                val page = request("2", Api.History.name, ProtocolJson.encodeToJsonElement(HistoryParams.serializer(), HistoryParams(agent, session.id, 100)))
+                val old = ProtocolJson.decodeFromJsonElement(ListSerializer(SessionChange.Entry.serializer()), page.payload).map { it.entry }
+                assertEquals(current.size, old.size)
+                current.zip(old).forEach { (now, seen) ->
+                    if (now is SessionEntry.RunStarted || now is SessionEntry.RunEnded) assertEquals(SessionEntry.Context("", now.writtenAt), seen)
+                    else assertEquals(now, seen)
+                }
+                legacy.close()
+            }
+        }
+    }
+}

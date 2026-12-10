@@ -321,6 +321,20 @@ val SessionLogTest by testSuite(testConfig = TestConfig.testScope(false)) {
         assertEquals(SessionChange.Entry(high, entries.last()), updates.last())
     }
 
+    test("startup ends runs a restart interrupted, on either path") {
+        val fixture = RuntimeFixture()
+        val log = SessionLog(fixture.store)
+        val agent = fixture.agent.id
+        val session = log.createSession(agent, "").id
+        log.append(agent, session, SessionEntry.RunStarted("done", "user", "kinuvo"))
+        log.append(agent, session, SessionEntry.RunEnded("done", kinuvo.protocol.session.RunEndOutcome.Completed))
+        log.append(agent, session, SessionEntry.RunStarted("cut", "routine", "codex", nativeRef = "n"))
+        SessionLog(fixture.store).recoverOrphanedToolCalls { true }
+        val ended = log.entries(agent, session).filterIsInstance<SessionEntry.RunEnded>().map { it.copy(writtenAt = null) }
+        assertEquals(listOf("done", "cut"), ended.map { it.runId })
+        assertEquals(kinuvo.protocol.session.RunEndOutcome.Failed("interrupted"), ended.last().outcome)
+    }
+
     test("silent cleanup keeps settings and serializes concurrent changes") {
         withTimeout(10_000) {
             val files = RuntimeFixture().store
