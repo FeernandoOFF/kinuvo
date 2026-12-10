@@ -23,5 +23,5 @@ internal fun RouteBuilder.sessionRoutes() {
     device(Api.UploadAttachment) { server.uploadAttachment(it) }
     device(Api.Attachment) { server.downloadAttachment(it) }
     handle(Api.ReviewReflection) { server.reflection.respond(server.admin.agent(it.agentId), it.sessionId, it.proposalId, it.approve, it.note) }
-    device(Api.Respond) { server.execution.respond(it, caller.management) }
+    device(Api.Respond) { server.execution.respond(it, caller.management, caller.deviceId) }
 }

@@ -294,6 +294,13 @@ class SessionLog(
             changed(store.session(agentId, sessionId).copy(status = statusOf(sessionId)))
     }
 
+    /** Appends [entry] to [sessionId] for the Agent whose run last published there; false if none has since startup. */
+    suspend fun appendToOwner(sessionId: SessionId, entry: SessionEntry): Boolean {
+        val agentId = lock.withLock { owners[sessionId] } ?: return false
+        append(agentId, sessionId, entry)
+        return true
+    }
+
     suspend fun publish(agentId: AgentId, sessionId: SessionId, update: AgentEvent) {
         lock.withLock { publishLocked(agentId, sessionId, update) }
         if (update is AgentEvent.InteractionResolved) onInteractionResolved(sessionId, update.id)
