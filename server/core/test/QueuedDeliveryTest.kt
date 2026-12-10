@@ -22,12 +22,16 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlin.test.*
 
+private suspend fun awaitPumpIdle() = delay(200)
+
 private class QueuedDeliveryTestFixture {
     val agent = AgentId("test")
     /** When set, opening a run's execution waits for it, to stop the run while it is still being set up. */
     var opening: CompletableDeferred<Unit>? = null
     val openingStarted = CompletableDeferred<Unit>()
     val journal = MemoryInboxJournal()
+    /** The current exercise's Session log. */
+    lateinit var entries: suspend (SessionId) -> List<SessionEntry>
     /** Whether the Agent's model is ready; the provider reports it while [managed]. */
     @Volatile var ready = true
     var managed = false
@@ -56,7 +60,7 @@ private class QueuedDeliveryTestFixture {
                     override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance {
                         val sink = state.boundSink()
                         sink.publish(AgentEvent.RunStarted(requireNotNull(input.runId)))
-                        sink.commit(listOf(SessionEntry.UserMessage(input.text)))
+                        sink.commit(listOf(SessionEntry.UserMessage(input.text, submissionId = input.submissionId)))
                         started.send(input.text)
                         release.receive()
                         val steering = if (input.text == "no-safe-point") emptyList() else input.steering()
@@ -71,6 +75,7 @@ private class QueuedDeliveryTestFixture {
             }
             val runs = Runs(runtime.log, scope, factory)
             val session = runtime.newSession(fixture.agent).id
+            entries = { runtime.store.entries(fixture.agent.id, it) }
             val native = NativeExecution(runtime, runs, scope, { fixture.agent }, { ServerCapabilities("test") }, { _, _ -> }, { _, _ -> }, journal)
             try { test(native, started, release, runs, session); runs.join(session) }
             finally { scope.cancel(); scope.coroutineContext.job.join(); runtime.close() }
@@ -205,6 +210,58 @@ val QueuedDeliveryTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val record = journal.load().single()
                     native.recover(record.copy(sessionId = session, queued = record.queued.map { it.copy(params = it.params.copy(sessionId = session)) }), emptyList())
                     assertTrue(withTimeoutOrNull(200) { started.receive() } == null)
+                }
+            }
+        }
+
+        test("shutdown while a queued run is being set up keeps the message for after the restart") {
+            with(it) {
+                opening = CompletableDeferred()
+                exercise { native, _, _, runs, session ->
+                    native.recover(InboxRecord(agent, session, listOf(InboxMessage("later", SendParams(agent, session, "later"), "User"))), emptyList())
+                    openingStarted.await()
+                    native.close()
+                    runs.stop(session)
+                    opening!!.complete(Unit)
+                    runs.join(session)
+                    awaitPumpIdle()
+                    assertEquals(listOf(InboxMessage("later", SendParams(agent, session, "later"), "User")), journal.load().single().queued)
+                }
+                opening = null
+                exercise { native, started, release, _, session ->
+                    val record = journal.load().single()
+                    native.recover(record.copy(sessionId = session, queued = record.queued.map { it.copy(params = it.params.copy(sessionId = session)) }), emptyList())
+                    assertEquals("later", started.receive())
+                    release.send(Unit)
+                }
+            }
+        }
+
+        test("a queued message that fails for good is recorded in the log before it leaves the journal") {
+            with(it) {
+                exercise { native, _, _, _, session ->
+                    val broken = InboxMessage("broken", SendParams(agent, session, "broken", attachments = listOf("missing")), "User")
+                    native.recover(InboxRecord(agent, session, listOf(broken)), emptyList())
+                    suspend fun failures() = entries(session).filterIsInstance<SessionEntry.Notice>().filter { it.code == "queued_message_failed" }
+                    val notice = withTimeout(5_000) { while (failures().isEmpty()) delay(10); failures().single() }
+                    assertEquals("queued-failed:broken", notice.id)
+                    withTimeout(5_000) { while (journal.load().isNotEmpty()) delay(10) }
+                }
+            }
+        }
+
+        test("cancelling a queued message that waits for readiness lets the next one run") {
+            with(it) {
+                managed = true
+                ready = false
+                exercise { native, started, release, _, session ->
+                    val queued = listOf("blocked", "next").map { InboxMessage(it, SendParams(agent, session, it), "User") }
+                    native.recover(InboxRecord(agent, session, queued), emptyList())
+                    assertTrue(withTimeoutOrNull(200) { started.receive() } == null)
+                    ready = true
+                    native.cancelQueued(CancelQueuedParams(agent, session, "blocked"))
+                    assertEquals("next", started.receive())
+                    release.send(Unit)
                 }
             }
         }

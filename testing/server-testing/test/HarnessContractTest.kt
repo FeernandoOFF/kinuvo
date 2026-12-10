@@ -625,7 +625,9 @@ val HarnessContractTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     withContext(Dispatchers.Default) {
                         Contract(subject, server, server.client().also { it.connect() }, session!!, Gates()).run {
                             val ends = ended(2)
-                            assertEquals(listOf("cut" to RunEndOutcome.Failed("interrupted"), "queued" to RunEndOutcome.Completed), ends.map { it.runId to it.outcome })
+                            assertEquals(listOf(RunEndOutcome.Failed("interrupted"), RunEndOutcome.Completed), ends.map { it.outcome })
+                            assertEquals("cut", ends.first().runId)
+                            assertEquals("queued", entries().filterIsInstance<SessionEntry.UserMessage>().last().submissionId)
                             assertTrue(entries().any { it is SessionEntry.ToolResult && it.id == ToolCallId("orphan") && it.isError })
                             assertEquals(listOf(HELLO), assistantTexts())
                         }
