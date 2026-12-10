@@ -37,8 +37,10 @@ val AcpInstallTest by testSuite(testConfig = TestConfig.testScope(false)) {
     }
 
     test("a cancel that lands as the installer starts still kills it") {
-        val cancelled = Job().apply { cancel() }
-        assertFailsWith<CancellationException> { withContext(cancelled) { runInstall(listOf("/bin/sh", "-c", "sleep 4242"), 60_000) } }
+        coroutineScope {
+            val job = launch(start = CoroutineStart.UNDISPATCHED) { runInstall(listOf("/bin/sh", "-c", "sleep 4242"), 60_000) }
+            job.cancel()
+        }
         fun running() = ProcessHandle.current().descendants().anyMatch { it.info().commandLine().orElse("").contains("4242") }
         withTimeout(5.seconds) { while (running()) delay(50) }
     }
