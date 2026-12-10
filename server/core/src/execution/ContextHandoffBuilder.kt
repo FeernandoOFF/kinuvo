@@ -56,6 +56,7 @@ fun handoffItems(entries: List<IndexedValue<SessionEntry>>, messageChars: Int = 
         val head = if (cmd != null) "Command: ${cmd.head(ArgsChars)}" else "Tool: $name(${args.orEmpty().head(ArgsChars)})"
         val status = when {
             result == null -> "Result: none recorded"
+            result.exitCode != null -> "Exit: ${result.exitCode}"
             cmd != null -> "Exit: ${if (result.isError) "failed" else "ok"}"
             else -> "Result: ${if (result.isError) "error" else "ok"}"
         }

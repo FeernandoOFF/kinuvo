@@ -28,6 +28,14 @@ val ContextHandoffBuilderTest by testSuite {
         }
     }
 
+    test("shows a recorded exit code") {
+        val entries = listOf(
+            SessionEntry.ToolCall(ToolCallId("c"), "shell", """{"command":"make"}"""),
+            SessionEntry.ToolResult(ToolCallId("c"), "shell", "boom", isError = true, exitCode = 2),
+        )
+        assertTrue("Command: make\nExit: 2" in buildContextHandoff(entries.withIndex().toList(), 2_000).text)
+    }
+
     test("keeps the first and last user messages and the latest tool outcome") {
         val handoff = buildContextHandoff(conversation(100, size = 400).withIndex().toList(), 2_000)
         assertTrue(0 in handoff.selected, "first user message")
