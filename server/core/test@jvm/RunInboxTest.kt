@@ -11,6 +11,9 @@ import kinuvo.protocol.session.QueuedMessage
 import kinuvo.protocol.session.RunEndOutcome
 import kinuvo.protocol.session.SendParams
 import kinuvo.protocol.session.SessionEntry
+import kinuvo.protocol.session.SubAgentState
+import kinuvo.protocol.session.SubAgentStatus
+import kinuvo.protocol.session.ToolCallId
 import kinuvo.protocol.session.SessionId
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemTemporaryDirectory
@@ -131,6 +134,32 @@ val RunInboxTest by testSuite(testConfig = TestConfig.testScope(false)) {
             assertEquals(emptyList(), inbox.queued(session))
             inbox.resume(session)
             inbox.delivered(session, listOf("child:1"))
+            assertEquals(listOf(record), journal.load())
+        }
+
+        test("a result an agents_wait returned is settled at boot, not woken for again") {
+            val inbox = RunInbox<Unit, String>(MemoryInboxJournal())
+            inbox.restore(InboxRecord(agent, session, children = listOf("child:turn")))
+            val taken = SubAgentState(SessionId("child"), agent, ToolCallId("call"), "work", SubAgentStatus.Completed, turnId = "turn")
+            inbox.reconcile(session, listOf(SessionEntry.Notice("taken", SUB_AGENT_TAKEN, "", child = taken)))
+            assertEquals(emptySet(), inbox.owed(session))
+        }
+
+        test("a quarantined Session still wakes and owes in memory, without touching its sidecar") {
+            val journal = MemoryInboxJournal()
+            val record = InboxRecord(agent, session, listOf(message("stored")))
+            journal.save(record)
+            val inbox = RunInbox<Unit, String>(journal)
+            inbox.restore(record)
+            inbox.quarantine(session)
+            inbox.offerWake(agent, session, "wake")
+            inbox.owe(agent, session, listOf("child:1"))
+            inbox.openSteering(agent, session)
+            assertTrue(inbox.steer(session, Unit))
+            assertEquals(listOf(Unit), inbox.drainSteering(session))
+            assertEquals("wake", inbox.takeWake(session))
+            assertEquals(setOf("child:1"), inbox.owed(session))
+            assertNull(inbox.take(session))
             assertEquals(listOf(record), journal.load())
         }
 

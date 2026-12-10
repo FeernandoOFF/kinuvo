@@ -56,9 +56,13 @@ fun admitted(log: List<SessionEntry>, id: String): Boolean {
     return false
 }
 
-/** The `<child session>:<turn>` keys of the Sub-agent results [log] shows were reported. */
+/** Notice code marking a child's result an `agents_wait` returned, so a restart doesn't deliver it again. */
+const val SUB_AGENT_TAKEN = "sub_agent_taken"
+
+/** The `<child session>:<turn>` keys of the Sub-agent results [log] shows were delivered, by a report or a wait. */
 fun reportedChildren(log: List<SessionEntry>): Set<String> =
-    log.filterIsInstance<SessionEntry.ToolReport>().flatMap { it.children }.map { "${it.sessionId.value}:${it.turnId ?: it.callId.value}" }.toSet()
+    log.filterIsInstance<SessionEntry.ToolReport>().flatMap { it.children }.map { "${it.sessionId.value}:${it.turnId ?: it.callId.value}" }.toSet() +
+        log.filterIsInstance<SessionEntry.Notice>().filter { it.code == SUB_AGENT_TAKEN }.mapNotNull { it.child }.map { "${it.sessionId.value}:${it.turnId ?: it.callId.value}" }
 
 /** Host-supplied atomic persistence for [RunInbox]es, a sidecar beside each Session rather than its log. */
 interface InboxJournal {
@@ -160,7 +164,7 @@ class RunInbox<T, W>(private val journal: InboxJournal) {
      */
     private fun <R> change(agent: AgentId?, session: SessionId, create: Boolean = true, change: Box<T, W>.() -> R): R? = writing.withLock {
         val (box, result, write, undo) = lock.withLock {
-            if (session in deleted || session in failed) return@withLock null
+            if (session in deleted) return@withLock null
             val box = (if (create) box(agent, session) else boxes[session]) ?: return@withLock null
             val undo = box.snapshot()
             val result = box.change()
@@ -182,13 +186,17 @@ class RunInbox<T, W>(private val journal: InboxJournal) {
 
     private data class Step<B, R>(val box: B, val result: R, val write: InboxRecord?, val undo: () -> Unit)
 
-    private fun <R> read(session: SessionId, read: Box<T, W>.() -> R): R? = lock.withLock { if (session in failed) null else boxes[session]?.read() }
+    private fun <R> read(session: SessionId, read: Box<T, W>.() -> R): R? = lock.withLock { boxes[session]?.read() }
 
-    /** Whether [session]'s inbox is gone for good or frozen, so nothing should be delivered from it. */
-    fun closed(session: SessionId) = lock.withLock { session in deleted || session in failed }
+    /** Whether [session]'s inbox is gone for good, so nothing should be delivered from it. */
+    fun closed(session: SessionId) = lock.withLock { session in deleted }
 
-    /** Keeps [session]'s journal as it is, e.g. one that couldn't be restored; queueing in it fails until a restart. */
-    fun quarantine(session: SessionId) { lock.withLock { failed += session; boxes.remove(session) } }
+    /**
+     * Keeps [session]'s journal as it is, e.g. one that couldn't be restored: its stored messages are dropped from memory
+     * and never delivered, and new queue sends fail until a restart. Wakes, steering and owed results keep working in
+     * memory, unjournalled.
+     */
+    fun quarantine(session: SessionId) { lock.withLock { failed += session; boxes[session]?.let { it.queued.clear(); it.claimed.clear() } } }
 
     /** Restores [record] as journalled, without writing it; claims stay claimed for the owner to reconcile. */
     fun restore(record: InboxRecord) = writing.withLock { lock.withLock {
@@ -308,4 +316,34 @@ class RunInbox<T, W>(private val journal: InboxJournal) {
 internal suspend fun SessionLog.queuedFailed(agent: AgentId, session: SessionId, id: String, reason: String, published: Boolean = false) {
     append(agent, session, SessionEntry.Notice("queued-failed:$id", "queued_message_failed", "A queued message couldn't be delivered: $reason"))
     if (!published) publish(agent, session, AgentEvent.RunError(RunId(id), reason))
+}
+
+/** How a pump retries delivery that keeps failing: doubling from [first] to [cap], then every [slow] after [failures] in a row. */
+internal data class DeliveryRetry(val first: Long = 1_000, val cap: Long = 30_000, val slow: Long = 300_000, val failures: Int = 8)
+
+/** One pump's retry state under [retry]; vetoed runs back off without counting toward slow retries. */
+internal class Backoff(private val retry: DeliveryRetry) {
+    var delay = 0L; private set
+    private var failed = 0
+    val slow get() = failed > retry.failures
+
+    /** Counts a failure and returns whether it just entered slow retries. */
+    fun failed(counted: Boolean): Boolean {
+        val was = slow
+        if (counted) failed++
+        delay = if (slow) retry.slow else (delay * 2).coerceIn(retry.first, retry.cap)
+        return slow && !was
+    }
+
+    /** Resets after a delivery step went through; returns whether it was retrying slowly. */
+    fun reset(): Boolean = slow.also { delay = 0; failed = 0 }
+}
+
+/** An observer vetoed a queued message's run, e.g. its parent was stopped; it stays queued. */
+internal class VetoedRun(cause: Throwable) : IllegalStateException("Run vetoed", cause)
+
+/** Tells [session] once that its queued messages wait on retries every few minutes, since delivering them keeps failing. */
+internal suspend fun SessionLog.deliveryStalled(agent: AgentId, session: SessionId, error: Exception) {
+    append(agent, session, SessionEntry.Notice("inbox-stalled-${kotlin.uuid.Uuid.random()}", "warning",
+        "Queued messages couldn't be delivered (${error.message ?: error::class.simpleName}); retrying every few minutes."))
 }
