@@ -92,7 +92,7 @@ class NativeExecution(
         harness.log.publish(agent, session, AgentEvent.QueueChanged(inbox.queued(session).map { it.display }))
     }
 
-    suspend fun cancelQueued(p: CancelQueuedParams) = deliveryLock.withLock {
+    suspend fun cancelQueued(p: CancelQueuedParams) = delivering {
         require(owner(p.sessionId) == p.agentId) { "Session does not belong to this Agent" }
         if (inbox.cancel(p.sessionId, p.id)) {
             blocked -= p.sessionId
@@ -119,7 +119,7 @@ class NativeExecution(
     }
 
     /** Delivers again to Sessions whose queued message waited for readiness. */
-    internal suspend fun retry() = deliveryLock.withLock { blocked.toList().also { blocked.clear() }.forEach(::pump) }
+    internal suspend fun retry() = delivering { blocked.toList().also { blocked.clear() }.forEach(::pump) }
 
     internal fun owe(agent: AgentId, sessionId: SessionId, children: Collection<String>) = inbox.owe(agent, sessionId, children)
 
@@ -127,7 +127,7 @@ class NativeExecution(
 
     internal fun delivered(sessionId: SessionId, children: Collection<String>) = inbox.delivered(sessionId, children)
 
-    internal suspend fun forget(agent: AgentId, sessionId: SessionId) = deliveryLock.withLock { blocked -= sessionId; inbox.forget(agent, sessionId) }
+    internal suspend fun forget(agent: AgentId, sessionId: SessionId) = delivering { blocked -= sessionId; inbox.forget(agent, sessionId) }
 
     internal fun quarantine(sessionId: SessionId) = inbox.quarantine(sessionId)
 
@@ -234,7 +234,10 @@ class NativeExecution(
         object Key : CoroutineContext.Key<Delivering>
     }
 
-    /** [block] under [deliveryLock], unless this coroutine holds it already: a run stopped while set up ends inside [start]. */
+    /**
+     * [block] under [deliveryLock], unless this coroutine holds it already: a run stopped while set up ends inside [start],
+     * where its observers may stop, wake or forget Sessions (SubAgents' cancelChildren stops the children).
+     */
     private suspend fun <T> delivering(block: suspend () -> T): T =
         if (currentCoroutineContext()[Delivering.Key] != null) block() else deliveryLock.withLock { block() }
 
@@ -387,7 +390,7 @@ class NativeExecution(
 
     internal suspend fun report(agentId: AgentId, sessionId: SessionId, take: suspend () -> SubAgentWake?, restore: suspend (SubAgentWake, Exception?) -> Boolean) {
         val agent = throwing<AgentError, _> { agent(agentId) }
-        deliveryLock.withLock {
+        delivering {
             inbox.offerWake(agent.id, sessionId, ChildReport(agent, take, restore))
             pump(sessionId)
         }
@@ -414,7 +417,7 @@ class NativeExecution(
         ToolReports(scope) { startReport(agent, sessionId, catalogs, it) }
 
     override suspend fun stop(sessionId: SessionId) {
-        deliveryLock.withLock {
+        delivering {
             try { inbox.pauseForStop(sessionId) } finally {
                 inbox.settleWake(sessionId)
                 runs.stop(sessionId)

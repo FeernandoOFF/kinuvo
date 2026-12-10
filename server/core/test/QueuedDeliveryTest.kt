@@ -41,6 +41,8 @@ private class QueuedDeliveryTestFixture {
         override fun delete(agentId: AgentId, sessionId: SessionId) { check(!failing) { "Disk full" }; inner.delete(agentId, sessionId) }
     }
     var retry = DeliveryRetry()
+    /** Told of each run, e.g. to stop Sessions from inside a run's end like SubAgents does. */
+    val observers = RunObservers()
     /** Holds the first run of "held" after its RunStarted and before its user message, until it is stopped. */
     val holding = CompletableDeferred<Unit>()
     private var held = false
@@ -88,7 +90,7 @@ private class QueuedDeliveryTestFixture {
                     override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
                 }
             }
-            val runs = Runs(runtime.log, scope, factory)
+            val runs = Runs(runtime.log, scope, factory, observers)
             val session = runtime.newSession(fixture.agent).id
             entries = { runtime.store.entries(fixture.agent.id, it) }
             val native = NativeExecution(runtime, runs, scope, { fixture.agent }, { ServerCapabilities("test") }, { _, _ -> }, { _, _ -> }, journal).also { it.retry = retry }
@@ -172,6 +174,27 @@ val QueuedDeliveryTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     runs.stop(session)
                     opening!!.complete(Unit)
                     assertIs<Runs.StoppedBeforeStart>(withTimeout(5_000) { sending.await() }.exceptionOrNull())
+                }
+            }
+        }
+
+        test("an observer that stops a Session while a queued run is stopped during setup doesn't deadlock delivery") {
+            with(it) {
+                opening = CompletableDeferred()
+                lateinit var stopping: suspend (SessionId) -> Unit
+                observers.register(object : RunObserver {
+                    override suspend fun cancelled(session: SessionId) = stopping(session)
+                })
+                exercise { native, started, release, runs, session ->
+                    stopping = { native.stop(it) }
+                    native.send(SendParams(agent, session, "first", delivery = SendDelivery.Queue))
+                    openingStarted.await()
+                    runs.stop(session)
+                    opening!!.complete(Unit)
+                    withTimeout(5_000) { while (runs.isActive(session)) delay(10) }
+                    native.send(SendParams(agent, session, "next"))
+                    assertEquals("next", withTimeout(5_000) { started.receive() })
+                    release.send(Unit)
                 }
             }
         }
