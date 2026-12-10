@@ -5,7 +5,7 @@ description: "Identity, Soul, Memory, Skills and Routines apply on every harness
 
 Status: Accepted
 
-Supersedes [ADR 0016](0016-external-agent-execution.md) in part: an external harness no longer owns instructions, Soul, Memory or Skills, and an External Agent is no longer a separate kind of Agent. Builds on [ADR 0030](0030-server-owned-tools-and-pending-interactions.md) and [ADR 0033](0033-kinuvo-mcp.md). ADR 0047 (forthcoming) records runs and resolved decisions in the Session log.
+Supersedes [ADR 0016](0016-external-agent-execution.md) in part: an external harness no longer owns instructions, Soul, Memory or Skills, and an External Agent is no longer a separate kind of Agent. Builds on [ADR 0030](0030-server-owned-tools-and-pending-interactions.md) and [ADR 0033](0033-kinuvo-mcp.md). [ADR 0047](0047-runs-and-decisions-in-the-session-log.md) records runs and resolved decisions in the Session log.
 
 ## Context
 
@@ -19,7 +19,7 @@ T3 Code, Orca, OpenBot and Hermes all keep their own transcript as the truth and
 
 **One Session runner.** One runner per Session drives every harness through an evolved `ExecutionSession`; the built-in harness is just an adapter, and code branches on capabilities, never on "is this external". Harness capabilities include ACP config options (mode, model, model settings, thought level), not the deprecated session modes.
 
-**The Session log is canonical.** A harness binding is kept per (Session, Harness connection): its native session reference and the transcript position it last saw, derived from the runs recorded in the log (ADR 0047). Sessions from before this have no binding, so their first switch sends a full handoff.
+**The Session log is canonical.** A harness binding is kept per (Session, Harness connection): its native session reference and the transcript position it last saw, derived from the runs recorded in the log ([ADR 0047](0047-runs-and-decisions-in-the-session-log.md)). Sessions from before this have no binding, so their first switch sends a full handoff.
 
 **Switching harness.** The target resumes its native session and gets a delta since its last-seen position, or starts fresh with a full handoff when it has no binding or resume fails. The handoff:
 
