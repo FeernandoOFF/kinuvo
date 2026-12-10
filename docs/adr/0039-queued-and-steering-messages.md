@@ -11,4 +11,4 @@ Queue accepts messages in FIFO order, including attachments. Each receives its o
 
 Steer accepts messages and attachments into an active chat run. The built-in loop takes them after tools finish and before loading the next request's history. Each is saved as a normal user message. Skill commands cannot steer. Runs started outside chat cannot take steering input and reject it clearly. Steering that misses the final request becomes a queued turn; Stop keeps it paused too.
 
-Queue snapshots travel in live Session state and `QUEUE_CHANGED` events, including catch-up after reconnect. Waiting messages belong to the running Server and are lost on restart. Persistent queues and external harness delivery are future work.
+Queue snapshots travel in live Session state and `QUEUE_CHANGED` events, including catch-up after reconnect. Queued messages survive a restart and reach external harnesses too; see [ADR 0048](0048-durable-run-inbox.md).
