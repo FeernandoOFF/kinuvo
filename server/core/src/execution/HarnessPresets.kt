@@ -10,7 +10,7 @@ import kinuvo.server.Tolerance
  * A coding-agent harness the Server offers to add in one tap: the ACP adapter's npm [pkg] and the [binary] it installs.
  * [riskModes] maps a Risk tolerance to the harness mode that enforces about the same; tolerances it lacks have none.
  */
-internal class PresetSpec(val id: String, val name: String, val pkg: String, val binary: String, val signInHint: String, val riskModes: Map<Tolerance, String>, val defaultSafeModes: Set<String> = emptySet()) {
+internal class PresetSpec(val id: String, val name: String, val pkg: String, val binary: String, val signInHint: String, val riskModes: Map<Tolerance, String>, val safeModes: Set<String> = emptySet()) {
     val command get() = listOf(binary)
     val installArgs get() = listOf("install", "-g", pkg)
     val installCommand get() = "npm install -g $pkg"
@@ -27,7 +27,7 @@ internal class PresetSpec(val id: String, val name: String, val pkg: String, val
  * works rather than what it may do, so they are not mapped. Codex (`AgentMode.ts`): `read-only` asks to edit or reach
  * the network, `workspace-write` edits the workspace, `agent-full-access` asks for nothing; `agent` lets a reviewer
  * model approve, so it is not mapped. Neither has a mode that asks before reads, so Strict keeps the harness asking.
- * Claude's `plan` only plans and changes nothing, so it is no looser than Default.
+ * Claude's `plan` only plans and changes nothing, so any Risk tolerance allows it.
  */
 internal val HarnessPresetSpecs = listOf(
     PresetSpec("claude-code", "Claude Code", "@agentclientprotocol/claude-agent-acp", "claude-agent-acp", "Run `claude` and sign in",
@@ -50,7 +50,7 @@ internal fun presetFor(connection: HarnessConnection): PresetSpec? {
 
 /** The Risk tolerance a preset's mode [value] needs; null when unknown, e.g. a reviewer mode or a custom harness. */
 internal fun modeTolerance(connection: HarnessConnection, value: String): Tolerance? = presetFor(connection)?.let { preset ->
-    preset.riskModes.entries.firstOrNull { it.value == value }?.key ?: Tolerance.Default.takeIf { value in preset.defaultSafeModes }
+    preset.riskModes.entries.firstOrNull { it.value == value }?.key ?: Tolerance.Strict.takeIf { value in preset.safeModes }
 }
 
 /** Whether mode [value] is no looser than [tolerance]; a Full Session may pick any mode. */

@@ -13,6 +13,7 @@ import kinuvo.client.AuthException
 import kinuvo.client.KinuvoClient
 import kinuvo.protocol.agent.AgentRef
 import kinuvo.protocol.session.AgentEvent
+import kinuvo.protocol.session.RunEndOutcome
 import kinuvo.protocol.Api
 import kinuvo.protocol.approval.ApprovalDecision
 import kinuvo.protocol.approval.InteractionAnswer
@@ -296,7 +297,7 @@ val TestServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                             val notice = client.call(Api.History, HistoryParams(AgentId("ext"), session.id, 100)).map { it.entry }.filterIsInstance<SessionEntry.Notice>().single()
                             assertEquals("Half an answer", (notice.draft.single() as SessionEntry.AssistantMessage).text)
                             val ended = client.call(Api.History, HistoryParams(AgentId("ext"), session.id, 100)).map { it.entry }.filterIsInstance<SessionEntry.RunEnded>().single()
-                            assertEquals(listOf<Any?>("cut", kinuvo.protocol.session.RunEndOutcome.Failed("interrupted"), "fake-lost"), listOf(ended.runId, ended.outcome, ended.nativeRef))
+                            assertEquals(listOf<Any?>("cut", RunEndOutcome.Failed("interrupted"), "fake-lost"), listOf(ended.runId, ended.outcome, ended.nativeRef))
                         }
                     }
                 }

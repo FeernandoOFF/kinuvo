@@ -548,8 +548,9 @@ class SessionLog(
     }
 }
 
-/** Whether chats show [this]; entries the client's chat leaves out don't count toward a window's limit. */
+/** Whether chats show [this]; entries it leaves out (as the client renders them) don't count toward a window's limit. */
 private val SessionEntry.shownInChat get() = !isRecord && when (this) {
+    is SessionEntry.Notice -> child == null
     is SessionEntry.Discarded, is SessionEntry.Context, is SessionEntry.Started, is SessionEntry.Settings, is SessionEntry.Details,
     is SessionEntry.Measurement, is SessionEntry.Outcome, is SessionEntry.ContextHandoff, is SessionEntry.Unknown -> false
     else -> true

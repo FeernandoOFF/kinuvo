@@ -35,7 +35,7 @@ val HarnessPresetsTest by testSuite {
         assertEquals(Tolerance.Full, modeTolerance(claude, "bypassPermissions"))
         assertEquals(Tolerance.Relaxed, modeTolerance(codex, "workspace-write"))
         assertNull(modeTolerance(claude, "auto"))
-        assertEquals(Tolerance.Default, modeTolerance(claude, "plan"))
+        assertEquals(Tolerance.Strict, modeTolerance(claude, "plan"))
         assertNull(modeTolerance(HarnessConnection("x", "X", ExecutionConnection.Acp(listOf("other"))), "default"))
     }
 

@@ -315,7 +315,7 @@ class SessionRepository(private val notifications: Notifications, internal val c
         var before = data.firstSeq
         val older = mutableListOf<SessionChange.Entry>()
         // Pages the chat shows nothing of (discarded runs, records, settings) would leave nothing new to see, so keep going back.
-        while (before > 0 && SessionData(data.agentId, entries = older.map { it.entry }).items.isEmpty()) {
+        while (before > 0 && SessionData(data.agentId, entries = older.map { it.entry }).items.all { it is ChatItem.Measurement }) {
             val page = catching { client.call(Api.History, HistoryParams(data.agentId, sessionId, before = before)) }.getOrNull()
             if (page.isNullOrEmpty()) break
             older.addAll(0, page)
