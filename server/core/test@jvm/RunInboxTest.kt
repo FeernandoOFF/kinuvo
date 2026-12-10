@@ -16,7 +16,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.uuid.Uuid
 
-private class InboxJournalTestFixture {
+private class RunInboxTestFixture {
     val home = Path(SystemTemporaryDirectory, "inbox-journal-${Uuid.random()}")
     val agent = AgentId("work")
     val session = SessionId("s-1")
@@ -24,26 +24,28 @@ private class InboxJournalTestFixture {
     fun cleanup() = deleteTree(home)
 }
 
-val InboxJournalTest by testSuite(testConfig = TestConfig.testScope(false)) {
-    testFixture { InboxJournalTestFixture() } closeWith { cleanup() } asContextForEach {
-        test("journals queued messages and a pending wake until they are settled") {
+val RunInboxTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    testFixture { RunInboxTestFixture() } closeWith { cleanup() } asContextForEach {
+        test("journals queued messages and owed Sub-agent results until they are delivered") {
             val journal = FileInboxJournal(home)
-            val inbox = SessionInbox<InboxMessage, String>(journal) { it }
+            val inbox = RunInbox<InboxMessage, String>(journal) { it }
             inbox.enqueue(agent, session, message("a"))
             inbox.enqueue(agent, session, message("b"))
             inbox.offerWake(agent, session, "wake")
-            assertEquals(listOf(InboxRecord(agent, session, listOf(message("a"), message("b")), wake = true)), FileInboxJournal(home).load())
+            inbox.owe(agent, session, listOf("child:1", "child:2"))
+            assertEquals(listOf(InboxRecord(agent, session, listOf(message("a"), message("b")), listOf("child:1", "child:2"))), FileInboxJournal(home).load())
             assertEquals(message("a"), inbox.take(session))
             assertTrue(inbox.cancel(session) { it.id == "b" })
             assertEquals("wake", inbox.takeWake(session))
-            assertEquals(listOf(InboxRecord(agent, session, wake = true)), journal.load())
-            inbox.settleWake(session)
+            inbox.delivered(session, listOf("child:1"))
+            assertEquals(listOf(InboxRecord(agent, session, children = listOf("child:2"))), journal.load())
+            inbox.delivered(session, listOf("child:2"))
             assertEquals(emptyList(), journal.load())
         }
 
         test("a paused inbox keeps its queue, and forgetting it deletes its journal") {
             val journal = FileInboxJournal(home)
-            val inbox = SessionInbox<InboxMessage, String>(journal) { it }
+            val inbox = RunInbox<InboxMessage, String>(journal) { it }
             inbox.enqueue(agent, session, message("a"))
             inbox.pause(null, session)
             assertNull(inbox.take(session))

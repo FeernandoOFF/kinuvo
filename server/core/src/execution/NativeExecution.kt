@@ -53,7 +53,7 @@ class NativeExecution(
     private data class Pending(val agent: Agent, val session: SessionId, val input: ExecutionInput, val message: QueuedMessage, val onEvent: suspend (AgentEvent) -> Unit, val kind: Runs.Kind, val unsteered: (suspend () -> Unit)? = null, val params: SendParams? = null)
     private val deliveryLock = Mutex()
     private class ChildReport(val agent: Agent, val take: suspend () -> SubAgentWake?, val restore: suspend (SubAgentWake, Exception?) -> Boolean)
-    private val inbox = SessionInbox<Pending, ChildReport>(journal) { p -> p.params?.let { InboxMessage(p.message.id, it, p.kind.name) } }
+    private val inbox = RunInbox<Pending, ChildReport>(journal) { p -> p.params?.let { InboxMessage(p.message.id, it, p.kind.name) } }
     internal var takeRetryWakes: suspend (SessionId) -> List<SubAgentWake> = { emptyList() }
     private val pumping = mutableSetOf<SessionId>()
 
@@ -82,6 +82,10 @@ class NativeExecution(
         }
     }
 
+    internal fun owe(agent: AgentId, sessionId: SessionId, children: Collection<String>) = inbox.owe(agent, sessionId, children)
+
+    internal fun delivered(sessionId: SessionId, children: Collection<String>) = inbox.delivered(sessionId, children)
+
     internal suspend fun forget(agent: AgentId, sessionId: SessionId) = deliveryLock.withLock { inbox.forget(agent, sessionId) }
 
     private fun pump(session: SessionId) {
@@ -97,9 +101,14 @@ class NativeExecution(
                             inbox.settleWake(session)
                             val wake = pending.take()
                             if (wake != null) {
+                                inbox.delivered(session, wake.children)
                                 val runId = RunId(Uuid.random().toString())
+                                suspend fun restore(error: Exception?): Boolean {
+                                    inbox.owe(pending.agent.id, session, wake.children)
+                                    return pending.restore(wake, error)
+                                }
                                 suspend fun failed(error: Exception) {
-                                    if (pending.restore(wake, error)) {
+                                    if (restore(error)) {
                                         harness.log.publish(pending.agent.id, session, AgentEvent.RunStarted(runId))
                                         harness.log.publish(pending.agent.id, session, AgentEvent.RunError(runId, error.message ?: error.toString()))
                                     }
@@ -109,7 +118,7 @@ class NativeExecution(
                                     return@withLock true
                                 } catch (e: Exception) {
                                     ensureActive()
-                                    if (e is Runs.StoppedBeforeStart || e is CancellationException) pending.restore(wake, null)
+                                    if (e is Runs.StoppedBeforeStart || e is CancellationException) restore(null)
                                     else failed(e)
                                     log.warn(e) { "Sub-agent report could not start in Session $session" }
                                 }
@@ -156,8 +165,11 @@ class NativeExecution(
                     } + buildList<SessionEntry> {
                         startingWake?.let { add(it.report) }
                         startingWake = null
-                        if (p.kind == Runs.Kind.User) addAll(takeRetryWakes(p.session).map { it.report })
-                        inbox.takeWake(p.session)?.also { inbox.settleWake(p.session) }?.take?.invoke()?.let { add(it.report) }
+                        if (p.kind == Runs.Kind.User) takeRetryWakes(p.session).forEach { inbox.delivered(p.session, it.children); add(it.report) }
+                        inbox.takeWake(p.session)?.also { inbox.settleWake(p.session) }?.take?.invoke()?.let {
+                            inbox.delivered(p.session, it.children)
+                            add(it.report)
+                        }
                     }
                 }
             }), kind = p.kind, reserved = {

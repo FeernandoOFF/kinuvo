@@ -43,7 +43,12 @@ internal class SubAgentWake(
 ) {
     val report get() = if (sections.size == saved.children.size) saved else
         saved.copy(content = sections.joinToString("\n\n") { it.second }, children = sections.map { it.first })
+
+    /** The results this wake delivers, as a parent's inbox journals them. */
+    val children get() = report.children.map { childKey(it.sessionId, it.turnId ?: it.callId.value) }
 }
+
+internal fun childKey(session: SessionId, turn: String) = "${session.value}:$turn"
 
 /** Server-owned child Sessions. Linkage and terminal results survive the run that created them. */
 class SubAgents internal constructor(
@@ -267,6 +272,7 @@ class SubAgents internal constructor(
             val output = result(WaitResult(states, completed == null && states.any { it.status == SubAgentStatus.Running }))
             lock.withLock {
                 val delivered = states.filter { it.status != SubAgentStatus.Running }
+                dispatch.delivered(parent, delivered.map(::childKey))
                 wakes[parent]?.removeAll { pending -> delivered.any { sameTurn(it, pending) } }
                 for (pending in listOf(retryWakes, exhaustedWakes)) {
                     val remaining = pending[parent]?.mapNotNull { wake ->
@@ -371,6 +377,7 @@ class SubAgents internal constructor(
             val finished = state.copy(status = status, result = result.takeUnless { state.private })
             save(parent.agentId, parent.sessionId, finished)
             if (wakeParent && status != SubAgentStatus.Cancelled) {
+                dispatch.owe(parent.agentId, parent.sessionId, listOf(childKey(finished)))
                 wakes.getOrPut(parent.sessionId) { mutableListOf() } += finished
                 scheduleWake(parent.agentId, parent.sessionId)
             }
@@ -469,19 +476,19 @@ class SubAgents internal constructor(
         lock.withLock {
             child(agent, parent, id)
             stopped += id
-            wakes[parent]?.removeAll { it.sessionId == id }
+            val dropped = wakes[parent]?.filter { it.sessionId == id }.orEmpty()
+            wakes[parent]?.removeAll(dropped.toSet())
+            dispatch.delivered(parent, dropped.map(::childKey))
         }
         dispatch.stop(id)
     }
 
     internal suspend fun markStopped(id: SessionId) = lock.withLock { stopped += id }
 
-    /** Wakes [parent] again for children that ended before a restart and were never reported to it. */
-    internal suspend fun recoverWake(agent: AgentId, parent: SessionId) {
-        val reported = harness.store.entries(agent, parent).filterIsInstance<SessionEntry.ToolReport>()
-            .flatMap { it.children }.map { it.sessionId to (it.turnId ?: it.callId.value) }.toSet()
+    /** Wakes [parent] again for the [owed] results of children that ended before a restart. */
+    internal suspend fun recoverWake(agent: AgentId, parent: SessionId, owed: Collection<String>) {
         val ended = childTurns(agent, parent).filter {
-            (it.status == SubAgentStatus.Completed || it.status == SubAgentStatus.Failed) && !it.delivered && (it.sessionId to turnKey(it)) !in reported
+            (it.status == SubAgentStatus.Completed || it.status == SubAgentStatus.Failed) && childKey(it) in owed
         }
         if (ended.isEmpty()) return
         lock.withLock {
@@ -518,6 +525,8 @@ class SubAgents internal constructor(
         a.sessionId == b.sessionId && turnKey(a) == turnKey(b)
 
     private fun turnKey(state: SubAgentState) = state.turnId ?: state.callId.value
+
+    private fun childKey(state: SubAgentState) = childKey(state.sessionId, turnKey(state))
 
     private fun privateResultId(state: SubAgentState) = "child-result:${turnKey(state)}"
 
