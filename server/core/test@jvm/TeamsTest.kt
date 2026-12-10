@@ -93,6 +93,9 @@ val TeamsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val pending = await(server, team.id) { it.pending.isNotEmpty() }.pending.single()
                     assertEquals(a, pending.agentId)
                     assertIs<PendingInteraction.Approval>(pending.interaction)
+                    server.client("owner").connect()
+                    val phone = server.client("phone").also { it.connect() }
+                    assertFailsWith<Exception> { phone.call(Api.TeamRespond, TeamRespondParams(team.id, pending.interaction.id, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))) }
                     assertTrue(client.call(Api.TeamRespond, TeamRespondParams(team.id, pending.interaction.id, InteractionAnswer.Approval(ApprovalDecision.Deny()))))
                     idle(server, team.id, 1)
                     val entries = server.harness.store.entries(a, pending.sessionId)
