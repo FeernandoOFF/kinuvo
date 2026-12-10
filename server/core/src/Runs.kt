@@ -164,13 +164,14 @@ class Runs(private val log: SessionLog, private val scope: CoroutineScope, priva
                                     }
                                     log.appendAll(agent.id, sessionId, listOf(SessionEntry.RunEnded(runId.value, outcome, log.meteredRun(sessionId))))
                                 }.onFailure { logger.warn { "run.end.unsaved session=${sessionId.value} run=${runId.value}: ${it.message}" } }
-                                if (stopped) {
-                                    if (log.completion(sessionId) != AgentEvent.RunFinished(runId, cancelled = true))
-                                        sink.publish(AgentEvent.RunFinished(runId, cancelled = true))
-                                    observers.cancelled(sessionId)
-                                }
-                                if (!setupFailed || stopped) observers.ended(agent.id, sessionId, stopped, (log.completion(sessionId) as? AgentEvent.RunError)?.message)
-                                onDone(stopped)
+                                try {
+                                    if (stopped) {
+                                        if (log.completion(sessionId) != AgentEvent.RunFinished(runId, cancelled = true))
+                                            sink.publish(AgentEvent.RunFinished(runId, cancelled = true))
+                                        observers.cancelled(sessionId)
+                                    }
+                                    if (!setupFailed || stopped) observers.ended(agent.id, sessionId, stopped, (log.completion(sessionId) as? AgentEvent.RunError)?.message)
+                                } finally { onDone(stopped) }
                             }
                         }
                     }
@@ -180,10 +181,11 @@ class Runs(private val log: SessionLog, private val scope: CoroutineScope, priva
                 }
             } ?: withContext(NonCancellable) {
                 try { session.close() } finally {
-                    sink.publish(AgentEvent.RunFinished(runId, cancelled = true))
-                    observers.cancelled(sessionId)
-                    observers.ended(agent.id, sessionId, true, (log.completion(sessionId) as? AgentEvent.RunError)?.message)
-                    onDone(true)
+                    try {
+                        sink.publish(AgentEvent.RunFinished(runId, cancelled = true))
+                        observers.cancelled(sessionId)
+                        observers.ended(agent.id, sessionId, true, (log.completion(sessionId) as? AgentEvent.RunError)?.message)
+                    } finally { onDone(true) }
                 }
                 throw StoppedBeforeStart()
             }
