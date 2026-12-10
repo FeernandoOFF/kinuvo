@@ -191,7 +191,10 @@ class SessionLog(
         }
     }
 
-    /** Drops entries from [size] on and sends subscribers a fresh snapshot, since the entries they hold changed. */
+    /**
+     * Drops entries from [size] on, leaving [SessionEntry.Discarded] in their place so positions never repeat, and
+     * sends subscribers a fresh snapshot, since the entries they hold changed.
+     */
     override suspend fun truncate(agentId: AgentId, sessionId: SessionId, size: Int) = lock.withLock {
         truncate(agentId, sessionId, size, false)
     }
@@ -206,7 +209,9 @@ class SessionLog(
             dropped.filterIsInstance<SessionEntry.Settings>().lastOrNull()?.takeIf { keepSettings },
             dropped.filterIsInstance<SessionEntry.Details>().lastOrNull(),
         )
+        val at = clock()
         store.truncate(agentId, sessionId, size)
+        store.appendAll(agentId, sessionId, dropped.map { SessionEntry.Discarded(at) })
         kept.forEach { store.append(agentId, sessionId, it) }
         val entries = store.entries(agentId, sessionId)
         counts[sessionId] = entries.size

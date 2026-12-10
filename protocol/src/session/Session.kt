@@ -238,7 +238,6 @@ fun SessionEntry.identity(): SessionEntryIdentity? = when (this) {
     is SessionEntry.ContextHandoff -> SessionEntryIdentity("context_handoff", id)
     is SessionEntry.RunStarted -> SessionEntryIdentity("run_started", runId)
     is SessionEntry.RunEnded -> SessionEntryIdentity("run_ended", runId)
-    is SessionEntry.InteractionResolved -> SessionEntryIdentity("interaction_resolved", requestId)
     is SessionEntry.ToolReport -> children.firstOrNull()?.let { SessionEntryIdentity("sub_agent_report", "${it.sessionId.value}:${it.turnId ?: it.callId.value}") }
     else -> null
 }
