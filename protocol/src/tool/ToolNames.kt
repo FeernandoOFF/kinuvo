@@ -13,6 +13,7 @@ object ToolNames {
     const val MCP_TEST = "mcp_test"
     const val MCP_LOGIN = "mcp_login"
     const val SESSION_CONFIGURE = "session_configure"
+    const val SESSION_HISTORY = "session_history"
     const val TEAM_HANDOFF = "team_handoff"
     const val GENERATE_IMAGE = "generate_image"
     const val AGENTS_SPAWN = "agents_spawn"
