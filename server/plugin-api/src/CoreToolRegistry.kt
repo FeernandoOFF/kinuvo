@@ -33,7 +33,6 @@ object CoreToolRegistry {
         CoreToolEntry(ToolNames.MCP_TEST, ToolGroup.Interactive, Risk.Low, ToolKind.Standard, true, "Connect to one of your MCP servers and list its tools."),
         CoreToolEntry(ToolNames.MCP_LOGIN, ToolGroup.Interactive, Risk.Medium, ToolKind.Standard, false, "Sign in to one of your MCP servers."),
         CoreToolEntry(ToolNames.SESSION_CONFIGURE, ToolGroup.Interactive, Risk.Medium, ToolKind.Standard, false, "Change this Session's model, reasoning or a stricter Risk tolerance."),
-        CoreToolEntry(ToolNames.SESSION_HISTORY, ToolGroup.Core, Risk.Low, ToolKind.Standard, true, "Read items of this Session's transcript by position, e.g. ones a harness handoff omitted."),
         CoreToolEntry(ToolNames.AGENTS_SPAWN, ToolGroup.Core, Risk.Medium, ToolKind.Standard, true, "Start a Sub-agent."),
         CoreToolEntry(ToolNames.AGENTS_WAIT, ToolGroup.Core, Risk.Low, ToolKind.Standard, true, "Wait for Sub-agents."),
         CoreToolEntry(ToolNames.AGENTS_SEND, ToolGroup.Core, Risk.Medium, ToolKind.Standard, true, "Continue a Sub-agent."),
