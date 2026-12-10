@@ -83,17 +83,25 @@ fun handoffItems(entries: List<IndexedValue<SessionEntry>>, messageChars: Int = 
 
 /**
  * What the model history covers, like the built-in harness's active history: entries after the last Context break and,
- * from the latest Compaction on, its summary, the items it retained (matched by identity) and what follows. The other
+ * from the latest Compaction on, its summary, the stored items it retained and what follows. The other
  * items of that span are returned second, as omitted.
  */
 private fun candidates(entries: List<IndexedValue<SessionEntry>>, after: Int?): Pair<List<HandoffItem>, List<HandoffItem>> {
     val start = entries.lastOrNull { it.value is SessionEntry.ContextBreak }?.index ?: -1
     val span = entries.filter { it.index > start && (after == null || it.index > after) }
     val compaction = entries.lastOrNull { it.index > start && (it.value as? SessionEntry.Compaction)?.history?.isNotEmpty() == true } ?: return handoffItems(span) to emptyList()
-    val retained = (compaction.value as SessionEntry.Compaction).history.mapNotNull { it.identity() }.toSet()
-    val live = span.filter { it.index < compaction.index && it.value.identity()?.let { id -> id in retained } == true }.map { it.index }.toSet()
+    val retained = (compaction.value as SessionEntry.Compaction).history
+    val live = span.filter { stored -> stored.index < compaction.index && retained.any { retains(stored.value, it) } }.map { it.index }.toSet()
     return handoffItems(span).partition { it.seq >= compaction.index || it.seq in live }
 }
+
+/** Whether a Compaction's [kept] history entry is [stored]: the same entry (tool results lose their attachments), or one turn of a voice call. */
+private fun retains(stored: SessionEntry, kept: SessionEntry): Boolean = stored == kept ||
+    stored.identity()?.let { it == kept.identity() } == true ||
+    (stored is SessionEntry.ToolResult && stored.copy(attachments = emptyList()) == kept) ||
+    (stored is SessionEntry.VoiceCall && stored.turns.any { turn ->
+        if (turn.user) (kept as? SessionEntry.UserMessage)?.let { it.voice && it.text == turn.text } == true else (kept as? SessionEntry.AssistantMessage)?.text == turn.text
+    })
 
 private val ClosingTag = Regex("</\\s*kinuvo_handoff", RegexOption.IGNORE_CASE)
 private val ItemHeader = Regex("^(\\s*)\\[#", RegexOption.MULTILINE)

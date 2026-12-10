@@ -2,7 +2,9 @@ package kinuvo.server.execution
 
 import de.infix.testBalloon.framework.core.testSuite
 
+import kinuvo.protocol.session.Attachment
 import kinuvo.protocol.session.MessageInput
+import kinuvo.protocol.session.VoiceTurn
 import kinuvo.protocol.session.SessionEntry
 import kinuvo.protocol.session.ToolCallId
 import kotlin.test.*
@@ -88,14 +90,20 @@ val ContextHandoffBuilderTest by testSuite {
     }
 
     test("a Compaction keeps the turn it retained") {
-        val user = SessionEntry.UserMessage("fix the build", submissionId = "u")
+        val user = SessionEntry.UserMessage("fix the build", writtenAt = 1)
         val call = SessionEntry.ToolCall(ToolCallId("t"), "shell", """{"command":"make"}""")
-        val result = SessionEntry.ToolResult(ToolCallId("t"), "shell", "ok")
-        val entries = (conversation(2) + listOf(user, call, result, SessionEntry.Compaction("earlier work", listOf(SessionEntry.AssistantMessage("earlier work"), user, call, result)))).withIndex().toList()
+        val result = SessionEntry.ToolResult(ToolCallId("t"), "shell", "ok", attachments = listOf(Attachment("a", "shot.png", "image/png", 1)))
+        val entries = (conversation(2) + listOf(user, call, result, SessionEntry.Compaction("earlier work", listOf(SessionEntry.AssistantMessage("earlier work"), user, call, result.copy(attachments = emptyList()))))).withIndex().toList()
         val handoff = buildContextHandoff(entries, 16_000)
         assertEquals(listOf(8, 9, 11), handoff.selected)
         assertEquals(listOf(0, 1, 3, 4, 5, 7), handoff.omitted)
         assertTrue("fix the build" in handoff.text && "Command: make" in handoff.text)
+    }
+
+    test("a Compaction keeps a retained voice call") {
+        val call = SessionEntry.VoiceCall("v", listOf(VoiceTurn(true, "call mom"), VoiceTurn(false, "calling")), 0, 1)
+        val entries = (conversation(1) + listOf(call, SessionEntry.Compaction("sum", listOf(SessionEntry.UserMessage("call mom", voice = true), SessionEntry.AssistantMessage("calling"))))).withIndex().toList()
+        assertEquals(listOf(4, 5), buildContextHandoff(entries, 16_000).selected)
     }
 
     test("item text can't close the handoff or forge an item") {
