@@ -23,12 +23,16 @@ class SessionService internal constructor(private val harness: AgentRuntime, pri
             val saved = external.record(p.sessionId)
             require(saved.connection.connection is ExecutionConnection.Acp) { "Session settings belong to the remote Server" }
             require(p.settings == SessionSettings(approvals = p.settings.approvals)) { "Only Risk tolerance is configured for ACP Sessions" }
-            return harness.configure(saved.registration.serverToolAgent(), p.sessionId, p.settings)
+            return harness.configure(saved.registration.serverToolAgent(), p.sessionId, keepConnection(p))
         }
         val agent = admin.agent(p.agentId)
         requireSession(agent.id, p.sessionId)
-        return harness.configure(agent, p.sessionId, p.settings)
+        return harness.configure(agent, p.sessionId, keepConnection(p))
     }
+
+    /** Settings without a Harness connection keep the Session's, so clients that don't know it never clear it. */
+    private suspend fun keepConnection(p: ConfigureSessionParams) =
+        if (p.settings.connectionId != null) p.settings else p.settings.copy(connectionId = harness.store.session(p.agentId, p.sessionId).settings.connectionId)
 
     context(_: Raise<SessionError>)
     suspend fun update(p: UpdateSessionParams) = run {

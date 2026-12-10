@@ -400,7 +400,7 @@ private class SessionConfigure(management: AgentManagement, scope: AgentManageSc
             val now = Tolerance.of(current.approvals ?: d.settings.approvals)
             require(Tolerance.of(it) <= now) { "Risk tolerance can't be raised from a chat (it is ${now.id}). The user changes it in this Session's settings." }
         }
-        val settings = SessionSettings(
+        val settings = current.copy(
             model = a.string("model") ?: current.model, reasoning = a.string("reasoning") ?: current.reasoning,
             approvals = approvals ?: current.approvals, provider = a.string("provider") ?: current.provider,
         )
