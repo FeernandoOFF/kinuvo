@@ -116,7 +116,7 @@ val FileStoreTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val home = TestHome()
                     val session = home.store.createSession(home.agent.id, "")
                     val file = Path(home.files.sessions(home.agent.id), "${session.id}.jsonl")
-                    val future = """{"type":"run_started","runId":"r","nested":{"a":[1]},"writtenAt":5}"""
+                    val future = """{"type":"future_entry","runId":"r","nested":{"a":[1]},"writtenAt":5}"""
                     if (!file.readText().let { it.isEmpty() || it.endsWith("\n") }) file.appendText("\n")
                     file.appendText("$future\n")
                     home.store.appendAll(home.agent.id, session.id, listOf(SessionEntry.AssistantMessage("reply", "reply")))
