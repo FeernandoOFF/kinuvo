@@ -44,6 +44,7 @@ class AcpSession internal constructor(
     private var firstPrompt = previous == null
     private var mcp: McpServerDescriptor? = null
     private val session get() = requireNotNull(sessions.value)
+    private val applied = mutableMapOf<String, String>()
 
     override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance = coroutineScope {
         if (sessions.value == null || input.mcp?.let { acceptsMcp && (it.url != mcp?.url || it.authorization != mcp?.authorization) } == true) {
@@ -52,7 +53,11 @@ class AcpSession internal constructor(
                 else connection.resumeSession(id, cwd, operations, input.mcp)
             mcp = input.mcp
             sessions.value = next
+            commands.withLock { applied.clear() }
             state.reference(next.sessionId.toString())
+        }
+        commands.withLock {
+            for ((option, value) in input.options) if (applied[option] != value) { connection.setOption(session, option, value); applied[option] = value }
         }
         if (acceptsMcp) connection.offer(input.mcp)
         val content = input.content(capabilities)
@@ -76,6 +81,13 @@ class AcpSession internal constructor(
         }.await()
         state.accepted()
         ExecutionAcceptance((response as? JsonObject)?.string("messageId"))
+    }
+
+    override suspend fun setOption(optionId: String, value: String): Boolean = commands.withLock {
+        val active = sessions.value ?: return@withLock false
+        connection.setOption(active, optionId, value)
+        applied[optionId] = value
+        true
     }
 
     override suspend fun cancel() = commands.withLock { sessions.value?.let(connection::cancel); cancelRequests() }

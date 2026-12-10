@@ -353,7 +353,8 @@ class ExecutionCoordinator(
             }
             val job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 try {
-                    val accepted = session.prompt(ExecutionInput(if (p.voice) "$liveVoiceInstructions\n\n${p.text}" else p.text, attachments, p.action))
+                    val options = log.session(p.agentId, id).settings.harnessOptions[r.connection.id].orEmpty()
+                    val accepted = session.prompt(ExecutionInput(if (p.voice) "$liveVoiceInstructions\n\n${p.text}" else p.text, attachments, p.action, options = options))
                     if (lock.withLock { states[id] === state }) mutate(id) { current -> current.copy(submissions = current.submissions + (submission to accepted.messageId), acceptedSubmissions = current.acceptedSubmissions + submission) }
                 } catch (e: Exception) {
                     withContext(NonCancellable) {
@@ -389,6 +390,8 @@ class ExecutionCoordinator(
         }
         if (turn == null || turn.submitted.await()) session?.cancel()
     }
+    /** Applies a harness option to [id]'s open harness session; false when none is open or it can't take options. */
+    suspend fun setOption(id: SessionId, optionId: String, value: String): Boolean = lock.withLock { live[id] }?.setOption(optionId, value) ?: false
     suspend fun closeExecution(id: SessionId) { discard(id); sealInterrupted(id); mutate(id) { it.copy(closed = true, lost = true) }; readinessChanged() }
     private suspend fun sealInterrupted(id: SessionId) {
         val r = record(id)

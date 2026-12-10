@@ -30,9 +30,31 @@ class SessionService internal constructor(private val harness: AgentRuntime, pri
         return harness.configure(agent, p.sessionId, keepConnection(p))
     }
 
-    /** Settings without a Harness connection keep the Session's, so clients that don't know it never clear it. */
-    private suspend fun keepConnection(p: ConfigureSessionParams) =
-        if (p.settings.connectionId != null) p.settings else p.settings.copy(connectionId = harness.store.session(p.agentId, p.sessionId).settings.connectionId)
+    /**
+     * Settings without a Harness connection keep the Session's unless [ConfigureSessionParams.clearConnection], so
+     * clients that don't know it never clear it; harness options change only through [setHarnessOption].
+     */
+    private suspend fun keepConnection(p: ConfigureSessionParams): SessionSettings {
+        val saved = harness.store.session(p.agentId, p.sessionId).settings
+        val connectionId = if (p.clearConnection) null else p.settings.connectionId ?: saved.connectionId
+        return p.settings.copy(connectionId = connectionId, harnessOptions = saved.harnessOptions)
+    }
+
+    /** Saves one of [SetHarnessOptionParams.connectionId]'s offered options for the Session, applied live when its harness session is open. */
+    context(_: Raise<SessionError>)
+    suspend fun setHarnessOption(p: SetHarnessOptionParams): SessionInfo {
+        requireSession(p.agentId, p.sessionId)
+        val offered = external.registry.catalog().connections.firstOrNull { it.config.id == p.connectionId }?.capabilities?.options.orEmpty()
+        val option = requireNotNull(offered.firstOrNull { it.id == p.optionId }) { "Harness option '${p.optionId}' isn't offered by '${p.connectionId}'" }
+        require(option.values.any { it.id == p.value }) { "'${p.value}' isn't a value of '${p.optionId}'" }
+        val saved = harness.store.session(p.agentId, p.sessionId).settings
+        val chosen = saved.harnessOptions[p.connectionId].orEmpty() + (p.optionId to p.value)
+        val next = saved.copy(harnessOptions = saved.harnessOptions + (p.connectionId to chosen))
+        if (next != saved) harness.log.append(p.agentId, p.sessionId, SessionEntry.Settings(next))
+        if (external.owns(p.sessionId) && external.record(p.sessionId).connection.id == p.connectionId)
+            external.setOption(p.sessionId, p.optionId, p.value)
+        return harness.log.session(p.agentId, p.sessionId)
+    }
 
     context(_: Raise<SessionError>)
     suspend fun update(p: UpdateSessionParams) = run {

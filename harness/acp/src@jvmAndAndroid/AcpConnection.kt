@@ -5,6 +5,8 @@ package kinuvo.harness.acp
 import com.agentclientprotocol.client.v2.*
 import com.agentclientprotocol.model.AcpMethod
 import com.agentclientprotocol.model.SessionId
+import com.agentclientprotocol.model.SessionConfigId
+import com.agentclientprotocol.model.SessionConfigValueId
 import kotlinx.serialization.json.*
 import kinuvo.protocol.ProtocolJson
 import com.agentclientprotocol.model.Implementation
@@ -66,6 +68,10 @@ class AcpConnection private constructor(
                 putJsonObject("outcome") { put("outcome", "selected"); put("optionId", allow.optionId.toString()) }
             } else ProtocolJson.encodeToJsonElement(RequestPermissionResponse.serializer(), operations.requestPermission(permission))
         }
+    }
+
+    suspend fun setOption(session: ClientSession, optionId: String, value: String) {
+        session.setConfigOption(SessionConfigId(optionId), SessionConfigOptionValue.Id(SessionConfigValueId(value)))
     }
 
     suspend fun supportsResume() = client.agentInfo.await().capabilities.session != null

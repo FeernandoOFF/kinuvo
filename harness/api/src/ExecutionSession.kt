@@ -16,6 +16,8 @@ interface ExecutionSession {
     suspend fun cancel()
     suspend fun respond(requestId: InteractionId, answer: InteractionAnswer): Boolean? = null
     suspend fun answer(requestId: InteractionId, answer: InteractionAnswer)
+    /** Sets one harness option live; false when this session can't. */
+    suspend fun setOption(optionId: String, value: String): Boolean = false
 }
 
 /** The harness confirmed that it did not accept the prompt. */

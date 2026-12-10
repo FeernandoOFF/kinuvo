@@ -20,13 +20,14 @@ import kinuvo.protocol.approval.QuestionKind
 import kinuvo.protocol.approval.RespondParams
 import kinuvo.protocol.approval.Risk
 import kinuvo.protocol.connection.ConnectParams
-import kinuvo.protocol.execution.ExecutionRef
+import kinuvo.protocol.execution.*
 import kinuvo.protocol.session.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.ListSerializer
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 private suspend fun KinuvoClient.history(agent: AgentId, session: SessionId) =
@@ -111,6 +112,30 @@ val SessionLogPathTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     else assertEquals(now, seen)
                 }
                 legacy.close()
+            }
+        }
+    }
+
+    test("a harness option is validated, saved per connection and a connection can be cleared", testConfig = TestConfig.testScope(true)) {
+        val options = listOf(HarnessConfigOption("mode", "Mode", HarnessOptionCategory.MODE, listOf(HarnessOptionValue("plan", "Plan"), HarnessOptionValue("code", "Code"))))
+        val harness = FakeHarness("fake", capabilities = ExecutionCapabilities(cancel = true, questions = true, approvals = true, options = options))
+        val server = TestServer.start(harnesses = listOf(harness), scenario = { externalAgent(harness, "ext", "External") })
+        server.use {
+            withContext(Dispatchers.Default) {
+                val agent = AgentId("ext")
+                val session = server.startSession(agent, "Start")
+                val client = server.client().also { it.connect() }
+                val saved = client.call(Api.SetHarnessOption, SetHarnessOptionParams(agent, session.id, "fake", "mode", "plan"))
+                assertEquals(mapOf("fake" to mapOf("mode" to "plan")), saved.settings.harnessOptions)
+                assertFailsWith<Exception> { client.call(Api.SetHarnessOption, SetHarnessOptionParams(agent, session.id, "fake", "mode", "yolo")) }
+                assertFailsWith<Exception> { client.call(Api.SetHarnessOption, SetHarnessOptionParams(agent, session.id, "fake", "speed", "fast")) }
+
+                val chat = client.call(Api.CreateSession, AgentRef(AgentId("default")))
+                server.harness.log.append(AgentId("default"), chat.id, SessionEntry.Settings(SessionSettings(connectionId = "fake")))
+                val kept = client.call(Api.ConfigureSession, ConfigureSessionParams(AgentId("default"), chat.id, SessionSettings(model = null)))
+                assertEquals("fake", kept.settings.connectionId)
+                val cleared = client.call(Api.ConfigureSession, ConfigureSessionParams(AgentId("default"), chat.id, SessionSettings(), clearConnection = true))
+                assertEquals(null, cleared.settings.connectionId)
             }
         }
     }

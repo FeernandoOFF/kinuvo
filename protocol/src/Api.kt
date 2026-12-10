@@ -233,6 +233,7 @@ object Api {
     val Session = Method("session.get", SessionParams.serializer(), SessionInfo.serializer())
     val CreateSession = Method("session.create", AgentRef.serializer(), SessionInfo.serializer())
     val ConfigureSession = Method("session.configure", ConfigureSessionParams.serializer(), SessionInfo.serializer())
+    val SetHarnessOption = Method("session.setHarnessOption", SetHarnessOptionParams.serializer(), SessionInfo.serializer())
     val UpdateSession = Method("session.update", UpdateSessionParams.serializer(), SessionInfo.serializer())
     val Send = Method("chat.send", SendParams.serializer(), SendResult.serializer())
     val CancelQueued = Method("chat.cancelQueued", CancelQueuedParams.serializer(), Unit.serializer())
