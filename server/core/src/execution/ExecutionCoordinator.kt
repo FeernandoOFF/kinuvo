@@ -307,10 +307,10 @@ class ExecutionCoordinator(
     internal suspend fun send(
         p: SendParams,
         report: SessionEntry.ToolReport?,
+        kind: String = if (report != null) "wake" else "user",
         onRejected: suspend (ExecutionRejected) -> Unit = {},
         onStopped: suspend () -> Unit = {},
         onBegin: suspend (SessionId) -> Unit = {},
-        kind: String = if (report != null) "wake" else "user",
     ): SendResult {
         require(p.delivery == SendDelivery.Turn) { "This external harness does not support Queue or Steer" }
         require(p.text.isNotBlank() || p.attachments.isNotEmpty())
