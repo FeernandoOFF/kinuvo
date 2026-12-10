@@ -14,7 +14,7 @@ import kotlinx.serialization.json.jsonPrimitive
 private const val MaxChars = 24_000
 private const val DefaultSpan = 20
 
-/** Reads items of the calling Session's transcript by position, e.g. ones a Context handoff omitted. [entries] is that Session's log. */
+/** Reads items of the calling Session's transcript by position, since its last Context break, e.g. ones a Context handoff omitted. [entries] is that Session's log. */
 class SessionHistoryTool(private val entries: suspend () -> List<SessionEntry>) : CoreTool {
     override val descriptor = toolSpec(
         name = ToolNames.SESSION_HISTORY,
@@ -27,7 +27,9 @@ class SessionHistoryTool(private val entries: suspend () -> List<SessionEntry>) 
         val from = requireNotNull(args["from"]?.jsonPrimitive?.intOrNull) { "from must be an integer" }
         val to = args["to"]?.jsonPrimitive?.intOrNull ?: (from + DefaultSpan - 1)
         require(from >= 0 && to >= from) { "from must be at least 0 and not above to" }
-        val items = handoffItems(entries().withIndex().filter { it.index in from..to }, messageChars = 8_000, outputChars = 4_000)
+        val log = entries().withIndex().toList()
+        val start = log.lastOrNull { it.value is SessionEntry.ContextBreak }?.index ?: -1
+        val items = handoffItems(log, messageChars = 8_000, outputChars = 4_000).filter { it.seq > start && it.seq in from..to }
         if (items.isEmpty()) return "No items at #$from-#$to."
         val out = StringBuilder()
         for (item in items) {
