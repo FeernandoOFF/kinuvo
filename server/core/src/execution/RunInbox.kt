@@ -40,6 +40,10 @@ data class InboxRecord(val agentId: AgentId, val sessionId: SessionId, val queue
 /** A queued message: its journalled form, what clients show, and what was prepared for it while its sender waited. */
 class Queued<T>(val message: InboxMessage, val display: QueuedMessage, val payload: T?)
 
+/** Whether [log] settles queued message [id] for good: its run took it, or its failure was recorded. */
+fun settled(log: List<SessionEntry>, id: String) =
+    admitted(log, id) || log.any { it is SessionEntry.Notice && it.id == "queued-failed:$id" }
+
 /** Whether [log] shows the run of queued message [id] took it: its user message is logged under that run or submission. */
 fun admitted(log: List<SessionEntry>, id: String): Boolean {
     var inRun = false
@@ -112,7 +116,7 @@ class FileInboxJournal(private val home: Path) : InboxJournal {
  * What waits to reach each Session's harness, built-in or external alike: queued messages (FIFO), the one taken for
  * delivery, steering for the run in flight, a pending Sub-agent wake, owed Sub-agent results, and whether delivery is
  * paused. Queued and claimed messages, owed results and a Stop's pause are journalled; steering isn't. Each call is
- * atomic, writes the journal only when its record changed, and changes memory only once that write succeeded. Callers
+ * atomic, writes the journal only when its record changed, and rolls a change back if its write fails. Callers
  * serialize compound steps under their own lock.
  *
  * Delivery is at least once and never silently lost: a message leaves the journal only when acked after the Session log
@@ -156,7 +160,7 @@ class RunInbox<T, W>(private val journal: InboxJournal) {
      */
     private fun <R> change(agent: AgentId?, session: SessionId, create: Boolean = true, change: Box<T, W>.() -> R): R? = writing.withLock {
         val (box, result, write, undo) = lock.withLock {
-            if (session in deleted) return@withLock null
+            if (session in deleted || session in failed) return@withLock null
             val box = (if (create) box(agent, session) else boxes[session]) ?: return@withLock null
             val undo = box.snapshot()
             val result = box.change()
@@ -178,14 +182,17 @@ class RunInbox<T, W>(private val journal: InboxJournal) {
 
     private data class Step<B, R>(val box: B, val result: R, val write: InboxRecord?, val undo: () -> Unit)
 
-    private fun <R> read(session: SessionId, read: Box<T, W>.() -> R): R? = lock.withLock { boxes[session]?.read() }
+    private fun <R> read(session: SessionId, read: Box<T, W>.() -> R): R? = lock.withLock { if (session in failed) null else boxes[session]?.read() }
+
+    /** Whether [session]'s inbox is gone for good or frozen, so nothing should be delivered from it. */
+    fun closed(session: SessionId) = lock.withLock { session in deleted || session in failed }
 
     /** Keeps [session]'s journal as it is, e.g. one that couldn't be restored; queueing in it fails until a restart. */
-    fun quarantine(session: SessionId) = lock.withLock { failed += session }
+    fun quarantine(session: SessionId) { lock.withLock { failed += session; boxes.remove(session) } }
 
     /** Restores [record] as journalled, without writing it; claims stay claimed for the owner to reconcile. */
     fun restore(record: InboxRecord) = writing.withLock { lock.withLock {
-        if (record.sessionId in deleted) return@withLock
+        if (record.sessionId in deleted || record.sessionId in failed) return@withLock
         val box = box(record.agentId, record.sessionId)
         record.queued.forEach { m -> (if (m.claimed) box.claimed else box.queued) += Queued(m.copy(claimed = false), QueuedMessage(m.id, m.params.text), null) }
         box.children += record.children
@@ -198,7 +205,7 @@ class RunInbox<T, W>(private val journal: InboxJournal) {
     fun reconcile(session: SessionId, log: List<SessionEntry>) {
         val reported = reportedChildren(log)
         change(null, session, create = false) {
-            val (taken, lost) = claimed.partition { admitted(log, it.message.id) }
+            val (taken, lost) = claimed.partition { settled(log, it.message.id) }
             claimed.removeAll(taken + lost)
             queued.addAll(0, lost)
             children -= reported
@@ -235,9 +242,11 @@ class RunInbox<T, W>(private val journal: InboxJournal) {
     /** Forgets claimed message [id]: its run took it, or failed it to its client. */
     fun ack(session: SessionId, id: String) { change(null, session, create = false) { claimed.removeAll { it.message.id == id } } }
 
-    /** Returns claimed message [id] to the front of the queue, e.g. when its harness can't take it yet. */
-    fun unclaim(session: SessionId, id: String) {
-        change(null, session, create = false) { claimed.firstOrNull { it.message.id == id }?.let { claimed.remove(it); queued.add(0, it) } }
+    /** Returns claimed message [id] to the front of the queue, e.g. when its harness can't take it yet; [retry] renews its payload. */
+    fun unclaim(session: SessionId, id: String, retry: (T) -> T = { it }) {
+        change(null, session, create = false) {
+            claimed.firstOrNull { it.message.id == id }?.let { claimed.remove(it); queued.add(0, Queued(it.message, it.display, it.payload?.let(retry))) }
+        }
     }
 
     fun cancel(session: SessionId, id: String): Boolean = change(null, session, create = false) { queued.removeAll { it.message.id == id } } == true
@@ -296,7 +305,7 @@ class RunInbox<T, W>(private val journal: InboxJournal) {
  * Records in [session]'s log, before its claim is acked, that queued message [id] failed for good: a Notice that
  * survives a restart and a RunError for its client. Throws if the Notice couldn't be saved, so the claim stays.
  */
-internal suspend fun SessionLog.queuedFailed(agent: AgentId, session: SessionId, id: String, reason: String) {
+internal suspend fun SessionLog.queuedFailed(agent: AgentId, session: SessionId, id: String, reason: String, published: Boolean = false) {
     append(agent, session, SessionEntry.Notice("queued-failed:$id", "queued_message_failed", "A queued message couldn't be delivered: $reason"))
-    publish(agent, session, AgentEvent.RunError(RunId(id), reason))
+    if (!published) publish(agent, session, AgentEvent.RunError(RunId(id), reason))
 }

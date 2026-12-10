@@ -111,6 +111,29 @@ val RunInboxTest by testSuite(testConfig = TestConfig.testScope(false)) {
             assertEquals(listOf(message("a").copy(claimed = true)), journal.load().single().queued)
         }
 
+        test("a claim whose failure was logged is settled at boot, not delivered again") {
+            val journal = MemoryInboxJournal()
+            val inbox = RunInbox<Unit, String>(journal)
+            inbox.restore(InboxRecord(agent, session, listOf(message("failed").copy(claimed = true), message("next"))))
+            inbox.reconcile(session, listOf(SessionEntry.Notice("queued-failed:failed", "queued_message_failed", "Broken")))
+            assertEquals(listOf("next"), inbox.queued(session).map { it.message.id })
+            assertEquals(emptyList(), inbox.claims(session))
+        }
+
+        test("a quarantined restored inbox delivers nothing and leaves its sidecar alone") {
+            val journal = MemoryInboxJournal()
+            val record = InboxRecord(agent, session, listOf(message("stored")), listOf("child:1"))
+            journal.save(record)
+            val inbox = RunInbox<Unit, String>(journal)
+            inbox.restore(record)
+            inbox.quarantine(session)
+            assertNull(inbox.take(session))
+            assertEquals(emptyList(), inbox.queued(session))
+            inbox.resume(session)
+            inbox.delivered(session, listOf("child:1"))
+            assertEquals(listOf(record), journal.load())
+        }
+
         test("a quarantined Session keeps its sidecar and refuses new queued messages") {
             val journal = MemoryInboxJournal()
             journal.save(InboxRecord(agent, session, listOf(message("old"))))
