@@ -50,6 +50,8 @@ data class SessionData(
     val loaded: Boolean = false,
     val loadingOlder: Boolean = false,
     val receivedAt: Map<String, Long> = emptyMap(),
+    /** The Server's [SessionSnapshot.rewrite] these entries match. */
+    val rewrite: Long? = null,
 ) {
     val children: Map<SessionId, SubAgentState> get() = entries.filterIsInstance<SessionEntry.Notice>().mapNotNull { it.child }.associateBy { it.sessionId } + live.children
     val seen get() = firstSeq + entries.size
@@ -310,10 +312,18 @@ class SessionRepository(private val notifications: Notifications, internal val c
         val client = client ?: return@launch
         val data = state.value.sessions[sessionId]?.takeIf { it.hasOlder && !it.loadingOlder } ?: return@launch
         put(sessionId, data.copy(loadingOlder = true))
-        val page = catching { client.call(Api.History, HistoryParams(data.agentId, sessionId, before = data.firstSeq)) }.getOrNull()
+        var before = data.firstSeq
+        val older = mutableListOf<SessionChange.Entry>()
+        // Pages of discarded or unshown entries alone would leave nothing new to see, so keep going back.
+        while (before > 0 && older.none { it.entry.shown }) {
+            val page = catching { client.call(Api.History, HistoryParams(data.agentId, sessionId, before = before)) }.getOrNull()
+            if (page.isNullOrEmpty()) break
+            older.addAll(0, page)
+            before = page.first().seq
+        }
         val now = state.value.sessions[sessionId] ?: return@launch
-        put(sessionId, if (page.isNullOrEmpty() || now.firstSeq != data.firstSeq) now.copy(loadingOlder = false)
-            else now.copy(firstSeq = page.first().seq, entries = page.map { it.entry } + now.entries, loadingOlder = false))
+        put(sessionId, if (older.isEmpty() || now.firstSeq != data.firstSeq) now.copy(loadingOlder = false)
+            else now.copy(firstSeq = older.first().seq, entries = older.map { it.entry } + now.entries, loadingOlder = false))
     }
 
     suspend fun createSession(agentId: AgentId): SessionInfo = call { it.call(Api.CreateSession, AgentRef(agentId)) }
@@ -382,7 +392,7 @@ class SessionRepository(private val notifications: Notifications, internal val c
                 val committed = entries.flatMapTo(mutableSetOf()) { it.runIds() }
                 val run = snapshot.run.fold(AgUiRunState()) { run, item -> run.on(item, committed) }
                     .let { if (it.running) it.copy(done = committed) else it }
-                put(id, data.copy(firstSeq = if (continuing) data.firstSeq else snapshot.firstSeq, entries = entries, live = snapshot.state, run = run, loaded = true))
+                put(id, data.copy(firstSeq = if (continuing) data.firstSeq else snapshot.firstSeq, entries = entries, live = snapshot.state, run = run, loaded = true, rewrite = snapshot.rewrite))
             }
             is SessionChange.Entry -> when {
                 change.seq < data.seen -> log.info { "session.seq.dropped session=${id.value} seq=${change.seq} seen=${data.seen}" }
@@ -504,7 +514,7 @@ class SessionRepository(private val notifications: Notifications, internal val c
         val data = state.value.sessions[sessionId] ?: return
         if (!catchingUp.add(sessionId)) return
         try {
-            client.call(Api.Subscribe, SubscribeParams(data.agentId, sessionId, after = if (data.loaded) data.seen else null))
+            client.call(Api.Subscribe, SubscribeParams(data.agentId, sessionId, after = if (data.loaded) data.seen else null, rewrite = data.rewrite))
         } catch (e: Exception) {
             if (e is CancellationException) throw e
         } finally {
@@ -662,3 +672,5 @@ private const val LOST_CODE = "kinuvo:lost"
 
 /** The tool name a Workflow's Approval step asks under; it stands for the step, not for a tool. */
 const val WORKFLOW_APPROVAL = "workflow_approval"
+
+private val SessionEntry.shown get() = this !is SessionEntry.Discarded && !isRecord && this !is SessionEntry.Context

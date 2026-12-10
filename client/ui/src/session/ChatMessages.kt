@@ -129,8 +129,10 @@ internal fun Messages(
             .collect { atTop -> if (atTop && state.hasOlder) actions.onLoadOlder() }
     }
     if (items.isEmpty()) {
-        // Until the first catch-up there's nothing to say yet; the empty state is only for Sessions that are empty.
-        if (state.loaded) EmptyState(state, modifier.padding(top = top, bottom = bottom)) else Box(modifier.fillMaxWidth())
+        // Until the first catch-up there's nothing to say yet; the empty state is only for Sessions that are empty,
+        // not for a window of discarded entries with older messages before it.
+        if (state.hasOlder) LaunchedEffect(Unit) { actions.onLoadOlder() }
+        if (state.loaded && !state.hasOlder) EmptyState(state, modifier.padding(top = top, bottom = bottom)) else Box(modifier.fillMaxWidth())
         return
     }
     val surfaceRenderers = remember(state.selected) { mutableMapOf<ToolCallId, SurfaceRenderer>() }
