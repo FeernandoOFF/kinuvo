@@ -31,6 +31,13 @@ val HarnessPresetsTest by testSuite {
         assertEquals("workspace-write", riskOption(codex, modes(*CodexModes), Tolerance.Relaxed))
     }
 
+    test("a mode's tolerance is known only for mapped preset modes") {
+        assertEquals(Tolerance.Full, modeTolerance(claude, "bypassPermissions"))
+        assertEquals(Tolerance.Relaxed, modeTolerance(codex, "workspace-write"))
+        assertNull(modeTolerance(claude, "auto"))
+        assertNull(modeTolerance(HarnessConnection("x", "X", ExecutionConnection.Acp(listOf("other"))), "default"))
+    }
+
     test("a missing mode falls back to a stricter one, never a looser one") {
         assertEquals("acceptEdits", riskOption(claude, modes("default", "acceptEdits"), Tolerance.Full))
         assertEquals("read-only", riskOption(codex, modes("read-only", "agent-full-access"), Tolerance.Relaxed))

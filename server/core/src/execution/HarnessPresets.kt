@@ -48,6 +48,10 @@ internal fun presetFor(connection: HarnessConnection): PresetSpec? {
 }
 
 /** The mode value [connection]'s harness should start in for [tolerance], from its [options]; null means let the harness ask. */
+/** The Risk tolerance a preset's mode [value] enforces; null when unknown, e.g. a mode that changes how it works or a custom harness. */
+internal fun modeTolerance(connection: HarnessConnection, value: String): Tolerance? =
+    presetFor(connection)?.riskModes?.entries?.firstOrNull { it.value == value }?.key
+
 internal fun riskOption(connection: HarnessConnection, options: List<HarnessConfigOption>, tolerance: Tolerance): String? {
     val mode = options.firstOrNull { it.category == HarnessOptionCategory.MODE } ?: return null
     return presetFor(connection)?.riskMode(tolerance, mode.values.map { it.id })

@@ -40,6 +40,8 @@ class FakeHarness(
     val id: String = "fake",
     val name: String = "Fake harness",
     val capabilities: ExecutionCapabilities = ExecutionCapabilities(cancel = true, questions = true, approvals = true),
+    /** Option values the fake refuses to set. */
+    val refusedOptions: Set<String> = emptySet(),
     private val turn: suspend FakeExternalSession.(String) -> Unit = { reply("Fake harness replied") },
 ) : ExecutionFactory {
     val connection = HarnessConnection(id, name, ExecutionConnection.Acp(listOf("fake-harness")))
@@ -53,7 +55,7 @@ class FakeHarness(
 
     override suspend fun open(
         config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope,
-    ): ExecutionSession = FakeExternalSession(capabilities, state, broker, scope, turn).also {
+    ): ExecutionSession = FakeExternalSession(capabilities, state, broker, scope, turn, refusedOptions).also {
         state.reference("fake-${sessions.size + 1}")
         sessions += it
     }
@@ -82,6 +84,7 @@ class FakeExternalSession internal constructor(
     private val broker: ExecutionBroker,
     private val scope: CoroutineScope,
     private val turn: suspend FakeExternalSession.(String) -> Unit,
+    private val refusedOptions: Set<String> = emptySet(),
 ) : ExecutionSession {
     private val sink = state.boundSink()
     private val turns = AtomicInteger()
@@ -90,6 +93,14 @@ class FakeExternalSession internal constructor(
     private var job: Job? = null
 
     val prompts = CopyOnWriteArrayList<ExecutionInput>()
+    /** Options set live, as (option, value). */
+    val options = CopyOnWriteArrayList<Pair<String, String>>()
+
+    override suspend fun setOption(optionId: String, value: String): Boolean {
+        check(value !in refusedOptions) { "Refused $optionId=$value" }
+        options += optionId to value
+        return true
+    }
 
     private val runId get() = "${state.generation}:${turns.get()}"
 

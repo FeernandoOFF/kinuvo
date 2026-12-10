@@ -116,19 +116,31 @@ val SessionLogPathTest by testSuite(testConfig = TestConfig.testScope(false)) {
         }
     }
 
-    test("a harness option is validated, saved per connection and a connection can be cleared", testConfig = TestConfig.testScope(true)) {
-        val options = listOf(HarnessConfigOption("mode", "Mode", HarnessOptionCategory.MODE, listOf(HarnessOptionValue("plan", "Plan"), HarnessOptionValue("code", "Code"))))
-        val harness = FakeHarness("fake", capabilities = ExecutionCapabilities(cancel = true, questions = true, approvals = true, options = options))
+    test("a harness option needs management, respects Risk tolerance and reaches the harness", testConfig = TestConfig.testScope(true)) {
+        val options = listOf(
+            HarnessConfigOption("mode", "Mode", HarnessOptionCategory.MODE, listOf(HarnessOptionValue("plan", "Plan"))),
+            HarnessConfigOption("effort", "Effort", HarnessOptionCategory.THOUGHT_LEVEL, listOf(HarnessOptionValue("low", "Low"), HarnessOptionValue("high", "High"), HarnessOptionValue("broken", "Broken"))),
+        )
+        val harness = FakeHarness("fake", capabilities = ExecutionCapabilities(cancel = true, questions = true, approvals = true, options = options), refusedOptions = setOf("broken"))
         val server = TestServer.start(harnesses = listOf(harness), scenario = { externalAgent(harness, "ext", "External") })
         server.use {
             withContext(Dispatchers.Default) {
                 val agent = AgentId("ext")
-                val session = server.startSession(agent, "Start")
+                val session = server.startSession(agent)
                 val client = server.client().also { it.connect() }
-                val saved = client.call(Api.SetHarnessOption, SetHarnessOptionParams(agent, session.id, "fake", "mode", "plan"))
-                assertEquals(mapOf("fake" to mapOf("mode" to "plan")), saved.settings.harnessOptions)
-                assertFailsWith<Exception> { client.call(Api.SetHarnessOption, SetHarnessOptionParams(agent, session.id, "fake", "mode", "yolo")) }
-                assertFailsWith<Exception> { client.call(Api.SetHarnessOption, SetHarnessOptionParams(agent, session.id, "fake", "speed", "fast")) }
+                val device = server.client("phone").also { it.connect() }
+                assertFailsWith<Exception> { device.call(Api.SetHarnessOption, SetHarnessOptionParams(agent, session.id, "fake", "effort", "high")) }
+
+                val saved = client.call(Api.SetHarnessOption, SetHarnessOptionParams(agent, session.id, "fake", "effort", "high"))
+                assertEquals(mapOf("fake" to mapOf("effort" to "high")), saved.settings.harnessOptions)
+                assertEquals(listOf("effort" to "high"), harness.sessions.single().options)
+                assertFailsWith<Exception> { client.call(Api.SetHarnessOption, SetHarnessOptionParams(agent, session.id, "fake", "effort", "broken")) }
+                assertEquals("high", client.call(Api.Session, SessionParams(agent, session.id)).settings.harnessOptions["fake"]?.get("effort"))
+                assertFailsWith<Exception> { client.call(Api.SetHarnessOption, SetHarnessOptionParams(agent, session.id, "fake", "effort", "yolo")) }
+                assertFailsWith<Exception> { client.call(Api.SetHarnessOption, SetHarnessOptionParams(agent, session.id, "fake", "mode", "plan")) }
+                client.call(Api.Send, SendParams(agent, session.id, "Go"))
+                awaitCondition("the prompt", 5.seconds) { harness.sessions.single().prompts.isNotEmpty() }
+                assertEquals(mapOf("effort" to "high"), harness.sessions.single().prompts.single().options)
 
                 val chat = client.call(Api.CreateSession, AgentRef(AgentId("default")))
                 server.harness.log.append(AgentId("default"), chat.id, SessionEntry.Settings(SessionSettings(connectionId = "fake")))

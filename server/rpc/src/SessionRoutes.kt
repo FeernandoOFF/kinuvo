@@ -16,7 +16,7 @@ internal fun RouteBuilder.sessionRoutes() {
     device(Api.CreateSession) { server.dispatch.create(it.agentId) }
     handle(Api.ConfigureSession) { server.sessions.configure(it).also { server.capabilitiesChanged() } }
     device(Api.UpdateSession) { server.sessions.update(it) }
-    device(Api.SetHarnessOption) { server.sessions.setHarnessOption(it) }
+    handle(Api.SetHarnessOption) { server.sessions.setHarnessOption(it) }
     device(Api.Capabilities) { server.execution.sessionCapabilities(it) }
     device(Api.Send, ordered = true) { server.dispatch.send(it, caller.surfaceCatalogs) }
     device(Api.CancelQueued, ordered = true) { server.dispatch.cancelQueued(it) }

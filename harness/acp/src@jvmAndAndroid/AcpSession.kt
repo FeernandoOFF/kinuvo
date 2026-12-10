@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.Base64
+import kotlin.uuid.Uuid
 
 class AcpSession internal constructor(
     session: ClientSession?,
@@ -56,9 +57,15 @@ class AcpSession internal constructor(
             commands.withLock { applied.clear() }
             state.reference(next.sessionId.toString())
         }
-        commands.withLock {
-            for ((option, value) in input.options) if (applied[option] != value) { connection.setOption(session, option, value); applied[option] = value }
+        val refused = commands.withLock {
+            input.options.filter { (option, value) -> applied[option] != value }.mapNotNull { (option, value) ->
+                try { connection.setOption(session, option, value); applied[option] = value; null }
+                catch (e: CancellationException) { throw e }
+                catch (e: Exception) { "$option=$value (${e.message})" }
+            }
         }
+        if (refused.isNotEmpty()) state.boundSink().commit(listOf(SessionEntry.Notice("option-refused:${state.generation}:${Uuid.random()}", "harness_option_refused",
+            "The harness refused saved options: ${refused.joinToString()}")))
         if (acceptsMcp) connection.offer(input.mcp)
         val content = input.content(capabilities)
         val response = commands.withLock {
