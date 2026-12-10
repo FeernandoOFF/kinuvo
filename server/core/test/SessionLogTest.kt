@@ -311,7 +311,9 @@ val SessionLogTest by testSuite(testConfig = TestConfig.testScope(false)) {
         val high = log.entries(agent, session).size
         log.truncate(agent, session, 1)
         val updates = mutableListOf<SessionChange>()
-        log.subscribe(agent, session, high, 100) { updates += it.change; true }
+        val rewrite = mutableListOf<SessionChange>().also { seen -> log.subscribe(agent, session, null, 100, { seen += it.change; true }) }
+            .filterIsInstance<SessionChange.Snapshot>().first().snapshot.rewrite
+        log.subscribe(agent, session, high, 100, { updates += it.change; true }, rewrite)
         log.append(agent, session, SessionEntry.UserMessage("three"))
         val entries = log.entries(agent, session)
         assertEquals(high + 1, entries.size)
@@ -321,7 +323,7 @@ val SessionLogTest by testSuite(testConfig = TestConfig.testScope(false)) {
         assertEquals(SessionChange.Entry(high, entries.last()), updates.last())
     }
 
-    test("discarded runs keep their records and windows still reach recent messages") {
+    test("discarded runs keep their records and bounded windows still page back to messages") {
         val fixture = RuntimeFixture()
         val log = SessionLog(fixture.store)
         val agent = fixture.agent.id
@@ -336,10 +338,41 @@ val SessionLogTest by testSuite(testConfig = TestConfig.testScope(false)) {
         assertEquals(80, entries.count { it is SessionEntry.RunStarted || it is SessionEntry.RunEnded })
         assertTrue(entries.none { it is SessionEntry.UserMessage && it.text.startsWith("silent") })
         val updates = mutableListOf<SessionChange>()
-        log.subscribe(agent, session, null, 1) { updates += it.change; true }
+        log.subscribe(agent, session, null, 5, { updates += it.change; true })
         val snapshot = (updates.first() as SessionChange.Snapshot).snapshot
-        assertTrue(snapshot.entries.any { it is SessionEntry.UserMessage && it.text == "keep" })
-        assertTrue(log.history(agent, session, entries.size, 1).any { (it.entry as? SessionEntry.UserMessage)?.text == "keep" })
+        assertTrue(snapshot.entries.size <= 20, "window of ${snapshot.entries.size}")
+        assertTrue(snapshot.firstSeq > 0)
+        var before = snapshot.firstSeq
+        val older = mutableListOf<SessionEntry>()
+        while (before > 0 && older.none { it is SessionEntry.UserMessage }) {
+            val page = log.history(agent, session, before, 5)
+            assertTrue(page.size <= 20)
+            older.addAll(0, page.map { it.entry }); before = page.first().seq
+        }
+        assertTrue(older.any { it is SessionEntry.UserMessage && it.text == "keep" })
+        val unchanged = log.entries(agent, session)
+        log.discardSilentRun(agent, session, unchanged.size - 2)
+        assertEquals(unchanged, log.entries(agent, session))
+    }
+
+    test("a client holding a rewritten prefix gets a replacing snapshot") {
+        val fixture = RuntimeFixture()
+        val log = SessionLog(fixture.store)
+        val agent = fixture.agent.id
+        val session = log.createSession(agent, "").id
+        log.append(agent, session, SessionEntry.UserMessage("keep"))
+        val before = log.entries(agent, session).size
+        log.append(agent, session, SessionEntry.UserMessage("silent"))
+        val held = log.entries(agent, session).size
+        log.discardSilentRun(agent, session, before)
+        val stale = mutableListOf<SessionChange>()
+        log.subscribe(agent, session, held, 100, { stale += it.change; true })
+        val replacing = (stale.first() as SessionChange.Snapshot).snapshot
+        assertTrue(replacing.firstSeq < held)
+        assertTrue(replacing.entries.none { it is SessionEntry.UserMessage && it.text == "silent" })
+        val current = mutableListOf<SessionChange>()
+        log.subscribe(agent, session, held, 100, { current += it.change; true }, replacing.rewrite)
+        assertEquals(held, (current.first() as SessionChange.Snapshot).snapshot.firstSeq)
     }
 
     test("startup ends runs a restart interrupted, on either path") {

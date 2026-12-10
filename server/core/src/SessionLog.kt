@@ -220,16 +220,20 @@ class SessionLog(
 
     private suspend fun truncate(agentId: AgentId, sessionId: SessionId, size: Int, keepSettings: Boolean) {
         val at = clock()
-        val tail = store.entries(agentId, sessionId).drop(size).map {
-            if (it.isRecord || it is SessionEntry.Details || keepSettings && it is SessionEntry.Settings || it is SessionEntry.Discarded) it
-            else SessionEntry.Discarded(at)
-        }
+        fun kept(e: SessionEntry) = e.isRecord || e is SessionEntry.Details || keepSettings && e is SessionEntry.Settings || e is SessionEntry.Discarded
+        val dropped = store.entries(agentId, sessionId).drop(size)
+        if (dropped.all(::kept)) return
+        val tail = dropped.map { if (kept(it)) it else SessionEntry.Discarded(at) }
         store.replaceFrom(agentId, sessionId, size, tail)
         val entries = store.entries(agentId, sessionId)
         counts[sessionId] = entries.size
         subscribers[sessionId]?.toList()?.forEach { send(agentId, sessionId, entries, null, RESYNC_LIMIT, it) }
         changed(store.session(agentId, sessionId).copy(status = statusOf(sessionId)))
     }
+
+    /** Only [truncate] rewrites entries, under the lock and with subscribers resynced. */
+    override suspend fun replaceFrom(agentId: AgentId, sessionId: SessionId, from: Int, tail: List<SessionEntry>) =
+        throw UnsupportedOperationException("Session entries are rewritten only by truncate")
 
     suspend fun updateDetails(
         agentId: AgentId, sessionId: SessionId, title: String? = null, favorite: Boolean? = null,
@@ -409,18 +413,25 @@ class SessionLog(
     }
 
     /** Sends [subscriber] a [SessionSnapshot] with the entries from [after] on (or the last [limit]), then keeps it subscribed. */
-    suspend fun subscribe(agentId: AgentId, sessionId: SessionId, after: Int?, limit: Int, subscriber: Subscriber) = lock.withLock {
+    suspend fun subscribe(agentId: AgentId, sessionId: SessionId, after: Int?, limit: Int, subscriber: Subscriber, rewrite: Long? = null) = lock.withLock {
         // Reads the whole file to send a window of it; a DB fetches just the range.
         val entries = store.entries(agentId, sessionId)
         counts[sessionId] = entries.size
         subscribers.getOrPut(sessionId) { mutableSetOf() } += subscriber
-        send(agentId, sessionId, entries, after, limit, subscriber)
+        send(agentId, sessionId, entries, after, limit, subscriber, rewrite)
     }
 
     /** The Snapshot and Continued frames that catch a client up from [after]; the lock must be held. */
-    private fun catchUp(sessionId: SessionId, entries: List<SessionEntry>, after: Int?, limit: Int): List<SessionChange> {
+    private fun catchUp(sessionId: SessionId, entries: List<SessionEntry>, after: Int?, limit: Int, rewrite: Long? = null): List<SessionChange> {
         val start = windowStart(entries, entries.size, limit)
-        val from = if (after == null || after > entries.size || after < start) start else after
+        val latest = entries.maxOfOrNull { (it as? SessionEntry.Discarded)?.writtenAt ?: Long.MIN_VALUE }?.takeIf { it != Long.MIN_VALUE }
+        // A prefix the client holds that was rewritten since: a snapshot that can't continue it, so the client replaces it.
+        val stale = after != null && after <= entries.size && entries.take(after).any { it is SessionEntry.Discarded && (it.writtenAt ?: 0) > (rewrite ?: Long.MIN_VALUE) }
+        val from = when {
+            stale -> if (start >= after) maxOf(0, after - 1) else start
+            after == null || after > entries.size || after < start -> start
+            else -> after
+        }
         if (after != null && from != after) logger.info { "session.resync session=${sessionId.value} after=$after entries=${entries.size} from=$from" }
         val children = entries.filterIsInstance<SessionEntry.Notice>().filterNot { it.code == "sub_agent_delivery" }
             .mapNotNull { it.child?.forClient() }.associateBy { it.sessionId }
@@ -431,7 +442,7 @@ class SessionLog(
         val inline = page.takeWhile { size += ProtocolJson.encodeToString(SessionEntry.serializer(), it).encodeToByteArray().size; size <= snapshotEntryBytes }
         var runSize = 0
         val inlineRun = run.takeWhile { runSize += ProtocolJson.encodeToString(AgUiEvent.serializer(), it).encodeToByteArray().size; runSize <= snapshotEntryBytes }
-        val snapshot = SessionSnapshot(from, entries.size, inline, state, inlineRun)
+        val snapshot = SessionSnapshot(from, entries.size, inline, state, inlineRun, latest)
         var next = from + inline.size
         return listOf<SessionChange>(SessionChange.Snapshot(snapshot)) +
             bounded(page.drop(inline.size)) { ProtocolJson.encodeToString(SessionEntry.serializer(), it) }
@@ -451,8 +462,8 @@ class SessionLog(
         return chunks
     }
 
-    private fun send(agentId: AgentId, sessionId: SessionId, entries: List<SessionEntry>, after: Int?, limit: Int, subscriber: Subscriber) {
-        for (change in catchUp(sessionId, entries, after, limit))
+    private fun send(agentId: AgentId, sessionId: SessionId, entries: List<SessionEntry>, after: Int?, limit: Int, subscriber: Subscriber, rewrite: Long? = null) {
+        for (change in catchUp(sessionId, entries, after, limit, rewrite))
             if (!subscriber.offer(SessionUpdate(agentId, sessionId, change))) return dropped(sessionId, subscriber)
     }
 
@@ -528,11 +539,14 @@ class SessionLog(
     }
 }
 
-/** Where a window ending at [end] starts so it holds [limit] entries a client shows, or all there are. */
+/** How many entries, shown or not, a window may hold per entry it shows. */
+private const val RAW_WINDOW = 4
+
+/** Where a window ending at [end] starts so it holds [limit] entries a client shows, at most [RAW_WINDOW] × [limit] in all. */
 private fun windowStart(entries: List<SessionEntry>, end: Int, limit: Int): Int {
     var shown = 0
     var i = end
-    while (i > 0 && shown < limit) { i--; if (entries[i] !is SessionEntry.Discarded && !entries[i].isRecord) shown++ }
+    while (i > 0 && shown < limit && end - i < limit.toLong() * RAW_WINDOW) { i--; if (entries[i] !is SessionEntry.Discarded && !entries[i].isRecord) shown++ }
     return i
 }
 

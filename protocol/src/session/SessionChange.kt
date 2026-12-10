@@ -50,4 +50,6 @@ data class SessionSnapshot(
     val entries: List<SessionEntry>,
     val state: LiveState = LiveState(),
     val run: List<AgUiEvent> = emptyList(),
+    /** When entries of the Session were last discarded; a client sends it back when it subscribes again. */
+    val rewrite: Long? = null,
 )

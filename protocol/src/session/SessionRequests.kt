@@ -56,10 +56,11 @@ data class SessionParams(val agentId: AgentId, val sessionId: SessionId)
 /**
  * Subscribes to a Session: the server sends a [SessionChange.Snapshot] as an [Api.Update], then frames until
  * [Api.Unsubscribe]. The snapshot holds the entries from [after] on, or only the last [limit] when there is no [after]
- * or more than [limit] entries are behind; older ones load with [Api.History].
+ * or more than [limit] entries are behind; older ones load with [Api.History]. [rewrite] is the
+ * [SessionSnapshot.rewrite] the client holds: entries before [after] rewritten since then come back as a new snapshot.
  */
 @Serializable
-data class SubscribeParams(val agentId: AgentId, val sessionId: SessionId, val after: Int? = null, val limit: Int = 100)
+data class SubscribeParams(val agentId: AgentId, val sessionId: SessionId, val after: Int? = null, val limit: Int = 100, val rewrite: Long? = null)
 
 @Serializable
 data class UnsubscribeParams(val sessionId: SessionId)
