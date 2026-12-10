@@ -23,10 +23,13 @@ import kinuvo.protocol.connection.ConnectParams
 import kinuvo.protocol.execution.*
 import kinuvo.protocol.session.*
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.ListSerializer
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
@@ -46,8 +49,12 @@ val SessionLogPathTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val session = client.call(Api.CreateSession, AgentRef(agent))
                 client.call(Api.Send, SendParams(agent, session.id, "please run it"))
                 val request = awaitValue("an approval", 5.seconds) { server.harness.log.pending(session.id).firstOrNull() }
-                assertTrue(client.call(Api.Respond, RespondParams(session.id, request.id, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))))
+                assertFailsWith<Exception> { client.call(Api.Respond, RespondParams(session.id, request.id, InteractionAnswer.Questions(emptyMap()))) }
+                assertTrue(client.history(agent, session.id).none { it is SessionEntry.InteractionResolved })
+                val answers = (1..3).map { async { client.call(Api.Respond, RespondParams(session.id, request.id, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))) } }.awaitAll()
+                assertEquals(1, answers.count { it })
                 awaitCondition("the run to end", 5.seconds) { client.history(agent, session.id).any { it is SessionEntry.RunEnded } }
+                assertFalse(client.call(Api.Respond, RespondParams(session.id, request.id, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))))
                 val entries = client.history(agent, session.id)
                 val started = entries.filterIsInstance<SessionEntry.RunStarted>().single()
                 assertEquals("kinuvo", started.connectionId)

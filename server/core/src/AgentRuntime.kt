@@ -195,6 +195,14 @@ open class AgentRuntime(
         else -> false
     }
 
+    /** Whether a run waits on [pending] for [answer], so [respondToTool] would take it. */
+    fun toolWaiting(pending: PendingInteraction, answer: InteractionAnswer): Boolean = when {
+        pending is PendingInteraction.Approval && (answer is InteractionAnswer.Approval || answer is InteractionAnswer.Harness) -> approvals.waiting(pending.id)
+        pending is PendingInteraction.Questions && answer is InteractionAnswer.Questions -> questions.waiting(pending.id)
+        pending is PendingInteraction.Connect && answer is InteractionAnswer.Connect -> connects.waiting(pending.id)
+        else -> false
+    }
+
     private fun harnessOption(pending: PendingInteraction.Approval, answer: InteractionAnswer.Harness): String? =
         (answer.answer as? JsonObject)?.get("optionId")?.jsonPrimitive?.content.also { option ->
             require(option == null || pending.forHarness().options.any { it.id == option })
