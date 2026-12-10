@@ -2,22 +2,23 @@ package kinuvo.testing.server
 
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.disable
 import de.infix.testBalloon.framework.core.testScope
 
 import kinuvo.client.KinuvoClient
+import kinuvo.harness.acp.AcpExecutionFactory
 import kinuvo.protocol.Api
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.agent.AgentRef
-import kinuvo.protocol.approval.ApprovalDecision
 import kinuvo.protocol.approval.InteractionAnswer
 import kinuvo.protocol.approval.PendingInteraction
-import kinuvo.protocol.approval.Question
-import kinuvo.protocol.approval.QuestionKind
 import kinuvo.protocol.approval.RespondParams
 import kinuvo.protocol.approval.Risk
 import kinuvo.protocol.capability.CapabilitiesParams
 import kinuvo.protocol.execution.ExecutionCapabilities
+import kinuvo.protocol.execution.ExecutionConnection
 import kinuvo.protocol.execution.ExecutionRef
+import kinuvo.protocol.execution.HarnessConnection
 import kinuvo.protocol.session.*
 import kinuvo.protocol.tool.ToolNames
 import kinuvo.server.execution.ExecutionRecoveryStore
@@ -28,167 +29,268 @@ import kinuvo.testing.harness.awaitValue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.filter
-import kotlinx.coroutines.flow.mapNotNull
-import kotlinx.coroutines.flow.toList
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.io.files.Path
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import java.io.File
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * The prompts every harness under contract answers the same way: "hello" replies at once, "slow" replies once the test
- * releases it, "deploy" asks for an approval and "ask" asks a question before replying; anything else replies "Second done".
+ * Prompts every harness under contract answers the same way: "hello" streams a reply, "slow" waits (for [Gates.hold], or
+ * for a cancel), "deploy" asks for an approval and "ask" a question before replying, "fail" ends the run with an error,
+ * and anything else replies [OTHER].
  */
-private object Script {
-    const val HELLO = "Hi there"
-    const val SLOW = "Finally"
-    const val DEPLOYED = "Deployed"
-    const val ANSWERED = "Thanks"
-    const val OTHER = "Second done"
+private const val HELLO = "Hi there"
+private const val SLOW = "Finally"
+private const val DEPLOYED = "Deployed"
+private const val NOT_DEPLOYED = "Not deployed"
+private const val ANSWERED = "Thanks"
+private const val OTHER = "Second done"
+private const val ADJUSTED = "Adjusted"
+
+/** What a test holds back: [hold] releases a slow reply or a running tool; [looking] completes once that tool runs. */
+private class Gates {
+    val hold = CompletableDeferred<Unit>()
+    val looking = CompletableDeferred<Unit>()
 }
 
-/** One harness under contract: how to start a Server that runs [agent]'s Sessions on it. */
-private sealed class Subject(val name: String, val agent: AgentId) {
+/** A deterministic ACP agent on stdio, like AcpCoordinatorTest's, that validates the answers it gets. */
+private val acpScript: String by lazy {
+    File.createTempFile("kinuvo-acp-contract", ".py").apply {
+        deleteOnExit()
+        writeText("""
+            import sys,json,threading,os
+            lock=threading.Lock()
+            waiting={}
+            cancel=threading.Event()
+            counter=[0,0]
+            def emit(v):
+                with lock: print(json.dumps(v),flush=True)
+            def reply(r,v): emit({'jsonrpc':'2.0','id':r['id'],'result':v})
+            def update(sid,v): emit({'jsonrpc':'2.0','method':'session/update','params':{'sessionId':sid,'update':v}})
+            def ask(method,params):
+                counter[0]+=1; rid='req-%d'%counter[0]; ev=threading.Event(); waiting[rid]=[ev,None]
+                emit({'jsonrpc':'2.0','id':rid,'method':method,'params':params})
+                while not ev.wait(0.05):
+                    if cancel.is_set(): waiting.pop(rid,None); return None
+                return waiting.pop(rid)[1]
+            def say(sid,mid,*chunks):
+                for c in chunks: update(sid,{'sessionUpdate':'agent_message_chunk','messageId':mid,'content':{'type':'text','text':c}})
+            def end(sid,reason='end_turn'): update(sid,{'sessionUpdate':'state_update','state':'idle','stopReason':reason})
+            def turn(sid,mid,text):
+                if 'hello' in text: say(sid,mid,'Hi ','there'); end(sid)
+                elif 'slow' in text: cancel.wait(); end(sid,'cancelled')
+                elif 'deploy' in text:
+                    res=ask('session/request_permission',{'sessionId':sid,'title':'Deploy',
+                        'options':[{'optionId':'yes','name':'Allow','kind':'allow_once'},{'optionId':'no','name':'Deny','kind':'reject_once'}]})
+                    if cancel.is_set(): end(sid,'cancelled'); return
+                    outcome=(res or {}).get('outcome',{})
+                    said={'yes':'$DEPLOYED','no':'$NOT_DEPLOYED'}.get(outcome.get('optionId')) if outcome.get('outcome')=='selected' else None
+                    say(sid,mid,said or 'INVALID %s'%json.dumps(res)); end(sid)
+                elif 'ask' in text:
+                    res=ask('elicitation/create',{'sessionId':sid,'mode':'form','message':'Limit',
+                        'requestedSchema':{'type':'object','properties':{'limit':{'type':'string','title':'Limit'}},'required':['limit']}})
+                    if cancel.is_set(): end(sid,'cancelled'); return
+                    ok=res is not None and res.get('action')=='accept' and res.get('content',{}).get('limit')=='3'
+                    say(sid,mid,'$ANSWERED' if ok else 'INVALID %s'%json.dumps(res)); end(sid)
+                elif 'fail' in text: end(sid,'refusal')
+                elif 'crash' in text: os._exit(3)
+                else: say(sid,mid,'$OTHER'); end(sid)
+            for line in sys.stdin:
+                r=json.loads(line); m=r.get('method')
+                if m is None:
+                    if r.get('id') in waiting: waiting[r['id']][1]=r.get('result'); waiting[r['id']][0].set()
+                    continue
+                if m=='initialize': reply(r,{'protocolVersion':r['params']['protocolVersion'],'info':{'name':'acp-script','version':'1'},'capabilities':{'session':{'prompt':{}}}})
+                elif m=='session/new': counter[1]+=1; reply(r,{'sessionId':'acp-%d'%counter[1]})
+                elif m=='session/resume': reply(r,{})
+                elif m=='session/prompt':
+                    cancel.clear(); sid=r['params']['sessionId']; text=r['params']['prompt'][-1]['text']
+                    reply(r,{'messageId':str(r['id'])})
+                    threading.Thread(target=turn,args=(sid,str(r['id']),text),daemon=True).start()
+                elif m=='session/cancel': cancel.set()
+        """.trimIndent())
+    }.path
+}
+
+/** One harness under contract and what it legitimately offers. */
+private sealed class Subject(
+    val name: String, val agent: AgentId, val connectionId: String,
+    val queue: Boolean, val steer: Boolean, val wake: Boolean, val separateProcess: Boolean,
+    val authority: InteractionAuthority,
+) {
     /** [restart] starts again on [home], whose Agents already exist; [cut] seeds a Session whose run a crash cut short. */
-    abstract suspend fun start(hold: CompletableDeferred<Unit>, home: Path? = null, recovery: ExecutionRecoveryStore = MemoryExecutionRecovery(), restart: Boolean = false, cut: Boolean = false): TestServer
+    abstract suspend fun start(gates: Gates, home: Path? = null, recovery: ExecutionRecoveryStore = MemoryExecutionRecovery(), restart: Boolean = false, cut: Boolean = false): TestServer
 
     /** Built-in harness with the scripted model. */
-    data object BuiltIn : Subject("built-in", AgentId("work")) {
-        override suspend fun start(hold: CompletableDeferred<Unit>, home: Path?, recovery: ExecutionRecoveryStore, restart: Boolean, cut: Boolean) = TestServer.start(
+    data object BuiltIn : Subject("built-in", AgentId("work"), "kinuvo", queue = true, steer = true, wake = true, separateProcess = false, authority = InteractionAuthority.Kinuvo) {
+        override suspend fun start(gates: Gates, home: Path?, recovery: ExecutionRecoveryStore, restart: Boolean, cut: Boolean) = TestServer.start(
             home = home, recovery = recovery,
-            plugins = listOf(FakeTools(FakeTool("deploy", Risk.High, reason = "Pushes to production") { "deployed" })),
+            plugins = listOf(FakeTools(
+                FakeTool("deploy", Risk.High, reason = "Pushes to production") { "deployed" },
+                FakeTool("look") { gates.looking.complete(Unit); gates.hold.await(); "looked" },
+            )),
             script = {
-                on("hello") { reply(Script.HELLO) }
-                on("slow") { reply(Script.SLOW, after = hold) }
-                on("deploy") { toolCall("deploy"); reply(Script.DEPLOYED) }
-                on("ask") { toolCall(ToolNames.ASK_USER, """{"title":"Limit","questions":[{"id":"limit","label":"Limit","kind":"text"}]}"""); reply(Script.ANSWERED) }
-                reply(Script.OTHER)
+                on("child job") { reply("Child result") }
+                on("hello") { reply(HELLO) }
+                on("slow") { reply(SLOW, after = gates.hold) }
+                on("deploy") { toolCall("deploy"); reply(DEPLOYED) }
+                on("ask") { toolCall(ToolNames.ASK_USER, """{"title":"Limit","questions":[{"id":"limit","label":"Limit","kind":"text"}]}"""); reply(ANSWERED) }
+                on("fail") { fail("The model broke") }
+                on("steer") { toolCall("look"); reply("Not adjusted") }
+                on("adjust") { reply(ADJUSTED) }
+                on("spawn") { toolCall(ToolNames.AGENTS_SPAWN, """{"goal":"child job"}"""); reply("Spawned") }
+                reply(OTHER)
             },
             scenario = {
-                if (!restart) agent("work") { it.copy(tools = it.tools + ToolNames.ASK_USER) }.let { agent ->
+                if (!restart) agent("work") { it.copy(tools = it.tools + ToolNames.ASK_USER + ToolNames.AGENTS_SPAWN) }.let { agent ->
                     if (cut) session(agent) { entry(SessionEntry.RunStarted("cut", "user", "kinuvo")); user("slow") }
                 }
             },
         )
     }
 
-    /** An external ACP-shaped harness driven through the real ExecutionCoordinator. */
-    data object External : Subject("external", AgentId("ext")) {
-        override suspend fun start(hold: CompletableDeferred<Unit>, home: Path?, recovery: ExecutionRecoveryStore, restart: Boolean, cut: Boolean): TestServer {
-            val harness = FakeHarness("fake", capabilities = ExecutionCapabilities(cancel = true, questions = true, approvals = true, resume = true)) { prompt ->
-                when {
-                    "hello" in prompt -> reply(Script.HELLO)
-                    "slow" in prompt -> { hold.await(); reply(Script.SLOW) }
-                    "deploy" in prompt -> { askApproval("Deploy?"); reply(Script.DEPLOYED) }
-                    "ask" in prompt -> { askQuestions("Limit", Question("limit", "Limit", QuestionKind.Text)); reply(Script.ANSWERED) }
-                    else -> reply(Script.OTHER)
+    /** A real AcpExecutionFactory and AcpSession driving [acpScript] through the ExecutionCoordinator. */
+    data object AcpScript : Subject("acp-script", AgentId("acp"), "acp-script", queue = false, steer = false, wake = false, separateProcess = true, authority = InteractionAuthority.Harness) {
+        val connection = HarnessConnection("acp-script", "ACP script", ExecutionConnection.Acp(listOf("/usr/bin/env", "python3", acpScript)))
+
+        override suspend fun start(gates: Gates, home: Path?, recovery: ExecutionRecoveryStore, restart: Boolean, cut: Boolean) = TestServer.start(
+            home = home, recovery = recovery, executionFactory = { AcpExecutionFactory() },
+            scenario = {
+                externalAgent(connection, agent.value, "ACP")
+                if (cut) lostExternalSession(agent, support = ExecutionCapabilities(resume = true, cancel = true, questions = true, approvals = true)) {
+                    entry(SessionEntry.RunStarted("cut", "user", connectionId, nativeRef = "acp-lost")); user("slow")
                 }
-            }
-            return TestServer.start(home = home, recovery = recovery, harnesses = listOf(harness), scenario = {
-                externalAgent(harness, "ext", "External")
-                if (cut) lostExternalSession(agent, support = harness.capabilities) { entry(SessionEntry.RunStarted("cut", "user", "fake", nativeRef = "fake-lost")); user("slow") }
-            })
-        }
+            },
+        )
     }
 }
 
-private class Contract(val subject: Subject, val server: TestServer, val client: KinuvoClient, val session: SessionId) {
+private class Contract(val subject: Subject, val server: TestServer, val client: KinuvoClient, val session: SessionId, val gates: Gates) {
     val agent get() = subject.agent
 
-    suspend fun history() = client.call(Api.History, HistoryParams(agent, session, 200)).map { it.entry }
+    suspend fun history() = client.call(Api.History, HistoryParams(agent, session, Int.MAX_VALUE, 1_000))
+    suspend fun entries() = history().map { it.entry }
     suspend fun send(text: String, delivery: SendDelivery = SendDelivery.Turn) = client.call(Api.Send, SendParams(agent, session, text, delivery = delivery))
     suspend fun ended(count: Int = 1) = awaitValue("$count run(s) to end", 10.seconds) {
-        history().filterIsInstance<SessionEntry.RunEnded>().takeIf { it.size >= count }
+        entries().filterIsInstance<SessionEntry.RunEnded>().takeIf { it.size >= count }
     }
-    suspend fun running() = awaitCondition("a run to start", 10.seconds) { history().any { it is SessionEntry.RunStarted } && status() == SessionStatus.Running }
+    suspend fun started() = awaitValue("a run to start", 10.seconds) { history().lastOrNull { it.entry is SessionEntry.RunStarted } }
     suspend fun status() = client.call(Api.Session, SessionParams(agent, session)).status
-    suspend fun capabilities() = client.call(Api.Capabilities, CapabilitiesParams(agent, session))
-    suspend fun assistantTexts() = history().filterIsInstance<SessionEntry.AssistantMessage>().map { it.text }
+    suspend fun idle() = awaitCondition("idle", 10.seconds) { status() == SessionStatus.Idle }
+    suspend fun assistantTexts() = entries().filterIsInstance<SessionEntry.AssistantMessage>().map { it.text }
+    suspend fun snapshot() = client.call(Api.ExecutionSnapshot, ExecutionRef(session.value))
+    suspend fun pending(): PendingInteraction = awaitValue("a pending request", 10.seconds) { snapshot().pending.firstOrNull() }
 
-    suspend fun pending(): PendingInteraction = awaitValue("a pending request", 10.seconds) {
-        client.call(Api.ExecutionSnapshot, ExecutionRef(session.value)).pending.firstOrNull()
-    }
-
-    suspend fun answer(request: PendingInteraction) = client.call(Api.Respond, RespondParams(session, request.id, when (request) {
-        is PendingInteraction.HarnessApproval -> InteractionAnswer.Harness(buildJsonObject { put("optionId", request.options.first().id) })
+    /** Answers [request] with the option of [kind], or the question's limit of 3. */
+    suspend fun answer(request: PendingInteraction, kind: String = "allow_once") = client.call(Api.Respond, RespondParams(session, request.id, when (request) {
+        is PendingInteraction.HarnessApproval -> InteractionAnswer.Harness(buildJsonObject { put("optionId", request.options.first { it.kind == kind }.id) })
         is PendingInteraction.Questions -> InteractionAnswer.Questions(mapOf("limit" to listOf("3")))
-        else -> InteractionAnswer.Approval(ApprovalDecision.AllowOnce)
+        else -> error("Unexpected request $request")
     }))
 }
 
-private suspend fun Subject.contract(hold: CompletableDeferred<Unit> = CompletableDeferred(), body: suspend Contract.() -> Unit) {
-    val server = start(hold)
+private suspend fun Subject.contract(gates: Gates = Gates(), body: suspend Contract.() -> Unit) {
+    val server = start(gates)
     server.use {
         withContext(Dispatchers.Default) {
             val client = server.client().also { it.connect() }
             val session = client.call(Api.CreateSession, AgentRef(agent)).id
-            try { Contract(this@contract, server, client, session).body() } finally { hold.complete(Unit) }
+            try { Contract(this@contract, server, client, session, gates).body() } finally { gates.hold.complete(Unit) }
         }
     }
 }
 
-/** Entries a chat shows, as (kind, text), for comparing what clients see. */
-private fun List<SessionEntry>.visible() = mapNotNull {
-    when (it) {
-        is SessionEntry.UserMessage -> "user" to it.text
-        is SessionEntry.AssistantMessage -> "assistant" to it.text
-        is SessionEntry.ToolCall -> "tool_call" to it.name
-        is SessionEntry.ToolResult -> "tool_result" to it.output
-        else -> null
-    }
-}
+private fun <T> List<T>.indexOfOnly(predicate: (T) -> Boolean) = indexOfFirst(predicate).also { assertTrue(it >= 0, "missing in $this") }
 
 /**
- * The Session-level behaviour both harnesses owe a client, as seen in the Session log and on the wire. Where they differ
- * today the current behaviour is asserted and marked `differs:`, for the shared runner to reconcile.
+ * The Session-level behaviour every harness owes a client, seen only through the Session log, the wire and public
+ * snapshots. Where harnesses differ today the current behaviour is asserted and marked `differs:` for the shared runner.
  */
 val HarnessContractTest by testSuite(testConfig = TestConfig.testScope(false)) {
-    for (subject in listOf(Subject.BuiltIn, Subject.External)) testSuite(subject.name) {
-        test("a plain turn is bracketed by its run and logs the reply", testConfig = TestConfig.testScope(true)) {
+    for (subject in listOf(Subject.BuiltIn, Subject.AcpScript)) testSuite(subject.name) {
+        fun only(supported: Boolean) = if (supported) TestConfig.testScope(true) else TestConfig.disable()
+
+        test("advertises exactly its delivery capabilities", testConfig = TestConfig.testScope(true)) {
+            subject.contract {
+                val capabilities = client.call(Api.Capabilities, CapabilitiesParams(agent, session))
+                assertEquals(subject.queue to subject.steer, capabilities.queue to capabilities.steer)
+                if (!subject.queue) {
+                    // differs: an external harness takes one message at a time; others are refused while it runs.
+                    send("slow"); started()
+                    assertTrue(runCatching { send("second", SendDelivery.Queue) }.isFailure)
+                    assertTrue(runCatching { send("second") }.isFailure)
+                    assertTrue(runCatching { send("adjust", SendDelivery.Steer) }.isFailure)
+                }
+            }
+        }
+
+        test("a plain turn streams its reply inside its run", testConfig = TestConfig.testScope(true)) {
             subject.contract {
                 send("hello")
                 val ended = ended().single()
-                val entries = history()
+                idle()
+                val entries = entries()
                 val started = entries.filterIsInstance<SessionEntry.RunStarted>().single()
+                assertEquals(listOf("user", subject.connectionId), listOf(started.kind, started.connectionId))
+                if (subject == Subject.BuiltIn) assertNull(started.nativeRef) else assertEquals("acp-1", started.nativeRef)
                 assertEquals(started.runId to RunEndOutcome.Completed, ended.runId to ended.outcome)
-                val reply = entries.indexOfFirst { it is SessionEntry.AssistantMessage && it.text == Script.HELLO }
+                assertEquals(started.nativeRef, ended.nativeRef)
+                val reply = entries.indexOfOnly { it is SessionEntry.AssistantMessage && it.text == HELLO }
                 assertTrue(entries.indexOf(started) < reply && reply < entries.indexOf(ended), entries.toString())
-                awaitCondition("idle", 5.seconds) { status() == SessionStatus.Idle }
             }
         }
 
         test("a cancelled turn ends Cancelled and the Session goes idle", testConfig = TestConfig.testScope(true)) {
             subject.contract {
-                send("slow")
-                running()
+                send("slow"); started()
                 client.call(Api.Stop, StopParams(session))
                 assertEquals(RunEndOutcome.Cancelled, ended().single().outcome)
-                awaitCondition("idle", 5.seconds) { status() == SessionStatus.Idle }
-                assertTrue(Script.SLOW !in assistantTexts())
+                idle()
+                assertFalse(SLOW in assistantTexts())
             }
         }
 
-        test("an answered approval is logged once and the run continues", testConfig = TestConfig.testScope(true)) {
+        test("an approval is decided once, logged before the run resumes", testConfig = TestConfig.testScope(true)) {
             subject.contract {
                 send("deploy")
-                // On the wire both show a harness approval answered with one of its options.
                 val request = assertIs<PendingInteraction.HarnessApproval>(pending())
-                // differs: inside the Server the built-in harness keeps a Kinuvo Approval; an external one only its option list.
-                val kept = server.harness.log.pending(session).single { it.id == request.id }
-                if (subject == Subject.BuiltIn) assertIs<PendingInteraction.Approval>(kept) else assertIs<PendingInteraction.HarnessApproval>(kept)
-                assertTrue(answer(request))
+                val answers = coroutineScope { (1..3).map { async { runCatching { answer(request) }.getOrDefault(false) } }.awaitAll() }
+                assertEquals(1, answers.count { it })
                 assertEquals(RunEndOutcome.Completed, ended().single().outcome)
-                val decisions = history().filterIsInstance<SessionEntry.InteractionResolved>()
-                assertEquals(listOf(request.id.value), decisions.map { it.requestId })
-                assertTrue(Script.DEPLOYED in assistantTexts())
+                assertFalse(answer(request))
+                val entries = entries()
+                val decision = entries.filterIsInstance<SessionEntry.InteractionResolved>().single()
+                assertEquals(listOf<Any?>(request.id.value, subject.authority), listOf(decision.requestId, decision.authority))
+                assertEquals(if (subject == Subject.BuiltIn) "allow_once" else "yes", decision.decision)
+                assertNotNull(decision.answeredBy)
+                assertTrue(entries.indexOf(decision) < entries.indexOfOnly { it is SessionEntry.AssistantMessage && it.text == DEPLOYED })
+            }
+        }
+
+        test("a denied approval is logged and the run goes on without the action", testConfig = TestConfig.testScope(true)) {
+            subject.contract {
+                send("deploy")
+                assertTrue(answer(pending(), "reject_once"))
+                assertEquals(RunEndOutcome.Completed, ended().single().outcome)
+                val entries = entries()
+                val decision = entries.filterIsInstance<SessionEntry.InteractionResolved>().single()
+                assertEquals(if (subject == Subject.BuiltIn) "deny" else "no", decision.decision)
+                // differs: the built-in harness reports the denial to the model as a failed tool; an external harness gets the option and decides.
+                if (subject == Subject.BuiltIn) assertTrue(entries.filterIsInstance<SessionEntry.ToolResult>().single().isError)
+                else assertEquals(listOf(NOT_DEPLOYED), assistantTexts())
             }
         }
 
@@ -198,86 +300,147 @@ val HarnessContractTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val request = assertIs<PendingInteraction.Questions>(pending())
                 assertTrue(answer(request))
                 assertEquals(RunEndOutcome.Completed, ended().single().outcome)
-                assertEquals(listOf(request.id.value), history().filterIsInstance<SessionEntry.InteractionResolved>().map { it.requestId })
-                assertTrue(Script.ANSWERED in assistantTexts())
+                val entries = entries()
+                val decision = entries.filterIsInstance<SessionEntry.InteractionResolved>().single()
+                // Kinuvo asks every question, whichever harness raised it.
+                assertEquals(listOf<Any?>(request.id.value, InteractionAuthority.Kinuvo), listOf(decision.requestId, decision.authority))
+                assertTrue(entries.indexOf(decision) < entries.indexOfOnly { it is SessionEntry.AssistantMessage && it.text == ANSWERED })
             }
         }
 
-        test("a message queued while busy runs after the first run ends", testConfig = TestConfig.testScope(true)) {
-            val hold = CompletableDeferred<Unit>()
-            subject.contract(hold) {
-                send("slow")
-                running()
-                if (!capabilities().queue) {
-                    // differs: an external harness doesn't queue; a second message while busy is refused.
-                    println("SKIP queue: ${subject.name} doesn't advertise queue")
-                    assertFailsWith<Exception> { send("second", SendDelivery.Queue) }
-                    assertFailsWith<Exception> { send("second") }
-                    return@contract
-                }
+        test("stop while an approval waits clears it and cancels the run", testConfig = TestConfig.testScope(true)) {
+            subject.contract {
+                send("deploy")
+                val request = pending()
+                client.call(Api.Stop, StopParams(session))
+                assertEquals(RunEndOutcome.Cancelled, ended().single().outcome)
+                idle()
+                assertTrue(snapshot().pending.isEmpty())
+                assertFalse(answer(request))
+                // Nobody decided, so nothing is logged as decided.
+                assertTrue(entries().none { it is SessionEntry.InteractionResolved })
+            }
+        }
+
+        test("a failed run ends Failed with its message and the next message works", testConfig = TestConfig.testScope(true)) {
+            subject.contract {
+                send("fail")
+                val failed = assertIs<RunEndOutcome.Failed>(ended().single().outcome)
+                assertTrue(failed.message.isNotBlank())
+                idle()
+                send("hello")
+                assertEquals(RunEndOutcome.Completed, ended(2).last().outcome)
+                assertTrue(HELLO in assistantTexts())
+            }
+        }
+
+        test("a lost harness process ends the run Failed and the Session resumes", testConfig = only(subject.separateProcess)) {
+            subject.contract {
+                send("crash")
+                assertEquals(RunEndOutcome.Failed("Harness connection lost"), ended().single().outcome)
+                client.call(Api.ResumeExecution, ExecutionRef(session.value))
+                send("hello")
+                assertEquals(RunEndOutcome.Completed, ended(2).last().outcome)
+            }
+        }
+
+        test("a message queued while busy runs after the first run ends", testConfig = only(subject.queue)) {
+            subject.contract {
+                send("slow"); started()
                 send("second", SendDelivery.Queue)
-                hold.complete(Unit)
+                gates.hold.complete(Unit)
                 val runs = ended(2)
                 assertEquals(listOf(RunEndOutcome.Completed, RunEndOutcome.Completed), runs.map { it.outcome })
-                assertEquals(listOf(Script.SLOW, Script.OTHER), assistantTexts())
+                val entries = entries()
+                val firstEnd = entries.indexOf(runs[0])
+                val secondStart = entries.withIndex().filter { it.value is SessionEntry.RunStarted }.map { it.index }.last()
+                assertTrue(firstEnd < secondStart, "runs overlap: $entries")
+                assertTrue(firstEnd < entries.indexOfOnly { it is SessionEntry.UserMessage && it.text == "second" })
+                assertEquals(listOf(SLOW, OTHER), assistantTexts())
             }
         }
 
-        test("a steer is taken by the run in flight", testConfig = TestConfig.testScope(true)) {
-            val hold = CompletableDeferred<Unit>()
-            subject.contract(hold) {
-                send("slow")
-                running()
-                if (!capabilities().steer) {
-                    println("SKIP steer: ${subject.name} doesn't advertise steer")
-                    assertFailsWith<Exception> { send("adjust", SendDelivery.Steer) }
-                    return@contract
-                }
-                send("adjust", SendDelivery.Steer)
-                hold.complete(Unit)
-                // A steer that arrives after the run's last model request runs as the next turn.
-                assertEquals(listOf(RunEndOutcome.Completed, RunEndOutcome.Completed), ended(2).map { it.outcome })
-                awaitCondition("idle", 5.seconds) { status() == SessionStatus.Idle }
-                val entries = history()
-                assertTrue(entries.any { it is SessionEntry.UserMessage && it.text == "adjust" })
-                assertEquals(listOf(Script.SLOW, Script.OTHER), assistantTexts())
-            }
-        }
-
-        test("a reconnecting client catches up to what the live stream showed", testConfig = TestConfig.testScope(true)) {
+        test("a steer joins the run in flight before its next model request", testConfig = only(subject.steer)) {
             subject.contract {
-                val live = mutableListOf<SessionEntry>()
+                send("steer")
+                gates.looking.await()
+                send("adjust", SendDelivery.Steer)
+                gates.hold.complete(Unit)
+                assertEquals(RunEndOutcome.Completed, ended().single().outcome)
+                idle()
+                val entries = entries()
+                assertEquals(1, entries.count { it is SessionEntry.RunStarted })
+                val adjust = entries.indexOfOnly { it is SessionEntry.UserMessage && it.text == "adjust" }
+                assertTrue(entries.indexOfOnly { it is SessionEntry.ToolResult && it.output == "looked" } < adjust)
+                assertTrue(adjust < entries.indexOfOnly { it is SessionEntry.AssistantMessage && it.text == ADJUSTED })
+                assertTrue(entries.none { it is SessionEntry.AssistantMessage && it.text == "Not adjusted" })
+            }
+        }
+
+        test("a Sub-agent's result wakes its parent in a wake run", testConfig = only(subject.wake)) {
+            subject.contract {
+                send("spawn")
+                assertTrue(answer(pending()))
+                val runs = awaitValue("the wake run to end", 10.seconds) {
+                    entries().filterIsInstance<SessionEntry.RunEnded>().takeIf { it.size >= 2 }
+                }
+                assertEquals(listOf(RunEndOutcome.Completed, RunEndOutcome.Completed), runs.map { it.outcome })
+                val entries = entries()
+                assertEquals(listOf("user", "wake"), entries.filterIsInstance<SessionEntry.RunStarted>().map { it.kind })
+                val report = entries.indexOfOnly { it is SessionEntry.ToolReport && "Child result" in it.content }
+                val wake = entries.indexOfFirst { it is SessionEntry.RunStarted && it.kind == "wake" }
+                assertTrue(entries.indexOf(runs[0]) < report && report < wake, entries.toString())
+                assertTrue(entries.drop(wake).any { it is SessionEntry.AssistantMessage })
+            }
+        }
+
+        // A Workflow approval needs a Workflow definition and a run through the Workflows plugin; there is no cheap public path yet.
+        test("a Workflow approval is decided like any other", testConfig = TestConfig.disable()) {}
+
+        test("a reconnecting client catches up from the run's start without gaps", testConfig = TestConfig.testScope(true)) {
+            subject.contract {
+                send("deploy")
+                val request = pending()
+                val from = history().last { it.entry is SessionEntry.RunStarted }.seq
+                val other = server.client("other").also { it.connect() }
+                val frames = mutableListOf<SessionChange>()
                 coroutineScope {
                     val watching = launch(start = CoroutineStart.UNDISPATCHED) {
-                        client.events(Api.Update).filter { it.sessionId == session }.mapNotNull { (it.change as? SessionChange.Entry)?.entry }
-                            .collect { synchronized(live) { live += it } }
+                        other.events(Api.Update).filter { it.sessionId == session }.collect { synchronized(frames) { frames += it.change } }
                     }
-                    client.call(Api.Subscribe, SubscribeParams(agent, session))
-                    send("deploy")
-                    answer(pending())
+                    other.call(Api.Subscribe, SubscribeParams(agent, session, after = from))
+                    val snapshot = awaitValue("the snapshot", 5.seconds) { synchronized(frames) { frames.filterIsInstance<SessionChange.Snapshot>().firstOrNull() } }.snapshot
+                    assertEquals(listOf(request.id), snapshot.state.pending.map { it.id })
+                    assertTrue(answer(request))
                     ended()
-                    awaitCondition("the live stream to show the reply", 5.seconds) { synchronized(live) { live.visible().any { it.second == Script.DEPLOYED } } }
+                    val last = history().last().seq
+                    awaitCondition("the live stream to reach the end", 5.seconds) { synchronized(frames) { seqs(frames).lastOrNull() == last } }
                     watching.cancel()
                 }
-                val other = server.client("other").also { it.connect() }
-                val caughtUp = other.call(Api.History, HistoryParams(agent, session, 200)).map { it.entry }
-                assertEquals(synchronized(live) { live.visible() }, caughtUp.visible())
+                val received = synchronized(frames) { seqs(frames) zip entriesOf(frames) }
+                assertEquals(received.map { it.first }, (received.first().first..received.last().first).toList(), "gaps or duplicates")
+                assertTrue(received.first().first <= from + 1)
+                val saved = history().associate { it.seq to it.entry }
+                assertEquals(saved.filterKeys { it >= received.first().first }.toList(), received)
             }
         }
 
-        test("a run cut by a crash is sealed as interrupted on recovery and the Session works again", testConfig = TestConfig.testScope(true)) {
-            val server = subject.start(CompletableDeferred(), cut = true)
+        test("a run cut by a crash is sealed as interrupted before the next run", testConfig = TestConfig.testScope(true)) {
+            val server = subject.start(Gates(), cut = true)
             server.use {
                 withContext(Dispatchers.Default) {
                     val client = server.client().also { it.connect() }
                     val session = client.call(Api.Sessions, SessionsParams(subject.agent)).sessions.single().id
-                    Contract(subject, server, client, session).run {
-                        val ended = ended().single()
-                        assertEquals("cut" to RunEndOutcome.Failed("interrupted"), ended.runId to ended.outcome)
+                    Contract(subject, server, client, session, Gates()).run {
+                        assertEquals("cut" to RunEndOutcome.Failed("interrupted"), ended().single().let { it.runId to it.outcome })
                         // differs: an external Session must be resumed explicitly; a built-in one just takes the next message.
-                        if (subject == Subject.External) client.call(Api.ResumeExecution, ExecutionRef(session.value))
+                        if (subject == Subject.AcpScript) client.call(Api.ResumeExecution, ExecutionRef(session.value))
                         send("hello")
                         assertEquals(RunEndOutcome.Completed, ended(2).last().outcome)
+                        val entries = entries()
+                        val seal = entries.indexOfOnly { it is SessionEntry.RunEnded && it.runId == "cut" }
+                        assertTrue(seal < entries.indexOfLast { it is SessionEntry.RunStarted })
+                        assertTrue(HELLO in assistantTexts())
                     }
                 }
             }
@@ -287,30 +450,47 @@ val HarnessContractTest by testSuite(testConfig = TestConfig.testScope(false)) {
             TemporaryDirectories().use { directories ->
                 val home = Path(directories.create("kinuvo-contract-restart").toString())
                 val recovery = MemoryExecutionRecovery()
-                val session = subject.start(CompletableDeferred(), home, recovery).use { server ->
+                val session = subject.start(Gates(), home, recovery).use { server ->
                     withContext(Dispatchers.Default) {
                         val client = server.client().also { it.connect() }
                         val session = client.call(Api.CreateSession, AgentRef(subject.agent)).id
-                        Contract(subject, server, client, session).run { send("slow"); running() }
+                        Contract(subject, server, client, session, Gates()).run { send("slow"); started() }
                         session
                     }
                 }
-                subject.start(CompletableDeferred(), home, recovery, restart = true).use { server ->
+                subject.start(Gates(), home, recovery, restart = true).use { server ->
                     withContext(Dispatchers.Default) {
                         val client = server.client().also { it.connect() }
-                        Contract(subject, server, client, session).run {
+                        Contract(subject, server, client, session, Gates()).run {
                             // differs: stopping the Server cancels a built-in run but loses an external one's connection.
-                            val outcome = if (subject == Subject.External) RunEndOutcome.Failed("Harness connection lost") else RunEndOutcome.Cancelled
+                            val outcome = if (subject == Subject.AcpScript) RunEndOutcome.Failed("Harness connection lost") else RunEndOutcome.Cancelled
                             assertEquals(outcome, ended().single().outcome)
-                            // differs: an external Session must be resumed explicitly; a built-in one just takes the next message.
-                            if (subject == Subject.External) client.call(Api.ResumeExecution, ExecutionRef(session.value))
+                            if (subject == Subject.AcpScript) client.call(Api.ResumeExecution, ExecutionRef(session.value))
                             send("hello")
                             assertEquals(RunEndOutcome.Completed, ended(2).last().outcome)
-                            assertTrue(Script.HELLO in assistantTexts())
                         }
                     }
                 }
             }
         }
+    }
+}
+
+/** The positions of the persisted entries in [frames], whether sent one by one, in a snapshot or batched. */
+private fun seqs(frames: List<SessionChange>): List<Int> = frames.flatMap { change ->
+    when (change) {
+        is SessionChange.Snapshot -> change.snapshot.entries.indices.map { change.snapshot.firstSeq + it }
+        is SessionChange.Continued -> change.entries.indices.map { change.firstSeq + it }
+        is SessionChange.Entry -> listOf(change.seq)
+        else -> emptyList()
+    }
+}
+
+private fun entriesOf(frames: List<SessionChange>): List<SessionEntry> = frames.flatMap { change ->
+    when (change) {
+        is SessionChange.Snapshot -> change.snapshot.entries
+        is SessionChange.Continued -> change.entries
+        is SessionChange.Entry -> listOf(change.entry)
+        else -> emptyList()
     }
 }

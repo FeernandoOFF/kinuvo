@@ -93,6 +93,12 @@ class Scenario internal constructor(
     /** Registers [harness] as an installed harness connection, without any Agent on it. */
     suspend fun connection(harness: FakeHarness) { executions.save(harness.connection) }
 
+    /** Registers [connection] and an external Agent on it, working in the Server's home, for a real execution factory. */
+    suspend fun externalAgent(connection: kinuvo.protocol.execution.HarnessConnection, id: String, name: String = id): AgentRegistration {
+        if (executions.catalog().connections.none { it.config.id == connection.id }) executions.save(connection)
+        return executions.register(AgentRegistration(AgentId(id), name, connection.id, cwd = home.toString()))
+    }
+
     /** Registers [harness]'s connection and an external Agent on it, working in the Server's home. */
     suspend fun externalAgent(harness: FakeHarness, id: String, name: String = id): AgentRegistration {
         if (executions.catalog().connections.none { it.config.id == harness.id }) connection(harness)
