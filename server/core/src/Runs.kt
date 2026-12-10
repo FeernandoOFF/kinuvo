@@ -80,7 +80,8 @@ class Runs(private val log: SessionLog, private val scope: CoroutineScope, priva
 
     /**
      * Starts a run of [input] in [sessionId], or fails when one is already active there. [onEvent] sees every event of the
-     * run; [onDone] runs once it ends, [stopped] or not, while the Session is still reserved. [reserved] runs once the
+     * run; [onDone] runs once it ends, [stopped] or not, while the Session is still reserved, in the caller's coroutine
+     * when the run is stopped before it starts, so it must not wait on a lock the caller holds. [reserved] runs once the
      * Session is reserved, before the run is set up.
      */
     @OptIn(ExperimentalCoroutinesApi::class)
