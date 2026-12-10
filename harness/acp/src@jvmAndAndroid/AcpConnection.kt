@@ -68,6 +68,11 @@ class AcpConnection private constructor(
         return client.resumeSession(SessionId(id), cwd, mcpServers = mcpServers(tools), replayFrom = null, operations = operations)
     }
 
+    /** Starts a session only to read what it offers; the raw result keeps the deprecated `modes` the SDK drops. */
+    suspend fun setupResult(cwd: String): JsonObject =
+        protocol.sendRequestRaw(AcpMethod.AgentMethods.V2.SessionNew.methodName,
+            ProtocolJson.encodeToJsonElement(NewSessionRequest.serializer(), NewSessionRequest(cwd = cwd, mcpServers = emptyList())), null).jsonObject
+
     // SDK 0.33 drops PromptResponse and its unknown messageId field. Keep the raw acknowledgement.
     suspend fun prompt(session: ClientSession, content: List<ContentBlock>): JsonElement =
         protocol.sendRequestRaw(AcpMethod.AgentMethods.V2.SessionPrompt.methodName,

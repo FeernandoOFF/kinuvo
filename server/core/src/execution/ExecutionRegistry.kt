@@ -52,10 +52,12 @@ class ExecutionRegistry(initial: ExecutionCatalog = ExecutionCatalog(emptyList()
         Unit
     }
 
+    /** Keeps the options last reported when this negotiation reported none, e.g. before a native session started. */
     suspend fun negotiated(id: String, capabilities: ExecutionCapabilities) = lock.withLock {
         val status = requireNotNull(connections[id])
-        connections[id] = status.copy(readiness = ExecutionReadiness(true, true), capabilities = capabilities)
-        if (status.capabilities != capabilities) save()
+        val next = capabilities.copy(options = capabilities.options.ifEmpty { status.capabilities.options })
+        connections[id] = status.copy(readiness = ExecutionReadiness(true, true), capabilities = next)
+        if (status.capabilities != next) save()
     }
 
     suspend fun online(id: String) = lock.withLock {

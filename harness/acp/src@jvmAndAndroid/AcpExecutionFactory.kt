@@ -18,6 +18,25 @@ class AcpExecutionFactory(private val probeTimeoutMillis: Long = 15_000, private
     private val persistAttachment: suspend (ExecutionState, AttachmentData) -> Attachment = { _, _ -> error("Output attachment persistence is unavailable") },
     private val autoApprove: suspend (AgentRegistration, SessionId, RunKind) -> Boolean = { _, _, _ -> false },
 ) : ExecutionFactory {
+    override fun locate(binary: String) = locateOnPath(binary)
+
+    override suspend fun install(argv: List<String>, timeoutMillis: Long) = runInstall(argv, timeoutMillis)
+
+    override suspend fun discover(config: HarnessConnection, cwd: String): List<HarnessConfigOption>? {
+        val acp = config.connection as? ExecutionConnection.Acp ?: return null
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        return try {
+            withTimeoutOrNull(probeTimeoutMillis * 2) {
+                val connection = AcpConnection.open(scope, acp, object : ElicitationHandler {
+                    override suspend fun createElicitation(request: CreateElicitationRequest) = CreateElicitationResponse(ElicitationAction.Decline)
+                }, {}, cwd = cwd, launcher = launcher)
+                try { harnessOptions(connection.setupResult(cwd)) } finally { connection.close() }
+            }
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { null }
+        finally { scope.cancel() }
+    }
+
     override suspend fun probe(config: HarnessConnection): ExecutionProbe {
         val acp = config.connection as? ExecutionConnection.Acp ?: return ExecutionProbe(ExecutionReadiness(true, false, "Remote adapter unavailable", "unsupported"))
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -73,7 +92,7 @@ class AcpExecutionFactory(private val probeTimeoutMillis: Long = 15_000, private
             val info = connection.client.agentInfo.await()
             val adapter = AcpSession(session, previous, requireNotNull(registration.cwd), operations, connection, state, broker, reducer, requests::cancel, ExecutionCapabilities(
                 resume = connection.supportsResume(), cancel = true, questions = true, approvals = true,
-                supportedMimeTypes = info.capabilities.session?.prompt.supportedMimeTypes()), acceptsMcp = connection.supportsMcp())
+                supportedMimeTypes = info.capabilities.session?.prompt.supportedMimeTypes(), options = session?.configOptions?.harnessOptions().orEmpty()), acceptsMcp = connection.supportsMcp())
             val collecting = scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 try { adapter.collect() }
                 finally { withContext(NonCancellable) { try { reducer.lost(broker::lost) } finally { connection.close() } } }

@@ -92,5 +92,27 @@ val AcpCoordinatorTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 }
             }
         }
+        test("discovery reads a new session's options without a prompt") {
+            with(it) {
+                val dir = temporaryDirectories.create("kinuvo-acp-discover")
+                val script = dir.resolve("mock.py")
+                Files.writeString(script, """
+                    import sys,json
+                    def reply(r,result): print(json.dumps({'jsonrpc':'2.0','id':r['id'],'result':result}),flush=True)
+                    for line in sys.stdin:
+                        r=json.loads(line); m=r.get('method')
+                        if m=='initialize': reply(r,{'protocolVersion':r['params']['protocolVersion'],'info':{'name':'mock','version':'1'},'capabilities':{'session':{'prompt':{}}}})
+                        elif m=='session/new': reply(r,{'sessionId':'n','modes':{'currentModeId':'ask','availableModes':[{'id':'ask','name':'Ask'}]}})
+                        elif m=='session/prompt': raise SystemExit(1)
+                """.trimIndent())
+                try {
+                    val config = HarnessConnection("mock", "Mock", ExecutionConnection.Acp(listOf("/usr/bin/env", "python3", script.toString())))
+                    val options = assertNotNull(AcpExecutionFactory().discover(config, dir.toString()))
+                    assertEquals(listOf("ask"), options.single().values.map { it.id })
+                    assertTrue(options.single().legacyMode)
+                    assertNull(AcpExecutionFactory().discover(HarnessConnection("r", "R", ExecutionConnection.Remote("x")), dir.toString()))
+                } finally { Files.deleteIfExists(script); Files.deleteIfExists(dir) }
+            }
+        }
     }
 }
