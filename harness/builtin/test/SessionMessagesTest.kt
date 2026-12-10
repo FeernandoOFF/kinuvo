@@ -96,8 +96,18 @@ val SessionMessagesTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 assertTrue(prompt.messages.flatMap { it.parts }.none { it is MessagePart.Attachment })
                 val tool = prompt.messages.flatMap { it.parts }.filterIsInstance<MessagePart.Tool.Result>().single()
                 assertTrue("semantic page text" in tool.output)
-                assertTrue("screenshot omitted" in tool.output)
+                assertTrue("available in the Session" in tool.output)
                 assertEquals(listOf(screenshot), result.attachments)
+            }
+        }
+
+        test("user video stays in the session and never reaches the model") {
+            with(it) {
+                val video = Attachment("1", "clip.mp4", "video/mp4", 100)
+                val model = scriptedModel { _, _ -> emptyFlow() }.copy(attachments = { error("video must not be loaded") })
+                val parts = SessionMessages(model).prompt("", listOf(SessionEntry.UserMessage("look", attachments = listOf(video)))).messages.flatMap { it.parts }
+                assertTrue(parts.none { it is MessagePart.Attachment })
+                assertTrue(parts.filterIsInstance<MessagePart.Text>().any { "clip.mp4" in it.text && "Session only" in it.text })
             }
         }
 

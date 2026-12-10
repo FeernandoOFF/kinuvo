@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.text.style.TextOverflow
 import com.composables.icons.lucide.*
+import kinuvo.ui.artifacts.WebView
 import com.composables.ui.components.*
 import com.composables.ui.theme.backgroundColor
 import com.composables.ui.theme.mediumShape
@@ -68,6 +69,22 @@ internal expect fun rememberAttachmentSaver(onError: (String) -> Unit): (Attachm
 private fun Attachment.image(base64: String?, fullSize: Boolean = false) =
     if (base64 != null && mimeType.startsWith("image/")) runCatching { attachmentImage(Base64.decode(base64), fullSize) }.getOrNull() else null
 
+internal const val MP4_MIME_TYPE = "video/mp4"
+
+@Composable
+internal expect fun AttachmentVideo(base64: String, modifier: Modifier)
+
+@Composable
+internal fun WebAttachmentVideo(base64: String, modifier: Modifier) {
+    val html = remember(base64) {
+        """<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">
+           <meta http-equiv="Content-Security-Policy" content="default-src 'none'; media-src data:; style-src 'unsafe-inline'">
+           <body style="margin:0;background:#000"><video style="width:100vw;height:100dvh"
+           controls playsinline src="data:video/mp4;base64,$base64"></video></body>"""
+    }
+    WebView(html, modifier)
+}
+
 private val Attachment.text get() = mimeType.startsWith("text/") || mimeType == "application/json"
 
 @Composable
@@ -77,7 +94,7 @@ internal fun AttachmentChip(attachment: Attachment, base64: String? = null, onPr
     Panel(onPreview?.let { Modifier.clip(shape).clickable(onClick = it) } ?: Modifier, shape = shape, contentPadding = PaddingValues(Spacing.space8)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.space8)) {
             if (preview != null) Image(preview, attachment.name, Modifier.size(52.dp))
-            else Icon(Lucide.File, Modifier.size(22.dp))
+            else Icon(if (attachment.mimeType == MP4_MIME_TYPE) Lucide.Play else Lucide.File, Modifier.size(22.dp))
             Column(Modifier.widthIn(max = 150.dp)) {
                 Text(attachment.name, style = TextStyles.caption, singleLine = true, overflow = TextOverflow.Ellipsis)
                 Text(attachment.sizeLabel, color = color(mutedColor), style = TextStyles.overline)
@@ -150,6 +167,7 @@ internal fun AttachmentPreviewer(preview: AttachmentPreview, onSave: () -> Unit,
             val text = remember(attachment.id, base64) { if (base64 != null && attachment.text) runCatching { Base64.decode(base64).decodeToString().take(MAX_PREVIEW_CHARS) }.getOrNull() else null }
             when {
                 base64 == null -> Spinner(size = 24.dp)
+                attachment.mimeType == MP4_MIME_TYPE -> AttachmentVideo(base64, Modifier.fillMaxSize())
                 image != null -> {
                     var scale by remember { mutableStateOf(1f) }
                     var offset by remember { mutableStateOf(Offset.Zero) }
