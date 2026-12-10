@@ -62,6 +62,11 @@ private class LiveViewModelTestFixture {
 }
 
 val LiveViewModelTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    test("action errors drop the agent-facing advice") {
+        assertEquals("That may not have worked: Element not found", actionError("Browser action failed; outcome may be unknown. Element not found Observe before trying again."))
+        assertEquals("That may not have worked. Check the screen before trying again.", actionError("Capture and inspect before continuing."))
+        assertEquals("That may not have worked. Check the screen before trying again.", actionError(null))
+    }
     testFixture { LiveViewModelTestFixture() } asContextForEach {
         test("computers exclude browsers and agents stay isolated", testConfig = TestConfig.testScope(true)) {
             with(it) {
@@ -198,7 +203,7 @@ val LiveViewModelTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     fake.partial = true; gate.complete(Unit); runCurrent()
                     assertEquals(1, fake.inputs.size)
                     assertNull(vm.state.value.displayed)
-                    assertContains(vm.state.value.error!!, "0/1")
+                    assertContains(vm.state.value.error!!, "0 of 1")
                     fake.partial = false
                     val next = fake.frame(); fake.frames.emit(next); runCurrent(); vm.drawn(next); runCurrent()
                     val waiting = CompletableDeferred<Unit>(); fake.inputBlock = waiting
@@ -250,7 +255,7 @@ val LiveViewModelTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val actions = listOf(ScreenAction(ScreenActionKind.Tap, x = 10, y = 20))
                     vm.input(frame, actions); vm.input(frame, actions); runCurrent()
                     assertEquals(1, fake.inputs.size)
-                    assertTrue(vm.state.value.error!!.contains("0/1"))
+                    assertTrue(vm.state.value.error!!.contains("0 of 1"))
                     assertFalse(vm.state.value.interactive)
                     vm.input(frame, actions); runCurrent(); assertEquals(1, fake.inputs.size)
                 }
