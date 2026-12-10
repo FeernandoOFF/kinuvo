@@ -187,6 +187,8 @@ class ExecutionCoordinator(
     suspend fun inUse(connectionId: String) = lock.withLock { records.values.any { it.connection.id == connectionId && (it.sessionId in live || it.sessionId in opening) } }
     suspend fun agentInUse(agentId: AgentId) = lock.withLock { records.values.any { it.agentId == agentId && (it.sessionId in live || it.sessionId in opening) } }
     suspend fun record(id: SessionId) = lock.withLock { records.getValue(id) }
+    /** Whether Session [id] is external and open to take a queued message now. */
+    suspend fun deliverable(id: SessionId) = lock.withLock { records[id]?.let { !it.archived && !it.closed && !it.lost && it.failure == null } == true }
     suspend fun archives() = lock.withLock { records.values.filter { it.archived }.map { it.registration }.distinctBy { it.id } }
     /** [agentId]'s registration, including one archived in the catalog or kept only by its saved Sessions. */
     suspend fun registrationOrArchived(agentId: AgentId) =

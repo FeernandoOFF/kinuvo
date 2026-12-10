@@ -485,17 +485,18 @@ class SubAgents internal constructor(
 
     internal suspend fun markStopped(id: SessionId) = lock.withLock { stopped += id }
 
-    /** Wakes [parent] again for the [owed] results of children that ended before a restart. */
-    internal suspend fun recoverWake(agent: AgentId, parent: SessionId, owed: Collection<String>) {
+    /** Wakes [parent] again for the [owed] results of children that ended before a restart; returns the keys it found. */
+    internal suspend fun recoverWake(agent: AgentId, parent: SessionId, owed: Collection<String>): Set<String> {
         val ended = childTurns(agent, parent).filter {
             (it.status == SubAgentStatus.Completed || it.status == SubAgentStatus.Failed) && childKey(it) in owed
         }
-        if (ended.isEmpty()) return
+        if (ended.isEmpty()) return emptySet()
         lock.withLock {
             val pending = wakes.getOrPut(parent) { mutableListOf() }
             ended.filter { state -> pending.none { sameTurn(it, state) } }.forEach { pending += it }
             scheduleWake(agent, parent)
         }
+        return ended.map(::childKey).toSet()
     }
 
     suspend fun cancelChildren(id: SessionId, includeSelf: Boolean = true, deletingSession: Boolean = false) {

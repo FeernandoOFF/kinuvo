@@ -127,7 +127,10 @@ class ServerRuntime(
 
     private suspend fun connecting(sessionId: SessionId) = harness.log.pending(sessionId).any { it is PendingInteraction.Connect }
 
-    private fun changedCapabilities() = broadcast(Api.CapabilitiesChanged, Unit)
+    private fun changedCapabilities() {
+        broadcast(Api.CapabilitiesChanged, Unit)
+        if (started) scope.launch { assembly.dispatch.retry() }
+    }
     init {
         auth.onTailcatChanged(::changedCapabilities)
         if (foregroundOnly) harness.log.onChange { info ->
@@ -146,8 +149,8 @@ class ServerRuntime(
             assembly.workflows.recover()
             external.reload()
             external.recover()
-            assembly.dispatch.recoverInbox()
             harness.log.recoverOrphanedToolCalls(external::owns)
+            assembly.dispatch.recoverInbox()
             scope.launch { harness.usage.filterNotNull().collect { broadcast(Api.Usage, it) } }
             harness.log.onChange { if (!it.hidden) broadcast(Api.SessionChanged, it) }
             harness.log.onEvent(assembly.notifications::on)
@@ -192,6 +195,7 @@ class ServerRuntime(
         if (closed) return@withContext
         closed = true
         try {
+            assembly.dispatch.close()
             external.close()
             runs.stopAll()
             clients.block { it.toList() }.forEach { it.disconnect() }

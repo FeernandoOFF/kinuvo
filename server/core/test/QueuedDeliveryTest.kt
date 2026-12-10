@@ -10,6 +10,13 @@ import kinuvo.protocol.approval.*
 import kinuvo.protocol.capability.ServerCapabilities
 import kinuvo.protocol.execution.*
 import kinuvo.protocol.session.*
+import kinuvo.harness.builtin.AgentModel
+import kinuvo.protocol.capability.CapabilityState
+import kinuvo.protocol.model.ModelInfo
+import kinuvo.server.execution.InboxJournal
+import kinuvo.server.execution.InboxMessage
+import kinuvo.server.execution.InboxRecord
+import kinuvo.server.execution.MemoryInboxJournal
 import kinuvo.server.execution.NativeExecution
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
@@ -20,11 +27,21 @@ private class QueuedDeliveryTestFixture {
     /** When set, opening a run's execution waits for it, to stop the run while it is still being set up. */
     var opening: CompletableDeferred<Unit>? = null
     val openingStarted = CompletableDeferred<Unit>()
+    val journal = MemoryInboxJournal()
+    /** Whether the Agent's model is ready; the provider reports it while [managed]. */
+    @Volatile var ready = true
+    var managed = false
+    val provider = object : TestModelProvider {
+        override val id = "test"
+        override suspend fun models() = listOf(ModelInfo("tools", tools = true))
+        override fun model(config: AgentConfig): AgentModel = error("Runs use the fake execution")
+        override suspend fun availability(model: String) = if (ready) CapabilityState() else CapabilityState.unavailable("Model is not downloaded")
+    }
 
     fun exercise(test: suspend (NativeExecution, Channel<String>, Channel<Unit>, Runs, SessionId) -> Unit): Unit = runBlocking {
         withTimeout(15_000) {
-            val fixture = RuntimeFixture()
-            val runtime = fixture.runtime(kinuvo.testing.harness.scriptedModel { _, _ -> kotlinx.coroutines.flow.emptyFlow() })
+            val fixture = RuntimeFixture(providers = if (managed) listOf(provider) else emptyList())
+            val runtime = if (managed) fixture.runtime() else fixture.runtime(kinuvo.testing.harness.scriptedModel { _, _ -> kotlinx.coroutines.flow.emptyFlow() })
             val scope = CoroutineScope(coroutineContext + SupervisorJob(coroutineContext.job))
             val started = Channel<String>(Channel.UNLIMITED)
             val release = Channel<Unit>(Channel.UNLIMITED)
@@ -54,7 +71,7 @@ private class QueuedDeliveryTestFixture {
             }
             val runs = Runs(runtime.log, scope, factory)
             val session = runtime.newSession(fixture.agent).id
-            val native = NativeExecution(runtime, runs, scope, { fixture.agent }, { ServerCapabilities("test") }, { _, _ -> }, { _, _ -> })
+            val native = NativeExecution(runtime, runs, scope, { fixture.agent }, { ServerCapabilities("test") }, { _, _ -> }, { _, _ -> }, journal)
             try { test(native, started, release, runs, session); runs.join(session) }
             finally { scope.cancel(); scope.coroutineContext.job.join(); runtime.close() }
         }
@@ -135,6 +152,59 @@ val QueuedDeliveryTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     runs.stop(session)
                     opening!!.complete(Unit)
                     assertIs<Runs.StoppedBeforeStart>(withTimeout(5_000) { sending.await() }.exceptionOrNull())
+                }
+            }
+        }
+
+        test("a claim a crash cut short is delivered once, and one its run took is not delivered again") {
+            with(it) {
+                exercise { native, started, release, _, session ->
+                    val taken = InboxMessage("taken", SendParams(agent, session, "taken"), "User", claimed = true)
+                    val lost = InboxMessage("lost", SendParams(agent, session, "lost"), "User", claimed = true)
+                    val log = listOf(SessionEntry.RunStarted("taken", "user", "kinuvo"), SessionEntry.UserMessage("taken"))
+                    native.recover(InboxRecord(agent, session, listOf(taken, lost, InboxMessage("next", SendParams(agent, session, "next"), "User"))), log)
+                    assertEquals("lost", started.receive())
+                    release.send(Unit)
+                    assertEquals("next", started.receive())
+                    release.send(Unit)
+                    assertTrue(withTimeoutOrNull(200) { started.receive() } == null)
+                }
+                assertEquals(emptyList(), journal.load())
+            }
+        }
+
+        test("a recovered message waits for its model instead of being lost") {
+            with(it) {
+                managed = true
+                ready = false
+                exercise { native, started, release, _, session ->
+                    native.recover(InboxRecord(agent, session, listOf(InboxMessage("later", SendParams(agent, session, "later"), "User"))), emptyList())
+                    assertTrue(withTimeoutOrNull(200) { started.receive() } == null)
+                    assertEquals(listOf("later"), journal.load().single().queued.map { it.id })
+                    ready = true
+                    native.retry()
+                    assertEquals("later", started.receive())
+                    release.send(Unit)
+                }
+            }
+        }
+
+        test("a Stop's pause is journalled with the queue, and a restored one holds it") {
+            with(it) {
+                exercise { native, started, _, runs, session ->
+                    native.send(SendParams(agent, session, "first"))
+                    started.receive()
+                    native.send(SendParams(agent, session, "waiting", delivery = SendDelivery.Queue))
+                    native.stop(session)
+                    runs.join(session)
+                    val record = journal.load().single()
+                    assertTrue(record.stopped)
+                    assertEquals(listOf("waiting"), record.queued.map { it.params.text })
+                }
+                exercise { native, started, _, _, session ->
+                    val record = journal.load().single()
+                    native.recover(record.copy(sessionId = session, queued = record.queued.map { it.copy(params = it.params.copy(sessionId = session)) }), emptyList())
+                    assertTrue(withTimeoutOrNull(200) { started.receive() } == null)
                 }
             }
         }

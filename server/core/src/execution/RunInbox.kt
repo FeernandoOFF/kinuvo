@@ -6,6 +6,7 @@ import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.session.QueuedMessage
 import kinuvo.protocol.session.SendParams
 import kinuvo.protocol.session.SessionId
+import kinuvo.protocol.session.SessionEntry
 import kinuvo.server.plugin.children
 import kinuvo.server.plugin.isDirectory
 import kinuvo.server.plugin.isInside
@@ -17,16 +18,40 @@ import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import kotlinx.serialization.Serializable
 
-/** A queued message as journalled: what was sent, as which kind of run, under the id clients know it by. */
-@Serializable
-data class InboxMessage(val id: String, val params: SendParams, val kind: String)
-
 /**
- * One Session's journalled inbox: its queued messages in order, and the Sub-agent results it hasn't been given yet, as
- * `<child session>:<turn>` keys, so a restart re-wakes it for those alone.
+ * A queued message as journalled: what was sent, as which kind of run, under the id clients know it by. [claimed] marks
+ * one taken for delivery whose run may not have logged it yet.
  */
 @Serializable
-data class InboxRecord(val agentId: AgentId, val sessionId: SessionId, val queued: List<InboxMessage> = emptyList(), val children: List<String> = emptyList())
+data class InboxMessage(val id: String, val params: SendParams, val kind: String, val claimed: Boolean = false)
+
+/**
+ * One Session's journalled inbox: its queued messages in order, the Sub-agent results it is still owed as
+ * `<child session>:<turn>` keys, and whether a Stop paused it.
+ */
+@Serializable
+data class InboxRecord(val agentId: AgentId, val sessionId: SessionId, val queued: List<InboxMessage> = emptyList(), val children: List<String> = emptyList(), val stopped: Boolean = false) {
+    val empty get() = queued.isEmpty() && children.isEmpty()
+}
+
+/** A queued message: its journalled form, what clients show, and what was prepared for it while its sender waited. */
+class Queued<T>(val message: InboxMessage, val display: QueuedMessage, val payload: T?)
+
+/** Whether [log] shows the run of queued message [id] took it: its user message is logged under that run or submission. */
+fun admitted(log: List<SessionEntry>, id: String): Boolean {
+    var inRun = false
+    for (entry in log) when (entry) {
+        is SessionEntry.RunStarted -> inRun = entry.runId == id
+        is SessionEntry.RunEnded -> inRun = false
+        is SessionEntry.UserMessage -> if (entry.submissionId == id || inRun) return true
+        else -> Unit
+    }
+    return false
+}
+
+/** The `<child session>:<turn>` keys of the Sub-agent results [log] shows were reported. */
+fun reportedChildren(log: List<SessionEntry>): Set<String> =
+    log.filterIsInstance<SessionEntry.ToolReport>().flatMap { it.children }.map { "${it.sessionId.value}:${it.turnId ?: it.callId.value}" }.toSet()
 
 /** Host-supplied atomic persistence for [RunInbox]es, a sidecar beside each Session rather than its log. */
 interface InboxJournal {
@@ -54,14 +79,14 @@ class FileInboxJournal(private val home: Path) : InboxJournal {
 
     override fun load(): List<InboxRecord> = root.children().filter { it.isDirectory() }.flatMap { owner ->
         Path(owner, "sessions").children().filter { it.name.endsWith(".runinbox.json") }.mapNotNull { file ->
-            runCatching { ProtocolJson.decodeFromString(InboxRecord.serializer(), requireNotNull(file.readTextOrNull())) }
+            runCatching { ProtocolJson.decodeFromString(InboxRecord.serializer(), requireNotNull(file.readTextOrNull())).also { require(path(it.agentId, it.sessionId) == file) { "Identity mismatch" } } }
                 .onFailure { KotlinLogging.logger("kinuvo.server").error { "Inbox sidecar $file rejected: ${it.message}" } }
-                .getOrNull()?.takeIf { path(it.agentId, it.sessionId) == file }
+                .getOrNull()
         }
     }
 
     override fun save(record: InboxRecord) {
-        if (record.queued.isEmpty() && record.children.isEmpty()) delete(record.agentId, record.sessionId)
+        if (record.empty) delete(record.agentId, record.sessionId)
         else writeAtomically(path(record.agentId, record.sessionId), ProtocolJson.encodeToString(InboxRecord.serializer(), record), private = true)
     }
 
@@ -69,99 +94,159 @@ class FileInboxJournal(private val home: Path) : InboxJournal {
 }
 
 /**
- * What waits to reach each Session's harness, built-in or external alike: queued messages (FIFO), steering for the run
- * in flight, a pending Sub-agent wake, and whether a stop paused delivery. Queued messages and undelivered Sub-agent
- * results are journalled so they survive a restart; steering and pauses are not. Each call is atomic; callers serialize
- * compound steps under their own delivery lock.
+ * What waits to reach each Session's harness, built-in or external alike: queued messages (FIFO), the one taken for
+ * delivery, steering for the run in flight, a pending Sub-agent wake, owed Sub-agent results, and whether delivery is
+ * paused. Queued and claimed messages, owed results and a Stop's pause are journalled; each call is atomic and writes
+ * the journal outside its lock, only when that record changed. Callers serialize compound steps under their own lock.
+ *
+ * Delivery is at least once and never silently lost: a message leaves the journal only when acked after its run took it,
+ * so a crash in between leaves it claimed, and [restore] requeues it unless the Session log shows its run took it.
  */
-class RunInbox<T, W>(private val journal: InboxJournal, private val durable: (T) -> InboxMessage?) {
+class RunInbox<T, W>(private val journal: InboxJournal) {
     private class Box<T, W>(var agent: AgentId?) {
-        val queued = mutableListOf<T>()
+        val queued = mutableListOf<Queued<T>>()
+        val claimed = mutableListOf<Queued<T>>()
         var steering: MutableList<T>? = null
         var wake: W? = null
         val children = linkedSetOf<String>()
         var paused = false
+        var stopped = false
+        var written: InboxRecord? = null
     }
     private val boxes = mutableMapOf<SessionId, Box<T, W>>()
+    /** The latest record change per Session, so a slower writer never overwrites a newer record. */
+    private val latest = mutableMapOf<SessionId, Long>()
+    private var changes = 0L
+    private val deleted = mutableSetOf<SessionId>()
     private val lock = Lock()
+    private val writing = Lock()
 
     private fun box(agent: AgentId?, session: SessionId) = boxes.getOrPut(session) { Box(agent) }.also { if (agent != null) it.agent = agent }
 
-    private fun persist(session: SessionId) {
-        val box = boxes[session] ?: return
-        val agent = box.agent ?: return
-        journal.save(InboxRecord(agent, session, box.queued.mapNotNull(durable), box.children.toList()))
-        if (box.queued.isEmpty() && box.steering == null && box.wake == null && box.children.isEmpty() && !box.paused) boxes.remove(session)
+    private fun Box<T, W>.record(session: SessionId) = agent?.let { InboxRecord(it, session, (claimed + queued).map { q -> q.message.copy(claimed = q in claimed) }, children.toList(), stopped) }
+
+    /** Runs [change] on [session]'s box and journals the record if it changed; no-op once the Session is deleted. */
+    private fun <R> change(agent: AgentId?, session: SessionId, create: Boolean = true, change: Box<T, W>.() -> R): R? {
+        val (result, write) = lock.withLock {
+            if (session in deleted) return null
+            val box = (if (create) box(agent, session) else boxes[session]) ?: return null
+            val result = box.change()
+            val record = box.record(session)?.takeIf { it != box.written && !(it.empty && box.written == null) }
+            if (record != null) { box.written = record; latest[session] = ++changes }
+            if (box.queued.isEmpty() && box.claimed.isEmpty() && box.steering == null && box.wake == null && box.children.isEmpty() && !box.paused && !box.stopped && box.written?.empty != false) boxes.remove(session)
+            result to record?.let { it to changes }
+        }
+        if (write != null) writing.withLock {
+            if (lock.withLock { session !in deleted && latest[session] == write.second }) {
+                if (write.first.empty) journal.delete(write.first.agentId, session) else journal.save(write.first)
+            }
+        }
+        return result
     }
 
-    fun agent(session: SessionId): AgentId? = lock.withLock { boxes[session]?.agent }
+    private fun <R> read(session: SessionId, read: Box<T, W>.() -> R): R? = lock.withLock { boxes[session]?.read() }
 
-    fun queued(session: SessionId): List<T> = lock.withLock { boxes[session]?.queued.orEmpty().toList() }
+    /** Restores [record] as journalled, without writing it; claims stay claimed for the owner to reconcile. */
+    fun restore(record: InboxRecord) = lock.withLock {
+        if (record.sessionId in deleted) return@withLock
+        val box = box(record.agentId, record.sessionId)
+        record.queued.forEach { m -> (if (m.claimed) box.claimed else box.queued) += Queued(m.copy(claimed = false), QueuedMessage(m.id, m.params.text), null) }
+        box.children += record.children
+        box.stopped = record.stopped
+        box.paused = record.stopped
+        box.written = record
+    }
 
-    fun hasQueued(session: SessionId) = lock.withLock { boxes[session]?.queued.orEmpty().isNotEmpty() }
+    /** Settles [session]'s journal against its [log]: claims its runs took are acked, the rest queued again, reported results forgotten. */
+    fun reconcile(session: SessionId, log: List<SessionEntry>) {
+        val reported = reportedChildren(log)
+        change(null, session, create = false) {
+            val (taken, lost) = claimed.partition { admitted(log, it.message.id) }
+            claimed.removeAll(taken + lost)
+            queued.addAll(0, lost)
+            children -= reported
+        }
+    }
 
-    fun enqueue(agent: AgentId, session: SessionId, item: T) = lock.withLock { box(agent, session).queued += item; persist(session) }
+    fun agent(session: SessionId): AgentId? = read(session) { agent }
+
+    fun queued(session: SessionId): List<Queued<T>> = read(session) { queued.toList() }.orEmpty()
+
+    fun hasQueued(session: SessionId) = read(session) { queued.isNotEmpty() } == true
+
+    fun sessions(): List<SessionId> = lock.withLock { boxes.filterValues { it.queued.isNotEmpty() || it.wake != null }.keys.toList() }
+
+    fun enqueue(agent: AgentId, session: SessionId, item: Queued<T>) { change(agent, session) { queued += item } }
 
     /** Puts [items] back at the front, in order, e.g. steering a run never took. */
-    fun requeue(agent: AgentId, session: SessionId, items: List<T>) = lock.withLock {
-        if (items.isEmpty()) return
-        box(agent, session).queued.addAll(0, items); persist(session)
+    fun requeue(agent: AgentId, session: SessionId, items: List<Queued<T>>) {
+        if (items.isNotEmpty()) change(agent, session) { queued.addAll(0, items) }
     }
 
-    /** The next queued message, unless delivery is paused. */
-    fun take(session: SessionId): T? = lock.withLock {
-        val box = boxes[session]?.takeUnless { it.paused } ?: return null
-        return box.queued.removeFirstOrNull()?.also { persist(session) }
+    /** Claims the next queued message for delivery, unless delivery is paused; it stays journalled until [ack]ed. */
+    fun take(session: SessionId): Queued<T>? = change(null, session, create = false) {
+        if (paused) null else queued.removeFirstOrNull()?.also { claimed += it }
     }
 
-    fun cancel(session: SessionId, match: (T) -> Boolean): Boolean = lock.withLock {
-        val removed = boxes[session]?.queued?.removeAll(match) == true
-        if (removed) persist(session)
-        return removed
+    /** Claimed messages not acked yet. */
+    fun claims(session: SessionId): List<Queued<T>> = read(session) { claimed.toList() }.orEmpty()
+
+    /** Forgets claimed message [id]: its run took it, or failed it to its client. */
+    fun ack(session: SessionId, id: String) { change(null, session, create = false) { claimed.removeAll { it.message.id == id } } }
+
+    /** Returns claimed message [id] to the front of the queue, e.g. when its harness can't take it yet. */
+    fun unclaim(session: SessionId, id: String) {
+        change(null, session, create = false) { claimed.firstOrNull { it.message.id == id }?.let { claimed.remove(it); queued.add(0, it) } }
     }
+
+    fun cancel(session: SessionId, id: String): Boolean = change(null, session, create = false) { queued.removeAll { it.message.id == id } } == true
 
     /** Opens steering for the run starting in [session]. */
-    fun openSteering(agent: AgentId, session: SessionId) = lock.withLock { box(agent, session).steering = mutableListOf() }
+    fun openSteering(agent: AgentId, session: SessionId) { change(agent, session) { steering = mutableListOf() } }
 
-    fun steerable(session: SessionId) = lock.withLock { boxes[session]?.steering != null }
+    fun steerable(session: SessionId) = read(session) { steering != null } == true
 
     /** Adds [item] to the run in flight's steering; false when no run takes steering. */
-    fun steer(session: SessionId, item: T): Boolean = lock.withLock { boxes[session]?.steering?.add(item) == true }
+    fun steer(session: SessionId, item: T): Boolean = read(session) { steering?.add(item) } == true
 
     /** The steering the run in flight hasn't taken yet, taking it. */
-    fun drainSteering(session: SessionId): List<T> = lock.withLock { boxes[session]?.steering?.let { it.toList().also { _ -> it.clear() } }.orEmpty() }
+    fun drainSteering(session: SessionId): List<T> = read(session) { steering?.let { it.toList().also { _ -> it.clear() } } }.orEmpty()
 
     /** Closes steering for the run that ended, returning what it never took. */
-    fun closeSteering(session: SessionId): List<T> = lock.withLock { boxes[session]?.let { box -> box.steering.orEmpty().toList().also { box.steering = null; persist(session) } }.orEmpty() }
+    fun closeSteering(session: SessionId): List<T> = change(null, session, create = false) { steering.orEmpty().toList().also { steering = null } }.orEmpty()
 
-    fun offerWake(agent: AgentId, session: SessionId, wake: W) = lock.withLock { box(agent, session).wake = wake }
+    fun offerWake(agent: AgentId, session: SessionId, wake: W) { change(agent, session) { this.wake = wake } }
 
-    fun hasWake(session: SessionId) = lock.withLock { boxes[session]?.wake != null }
+    fun hasWake(session: SessionId) = read(session) { wake != null } == true
 
-    fun takeWake(session: SessionId): W? = lock.withLock { boxes[session]?.let { box -> box.wake.also { box.wake = null } } }
+    fun takeWake(session: SessionId): W? = change(null, session, create = false) { wake.also { wake = null } }
 
-    fun settleWake(session: SessionId) = lock.withLock { boxes[session]?.wake = null }
+    fun settleWake(session: SessionId) { change(null, session, create = false) { wake = null } }
 
     /** Journals Sub-agent results [session] is owed, by `<child session>:<turn>`. */
-    fun owe(agent: AgentId, session: SessionId, children: Collection<String>) = lock.withLock {
-        if (children.isEmpty()) return
-        if (box(agent, session).children.addAll(children)) persist(session)
+    fun owe(agent: AgentId, session: SessionId, children: Collection<String>) {
+        if (children.isNotEmpty()) change(agent, session) { this.children += children }
     }
+
+    fun owed(session: SessionId): Set<String> = read(session) { children.toSet() }.orEmpty()
 
     /** Forgets Sub-agent results [session] was given, by a wake or by waiting for them. */
-    fun delivered(session: SessionId, children: Collection<String>) = lock.withLock {
-        if (boxes[session]?.children?.removeAll(children.toSet()) == true) persist(session)
+    fun delivered(session: SessionId, children: Collection<String>) {
+        if (children.isNotEmpty()) change(null, session, create = false) { this.children -= children.toSet() }
     }
 
-    fun pause(agent: AgentId?, session: SessionId) = lock.withLock { box(agent, session).paused = true }
+    /** Pauses delivery; a [durable] pause, from a Stop, survives a restart. */
+    fun pause(agent: AgentId?, session: SessionId, durable: Boolean = false) { change(agent, session) { paused = true; if (durable) stopped = true } }
 
-    fun resume(session: SessionId) = lock.withLock { boxes[session]?.paused = false }
+    fun resume(session: SessionId) { change(null, session, create = false) { paused = false; stopped = false } }
 
-    fun paused(session: SessionId) = lock.withLock { boxes[session]?.paused == true }
+    fun paused(session: SessionId) = read(session) { paused } == true
 
-    /** Forgets [session]'s inbox and its journal, e.g. when the Session is deleted. */
-    fun forget(agent: AgentId, session: SessionId) = lock.withLock {
-        boxes.remove(session)
-        journal.delete(agent, session)
+    /** Forgets [session]'s inbox and its journal for good, e.g. when the Session is deleted. */
+    fun forget(agent: AgentId, session: SessionId) {
+        writing.withLock {
+            lock.withLock { boxes.remove(session); latest.remove(session); deleted += session }
+            journal.delete(agent, session)
+        }
     }
 }
