@@ -11,6 +11,7 @@ import kinuvo.client.TailcatForwarder
 import kinuvo.tailcat.Tailcat
 import kinuvo.plugins.apple.AppleSystem
 import kinuvo.plugins.apple.ApplePlugin
+import kinuvo.plugins.browser.BrowserPlugin
 import kinuvo.providers.apple.AppleLanguageModel
 import kinuvo.providers.apple.AppleProvider
 import kinuvo.server.DeviceAuth
@@ -62,7 +63,7 @@ fun stopLocalRuns(completion: () -> Unit) {
  * Starts the shared Koin graph with the on-device Server bound as the [EmbeddedServer].
  * [folders] reopens the folders the user picked outside the sandbox; their moved paths reach the Server when it starts.
  */
-fun startKinuvoWithEmbeddedServer(model: AppleLanguageModel, keychain: NativeKeychain, folders: FolderAccess, runs: BackgroundRuns, apple: AppleSystem) {
+fun startKinuvoWithEmbeddedServer(model: AppleLanguageModel, keychain: NativeKeychain, folders: FolderAccess, runs: BackgroundRuns, apple: AppleSystem, browser: IosBrowserHost? = null) {
     backgroundRuns = runs
     iosKeychain = { service, account ->
         object : Keychain {
@@ -75,7 +76,7 @@ fun startKinuvoWithEmbeddedServer(model: AppleLanguageModel, keychain: NativeKey
     startKinuvo(module {
         single<OnDeviceSupport> { OnDeviceSupport { provider -> provider != "apple" || model.unavailableCode("system") == null } }
         single<TailcatForwarder> { Tailcat }
-        single<EmbeddedServer> { IosEmbeddedServer(model, folders, apple, keychain) }
+        single<EmbeddedServer> { IosEmbeddedServer(model, folders, apple, keychain, browser) }
     })
 }
 
@@ -83,7 +84,7 @@ fun startKinuvoWithEmbeddedServer(model: AppleLanguageModel, keychain: NativeKey
  * The iPhone's own Server. With Any network on, other Devices reach it through Tailcat while the app is in the foreground;
  * iOS suspends the tunnel with the app.
  */
-internal class IosEmbeddedServer(private val model: AppleLanguageModel, private val folders: FolderAccess, private val apple: AppleSystem, private val keychain: NativeKeychain) : EmbeddedServer {
+internal class IosEmbeddedServer(private val model: AppleLanguageModel, private val folders: FolderAccess, private val apple: AppleSystem, private val keychain: NativeKeychain, private val browser: IosBrowserHost? = null) : EmbeddedServer {
     private val lock = Mutex()
     private var server: EmbeddedServerHost? = null
     private var activity: Job? = null
@@ -146,7 +147,7 @@ internal class IosEmbeddedServer(private val model: AppleLanguageModel, private 
                 val knowledge = files.knowledgeConfig()
                 knowledge.path?.let(moved::get)?.let { files.saveKnowledgeConfig(knowledge.copy(path = it)) }
             }
-            val embedded = embeddedPlugins(home, ModelProviders.of(AppleProvider(model)), listOf(ApplePlugin(apple)))
+            val embedded = embeddedPlugins(home, ModelProviders.of(AppleProvider(model)), listOfNotNull(ApplePlugin(apple), browser?.let { BrowserPlugin(IosBrowserRuntime(it)) }))
             EmbeddedServerHost.create(home, plugins = embedded.plugins, modelSources = embedded.modelSources,
                 features = setOf(ServerFeature.Attachments, ServerFeature.DeviceTools, ServerFeature.Computer), peers = { SharedPeers(it, auth) }, forwarder = Tailcat).also { host ->
                 server = host

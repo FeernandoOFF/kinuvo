@@ -4,14 +4,14 @@ description: "Contributor guide to Browser engines, lifecycle, control and verif
 ---
 
 JVM Servers (desktop and CLI) use Chrome/Chromium through kdriver; Android Servers use WebView
-with isolated Agent profiles. Browser is separate from paired Computers. Enable
+with isolated Agent profiles; the iOS embedded Server uses WKWebView with one data store per Agent. Browser is separate from paired Computers. Enable
 **Browser** under **Tools & MCP → Built-in tools** for the selected Agent. In a
 Session, select the **Browser** globe to open tabs and Live view. Take over to
 navigate, tap, scroll, type, or sign in; **Hand back** allows Agent actions again.
 Management access is required on a paired Device. Android, iOS and web clients
-use the same shared feature against either Server. The iOS embedded Server does
-not offer Browser. See [Android Browser](reference/android-browser-host.md) for
-WebView requirements and limits.
+use the same shared feature against either Server. See
+[Android Browser](reference/android-browser-host.md) and
+[iOS Browser](reference/ios-browser-host.md) for host requirements and limits.
 
 ## JVM engine
 
@@ -51,12 +51,16 @@ engine are left on disk and are not imported; sign in again in the new profile.
 Cookies and local storage survive Server restarts. Tabs belong to an Agent, shared
 across its Sessions, and survive Device disconnects while the Server runs. The JVM engine
 restores saved tab metadata after restart, suspending any held Takeover; it does
-not replay pending actions. Android tabs currently last only while its Server
+not replay pending actions. Android and iOS tabs currently last only while the Server
 process runs. No uncertain input is replayed. Agents share neither profiles nor tab
 access. Sessions of the same Agent share tabs and logins. Closing or changing a tab
 affects every Session; Takeover applies across all of them. Deleting a Session leaves
 its Agent’s tabs open. Changing Agent settings
 releases its open browser context, retaining its profile on disk.
+
+Clear browsing data (`browser.clearData`, `LiveViewModel.clearBrowsingData()`) closes the Agent's tabs and
+erases its profile (cookies, storage, cache) on desktop, Android and iOS; the next tab starts signed out.
+A Browser that cannot do this returns an unavailable error.
 
 ## Tools and control
 
@@ -68,7 +72,7 @@ result; at a history boundary they leave the page unchanged. The address bar has
 matching controls during user Takeover.
 Capture returns page text, visible element refs, a revision, and an image.
 Click/fill require both ref and revision; changes to visible page content,
-element geometry or attributes invalidate them. JVM commands are serialized through the Browser runtime; Android WebView operations use Main with per-tab serialization. Capturing another semantic snapshot
+element geometry or attributes invalidate them. JVM commands are serialized through the Browser runtime; Android WebView and iOS WKWebView operations use Main with per-tab serialization. Capturing another semantic snapshot
 also invalidates previous refs; Live view polling does not. Listing tabs, opening,
 capturing, navigating, back/forward, scrolling and waiting are Low Risk and run
 without Approval at the default Risk tolerance. Close is Medium Risk; click/fill
@@ -81,7 +85,9 @@ Typed values must not be logged. No password-manager value injection is implemen
 HTTP and HTTPS private-network/self-hosted sites are intentional. Explicit
 navigation rejects embedded credentials, files and custom protocols. The JVM
 engine also filters document requests, links, forms and popups; Android filters
-WebView navigation and disables file/content access and separate popup windows. TLS
+WebView navigation and disables file/content access and separate popup windows; iOS filters
+main-frame navigation, shows JavaScript dialogs only during Takeover (declining them otherwise)
+and opens popups as new tabs up to the tab limit. TLS
 verification stays enabled. File transfer/downloads and native dialogs are not
 supported. Cross-origin iframe elements are not yet included in semantic refs;
 use the screenshot and user Takeover for those controls.
@@ -148,7 +154,7 @@ outcomes stop the queue and are not replayed.
 ## Live view
 
 Live view uses the shared `screens.*` interface. JVM Browser streams CDP frames;
-Android provides capture refresh at up to three frames per second while watched.
+Android and iOS provide capture refresh at up to three frames per second while watched.
 A tab shares one bounded frame producer across viewers. Frames carry geometry,
 subscription epoch and sequence; user input names an acknowledged displayed frame
 and the current control generation. Disconnect suspends Takeover until explicit

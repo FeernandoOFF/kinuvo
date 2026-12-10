@@ -45,6 +45,7 @@ import com.composables.icons.lucide.*
 import com.composables.ui.components.*
 import com.composables.ui.theme.*
 import kinuvo.app.screen.*
+import androidx.compose.ui.text.font.FontWeight
 import kinuvo.protocol.browser.BrowserHomePage
 import kinuvo.protocol.screen.*
 import kinuvo.ui.design.*
@@ -61,7 +62,8 @@ fun LiveViewScreen(model: LiveViewModel, back: (() -> Unit)?, docked: Boolean = 
     val state by model.state.collectAsState()
     DisposableEffect(model) { model.visible(true); onDispose { model.visible(false) } }
     LiveViewContent(state, LiveActions(model::select, model::takeover, model::open, model::command,
-        model::input, model::drawn, model::decodeFailed, model::retry, model::showOverview, model::close, model::resize, model::presentation), back, docked, extra)
+        model::input, model::drawn, model::decodeFailed, model::retry, model::showOverview, model::close, model::resize, model::presentation,
+        model::clearBrowsingData, model::dismissClearData), back, docked, extra)
 }
 
 internal class LiveActions(
@@ -70,8 +72,9 @@ internal class LiveActions(
     val input: (ScreenFrame, List<ScreenAction>) -> Unit = { _, _ -> }, val drawn: (ScreenFrame) -> Unit = {},
     val decodeFailed: () -> Unit = {}, val retry: () -> Unit = {}, val overview: (List<ScreenRef>) -> Unit = {},
     val close: (ScreenRef) -> Unit = {}, val resize: (Int, Int) -> Unit = { _, _ -> }, val presentation: (Boolean, Boolean) -> Unit = { _, _ -> },
+    val clearData: () -> Unit = {}, val dismissClearData: () -> Unit = {},
 ) {
-    fun copy(select: (ScreenRef) -> Unit) = LiveActions(select, takeover, open, command, input, drawn, decodeFailed, retry, overview, close, resize, presentation)
+    fun copy(select: (ScreenRef) -> Unit) = LiveActions(select, takeover, open, command, input, drawn, decodeFailed, retry, overview, close, resize, presentation, clearData, dismissClearData)
 }
 
 /**
@@ -522,7 +525,8 @@ internal fun remoteKey(event: KeyEvent, capabilities: ScreenCapabilities): Strin
 @Composable
 fun ComputersScreen(model: LiveViewModel, list: Boolean, onOpen: (ScreenRef) -> Unit, back: (() -> Unit)?, server: String? = null) {
     val state by model.state.collectAsState()
-    val actions = LiveActions(model::select, model::takeover, model::open, model::command, model::input, model::drawn, model::decodeFailed, model::retry, model::showOverview, model::close, model::resize, model::presentation)
+    val actions = LiveActions(model::select, model::takeover, model::open, model::command, model::input, model::drawn, model::decodeFailed, model::retry, model::showOverview, model::close, model::resize, model::presentation,
+        model::clearBrowsingData, model::dismissClearData)
     BoxWithConstraints(Modifier.fillMaxSize().background(color(backgroundColor))) {
         if (maxWidth >= 900.dp) Row(Modifier.fillMaxSize()) {
             Box(Modifier.width(ListColumnWidth).fillMaxHeight().background(color(backgroundColor))) { ComputerList(state, actions.retry, actions.select, selected = state.selected, server = server) }
@@ -571,17 +575,41 @@ internal fun ComputerList(state: LiveViewState, onRetry: () -> Unit, onOpen: (Sc
 
 @Composable
 internal fun BrowserWindowControls(state: LiveViewState, actions: LiveActions) {
-    if (state.presentation == null) return
+    if (state.owner == null) return
     var expanded by remember { mutableStateOf(false) }
     var restartTo by remember(state.owner) { mutableStateOf<Boolean?>(null) }
+    var clearing by remember { mutableStateOf(false) }
     DropdownMenu(expanded = expanded, onExpandedChange = { expanded = it }, panel = {
         DropdownMenuPanel {
             BrowserPresentationMenuItems(state) { expanded = false; restartTo = it }
+            DropdownMenuItem(onClick = { expanded = false; clearing = true }, enabled = state.connected && state.clearData != ClearDataStatus.Clearing) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.space12)) {
+                    Icon(Lucide.Eraser, Modifier.size(18.dp))
+                    Text("Clear browsing data")
+                }
+            }
         }
     }) {
         HeaderButton(Lucide.Ellipsis, "Browser options", { expanded = true })
     }
     BrowserRestartDialog(restartTo, state, actions) { restartTo = null }
+    ClearBrowsingDataPrompt(clearing, state, actions) { clearing = false }
+}
+
+/** Asks before clearing this Agent's browsing data, then says how it went. */
+@Composable
+internal fun ClearBrowsingDataPrompt(asking: Boolean, state: LiveViewState, actions: LiveActions, dismiss: () -> Unit) {
+    ConfirmPopover(asking, "Clear browsing data?", "Closes this Agent's tabs and signs it out of every site. Other Agents keep theirs.", "Clear", true, dismiss) {
+        dismiss(); actions.clearData()
+    }
+    val done = state.clearData == ClearDataStatus.Done || state.clearData == ClearDataStatus.Failed
+    Popover(done, actions.dismissClearData) {
+        Column(Modifier.fillMaxWidth().padding(Spacing.space4), verticalArrangement = Arrangement.spacedBy(Spacing.space8)) {
+            Text(if (state.clearData == ClearDataStatus.Done) "Browsing data cleared" else "Couldn't clear browsing data", style = TextStyles.title, fontWeight = FontWeight.SemiBold)
+            state.clearDataError?.let { Text(it, color = color(mutedColor), style = TextStyles.label) }
+            Button(actions.dismissClearData, Modifier.fillMaxWidth(), style = ButtonStyle.Outlined) { Text("OK") }
+        }
+    }
 }
 
 @Composable

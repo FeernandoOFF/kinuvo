@@ -17,6 +17,8 @@ interface BrowserService {
     fun authorize(check: suspend (BrowserOwner) -> Unit) {}
     suspend fun release(agentId: AgentId) {}
     suspend fun deleteAgent(agentId: AgentId) { release(agentId) }
+    /** Closes the Agent's tabs and erases its cookies, storage and cache. */
+    suspend fun clearData(agentId: AgentId) { throw UnsupportedOperationException("This Browser cannot clear browsing data") }
     fun onChange(listener: (BrowserOwner) -> Unit) {}
     suspend fun owners(): List<BrowserOwner> = emptyList()
     suspend fun tabs(owner: BrowserOwner): List<BrowserTab>

@@ -14,6 +14,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlin.time.Clock
 
+enum class ClearDataStatus { Idle, Clearing, Done, Failed }
+
 data class LiveViewState(
     val screens: List<ScreenInfo> = emptyList(), val selected: ScreenRef? = null,
     val connected: Boolean = false, val loaded: Boolean = false, val device: String? = null,
@@ -22,6 +24,7 @@ data class LiveViewState(
     val thumbnails: Map<ScreenRef, ScreenFrame> = emptyMap(),
     val presentation: BrowserPresentation? = null,
     val requestReason: String? = null, val owner: BrowserOwner? = null,
+    val clearData: ClearDataStatus = ClearDataStatus.Idle, val clearDataError: String? = null,
 ) {
     val screen get() = screens.firstOrNull { it.ref == selected }
     val control get() = screen?.control ?: ScreenControl()
@@ -189,6 +192,19 @@ class LiveViewModel(private val repository: ScreensRepository, private val owner
         val updated = repository.presentation(BrowserPresentationRequest(browser, headless, hidden))
         state.update { it.copy(presentation = updated) }
     }
+    fun clearBrowsingData() {
+        val browser = owner ?: return
+        if (!state.value.connected || state.value.clearData == ClearDataStatus.Clearing) return
+        state.update { it.copy(clearData = ClearDataStatus.Clearing, clearDataError = null) }
+        viewModelScope.launch {
+            try {
+                repository.clearBrowserData(browser)
+                state.update { it.copy(clearData = ClearDataStatus.Done) }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { state.update { it.copy(clearData = ClearDataStatus.Failed, clearDataError = userMessage(e.message) ?: "Could not clear browsing data") } }
+        }
+    }
+    fun dismissClearData() { state.update { it.copy(clearData = ClearDataStatus.Idle, clearDataError = null) } }
     fun decodeFailed() { state.update { it.copy(displayed = null, error = "Could not decode this frame. Refresh Live view.") } }
     fun takeover(take: Boolean, steal: Boolean = false) = mutate {
         val s = state.value

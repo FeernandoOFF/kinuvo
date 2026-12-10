@@ -530,6 +530,11 @@ class BrowserRuntime(private val home: File) : BrowserService {
         release(agentId)
         check(File(home, "kdriver-profiles/$agentId").let { !it.exists() || it.deleteRecursively() }) { "Browser profile deletion failed" }
     }
+    override suspend fun clearData(agentId: AgentId) {
+        check(agentId.value.matches(Regex("[A-Za-z0-9_-]{1,128}"))) { "Invalid Agent id" }
+        release(agentId)
+        check(File(home, "kdriver-profiles/$agentId").let { !it.exists() || it.deleteRecursively() }) { "Browser profile deletion failed" }
+    }
     override suspend fun close() = mutex.withLock {
         if (!closed) {
             runCatching { persist() }; closed = true

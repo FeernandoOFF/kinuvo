@@ -135,6 +135,7 @@ object Api {
 
     val BrowserPresentation = Method("browser.presentation", BrowserOwner.serializer(), kinuvo.protocol.browser.BrowserPresentation.serializer())
     val SaveBrowserPresentation = Method("browser.savePresentation", BrowserPresentationRequest.serializer(), kinuvo.protocol.browser.BrowserPresentation.serializer())
+    val ClearBrowserData = Method("browser.clearData", BrowserOwner.serializer(), Unit.serializer())
     val BrowserTabs = Method("browser.tabs", BrowserOwner.serializer(), ListSerializer(BrowserTab.serializer()))
     val BrowserCommand = Method("browser.command", kinuvo.protocol.browser.BrowserCommand.serializer(), BrowserFrame.serializer().nullable)
     val BrowserChanged = EventType("browser.changed", BrowserOwner.serializer())

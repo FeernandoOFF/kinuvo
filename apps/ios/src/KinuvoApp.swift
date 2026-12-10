@@ -19,7 +19,7 @@ struct KinuvoApp: App {
         Speech_iosKt.installSpeechEngine(engine: AppleSpeech())
         Push_iosKt.installPush(native: ApplePush.shared)
         AppleTailcat.install()
-        IosEmbeddedKt.startKinuvoWithEmbeddedServer(model: AppleSystemLanguageModel(), keychain: keychain, folders: folders, runs: AppleBackgroundRuns(), apple: AppleEventKitSystem())
+        IosEmbeddedKt.startKinuvoWithEmbeddedServer(model: AppleSystemLanguageModel(), keychain: keychain, folders: folders, runs: AppleBackgroundRuns(), apple: AppleEventKitSystem(), browser: AppleBrowserHost())
     }
     var body: some Scene {
         WindowGroup {

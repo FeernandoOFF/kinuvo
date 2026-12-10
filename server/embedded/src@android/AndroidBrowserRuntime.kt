@@ -110,7 +110,7 @@ class AndroidBrowserRuntime(private val context: Context) : BrowserService {
             }
             val previousRevision = tab.observation.revision
             tab.observation.invalidate()
-            tab.geometry++
+            if (!user) tab.geometry++
             try {
                 when (command.action) {
                     BrowserAction.Navigate -> navigate(tab, destination(requireNotNull(command.text)))
@@ -301,6 +301,14 @@ class AndroidBrowserRuntime(private val context: Context) : BrowserService {
         deletedAgents.add(agentId)
         release(agentId)
         withContext(Dispatchers.Main.immediate) { ProfileStore.getInstance().deleteProfile(profile(agentId.value)) }
+    }
+    override suspend fun clearData(agentId: AgentId) {
+        check(available) { "This WebView does not support isolated Agent profiles" }
+        release(agentId)
+        withContext(Dispatchers.Main.immediate) {
+            val name = profile(agentId.value)
+            if (ProfileStore.getInstance().getProfile(name) != null) check(ProfileStore.getInstance().deleteProfile(name)) { "Browser profile is in use; close the browser tabs and try again" }
+        }
     }
     override suspend fun close() = withContext(Dispatchers.Main.immediate) {
         closed = true

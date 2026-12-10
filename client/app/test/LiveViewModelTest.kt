@@ -49,6 +49,9 @@ private class LiveViewModelTestFixture {
         override suspend fun open(request: ScreenOpen): ScreenInfo { opens.add(request); return list(null).first() }
         val commands = mutableListOf<ScreenCommand>()
         override suspend fun command(request: ScreenCommand) { commands.add(request) }
+        val cleared = mutableListOf<BrowserOwner>()
+        var clearFailure: String? = null
+        override suspend fun clearBrowserData(owner: BrowserOwner) { cleared.add(owner); clearFailure?.let { error(it) } }
         fun frame() = ScreenFrame(ref, "s$epoch", "e$epoch", 1, ScreenSample("image", 100, 100, "geometry"))
     }
     fun run(target: ScreenRef = ref, block: suspend TestScope.(Fake, LiveViewModel) -> Unit) = runTest {
@@ -83,6 +86,21 @@ val LiveViewModelTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         assertEquals(listOf(first), scoped.state.value.screens.map { it.ref })
                         scoped.select(second); runCurrent(); assertEquals(first, scoped.state.value.selected)
                     } finally { store.clear(); Dispatchers.resetMain() }
+                }
+            }
+        }
+
+        test("clear browsing data reports progress, done and failure") {
+            with(it) {
+                run(ScreenRef("browser", "one", BrowserOwner(AgentId("agent")))) { fake, vm ->
+                    vm.clearBrowsingData(); runCurrent()
+                    assertEquals(ClearDataStatus.Done, vm.state.value.clearData)
+                    assertEquals(listOf(BrowserOwner(AgentId("agent"))), fake.cleared)
+                    vm.dismissClearData()
+                    fake.clearFailure = "Browser unavailable"
+                    vm.clearBrowsingData(); runCurrent()
+                    assertEquals(ClearDataStatus.Failed, vm.state.value.clearData)
+                    assertNotNull(vm.state.value.clearDataError)
                 }
             }
         }

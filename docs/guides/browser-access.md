@@ -76,10 +76,10 @@ Visit `http://localhost:18787` while the tunnel stays open. Run `kinuvo pair` on
 
 ## Let an Agent browse
 
-Browser is separate from the web app you use to connect to Kinuvo. Enable **Browser** under the Agent’s **Tools & MCP → Built-in tools**, then select the Browser globe in its Session. Desktop and CLI Servers need Chrome or Chromium installed. Set `KINUVO_BROWSER_EXECUTABLE` to an absolute executable path if it is not found automatically. Android Servers require a WebView version with isolated-profile support; the iOS Server does not offer Browser.
+Browser is separate from the web app you use to connect to Kinuvo. Enable **Browser** under the Agent’s **Tools & MCP → Built-in tools**, then select the Browser globe in its Session. Desktop and CLI Servers need Chrome or Chromium installed. Set `KINUVO_BROWSER_EXECUTABLE` to an absolute executable path if it is not found automatically. Android Servers require a WebView version with isolated-profile support. The iOS Server runs Browser in WKWebView (iOS 17 or later).
 
-Each Agent has its own saved sign-ins, shared across its Sessions. Closing a tab affects all Sessions of that Agent. Desktop and CLI Servers restore saved tab URLs after restart, but not unsaved forms or page state. Android tabs close when its Server process stops.
+Each Agent has its own saved sign-ins, shared across its Sessions. Closing a tab affects all Sessions of that Agent. Desktop and CLI Servers restore saved tab URLs after restart, but not unsaved forms or page state. Android and iOS tabs close when the Server process stops.
 
 From a management Device, open Live view and choose **Take over** to navigate, type or sign in yourself. Choose **Hand back** to let the Agent continue. Disconnecting leaves Takeover suspended; reconnect and recover it or hand back explicitly. Other tabs may keep working.
 
-Desktop Browser options include **Show browser window**. Changing it restarts Chrome and loses unsaved page state while retaining sign-ins. Browser file transfers and native dialogs are not supported. Some sign-in providers reject Android’s embedded browser.
+Desktop Browser options include **Show browser window**. Changing it restarts Chrome and loses unsaved page state while retaining sign-ins. Browser file transfers and native dialogs are not supported. Some sign-in providers reject Android’s and iOS’s embedded browsers.

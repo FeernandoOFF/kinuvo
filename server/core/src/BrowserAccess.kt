@@ -33,6 +33,13 @@ class BrowserAccess internal constructor(private val harness: AgentRuntime, priv
     }
 
     context(_: Raise<BrowserError>, _: Raise<AgentError>)
+    suspend fun clearData(owner: BrowserOwner) {
+        validate(owner)
+        try { service().clearData(owner.agentId) }
+        catch (_: UnsupportedOperationException) { raise(BrowserError.ClearUnsupported) }
+    }
+
+    context(_: Raise<BrowserError>, _: Raise<AgentError>)
     suspend fun tabs(owner: BrowserOwner): List<BrowserTab> {
         validate(owner)
         return service().tabs(owner)

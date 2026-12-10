@@ -25,6 +25,7 @@ kotlin {
                 api(projects.protocol)
                 api(projects.libs.tailcat)
                 implementation(projects.server.embedded)
+                implementation(projects.plugins.browser)
                 api(projects.plugins.appleFrameworks)
                 api(projects.providers.apple)
             }

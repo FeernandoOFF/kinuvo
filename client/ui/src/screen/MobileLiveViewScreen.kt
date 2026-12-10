@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.sp
 import com.composables.icons.lucide.*
 import com.composables.ui.components.*
 import com.composables.ui.theme.*
+import kinuvo.app.screen.ClearDataStatus
 import kinuvo.app.screen.LiveViewState
 import kinuvo.protocol.screen.*
 import kinuvo.ui.design.*
@@ -168,6 +169,7 @@ internal fun MobileLiveViewContent(state: LiveViewState, actions: LiveActions, b
         }
     }
     BrowserRestartDialog(restartTo, state, actions) { restartTo = null }
+    var clearing by remember { mutableStateOf(false) }
     BottomSheet(controls, { controls = false }, header = {
         Row(Modifier.fillMaxWidth().padding(Spacing.space12), verticalAlignment = Alignment.CenterVertically) {
             Text(if (state.owner != null) "Browser" else "Computers", Modifier.weight(1f))
@@ -179,7 +181,12 @@ internal fun MobileLiveViewContent(state: LiveViewState, actions: LiveActions, b
             screen?.takeIf { it.capabilities.navigation }?.let { AddressBar(state, actions) }
         }
         ScreenOverview(state, actions.copy(select = { actions.select(it); controls = false }), Modifier.weight(1f).fillMaxWidth(), grid = true)
+        if (state.owner != null) Box(Modifier.padding(Spacing.space12)) {
+            ActionRow(if (state.clearData == ClearDataStatus.Clearing) "Clearing browsing data…" else "Clear browsing data", Lucide.Eraser,
+                { clearing = true }, destructive = true, enabled = state.connected && state.clearData != ClearDataStatus.Clearing)
+        }
     }
+    ClearBrowsingDataPrompt(clearing, state, actions) { clearing = false }
 }
 
 @Composable

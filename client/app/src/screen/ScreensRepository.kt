@@ -14,6 +14,7 @@ interface ScreensRepository {
     val changes: Flow<BrowserOwner?>
     suspend fun presentation(owner: BrowserOwner): BrowserPresentation = error("Browser window settings unavailable")
     suspend fun presentation(request: BrowserPresentationRequest): BrowserPresentation = error("Browser window settings unavailable")
+    suspend fun clearBrowserData(owner: BrowserOwner): Unit = error("Clearing browsing data unavailable")
     suspend fun device(): String
     suspend fun list(owner: BrowserOwner?): List<ScreenInfo>
     suspend fun watch(ref: ScreenRef, thumbnail: Boolean = false): ScreenSubscription
@@ -34,6 +35,7 @@ internal class ConnectedScreens(private val connection: ConnectedServer) : Scree
     override val changes = screens.changes
     override suspend fun presentation(owner: BrowserOwner) = connection.call { it.call(Api.BrowserPresentation, owner) }
     override suspend fun presentation(request: BrowserPresentationRequest) = connection.call { it.call(Api.SaveBrowserPresentation, request) }
+    override suspend fun clearBrowserData(owner: BrowserOwner) = connection.call { it.call(Api.ClearBrowserData, owner) }
     override suspend fun device() = connection.call { requireNotNull(it.lastConnect?.deviceId) { "Reconnect to identify this Device" } }
     override suspend fun list(owner: BrowserOwner?) = connection.run { screens.list(owner) }
     override suspend fun watch(ref: ScreenRef, thumbnail: Boolean) = connection.run { screens.watch(ref, thumbnail) }

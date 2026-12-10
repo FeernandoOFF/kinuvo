@@ -71,6 +71,7 @@ sealed class BrowserError(override val code: String, override val message: Strin
     data object Unavailable : BrowserError(WireErrorCode.Unavailable, "Browser is unavailable on this Server")
     data object Managed : BrowserError(WireErrorCode.Unavailable, "Browser is managed by this Agent's harness and isn't available in Kinuvo")
     data object Disabled : BrowserError(WireErrorCode.Unavailable, "Browser is disabled for this Agent")
+    data object ClearUnsupported : BrowserError(WireErrorCode.Unavailable, "This Server's Browser cannot clear browsing data")
     data object UseScreens : BrowserError(WireErrorCode.Unavailable, "Use screens.control and frame-bound screens.input/command")
 }
 
