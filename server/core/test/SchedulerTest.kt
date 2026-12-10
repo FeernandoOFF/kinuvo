@@ -212,7 +212,7 @@ val SchedulerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 now += 5 * 60_000
                 tickAndWait()
 
-                assertEquals((before + SessionEntry.Settings(picked)).map { it.withWrittenAt(null) }, harness.store.entries(agent.id, session).map { it.withWrittenAt(null) })
+                assertEquals((before + SessionEntry.Settings(picked)).map { it.withWrittenAt(null) }, harness.store.entries(agent.id, session).filterNot { it is SessionEntry.Discarded }.map { it.withWrittenAt(null) })
                 assertEquals(picked, harness.store.session(agent.id, session).settings)
             }
         }
@@ -228,7 +228,7 @@ val SchedulerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 tickAndWait()
 
                 assertEquals(RunStatus.Silent, routine(r.id).lastStatus)
-                assertEquals(before, harness.store.entries(agent.id, session))
+                assertEquals(before, harness.store.entries(agent.id, session).filterNot { it is SessionEntry.Discarded })
             }
         }
 
@@ -246,7 +246,9 @@ val SchedulerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 now += 5 * 60_000
                 tickAndWait()
 
-                assertEquals(before, harness.store.entries(agent.id, session))
+                val after = harness.store.entries(agent.id, session)
+                assertTrue(after.size > before.size)
+                assertEquals(before, after.filterNot { it is SessionEntry.Discarded })
                 assertTrue(changes.isNotEmpty() && changes.all { it.inChats })
                 assertEquals(kinuvo.protocol.session.SessionStatus.Idle, changes.last().status)
                 assertEquals(listOf(session), harness.log.page(agent.id, null, 10).sessions.map { it.id })

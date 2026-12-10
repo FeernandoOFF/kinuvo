@@ -301,6 +301,26 @@ val SessionLogTest by testSuite(testConfig = TestConfig.testScope(false)) {
         assertFalse(log.watched(session))
     }
 
+    test("truncating never reuses positions and catch-up continues from them") {
+        val fixture = RuntimeFixture()
+        val log = SessionLog(fixture.store)
+        val agent = fixture.agent.id
+        val session = log.createSession(agent, "").id
+        log.append(agent, session, SessionEntry.UserMessage("one"))
+        log.append(agent, session, SessionEntry.AssistantMessage("two"))
+        val high = log.entries(agent, session).size
+        log.truncate(agent, session, 1)
+        val updates = mutableListOf<SessionChange>()
+        log.subscribe(agent, session, high, 100) { updates += it.change; true }
+        log.append(agent, session, SessionEntry.UserMessage("three"))
+        val entries = log.entries(agent, session)
+        assertEquals(high + 1, entries.size)
+        assertTrue(entries.subList(1, high).all { it is SessionEntry.Discarded })
+        val snapshot = (updates.first() as SessionChange.Snapshot).snapshot
+        assertEquals(high, snapshot.firstSeq)
+        assertEquals(SessionChange.Entry(high, entries.last()), updates.last())
+    }
+
     test("silent cleanup keeps settings and serializes concurrent changes") {
         withTimeout(10_000) {
             val files = RuntimeFixture().store
@@ -328,7 +348,7 @@ val SessionLogTest by testSuite(testConfig = TestConfig.testScope(false)) {
             resume.complete(Unit)
             cleanup.await()
             change.await()
-            assertEquals((before + first + latest).map { it.withWrittenAt(null) }, log.entries(agent.id, session).map { it.withWrittenAt(null) })
+            assertEquals((before + SessionEntry.Discarded() + SessionEntry.Discarded() + first + latest).map { it.withWrittenAt(null) }, log.entries(agent.id, session).map { it.withWrittenAt(null) })
             assertEquals(latest.settings, log.session(agent.id, session).settings)
         }
     }
