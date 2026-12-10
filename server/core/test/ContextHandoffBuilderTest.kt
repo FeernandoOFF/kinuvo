@@ -2,6 +2,7 @@ package kinuvo.server.execution
 
 import de.infix.testBalloon.framework.core.testSuite
 
+import kinuvo.protocol.routine.RoutineRef
 import kinuvo.protocol.session.Attachment
 import kinuvo.protocol.session.MessageInput
 import kinuvo.protocol.session.VoiceTurn
@@ -119,6 +120,9 @@ val ContextHandoffBuilderTest by testSuite {
         val handoff = buildContextHandoff(entries, 16_000)
         assertEquals(listOf(0), handoff.selected)
         assertTrue("<input name=\"form\">\nfilled" in handoff.text)
+        val routine = buildContextHandoff(listOf(SessionEntry.UserMessage("check mail", routine = RoutineRef("r", "Inbox"), voice = true)).withIndex().toList(), 16_000).text
+        assertTrue("[Scheduled task: Inbox]\n\ncheck mail" in routine)
+        assertFalse("Voice chat" in routine)
     }
 
     test("a delta with nothing new is empty") {

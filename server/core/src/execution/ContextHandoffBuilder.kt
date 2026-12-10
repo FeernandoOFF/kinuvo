@@ -1,9 +1,8 @@
 package kinuvo.server.execution
 
-import kinuvo.harness.messageText
+import kinuvo.harness.modelText
 import kinuvo.protocol.session.SessionEntry
 import kinuvo.protocol.session.identity
-import kinuvo.protocol.surface.modelText
 import kinuvo.protocol.tool.ToolNames
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -64,7 +63,7 @@ fun handoffItems(entries: List<IndexedValue<SessionEntry>>, messageChars: Int = 
     }
     return entries.mapNotNull { (seq, entry) ->
         when (entry) {
-            is SessionEntry.UserMessage -> messageText(entry.action?.modelText(entry.text) ?: entry.text, entry.inputs).let { text ->
+            is SessionEntry.UserMessage -> entry.copy(voice = false).modelText.let { text ->
                 if (text.isBlank() && entry.attachments.isEmpty()) null else HandoffItem(seq, HandoffItem.Kind.User,
                     text.head(messageChars) + if (entry.attachments.isEmpty()) "" else "\n[${entry.attachments.size} attachment(s) not replayed]")
             }
