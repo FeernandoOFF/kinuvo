@@ -67,9 +67,12 @@ fun parseTaskPrompt(text: String): Pair<String, String>? =
 
 private val TASK_PROMPT = Regex("""^\[Task ([^\]]+)\] ([^\n]*)""")
 
-/** A Session's own model, reasoning effort, risk tolerance and Harness connection; null fields follow the Agent's. */
+/**
+ * A Session's own model, reasoning effort, risk tolerance and Harness connection; null fields follow the Agent's.
+ * [harnessOptions] holds harness option choices by connection id, then option id.
+ */
 @Serializable
-data class SessionSettings(val model: String? = null, val reasoning: String? = null, val approvals: String? = null, val provider: String? = null, val connectionId: String? = null)
+data class SessionSettings(val model: String? = null, val reasoning: String? = null, val approvals: String? = null, val provider: String? = null, val connectionId: String? = null, val harnessOptions: Map<String, Map<String, String>> = emptyMap())
 
 /** [Waiting]: a run is paused on an Approval or an `ask_user` form. */
 @Serializable
@@ -125,6 +128,24 @@ sealed interface SessionEntry {
         override val writtenAt: Long? get() = (raw["writtenAt"] as? JsonPrimitive)?.longOrNull
     }
 
+    /**
+     * A run began on [connectionId]: [kind] is what started it (user, routine, wake, ...), [nativeRef] the external
+     * harness's session id, [instructionsHash] a digest of the instructions it ran with.
+     */
+    @Serializable @SerialName("run_started")
+    data class RunStarted(val runId: String, val kind: String, val connectionId: String, val nativeRef: String? = null, val model: String? = null, val instructionsHash: String? = null, override val writtenAt: Long? = null) : SessionEntry
+
+    @Serializable @SerialName("run_ended")
+    data class RunEnded(val runId: String, val outcome: RunEndOutcome, val usage: RunUsage? = null, override val writtenAt: Long? = null) : SessionEntry
+
+    /** An Approval or question was answered: [authority] says who decided, Kinuvo's policy or the harness's own prompt. */
+    @Serializable @SerialName("interaction_resolved")
+    data class InteractionResolved(val requestId: String, val summary: String, val decision: String, val answeredBy: String? = null, val authority: InteractionAuthority = InteractionAuthority.Kinuvo, override val writtenAt: Long? = null) : SessionEntry
+
+    /** Stands where entries were dropped, so positions never repeat. */
+    @Serializable @SerialName("discarded")
+    data class Discarded(override val writtenAt: Long? = null) : SessionEntry
+
     /** Instructions frozen at Session start (Identity, Soul, Memory, User Notes). */
     @Serializable @SerialName("started")
     data class Started(val instructions: String, val routine: RoutineRef? = null, override val writtenAt: Long? = null) : SessionEntry
@@ -148,7 +169,7 @@ sealed interface SessionEntry {
     data class Reasoning(val text: String, val id: String? = null, val encrypted: String? = null, val messageId: String? = null, override val writtenAt: Long? = null) : SessionEntry
 
     @Serializable @SerialName("tool_call")
-    data class ToolCall(val id: ToolCallId, val name: String, val args: String, val identity: ToolIdentity? = null, override val writtenAt: Long? = null, val parent: ToolCallId? = null) : SessionEntry
+    data class ToolCall(val id: ToolCallId, val name: String, val args: String, val identity: ToolIdentity? = null, override val writtenAt: Long? = null, val parent: ToolCallId? = null, val kind: ToolKind? = null, val files: List<String> = emptyList()) : SessionEntry
 
     /** The compressed model history; earlier transcript entries remain available to clients. */
     @Serializable @SerialName("compaction")
@@ -189,7 +210,7 @@ sealed interface SessionEntry {
 
     /** [attachments] are files the tool shows the model, e.g. an image from a note. */
     @Serializable @SerialName("tool_result")
-    data class ToolResult(val id: ToolCallId, val name: String, val output: String, val isError: Boolean = false, val attachments: List<Attachment> = emptyList(), val identity: ToolIdentity? = null, override val writtenAt: Long? = null, val app: McpAppRef? = null, val appResult: JsonObject? = null, val parent: ToolCallId? = null) : SessionEntry
+    data class ToolResult(val id: ToolCallId, val name: String, val output: String, val isError: Boolean = false, val attachments: List<Attachment> = emptyList(), val identity: ToolIdentity? = null, override val writtenAt: Long? = null, val app: McpAppRef? = null, val appResult: JsonObject? = null, val parent: ToolCallId? = null, val kind: ToolKind? = null, val exitCode: Int? = null, val files: List<String> = emptyList()) : SessionEntry
 }
 
 /** Shared by persisted listings and clients; legacy UUIDs carry no creation time. */
@@ -215,6 +236,9 @@ fun SessionEntry.identity(): SessionEntryIdentity? = when (this) {
     is SessionEntry.ToolResult -> SessionEntryIdentity("tool_result", id.value)
     is SessionEntry.Notice -> SessionEntryIdentity("notice", id)
     is SessionEntry.ContextHandoff -> SessionEntryIdentity("context_handoff", id)
+    is SessionEntry.RunStarted -> SessionEntryIdentity("run_started", runId)
+    is SessionEntry.RunEnded -> SessionEntryIdentity("run_ended", runId)
+    is SessionEntry.InteractionResolved -> SessionEntryIdentity("interaction_resolved", requestId)
     is SessionEntry.ToolReport -> children.firstOrNull()?.let { SessionEntryIdentity("sub_agent_report", "${it.sessionId.value}:${it.turnId ?: it.callId.value}") }
     else -> null
 }
@@ -222,6 +246,10 @@ fun SessionEntry.identity(): SessionEntryIdentity? = when (this) {
 fun SessionEntry.withWrittenAt(at: Long?): SessionEntry = when (this) {
     is SessionEntry.ContextBreak -> copy(writtenAt = at)
     is SessionEntry.ContextHandoff -> copy(writtenAt = at)
+    is SessionEntry.RunStarted -> copy(writtenAt = at)
+    is SessionEntry.RunEnded -> copy(writtenAt = at)
+    is SessionEntry.InteractionResolved -> copy(writtenAt = at)
+    is SessionEntry.Discarded -> copy(writtenAt = at)
     is SessionEntry.Unknown -> copy(raw = JsonObject(if (at == null) raw - "writtenAt" else raw + ("writtenAt" to JsonPrimitive(at))))
     is SessionEntry.VoiceCall -> copy(writtenAt = at)
     is SessionEntry.Notice -> copy(writtenAt = at)
@@ -253,6 +281,33 @@ private class UnknownEntryWriter(kind: String) : SerializationStrategy<SessionEn
     override val descriptor = buildClassSerialDescriptor(kind)
     override fun serialize(encoder: Encoder, value: SessionEntry) =
         (encoder as JsonEncoder).encodeJsonElement(JsonObject((value as SessionEntry.Unknown).raw - "type"))
+}
+
+@Serializable
+sealed interface RunEndOutcome {
+    @Serializable @SerialName("completed") data object Completed : RunEndOutcome
+    @Serializable @SerialName("cancelled") data object Cancelled : RunEndOutcome
+    @Serializable @SerialName("failed") data class Failed(val message: String) : RunEndOutcome
+}
+
+@Serializable
+data class RunUsage(val inputTokens: Long = 0, val outputTokens: Long = 0)
+
+@Serializable
+enum class InteractionAuthority { @SerialName("kinuvo") Kinuvo, @SerialName("harness") Harness }
+
+@Serializable
+enum class ToolKind { @SerialName("execute") Execute, @SerialName("edit") Edit, @SerialName("read") Read, @SerialName("fetch") Fetch, @SerialName("other") Other }
+
+/**
+ * What a client that didn't advertise `tolerantEntries` gets instead of entry types it may not know: an empty
+ * [SessionEntry.Context], which every client ignores, so positions stay the same.
+ */
+fun SessionEntry.forLegacyClient(): SessionEntry = when (this) {
+    is SessionEntry.RunStarted, is SessionEntry.RunEnded, is SessionEntry.InteractionResolved, is SessionEntry.Discarded,
+    is SessionEntry.ContextHandoff, is SessionEntry.Unknown -> SessionEntry.Context("", writtenAt)
+    is SessionEntry.Notice -> copy(draft = draft.map { it.forLegacyClient() })
+    else -> this
 }
 
 /** Reads [SessionEntry] types this build doesn't know as [SessionEntry.Unknown] and writes them back; every Json that reads or writes Session entries installs it. */

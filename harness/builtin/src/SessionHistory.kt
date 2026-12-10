@@ -25,7 +25,7 @@ fun List<SessionEntry>.activeHistory(): List<SessionEntry> {
     val activations = history.filterIsInstance<SessionEntry.Activation>().associateBy { it.name }
     return history.filterIndexed { index, entry -> (entry !is SessionEntry.Context || index == contextAt) &&
         (entry !is SessionEntry.Activation || activations[entry.name] === entry)
-    }.filterNot { it is SessionEntry.ToolCall && it.parent != null || it is SessionEntry.ToolResult && it.parent != null || it is SessionEntry.Compaction || it is SessionEntry.Started || it is SessionEntry.Settings || it is SessionEntry.Details || it is SessionEntry.Reflection || it is SessionEntry.ReflectionReview || it is SessionEntry.Measurement || it is SessionEntry.Outcome || it is SessionEntry.Notice || it is SessionEntry.ContextHandoff || it is SessionEntry.Unknown }
+    }.filterNot { it is SessionEntry.ToolCall && it.parent != null || it is SessionEntry.ToolResult && it.parent != null || it is SessionEntry.Compaction || it is SessionEntry.Started || it is SessionEntry.Settings || it is SessionEntry.Details || it is SessionEntry.Reflection || it is SessionEntry.ReflectionReview || it is SessionEntry.Measurement || it is SessionEntry.Outcome || it is SessionEntry.Notice || it is SessionEntry.ContextHandoff || it is SessionEntry.Unknown || it is SessionEntry.RunStarted || it is SessionEntry.RunEnded || it is SessionEntry.InteractionResolved || it is SessionEntry.Discarded }
 }
 
 /** The latest user message and what follows it, with the current [SessionEntry.Context] and Skill activations. */
@@ -75,7 +75,7 @@ fun List<SessionEntry>.estimatedTokens(instructions: String, tools: List<ToolDes
             is SessionEntry.Compaction -> it.history.estimatedTokens("") * 4
             is SessionEntry.Activation -> it.content.length
             is SessionEntry.ToolReport -> it.tool.length + (it.callId?.value?.length ?: 0) + it.content.length
-            is SessionEntry.ContextBreak, is SessionEntry.ContextHandoff, is SessionEntry.Unknown, is SessionEntry.Started, is SessionEntry.Settings, is SessionEntry.Details, is SessionEntry.Reflection, is SessionEntry.ReflectionReview, is SessionEntry.Measurement, is SessionEntry.Outcome, is SessionEntry.Notice -> 0
+            is SessionEntry.ContextBreak, is SessionEntry.ContextHandoff, is SessionEntry.Unknown, is SessionEntry.RunStarted, is SessionEntry.RunEnded, is SessionEntry.InteractionResolved, is SessionEntry.Discarded, is SessionEntry.Started, is SessionEntry.Settings, is SessionEntry.Details, is SessionEntry.Reflection, is SessionEntry.ReflectionReview, is SessionEntry.Measurement, is SessionEntry.Outcome, is SessionEntry.Notice -> 0
         }
     }) / 4
 

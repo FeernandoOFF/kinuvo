@@ -23,9 +23,13 @@ data class CancelQueuedParams(val agentId: AgentId, val sessionId: SessionId, va
 @Serializable
 data class SendResult(val sessionId: SessionId, val runId: RunId, val message: String, val activation: SessionEntry.Activation? = null)
 
-/** Replaces the Session's [SessionSettings]; they apply from its next run. */
+/** Replaces the Session's [SessionSettings]; they apply from its next run. A null connection keeps the Session's unless [clearConnection]. */
 @Serializable
-data class ConfigureSessionParams(val agentId: AgentId, val sessionId: SessionId, val settings: SessionSettings)
+data class ConfigureSessionParams(val agentId: AgentId, val sessionId: SessionId, val settings: SessionSettings, val clearConnection: Boolean = false)
+
+/** Sets one harness option of [connectionId] for the Session, applied live when its harness session is open. */
+@Serializable
+data class SetHarnessOptionParams(val agentId: AgentId, val sessionId: SessionId, val connectionId: String, val optionId: String, val value: String)
 
 /** Renames the Session (blank: back to its first message) or marks it a favorite; null fields stay as they are. */
 @Serializable
