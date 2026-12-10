@@ -22,6 +22,7 @@ import kinuvo.protocol.approval.Risk
 import kinuvo.protocol.connection.ConnectParams
 import kinuvo.protocol.execution.*
 import kinuvo.protocol.session.*
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -42,11 +43,20 @@ private suspend fun KinuvoClient.history(agent: AgentId, session: SessionId) =
 private val customModes = ExecutionCapabilities(cancel = true, questions = true, approvals = true,
     options = listOf(HarnessConfigOption("mode", "Mode", HarnessOptionCategory.MODE, listOf("ask", "yolo").map { HarnessOptionValue(it, it) })))
 
-/** Runs [first] in a loose custom-harness mode to completion, then lowers the Risk tolerance so the mode is dropped. */
-private suspend fun KinuvoClient.looseRunThenLower(agent: AgentId, session: SessionId, first: String = "First question") {
+/** Runs [first] in a loose custom-harness mode. */
+private suspend fun KinuvoClient.looseRun(agent: AgentId, session: SessionId, first: String = "First question") {
     call(Api.ConfigureSession, ConfigureSessionParams(agent, session, SessionSettings(approvals = "full")))
     call(Api.SetHarnessOption, SetHarnessOptionParams(agent, session, "fake", "mode", "yolo"))
     awaitValue("the earlier run to end", 5.seconds) { runCatching { call(Api.Send, SendParams(agent, session, first)) }.getOrNull() }
+}
+
+/** Runs [first] in a loose custom-harness mode to completion, then lowers the Risk tolerance so the mode is dropped. */
+private suspend fun KinuvoClient.looseRunThenLower(agent: AgentId, session: SessionId, first: String = "First question") {
+    looseRun(agent, session, first)
+    lower(agent, session)
+}
+
+private suspend fun KinuvoClient.lower(agent: AgentId, session: SessionId) {
     val lowered = awaitValue("the run to end and the tolerance to lower", 5.seconds) {
         runCatching { call(Api.ConfigureSession, ConfigureSessionParams(agent, session, SessionSettings(approvals = "default"))) }.getOrNull()
     }
@@ -61,9 +71,13 @@ private suspend fun KinuvoClient.promptedWith(harness: FakeHarness, agent: Agent
     return harness.sessions.last().prompts.last().text
 }
 
-private fun assertHandoff(prompt: String) {
-    assertTrue(prompt.startsWith("<kinuvo_handoff") && "First question" in prompt && prompt.endsWith("Second"), prompt)
+private fun assertHandoff(prompt: String, last: String = "Second") {
+    assertTrue(prompt.startsWith("<kinuvo_handoff") && "new session of the same harness" in prompt && "First question" in prompt && prompt.endsWith(last), prompt)
 }
+
+private suspend fun KinuvoClient.phase(session: SessionId) = call(Api.ExecutionSnapshot, ExecutionRef(session.value)).phase
+
+private val dropping: suspend FakeExternalSession.(String) -> Unit = { prompt -> if (prompt.endsWith("Drop")) { say("Partial"); disconnect() } else reply("Done") }
 
 val SessionLogPathTest by testSuite(testConfig = TestConfig.testScope(false)) {
     test("a built-in run is bracketed by run boundaries and an approval leaves a decision", testConfig = TestConfig.testScope(true)) {
@@ -293,6 +307,85 @@ val SessionLogPathTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 client.call(Api.ResumeExecution, ExecutionRef(session.id.value))
                 assertEquals(listOf<String?>(null, null, null), harness.opened)
                 assertHandoff(client.promptedWith(harness, agent, session.id, "Second"))
+            }
+        }
+    }
+    test("a reset whose settings fail to save never reopens the old native session, even after a restart", testConfig = TestConfig.testScope(true)) {
+        TemporaryDirectories().use { directories ->
+            val home = Path(directories.create("kinuvo-reset-crash").toString())
+            val recovery = MemoryExecutionRecovery()
+            val harness = FakeHarness("fake", capabilities = customModes)
+            val agent = AgentId("ext")
+            val session = TestServer.start(home = home, harnesses = listOf(harness), recovery = recovery, scenario = { externalAgent(harness, "ext", "External") }).use { server ->
+                withContext(Dispatchers.Default) {
+                    val session = server.startSession(agent).id
+                    val client = server.client().also { it.connect() }
+                    client.looseRun(agent, session)
+                    val real = server.harness.settingsCommit
+                    server.harness.settingsCommit = { a, id, old, new, commit -> real(a, id, old, new) { error("disk full") } }
+                    awaitValue("the save to fail", 5.seconds) {
+                        runCatching { client.call(Api.ConfigureSession, ConfigureSessionParams(agent, session, SessionSettings(approvals = "default"))) }
+                            .exceptionOrNull()?.takeUnless { "Stop the run" in it.message.orEmpty() }
+                    }
+                    assertEquals("yolo", client.call(Api.Session, SessionParams(agent, session)).settings.harnessOptions["fake"]?.get("mode"))
+                    assertEquals(ExecutionPhase.Lost, client.phase(session))
+                    session
+                }
+            }
+            TestServer.start(home = home, harnesses = listOf(harness), recovery = recovery, scenario = { externalAgent(harness, "ext", "External") }).use { server ->
+                withContext(Dispatchers.Default) {
+                    val client = server.client().also { it.connect() }
+                    client.call(Api.ResumeExecution, ExecutionRef(session.value))
+                    assertEquals(listOf<String?>(null, null), harness.opened)
+                    assertTrue(client.promptedWith(harness, agent, session, "Second").startsWith("<kinuvo_handoff"))
+                }
+            }
+        }
+    }
+
+    test("a reset during a resume in flight never makes the old native session live", testConfig = TestConfig.testScope(true)) {
+        val harness = FakeHarness("fake", capabilities = customModes, turn = dropping)
+        val server = TestServer.start(harnesses = listOf(harness), scenario = { externalAgent(harness, "ext", "External") })
+        server.use {
+            withContext(Dispatchers.Default) {
+                val agent = AgentId("ext")
+                val session = server.startSession(agent).id
+                val client = server.client().also { it.connect() }
+                client.looseRun(agent, session, "First question Drop")
+                awaitCondition("the drop", 5.seconds) { client.phase(session) == ExecutionPhase.Lost }
+                val gate = CompletableDeferred<Unit>()
+                harness.openGates += gate
+                val resuming = async { runCatching { client.call(Api.ResumeExecution, ExecutionRef(session.value)) } }
+                awaitCondition("the resume to be opening", 5.seconds) { harness.opened.size == 2 }
+                assertEquals("fake-1", harness.opened.last())
+                client.lower(agent, session)
+                gate.complete(Unit)
+                assertTrue(resuming.await().isFailure)
+                val fresh = harness.sessions.single { it.previous == null && it !== harness.sessions.first() }
+                val snapshot = client.call(Api.ExecutionSnapshot, ExecutionRef(session.value))
+                assertEquals(ExecutionPhase.Idle, snapshot.phase)
+                client.call(Api.Send, SendParams(agent, session, "Second"))
+                awaitCondition("the prompt", 5.seconds) { fresh.prompts.isNotEmpty() }
+                assertTrue(fresh.prompts.single().text.startsWith("<kinuvo_handoff"))
+                assertTrue(harness.sessions.none { it.previous == "fake-1" && it.prompts.isNotEmpty() })
+                assertTrue(snapshot.externalSessionId != null && snapshot.externalSessionId != "fake-1")
+            }
+        }
+    }
+
+    test("a handoff isn't sent again after a mid-turn drop and resume", testConfig = TestConfig.testScope(true)) {
+        val harness = FakeHarness("fake", capabilities = customModes, turn = dropping)
+        val server = TestServer.start(harnesses = listOf(harness), scenario = { externalAgent(harness, "ext", "External") })
+        server.use {
+            withContext(Dispatchers.Default) {
+                val agent = AgentId("ext")
+                val session = server.startSession(agent).id
+                val client = server.client().also { it.connect() }
+                client.looseRunThenLower(agent, session)
+                assertHandoff(client.promptedWith(harness, agent, session, "Second Drop"), "Second Drop")
+                awaitCondition("the drop", 5.seconds) { client.phase(session) == ExecutionPhase.Lost }
+                client.call(Api.ResumeExecution, ExecutionRef(session.value))
+                assertEquals("After", client.promptedWith(harness, agent, session, "After"))
             }
         }
     }

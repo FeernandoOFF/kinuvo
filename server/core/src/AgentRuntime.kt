@@ -142,6 +142,8 @@ open class AgentRuntime(
     private val settingsLocks = co.touchlab.stately.collections.ConcurrentMutableMap<SessionId, kotlinx.coroutines.sync.Mutex>()
     /** Shapes every settings change, e.g. clamps harness modes to the Session's Risk tolerance. */
     var settingsPolicy: suspend (Agent, SessionId, SessionSettings) -> SessionSettings = { _, _, s -> s }
+    /** Saves a Session's settings change with `commit`, e.g. after durably preparing for it. */
+    var settingsCommit: suspend (AgentId, SessionId, old: SessionSettings, new: SessionSettings, commit: suspend () -> Unit) -> Unit = { _, _, _, _, commit -> commit() }
     /** Told after a Session's settings changed, e.g. to apply harness options live. */
     var settingsChanged: suspend (AgentId, SessionId, old: SessionSettings, new: SessionSettings) -> Unit = { _, _, _, _ -> }
 
@@ -151,7 +153,7 @@ open class AgentRuntime(
             val current = store.session(agent.id, sessionId).settings
             val next = settingsPolicy(agent, sessionId, checkConfigure(agent, sessionId, edit(current)))
             if (next != current) {
-                store.append(agent.id, sessionId, SessionEntry.Settings(next))
+                settingsCommit(agent.id, sessionId, current, next) { store.append(agent.id, sessionId, SessionEntry.Settings(next)) }
                 settingsChanged(agent.id, sessionId, current, next)
             }
             store.session(agent.id, sessionId)

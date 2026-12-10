@@ -151,6 +151,15 @@ class ExecutionCoordinator(
         lock.withLock { records[id] = next }
         next
     }
+    /** [mutate] only while [generation] is [id]'s current execution, so a revoked one can't restore its reference. */
+    private suspend fun mutateIf(id: SessionId, generation: String, change: (ExecutionRecovery) -> ExecutionRecovery): ExecutionRecovery? = journal.withLock {
+        val current = lock.withLock { records.getValue(id).takeIf { states[id]?.generation == generation } } ?: return@withLock null
+        change(current).also { recovery.save(it); lock.withLock { records[id] = it } }
+    }
+    private val admissions = mutableMapOf<SessionId, Mutex>()
+    /** Serializes run admission with native session restarts. */
+    private suspend fun admission(id: SessionId) = lock.withLock { admissions.getOrPut(id) { Mutex() } }
+    private val handoffSent = mutableSetOf<SessionId>()
     suspend fun currentStateOwner(state: ExecutionState): String = lock.withLock {
         states.entries.firstOrNull { it.value === state }?.let { records.getValue(it.key).agentId }?.value
             ?: error("Stale execution generation")
@@ -237,9 +246,12 @@ class ExecutionCoordinator(
         var revision = 0L
         var draftFlush: Job? = null
         var written = TimeSource.Monotonic.markNow()
-        suspend fun persist() { r = mutate(id) { r.copy(submissions = it.submissions, acceptedSubmissions = it.acceptedSubmissions, inputCheckpoint = it.inputCheckpoint, reportCheckpoint = it.reportCheckpoint, archived = it.archived, closed = it.closed, handoff = it.handoff) }; written = TimeSource.Monotonic.markNow() }
+        suspend fun persist() { r = mutateIf(id, initial.generation) { r.copy(submissions = it.submissions, acceptedSubmissions = it.acceptedSubmissions, inputCheckpoint = it.inputCheckpoint, reportCheckpoint = it.reportCheckpoint, archived = it.archived, closed = it.closed, handoff = it.handoff) } ?: r; written = TimeSource.Monotonic.markNow() }
+        // The native session saw the prompt carrying a handoff: never send it again, even after a drop and resume.
+        suspend fun handoffSeen() { if (lock.withLock { handoffSent.remove(id) }) r = mutateIf(id, initial.generation) { it.copy(handoff = false) } ?: r }
         val sink = object : ExecutionSink {
             override suspend fun publish(event: AgentEvent) {
+                if (event !is AgentEvent.ExecutionPhaseChanged) handoffSeen()
                 revision++
                 projection = projection.on(event)
                 r = r.copy(draft = projection.entries, lost = projection.executionPhase == ExecutionPhase.Lost)
@@ -268,6 +280,7 @@ class ExecutionCoordinator(
                 }
             }
             override suspend fun commit(entries: List<SessionEntry>) {
+                handoffSeen()
                 revision++; draftFlush?.cancel()
                 r = r.copy(checkpoint = entries); persist()
                 try { log.appendAll(r.agentId, id, entries) }
@@ -283,7 +296,7 @@ class ExecutionCoordinator(
             }
         }
         val state = ExecutionState(id, { snapshot ->
-            r = mutate(id) { it.copy(externalSessionId = snapshot.externalSessionId, lost = snapshot.phase == ExecutionPhase.Lost) }
+            r = mutateIf(id, initial.generation) { it.copy(externalSessionId = snapshot.externalSessionId, lost = snapshot.phase == ExecutionPhase.Lost) } ?: r
             if (snapshot.phase == ExecutionPhase.RequiresAction) log.publish(r.agentId, id, AgentEvent.ExecutionPhaseChanged(snapshot.phase))
         }, ExecutionSnapshot(id, externalSessionId = r.externalSessionId), r.generation, sink)
         val broker = ExecutionBroker(state)
@@ -301,10 +314,10 @@ class ExecutionCoordinator(
             registry.negotiated(r.connection.id, session.capabilities)
             readinessChanged()
         } catch (e: Throwable) {
-            runCatching { discard(id) }.onFailure { if (it !== e) e.addSuppressed(it) }
+            runCatching { discard(id, initial.generation) }.onFailure { if (it !== e) e.addSuppressed(it) }
             throw e
         }
-        finally { withContext(NonCancellable) { lock.withLock { opening.remove(id) } } }
+        finally { withContext(NonCancellable) { lock.withLock { if (states[id] == null || states[id] === state) opening.remove(id) } } }
     }
     override suspend fun send(params: SendParams): SendResult = send(params, null)
 
@@ -325,26 +338,29 @@ class ExecutionCoordinator(
         val retry = lock.withLock { records.values.firstOrNull { it.agentId == p.agentId && submission in it.submissions }?.sessionId }
         val id = p.sessionId ?: retry ?: create(p.agentId).id
         session(p.agentId, id)
-        val r = record(id)
-        if (submission in r.submissions) {
+        val saved = record(id)
+        if (submission in saved.submissions) {
             val prior = log.entries(p.agentId, id).filterIsInstance<SessionEntry.UserMessage>().firstOrNull { it.submissionId == submission }
             require(prior == null || prior.copy(writtenAt = null) == SessionEntry.UserMessage(p.text, attachments = attachments.map { it.attachment }, voice = p.voice, submissionId = submission, action = p.action)) { "Submission identity reused with different content" }
             return SendResult(id, RunId(submission), p.text)
         }
-        check(!r.archived && !r.closed && !r.lost && r.failure == null)
-        attachments.forEach { require(it.attachment.mimeType in r.support.supportedMimeTypes) { "Unsupported attachment type" } }
         lock.withLock { turns[id]?.takeIf { it.finishing } }?.done?.await()
         val turn = Turn()
-        val (session, state) = lock.withLock {
-            check(id !in turns) { "A run is already active in this session" }
-            (requireNotNull(live[id]) to states.getValue(id)).also { turns[id] = turn }
+        val (session, state, r) = admission(id).withLock {
+            val r = record(id)
+            check(!r.archived && !r.closed && !r.lost && r.failure == null)
+            attachments.forEach { require(it.attachment.mimeType in r.support.supportedMimeTypes) { "Unsupported attachment type" } }
+            lock.withLock {
+                check(id !in turns) { "A run is already active in this session" }
+                Triple(requireNotNull(live[id]), states.getValue(id), r).also { turns[id] = turn }
+            }
         }
         try {
             onBegin(id)
             state.begin()
             state.boundSink().publish(AgentEvent.ExecutionPhaseChanged(ExecutionPhase.Running))
             val input = report ?: SessionEntry.UserMessage(p.text, attachments = attachments.map { it.attachment }, voice = p.voice, submissionId = submission, action = p.action)
-            val handoff = if (r.handoff) buildContextHandoff(log.entries(p.agentId, id).withIndex().toList(), handoffBudget(currentInput = tokens(p.text))) else null
+            val handoff = if (r.handoff) buildContextHandoff(log.entries(p.agentId, id).withIndex().toList(), handoffBudget(currentInput = tokens(p.text)), freshSession = true) else null
             // A native session opened by this prompt has no reference yet, so RunEnded's nativeRef may differ from this one.
             log.appendAll(p.agentId, id, listOf(SessionEntry.RunStarted(submission, kind, r.connection.id, nativeRef = r.externalSessionId)))
             lock.withLock { turn.runId = submission }
@@ -367,11 +383,13 @@ class ExecutionCoordinator(
                 try {
                     val options = clampModes(r.registration.serverToolAgent(), log.storedSettings(p.agentId, id)).harnessOptions[r.connection.id].orEmpty()
                     val text = listOfNotNull(handoff?.text?.ifEmpty { null }, liveVoiceInstructions.takeIf { p.voice }, p.text).joinToString("\n\n")
+                    if (handoff != null) lock.withLock { handoffSent += id }
                     val accepted = session.prompt(ExecutionInput(text, attachments, p.action, options = options))
                     if (lock.withLock { states[id] === state }) mutate(id) { current -> current.copy(submissions = current.submissions + (submission to accepted.messageId), acceptedSubmissions = current.acceptedSubmissions + submission,
                         handoff = current.handoff && handoff == null) }
                 } catch (e: Exception) {
                     withContext(NonCancellable) {
+                        lock.withLock { handoffSent.remove(id) }
                         val rejected = e is ExecutionRejected && report != null
                         val broker = lock.withLock {
                             brokers[id]?.takeIf { states[id] === state && turns[id] === turn && !turn.finishing }
@@ -435,29 +453,36 @@ class ExecutionCoordinator(
     }
 
     /**
-     * Replaces [id]'s native session, whose mode can't be reset: forgets its reference durably, so neither resume nor a
-     * restart reopens it, and opens a fresh one if it was open. Its next prompt carries a context handoff.
+     * Saves settings with [commit]. When they drop the mode of [id]'s harness, which its native session can't be told to
+     * reset, that native session is replaced: its reference is forgotten durably before the settings are saved, so no
+     * crash, resume or late write reopens it, then the old execution (open or opening) is closed and, if it was one, a
+     * fresh native session opens. Its next prompt carries a context handoff. Refused while a run is active.
      */
-    private suspend fun restartNative(id: SessionId) = withContext(NonCancellable) {
-        val open = lock.withLock { id in live }
-        // Closed first: the old execution's last write would otherwise restore its reference.
-        if (open) discard(id)
-        val r = mutate(id) { it.copy(externalSessionId = null, handoff = true) }
-        log.appendAll(r.agentId, id, listOf(SessionEntry.Notice("restarted:${Uuid.random()}", "harness_session_restarted",
-            "Started a new ${r.connection.name} session because its mode could no longer be reset after the Risk tolerance changed; it gets a summary of earlier messages.")))
-        if (!open) return@withContext
-        try { open(record(id).copy(generation = Uuid.random().toString(), lost = false, failure = null)) }
-        catch (e: Exception) {
-            mutate(id) { it.copy(lost = true) }
-            log.publish(r.agentId, id, AgentEvent.ExecutionPhaseChanged(ExecutionPhase.Lost))
-            logger.warn { "native.restart.failed session=${id.value}: ${e.message}" }
-        }
+    suspend fun commitSettings(id: SessionId, old: SessionSettings, new: SessionSettings, commit: suspend () -> Unit) {
+        if (!dropsMode(id, old, new)) return commit()
+        withContext(NonCancellable) { admission(id).withLock {
+            check(!isActive(id)) { "Stop the run before lowering the Risk tolerance: it restarts the harness session" }
+            val (taken, wasOpen) = journal.withLock {
+                val revoked = lock.withLock { val open = id in live || id in opening; take(id) to open }
+                val next = lock.withLock { records.getValue(id) }.copy(externalSessionId = null, handoff = true)
+                recovery.save(next)
+                lock.withLock { records[id] = next }
+                revoked
+            }
+            try { commit() } finally { close(taken); mutate(id) { it.copy(lost = true) } }
+            val r = record(id)
+            val opened = wasOpen && try { open(r.copy(generation = Uuid.random().toString(), lost = false, failure = null)); true }
+                catch (e: Exception) { logger.warn { "native.restart.failed session=${id.value}: ${e.message}" }; readinessChanged(); false }
+            val why = "because its mode could no longer be reset after the Risk tolerance changed; it gets a summary of earlier messages."
+            log.appendAll(r.agentId, id, listOf(SessionEntry.Notice("restarted:${Uuid.random()}", "harness_session_restarted",
+                if (opened) "Started a new ${r.connection.name} session $why" else "Will start a new ${r.connection.name} session when this Session resumes, $why")))
+        } }
     }
 
     /** Applies the options for [id]'s connection that changed from [old] to [new] to its open harness session. */
     suspend fun applyOptions(id: SessionId, old: SessionSettings, new: SessionSettings) {
         if (!owns(id)) return
-        if (dropsMode(id, old, new)) return restartNative(id)
+        if (dropsMode(id, old, new)) return
         val connection = record(id).connection.id
         val before = old.harnessOptions[connection].orEmpty()
         new.harnessOptions[connection].orEmpty().filter { (option, value) -> before[option] != value }.forEach { (option, value) ->
@@ -475,15 +500,25 @@ class ExecutionCoordinator(
             mutate(id) { it.copy(draft = emptyList()) }
         }
     }
-    suspend fun discard(id: SessionId) = withContext(NonCancellable) {
-        val (broker, session, job) = lock.withLock {
-            states.remove(id)
-            Triple(brokers.remove(id), live.remove(id), dispatch.remove(id))
+    private class Taken(val broker: ExecutionBroker?, val session: ExecutionSession?, val job: Job?, val turn: Turn?)
+    /** Revokes [id]'s execution under [lock]: an open still in flight then finds itself replaced and closes. */
+    private fun take(id: SessionId): Taken { states.remove(id); return Taken(brokers.remove(id), live.remove(id), dispatch.remove(id), turns[id]) }
+    private suspend fun close(taken: Taken) {
+        try { taken.broker?.lost() } finally {
+            taken.job?.cancel()
+            taken.session?.close()
         }
-        try { broker?.lost() } finally {
-            job?.cancel()
-            session?.close()
+        // The old turn's terminal Lost lands before anything replaces it.
+        taken.turn?.let { withTimeoutOrNull(10_000) { it.done.await() } }
+    }
+    /** Closes [id]'s execution, only if it is still [generation] when given, and marks it lost. */
+    suspend fun discard(id: SessionId, generation: String? = null) = withContext(NonCancellable) {
+        val taken = lock.withLock {
+            if (generation != null && states[id]?.generation != generation) return@withContext
+            take(id)
         }
+        close(taken)
+        if (owns(id)) mutate(id) { it.copy(lost = true) }
     }
     private suspend fun releaseLost(id: SessionId, generation: String) {
         val pair = lock.withLock {
