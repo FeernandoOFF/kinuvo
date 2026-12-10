@@ -199,7 +199,7 @@ class ServerRuntime(
 
     private fun SessionChange.forLegacyClient(): SessionChange = when (this) {
         is SessionChange.Entry -> copy(entry = entry.forLegacyClient())
-        is SessionChange.Snapshot -> copy(snapshot = snapshot.copy(entries = snapshot.entries.map { it.forLegacyClient() }))
+        is SessionChange.Snapshot -> copy(snapshot = snapshot.copy(entries = snapshot.entries.map { it.forLegacyClient() }, state = snapshot.state.copy(entries = snapshot.state.entries.map { it.forLegacyClient() })))
         is SessionChange.Continued -> copy(entries = entries.map { it.forLegacyClient() })
         is SessionChange.Item -> (event as? AgentEvent.ExecutionEntryChanged)?.let { copy(event = it.copy(entry = it.entry.forLegacyClient())) } ?: this
         else -> this

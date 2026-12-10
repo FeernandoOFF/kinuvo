@@ -4,6 +4,7 @@ import kinuvo.server.store.Store
 import kinuvo.protocol.session.AgentEvent
 import kinuvo.protocol.session.RunEndOutcome
 import kinuvo.protocol.session.isRecord
+import kinuvo.protocol.session.RunUsage
 import kinuvo.protocol.session.LiveState
 import kinuvo.protocol.approval.PendingInteraction
 import kinuvo.protocol.execution.ExecutionPhase
@@ -73,6 +74,17 @@ class SessionLog(
     private val owners = HashMap<SessionId, AgentId>()
     private val completions = HashMap<SessionId, AgentEvent>()
     private enum class RunReply { None, Chat, Routine, Report }
+    /** Token usage of each metered run, from the Measurements saved while it runs. */
+    private val metered = HashMap<SessionId, RunUsage?>()
+
+    /** Starts adding up the Measurements saved in [sessionId], for its run's [SessionEntry.RunEnded]. */
+    suspend fun meterRun(sessionId: SessionId) = lock.withLock { metered[sessionId] = null }
+
+    /** What [sessionId]'s run used since [meterRun]; null when it saved no Measurement. */
+    suspend fun meteredRun(sessionId: SessionId): RunUsage? = lock.withLock { metered.remove(sessionId) }
+
+    /** The saved settings, without the execution metadata [session] adds. */
+    suspend fun storedSettings(agentId: AgentId, sessionId: SessionId) = store.session(agentId, sessionId).settings
     private val runReplies = HashMap<SessionId, RunReply>()
     suspend fun completion(sessionId: SessionId): AgentEvent? = lock.withLock { completions[sessionId] }
     private val subscribers = HashMap<SessionId, MutableSet<Subscriber>>()
@@ -263,6 +275,9 @@ class SessionLog(
 
     private fun saved(agentId: AgentId, sessionId: SessionId, seq: Int, entry: SessionEntry) {
         counts[sessionId] = seq + 1
+        if (entry is SessionEntry.Measurement && metered.containsKey(sessionId)) metered[sessionId] = (metered[sessionId] ?: RunUsage()).let {
+            it.copy(inputTokens = it.inputTokens + (entry.metrics.inputTokens ?: 0), outputTokens = it.outputTokens + (entry.metrics.outputTokens ?: 0))
+        }
         runReplies[sessionId]?.let { reply ->
             runReplies[sessionId] = when {
                 entry is SessionEntry.UserMessage && entry.routine != null -> RunReply.Routine

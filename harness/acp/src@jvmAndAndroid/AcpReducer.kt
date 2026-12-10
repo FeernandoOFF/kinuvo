@@ -61,7 +61,7 @@ internal class AcpReducer(private val state: ExecutionState,
         if (kind == "compaction_update") {
             val update = raw["update"] as? JsonObject ?: raw
             if (update.string("status") == "completed") {
-                val notice = SessionEntry.Notice("compacted:${update.string("compactionId") ?: Uuid.random()}", "harness_compacted", "The harness compacted its context.")
+                val notice = SessionEntry.Notice("compacted:${state.generation}:${update.string("compactionId") ?: Uuid.random()}", "harness_compacted", "The harness compacted its context.")
                 if (active) put(notice) else sink.commit(listOf(notice))
             }
             return@withLock
