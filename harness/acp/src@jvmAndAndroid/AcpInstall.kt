@@ -24,9 +24,10 @@ internal fun locateOnPath(binary: String, path: String? = System.getenv("PATH"),
  * a reader still blocked after that is abandoned rather than awaited.
  */
 internal suspend fun runInstall(argv: List<String>, timeoutMillis: Long): HarnessInstallResult {
-    val process = try { withContext(Dispatchers.IO) { ProcessBuilder(argv).redirectErrorStream(true).start() } }
+    // Started without cancellation, so a cancel landing right after start() still reaches the cleanup below.
+    val process = try { withContext(NonCancellable + Dispatchers.IO) { ProcessBuilder(argv).redirectErrorStream(true).start() } }
     catch (e: IOException) { return HarnessInstallResult(false, e.message ?: "Could not start the installer") }
-    process.outputStream.close()
+    runCatching { process.outputStream.close() }
     val tail = StringBuilder()
     val reader = thread(isDaemon = true, name = "harness-install-output") {
         try {
@@ -42,6 +43,7 @@ internal suspend fun runInstall(argv: List<String>, timeoutMillis: Long): Harnes
     }
     var code: Int? = null
     try {
+        currentCoroutineContext().ensureActive()
         code = withTimeoutOrNull(timeoutMillis) { runInterruptible(Dispatchers.IO) { process.waitFor() } }
     } finally {
         withContext(NonCancellable + Dispatchers.IO) {
