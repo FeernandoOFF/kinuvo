@@ -21,16 +21,29 @@ internal class PresetSpec(val id: String, val name: String, val pkg: String, val
         Tolerance.entries.filter { it <= tolerance }.asReversed().firstNotNullOfOrNull { t -> riskModes[t]?.takeIf { it in offered } }
 }
 
+/**
+ * Mode ids from the adapters' sources. Claude Code (`session-mode.ts`): `default` asks before changes, `acceptEdits`
+ * accepts file edits but still asks for commands, `bypassPermissions` asks for nothing; `plan` and `auto` change how it
+ * works rather than what it may do, so they are not mapped. Codex (`AgentMode.ts`): `read-only` asks to edit or reach
+ * the network, `workspace-write` edits the workspace, `agent-full-access` asks for nothing; `agent` lets a reviewer
+ * model approve, so it is not mapped. Neither has a mode that asks before reads, so Strict keeps the harness asking.
+ */
 internal val HarnessPresetSpecs = listOf(
     PresetSpec("claude-code", "Claude Code", "@agentclientprotocol/claude-agent-acp", "claude-agent-acp", "Run `claude` and sign in",
         mapOf(Tolerance.Default to "default", Tolerance.Relaxed to "acceptEdits", Tolerance.Full to "bypassPermissions")),
-    PresetSpec("codex", "Codex", "@zed-industries/codex-acp", "codex-acp", "Run `codex login`",
+    PresetSpec("codex", "Codex", "@agentclientprotocol/codex-acp", "codex-acp", "Run `codex login`",
         mapOf(Tolerance.Default to "read-only", Tolerance.Relaxed to "workspace-write", Tolerance.Full to "agent-full-access")),
 )
 
-/** The preset whose adapter [connection] runs, by its command's binary name. */
+/** The preset whose adapter [connection] runs: its binary (any folder, `.cmd` or `.exe`) or `npx [-y] <pkg>[@version]`. */
 internal fun presetFor(connection: HarnessConnection): PresetSpec? {
-    val binary = (connection.connection as? ExecutionConnection.Acp)?.command?.firstOrNull()?.substringAfterLast('/')?.substringAfterLast('\\')?.removeSuffix(".cmd") ?: return null
+    val command = (connection.connection as? ExecutionConnection.Acp)?.command ?: return null
+    fun name(arg: String) = arg.substringAfterLast('/').substringAfterLast('\\').removeSuffix(".cmd").removeSuffix(".exe")
+    val binary = command.firstOrNull()?.let(::name) ?: return null
+    if (binary == "npx") {
+        val pkg = command.drop(1).firstOrNull { !it.startsWith("-") } ?: return null
+        return HarnessPresetSpecs.firstOrNull { pkg == it.pkg || pkg.startsWith(it.pkg + "@") }
+    }
     return HarnessPresetSpecs.firstOrNull { it.binary == binary }
 }
 
