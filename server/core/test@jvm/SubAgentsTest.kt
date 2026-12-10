@@ -52,6 +52,7 @@ import kinuvo.testing.server.FakeModelProvider
 import kinuvo.protocol.model.ModelInfo
 import kinuvo.protocol.model.ModelTier
 import kinuvo.protocol.capability.ExecutionLocation
+import kinuvo.server.execution.reportedChildren
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.mapNotNull
@@ -368,7 +369,9 @@ val SubAgentsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertEquals(SubAgentStatus.Completed, waited.status)
                     // The wait leaves a marker a restart settles owed results by, so the result isn't woken for again.
                     val key = "${child.sessionId.value}:${waited.turnId ?: waited.callId.value}"
-                    assertTrue(key in kinuvo.server.execution.reportedChildren(server.harness.store.entries(agent.id, parent.id)))
+                    assertTrue(key in reportedChildren(server.harness.store.entries(agent.id, parent.id)))
+                    value { children.wait(agent.id, parent.id, listOf(child.sessionId), 5) }
+                    assertEquals(1, server.harness.store.entries(agent.id, parent.id).count { it is SessionEntry.Notice && it.code == SUB_AGENT_TAKEN })
                 }
             }
         }

@@ -135,7 +135,7 @@ class AgentExecution(
     /** Retries delivery that waited for readiness, e.g. once a model provider signed in. */
     suspend fun retry() = native.retry()
 
-    private suspend fun owed(id: SessionId) = if (external.owns(id)) inbox.owed(id) else native.owed(id)
+    internal suspend fun owed(id: SessionId) = if (external.owns(id)) inbox.owed(id) else native.owed(id)
 
     /** Journals Sub-agent results [id] is owed until a wake or a wait delivers them. */
     internal suspend fun owe(agent: AgentId, id: SessionId, children: Collection<String>) =

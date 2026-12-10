@@ -80,7 +80,7 @@ data class LiveState(
     }
 
     private fun saved(entry: SessionEntry): LiveState = when (entry) {
-        is SessionEntry.Notice -> entry.child?.takeUnless { entry.code == "sub_agent_delivery" }?.let {
+        is SessionEntry.Notice -> entry.currentChild?.let {
             copy(children = children + (it.sessionId to it))
         } ?: this
         is SessionEntry.Reflection -> if (reflectionId == entry.id) copy(reflectionId = null) else this

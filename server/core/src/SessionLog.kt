@@ -11,6 +11,7 @@ import kinuvo.protocol.execution.ExecutionPhase
 import kinuvo.protocol.routine.RoutineRef
 import kinuvo.protocol.session.SessionChange
 import kinuvo.protocol.session.SessionEntry
+import kinuvo.protocol.session.currentChild
 import kinuvo.protocol.session.withWrittenAt
 import kotlin.time.Clock
 import kinuvo.protocol.session.SessionParent
@@ -440,8 +441,7 @@ class SessionLog(
             else -> after
         }
         if (after != null && from != after) logger.info { "session.resync session=${sessionId.value} after=$after entries=${entries.size} from=$from" }
-        val children = entries.filterIsInstance<SessionEntry.Notice>().filterNot { it.code == "sub_agent_delivery" }
-            .mapNotNull { it.child?.forClient() }.associateBy { it.sessionId }
+        val children = entries.filterIsInstance<SessionEntry.Notice>().mapNotNull { it.currentChild?.forClient() }.associateBy { it.sessionId }
         val state = (live[sessionId] ?: LiveState()).let { it.copy(children = children + it.children) }.forSnapshot()
         val run = if (translators[sessionId]?.active == true) runEvents[sessionId].orEmpty().toList() else emptyList()
         val page = entries.drop(from).map { it.forClient() }

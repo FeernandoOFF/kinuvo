@@ -3,12 +3,13 @@ package kinuvo.server.execution
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.agent.AgentId
-import kinuvo.protocol.session.QueuedMessage
-import kinuvo.protocol.session.SendParams
-import kinuvo.protocol.session.SessionId
-import kinuvo.protocol.session.SessionEntry
 import kinuvo.protocol.session.AgentEvent
+import kinuvo.protocol.session.QueuedMessage
 import kinuvo.protocol.session.RunId
+import kinuvo.protocol.session.SUB_AGENT_TAKEN
+import kinuvo.protocol.session.SendParams
+import kinuvo.protocol.session.SessionEntry
+import kinuvo.protocol.session.SessionId
 import kinuvo.server.SessionLog
 import kinuvo.server.plugin.children
 import kinuvo.server.plugin.isDirectory
@@ -18,6 +19,7 @@ import kinuvo.server.plugin.writeAtomically
 import co.touchlab.stately.concurrency.Lock
 import co.touchlab.stately.concurrency.withLock
 import kotlinx.io.files.Path
+import kotlin.uuid.Uuid
 import kotlinx.io.files.SystemFileSystem
 import kotlinx.serialization.Serializable
 
@@ -55,9 +57,6 @@ fun admitted(log: List<SessionEntry>, id: String): Boolean {
     }
     return false
 }
-
-/** Notice code marking a child's result an `agents_wait` returned, so a restart doesn't deliver it again. */
-const val SUB_AGENT_TAKEN = "sub_agent_taken"
 
 /** The `<child session>:<turn>` keys of the Sub-agent results [log] shows were delivered, by a report or a wait. */
 fun reportedChildren(log: List<SessionEntry>): Set<String> =
@@ -344,6 +343,6 @@ internal class VetoedRun(cause: Throwable) : IllegalStateException("Run vetoed",
 
 /** Tells [session] once that its queued messages wait on retries every few minutes, since delivering them keeps failing. */
 internal suspend fun SessionLog.deliveryStalled(agent: AgentId, session: SessionId, error: Exception) {
-    append(agent, session, SessionEntry.Notice("inbox-stalled-${kotlin.uuid.Uuid.random()}", "warning",
+    append(agent, session, SessionEntry.Notice("inbox-stalled-${Uuid.random()}", "warning",
         "Queued messages couldn't be delivered (${error.message ?: error::class.simpleName}); retrying every few minutes."))
 }

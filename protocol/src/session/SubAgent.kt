@@ -34,3 +34,13 @@ data class SubAgentCompletion(
     val private: Boolean,
     val turnId: String? = null,
 )
+
+/** Notice code of a child state saved for history, not the child's current state. */
+const val SUB_AGENT_DELIVERY = "sub_agent_delivery"
+
+/** Notice code marking a child turn's result an `agents_wait` returned; its child names the turn only. */
+const val SUB_AGENT_TAKEN = "sub_agent_taken"
+
+/** The child state this Notice announces as current, if any; history and wait markers announce none. */
+val SessionEntry.Notice.currentChild: SubAgentState?
+    get() = child?.takeUnless { code == SUB_AGENT_DELIVERY || code == SUB_AGENT_TAKEN }

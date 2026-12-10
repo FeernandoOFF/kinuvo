@@ -1,6 +1,5 @@
 package kinuvo.server
 
-import kinuvo.server.execution.SUB_AGENT_TAKEN
 import arrow.core.raise.Raise
 import arrow.core.raise.context.raise
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -208,14 +207,14 @@ class SubAgents internal constructor(
 
     private suspend fun save(agent: AgentId, parent: SessionId, child: SubAgentState, historical: Boolean = false) {
         if (parent in deleting) return
-        val code = if (historical) "sub_agent_delivery" else "sub_agent"
+        val code = if (historical) SUB_AGENT_DELIVERY else "sub_agent"
         harness.log.append(agent, parent, SessionEntry.Notice("child-${child.sessionId}-${Uuid.random()}", code, "", child = child))
         if (!historical) harness.log.publish(agent, parent, AgentEvent.SubAgentChanged(child))
         changed.update { it + 1 }
     }
 
     private suspend fun childTurns(agent: AgentId, parent: SessionId): Collection<SubAgentState> =
-        harness.store.entries(agent, parent).filterIsInstance<SessionEntry.Notice>().mapNotNull { it.child }
+        harness.store.entries(agent, parent).filterIsInstance<SessionEntry.Notice>().filter { it.code != SUB_AGENT_TAKEN }.mapNotNull { it.child }
             .associateBy { it.sessionId to turnKey(it) }.values
 
     private suspend fun savedChildren(agent: AgentId, parent: SessionId) = childTurns(agent, parent).associateBy { it.sessionId }
@@ -274,10 +273,9 @@ class SubAgents internal constructor(
             lock.withLock {
                 val delivered = states.filter { it.status != SubAgentStatus.Running }
                 // Logged before the journal forgets them, so a restart between the two still knows they were delivered.
-                // Each marker repeats the child's saved state, so readers that take a child's latest Notice see no change.
-                val saved = childTurns(agent, parent).associateBy(::childKey)
-                delivered.mapNotNull { saved[childKey(it)] }.forEach {
-                    harness.log.append(agent, parent, SessionEntry.Notice("taken-${childKey(it)}-${Uuid.random()}", SUB_AGENT_TAKEN, "", child = it))
+                val owed = dispatch.owed(parent)
+                if (parent !in deleting) delivered.filter { childKey(it) in owed }.forEach {
+                    harness.log.append(agent, parent, SessionEntry.Notice("taken-${childKey(it)}-${Uuid.random()}", SUB_AGENT_TAKEN, "", child = it.copy(result = null)))
                 }
                 dispatch.delivered(parent, delivered.map(::childKey))
                 wakes[parent]?.removeAll { pending -> delivered.any { sameTurn(it, pending) } }

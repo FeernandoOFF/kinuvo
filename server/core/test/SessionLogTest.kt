@@ -11,6 +11,10 @@ import kinuvo.server.store.Store
 import kinuvo.protocol.session.QueuedMessage
 import kinuvo.protocol.session.AgentEvent
 import kinuvo.protocol.session.SessionChange
+import kinuvo.protocol.session.LiveState
+import kinuvo.protocol.session.SUB_AGENT_TAKEN
+import kinuvo.protocol.session.SubAgentState
+import kinuvo.protocol.session.SubAgentStatus
 import kinuvo.protocol.agui.AgUiEvent
 import kinuvo.protocol.agui.RunOutcome
 import kinuvo.protocol.session.withWrittenAt
@@ -132,6 +136,23 @@ val SessionLogTest by testSuite(testConfig = TestConfig.testScope(false)) {
         assertTrue(first.hasMore)
         assertEquals(0, log.page(agent, first.sessions.single().id.value, 1).settledCount)
         assertEquals(2, log.page(agent, null, 1, routine.id).settledCount)
+    }
+
+    test("a wait marker for an older child turn leaves the newest turn in live state and snapshots") {
+        val fixture = RuntimeFixture()
+        val log = SessionLog(fixture.store)
+        val agent = fixture.agent.id
+        val id = log.createSession(agent, "").id
+        val older = SubAgentState(SessionId("child"), agent, ToolCallId("call"), "work", SubAgentStatus.Completed, "done", turnId = "old")
+        val newer = older.copy(status = SubAgentStatus.Running, result = null, turnId = "new")
+        log.append(agent, id, SessionEntry.Notice("child-1", "sub_agent", "", child = older))
+        log.append(agent, id, SessionEntry.Notice("child-2", "sub_agent", "", child = newer))
+        log.append(agent, id, SessionEntry.Notice("taken", SUB_AGENT_TAKEN, "", child = older.copy(result = null)))
+        val received = mutableListOf<SessionChange>()
+        log.subscribe(agent, id, null, 100, SessionLog.Subscriber { received += it.change; true })
+        assertEquals("new", (received.first() as SessionChange.Snapshot).snapshot.state.children.getValue(SessionId("child")).turnId)
+        val live = log.entries(agent, id).fold(LiveState()) { state, entry -> state.on(entry) }
+        assertEquals("new", live.children.getValue(SessionId("child")).turnId)
     }
 
     test("a page larger than one frame arrives as a snapshot then entries") {
