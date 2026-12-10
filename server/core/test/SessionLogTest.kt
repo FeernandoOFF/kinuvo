@@ -373,6 +373,13 @@ val SessionLogTest by testSuite(testConfig = TestConfig.testScope(false)) {
         val current = mutableListOf<SessionChange>()
         log.subscribe(agent, session, held, 100, { current += it.change; true }, replacing.rewrite)
         assertEquals(held, (current.first() as SessionChange.Snapshot).snapshot.firstSeq)
+
+        repeat(100) { log.append(agent, session, SessionEntry.AssistantMessage("more $it")) }
+        val far = mutableListOf<SessionChange>()
+        log.subscribe(agent, session, held, 5, { far += it.change; true })
+        val capped = (far.first() as SessionChange.Snapshot).snapshot
+        assertTrue(capped.entries.size <= 20, "window of ${capped.entries.size}")
+        assertTrue(capped.entries.none { it is SessionEntry.UserMessage && it.text == "silent" })
     }
 
     test("startup ends runs a restart interrupted, on either path") {

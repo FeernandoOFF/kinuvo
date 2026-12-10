@@ -428,7 +428,7 @@ class SessionLog(
         // A prefix the client holds that was rewritten since: a snapshot that can't continue it, so the client replaces it.
         val stale = after != null && after <= entries.size && entries.take(after).any { it is SessionEntry.Discarded && (it.writtenAt ?: 0) > (rewrite ?: Long.MIN_VALUE) }
         val from = when {
-            stale -> if (start >= after) maxOf(0, after - 1) else start
+            stale -> if (start == after) maxOf(0, after - 1) else start
             after == null || after > entries.size || after < start -> start
             else -> after
         }
