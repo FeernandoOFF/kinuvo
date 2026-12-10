@@ -43,7 +43,8 @@ val HarnessPresetsTest by testSuite {
         val all = modes(*ClaudeModes)
         assertEquals(mapOf("mode" to "default", "effort" to "high"), clampModes(claude, all, mapOf("mode" to "bypassPermissions", "effort" to "high"), Tolerance.Default))
         assertEquals(mapOf("mode" to "plan"), clampModes(claude, all, mapOf("mode" to "plan"), Tolerance.Default))
-        assertEquals(emptyMap(), clampModes(claude, all, mapOf("mode" to "acceptEdits"), Tolerance.Strict))
+        assertEquals(mapOf("mode" to "default"), clampModes(claude, all, mapOf("mode" to "acceptEdits"), Tolerance.Strict))
+        assertEquals(mapOf("mode" to "read-only"), clampModes(codex, modes(*CodexModes), mapOf("mode" to "agent"), Tolerance.Strict))
         assertTrue(modeAllowed(claude, "auto", Tolerance.Full))
         assertFalse(modeAllowed(claude, "auto", Tolerance.Relaxed))
     }

@@ -58,15 +58,22 @@ internal fun modeAllowed(connection: HarnessConnection, value: String, tolerance
     tolerance == Tolerance.Full || modeTolerance(connection, value)?.let { it <= tolerance } == true
 
 /**
- * [chosen] options with each MODE value looser than [tolerance] replaced by the mode for [tolerance], or dropped
- * when there is none, so lowering a Session's Risk tolerance never leaves its harness looser.
+ * [chosen] options with each MODE value looser than [tolerance] replaced by the mode for [tolerance], or the
+ * strictest one offered when none fits (e.g. Strict), so lowering a Session's Risk tolerance never leaves its harness
+ * looser. A mode of a harness with no preset is dropped.
  */
 internal fun clampModes(connection: HarnessConnection, options: List<HarnessConfigOption>, chosen: Map<String, String>, tolerance: Tolerance): Map<String, String> {
     val modes = options.filter { it.category == HarnessOptionCategory.MODE }.map { it.id }.toSet()
     return chosen.mapNotNull { (id, value) ->
         if (id !in modes || modeAllowed(connection, value, tolerance)) id to value
-        else riskOption(connection, options, tolerance)?.let { id to it }
+        else (riskOption(connection, options, tolerance) ?: strictestMode(connection, options))?.let { id to it }
     }.toMap()
+}
+
+/** The strictest mode a preset maps that [options] offers. */
+internal fun strictestMode(connection: HarnessConnection, options: List<HarnessConfigOption>): String? {
+    val offered = options.firstOrNull { it.category == HarnessOptionCategory.MODE }?.values?.map { it.id }.orEmpty()
+    return presetFor(connection)?.riskModes?.entries?.sortedBy { it.key }?.firstOrNull { it.value in offered }?.value
 }
 
 /** The mode value [connection]'s harness should start in for [tolerance], from its [options]; null means let the harness ask. */

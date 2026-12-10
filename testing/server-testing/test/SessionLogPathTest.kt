@@ -186,6 +186,13 @@ val SessionLogPathTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 client.call(Api.Send, SendParams(agent, session.id, "Go"))
                 awaitCondition("the prompt", 5.seconds) { harness.sessions.single().prompts.isNotEmpty() }
                 assertEquals("default", harness.sessions.single().prompts.single().options["mode"])
+
+                client.call(Api.ConfigureSession, ConfigureSessionParams(agent, session.id, SessionSettings(approvals = "relaxed")))
+                client.call(Api.SetHarnessOption, option("acceptEdits"))
+                assertEquals("mode" to "acceptEdits", harness.sessions.single().options.last())
+                val strict = client.call(Api.ConfigureSession, ConfigureSessionParams(agent, session.id, SessionSettings(approvals = "strict")))
+                assertEquals("default", strict.settings.harnessOptions["claude"]?.get("mode"))
+                assertEquals("mode" to "default", harness.sessions.single().options.last())
             }
         }
     }

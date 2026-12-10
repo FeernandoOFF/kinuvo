@@ -59,7 +59,10 @@ class AcpSession internal constructor(
             state.reference(next.sessionId.toString())
         }
         val refused = commands.withLock {
-            input.options.filter { (option, value) -> applied[option] != value }.mapNotNull { (option, value) ->
+            // An option no longer chosen goes back to the value the harness started with, when it said.
+            val dropped = (applied.keys - input.options.keys).associateWith { id -> capabilities.options.firstOrNull { it.id == id }?.current }
+            applied.keys.removeAll { dropped[it] == null && it in dropped }
+            (input.options + dropped.mapNotNull { (id, value) -> value?.let { id to it } }).filter { (option, value) -> applied[option] != value }.mapNotNull { (option, value) ->
                 try { connection.setOption(session, option, value); applied[option] = value; null }
                 catch (e: CancellationException) { throw e }
                 catch (e: Exception) { "$option=$value (${e.message})".takeIf { refusedSeen.add(Triple(session.sessionId.toString(), option, value)) } }
