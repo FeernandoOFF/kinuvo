@@ -27,6 +27,8 @@ data class ExecutionInput(
     val onSetupFailure: (suspend (Exception) -> Unit)? = null,
     /** Harness option choices, by option id, to apply before the prompt. */
     val options: Map<String, String> = emptyMap(),
+    /** The id the user message is logged under, so a queued message can be recognized after a restart. */
+    val submissionId: String? = null,
 )
 
 /** Source insertion identity; null means unavailable, never rejection or foreground completion. */

@@ -383,8 +383,10 @@ class ExecutionCoordinator(
             val input = report ?: SessionEntry.UserMessage(p.text, attachments = attachments.map { it.attachment }, voice = p.voice, submissionId = submission, action = p.action)
             val handoff = if (r.handoff != null) buildContextHandoff(log.entries(p.agentId, id).withIndex().toList(), handoffBudget(currentInput = tokens(p.text)), freshSession = true) else null
             // A native session opened by this prompt has no reference yet, so RunEnded's nativeRef may differ from this one.
-            lock.withLock { turn.runId = submission }
-            log.appendAll(p.agentId, id, listOf(SessionEntry.RunStarted(submission, kind.name.lowercase(), r.connection.id, nativeRef = r.externalSessionId)))
+            // Each attempt is its own run, so a submission delivered again after a crash is sealed again if it is cut short.
+            val runId = Uuid.random().toString()
+            lock.withLock { turn.runId = runId }
+            log.appendAll(p.agentId, id, listOf(SessionEntry.RunStarted(runId, kind.name.lowercase(), r.connection.id, nativeRef = r.externalSessionId)))
             mutate(id) { current -> current.copy(submissions = current.submissions + (submission to null), inputCheckpoint = input as? SessionEntry.UserMessage, reportCheckpoint = report) }
             log.appendAll(p.agentId, id, listOf(input))
             mutate(id) { it.copy(inputCheckpoint = null, reportCheckpoint = null) }

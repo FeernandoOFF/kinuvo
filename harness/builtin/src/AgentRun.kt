@@ -60,6 +60,7 @@ class AgentRun(
         report: SessionEntry.ToolReport?,
         inputs: List<MessageInput>,
         steering: suspend () -> List<SessionEntry>,
+        submissionId: String?,
     ): Flow<AgentEvent> = channelFlow {
         send(AgentEvent.RunStarted(runId))
         warnings.forEach { send(AgentEvent.Warning(it)) }
@@ -81,7 +82,7 @@ class AgentRun(
                 session.append(SessionEntry.Context(context))
             activation?.let { session.append(it) }
             report?.let { session.append(it) }
-            if (routine == null && (userText.isNotBlank() || attachments.isNotEmpty() || inputs.isNotEmpty())) session.append(SessionEntry.UserMessage(userText, null, attachments, voice, action = action, inputs = inputs))
+            if (routine == null && (userText.isNotBlank() || attachments.isNotEmpty() || inputs.isNotEmpty())) session.append(SessionEntry.UserMessage(userText, null, attachments, voice, submissionId = submissionId, action = action, inputs = inputs))
             val koog = AIAgent(
                 id = agent.id.value,
                 promptExecutor = model.executor,
