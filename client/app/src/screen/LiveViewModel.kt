@@ -253,13 +253,13 @@ class LiveViewModel(private val repository: ScreensRepository, private val owner
                             queued.generation, sequence++, queued.actions))
                         val result = repository.input(request)
                         check(result.applied == queued.actions.size && result.message == null) {
-                            "${result.applied}/${queued.actions.size} inputs applied. ${result.message ?: "Observe before trying again."}"
+                            "Only ${result.applied} of ${queued.actions.size} inputs went through. ${result.message.orEmpty()}".trim()
                         }
                     } catch (e: CancellationException) { throw e }
                     catch (e: Exception) {
                         inputs.clear()
                         if (queued.revision == revision && state.value.control.generation == queued.generation) {
-                            state.update { it.copy(error = "Outcome unconfirmed. Observe before trying again. ${userMessage(e.message).orEmpty()}", displayed = null) }
+                            state.update { it.copy(error = actionError(e.message), displayed = null) }
                             if (state.value.connected) attempt { reconcile(); restart() }
                         }
                     }
@@ -277,7 +277,7 @@ class LiveViewModel(private val repository: ScreensRepository, private val owner
                 var completed = false
                 try { if (version == revision) { block(); completed = true } }
                 catch (e: CancellationException) { throw e }
-                catch (e: Exception) { state.update { it.copy(error = "Outcome unconfirmed. Observe before trying again. ${userMessage(e.message).orEmpty()}", resizing = false) } }
+                catch (e: Exception) { state.update { it.copy(error = actionError(e.message), resizing = false) } }
                 finally {
                     if (version == revision) {
                         attempt {
@@ -304,3 +304,10 @@ class LiveViewModel(private val repository: ScreensRepository, private val owner
 
 fun ScreenFrame.ack() = ScreenFrameAck(subscription, epoch, sequence)
 
+private val AGENT_HINTS = Regex("""\s*(Browser (action failed|timed out); outcome may be unknown\.|Capture and inspect before continuing\.|Observe before trying again\.)""")
+
+/** A failed input or control change, worded for the person: the Agent-facing advice is dropped. */
+internal fun actionError(message: String?): String {
+    val reason = userMessage(message).orEmpty().replace(AGENT_HINTS, "").trim()
+    return if (reason.isEmpty()) "That may not have worked. Check the screen before trying again." else "That may not have worked: $reason"
+}
