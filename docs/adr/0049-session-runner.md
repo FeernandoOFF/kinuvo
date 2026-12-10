@@ -262,7 +262,7 @@ Steering keeps pull semantics. A runner-owned `SteeringSource` drains steering, 
 
 | Adapter | Accepted | TurnTerminal | Steer |
 |---|---|---|---|
-| Built-in | after the loop commits the user message | loop end, reported by the adapter itself to `binding.events`; cancel gives `Cancelled` | yes (safe-point drain) |
+| Built-in | after the loop commits the user message | loop end, reported by the adapter itself to `binding.events` (5a-1: `TurnStarted`; `Output` mirrors every Session-sink event except the turn's own `RunStarted`/`RunFinished`/`RunError`, which `TurnStarted` and `TurnTerminal` carry, so the runner never sends them twice; `TurnTerminal` without usage, exactly once, after the sink got its completion and matching it). The Session sink stays identical to the legacy path, including the cancelled `RunFinished` of a setup failure; the lane gets `Failed(message)` directly, before the caller's callback. An exception past setup gives the lane `Failed(message)` and still propagates. A lane that fails drops the event; it never fails the turn. A stopped turn still owes the lane its terminal, and `close()` is what releases a send a full lane holds. Reflection isn't submitted through a ported session (5b-4). No `Commit`: the loop writes through its store | yes (safe-point drain) |
 | ACP | the `session/prompt` response (messageId). `reducer.submitted()` is bookkeeping before the send. | the adapter reports it itself from `state_update idle` + stopReason (`AcpReducer.finish`) | from the advertised capability |
 | Remote Kinuvo | `RemoteExecution` prompt call returns | today's `activeTurn`/submission-epoch guard (`RemoteExecutionFactory.kt:138-159`), unchanged | no, until a version-gated protocol extension; matching the source runId is a later improvement |
 | KinuvoMCP decorator | lease starts on submit | wraps the lane with `binding.withEvents`; ends the lease in-band before forwarding `TurnTerminal`/`Lost` | — |
@@ -378,6 +378,7 @@ Every step keeps the CI modules and HarnessContractTest (2× `--rerun`) green.
 
 Extra gates for 5b to 5d:
 
+- 5b-1: the built-in loop still writes through its own store, not `binding.store`, so `RunStore` revocation doesn't fence it yet; `TurnTerminal` needs usage once the runner writes `RunEnded`; `SteeringSource.drain()` must never wait on the runner mailbox; revoking a port cancels the lane channel so a suspended sender is released; a failed submit is sealed by the runner, the one exception to exactly-once, and needs its own test before cutover; the runner releases the lane concurrently with the turn, not after `submit` returns (a stopped turn's terminal send waits for it), and accepts a `TurnTerminal` for a run whose `TurnStarted` it never saw (a stop during the first publish);
 - every `by` decorator (factory or session, including test fakes) overrides `open(binding)` and `submit`, or the new defaults bypass it;
 - remote polling (epoch);
 - MCP terminal-versus-tool races;

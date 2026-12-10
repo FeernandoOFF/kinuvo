@@ -8,6 +8,7 @@ import arrow.core.raise.Raise
 import arrow.core.raise.context.either
 import kinuvo.harness.Agent
 import kinuvo.harness.ExecutionBroker
+import kinuvo.harness.SessionBinding
 import kinuvo.harness.ExecutionAcceptance
 import kinuvo.harness.ExecutionInput
 import kinuvo.harness.ExecutionSession
@@ -503,6 +504,8 @@ val SubAgentsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         if (state.sessionId == parent.id && ++attempts == 1) error("Temporary factory startup failure")
                         return harness.native.open(config, registration, state, broker, scope)
                     }
+                    override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession =
+                        binding.bridge { state, broker, scope -> open(config, registration, state, broker, scope) }
                 }
                 val directory = Files.createTempDirectory("native-wake").toFile()
                 val runtime = ServerRuntime(harness, DeviceAuth(Path(directory.path, "devices.json")), serverRoutes(), nativeFactory = factory)
@@ -537,6 +540,8 @@ val SubAgentsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         }
                         return harness.native.open(config, registration, state, broker, scope)
                     }
+                    override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession =
+                        binding.bridge { state, broker, scope -> open(config, registration, state, broker, scope) }
                 }
                 val directory = Files.createTempDirectory("native-wake").toFile()
                 val runtime = ServerRuntime(harness, DeviceAuth(Path(directory.path, "devices.json")), serverRoutes(), nativeFactory = factory)
