@@ -476,6 +476,21 @@ class SubAgents internal constructor(
 
     internal suspend fun markStopped(id: SessionId) = lock.withLock { stopped += id }
 
+    /** Wakes [parent] again for children that ended before a restart and were never reported to it. */
+    internal suspend fun recoverWake(agent: AgentId, parent: SessionId) {
+        val reported = harness.store.entries(agent, parent).filterIsInstance<SessionEntry.ToolReport>()
+            .flatMap { it.children }.map { it.sessionId to (it.turnId ?: it.callId.value) }.toSet()
+        val ended = childTurns(agent, parent).filter {
+            (it.status == SubAgentStatus.Completed || it.status == SubAgentStatus.Failed) && !it.delivered && (it.sessionId to turnKey(it)) !in reported
+        }
+        if (ended.isEmpty()) return
+        lock.withLock {
+            val pending = wakes.getOrPut(parent) { mutableListOf() }
+            ended.filter { state -> pending.none { sameTurn(it, state) } }.forEach { pending += it }
+            scheduleWake(agent, parent)
+        }
+    }
+
     suspend fun cancelChildren(id: SessionId, includeSelf: Boolean = true, deletingSession: Boolean = false) {
         val children = lock.withLock {
             if (includeSelf) stopped += id

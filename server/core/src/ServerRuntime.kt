@@ -75,6 +75,8 @@ class ServerRuntime(
     private val executionFactory: ExecutionFactory? = null,
     nativeFactory: ExecutionFactory = harness.native,
     private val executionStorage: ExecutionRecoveryStore = MemoryExecutionRecovery(),
+    /** Where each Session's queued messages and pending wakes are journalled, to survive a restart. */
+    inboxJournal: InboxJournal = MemoryInboxJournal(),
     val remoteLinks: RemoteLinks = RemoteLinks(),
     remoteHarness: RemoteHarnessFactory? = null,
     private val prepareAttachment: (UploadAttachmentParams) -> UploadAttachmentParams = { it },
@@ -93,7 +95,7 @@ class ServerRuntime(
             clients.block { it.toList() }.filter { it.voiceSessionId == sessionId }.forEach { it.liveCall?.notify(text) }
         }
     }
-    private val assembly = ServerAssembly(harness, auth, name, scope, hub, executionRegistry, executionFactory, nativeFactory, executionStorage, remoteLinks, remoteHarness, prepareAttachment)
+    private val assembly = ServerAssembly(harness, auth, name, scope, hub, executionRegistry, executionFactory, nativeFactory, executionStorage, inboxJournal, remoteLinks, remoteHarness, prepareAttachment)
     private val clients = ConcurrentMutableSet<Client>()
     private val seq = AtomicLong(0)
     private val runs = assembly.runs
@@ -144,6 +146,7 @@ class ServerRuntime(
             assembly.workflows.recover()
             external.reload()
             external.recover()
+            assembly.dispatch.recoverInbox()
             harness.log.recoverOrphanedToolCalls(external::owns)
             scope.launch { harness.usage.filterNotNull().collect { broadcast(Api.Usage, it) } }
             harness.log.onChange { if (!it.hidden) broadcast(Api.SessionChanged, it) }

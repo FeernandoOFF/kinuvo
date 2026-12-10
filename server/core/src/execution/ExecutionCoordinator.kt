@@ -208,7 +208,7 @@ class ExecutionCoordinator(
             !readiness.online -> CapabilityState.unavailable(readiness.reason ?: "Check connection", readiness.reasonCode ?: "checking")
             else -> CapabilityState()
         }
-        return SessionCapabilities(seq, server, availability, tools = tools, attachments = support?.supportedMimeTypes.orEmpty().associateWith { availability }, execution = saved?.support)
+        return SessionCapabilities(seq, server, availability, tools = tools, queue = true, attachments = support?.supportedMimeTypes.orEmpty().associateWith { availability }, execution = saved?.support)
     }
 
     suspend fun restore(agentId: AgentId) { lock.withLock { records.values.filter { it.agentId == agentId && it.archived } }.forEach { saved -> mutate(saved.sessionId) { it.copy(archived = false) } } }

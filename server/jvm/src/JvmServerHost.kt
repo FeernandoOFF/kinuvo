@@ -6,6 +6,7 @@ import kinuvo.gateways.mcp.McpListener
 import kinuvo.gateways.mcp.McpExecutionFactory
 import kotlinx.coroutines.*
 import kinuvo.server.execution.ExecutionStorage
+import kinuvo.server.execution.FileInboxJournal
 import kinuvo.server.execution.remoteLinks
 import kinuvo.server.execution.serverToolAgent
 import kinuvo.client.TailcatForwarder
@@ -36,7 +37,7 @@ class JvmServerHost(val harness: JvmAgentRuntime, val auth: DeviceAuth = DeviceA
         remoteLinks = links, remoteHarness = { RemoteExecutionFactory(links::link, harness.serverId, it, forwarder, links::tunnel) }, security = security, prepareAttachment = ::prepareAttachment, keepAwake = activity::hold,
         executionRegistry = executionStorage.registry, executionFactory = McpExecutionFactory(AcpExecutionFactory(persistAttachment = ::persistExecutionAttachment, autoApprove = { registration, session, kind ->
             harness.composer.autoApproveHarness(registration.serverToolAgent(), session, kind)
-        }), harness, mcpAccess, { mcpListener.url }), executionStorage = executionStorage)
+        }), harness, mcpAccess, { mcpListener.url }), executionStorage = executionStorage, inboxJournal = FileInboxJournal(harness.files.home))
     private suspend fun persistExecutionAttachment(state: ExecutionState, data: AttachmentData) = runtime.persistExecutionAttachment(state, data)
     private val listener = NetworkListener(runtime, auth, network)
     private var tailcatListener: NetworkListener? = null

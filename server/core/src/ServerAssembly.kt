@@ -40,6 +40,7 @@ internal class ServerAssembly(
     private val executionFactory: ExecutionFactory?,
     nativeFactory: ExecutionFactory,
     executionStorage: ExecutionRecoveryStore,
+    private val inboxJournal: InboxJournal,
     val remoteLinks: RemoteLinks,
     remoteHarness: RemoteHarnessFactory?,
     prepareAttachment: (UploadAttachmentParams) -> UploadAttachmentParams,
@@ -91,7 +92,8 @@ internal class ServerAssembly(
     val logins = ProviderLogins(harness.modelProviders, scope) { hub.broadcast(Api.ProvidersChanged, it); hub.changedCapabilities() }
     private val reflector = Reflector(harness, scope, runs::isActive)
     val dispatch: AgentExecution = AgentExecution(executions, external,
-        NativeExecution(harness, runs, scope, { admin.agent(it) }, { hub.capabilities }, reflector::ran) { sessionId, text -> hub.notifyVoice(sessionId, text) }, executionManagement, runs, harness.log, harness, workflows::submitSurface)
+        NativeExecution(harness, runs, scope, { admin.agent(it) }, { hub.capabilities }, reflector::ran, reported = { sessionId, text -> hub.notifyVoice(sessionId, text) }, journal = inboxJournal),
+        executionManagement, runs, harness.log, harness, workflows::submitSurface, inboxJournal, scope)
     val dispatcher = TaskDispatcher(harness, runs, scope)
     private val sessions = SessionService(harness, admin, external)
     private val routines = RoutineService(harness, admin, sessions) { hub.scheduling }
@@ -111,7 +113,7 @@ internal class ServerAssembly(
     val services = ServerServices(harness, auth, admin, execution, dispatch, sessions, teams, routines, workflows, browserAccess, voice, reflectionReview, logins, notifications, harness.log, harness.knowledge, harness.tasks, harness.artifacts, harness.mcp, harness.secrets, harness.computers, harness, prepareAttachment, hub::changedCapabilities)
 
     init {
-        runObservers.register(subAgents.observer, teams.observer)
+        runObservers.register(subAgents.observer, teams.observer, dispatch.observer)
         harness.browser?.authorize { owner ->
             throwing<ServerError, Unit> {
                 val agent = browserAccess.validate(owner)
