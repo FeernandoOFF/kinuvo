@@ -69,8 +69,10 @@ internal class ServerAssembly(
         { _, answer -> dispatch.answer(answer) },
         { _, id -> if (external.owns(SessionId(id))) external.discard(SessionId(id)) else dispatch.stop(SessionId(id)) })
     private val executionManagement = Mutex()
+    /** Told of every run, built-in or external, in the order registered at the end of assembly. */
+    private val runObservers = RunObservers()
     val external = ExecutionCoordinator(executions, installedFactory, scope, harness.log, executionStorage,
-        resolve = { harness.attachments.download(it) }, readinessChanged = { catalogChanged() }, toolCatalog = harness.composer::externalTools)
+        resolve = { harness.attachments.download(it) }, readinessChanged = { catalogChanged() }, toolCatalog = harness.composer::externalTools, observers = runObservers)
     suspend fun persistExecutionAttachment(state: ExecutionState, data: AttachmentData): Attachment {
         external.currentStateOwner(state)
         require(attachmentMimeType(data.attachment.name) == data.attachment.mimeType) { "Output filename and MIME differ" }
@@ -79,7 +81,7 @@ internal class ServerAssembly(
         }
     }
     val screenBudget = ScreenBudget()
-    val runs = Runs(harness.log, scope, nativeFactory)
+    val runs = Runs(harness.log, scope, nativeFactory, runObservers)
     val devicePush = devicePush(auth, harness.serverId)
     val notifications = Notifications(harness, scope, runs::routine, { external.registrationOrArchived(AgentId(it))?.name }, devicePush)
     val workflows: Workflows = Workflows(harness, runs, scope, { hub.broadcast(Api.WorkflowsChanged, it) }, { hub.broadcast(Api.WorkflowRunChanged, it) }, stopSession = { dispatch.stop(it) }, wakeScheduler = { scheduler.wakeUp() }).also { harness.workflows = it }
@@ -89,7 +91,7 @@ internal class ServerAssembly(
     val logins = ProviderLogins(harness.modelProviders, scope) { hub.broadcast(Api.ProvidersChanged, it); hub.changedCapabilities() }
     private val reflector = Reflector(harness, scope, runs::isActive)
     val dispatch: AgentExecution = AgentExecution(executions, external,
-        NativeExecution(harness, runs, scope, { admin.agent(it) }, { hub.capabilities }, reflector::ran) { sessionId, text -> hub.notifyVoice(sessionId, text) }, executionManagement, runs, harness.log, harness).also { it.workflowSurface = workflows::submitSurface }
+        NativeExecution(harness, runs, scope, { admin.agent(it) }, { hub.capabilities }, reflector::ran) { sessionId, text -> hub.notifyVoice(sessionId, text) }, executionManagement, runs, harness.log, harness, workflows::submitSurface)
     val dispatcher = TaskDispatcher(harness, runs, scope)
     private val sessions = SessionService(harness, admin, external)
     private val routines = RoutineService(harness, admin, sessions) { hub.scheduling }
@@ -101,14 +103,15 @@ internal class ServerAssembly(
         hub.changedCapabilities()
     }
     private val subAgents = SubAgents(harness, dispatch, scope, execution::agents).also {
-        harness.subAgents = it; dispatch.subAgents = it; dispatch.onFinish(it::finish)
+        harness.subAgents = it; dispatch.subAgents = it
     }
     private val teams = Teams(harness, dispatch, scope, dispatch::join, execution::agents) { hub.broadcast(Api.TeamChanged, it) }.also { teams ->
-        harness.teams = teams; dispatch.onFinish { _, session, cancelled, error -> teams.finished(session, cancelled, error) }
+        harness.teams = teams
     }
     val services = ServerServices(harness, auth, admin, execution, dispatch, sessions, teams, routines, workflows, browserAccess, voice, reflectionReview, logins, notifications, harness.log, harness.knowledge, harness.tasks, harness.artifacts, harness.mcp, harness.secrets, harness.computers, harness, prepareAttachment, hub::changedCapabilities)
 
     init {
+        runObservers.register(subAgents.observer, teams.observer)
         harness.browser?.authorize { owner ->
             throwing<ServerError, Unit> {
                 val agent = browserAccess.validate(owner)

@@ -37,26 +37,13 @@ class AgentExecution(
     private val runs: Runs,
     private val log: SessionLog,
     private val harness: AgentRuntime,
+    private val workflowSurface: suspend (AgentId, SessionId, SurfaceAction) -> Boolean = { _, _, _ -> false },
 ) : ExecutionDispatch {
-    var workflowSurface: suspend (AgentId, SessionId, SurfaceAction) -> Boolean = { _, _, _ -> false }
     var subAgents: SubAgents? = null
-    private val finishListeners = mutableListOf<suspend (AgentId, SessionId, Boolean, String?) -> Unit>()
 
     init {
-        external.onFinish = ::finished
         native.takeRetryWakes = { subAgents?.takeRetryWakes(it).orEmpty() }
-        runs.onBegin = { agent, id, kind -> subAgents?.begin(agent, id, kind) }
-        runs.onCancel = { subAgents?.cancelChildren(it) }
-        runs.onFinish { agent, id, cancelled ->
-            finished(agent, id, cancelled, (log.completion(id) as? AgentEvent.RunError)?.message)
-        }
     }
-
-    private suspend fun finished(agent: AgentId, id: SessionId, cancelled: Boolean, error: String?) {
-        finishListeners.forEach { it(agent, id, cancelled, error) }
-    }
-
-    internal fun onFinish(listener: suspend (AgentId, SessionId, Boolean, String?) -> Unit) { finishListeners += listener }
 
     suspend fun join(id: SessionId) = if (external.owns(id)) external.join(id) else runs.join(id)
 
@@ -78,9 +65,7 @@ class AgentExecution(
                     val wake = take() ?: return
                     try {
                         external.send(SendParams(agent, id, wake.report.content), wake.saved,
-                            onRejected = { restore(wake, it) }, onStopped = { restore(wake, null) }, onBegin = {
-                            subAgents?.begin(agent, id, Runs.Kind.Wake)
-                        }, kind = Runs.Kind.Wake.name.lowercase())
+                            onRejected = { restore(wake, it) }, onStopped = { restore(wake, null) }, kind = Runs.Kind.Wake)
                     } catch (e: Exception) {
                         withContext(NonCancellable) { restore(wake, e) }
                         throw e
@@ -139,7 +124,7 @@ class AgentExecution(
         if (session != null && action != null && workflowSurface(params.agentId, session, action))
             return SendResult(session, RunId(Uuid.random().toString()), params.text)
         return if (registry.registration(params.agentId) != null) management.withLock {
-            external.send(params, null, onBegin = { id -> subAgents?.begin(params.agentId, id, kind) }, kind = kind.name.lowercase())
+            external.send(params, null, kind = kind)
         }
         else native.send(params, catalogs, kind, onEvent)
     }

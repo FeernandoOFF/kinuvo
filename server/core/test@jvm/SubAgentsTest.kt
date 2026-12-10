@@ -348,7 +348,9 @@ val SubAgentsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 TestServer.start(scenario = { agent = agent("work") { it.copy(approvals = "full") } }).use { server ->
                     val parent = server.startSession(agent.id)
                     val children = server.harness.subAgents!!
-                    val runs = Runs(server.harness.log, this, server.harness.native).also { it.onBegin = children::begin }
+                    val runs = Runs(server.harness.log, this, server.harness.native, RunObservers().apply { register(object : RunObserver {
+                        override suspend fun started(agent: AgentId, session: SessionId, kind: Runs.Kind) = children.begin(agent, session, kind)
+                    }) })
                     val background = listOf(Runs.Kind.Report, Runs.Kind.Task)
                     repeat(32) { children.consume(parent.id) }
                     for (kind in background) runs.start(agent, parent.id, ExecutionInput("background turn"), kind = kind).job.join()

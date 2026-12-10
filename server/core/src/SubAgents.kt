@@ -54,6 +54,13 @@ class SubAgents internal constructor(
     private val activationLimit: Int = 64,
 ) {
     var onBudgetExhausted: suspend (SessionId) -> Unit = {}
+
+    /** Links each run to its parent's children: a stopped parent cancels them and an ended child wakes its parent. */
+    val observer = object : RunObserver {
+        override suspend fun started(agent: AgentId, session: SessionId, kind: Runs.Kind) = begin(agent, session, kind)
+        override suspend fun cancelled(session: SessionId) = cancelChildren(session)
+        override suspend fun ended(agent: AgentId, session: SessionId, cancelled: Boolean, error: String?) = finish(agent, session, cancelled, error)
+    }
     private class Budget(var left: Int)
     private val lock = Mutex()
     private val delivering = mutableSetOf<SessionId>()

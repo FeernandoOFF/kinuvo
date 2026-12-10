@@ -181,6 +181,11 @@ class Teams internal constructor(
         turn.job?.start()
     }
 
+    /** Settles the member turn that ran in a Session once its run ends. */
+    val observer = object : RunObserver {
+        override suspend fun ended(agent: AgentId, session: SessionId, cancelled: Boolean, error: String?) { finished(session, cancelled, error) }
+    }
+
     suspend fun finished(session: SessionId, cancelled: Boolean, error: String?) = lock.withLock {
         turns.values.firstOrNull { it.member?.sessionId == session }?.let {
             if (cancelled) it.job?.cancel() else { it.failure = error; it.done.complete(Unit) }
