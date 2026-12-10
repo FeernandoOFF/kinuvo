@@ -129,6 +129,8 @@ class ExecutionCoordinator(
                     log.appendAll(r.agentId, r.sessionId, listOf(SessionEntry.Notice("interrupted:${r.generation}", "execution_interrupted", "Execution ended before this output could be confirmed.", r.draft)))
                     r = r.copy(draft = emptyList())
                 }
+                // External Agents' Sessions aren't among the Store's Agents, so their runs are sealed here.
+                log.endInterruptedRuns(r.agentId, r.sessionId)
                 save(r.copy(lost = true))
                 log.publish(r.agentId, r.sessionId, AgentEvent.ExecutionPhaseChanged(ExecutionPhase.Lost))
             } catch (e: CancellationException) { throw e }

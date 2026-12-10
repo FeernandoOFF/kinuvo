@@ -404,12 +404,18 @@ class SessionLog(
                     for (call in orphaned)
                         append(agent.id, info.id, SessionEntry.ToolResult(call.id, call.name, "The Server restarted before this tool call finished.", isError = true, identity = call.identity))
                 }
-                val ended = entries.filterIsInstance<SessionEntry.RunEnded>().mapTo(mutableSetOf()) { it.runId }
-                val unfinished = entries.filterIsInstance<SessionEntry.RunStarted>().filter { it.runId !in ended }
-                if (unfinished.isNotEmpty())
-                    appendAll(agent.id, info.id, unfinished.map { SessionEntry.RunEnded(it.runId, RunEndOutcome.Failed("interrupted")) })
+                endInterruptedRuns(agent.id, info.id, entries)
             }
         }
+    }
+
+    /** Ends each run of [sessionId] without its [SessionEntry.RunEnded] as interrupted, e.g. at startup. */
+    suspend fun endInterruptedRuns(agentId: AgentId, sessionId: SessionId, entries: List<SessionEntry>? = null) {
+        val all = entries ?: store.entries(agentId, sessionId)
+        val ended = all.filterIsInstance<SessionEntry.RunEnded>().mapTo(mutableSetOf()) { it.runId }
+        val unfinished = all.filterIsInstance<SessionEntry.RunStarted>().filter { it.runId !in ended }
+        if (unfinished.isNotEmpty())
+            appendAll(agentId, sessionId, unfinished.map { SessionEntry.RunEnded(it.runId, RunEndOutcome.Failed("interrupted"), nativeRef = it.nativeRef) })
     }
 
     /** Sends [subscriber] a [SessionSnapshot] with the entries from [after] on (or the last [limit]), then keeps it subscribed. */
