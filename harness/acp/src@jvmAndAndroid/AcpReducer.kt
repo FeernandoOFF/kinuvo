@@ -22,6 +22,8 @@ internal class AcpReducer(private val state: ExecutionState,
     private val attachments = mutableMapOf<Pair<String, String>, Attachment>()
     private val serverTools = mutableSetOf<String>()
     private val tools = mutableMapOf<String, JsonObject>()
+    /** The tool call each display terminal belongs to, by terminal id. */
+    private val terminals = mutableMapOf<String, String>()
     private val finalized = mutableMapOf<Pair<String, String>, JsonObject>()
     private val currentSources = mutableMapOf<Pair<String, String>, JsonObject>()
     private fun id(source: String) = "${state.generation}:$turn:$source"
@@ -56,6 +58,14 @@ internal class AcpReducer(private val state: ExecutionState,
                 "requires_action" -> { start(); sink.publish(AgentEvent.ExecutionPhaseChanged(ExecutionPhase.RequiresAction)) }
                 "idle" -> if (active) finish(phase.string("stopReason"))
             }
+            return@withLock
+        }
+        if (kind == "terminal_update") {
+            val code = ((raw["exitStatus"] as? JsonObject)?.get("exitCode") as? JsonPrimitive)?.intOrNull ?: return@withLock
+            val source = terminals[raw.string("terminalId")] ?: return@withLock
+            tools[source] = JsonObject(tools[source].orEmpty() + ("exitCode" to JsonPrimitive(code)))
+            val local = SessionEntryIdentity("tool_result", id(source))
+            (entries[local] as? SessionEntry.ToolResult)?.let { if (active) put(it.copy(exitCode = code)) }
             return@withLock
         }
         if (kind == "compaction_update") {
@@ -105,6 +115,9 @@ internal class AcpReducer(private val state: ExecutionState,
                 JsonObject(fields + ("content" to JsonArray(content + listOfNotNull(raw["content"]))))
             } else JsonObject(fields)
             tools[source] = merged
+            (merged["content"] as? JsonArray ?: JsonArray(listOfNotNull(merged["content"]))).forEach { item ->
+                (item as? JsonObject)?.takeIf { it.string("type") == "terminal" }?.string("terminalId")?.let { terminals[it] = source }
+            }
             val toolKind = merged.toolKind()
             val files = (merged["locations"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonObject)?.string("path") }
             put(SessionEntry.ToolCall(ToolCallId(local), merged.string("title") ?: "Tool", merged["rawInput"]?.toString().orEmpty(), kind = toolKind, files = files))
@@ -242,7 +255,11 @@ private fun JsonObject.toolKind(): ToolKind? = when (string("kind")) {
     else -> ToolKind.Other
 }
 
-private fun JsonObject.exitCode(): Int? = (get("rawOutput") as? JsonObject)?.let { it["exitCode"] ?: it["exit_code"] }?.let { (it as? JsonPrimitive)?.intOrNull }
+private fun JsonObject.exitCode(): Int? = listOfNotNull(
+    get("exitCode"),
+    ((get("_meta") as? JsonObject)?.get("terminal_exit") as? JsonObject)?.get("exit_code"),
+    (get("rawOutput") as? JsonObject)?.let { it["exitCode"] ?: it["exit_code"] },
+).firstNotNullOfOrNull { (it as? JsonPrimitive)?.intOrNull }
 
 internal fun JsonObject.string(key: String) = (get(key) as? JsonPrimitive)?.contentOrNull
 private fun text(content: JsonElement?): String = when (content) {
