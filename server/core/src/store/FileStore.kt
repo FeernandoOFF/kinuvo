@@ -252,6 +252,14 @@ class FileStore(
         }
     }
 
+    override suspend fun replaceFrom(agentId: AgentId, sessionId: SessionId, from: Int, tail: List<SessionEntry>) = lock.withLock {
+        val file = file(agentId, sessionId)
+        require(from >= 0)
+        val next = readEntries(file, sessionId).take(from) + tail.map { it.withWrittenAt(it.writtenAt ?: clock()) }
+        writeAtomically(file, encode(next))
+        remember(file, digestOf(next))
+    }
+
     private fun load(id: String): Agent {
         return Agent(AgentId(id), files.doc(AgentId(id), AgentDoc.Identity).readTextOrNull()?.let(::identityName) ?: id, files.agentConfig(AgentId(id)))
     }

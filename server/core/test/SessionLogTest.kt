@@ -321,6 +321,27 @@ val SessionLogTest by testSuite(testConfig = TestConfig.testScope(false)) {
         assertEquals(SessionChange.Entry(high, entries.last()), updates.last())
     }
 
+    test("discarded runs keep their records and windows still reach recent messages") {
+        val fixture = RuntimeFixture()
+        val log = SessionLog(fixture.store)
+        val agent = fixture.agent.id
+        val session = log.createSession(agent, "").id
+        log.append(agent, session, SessionEntry.UserMessage("keep"))
+        repeat(40) { n ->
+            val before = log.entries(agent, session).size
+            log.appendAll(agent, session, listOf(SessionEntry.RunStarted("r$n", "routine", "kinuvo"), SessionEntry.UserMessage("silent $n"), SessionEntry.AssistantMessage("nothing"), SessionEntry.RunEnded("r$n", kinuvo.protocol.session.RunEndOutcome.Completed)))
+            log.discardSilentRun(agent, session, before)
+        }
+        val entries = log.entries(agent, session)
+        assertEquals(80, entries.count { it is SessionEntry.RunStarted || it is SessionEntry.RunEnded })
+        assertTrue(entries.none { it is SessionEntry.UserMessage && it.text.startsWith("silent") })
+        val updates = mutableListOf<SessionChange>()
+        log.subscribe(agent, session, null, 1) { updates += it.change; true }
+        val snapshot = (updates.first() as SessionChange.Snapshot).snapshot
+        assertTrue(snapshot.entries.any { it is SessionEntry.UserMessage && it.text == "keep" })
+        assertTrue(log.history(agent, session, entries.size, 1).any { (it.entry as? SessionEntry.UserMessage)?.text == "keep" })
+    }
+
     test("startup ends runs a restart interrupted, on either path") {
         val fixture = RuntimeFixture()
         val log = SessionLog(fixture.store)
@@ -341,10 +362,10 @@ val SessionLogTest by testSuite(testConfig = TestConfig.testScope(false)) {
             val truncating = CompletableDeferred<Unit>()
             val resume = CompletableDeferred<Unit>()
             val store = object : Store by files {
-                override suspend fun truncate(agentId: AgentId, sessionId: SessionId, size: Int) {
+                override suspend fun replaceFrom(agentId: AgentId, sessionId: SessionId, from: Int, tail: List<SessionEntry>) {
                     truncating.complete(Unit)
                     resume.await()
-                    files.truncate(agentId, sessionId, size)
+                    files.replaceFrom(agentId, sessionId, from, tail)
                 }
             }
             val log = SessionLog(store)
@@ -362,7 +383,7 @@ val SessionLogTest by testSuite(testConfig = TestConfig.testScope(false)) {
             resume.complete(Unit)
             cleanup.await()
             change.await()
-            assertEquals((before + SessionEntry.Discarded() + SessionEntry.Discarded() + first + latest).map { it.withWrittenAt(null) }, log.entries(agent.id, session).map { it.withWrittenAt(null) })
+            assertEquals((before + SessionEntry.Discarded() + first + latest).map { it.withWrittenAt(null) }, log.entries(agent.id, session).map { it.withWrittenAt(null) })
             assertEquals(latest.settings, log.session(agent.id, session).settings)
         }
     }

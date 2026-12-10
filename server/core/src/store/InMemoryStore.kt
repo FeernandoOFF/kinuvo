@@ -113,5 +113,12 @@ class InMemoryStore(private val clock: () -> Long = { Clock.System.now().toEpoch
         Unit
     }
 
+    override suspend fun replaceFrom(agentId: AgentId, sessionId: SessionId, from: Int, tail: List<SessionEntry>) = lock.withLock {
+        validate(agentId, sessionId)
+        require(from >= 0)
+        sessions[sessionId]?.let { while (it.size > from) it.removeAt(it.size - 1); it.addAll(tail) }
+        Unit
+    }
+
     private fun unsupported(): Nothing = throw UnsupportedOperationException("InMemoryStore only keeps Sessions")
 }

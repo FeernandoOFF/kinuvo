@@ -3,6 +3,7 @@ package kinuvo.server
 import kinuvo.server.store.Store
 import kinuvo.protocol.session.AgentEvent
 import kinuvo.protocol.session.RunEndOutcome
+import kinuvo.protocol.session.isRecord
 import kinuvo.protocol.session.LiveState
 import kinuvo.protocol.approval.PendingInteraction
 import kinuvo.protocol.execution.ExecutionPhase
@@ -193,8 +194,9 @@ class SessionLog(
     }
 
     /**
-     * Drops entries from [size] on, leaving [SessionEntry.Discarded] in their place so positions never repeat, and
-     * sends subscribers a fresh snapshot, since the entries they hold changed.
+     * Discards the conversation from [size] on: each entry becomes [SessionEntry.Discarded] in one write, so positions
+     * never repeat, except run and decision records, Details and (with [keepSettings]) Settings, which stay where they
+     * are. Subscribers get a fresh snapshot, since the entries they hold changed.
      */
     override suspend fun truncate(agentId: AgentId, sessionId: SessionId, size: Int) = lock.withLock {
         truncate(agentId, sessionId, size, false)
@@ -205,15 +207,12 @@ class SessionLog(
     }
 
     private suspend fun truncate(agentId: AgentId, sessionId: SessionId, size: Int, keepSettings: Boolean) {
-        val dropped = store.entries(agentId, sessionId).drop(size)
-        val kept = listOfNotNull(
-            dropped.filterIsInstance<SessionEntry.Settings>().lastOrNull()?.takeIf { keepSettings },
-            dropped.filterIsInstance<SessionEntry.Details>().lastOrNull(),
-        )
         val at = clock()
-        store.truncate(agentId, sessionId, size)
-        store.appendAll(agentId, sessionId, dropped.map { SessionEntry.Discarded(at) })
-        kept.forEach { store.append(agentId, sessionId, it) }
+        val tail = store.entries(agentId, sessionId).drop(size).map {
+            if (it.isRecord || it is SessionEntry.Details || keepSettings && it is SessionEntry.Settings || it is SessionEntry.Discarded) it
+            else SessionEntry.Discarded(at)
+        }
+        store.replaceFrom(agentId, sessionId, size, tail)
         val entries = store.entries(agentId, sessionId)
         counts[sessionId] = entries.size
         subscribers[sessionId]?.toList()?.forEach { send(agentId, sessionId, entries, null, RESYNC_LIMIT, it) }
@@ -405,7 +404,8 @@ class SessionLog(
 
     /** The Snapshot and Continued frames that catch a client up from [after]; the lock must be held. */
     private fun catchUp(sessionId: SessionId, entries: List<SessionEntry>, after: Int?, limit: Int): List<SessionChange> {
-        val from = if (after == null || after > entries.size || entries.size - after > limit) maxOf(0, entries.size - limit) else after
+        val start = windowStart(entries, entries.size, limit)
+        val from = if (after == null || after > entries.size || after < start) start else after
         if (after != null && from != after) logger.info { "session.resync session=${sessionId.value} after=$after entries=${entries.size} from=$from" }
         val children = entries.filterIsInstance<SessionEntry.Notice>().filterNot { it.code == "sub_agent_delivery" }
             .mapNotNull { it.child?.forClient() }.associateBy { it.sessionId }
@@ -482,7 +482,7 @@ class SessionLog(
         // Reads the whole file for one page; a DB fetches just the range.
         val entries = store.entries(agentId, sessionId)
         val to = before.coerceIn(0, entries.size)
-        val from = maxOf(0, to - limit)
+        val from = windowStart(entries, to, limit)
         return entries.subList(from, to).mapIndexed { i, entry -> SessionChange.Entry(from + i, entry.forClient()) }
     }
 
@@ -511,6 +511,14 @@ class SessionLog(
     private companion object {
         const val RESYNC_LIMIT = 100
     }
+}
+
+/** Where a window ending at [end] starts so it holds [limit] entries a client shows, or all there are. */
+private fun windowStart(entries: List<SessionEntry>, end: Int, limit: Int): Int {
+    var shown = 0
+    var i = end
+    while (i > 0 && shown < limit) { i--; if (entries[i] !is SessionEntry.Discarded && !entries[i].isRecord) shown++ }
+    return i
 }
 
 internal fun SubAgentState.forClient() = if (private && !delivered && result != null) copy(result = null) else this

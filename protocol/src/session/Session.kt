@@ -282,6 +282,10 @@ private class UnknownEntryWriter(kind: String) : SerializationStrategy<SessionEn
         (encoder as JsonEncoder).encodeJsonElement(JsonObject((value as SessionEntry.Unknown).raw - "type"))
 }
 
+/** Run and decision records: kept through truncation, never shown or sent to a model. */
+val SessionEntry.isRecord: Boolean
+    get() = this is SessionEntry.RunStarted || this is SessionEntry.RunEnded || this is SessionEntry.InteractionResolved
+
 @Serializable
 sealed interface RunEndOutcome {
     @Serializable @SerialName("completed") data object Completed : RunEndOutcome
