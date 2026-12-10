@@ -551,6 +551,7 @@ class SessionLog(
 /** Whether chats show [this]; entries it leaves out (as the client renders them) don't count toward a window's limit. */
 private val SessionEntry.shownInChat get() = !isRecord && when (this) {
     is SessionEntry.Notice -> child == null
+    is SessionEntry.ReflectionReview -> !result?.proposals.isNullOrEmpty()
     is SessionEntry.Discarded, is SessionEntry.Context, is SessionEntry.Started, is SessionEntry.Settings, is SessionEntry.Details,
     is SessionEntry.Measurement, is SessionEntry.Outcome, is SessionEntry.ContextHandoff, is SessionEntry.Unknown -> false
     else -> true
