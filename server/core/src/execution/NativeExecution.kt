@@ -175,6 +175,8 @@ class NativeExecution(
                                 }
                             }
                         }
+                        // A claim left by a failed settle: its run is over, so the log tells whether it took it.
+                        if (inbox.claims(session).isNotEmpty()) inbox.agent(session)?.let { inbox.reconcile(session, harness.store.entries(it, session)) { p -> p.retried() } }
                         val next = inbox.take(session) ?: return@withLock false
                         val id = next.message.id
                         val agent = next.message.params.agentId
@@ -220,7 +222,7 @@ class NativeExecution(
                 withContext(NonCancellable) {
                     deliveryLock.withLock {
                         pumping.remove(session)
-                        if (!closing && (inbox.hasWake(session) || (!inbox.paused(session) && session !in blocked && inbox.hasQueued(session)))) pump(session)
+                        if (!closing && (inbox.hasWake(session) || inbox.claims(session).isNotEmpty() || (!inbox.paused(session) && session !in blocked && inbox.hasQueued(session)))) pump(session)
                     }
                 }
             }

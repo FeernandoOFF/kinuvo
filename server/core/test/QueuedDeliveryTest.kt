@@ -30,12 +30,14 @@ private class QueuedDeliveryTestFixture {
     /** When set, opening a run's execution waits for it, to stop the run while it is still being set up. */
     var opening: CompletableDeferred<Unit>? = null
     val openingStarted = CompletableDeferred<Unit>()
-    /** A journal whose writes fail while [failing]. */
+    /** A journal whose writes fail while [failing], or for records [failsFor] picks. */
     @Volatile var failing = false
+    @Volatile var failsFor: (InboxRecord) -> Boolean = { false }
+    @Volatile var failed = 0
     val journal = object : InboxJournal {
         val inner = MemoryInboxJournal()
         override fun load() = inner.load()
-        override fun save(record: InboxRecord) { check(!failing) { "Disk full" }; inner.save(record) }
+        override fun save(record: InboxRecord) { if (failing || failsFor(record)) { failed++; error("Disk full") }; inner.save(record) }
         override fun delete(agentId: AgentId, sessionId: SessionId) { check(!failing) { "Disk full" }; inner.delete(agentId, sessionId) }
     }
     var retry = DeliveryRetry()
@@ -333,6 +335,26 @@ val QueuedDeliveryTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     failing = false
                     assertEquals("waiting", started.receive())
                     release.send(Unit)
+                }
+            }
+        }
+
+        test("a claim whose put-back couldn't be journalled is delivered once the journal recovers, without a new send") {
+            with(it) {
+                managed = true
+                ready = false
+                retry = DeliveryRetry(first = 5, cap = 10, slow = 200, failures = 100)
+                failsFor = { r -> r.queued.any { !it.claimed } }
+                exercise { native, started, release, runs, session ->
+                    native.recover(InboxRecord(agent, session, listOf(InboxMessage("later", SendParams(agent, session, "later"), "User"))), emptyList())
+                    withTimeout(5_000) { while (failed < 3) delay(10) }
+                    assertTrue(journal.load().single().queued.single().claimed)
+                    ready = true
+                    failsFor = { false }
+                    assertEquals("later", started.receive())
+                    release.send(Unit)
+                    runs.join(session)
+                    withTimeout(5_000) { while (journal.load().isNotEmpty()) delay(10) }
                 }
             }
         }

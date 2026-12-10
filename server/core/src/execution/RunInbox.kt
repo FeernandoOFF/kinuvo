@@ -210,13 +210,13 @@ class RunInbox<T, W>(private val journal: InboxJournal) {
         box.written = record
     } }
 
-    /** Settles [session]'s journal against its [log]: claims its runs took are acked, the rest queued again reported results forgotten. */
-    fun reconcile(session: SessionId, log: List<SessionEntry>) {
+    /** Settles [session]'s journal against its [log]: claims its runs took are acked, the rest queued again under [retry], reported results forgotten. */
+    fun reconcile(session: SessionId, log: List<SessionEntry>, retry: (T) -> T = { it }) {
         val reported = reportedChildren(log)
         change(null, session, create = false) {
             val (taken, lost) = claimed.partition { settled(log, it.message.id) }
             claimed.removeAll(taken + lost)
-            queued.addAll(0, lost)
+            queued.addAll(0, lost.map { Queued(it.message, it.display, it.payload?.let(retry)) })
             children -= reported
         }
     }

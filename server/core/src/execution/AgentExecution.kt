@@ -184,6 +184,8 @@ class AgentExecution(
                         }
                         // A lost or closed execution keeps its queue until it is resumed.
                         // TODO(PR5): resume a lost external Session by itself when queued input waits for it.
+                        // A claim left by a failed settle: its send is over, so the log tells whether its run took it.
+                        if (inbox.claims(id).isNotEmpty()) harness.store.entries(agent, id).let { delivery.withLock { inbox.reconcile(id, it); publishQueue(agent, id) } }
                         if (!ready(id)) return@withLock false
                         admission.withLock {
                             val next = delivery.withLock { inbox.take(id)?.also { publishQueue(agent, id) } } ?: return@withLock false
@@ -219,7 +221,7 @@ class AgentExecution(
                 withContext(NonCancellable) {
                     delivery.withLock {
                         pumping.remove(id)
-                        if (!closing && (inbox.hasWake(id) || (!inbox.paused(id) && inbox.hasQueued(id) && ready(id)))) pump(agent, id)
+                        if (!closing && (inbox.hasWake(id) || inbox.claims(id).isNotEmpty() || (!inbox.paused(id) && inbox.hasQueued(id) && ready(id)))) pump(agent, id)
                     }
                 }
             }
