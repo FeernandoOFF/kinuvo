@@ -42,7 +42,7 @@ class ExecutionState(
     suspend fun hasStartedTool(): Boolean = lock.withLock { toolStarted }
 
     /** Prompt acceptance has no completion semantics. */
-    suspend fun reference(id: String) = lock.withLock { requireActive(); state = state.copy(externalSessionId = id); changed(state) }
+    suspend fun reference(id: String?) = lock.withLock { requireActive(); state = state.copy(externalSessionId = id); changed(state) }
 
     suspend fun begin() = lock.withLock {
         check(state.phase == ExecutionPhase.Idle) { "Execution is not idle" }

@@ -92,7 +92,7 @@ val AcpCoordinatorTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 }
             }
         }
-        test("a resumed session whose mode can't be reset is replaced by a fresh one") {
+        test("a resumed session whose mode can't be reset is never prompted again") {
             with(it) {
                 val dir = temporaryDirectories.create("kinuvo-acp-mode-reset")
                 val script = dir.resolve("mock.py")
@@ -122,12 +122,11 @@ val AcpCoordinatorTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     session = withTimeout(10_000) { AcpExecutionFactory().open(config, AgentRegistration(AgentId("external"), "External", "mock", cwd = dir.toString()), state, ExecutionBroker(state), scope) }
                     withTimeout(10_000) {
                         session.prompt(ExecutionInput("loose", options = mapOf("mode" to "bypass")))
-                        session.prompt(ExecutionInput("strict"))
+                        assertFailsWith<ExecutionRejected> { session.prompt(ExecutionInput("strict")) }
                     }
                     val calls = Files.readAllLines(trace).filter { it.startsWith("session/") }.map { it.trim() }
-                    assertEquals(listOf("session/resume old", "session/set_config_option old bypass", "session/prompt old", "session/new", "session/prompt fresh"), calls)
-                    assertEquals("fresh", state.snapshot().externalSessionId)
-                    assertEquals("harness_session_restarted", synchronized(batches) { batches.flatten().filterIsInstance<SessionEntry.Notice>().single().code })
+                    assertEquals(listOf("session/resume old", "session/set_config_option old bypass", "session/prompt old"), calls)
+                    assertNull(state.snapshot().externalSessionId)
                 } finally {
                     session?.close(); scope.cancel()
                     dir.toFile().deleteRecursively()
