@@ -25,11 +25,11 @@ T3 Code, Orca, OpenBot and Hermes all keep their own transcript as the truth and
 
 - Covers only entries after the last Context break, and respects Compaction like the built-in history.
 - Has a budget of `min(cap, window − used − current input − reserve)`: cap 16k tokens by default, window 128k tokens when unknown, room reserved for the framing and the current input.
-- Selects the last user message, the last assistant message, the first user message, the latest tool outcome, then the rest newest first.
+- Selects, as T3 Code does, the last user message, the last assistant message, the first user message and the latest tool outcome, then the conversation newest first, then tool activity newest first.
 - Renders tool calls, including foreign ones, always as attributed text, with command output truncated to its tail.
 - Frames history as context, not a new request or higher-priority instructions. Reasoning, attachments and native tool state are not replayed.
 - Lists omitted items by Session position; the `session_history` tool reads them from the calling Session only.
-- Appears in the transcript as a Context handoff entry.
+- Appears in the transcript as a Context handoff entry. Like any new Session entry type, it is written only once readers that tolerate unknown entry types (read as `SessionEntry.Unknown`) have shipped.
 
 The built-in harness gets no handoff: it rebuilds from the log every turn.
 
