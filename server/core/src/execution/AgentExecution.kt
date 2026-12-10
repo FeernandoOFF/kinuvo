@@ -118,13 +118,12 @@ class AgentExecution(
 
     private suspend fun release(answer: RespondParams): Boolean {
         val request = log.pending(answer.sessionId).firstOrNull { it.id == answer.requestId }
-        suspend fun record() = withContext(NonCancellable) { request?.let { log.appendToOwner(answer.sessionId, it.resolution(answer)) } }
+        suspend fun record() { request?.let { log.appendToOwner(answer.sessionId, it.resolution(answer)) } }
+        // Each decision and its answer go together, never one without the other if the caller is cancelled between.
         // The answer is claimed, so nothing else can settle the waiting tool: log the decision before it resumes.
-        if (request != null && harness.toolWaiting(request, answer.answer)) {
-            record()
-            return harness.respondToTool(request, answer.answer)
-        }
-        return forSession(answer.sessionId).answer(answer).also { if (it) record() }
+        if (request != null && harness.toolWaiting(request, answer.answer))
+            return withContext(NonCancellable) { record(); harness.respondToTool(request, answer.answer) }
+        return withContext(NonCancellable) { forSession(answer.sessionId).answer(answer).also { if (it) record() } }
     }
 
     override suspend fun send(params: SendParams): SendResult = throwing<ServerError, _> { send(params, null) }
