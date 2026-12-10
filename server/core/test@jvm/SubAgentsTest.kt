@@ -364,7 +364,11 @@ val SubAgentsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         repeat(63) { children.consume(parent.id) }
                     }
                     val child = value { children.spawn(agent.id, parent.id, ToolCallId("child"), agent.id, "work") }
-                    assertEquals(SubAgentStatus.Completed, value { children.wait(agent.id, parent.id, listOf(child.sessionId), 5) }.single().status)
+                    val waited = value { children.wait(agent.id, parent.id, listOf(child.sessionId), 5) }.single()
+                    assertEquals(SubAgentStatus.Completed, waited.status)
+                    // The wait leaves a marker a restart settles owed results by, so the result isn't woken for again.
+                    val key = "${child.sessionId.value}:${waited.turnId ?: waited.callId.value}"
+                    assertTrue(key in kinuvo.server.execution.reportedChildren(server.harness.store.entries(agent.id, parent.id)))
                 }
             }
         }

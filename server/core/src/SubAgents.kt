@@ -1,5 +1,6 @@
 package kinuvo.server
 
+import kinuvo.server.execution.SUB_AGENT_TAKEN
 import arrow.core.raise.Raise
 import arrow.core.raise.context.raise
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -272,6 +273,12 @@ class SubAgents internal constructor(
             val output = result(WaitResult(states, completed == null && states.any { it.status == SubAgentStatus.Running }))
             lock.withLock {
                 val delivered = states.filter { it.status != SubAgentStatus.Running }
+                // Logged before the journal forgets them, so a restart between the two still knows they were delivered.
+                // Each marker repeats the child's saved state, so readers that take a child's latest Notice see no change.
+                val saved = childTurns(agent, parent).associateBy(::childKey)
+                delivered.mapNotNull { saved[childKey(it)] }.forEach {
+                    harness.log.append(agent, parent, SessionEntry.Notice("taken-${childKey(it)}-${Uuid.random()}", SUB_AGENT_TAKEN, "", child = it))
+                }
                 dispatch.delivered(parent, delivered.map(::childKey))
                 wakes[parent]?.removeAll { pending -> delivered.any { sameTurn(it, pending) } }
                 for (pending in listOf(retryWakes, exhaustedWakes)) {
