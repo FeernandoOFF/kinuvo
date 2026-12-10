@@ -26,6 +26,7 @@ import kinuvo.harness.inferTier
 import kinuvo.server.tools.GenerateImageTool
 import kinuvo.server.tools.ShowUiTool
 import kinuvo.server.tools.ShowHtmlTool
+import kinuvo.server.tools.SessionHistoryTool
 import kinuvo.protocol.surface.UiCatalog
 import kinuvo.server.routines.RoutineReportTool
 import kinuvo.server.routines.ScheduleTool
@@ -397,7 +398,9 @@ class RunComposer internal constructor(
                 } }
             }, attachments::bytes) else null
         val uiTool = catalogs.takeIf { sessionId != null && it.isNotEmpty() }?.let(::ShowUiTool)
-        return manageTools(agent, sessionId) + (sessionId?.let { teams?.tools(agent.id, it) }.orEmpty()) + (sessionId?.let { subAgents?.tools(agent.id, it) }.orEmpty()) + builtInTools(e, sessionId, routine, search) + listOfNotNull(search?.let { WebSearchTool(it, compact = e.profile.tools.callsPerTurn != null, region = SearchRegion.fromTimeZone(timeZone.id)) }, imageTool, uiTool, ShowHtmlTool().takeIf { sessionId != null && (uiTool != null || ToolNames.SHOW_HTML in scope.names.orEmpty()) })
+        val history = sessionId?.takeIf { id -> store.entries(agent.id, id).any { it is SessionEntry.ContextHandoff && it.omittedCount > 0 } }
+            ?.let { id -> listOf(SessionHistoryTool { store.entries(agent.id, id) }) }.orEmpty()
+        return history + manageTools(agent, sessionId) + (sessionId?.let { teams?.tools(agent.id, it) }.orEmpty()) + (sessionId?.let { subAgents?.tools(agent.id, it) }.orEmpty()) + builtInTools(e, sessionId, routine, search) + listOfNotNull(search?.let { WebSearchTool(it, compact = e.profile.tools.callsPerTurn != null, region = SearchRegion.fromTimeZone(timeZone.id)) }, imageTool, uiTool, ShowHtmlTool().takeIf { sessionId != null && (uiTool != null || ToolNames.SHOW_HTML in scope.names.orEmpty()) })
     }
 
     private suspend fun manageTools(agent: Agent, session: SessionId?, hidden: Boolean = false): List<Tool> =
