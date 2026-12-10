@@ -114,5 +114,26 @@ val AcpCoordinatorTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 } finally { Files.deleteIfExists(script); Files.deleteIfExists(dir) }
             }
         }
+
+        test("discovery asks session/options without creating a session when the agent serves it") {
+            with(it) {
+                val dir = temporaryDirectories.create("kinuvo-acp-options")
+                val script = dir.resolve("mock.py")
+                Files.writeString(script, """
+                    import sys,json
+                    def reply(r,result): print(json.dumps({'jsonrpc':'2.0','id':r['id'],'result':result}),flush=True)
+                    for line in sys.stdin:
+                        r=json.loads(line); m=r.get('method')
+                        if m=='initialize': reply(r,{'protocolVersion':r['params']['protocolVersion'],'info':{'name':'mock','version':'1'},'capabilities':{'session':{'prompt':{},'options':{}}}})
+                        elif m=='session/options': reply(r,{'configOptions':[{'configId':'model','name':'Model','category':'model','type':'select','currentValue':'m','options':[{'value':'m','name':'M'}]}]})
+                        elif m=='session/new': raise SystemExit(1)
+                """.trimIndent())
+                try {
+                    val config = HarnessConnection("mock", "Mock", ExecutionConnection.Acp(listOf("/usr/bin/env", "python3", script.toString())))
+                    val option = assertNotNull(AcpExecutionFactory().discover(config, dir.toString())).single()
+                    assertEquals("model" to "m", option.id to option.current)
+                } finally { Files.deleteIfExists(script); Files.deleteIfExists(dir) }
+            }
+        }
     }
 }

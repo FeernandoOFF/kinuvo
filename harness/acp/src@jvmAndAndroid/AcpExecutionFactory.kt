@@ -30,7 +30,8 @@ class AcpExecutionFactory(private val probeTimeoutMillis: Long = 15_000, private
                 val connection = AcpConnection.open(scope, acp, object : ElicitationHandler {
                     override suspend fun createElicitation(request: CreateElicitationRequest) = CreateElicitationResponse(ElicitationAction.Decline)
                 }, {}, cwd = cwd, launcher = launcher)
-                try { harnessOptions(connection.setupResult(cwd)) } finally { connection.close() }
+                try { harnessOptions(if (connection.servesOptions) connection.sessionOptions(cwd) else connection.setupResult(cwd)) }
+                finally { connection.close() }
             }
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { null }
@@ -92,7 +93,7 @@ class AcpExecutionFactory(private val probeTimeoutMillis: Long = 15_000, private
             val info = connection.client.agentInfo.await()
             val adapter = AcpSession(session, previous, requireNotNull(registration.cwd), operations, connection, state, broker, reducer, requests::cancel, ExecutionCapabilities(
                 resume = connection.supportsResume(), cancel = true, questions = true, approvals = true,
-                supportedMimeTypes = info.capabilities.session?.prompt.supportedMimeTypes(), options = session?.configOptions?.harnessOptions().orEmpty()), acceptsMcp = connection.supportsMcp())
+                supportedMimeTypes = info.capabilities.session?.prompt.supportedMimeTypes(), options = session?.configOptions?.harnessOptions().orEmpty().map { if (previous == null) it else it.copy(current = null) }), acceptsMcp = connection.supportsMcp())
             val collecting = scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 try { adapter.collect() }
                 finally { withContext(NonCancellable) { try { reducer.lost(broker::lost) } finally { connection.close() } } }

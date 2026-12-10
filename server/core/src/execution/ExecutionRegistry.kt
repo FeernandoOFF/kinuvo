@@ -52,10 +52,14 @@ class ExecutionRegistry(initial: ExecutionCatalog = ExecutionCatalog(emptyList()
         Unit
     }
 
-    /** Keeps the options last reported when this negotiation reported none, e.g. before a native session started. */
+    /**
+     * Keeps the options last reported when this negotiation reported none, e.g. before a native session started, and an
+     * option's known default when this one has no current value (a resumed session's value isn't the default).
+     */
     suspend fun negotiated(id: String, capabilities: ExecutionCapabilities) = lock.withLock {
         val status = requireNotNull(connections[id])
-        val next = capabilities.copy(options = capabilities.options.ifEmpty { status.capabilities.options })
+        val known = status.capabilities.options.associateBy { it.id }
+        val next = capabilities.copy(options = capabilities.options.map { it.copy(current = it.current ?: known[it.id]?.current) }.ifEmpty { status.capabilities.options })
         connections[id] = status.copy(readiness = ExecutionReadiness(true, true), capabilities = next)
         if (status.capabilities != next) save()
     }

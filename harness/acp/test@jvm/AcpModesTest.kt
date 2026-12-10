@@ -54,4 +54,11 @@ val AcpModesTest by testSuite {
         assertTrue(harnessOptions(both).none { it.legacyMode })
         assertTrue(harnessOptions(buildJsonObject { put("sessionId", "s") }).isEmpty())
     }
+
+    test("the session options capability is read from v2 and v1 initialize results") {
+        assertTrue(Json.parseToJsonElement("""{"capabilities":{"session":{"options":{}}}}""").jsonObject.offersSessionOptions())
+        assertTrue(Json.parseToJsonElement("""{"agentCapabilities":{"sessionCapabilities":{"options":{}}}}""").jsonObject.offersSessionOptions())
+        assertFalse(Json.parseToJsonElement("""{"capabilities":{"session":{"options":null}}}""").jsonObject.offersSessionOptions())
+        assertFalse(null.offersSessionOptions())
+    }
 }
