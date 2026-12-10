@@ -222,7 +222,7 @@ class SessionRepository(private val notifications: Notifications, internal val c
     internal fun restore(lists: Map<AgentId, SessionList>, sessions: Map<SessionId, CachedSession>, capabilities: ServerCapabilities?) {
         recent += sessions.keys
         state.update { it.copy(lists = lists,
-            sessions = sessions.mapValues { (_, s) -> SessionData(s.agentId, s.firstSeq, s.entries, loaded = true, receivedAt = s.receivedAt) }) }
+            sessions = sessions.mapValues { (_, s) -> SessionData(s.agentId, s.firstSeq, s.entries, loaded = true, receivedAt = s.receivedAt, rewrite = s.rewrite) }) }
         capabilities?.let(::configureInbox)
         if (!serverInbox) state.update { it.withLocalSettled(it.settled) }
     }
@@ -230,7 +230,7 @@ class SessionRepository(private val notifications: Notifications, internal val c
     /** The cached Sessions, each with up to its last [MAX_SAVED] entries. */
     internal fun saved(): Map<SessionId, CachedSession> = state.value.sessions.filterValues { it.loaded }.mapValues { (_, d) ->
         val drop = (d.entries.size - MAX_SAVED).coerceAtLeast(0)
-        CachedSession(d.agentId, d.firstSeq + drop, d.entries.drop(drop), d.receivedAt)
+        CachedSession(d.agentId, d.firstSeq + drop, d.entries.drop(drop), d.receivedAt, d.rewrite)
     }
 
     /** [sessionId] is on screen (null: a new Session): keeps it cached and subscribed, and clears its finished mark. */
@@ -314,8 +314,8 @@ class SessionRepository(private val notifications: Notifications, internal val c
         put(sessionId, data.copy(loadingOlder = true))
         var before = data.firstSeq
         val older = mutableListOf<SessionChange.Entry>()
-        // Pages of discarded or unshown entries alone would leave nothing new to see, so keep going back.
-        while (before > 0 && older.none { it.entry.shown }) {
+        // Pages the chat shows nothing of (discarded runs, records, settings) would leave nothing new to see, so keep going back.
+        while (before > 0 && SessionData(data.agentId, entries = older.map { it.entry }).items.isEmpty()) {
             val page = catching { client.call(Api.History, HistoryParams(data.agentId, sessionId, before = before)) }.getOrNull()
             if (page.isNullOrEmpty()) break
             older.addAll(0, page)
@@ -673,4 +673,3 @@ private const val LOST_CODE = "kinuvo:lost"
 /** The tool name a Workflow's Approval step asks under; it stands for the step, not for a tool. */
 const val WORKFLOW_APPROVAL = "workflow_approval"
 
-private val SessionEntry.shown get() = this !is SessionEntry.Discarded && !isRecord && this !is SessionEntry.Context

@@ -137,6 +137,7 @@ fun ChatScreen(
         connecting = current.connecting,
         loaded = current.loaded,
         hasOlder = current.data?.hasOlder == true,
+        olderFrom = current.data?.firstSeq ?: 0,
         running = current.running,
         queued = current.queued,
         canQueue = current.canQueue,

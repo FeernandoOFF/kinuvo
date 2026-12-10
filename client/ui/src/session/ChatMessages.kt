@@ -131,7 +131,7 @@ internal fun Messages(
     if (items.isEmpty()) {
         // Until the first catch-up there's nothing to say yet; the empty state is only for Sessions that are empty,
         // not for a window of discarded entries with older messages before it.
-        if (state.hasOlder) LaunchedEffect(Unit) { actions.onLoadOlder() }
+        if (state.hasOlder) LaunchedEffect(state.olderFrom, state.loaded) { actions.onLoadOlder() }
         if (state.loaded && !state.hasOlder) EmptyState(state, modifier.padding(top = top, bottom = bottom)) else Box(modifier.fillMaxWidth())
         return
     }
