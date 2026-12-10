@@ -410,12 +410,12 @@ class SessionLog(
     }
 
     /** Ends each run of [sessionId] without its [SessionEntry.RunEnded] as interrupted, e.g. at startup. */
-    suspend fun endInterruptedRuns(agentId: AgentId, sessionId: SessionId, entries: List<SessionEntry>? = null) {
+    suspend fun endInterruptedRuns(agentId: AgentId, sessionId: SessionId, entries: List<SessionEntry>? = null, runId: String? = null, nativeRef: String? = null) {
         val all = entries ?: store.entries(agentId, sessionId)
         val ended = all.filterIsInstance<SessionEntry.RunEnded>().mapTo(mutableSetOf()) { it.runId }
-        val unfinished = all.filterIsInstance<SessionEntry.RunStarted>().filter { it.runId !in ended }
+        val unfinished = all.filterIsInstance<SessionEntry.RunStarted>().filter { it.runId !in ended && (runId == null || it.runId == runId) }
         if (unfinished.isNotEmpty())
-            appendAll(agentId, sessionId, unfinished.map { SessionEntry.RunEnded(it.runId, RunEndOutcome.Failed("interrupted"), nativeRef = it.nativeRef) })
+            appendAll(agentId, sessionId, unfinished.map { SessionEntry.RunEnded(it.runId, RunEndOutcome.Failed("interrupted"), nativeRef = nativeRef ?: it.nativeRef) })
     }
 
     /** Sends [subscriber] a [SessionSnapshot] with the entries from [after] on (or the last [limit]), then keeps it subscribed. */

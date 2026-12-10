@@ -21,6 +21,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
 import kotlin.time.TimeSource
+import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.Uuid
 
 private val logger = KotlinLogging.logger("kinuvo.harness.execution")
@@ -47,15 +48,19 @@ class ExecutionCoordinator(
     private val states = mutableMapOf<SessionId, ExecutionState>()
     private val brokers = mutableMapOf<SessionId, ExecutionBroker>()
     private val dispatch = mutableMapOf<SessionId, Job>()
-    private class Turn(val generation: String) {
+    private class Turn(val generation: String, val nativeRef: suspend () -> String?) {
         val done = CompletableDeferred<Unit>()
         val submitted = CompletableDeferred<Boolean>()
         var cancelled = false
         var rejected = false
         var finishing = false
+        /** Its RunEnded is written or being written, by its finish or by a drain that gave up on it. */
+        var sealed = false
         var runId: String? = null
     }
     private val turns = mutableMapOf<SessionId, Turn>()
+    /** How long closing waits for an old turn's finish before sealing it itself. */
+    internal var drainTimeout = 10.seconds
     internal var onFinish: suspend (AgentId, SessionId, Boolean, String?) -> Unit = { _, _, _, _ -> }
 
     internal suspend fun isActive(id: SessionId) = lock.withLock { id in turns }
@@ -84,7 +89,7 @@ class ExecutionCoordinator(
             } finally {
                 // Terminal event before release, so a turn waiting in join() cannot publish Running ahead of it.
                 withContext(NonCancellable) {
-                    turn.runId?.let { runId -> runCatching {
+                    turn.runId?.takeIf { lock.withLock { !turn.sealed.also { turn.sealed = true } } }?.let { runId -> runCatching {
                         val nativeRef = nativeRef()
                         val completion = log.completion(id)
                         val outcome = when {
@@ -275,7 +280,7 @@ class ExecutionCoordinator(
                     if (event.phase == ExecutionPhase.Running || event.phase == ExecutionPhase.RequiresAction) {
                         lock.withLock {
                             if (states[id]?.generation == initial.generation)
-                                if (turns[id] == null) turns[id] = Turn(initial.generation).also { it.submitted.complete(true) }
+                                if (turns[id] == null) turns[id] = Turn(initial.generation) { r.externalSessionId }.also { it.submitted.complete(true) }
                         }
                     }
                     if (event.phase == ExecutionPhase.Idle || event.phase == ExecutionPhase.Lost)
@@ -357,7 +362,7 @@ class ExecutionCoordinator(
             attachments.forEach { require(it.attachment.mimeType in r.support.supportedMimeTypes) { "Unsupported attachment type" } }
             lock.withLock {
                 check(id !in turns) { "A run is already active in this session" }
-                Triple(requireNotNull(live[id]), states.getValue(id), r).also { turn = Turn(it.second.generation); turns[id] = turn }
+                Triple(requireNotNull(live[id]), states.getValue(id), r).also { turn = Turn(it.second.generation) { it.second.snapshot().externalSessionId }; turns[id] = turn }
             }
         }
         try {
@@ -519,7 +524,14 @@ class ExecutionCoordinator(
             taken.session?.close()
         }
         // The old turn's terminal Lost lands before anything replaces it; one that never does is released.
-        taken.turn?.let { turn -> withTimeoutOrNull(10_000) { turn.done.await() } ?: release(taken.id, turn) }
+        taken.turn?.let { turn -> withTimeoutOrNull(drainTimeout) { turn.done.await() } ?: sealAbandoned(taken.id, turn) }
+    }
+    /** Releases a turn whose finish never came, sealing its run as interrupted unless its finish already did. */
+    private suspend fun sealAbandoned(id: SessionId, turn: Turn) {
+        val runId = lock.withLock { turn.runId?.takeIf { !turn.sealed }?.also { turn.sealed = true } }
+        if (runId != null && owns(id)) runCatching { log.endInterruptedRuns(record(id).agentId, id, runId = runId, nativeRef = turn.nativeRef()) }
+            .onFailure { logger.warn { "run.end.unsaved session=${id.value} run=$runId: ${it.message}" } }
+        release(id, turn)
     }
     /** Closes [id]'s execution, only if it is still [generation] when given, and marks it lost. */
     suspend fun discard(id: SessionId, generation: String? = null) = withContext(NonCancellable) {

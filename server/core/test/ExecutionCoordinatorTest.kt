@@ -22,6 +22,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
 import kotlin.test.*
+import kotlin.time.Duration.Companion.milliseconds
 
 private class ExecutionCoordinatorTestFixture {
     suspend fun registry() = ExecutionRegistry().also {
@@ -47,6 +48,46 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                         coordinator.capabilities(agent, null, readiness, server, 0).attachments,
                     )
                 }
+            }
+        }
+
+        test("a turn whose finish never comes is sealed once when its execution closes") {
+            with(it) {
+                val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+                try {
+                    val log = SessionLog(InMemoryStore())
+                    val factory = object : ExecutionFactory {
+                        override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession {
+                            state.reference("native-1")
+                            return object : ExecutionSession {
+                                override val capabilities = ExecutionCapabilities(cancel = true)
+                                override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance {
+                                    scope.launch {
+                                        state.boundSink().publish(AgentEvent.ExecutionPhaseChanged(ExecutionPhase.Idle))
+                                        state.update(ExecutionPhase.Idle, "end_turn")
+                                    }
+                                    return ExecutionAcceptance()
+                                }
+                                override suspend fun cancel() {}
+                                override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
+                            }
+                        }
+                    }
+                    val coordinator = ExecutionCoordinator(registry(), factory, scope, log)
+                    val stuck = CompletableDeferred<Unit>()
+                    coordinator.onFinish = { _, _, _, _ -> stuck.await() }
+                    coordinator.drainTimeout = 200.milliseconds
+                    val agent = AgentId("a")
+                    val id = coordinator.send(SendParams(agent, null, "Go")).sessionId
+                    withTimeout(5_000) { while (log.entries(agent, id).none { it is SessionEntry.RunStarted } || !coordinator.isActive(id)) delay(10) }
+                    delay(100)
+                    coordinator.closeExecution(id)
+                    stuck.complete(Unit)
+                    delay(200)
+                    val ended = log.entries(agent, id).filterIsInstance<SessionEntry.RunEnded>()
+                    assertEquals(listOf<Any?>(RunEndOutcome.Failed("interrupted"), "native-1"), ended.map { listOf(it.outcome, it.nativeRef) }.single())
+                    assertFalse(coordinator.isActive(id))
+                } finally { scope.cancel() }
             }
         }
 
