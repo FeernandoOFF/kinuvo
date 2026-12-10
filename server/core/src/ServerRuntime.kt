@@ -197,6 +197,14 @@ class ServerRuntime(
         }
     }
 
+    private fun SessionChange.forLegacyClient(): SessionChange = when (this) {
+        is SessionChange.Entry -> copy(entry = entry.forLegacyClient())
+        is SessionChange.Snapshot -> copy(snapshot = snapshot.copy(entries = snapshot.entries.map { it.forLegacyClient() }))
+        is SessionChange.Continued -> copy(entries = entries.map { it.forLegacyClient() })
+        is SessionChange.Item -> (event as? AgentEvent.ExecutionEntryChanged)?.let { copy(event = it.copy(entry = it.entry.forLegacyClient())) } ?: this
+        else -> this
+    }
+
     private inner class Client(private val connection: FrameConnection) : SessionLog.Subscriber, Caller {
         override val subscriber: SessionLog.Subscriber get() = this
         override val management get() = authenticated(auth::management)
@@ -210,6 +218,7 @@ class ServerRuntime(
         override val screens = Screens(harness.computers, { harness.browser }, { owner -> throwing<ServerError, Unit> { assembly.browserAccess.validate(owner) } }, scope, { requireNotNull(deviceId) }, assembly.screenBudget,
             screenFrames::offer, { screenFrames.remove(it.subscription); offer(frame(Api.ScreenStatus, it)) })
         @Volatile override var watching = true
+        @Volatile override var tolerantEntries = false
         @Volatile var token: String? = null
         private val credentialLock = Lock()
         override var linked = false
@@ -365,7 +374,7 @@ class ServerRuntime(
         }
 
         override fun offer(update: SessionUpdate): Boolean {
-            val change = when (val change = update.change) {
+            val change = when (val change = update.change.let { if (tolerantEntries) it else it.forLegacyClient() }) {
                 is SessionChange.Item -> {
                     val event = change.event
                     if (event is AgentEvent.InteractionRequested)
@@ -475,6 +484,7 @@ class ServerRuntime(
                         val token = (if (client.linked) supplied else auth.authenticate(p.device, supplied, if (connection.credential == null) p.pairingCode else null, tailcatPeer))
                             ?: raise(if (p.token != null) ConnectError.Unpaired else ConnectError.InvalidPairing)
                         client.token = token
+                        client.tolerantEntries = p.tolerantEntries
                         if (client.linked) assembly.execution.linkedConnected(token, tailcatPeer)
                         if (!client.linked && p.registerDeviceTools) client.recordTools(p.deviceTools)
                         if (!client.linked && auth.management(token)) p.timeZone?.let { zone -> runCatching { harness.timeZone = TimeZone.of(zone) } }

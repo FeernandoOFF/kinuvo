@@ -1,6 +1,7 @@
 package kinuvo.server.rpc
 
 import kinuvo.protocol.Api
+import kinuvo.protocol.session.forLegacyClient
 import kinuvo.server.MAX_PAGE
 
 internal fun RouteBuilder.sessionRoutes() {
@@ -8,7 +9,10 @@ internal fun RouteBuilder.sessionRoutes() {
     device(Api.Session) { server.log.session(it.agentId, it.sessionId) }
     device(Api.Subscribe, ordered = true) { server.log.subscribe(it.agentId, it.sessionId, it.after, it.limit.coerceIn(1, MAX_PAGE), caller.subscriber) }
     device(Api.Unsubscribe, ordered = true) { server.log.unsubscribe(it.sessionId, caller.subscriber) }
-    device(Api.History) { server.log.history(it.agentId, it.sessionId, it.before, it.limit.coerceIn(1, MAX_PAGE)) }
+    device(Api.History) {
+        server.log.history(it.agentId, it.sessionId, it.before, it.limit.coerceIn(1, MAX_PAGE))
+            .let { page -> if (caller.tolerantEntries) page else page.map { e -> e.copy(entry = e.entry.forLegacyClient()) } }
+    }
     device(Api.CreateSession) { server.dispatch.create(it.agentId) }
     handle(Api.ConfigureSession) { server.sessions.configure(it).also { server.capabilitiesChanged() } }
     device(Api.UpdateSession) { server.sessions.update(it) }
