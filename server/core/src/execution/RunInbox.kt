@@ -7,6 +7,9 @@ import kinuvo.protocol.session.QueuedMessage
 import kinuvo.protocol.session.SendParams
 import kinuvo.protocol.session.SessionId
 import kinuvo.protocol.session.SessionEntry
+import kinuvo.protocol.session.AgentEvent
+import kinuvo.protocol.session.RunId
+import kinuvo.server.SessionLog
 import kinuvo.server.plugin.children
 import kinuvo.server.plugin.isDirectory
 import kinuvo.server.plugin.isInside
@@ -58,6 +61,8 @@ interface InboxJournal {
     fun load(): List<InboxRecord>
     fun save(record: InboxRecord)
     fun delete(agentId: AgentId, sessionId: SessionId)
+    /** Sessions whose record the last [load] couldn't read; their sidecars are left alone. */
+    fun rejected(): List<SessionId> = emptyList()
 }
 
 class MemoryInboxJournal : InboxJournal {
@@ -77,12 +82,22 @@ class FileInboxJournal(private val home: Path) : InboxJournal {
         return Path(root, agentId.value, "sessions", "$sessionId.runinbox.json").also { require(isInside(root, it)) { "Inbox path escapes storage" } }
     }
 
-    override fun load(): List<InboxRecord> = root.children().filter { it.isDirectory() }.flatMap { owner ->
-        Path(owner, "sessions").children().filter { it.name.endsWith(".runinbox.json") }.mapNotNull { file ->
-            runCatching { ProtocolJson.decodeFromString(InboxRecord.serializer(), requireNotNull(file.readTextOrNull())).also { require(path(it.agentId, it.sessionId) == file) { "Identity mismatch" } } }
-                .onFailure { KotlinLogging.logger("kinuvo.server").error { "Inbox sidecar $file rejected: ${it.message}" } }
-                .getOrNull()
-        }
+    private var rejected = emptyList<SessionId>()
+
+    override fun rejected() = rejected
+
+    override fun load(): List<InboxRecord> {
+        val unreadable = mutableListOf<SessionId>()
+        return root.children().filter { it.isDirectory() }.flatMap { owner ->
+            Path(owner, "sessions").children().filter { it.name.endsWith(".runinbox.json") }.mapNotNull { file ->
+                runCatching { ProtocolJson.decodeFromString(InboxRecord.serializer(), requireNotNull(file.readTextOrNull())).also { require(path(it.agentId, it.sessionId) == file) { "Identity mismatch" } } }
+                    .onFailure {
+                        KotlinLogging.logger("kinuvo.server").error { "Inbox sidecar $file rejected: ${it.message}" }
+                        unreadable += SessionId(file.name.removeSuffix(".runinbox.json"))
+                    }
+                    .getOrNull()
+            }
+        }.also { rejected = unreadable }
     }
 
     override fun save(record: InboxRecord) {
@@ -96,11 +111,13 @@ class FileInboxJournal(private val home: Path) : InboxJournal {
 /**
  * What waits to reach each Session's harness, built-in or external alike: queued messages (FIFO), the one taken for
  * delivery, steering for the run in flight, a pending Sub-agent wake, owed Sub-agent results, and whether delivery is
- * paused. Queued and claimed messages, owed results and a Stop's pause are journalled; each call is atomic and writes
- * the journal outside its lock, only when that record changed. Callers serialize compound steps under their own lock.
+ * paused. Queued and claimed messages, owed results and a Stop's pause are journalled; steering isn't. Each call is
+ * atomic, writes the journal only when its record changed, and changes memory only once that write succeeded. Callers
+ * serialize compound steps under their own lock.
  *
- * Delivery is at least once and never silently lost: a message leaves the journal only when acked after its run took it,
- * so a crash in between leaves it claimed, and [restore] requeues it unless the Session log shows its run took it.
+ * Delivery is at least once and never silently lost: a message leaves the journal only when acked after the Session log
+ * shows its run took it, or after its failure was logged. A crash in between leaves it claimed, and [reconcile] requeues
+ * it unless the log shows its run took it.
  */
 class RunInbox<T, W>(private val journal: InboxJournal) {
     private class Box<T, W>(var agent: AgentId?) {
@@ -112,42 +129,62 @@ class RunInbox<T, W>(private val journal: InboxJournal) {
         var paused = false
         var stopped = false
         var written: InboxRecord? = null
+
+        /** The journalled state, to put back when its write fails. */
+        fun snapshot(): () -> Unit {
+            val q = queued.toList(); val c = claimed.toList(); val ch = children.toList(); val p = paused; val st = stopped; val a = agent
+            return { queued.clear(); queued += q; claimed.clear(); claimed += c; children.clear(); children += ch; paused = p; stopped = st; agent = a }
+        }
+
+        val idle get() = queued.isEmpty() && claimed.isEmpty() && steering == null && wake == null && children.isEmpty() && !paused && !stopped && written?.empty != false
     }
     private val boxes = mutableMapOf<SessionId, Box<T, W>>()
-    /** The latest record change per Session, so a slower writer never overwrites a newer record. */
-    private val latest = mutableMapOf<SessionId, Long>()
-    private var changes = 0L
     private val deleted = mutableSetOf<SessionId>()
+    /** Sessions whose journal couldn't be restored: their sidecar is kept as it is for someone to look at. */
+    private val failed = mutableSetOf<SessionId>()
     private val lock = Lock()
+    /** Serializes journalled changes with their writes, so memory never runs ahead of the journal; reads only take [lock]. */
     private val writing = Lock()
 
     private fun box(agent: AgentId?, session: SessionId) = boxes.getOrPut(session) { Box(agent) }.also { if (agent != null) it.agent = agent }
 
     private fun Box<T, W>.record(session: SessionId) = agent?.let { InboxRecord(it, session, (claimed + queued).map { q -> q.message.copy(claimed = q in claimed) }, children.toList(), stopped) }
 
-    /** Runs [change] on [session]'s box and journals the record if it changed; no-op once the Session is deleted. */
-    private fun <R> change(agent: AgentId?, session: SessionId, create: Boolean = true, change: Box<T, W>.() -> R): R? {
-        val (result, write) = lock.withLock {
-            if (session in deleted) return null
-            val box = (if (create) box(agent, session) else boxes[session]) ?: return null
+    /**
+     * Runs [change] on [session]'s box and journals the record if it changed, outside [lock]. A failed write puts the
+     * journalled state back and throws. No-op once the Session is deleted.
+     */
+    private fun <R> change(agent: AgentId?, session: SessionId, create: Boolean = true, change: Box<T, W>.() -> R): R? = writing.withLock {
+        val (box, result, write, undo) = lock.withLock {
+            if (session in deleted) return@withLock null
+            val box = (if (create) box(agent, session) else boxes[session]) ?: return@withLock null
+            val undo = box.snapshot()
             val result = box.change()
-            val record = box.record(session)?.takeIf { it != box.written && !(it.empty && box.written == null) }
-            if (record != null) { box.written = record; latest[session] = ++changes }
-            if (box.queued.isEmpty() && box.claimed.isEmpty() && box.steering == null && box.wake == null && box.children.isEmpty() && !box.paused && !box.stopped && box.written?.empty != false) boxes.remove(session)
-            result to record?.let { it to changes }
+            val record = box.record(session)?.takeIf { session !in failed && it != box.written && !(it.empty && box.written == null) }
+            Step(box, result, record, undo)
+        } ?: return@withLock null
+        if (write != null) try {
+            if (write.empty) journal.delete(write.agentId, session) else journal.save(write)
+        } catch (e: Exception) {
+            lock.withLock { undo(); if (box.idle && boxes[session] === box) boxes.remove(session) }
+            throw e
         }
-        if (write != null) writing.withLock {
-            if (lock.withLock { session !in deleted && latest[session] == write.second }) {
-                if (write.first.empty) journal.delete(write.first.agentId, session) else journal.save(write.first)
-            }
+        lock.withLock {
+            if (write != null) box.written = write
+            if (box.idle && boxes[session] === box) boxes.remove(session)
         }
-        return result
+        result
     }
+
+    private data class Step<B, R>(val box: B, val result: R, val write: InboxRecord?, val undo: () -> Unit)
 
     private fun <R> read(session: SessionId, read: Box<T, W>.() -> R): R? = lock.withLock { boxes[session]?.read() }
 
+    /** Keeps [session]'s journal as it is, e.g. one that couldn't be restored; queueing in it fails until a restart. */
+    fun quarantine(session: SessionId) = lock.withLock { failed += session }
+
     /** Restores [record] as journalled, without writing it; claims stay claimed for the owner to reconcile. */
-    fun restore(record: InboxRecord) = lock.withLock {
+    fun restore(record: InboxRecord) = writing.withLock { lock.withLock {
         if (record.sessionId in deleted) return@withLock
         val box = box(record.agentId, record.sessionId)
         record.queued.forEach { m -> (if (m.claimed) box.claimed else box.queued) += Queued(m.copy(claimed = false), QueuedMessage(m.id, m.params.text), null) }
@@ -155,7 +192,7 @@ class RunInbox<T, W>(private val journal: InboxJournal) {
         box.stopped = record.stopped
         box.paused = record.stopped
         box.written = record
-    }
+    } }
 
     /** Settles [session]'s journal against its [log]: claims its runs took are acked, the rest queued again, reported results forgotten. */
     fun reconcile(session: SessionId, log: List<SessionEntry>) {
@@ -176,7 +213,11 @@ class RunInbox<T, W>(private val journal: InboxJournal) {
 
     fun sessions(): List<SessionId> = lock.withLock { boxes.filterValues { it.queued.isNotEmpty() || it.wake != null }.keys.toList() }
 
-    fun enqueue(agent: AgentId, session: SessionId, item: Queued<T>) { change(agent, session) { queued += item } }
+    /** Queues [item]; if its journal write fails nothing is queued and this throws, so a client may send it again. */
+    fun enqueue(agent: AgentId, session: SessionId, item: Queued<T>) {
+        check(lock.withLock { session !in failed }) { "This Session's queue couldn't be restored after a restart; send it as a new turn instead" }
+        change(agent, session) { queued += item }
+    }
 
     /** Puts [items] back at the front, in order, e.g. steering a run never took. */
     fun requeue(agent: AgentId, session: SessionId, items: List<Queued<T>>) {
@@ -245,8 +286,17 @@ class RunInbox<T, W>(private val journal: InboxJournal) {
     /** Forgets [session]'s inbox and its journal for good, e.g. when the Session is deleted. */
     fun forget(agent: AgentId, session: SessionId) {
         writing.withLock {
-            lock.withLock { boxes.remove(session); latest.remove(session); deleted += session }
+            lock.withLock { boxes.remove(session); failed -= session; deleted += session }
             journal.delete(agent, session)
         }
     }
+}
+
+/**
+ * Records in [session]'s log, before its claim is acked, that queued message [id] failed for good: a Notice that
+ * survives a restart and a RunError for its client. Throws if the Notice couldn't be saved, so the claim stays.
+ */
+internal suspend fun SessionLog.queuedFailed(agent: AgentId, session: SessionId, id: String, reason: String) {
+    append(agent, session, SessionEntry.Notice("queued-failed:$id", "queued_message_failed", "A queued message couldn't be delivered: $reason"))
+    publish(agent, session, AgentEvent.RunError(RunId(id), reason))
 }

@@ -15,6 +15,7 @@ import kinuvo.protocol.session.SessionId
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemTemporaryDirectory
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.uuid.Uuid
@@ -87,6 +88,37 @@ val RunInboxTest by testSuite(testConfig = TestConfig.testScope(false)) {
             assertNull(restored.take(session))
             restored.resume(session)
             assertEquals(listOf(record.copy(stopped = false)), journal.load())
+        }
+
+        test("a failed journal write changes nothing, so a take stays queued and an enqueue can be sent again") {
+            var failing = false
+            val journal = object : InboxJournal by MemoryInboxJournal() {
+                val inner = MemoryInboxJournal()
+                override fun load() = inner.load()
+                override fun save(record: InboxRecord) { check(!failing) { "Disk full" }; inner.save(record) }
+                override fun delete(agentId: AgentId, sessionId: SessionId) { check(!failing) { "Disk full" }; inner.delete(agentId, sessionId) }
+            }
+            val inbox = RunInbox<Unit, String>(journal)
+            inbox.enqueue(agent, session, queued("a"))
+            failing = true
+            assertFailsWith<IllegalStateException> { inbox.take(session) }
+            assertEquals(listOf("a"), inbox.queued(session).map { it.message.id })
+            assertEquals(emptyList(), inbox.claims(session))
+            assertFailsWith<IllegalStateException> { inbox.enqueue(agent, session, queued("b")) }
+            assertEquals(listOf("a"), inbox.queued(session).map { it.message.id })
+            failing = false
+            assertEquals("a", inbox.take(session)?.message?.id)
+            assertEquals(listOf(message("a").copy(claimed = true)), journal.load().single().queued)
+        }
+
+        test("a quarantined Session keeps its sidecar and refuses new queued messages") {
+            val journal = MemoryInboxJournal()
+            journal.save(InboxRecord(agent, session, listOf(message("old"))))
+            val inbox = RunInbox<Unit, String>(journal)
+            inbox.quarantine(session)
+            assertFailsWith<IllegalStateException> { inbox.enqueue(agent, session, queued("new")) }
+            inbox.owe(agent, session, listOf("child:1"))
+            assertEquals(listOf(InboxRecord(agent, session, listOf(message("old")))), journal.load())
         }
 
         test("a paused inbox keeps its queue, and forgetting it deletes its journal for good") {
