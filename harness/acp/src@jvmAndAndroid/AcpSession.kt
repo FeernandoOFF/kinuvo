@@ -39,6 +39,7 @@ class AcpSession internal constructor(
     private val cancelRequests: suspend () -> Unit,
     override val capabilities: ExecutionCapabilities,
     override val acceptsMcp: Boolean = false,
+    private val harness: String = "harness",
 ) : ExecutionSession {
     private val commands = Mutex()
     private val sessions = MutableStateFlow(session)
@@ -47,6 +48,8 @@ class AcpSession internal constructor(
     private val session get() = requireNotNull(sessions.value)
     private val applied = mutableMapOf<String, String>()
     private val refusedSeen = mutableSetOf<Triple<String, String, String>>()
+    // What the active native session started with; current is known only for a fresh one.
+    private var started = capabilities.options
 
     override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance = coroutineScope {
         if (sessions.value == null || input.mcp?.let { acceptsMcp && (it.url != mcp?.url || it.authorization != mcp?.authorization) } == true) {
@@ -55,12 +58,24 @@ class AcpSession internal constructor(
                 else connection.resumeSession(id, cwd, operations, input.mcp)
             mcp = input.mcp
             sessions.value = next
-            commands.withLock { applied.clear() }
+            commands.withLock { applied.clear(); started = next.configOptions.harnessOptions().map { if (id == null) it else it.copy(current = null) } }
             state.reference(next.sessionId.toString())
+        }
+        if (commands.withLock { (applied.keys - input.options.keys).any { id -> started.firstOrNull { it.id == id }.let { it?.current == null && (it?.category ?: id) == HarnessOptionCategory.MODE } } }) {
+            // A mode that can't be reset would leave the harness looser than chosen: start a fresh native session instead.
+            val next = try { connection.newSession(cwd, operations, input.mcp) }
+                catch (e: CancellationException) { throw e }
+                catch (e: Exception) { throw ExecutionRejected("Couldn't start a new $harness session to reset its mode after the Risk tolerance changed: ${e.message}", e) }
+            mcp = input.mcp
+            sessions.value = next
+            commands.withLock { applied.clear(); started = next.configOptions.harnessOptions(); firstPrompt = true }
+            state.reference(next.sessionId.toString())
+            state.boundSink().commit(listOf(SessionEntry.Notice("mode-reset:${state.generation}:${Uuid.random()}", "harness_session_restarted",
+                "Started a new $harness session: its mode could no longer be reset after the Risk tolerance changed")))
         }
         val refused = commands.withLock {
             // An option no longer chosen goes back to the value the harness started with, when it said.
-            val dropped = (applied.keys - input.options.keys).associateWith { id -> capabilities.options.firstOrNull { it.id == id }?.current }
+            val dropped = (applied.keys - input.options.keys).associateWith { id -> started.firstOrNull { it.id == id }?.current }
             applied.keys.removeAll { dropped[it] == null && it in dropped }
             (input.options + dropped.mapNotNull { (id, value) -> value?.let { id to it } }).filter { (option, value) -> applied[option] != value }.mapNotNull { (option, value) ->
                 try { connection.setOption(session, option, value); applied[option] = value; null }

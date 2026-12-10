@@ -92,6 +92,49 @@ val AcpCoordinatorTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 }
             }
         }
+        test("a resumed session whose mode can't be reset is replaced by a fresh one") {
+            with(it) {
+                val dir = temporaryDirectories.create("kinuvo-acp-mode-reset")
+                val script = dir.resolve("mock.py")
+                val trace = dir.resolve("trace.txt")
+                Files.writeString(script, """
+                    import sys,json
+                    def reply(r,result): print(json.dumps({'jsonrpc':'2.0','id':r['id'],'result':result}),flush=True)
+                    opts=[{'configId':'mode','name':'Mode','category':'mode','type':'select','currentValue':'default','options':[{'value':'default','name':'Default'},{'value':'bypass','name':'Bypass'}]}]
+                    for line in sys.stdin:
+                        r=json.loads(line); m=r.get('method'); p=r.get('params') or {}
+                        if m: open(sys.argv[1],'a').write(m+' '+str(p.get('sessionId',''))+' '+str(p.get('value',''))+'\n')
+                        if m=='initialize': reply(r,{'protocolVersion':r['params']['protocolVersion'],'info':{'name':'mock','version':'1'},'capabilities':{'session':{'prompt':{}}}})
+                        elif m=='session/resume': reply(r,{'configOptions':opts})
+                        elif m=='session/new': reply(r,{'sessionId':'fresh','configOptions':opts})
+                        elif m=='session/set_config_option': reply(r,{'configOptions':opts})
+                        elif m=='session/prompt': reply(r,{})
+                """.trimIndent())
+                val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+                val batches = mutableListOf<List<SessionEntry>>()
+                val state = ExecutionState(SessionId("s"), initial = ExecutionSnapshot(SessionId("s"), externalSessionId = "old"), sink = object : ExecutionSink {
+                    override suspend fun publish(event: AgentEvent) {}
+                    override suspend fun commit(entries: List<SessionEntry>) { synchronized(batches) { batches += entries } }
+                })
+                val config = HarnessConnection("mock", "Mock", ExecutionConnection.Acp(listOf("/usr/bin/env", "python3", script.toString(), trace.toString())))
+                var session: ExecutionSession? = null
+                try {
+                    session = withTimeout(10_000) { AcpExecutionFactory().open(config, AgentRegistration(AgentId("external"), "External", "mock", cwd = dir.toString()), state, ExecutionBroker(state), scope) }
+                    withTimeout(10_000) {
+                        session.prompt(ExecutionInput("loose", options = mapOf("mode" to "bypass")))
+                        session.prompt(ExecutionInput("strict"))
+                    }
+                    val calls = Files.readAllLines(trace).filter { it.startsWith("session/") }.map { it.trim() }
+                    assertEquals(listOf("session/resume old", "session/set_config_option old bypass", "session/prompt old", "session/new", "session/prompt fresh"), calls)
+                    assertEquals("fresh", state.snapshot().externalSessionId)
+                    assertEquals("harness_session_restarted", synchronized(batches) { batches.flatten().filterIsInstance<SessionEntry.Notice>().single().code })
+                } finally {
+                    session?.close(); scope.cancel()
+                    dir.toFile().deleteRecursively()
+                }
+            }
+        }
+
         test("discovery reads a new session's options without a prompt") {
             with(it) {
                 val dir = temporaryDirectories.create("kinuvo-acp-discover")
