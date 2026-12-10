@@ -75,6 +75,15 @@ Credentialed and native Live suites are skipped unless their documented
 `KINUVO_LIVE_*` or test-resource environment variable is set. Skips appear in the
 test report. `KINUVO_LIVE_NATIVE=1` enables the native JVM live-call peer tests.
 
+`KINUVO_LIVE_ACP=1` runs real `claude-agent-acp` and `codex-acp` through a test
+Server: option discovery, a one-word prompt, cancel and resume after a restart.
+Each adapter must be on `PATH` and signed in (`claude`, `codex login`); a missing
+one is skipped. It uses your subscription, so run it by hand only, never in CI:
+
+```sh
+KINUVO_LIVE_ACP=1 ./gradlew :testing:server-testing:test --tests 'kinuvo.testing.server.LiveAcpTest*'
+```
+
 ```sh
 ./gradlew :client:ui:screenshotGallery
 ```
