@@ -39,6 +39,13 @@ val ExecutionContractsTest by testSuite {
         assertEquals(option, ProtocolJson.decodeFromString(HarnessConfigOption.serializer(), ProtocolJson.encodeToString(HarnessConfigOption.serializer(), option)))
     }
 
+    test("entry types from a newer Server read as Unknown") {
+        assertEquals(SessionEntry.Unknown("run_started", 7), ProtocolJson.decodeFromString(SessionEntry.serializer(), """{"type":"run_started","runId":"r","writtenAt":7}"""))
+        val entries = ProtocolJson.decodeFromString(kotlinx.serialization.builtins.ListSerializer(SessionEntry.serializer()),
+            """[{"type":"user","text":"hi"},{"type":"future","x":{"y":1}},{"type":"assistant","text":"yo"}]""")
+        assertEquals(listOf(SessionEntry.UserMessage("hi"), SessionEntry.Unknown("future"), SessionEntry.AssistantMessage("yo")), entries)
+    }
+
     test("notices and normalized prompts round trip") {
         val notice = SessionEntry.Notice("n", "interrupted", "Interrupted", listOf(
             SessionEntry.UserMessage("", submissionId = "s"), SessionEntry.AssistantMessage("draft", "m"),

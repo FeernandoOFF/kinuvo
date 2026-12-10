@@ -70,6 +70,7 @@ val ProtocolJson = Json {
     encodeDefaults = true
     explicitNulls = false
     classDiscriminator = "type"
+    serializersModule = SessionEntryModule
 }
 
 class Method<P, R>(val name: String, val params: KSerializer<P>, val result: KSerializer<R>)
