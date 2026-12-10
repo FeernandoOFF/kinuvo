@@ -67,7 +67,9 @@ class McpExecutionFactory(
         val toolInteractions = ConcurrentHashMap.newKeySet<InteractionId>()
         return object : ExecutionSession by session {
             override val capabilities = session.capabilities.copy(mcp = true)
-            override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance {
+            override suspend fun prompt(input: ExecutionInput) = leased(input) { session.prompt(it) }
+            override suspend fun submit(input: ExecutionInput, steering: SteeringSource) = leased(input) { session.submit(it, steering) }
+            private suspend fun leased(input: ExecutionInput, send: suspend (ExecutionInput) -> ExecutionAcceptance): ExecutionAcceptance {
                 val revision = lease.revision()
                 // External Agents have Server tool defaults; their private tool configuration stays in the harness.
                 val agent = registration.serverToolAgent()
@@ -107,7 +109,7 @@ class McpExecutionFactory(
                 val token = lease.start(revision, run)
                 try {
                     val mcp = McpServerDescriptor(url(), "Bearer $token", composed.tools.tools.map { it.name }.toSet())
-                    return session.prompt(input.copy(mcp = mcp, instructions = run.instructions))
+                    return send(input.copy(mcp = mcp, instructions = run.instructions))
                 }
                 catch (e: Throwable) {
                     lease.end(run)

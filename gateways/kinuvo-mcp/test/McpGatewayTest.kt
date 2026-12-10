@@ -62,6 +62,37 @@ val McpGatewayTest by testSuite(testConfig = TestConfig.testScope(false)) {
         }
     }
 
+    test("submit takes the lease like prompt") {
+        val external = FakeHarness()
+        val agent = AgentId("external")
+        TestServer.start(harnesses = listOf(external), scenario = { externalAgent(external, agent.value) }).use { server ->
+            val id = server.startSession(agent).id
+            val access = McpAccess()
+            val state = ExecutionState(id, sink = object : ExecutionSink {
+                override suspend fun publish(event: AgentEvent) {}
+                override suspend fun commit(entries: List<SessionEntry>) {}
+            })
+            val delegate = object : ExecutionFactory {
+                override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope) =
+                    object : ExecutionSession {
+                        override val acceptsMcp = true
+                        override val capabilities = ExecutionCapabilities()
+                        override suspend fun prompt(input: ExecutionInput) = error("submit must not fall back to prompt")
+                        override suspend fun submit(input: ExecutionInput, steering: SteeringSource): ExecutionAcceptance {
+                            assertNotNull(either { access.resolve(requireNotNull(input.mcp).authorization) }.getOrNull()?.run)
+                            return ExecutionAcceptance("leased")
+                        }
+                        override suspend fun cancel() {}
+                        override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
+                    }
+            }
+            val factory = McpExecutionFactory(delegate, server.harness, access) { "http://127.0.0.1" }
+            val session = factory.open(HarnessConnection("acp", "ACP", ExecutionConnection.Acp(listOf("mock"))), AgentRegistration(agent, "External", "acp"), state, ExecutionBroker(state), this)
+            try { assertEquals(ExecutionAcceptance("leased"), session.submit(ExecutionInput("wake"), SteeringSource.None)) }
+            finally { session.close() }
+        }
+    }
+
     test("a late Lost doesn't close a newer execution's lease") {
         val external = FakeHarness()
         val agent = AgentId("external")

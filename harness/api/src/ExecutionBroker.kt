@@ -28,7 +28,7 @@ class ExecutionBroker(private val state: ExecutionState) {
             }
         }
         try { return answer.await() }
-        finally { lock.withLock { pending.remove(id); validators.remove(id); sourceIds.remove(request.id) }; state.resolve(id) }
+        finally { if (lock.withLock { pending.remove(id); validators.remove(id); sourceIds.remove(request.id); !closed }) state.resolve(id) }
     }
 
     suspend fun answer(id: InteractionId, value: JsonElement): Boolean = lock.withLock {
@@ -38,11 +38,12 @@ class ExecutionBroker(private val state: ExecutionState) {
         answer.complete(value)
     }
 
-    suspend fun lost() = lock.withLock {
-        closed = true
-        pending.values.forEach { it.cancel() }
-        pending.clear()
-        validators.clear()
-        state.lost()
+    /** Closes first, then reports the loss, then wakes the waiters, so a waiter never resolves what the loss already dropped. */
+    suspend fun lost() {
+        val waiting = lock.withLock {
+            closed = true
+            pending.values.toList().also { pending.clear(); validators.clear() }
+        }
+        try { state.lost() } finally { waiting.forEach { it.cancel() } }
     }
 }

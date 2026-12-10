@@ -6,6 +6,8 @@ import kinuvo.harness.ExecutionAcceptance
 import kinuvo.harness.ExecutionInput
 import kinuvo.harness.ExecutionSession
 import kinuvo.harness.ExecutionState
+import kinuvo.harness.SessionBinding
+import kinuvo.harness.SteeringSource
 import kinuvo.protocol.execution.AgentRegistration
 import kinuvo.protocol.execution.HarnessConnection
 import kotlinx.coroutines.CoroutineScope
@@ -28,7 +30,10 @@ internal fun NativeHarness.recording(log: PromptLog): NativeHarness {
             val session = factory.open(config, registration, state, broker, scope)
             return object : ExecutionSession by session {
                 override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance { log.add(input); return session.prompt(input) }
+                override suspend fun submit(input: ExecutionInput, steering: SteeringSource): ExecutionAcceptance { log.add(input); return session.submit(input, steering) }
             }
         }
+        override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession =
+            binding.bridge { state, broker, scope -> open(config, registration, state, broker, scope) }
     }
 }

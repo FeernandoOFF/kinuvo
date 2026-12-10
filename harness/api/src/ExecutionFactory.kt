@@ -15,4 +15,7 @@ interface ExecutionFactory {
     /** The options [config]'s harness offers a new session started in [cwd], read without a prompt; null when it can't tell. */
     suspend fun discover(config: HarnessConnection, cwd: String): List<HarnessConfigOption>? = null
     suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession
+    /** A session for [binding]; a factory not ported yet runs its [open] session through a [PromptBridge]. A decorator that delegates with `by` must override this too. */
+    suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession =
+        binding.bridge { state, broker, scope -> open(config, registration, state, broker, scope) }
 }
