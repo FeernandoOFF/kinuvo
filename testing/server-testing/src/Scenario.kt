@@ -114,6 +114,7 @@ class Scenario internal constructor(
         title: String? = null,
         draft: String? = null,
         support: ExecutionCapabilities = ExecutionCapabilities(cancel = true, questions = true),
+        externalSessionId: String = "fake-lost",
         transcript: Transcript.() -> Unit = {},
     ): SessionInfo {
         val registration = requireNotNull(executions.registration(agentId)) { "No external Agent $agentId" }
@@ -121,7 +122,7 @@ class Scenario internal constructor(
         harness.log.appendAll(agentId, info.id, Transcript().apply(transcript).entries)
         if (title != null) harness.log.updateDetails(agentId, info.id, title, null)
         recovery.save(ExecutionRecovery(agentId, info.id, executions.configured(agentId), registration, "lost-${info.id}",
-            externalSessionId = "fake-lost", support = support,
+            externalSessionId = externalSessionId, support = support,
             draft = listOfNotNull(draft?.let { SessionEntry.AssistantMessage(it, "draft") })))
         return harness.log.session(agentId, info.id)
     }
