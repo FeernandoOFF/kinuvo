@@ -3,6 +3,7 @@ package kinuvo.testing.server
 import kinuvo.harness.Agent
 import kinuvo.harness.AgentConfig
 import kinuvo.harness.AgentDoc
+import kinuvo.protocol.execution.HarnessConnection
 import kinuvo.server.AgentRuntime
 import kinuvo.server.execution.ExecutionRecovery
 import kinuvo.server.execution.ExecutionRegistry
@@ -94,7 +95,7 @@ class Scenario internal constructor(
     suspend fun connection(harness: FakeHarness) { executions.save(harness.connection) }
 
     /** Registers [connection] and an external Agent on it, working in the Server's home, for a real execution factory. */
-    suspend fun externalAgent(connection: kinuvo.protocol.execution.HarnessConnection, id: String, name: String = id): AgentRegistration {
+    suspend fun externalAgent(connection: HarnessConnection, id: String, name: String = id): AgentRegistration {
         if (executions.catalog().connections.none { it.config.id == connection.id }) executions.save(connection)
         return executions.register(AgentRegistration(AgentId(id), name, connection.id, cwd = home.toString()))
     }

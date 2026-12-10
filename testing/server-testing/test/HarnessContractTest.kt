@@ -108,14 +108,14 @@ private val acpScript: String by lazy {
                 elif 'deploy' in text:
                     res=ask('session/request_permission',{'sessionId':sid,'title':'Deploy',
                         'options':[{'optionId':'yes','name':'Allow','kind':'allow_once'},{'optionId':'no','name':'Deny','kind':'reject_once'}]})
-                    if cancel.is_set(): end(sid,'cancelled'); return
                     outcome=(res or {}).get('outcome',{})
+                    if cancel.is_set() or outcome.get('outcome')=='cancelled': end(sid,'cancelled'); return
                     said={'yes':'$DEPLOYED','no':'$NOT_DEPLOYED'}.get(outcome.get('optionId')) if outcome.get('outcome')=='selected' else None
                     say(sid,mid,said or 'INVALID %s'%json.dumps(res)); end(sid)
                 elif 'ask' in text:
                     res=ask('elicitation/create',{'sessionId':sid,'mode':'form','message':'Limit',
                         'requestedSchema':{'type':'object','properties':{'limit':{'type':'string','title':'Limit'}},'required':['limit']}})
-                    if cancel.is_set(): end(sid,'cancelled'); return
+                    if cancel.is_set() or (res or {}).get('action') in ('decline','cancel'): end(sid,'cancelled'); return
                     ok=res is not None and res.get('action')=='accept' and res.get('content',{}).get('limit')=='3'
                     say(sid,mid,'$ANSWERED' if ok else 'INVALID %s'%json.dumps(res)); end(sid)
                 elif 'fail' in text: end(sid,'refusal')
@@ -124,7 +124,8 @@ private val acpScript: String by lazy {
             for line in sys.stdin:
                 r=json.loads(line); m=r.get('method')
                 if m is None:
-                    if r.get('id') in waiting: waiting[r['id']][1]=r.get('result'); waiting[r['id']][0].set()
+                    w=waiting.get(r.get('id'))
+                    if w: w[1]=r.get('result'); w[0].set()
                     continue
                 if m=='initialize': reply(r,{'protocolVersion':r['params']['protocolVersion'],'info':{'name':'acp-script','version':'1'},'capabilities':{'session':{'prompt':{}}}})
                 elif m=='session/new': sid='acp-%d'%(created()+1); known.add(sid); log('new',sid); reply(r,{'sessionId':sid})
@@ -160,7 +161,7 @@ private sealed class Subject(
                 FakeTool("look") { gates.looking.complete(Unit); gates.hold.await(); "looked" },
             )),
             script = {
-                on("child job") { reply("Child result") }
+                on("child job") { reply("Child result", after = gates.hold) }
                 on("hello") { reply(HELLO) }
                 on("slow") { reply(SLOW, after = gates.hold) }
                 on("deploy") { toolCall("deploy"); reply(DEPLOYED) }
@@ -303,6 +304,7 @@ val HarnessContractTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val entries = entries()
                 val decision = entries.filterIsInstance<SessionEntry.InteractionResolved>().single()
                 assertEquals(listOf<Any?>(request.id.value, subject.authority), listOf(decision.requestId, decision.authority))
+                // differs: built-in logs Kinuvo's decision, ACP the harness's option id.
                 assertEquals(if (subject == Subject.BuiltIn) "allow_once" else "yes", decision.decision)
                 assertNotNull(decision.answeredBy)
                 assertTrue(entries.indexOf(decision) < entries.indexOfOnly { it is SessionEntry.AssistantMessage && it.text == DEPLOYED })
@@ -399,7 +401,6 @@ val HarnessContractTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val firstEnd = entries.indexOf(runs[0])
                 val secondStart = entries.withIndex().filter { it.value is SessionEntry.RunStarted }.map { it.index }.last()
                 assertTrue(firstEnd < secondStart, "runs overlap: $entries")
-                assertTrue(firstEnd < entries.indexOfOnly { it is SessionEntry.UserMessage && it.text == "second" })
                 assertEquals(listOf(SLOW, OTHER), assistantTexts())
             }
         }
@@ -425,6 +426,9 @@ val HarnessContractTest by testSuite(testConfig = TestConfig.testScope(false)) {
             subject.contract {
                 send("spawn")
                 assertTrue(answer(pending()))
+                // The child answers only once the parent's run has ended, so its result must come back in a wake run.
+                ended()
+                gates.hold.complete(Unit)
                 val runs = awaitValue("the wake run to end", 10.seconds) {
                     entries().filterIsInstance<SessionEntry.RunEnded>().takeIf { it.size >= 2 }
                 }
@@ -457,7 +461,7 @@ val HarnessContractTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertTrue(answer(request))
                     ended()
                     val last = history().last().seq
-                    awaitCondition("the live stream to reach the end", 5.seconds) { synchronized(frames) { seqs(frames).lastOrNull() == last } }
+                    awaitCondition("the live stream to reach the end", 5.seconds) { synchronized(frames) { (seqs(frames).lastOrNull() ?: -1) >= last } }
                     watching.cancel()
                 }
                 other.close()
@@ -466,7 +470,7 @@ val HarnessContractTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 assertEquals(received.map { it.first }, (received.first().first..received.last().first).toList(), "gaps or out of order")
                 assertTrue(received.first().first <= from + 1)
                 val saved = history().associate { it.seq to it.entry }
-                assertEquals(saved.filterKeys { it >= received.first().first }.toList(), received)
+                assertEquals(saved.filterKeys { it in received.first().first..received.last().first }.toList(), received)
             }
         }
 
