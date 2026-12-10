@@ -308,7 +308,7 @@ class RunComposer internal constructor(
             memory.isBlank() && userNotes.isBlank() &&
             // The current user message is appended by the runner after composition.
             store.entries(agent.id, sessionId).all {
-                it is SessionEntry.Started || it is SessionEntry.Settings || it is SessionEntry.Details || it is SessionEntry.Activation
+                it is SessionEntry.Started || it is SessionEntry.Settings || it is SessionEntry.Details || it is SessionEntry.Activation || it is SessionEntry.RunStarted
             }
         val context = when (style) {
             PromptStyle.Basic, PromptStyle.BasicWithIdentity -> basicContextFor(agent, docs, advertised, today, identity = style == PromptStyle.BasicWithIdentity)
