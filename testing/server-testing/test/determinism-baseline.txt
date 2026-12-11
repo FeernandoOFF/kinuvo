@@ -159,7 +159,6 @@ server/core/test@jvm/InteractionSetsTest.kt#delay
 server/core/test@jvm/SubAgentsTest.kt#delay
 server/core/test@jvm/WorkflowToolTest.kt#delay
 server/core/test@jvm/WorkflowsTest.kt#delay
-server/embedded/src/EmbeddedServerHost.kt#Dispatchers.Default
 server/embedded/src/EmbeddedSharing.kt#Dispatchers.IO
 server/embedded/src@android/AndroidBrowserRuntime.kt#Dispatchers.Main
 server/jvm/src/JvmServerHost.kt#Dispatchers.IO
