@@ -1,5 +1,7 @@
 package kinuvo.desktop
 
+import kinuvo.sources.system
+import kinuvo.sources.Sources
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -121,7 +123,7 @@ private object HarnessEmbeddedServer : EmbeddedServer {
 }
 
 /** This computer's screen for computer use, offered under This Device's tools like a phone's. */
-private class CuaComputerDriver(private val desktop: DesktopComputer = DesktopComputer(File(kinuvoHome().toString()))) : ComputerDriver {
+private class CuaComputerDriver(private val desktop: DesktopComputer = DesktopComputer(File(kinuvoHome().toString()), Sources.system().dispatchers.io)) : ComputerDriver {
     override val ready get() = desktop.ready
     override val requirement = "Needs cua-driver (github.com/trycua/cua) with Accessibility and Screen Recording: run `cua-driver permissions grant`."
     override suspend fun perform(request: ComputerRequest) = desktop.perform(request)

@@ -1,5 +1,8 @@
 package kinuvo.plugins.mcp
 
+import kinuvo.sources.system
+import kinuvo.sources.Sources
+import kinuvo.testing.testNowSeconds
 import kinuvo.plugins.mcp.McpAuthTestFixture.FakeKeychain
 import kinuvo.plugins.mcp.McpAuthTestFixture.FakeOAuthServer
 
@@ -44,7 +47,7 @@ private class McpAuthTestFixture {
 
     val dir = temporaryDirectories.create("mcp-auth").toFile()
     val keychain = FakeKeychain()
-    val auth = McpAuth(McpSignIns(dir, keychain))
+    val auth = McpAuth(McpSignIns(dir, keychain, Sources.system().dispatchers.io), testNowSeconds)
     val fake = FakeOAuthServer()
     val server = McpServerConfig.Http("linear", "${fake.base}/mcp", signInId = "shared/linear")
     val owner = McpParams(AgentId("default"), "linear", ConfigScope.Shared)
@@ -167,7 +170,7 @@ val McpAuthTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 fake.forbidden = true
 
                 val cfg = File(dir, "mcp.json").apply { writeText("""{"mcpServers": {"linear": {"type": "http", "url": "${fake.base}/mcp"}}}""") }
-                val manager = McpManager(listOf(Path(cfg.path)), auth = auth, signInScopes = listOf("shared"))
+                val manager = McpManager(listOf(Path(cfg.path)), testNowSeconds, auth = auth, signInScopes = listOf("shared"))
                 val warning = manager.tools().second.single()
                 manager.close()
                 assertTrue("more access (admin)" in warning, warning)
@@ -237,16 +240,16 @@ val McpAuthTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 auth.signIns.put("agents/a/x", signIn)
                 val encrypted = File(dir, "agents/a/x.enc")
                 assertTrue(encrypted.exists() && "secret-token" !in encrypted.readText())
-                assertEquals(signIn, McpSignIns(dir, keychain).get("agents/a/x"))
+                assertEquals(signIn, McpSignIns(dir, keychain, Sources.system().dispatchers.io).get("agents/a/x"))
 
                 val plainDir = temporaryDirectories.create("mcp-auth").toFile()
                 val plain = File(plainDir, "shared/x.json")
                 if (Files.getFileStore(plainDir.toPath()).supportsFileAttributeView("posix")) {
-                    McpSignIns(plainDir, null).put("shared/x", signIn)
+                    McpSignIns(plainDir, null, Sources.system().dispatchers.io).put("shared/x", signIn)
                     assertEquals("rw-------", java.nio.file.attribute.PosixFilePermissions.toString(Files.getPosixFilePermissions(plain.toPath())))
-                    assertEquals(signIn, McpSignIns(plainDir, null).get("shared/x"))
+                    assertEquals(signIn, McpSignIns(plainDir, null, Sources.system().dispatchers.io).get("shared/x"))
                 } else {
-                    assertFailsWith<IllegalStateException> { McpSignIns(plainDir, null).put("shared/x", signIn) }
+                    assertFailsWith<IllegalStateException> { McpSignIns(plainDir, null, Sources.system().dispatchers.io).put("shared/x", signIn) }
                     assertFalse(plain.exists())
                 }
 
@@ -264,7 +267,7 @@ val McpAuthTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     override suspend fun write(token: String) = error("Locked")
                     override suspend fun delete() = Unit
                 }
-                val store = McpSignIns(dir, broken)
+                val store = McpSignIns(dir, broken, Sources.system().dispatchers.io)
                 assertFailsWith<IllegalStateException> {
                     store.put("shared/x", McpSignIn("https://x/mcp", "https://x/token", "c", accessToken = "secret-token"))
                 }
@@ -276,7 +279,7 @@ val McpAuthTest by testSuite(testConfig = TestConfig.testScope(false)) {
         test("server refusing kinuvo needs sign in") {
             with(it) {
                 val cfg = File(dir, "mcp.json").apply { writeText("""{"mcpServers": {"linear": {"type": "http", "url": "${fake.base}/mcp"}}}""") }
-                val manager = McpManager(listOf(Path(cfg.path)), auth = auth, signInScopes = listOf("shared"))
+                val manager = McpManager(listOf(Path(cfg.path)), testNowSeconds, auth = auth, signInScopes = listOf("shared"))
                 val (tools, warnings) = manager.tools()
                 assertEquals(listOf("linear"), manager.needingSignIn().map { it.name })
                 manager.close()
@@ -289,7 +292,7 @@ val McpAuthTest by testSuite(testConfig = TestConfig.testScope(false)) {
         test("server needing sign in stays cached instead of retrying every run") {
             with(it) {
                 val cfg = File(dir, "mcp.json").apply { writeText("""{"mcpServers": {"linear": {"type": "http", "url": "${fake.base}/mcp"}}}""") }
-                val manager = McpManager(listOf(Path(cfg.path)), auth = auth, signInScopes = listOf("shared"))
+                val manager = McpManager(listOf(Path(cfg.path)), testNowSeconds, auth = auth, signInScopes = listOf("shared"))
                 manager.tools()
                 val hitsAfterFirstRun = fake.mcpHits
                 val second = measureTimeMillis { manager.tools() }

@@ -38,7 +38,7 @@ private class ReflectionReviewTestFixture {
     fun deleteTemporaryDirectories() = temporaryDirectories.close()
 
     val home = temporaryDirectories.create("reflection-review").toFile()
-    fun harness(model: kinuvo.harness.builtin.AgentModel = scriptedModel { _, _ -> emptyFlow() }) = JvmAgentRuntime(home = Path(home.path), providers = ModelProviders.of(CodexProvider(CodexAuth(PrivateFile(Path(home.path, "none.json"))))),
+    fun harness(model: kinuvo.harness.builtin.AgentModel = scriptedModel { _, _ -> emptyFlow() }) = JvmAgentRuntime(home = Path(home.path), providers = ModelProviders.of(CodexProvider(CodexAuth(Sources.system(), PrivateFile(Path(home.path, "none.json"))))),
         modelFactory = { model }, plugins = emptyList())
 }
 

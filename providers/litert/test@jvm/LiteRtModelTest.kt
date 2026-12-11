@@ -1,5 +1,7 @@
 package kinuvo.providers.litert
 
+import kinuvo.sources.system
+import kinuvo.sources.Sources
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import kinuvo.testing.onlyIfEnv
@@ -37,8 +39,8 @@ val LiteRtModelTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val model = localModels.single { it.id == "qwen3-0.6b" }
                     val folder = File(home, "local-models/${model.id}").apply { mkdirs() }
                     Files.createLink(File(folder, model.file).toPath(), file.toPath())
-                    File(folder, ".verified").writeText(ModelFiles(File(home, "local-models")).receipt(model.download, folder))
-                    val provider = LiteRtProvider(home)
+                    File(folder, ".verified").writeText(ModelFiles(File(home, "local-models"), Sources.system().dispatchers.io).receipt(model.download, folder))
+                    val provider = LiteRtProvider(home, Sources.system().dispatchers.io)
                     assertTrue(provider.availability(model.id).actionable)
                     val agent = provider.model(AgentConfig(provider = "local", model = model.id))
                     val weather = ToolDescriptor("get_weather", "Gets the current weather for a city",
@@ -60,7 +62,7 @@ val LiteRtModelTest by testSuite(testConfig = TestConfig.testScope(false)) {
             with(it) {
                 val home = temporaryDirectories.create("kinuvo-litert-close").toFile()
                 try {
-                    val provider = LiteRtProvider(home)
+                    val provider = LiteRtProvider(home, Sources.system().dispatchers.io)
                     val downloads = requireNotNull(provider.downloads)
                     val model = downloads.state().models.firstOrNull { it.supported } ?: return@test
                     downloads.download(model.id)

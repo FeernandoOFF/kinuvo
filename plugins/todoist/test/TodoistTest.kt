@@ -1,5 +1,6 @@
 package kinuvo.plugins.todoist
 
+import kinuvo.testing.fixedSources
 import kinuvo.plugins.todoist.TodoistTestFixture.Companion.TASK
 
 import de.infix.testBalloon.framework.core.testSuite
@@ -48,7 +49,7 @@ private class TodoistTestFixture {
      fun close() { hosts.close(); http.close() }
 
     fun todoist(options: Map<String, String> = mapOf("token" to "\${op://Kinuvo/Todoist/token}")): TaskApp {
-        val plugin = TodoistPlugin()
+        val plugin = TodoistPlugin(fixedSources())
         val provider = plugin.taskProviders.single()
         provider.checkOptions(options)
         val grants = provider.grants(plugin.instance, options)

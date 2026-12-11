@@ -1,5 +1,7 @@
 package kinuvo.plugins.browser
 
+import kinuvo.sources.system
+import kinuvo.sources.Sources
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -33,7 +35,7 @@ val BrowserDomTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     return@test
                 }
                 val home = temporaryDirectories.create("kinuvo-dom-").toFile()
-                val runtime = BrowserRuntime(home)
+                val runtime = BrowserRuntime(home, Sources.system().dispatchers.io)
                 val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
                 server.createContext("/") { exchange ->
                     val html = """<input aria-label="Message"><input aria-label="Readonly" readonly value="original">

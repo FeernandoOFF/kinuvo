@@ -1,5 +1,7 @@
 package kinuvo.plugins.browser
 
+import kinuvo.sources.system
+import kinuvo.sources.Sources
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -45,7 +47,7 @@ val KdriverBrowserRuntimeTest by testSuite(testConfig = TestConfig.testScope(fal
                     assertTrue(process.waitFor(15, TimeUnit.SECONDS), "Browser host did not stop")
                     val records = Json.parseToJsonElement(File(home, "kdriver-tabs.json").readText()).jsonArray
                     assertEquals(2, records.size)
-                    val restored = BrowserRuntime(home)
+                    val restored = BrowserRuntime(home, Sources.system().dispatchers.io)
                     try { assertEquals(2, restored.tabs(BrowserOwner(AgentId("shutdown"))).size) }
                     finally { restored.close() }
                 } finally {
@@ -66,13 +68,13 @@ val KdriverBrowserRuntimeTest by testSuite(testConfig = TestConfig.testScope(fal
                 }
                 server.start()
                 val owner = BrowserOwner(AgentId("restored-frames"))
-                var runtime = BrowserRuntime(home)
+                var runtime = BrowserRuntime(home, Sources.system().dispatchers.io)
                 try {
                     val address = "http://127.0.0.1:${server.address.port}"
                     val first = runtime.command(BrowserCommand(owner, BrowserAction.Open, text = address))!!.tab.id
                     runtime.command(BrowserCommand(owner, BrowserAction.Open, text = address))
                     runtime.close()
-                    runtime = BrowserRuntime(home)
+                    runtime = BrowserRuntime(home, Sources.system().dispatchers.io)
                     assertEquals(2, runtime.tabs(owner).size)
                     val initial = CompletableDeferred<ScreenSample>()
                     val thumbnail = launch { runtime.screen(owner, first).frames(true).collect { initial.complete(it) } }
@@ -100,7 +102,7 @@ val KdriverBrowserRuntimeTest by testSuite(testConfig = TestConfig.testScope(fal
                     exchange.responseBody.use { it.write(html) }
                 }
                 server.start()
-                val runtime = BrowserRuntime(home)
+                val runtime = BrowserRuntime(home, Sources.system().dispatchers.io)
                 val owner = BrowserOwner(AgentId("keyboard-agent"))
                 try {
                     assertTrue(runtime.presentation(owner).headless)
@@ -148,7 +150,7 @@ val KdriverBrowserRuntimeTest by testSuite(testConfig = TestConfig.testScope(fal
                         assertEquals(1280, withTimeout(10_000) { runtime.screen(owner, tab).frames().first() }.width)
                     }
                     runtime.close()
-                    val restarted = BrowserRuntime(home)
+                    val restarted = BrowserRuntime(home, Sources.system().dispatchers.io)
                     try {
                         assertTrue(restarted.presentation(owner).headless)
                         assertNull(restarted.presentation(owner).runningHeadless)
@@ -170,7 +172,7 @@ val KdriverBrowserRuntimeTest by testSuite(testConfig = TestConfig.testScope(fal
                     exchange.responseBody.use { it.write(html) }
                 }
                 server.start()
-                val runtime = BrowserRuntime(home)
+                val runtime = BrowserRuntime(home, Sources.system().dispatchers.io)
                 val owner = BrowserOwner(AgentId("history-agent"))
                 val base = "http://127.0.0.1:${server.address.port}"
                 try {
@@ -206,7 +208,7 @@ val KdriverBrowserRuntimeTest by testSuite(testConfig = TestConfig.testScope(fal
                     exchange.responseBody.use { it.write(bytes) }
                 }
                 server.start()
-                val runtime = BrowserRuntime(home)
+                val runtime = BrowserRuntime(home, Sources.system().dispatchers.io)
                 val owner = BrowserOwner(AgentId("popup-agent"))
                 try {
                     val opened = runtime.command(BrowserCommand(owner, BrowserAction.Open, text = "http://127.0.0.1:${server.address.port}"))!!
@@ -241,7 +243,7 @@ val KdriverBrowserRuntimeTest by testSuite(testConfig = TestConfig.testScope(fal
                 server.start()
                 val owner = BrowserOwner(AgentId("first"))
                 val address = "http://127.0.0.1:${server.address.port}"
-                var runtime = BrowserRuntime(home)
+                var runtime = BrowserRuntime(home, Sources.system().dispatchers.io)
                 try {
                     val opened = assertNotNull(runtime.command(BrowserCommand(owner, BrowserAction.Open, text = address)))
                     assertTrue(opened.text.contains("no-cookie"))
@@ -264,7 +266,7 @@ val KdriverBrowserRuntimeTest by testSuite(testConfig = TestConfig.testScope(fal
                     assertFailsWith<IllegalStateException> { runtime.command(BrowserCommand(owner, BrowserAction.Capture, opened.tab.id)) }
                     runtime.userCommand(BrowserCommand(owner, BrowserAction.Type, opened.tab.id, text = " user"))
                     runtime.close()
-                    runtime = BrowserRuntime(home)
+                    runtime = BrowserRuntime(home, Sources.system().dispatchers.io)
                     assertTrue(runtime.tabs(owner).single().takeover)
                     val restoredGate = runtime.gate(owner, opened.tab.id)
                     assertTrue(restoredGate.state.value.suspended)
@@ -284,7 +286,7 @@ val KdriverBrowserRuntimeTest by testSuite(testConfig = TestConfig.testScope(fal
 object BrowserShutdownFixture {
     @JvmStatic fun main(args: Array<String>): Unit = runBlocking {
         val home = File(args.single())
-        val runtime = BrowserRuntime(home)
+        val runtime = BrowserRuntime(home, Sources.system().dispatchers.io)
         Runtime.getRuntime().addShutdownHook(Thread { runBlocking { runtime.close() } })
         repeat(2) { runtime.command(BrowserCommand(BrowserOwner(AgentId("shutdown")), BrowserAction.Open, text = "about:blank")) }
         File(home, "ready").writeText("ready")

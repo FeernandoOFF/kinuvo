@@ -55,23 +55,23 @@ val RealtimeCommonTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
     test("call failures are readable") {
         val limit = """{"error":{"type":"usage_limit_reached","message":"The usage limit has been reached","plan_type":"plus","resets_at":1793934081,"eligible_promo":null,"limit_window_minutes":300,"resets_in_seconds":2953}}"""
-        assertEquals("ChatGPT's usage limit is reached. It resets in 49 minutes.", callFailure(429, limit))
-        fun resetsIn(seconds: Long) = callFailure(429, """{"error":{"type":"usage_limit_reached","resets_in_seconds":$seconds}}""")
+        assertEquals("ChatGPT's usage limit is reached. It resets in 49 minutes.", callFailure(429, limit, Instant.fromEpochSeconds(0)))
+        fun resetsIn(seconds: Long) = callFailure(429, """{"error":{"type":"usage_limit_reached","resets_in_seconds":$seconds}}""", Instant.fromEpochSeconds(0))
         assertEquals("ChatGPT's usage limit is reached. It resets in 1 minute.", resetsIn(5))
         assertEquals("ChatGPT's usage limit is reached. It resets in 1 hour.", resetsIn(3_600))
         assertEquals("ChatGPT's usage limit is reached. It resets in 2 hours 5 minutes.", resetsIn(7_500))
         assertEquals("ChatGPT's usage limit is reached. It resets in 3 hours.",
             callFailure(429, """{"error":{"type":"usage_limit_reached","resets_at":10800}}""", Instant.fromEpochSeconds(0)))
-        assertEquals("ChatGPT's usage limit is reached.", callFailure(429, """{"error":{"type":"usage_limit_reached"}}"""))
-        assertEquals("ChatGPT is busy. Try again in a moment.", callFailure(429, """{"error":{"type":"rate_limit_exceeded"}}"""))
-        assertEquals("ChatGPT is busy. Try again in a moment.", callFailure(429, "Too many"))
-        assertEquals(SIGN_IN, callFailure(401, "{}"))
-        assertEquals(SIGN_IN, callFailure(403, ""))
+        assertEquals("ChatGPT's usage limit is reached.", callFailure(429, """{"error":{"type":"usage_limit_reached"}}""", Instant.fromEpochSeconds(0)))
+        assertEquals("ChatGPT is busy. Try again in a moment.", callFailure(429, """{"error":{"type":"rate_limit_exceeded"}}""", Instant.fromEpochSeconds(0)))
+        assertEquals("ChatGPT is busy. Try again in a moment.", callFailure(429, "Too many", Instant.fromEpochSeconds(0)))
+        assertEquals(SIGN_IN, callFailure(401, "{}", Instant.fromEpochSeconds(0)))
+        assertEquals(SIGN_IN, callFailure(403, "", Instant.fromEpochSeconds(0)))
         val rejected = """{"error":{"type":"rejected_by_access_enforcement","code":"no_matching_rule"}}"""
-        assertEquals(NEEDS_DEVICE_CODE, callFailure(401, rejected))
-        assertEquals(NEEDS_DEVICE_CODE, callFailure(403, rejected))
-        assertEquals(SIGN_IN, callFailure(401, """{"error":{"type":"invalid_token"}}"""))
-        assertEquals("Couldn't start the call (HTTP 500).", callFailure(500, "<html>"))
+        assertEquals(NEEDS_DEVICE_CODE, callFailure(401, rejected, Instant.fromEpochSeconds(0)))
+        assertEquals(NEEDS_DEVICE_CODE, callFailure(403, rejected, Instant.fromEpochSeconds(0)))
+        assertEquals(SIGN_IN, callFailure(401, """{"error":{"type":"invalid_token"}}""", Instant.fromEpochSeconds(0)))
+        assertEquals("Couldn't start the call (HTTP 500).", callFailure(500, "<html>", Instant.fromEpochSeconds(0)))
     }
 
     test("realtime errors show their message") {

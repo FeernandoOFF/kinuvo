@@ -1,5 +1,6 @@
 package kinuvo.providers.litert
 
+import kotlinx.coroutines.CoroutineDispatcher
 import java.io.File
 
 /** This machine's total RAM in bytes, or null when unknown. */
@@ -14,4 +15,4 @@ internal interface NativeEngine {
     suspend fun ensure(progress: (Long) -> Unit)
     fun load()
 }
-internal expect fun nativeEngine(home: File): NativeEngine
+internal expect fun nativeEngine(home: File, io: CoroutineDispatcher): NativeEngine

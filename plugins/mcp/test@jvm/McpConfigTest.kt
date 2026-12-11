@@ -1,5 +1,7 @@
 package kinuvo.plugins.mcp
 
+import kinuvo.sources.system
+import kinuvo.sources.Sources
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -118,7 +120,7 @@ val McpConfigTest by testSuite(testConfig = TestConfig.testScope(false)) {
         test("create only preserves restrictions and serializes duplicate adds") {
             with(it) {
                 val files = TestStorage(Path(dir.path))
-                val management = McpPlugin(files).mcp
+                val management = McpPlugin(files, Sources.system()).mcp
                 val id = AgentId("main")
                 val preset = McpCatalog.first { it.id == "todoist" }.server()
                 val restricted = preset.copy(includeTools = listOf("read"), excludeTools = listOf("delete"))
@@ -144,7 +146,7 @@ val McpConfigTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val files = TestStorage(Path(dir.path))
                 val shared = McpFiles(files.sharedMcp, kinuvo.protocol.agent.ConfigScope.Shared)
                 shared.save(kinuvo.protocol.mcp.McpServerInfo("work", kinuvo.protocol.agent.ConfigScope.Shared, url = "https://w/mcp", agents = listOf(AgentId("main"), AgentId("old"))))
-                McpPlugin(files).mcp.removeAgent(AgentId("old"))
+                McpPlugin(files, Sources.system()).mcp.removeAgent(AgentId("old"))
                 assertEquals(listOf(AgentId("main")), shared.get("work")?.agents)
             }
         }

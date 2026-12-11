@@ -1,5 +1,6 @@
 package kinuvo.plugins.caldav
 
+import kinuvo.sources.Sources
 import kinuvo.server.plugin.SecretReferences
 import io.github.oshai.kotlinlogging.KotlinLogging
 import io.ktor.http.Url
@@ -25,13 +26,13 @@ import kotlin.io.encoding.Base64
 import kotlin.time.Clock
 import kotlin.uuid.Uuid
 
-class CalDavPlugin : ServerPlugin {
+class CalDavPlugin(sources: Sources) : ServerPlugin {
     override val definition = PluginDefinition("kinuvo.caldav", "CalDAV")
-    override val taskProviders = listOf(CalDavProvider)
+    override val taskProviders = listOf(CalDavProvider(sources))
     override val manifest get() = super.manifest.copy(discoversTools = false)
 }
 
-object CalDavProvider : TaskProvider {
+class CalDavProvider(private val sources: Sources) : TaskProvider {
     override val id = "caldav"
     override val name = "CalDAV"
     override val settings = SettingsSchema(listOf(
@@ -48,7 +49,7 @@ object CalDavProvider : TaskProvider {
         require(!SecretReferences.hasReferences(options[URL].orEmpty())) { "Write the Server URL itself, not a reference" }
     }
 
-    override fun configured(options: Map<String, String>, host: PluginHost) = CalDav(host, Url(httpServiceUrl(options.getValue(URL))))
+    override fun configured(options: Map<String, String>, host: PluginHost) = CalDav(host, Url(httpServiceUrl(options.getValue(URL))), sources)
 }
 
 /**
@@ -58,9 +59,10 @@ object CalDavProvider : TaskProvider {
 class CalDav(
     private val host: PluginHost,
     private val base: Url,
-    private val clock: Clock = Clock.System,
-    private val zone: TimeZone = TimeZone.currentSystemDefault(),
+    private val sources: Sources,
 ) : TaskApp {
+    private val clock = sources.clock
+    private val zone = sources.timeZone
     private val basePath = base.encodedPath.decodeURLPart().trimEnd('/')
 
     override suspend fun lists(): List<TaskList> {
@@ -87,7 +89,7 @@ class CalDav(
     override suspend fun task(id: String): ProviderTask? = read(id)?.let { task(id, it.first) }
 
     override suspend fun create(listId: String, title: String, notes: String, due: LocalDate?): ProviderTask {
-        val uid = Uuid.random().toString()
+        val uid = sources.ids.next()
         val id = listId.trimEnd('/') + "/$uid.ics"
         val ics = ICalendar.todo(uid, title, notes, due, clock.now())
         val res = call("PUT", id, ics.toString(), mapOf("If-None-Match" to "*", "Content-Type" to CALENDAR))

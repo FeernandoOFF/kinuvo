@@ -1,5 +1,7 @@
 package kinuvo.server.jvm
 
+import kinuvo.sources.system
+import kinuvo.sources.Sources
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -89,7 +91,7 @@ val SessionSettingsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             with(it) {
                 val used = mutableListOf<String>()
                 val seen = mutableListOf<List<Message>>()
-                val harness = JvmAgentRuntime(Path(home.path), providers = ModelProviders.of(CodexProvider(CodexAuth(PrivateFile(Path(home.path, "none.json"))))), modelFactory = { config ->
+                val harness = JvmAgentRuntime(Path(home.path), providers = ModelProviders.of(CodexProvider(CodexAuth(Sources.system(), PrivateFile(Path(home.path, "none.json"))))), modelFactory = { config ->
                     used += "${config.model}/${config.reasoning}/${config.approvals}"
                     scriptedModel { prompt, _ -> seen += prompt.messages; flowOf(StreamFrame.TextDelta("ok"), StreamFrame.End()) }
                 }, plugins = emptyList())

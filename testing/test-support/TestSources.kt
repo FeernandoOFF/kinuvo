@@ -50,6 +50,8 @@ const val TEST_EPOCH_MILLIS = 1_790_000_000_000L
 
 val testClock: () -> Long = { TEST_EPOCH_MILLIS }
 
+val testNowSeconds: () -> Long = { TEST_EPOCH_MILLIS / 1000 }
+
 val testNow: () -> Instant = { Instant.fromEpochMilliseconds(TEST_EPOCH_MILLIS) }
 
 val testToday: () -> LocalDate = { testNow().toLocalDateTime(TimeZone.UTC).date }

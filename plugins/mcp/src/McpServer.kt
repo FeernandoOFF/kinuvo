@@ -28,7 +28,6 @@ import kotlinx.serialization.json.*
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
@@ -42,10 +41,10 @@ private val log = KotlinLogging.logger("kinuvo.mcp")
  */
 class McpServer(
     val config: McpServerConfig,
+    private val now: () -> Long,
     private val auth: McpAuth? = null,
     private val connectTimeoutMillis: Long = 8_000,
     private val backoffSeconds: Long = 30,
-    private val now: () -> Long = { Clock.System.now().epochSeconds },
 ) {
     /** The sign-in generation its tokens came from; see [McpAuth.generation]. */
     val authGeneration = (config as? McpServerConfig.Http)?.let { auth?.generation(it.signInId) } ?: 0

@@ -201,7 +201,7 @@ val ServerClientTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
         test("manages routines and reports their runs") {
             with(it) {
-                val server = JvmServerHost(JvmAgentRuntime(home = Path(home.path), providers = ModelProviders.of(CodexProvider(CodexAuth(PrivateFile(Path(home.path, "none.json"))))), modelFactory = { scriptedModel { _, _ -> flowOf(StreamFrame.TextDelta("hello"), StreamFrame.End()) } }))
+                val server = JvmServerHost(JvmAgentRuntime(home = Path(home.path), providers = ModelProviders.of(CodexProvider(CodexAuth(Sources.system(), PrivateFile(Path(home.path, "none.json"))))), modelFactory = { scriptedModel { _, _ -> flowOf(StreamFrame.TextDelta("hello"), StreamFrame.End()) } }))
                 val port = server.start("127.0.0.1", 0)
                 try {
                     withTimeout(30_000) {
@@ -238,7 +238,7 @@ val ServerClientTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
         test("advertises itself to the cli owner only") {
             with(it) {
-                val server = JvmServerHost(JvmAgentRuntime(home = Path(home.path), providers = ModelProviders.of(CodexProvider(CodexAuth(PrivateFile(Path(home.path, "none.json")))))))
+                val server = JvmServerHost(JvmAgentRuntime(home = Path(home.path), providers = ModelProviders.of(CodexProvider(CodexAuth(Sources.system(), PrivateFile(Path(home.path, "none.json")))))))
                 server.start("0.0.0.0", 0, schedule = false)
                 try {
                     server.advertise()
@@ -257,13 +257,13 @@ val ServerClientTest by testSuite(testConfig = TestConfig.testScope(false)) {
             with(it) {
                 java.net.ServerSocket(0).use { taken ->
                     val free = java.net.ServerSocket(0).use { it.localPort }
-                    val server = JvmServerHost(JvmAgentRuntime(home = Path(home.path), providers = ModelProviders.of(CodexProvider(CodexAuth(PrivateFile(Path(home.path, "none.json")))))))
+                    val server = JvmServerHost(JvmAgentRuntime(home = Path(home.path), providers = ModelProviders.of(CodexProvider(CodexAuth(Sources.system(), PrivateFile(Path(home.path, "none.json")))))))
                     try {
                         assertEquals(free, server.start("0.0.0.0", listOf(taken.localPort, free), schedule = false))
                     } finally {
                         server.stop()
                     }
-                    val fallback = JvmServerHost(JvmAgentRuntime(home = Path(home.path), providers = ModelProviders.of(CodexProvider(CodexAuth(PrivateFile(Path(home.path, "none.json")))))))
+                    val fallback = JvmServerHost(JvmAgentRuntime(home = Path(home.path), providers = ModelProviders.of(CodexProvider(CodexAuth(Sources.system(), PrivateFile(Path(home.path, "none.json")))))))
                     try {
                         assertTrue(fallback.start("0.0.0.0", listOf(taken.localPort), schedule = false) != taken.localPort)
                     } finally {
@@ -275,7 +275,7 @@ val ServerClientTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
         test("manages agents skills mcp servers and routines") {
             with(it) {
-                val server = JvmServerHost(JvmAgentRuntime(home = Path(home.path), providers = ModelProviders.of(CodexProvider(CodexAuth(PrivateFile(Path(home.path, "none.json")))))))
+                val server = JvmServerHost(JvmAgentRuntime(home = Path(home.path), providers = ModelProviders.of(CodexProvider(CodexAuth(Sources.system(), PrivateFile(Path(home.path, "none.json")))))))
                 val port = server.start("127.0.0.1", 0, schedule = false)
                 try {
                     withTimeout(30_000) {
@@ -339,7 +339,7 @@ val ServerClientTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
         test("pairs streams runs and answers approvals") {
             with(it) {
-                val server = JvmServerHost(JvmAgentRuntime(home = Path(home.path), providers = ModelProviders.of(CodexProvider(CodexAuth(PrivateFile(Path(home.path, "none.json"))))), modelFactory = { model }))
+                val server = JvmServerHost(JvmAgentRuntime(home = Path(home.path), providers = ModelProviders.of(CodexProvider(CodexAuth(Sources.system(), PrivateFile(Path(home.path, "none.json"))))), modelFactory = { model }))
                 val port = server.start("127.0.0.1", 0)
                 val url = "ws://127.0.0.1:$port/ws"
                 try {
@@ -404,7 +404,7 @@ val ServerClientTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
         test("reconnect sees pending approval and can approve or stop") {
             with(it) {
-                val server = JvmServerHost(JvmAgentRuntime(home = Path(home.path), providers = ModelProviders.of(CodexProvider(CodexAuth(PrivateFile(Path(home.path, "none.json"))))), modelFactory = { model }))
+                val server = JvmServerHost(JvmAgentRuntime(home = Path(home.path), providers = ModelProviders.of(CodexProvider(CodexAuth(Sources.system(), PrivateFile(Path(home.path, "none.json"))))), modelFactory = { model }))
                 val port = server.start("127.0.0.1", 0)
                 val url = "ws://127.0.0.1:$port/ws"
                 try {
@@ -463,7 +463,7 @@ val ServerClientTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 File(home, "skills/hidden").apply { mkdirs() }.resolve("SKILL.md")
                     .writeText("---\nname: hidden\ndescription: model only\nuser-invocable: false\n---\nbody")
                 File(home, "skills/review").apply { mkdirs() }.resolve("SKILL.md").writeText("---\nname: review\ndescription: Reviews code\n---\nbody")
-                val server = JvmServerHost(JvmAgentRuntime(home = Path(home.path), providers = ModelProviders.of(CodexProvider(CodexAuth(PrivateFile(Path(home.path, "none.json"))))), modelFactory = { model }))
+                val server = JvmServerHost(JvmAgentRuntime(home = Path(home.path), providers = ModelProviders.of(CodexProvider(CodexAuth(Sources.system(), PrivateFile(Path(home.path, "none.json"))))), modelFactory = { model }))
                 val port = server.start("127.0.0.1", 0)
                 try {
                     withTimeout(30_000) {
@@ -482,7 +482,7 @@ val ServerClientTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
         test("only subscribers get session updates") {
             with(it) {
-                val server = JvmServerHost(JvmAgentRuntime(home = Path(home.path), providers = ModelProviders.of(CodexProvider(CodexAuth(PrivateFile(Path(home.path, "none.json"))))), modelFactory = { model }))
+                val server = JvmServerHost(JvmAgentRuntime(home = Path(home.path), providers = ModelProviders.of(CodexProvider(CodexAuth(Sources.system(), PrivateFile(Path(home.path, "none.json"))))), modelFactory = { model }))
                 val port = server.start("127.0.0.1", 0)
                 val url = "ws://127.0.0.1:$port/ws"
                 try {
@@ -519,7 +519,7 @@ val ServerClientTest by testSuite(testConfig = TestConfig.testScope(false)) {
         test("pages sessions and entries") {
             with(it) {
                 val ticks = AtomicLong(System.currentTimeMillis())
-                val harness = JvmAgentRuntime(home = Path(home.path), providers = ModelProviders.of(CodexProvider(CodexAuth(PrivateFile(Path(home.path, "none.json"))))), modelFactory = { model }, clock = { ticks.getAndAdd(1_100) })
+                val harness = JvmAgentRuntime(home = Path(home.path), providers = ModelProviders.of(CodexProvider(CodexAuth(Sources.system(), PrivateFile(Path(home.path, "none.json"))))), modelFactory = { model }, clock = { ticks.getAndAdd(1_100) })
                 val server = JvmServerHost(harness)
                 val port = server.start("127.0.0.1", 0)
                 try {

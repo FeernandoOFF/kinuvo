@@ -1,5 +1,6 @@
 package kinuvo.plugins.mcp
 
+import kotlinx.coroutines.CoroutineDispatcher
 import kinuvo.server.plugin.Keychain
 import kinuvo.server.plugin.PluginStorage
 import kotlinx.io.files.Path
@@ -9,7 +10,7 @@ private val random = SecureRandom()
 
 internal actual fun secureRandomBytes(count: Int) = ByteArray(count).also(random::nextBytes)
 
-internal actual fun defaultSignIns(files: PluginStorage, keychain: Keychain?): McpSignInStore =
+internal actual fun defaultSignIns(files: PluginStorage, keychain: Keychain?, io: CoroutineDispatcher): McpSignInStore =
     SandboxSignIns(Path(files.home, "mcp-auth")).let { sandbox -> keychain?.let { KeychainSignIns(it, sandbox) } ?: sandbox }
 
 internal actual val stdioSupported: Boolean = false

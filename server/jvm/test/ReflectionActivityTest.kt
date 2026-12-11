@@ -75,7 +75,7 @@ val ReflectionActivityTest by testSuite(testConfig = TestConfig.testScope(false)
                         else -> flowOf(StreamFrame.End())
                     })
                 } }
-                harness = JvmAgentRuntime(home = Path(home.path), providers = ModelProviders.of(CodexProvider(CodexAuth(PrivateFile(Path(home.path, "none.json"))))), modelFactory = { model }, plugins = emptyList())
+                harness = JvmAgentRuntime(home = Path(home.path), providers = ModelProviders.of(CodexProvider(CodexAuth(Sources.system(), PrivateFile(Path(home.path, "none.json"))))), modelFactory = { model }, plugins = emptyList())
                 harness.saveKnowledge(KnowledgeSettings(conventions = mapOf("markdown" to "People go in person notes")))
                 val agent = harness.store.agents().single()
                 sessionId = harness.newSession(agent).id
