@@ -43,11 +43,7 @@ final class ApplePush: NSObject, NativePush, UNUserNotificationCenterDelegate {
 
     @objc private func refresh() {
         guard let update, let token else { return }
-        #if DEBUG
-        let endpoint = "\(relay)/apns/sandbox/\(token)"
-        #else
-        let endpoint = "\(relay)/apns/production/\(token)"
-        #endif
+        let endpoint = "\(relay)/apns/\(Self.apnsEnvironment)/\(token)"
         UNUserNotificationCenter.current().getNotificationSettings { settings in
             let allowed = [.authorized, .provisional, .ephemeral].contains(settings.authorizationStatus)
             let subscription = allowed ? PushKeys.saved(create: true).map {
@@ -56,6 +52,23 @@ final class ApplePush: NSObject, NativePush, UNUserNotificationCenterDelegate {
             DispatchQueue.main.async { update(subscription) }
         }
     }
+
+    /// The APNs environment this install's signing grants, so Ad Hoc builds of the Debug configuration use production.
+    /// App Store and TestFlight installs carry no provisioning profile and are always production.
+    private static let apnsEnvironment: String = {
+        #if targetEnvironment(simulator)
+        return "sandbox"
+        #else
+        guard let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
+              let data = try? Data(contentsOf: url),
+              let start = data.range(of: Data("<?xml".utf8)),
+              let end = data.range(of: Data("</plist>".utf8), in: start.lowerBound..<data.endIndex),
+              let plist = try? PropertyListSerialization.propertyList(from: data[start.lowerBound..<end.upperBound], format: nil) as? [String: Any],
+              let entitlements = plist["Entitlements"] as? [String: Any]
+        else { return "production" }
+        return entitlements["aps-environment"] as? String == "development" ? "sandbox" : "production"
+        #endif
+    }()
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
         completionHandler([.banner, .list, .sound])
