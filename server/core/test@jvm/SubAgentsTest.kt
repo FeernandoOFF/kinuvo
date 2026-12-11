@@ -407,6 +407,23 @@ val SubAgentsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             }
         }
 
+        test("a child ending after the Server stopped relaying does not wait for the relay") {
+            with(it) {
+                lateinit var agent: Agent
+                TestServer.start(script = {
+                    on("hold") { toolCall("ask_user", """{"questions":[{"id":"ok","label":"Wait","kind":"text"}]}""") }
+                }, scenario = { agent = agent("work") { it.copy(approvals = "full") } }).use { server ->
+                    val parent = server.startSession(agent.id)
+                    val children = server.harness.subAgents!!
+                    val child = value { children.spawn(agent.id, parent.id, ToolCallId("child"), agent.id, "hold") }
+                    untilReady { server.harness.log.pending(parent.id).isNotEmpty() }
+                    server.runtime.close()
+                    // A run stopped while it was set up ends after shutdown cancelled the relay.
+                    withTimeout(5_000) { children.finish(agent.id, child.sessionId, true, null) }
+                }
+            }
+        }
+
         test("background tool reports after root stop") {
             with(it) {
                 val started = CompletableDeferred<Unit>()
