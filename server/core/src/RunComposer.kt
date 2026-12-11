@@ -35,7 +35,6 @@ import kinuvo.server.skills.SkillManageTool
 import kinuvo.server.skills.load
 import kinuvo.server.knowledge.Reflection
 import kotlinx.datetime.todayIn
-import kotlin.time.Clock
 import kotlin.time.Duration
 import kinuvo.protocol.session.SessionEntry
 import kinuvo.harness.simplified
@@ -300,7 +299,7 @@ class RunComposer internal constructor(
         val sections = plugins.filter { plugin ->
             plugin.definition.id !in setOf("kinuvo.browser", "kinuvo.computer") || prepared.tools.any { it.identity?.instance == plugin.instance }
         }.mapNotNull { it.instructions(agent) }
-        val today = "${Clock.System.todayIn(timeZone)} ($timeZone)"
+        val today = "${harness.sources.clock.todayIn(timeZone)} ($timeZone)"
         val style = if (requireModel) e.profile.prompt else PromptStyle.Full
         val memory = if (style == PromptStyle.Full && requireModel) docs.read(agent.id, AgentDoc.Memory) else ""
         val userNotes = if (style == PromptStyle.Full && requireModel) docs.read(agent.id, AgentDoc.UserNotes) else ""

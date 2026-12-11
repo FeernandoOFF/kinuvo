@@ -99,8 +99,8 @@ open class AgentRuntime(
     val mcp: McpManagement = dependencies.mcp
     val execCheck = dependencies.execCheck
     val attachmentStager = dependencies.attachmentStager
-    val devices = DeviceTools(log, { questions }, { timeZone })
-    val computers = Computers(log) { questions }
+    val devices = DeviceTools(log, { questions }, { timeZone }, { sources.clock.now().toEpochMilliseconds() })
+    val computers = Computers(log, { questions }, { sources.clock.now().toEpochMilliseconds() }, sources.dispatchers.default)
     internal val plugins = (listOf(KnowledgePlugin(knowledge), TasksPlugin(tasks), devices, computers) + external).also { it.checkPluginInstances() }
     private val reflection = Reflection(knowledge, docs, skills, { trustRules.effective(it.id).deny }) { sources.clock.todayIn(timeZone) }
     internal val providers get() = dependencies.modelProviders.associateBy { it.id }
