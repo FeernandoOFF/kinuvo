@@ -37,7 +37,7 @@ val SettingsFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     connection(claude)
                 }) {
                     startChat()
-                    screenshot("chat")
+                    assertScreenshot("chat")
                     tap("Ask before acting in this Session: .*")
                     await("This Session only")
                     screenshot("session-only-sheet")

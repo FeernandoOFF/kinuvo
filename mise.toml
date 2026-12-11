@@ -50,6 +50,11 @@ run = 'exec "$@"'
 description = "Test mise task arguments and desktop home selection"
 run = "python3 scripts/test-mise.py"
 
+[tasks."test:live-server"]
+depends = ["libs:fetch"]
+description = "Boot a real Server as a separate process and verify pairing, chat and restart persistence"
+run = './gradlew :testing:fixture-server:installDist && KINUVO_LIVE_SERVER=1 ./gradlew :testing:server-testing:test --tests "kinuvo.testing.server.LiveServerTest*"'
+
 [tasks."package:jar"]
 depends = ["libs:fetch"]
 description = "Package dist/kinuvo.jar with the web app and native workers"

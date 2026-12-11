@@ -31,6 +31,7 @@ import kinuvo.protocol.Method
 import kinuvo.ui.KinuvoApp
 import kinuvo.ui.artifacts.LocalNativeViews
 import kinuvo.ui.design.LocalBackdropBlur
+import kinuvo.ui.design.LocalForcedDarkTheme
 import kinuvo.ui.design.LocalForcedInteractionMode
 import kinuvo.ui.kinuvoApplication
 import kotlinx.coroutines.Dispatchers
@@ -64,6 +65,8 @@ internal fun appTest(
     scenario: suspend Scenario.(Agent) -> Unit = {},
     /** A desktop window with a pointer, instead of a phone. */
     desktop: Boolean = false,
+    /** Forces the dark palette, regardless of the host's own appearance; screenshots default to the light one. */
+    dark: Boolean = false,
     onboarding: Boolean = false,
     /** Delays every streamed frame of the model's reply, to widen a run's live window. */
     modelDelayMillis: Long = 0,
@@ -78,7 +81,7 @@ internal fun appTest(
         })
     }
     try {
-        runApp({ server.connect() }, AppTest(this, server, flow), block, if (desktop) InteractionMode.Pointer else InteractionMode.Touch,
+        runApp({ server.connect() }, AppTest(this, server, flow), block, if (desktop) InteractionMode.Pointer else InteractionMode.Touch, dark = dark,
             embedded = if (onboarding) object : EmbeddedServer {
                 private val token = server.pairDevice()
                 override suspend fun endpoint() = Endpoint("memory://test-server", token) { server.connect() }
@@ -92,7 +95,7 @@ internal fun appTest(
 internal const val REPLY = "Hello from the scripted model"
 
 @OptIn(ExperimentalTestApi::class)
-private suspend fun <T : AppDriver> ComposeUiTest.runApp(connect: suspend (String) -> FrameConnection, app: T, block: suspend T.() -> Unit, mode: InteractionMode = InteractionMode.Touch, embedded: EmbeddedServer? = null, logSharing: LogSharing? = null) {
+private suspend fun <T : AppDriver> ComposeUiTest.runApp(connect: suspend (String) -> FrameConnection, app: T, block: suspend T.() -> Unit, mode: InteractionMode = InteractionMode.Touch, dark: Boolean = false, embedded: EmbeddedServer? = null, logSharing: LogSharing? = null) {
     val values = mutableMapOf<String, String>()
     val tokens = mutableMapOf<String, String>()
     val preferences = object : Preferences {
@@ -124,6 +127,7 @@ private suspend fun <T : AppDriver> ComposeUiTest.runApp(connect: suspend (Strin
                 LocalViewModelStoreOwner provides app.viewModels,
                 LocalLifecycleOwner provides app,
                 LocalForcedInteractionMode provides mode,
+                LocalForcedDarkTheme provides dark,
                 LocalBackdropBlur provides false,
                 LocalNativeViews provides false,
             ) {
@@ -262,6 +266,12 @@ internal abstract class AppDriver(val ui: ComposeUiTest, private val flow: Strin
     suspend fun screenshot(name: String) {
         settle()
         ui.saveScreenshot("$flow/${(++shots).toString().padStart(2, '0')}-$name")
+    }
+
+    /** Like [screenshot], but checked against a committed golden instead of only saved. */
+    suspend fun assertScreenshot(name: String) {
+        settle()
+        ui.assertScreenshot("$flow/${(++shots).toString().padStart(2, '0')}-$name")
     }
 }
 
