@@ -8,6 +8,8 @@ import kinuvo.protocol.knowledge.KnowledgeError
 import kinuvo.protocol.knowledge.KnowledgeOperations
 import kinuvo.protocol.knowledge.KnowledgeChange
 import kinuvo.protocol.knowledge.NoteRef
+import kinuvo.protocol.secret.SecretError
+import kinuvo.protocol.secret.SecretOperations
 import kinuvo.protocol.workflow.WorkflowError
 import kinuvo.protocol.workflow.WorkflowOperations
 import kotlinx.serialization.SerialName
@@ -71,6 +73,23 @@ val CatalogTest by testSuite {
         assertEquals(setOf(WireErrorCode.NotFound, WireErrorCode.Conflict, WireErrorCode.InvalidParams),
             listOf(WorkflowError.NotFound("x"), WorkflowError.Conflict("x"), WorkflowError.Invalid("x")).map { it.code }.toSet())
         assertTrue(listOf(WorkflowError.NotFound("x"), WorkflowError.Conflict("x"), WorkflowError.Invalid("x")).all { it.code in WorkflowError.descriptor.codes })
+    }
+
+    test("secrets are Management operations; connecting and disconnecting are never resent") {
+        assertEquals(listOf("secrets.status", "secrets.connect", "secrets.disconnect", "secrets.browse", "secrets.refresh"), SecretOperations.operations.map { it.name })
+        assertTrue(SecretOperations.operations.all { it in Catalog.operations })
+        val descriptors = SecretOperations.operations.associate { it.name to it.descriptor }
+        descriptors.values.forEach {
+            assertEquals(setOf(Capability.Management), it.capabilities, it.name)
+            assertEquals(ErrorTypeDescriptor("secrets", setOf(WireErrorCode.NotFound)), it.errors, it.name)
+        }
+        assertEquals(setOf("secrets.status", "secrets.browse"), descriptors.filterValues { it.kind == OperationKind.Query }.keys)
+        assertEquals(
+            mapOf("secrets.connect" to Retry.Never, "secrets.disconnect" to Retry.Never, "secrets.refresh" to Retry.Idempotent),
+            descriptors.filterValues { it.kind == OperationKind.Command }.mapValues { it.value.retry },
+        )
+        assertEquals(WireErrorCode.NotFound, SecretError.UnknownProvider("x").code)
+        assertTrue(SecretError.UnknownProvider("x").code in SecretError.descriptor.codes)
     }
 
     test("a declared error carries a code of its type") {

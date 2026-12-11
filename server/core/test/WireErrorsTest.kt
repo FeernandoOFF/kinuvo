@@ -17,6 +17,13 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import kinuvo.protocol.secret.BrowseSecretsParams
+import kinuvo.protocol.secret.ConnectSecretsParams
+import kinuvo.protocol.secret.SecretEntry
+import kinuvo.protocol.secret.SecretOperations
+import kinuvo.protocol.secret.SecretProviderRef
+import kinuvo.protocol.secret.SecretProviderStatus
+import kinuvo.server.plugin.SecretProvider
 import kinuvo.protocol.knowledge.KnowledgeChangesParams
 import kinuvo.protocol.knowledge.KnowledgeChangeRef
 import kinuvo.protocol.knowledge.KnowledgeOperations
@@ -24,6 +31,7 @@ import kinuvo.protocol.operation.Capability
 import kinuvo.protocol.operation.ErrorType
 import kinuvo.protocol.operation.OperationError
 import kinuvo.protocol.operation.OperationFamily
+import kinuvo.protocol.operation.Retry
 import arrow.core.raise.context.raise
 import kinuvo.server.rpc.routes
 import kinuvo.server.devices.*
@@ -43,8 +51,23 @@ private object Probes : OperationFamily<ProbeError>(ProbeError, since = Protocol
     val Find = query("probe.find", String.serializer(), Unit.serializer(), Capability.Management)
 }
 
+private class StoredSecretProvider : SecretProvider {
+    override val scheme = "pass"
+    override val name = "Stored"
+    var stored: String? = null
+    override suspend fun resolve(uri: String, reason: String) = error("Not used")
+    override suspend fun status() = SecretProviderStatus(scheme, name, connected = stored != null)
+    override suspend fun connect(token: String) {
+        require(token.isNotBlank()) { "Paste the access token" }
+        check(token != "rejected") { "Rejected token $token" }
+        stored = token
+    }
+    override suspend fun disconnect() { stored = null }
+    override suspend fun browse(path: List<String>) = listOf(SecretEntry("Kinuvo"))
+}
+
 private class WireErrorsTestFixture {
-    suspend fun answers(management: Boolean, routes: Routes = serverRoutes(), link: Boolean = false, block: suspend (suspend (RequestType<*, *>, Any?) -> Frame.Response) -> Unit) {
+    suspend fun answers(management: Boolean, routes: Routes = serverRoutes(), link: Boolean = false, fixture: RuntimeFixture = RuntimeFixture(), block: suspend (suspend (RequestType<*, *>, Any?) -> Frame.Response) -> Unit) {
         val requests = Channel<Frame>(Channel.UNLIMITED)
         val responses = Channel<Frame.Response>(Channel.UNLIMITED)
         val auth = object : PeerRegistry {
@@ -55,7 +78,7 @@ private class WireErrorsTestFixture {
         }
         val links = RemoteLinks()
         val token = if (link) links.grant(ExposureGrant("peer", setOf(AgentId("test")))) else "token"
-        val runtime = ServerRuntime(RuntimeFixture().runtime(), auth, routes, remoteLinks = links)
+        val runtime = ServerRuntime(fixture.runtime(), auth, routes, remoteLinks = links)
         val connection = object : FrameConnection {
             override val incoming = requests.receiveAsFlow()
             override suspend fun send(frame: Frame) { if (frame is Frame.Response) responses.send(frame) }
@@ -131,6 +154,55 @@ val WireErrorsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertEquals(restricted, ask(KnowledgeOperations.Settings, Unit).error)
                     assertEquals(restricted, ask(nope, Unit).error)
                 }
+            }
+        }
+
+        test("declared secret errors reach the client with their code and message, and provider failures never echo a token") {
+            with(it) {
+                val provider = StoredSecretProvider()
+                val fixture = RuntimeFixture(secrets = Secrets(listOf(provider)))
+                val unknown = WireError(WireErrorCode.NotFound, "No secret provider for nope:// references")
+                answers(management = true, fixture = fixture) { ask ->
+                    assertTrue(ask(SecretOperations.Status, Unit).ok)
+                    assertTrue(ask(SecretOperations.Refresh, Unit).ok)
+                    assertEquals(unknown, ask(SecretOperations.Connect, ConnectSecretsParams("nope", "tok")).error)
+                    assertEquals(unknown, ask(SecretOperations.Disconnect, SecretProviderRef("nope")).error)
+                    assertEquals(unknown, ask(SecretOperations.Browse, BrowseSecretsParams("nope")).error)
+                    assertEquals(WireError(WireErrorCode.InvalidParams, "Paste the access token"), ask(SecretOperations.Connect, ConnectSecretsParams("pass", " ")).error)
+                    val failed = assertNotNull(ask(SecretOperations.Connect, ConnectSecretsParams("pass", "rejected")).error)
+                    assertEquals(WireErrorCode.Internal, failed.code)
+                    assertTrue(failed.message.startsWith("The Server failed (trace ") && "rejected" !in failed.message)
+                    assertTrue(ask(SecretOperations.Browse, BrowseSecretsParams("pass")).ok)
+                }
+                answers(management = false, fixture = fixture) { ask ->
+                    listOf(SecretOperations.Status to Unit, SecretOperations.Refresh to Unit).forEach { (operation, params) ->
+                        assertEquals(WireErrorReason.Management, ask(operation, params).error?.reason, operation.name)
+                    }
+                    assertEquals(WireErrorReason.Management, ask(SecretOperations.Connect, ConnectSecretsParams("pass", "tok")).error?.reason)
+                    assertNull(provider.stored)
+                }
+            }
+        }
+
+        test("a replayed connect or disconnect undoes a newer one, so neither is resent") {
+            with(it) {
+                val provider = StoredSecretProvider()
+                val fixture = RuntimeFixture(secrets = Secrets(listOf(provider)))
+                answers(management = true, fixture = fixture) { ask ->
+                    assertTrue(ask(SecretOperations.Connect, ConnectSecretsParams("pass", "first")).ok)
+                    assertTrue(ask(SecretOperations.Connect, ConnectSecretsParams("pass", "second")).ok)
+                    assertTrue(ask(SecretOperations.Connect, ConnectSecretsParams("pass", "first")).ok)
+                    assertTrue(provider.stored == "first", "a late connect replaces the newer token")
+                    assertTrue(ask(SecretOperations.Disconnect, SecretProviderRef("pass")).ok)
+                    assertTrue(ask(SecretOperations.Connect, ConnectSecretsParams("pass", "third")).ok)
+                    assertTrue(ask(SecretOperations.Disconnect, SecretProviderRef("pass")).ok)
+                    assertNull(provider.stored, "a late disconnect signs out the newer token")
+                    assertTrue(ask(SecretOperations.Refresh, Unit).ok)
+                    assertTrue(ask(SecretOperations.Refresh, Unit).ok)
+                }
+                assertEquals(Retry.Never, SecretOperations.Connect.retry)
+                assertEquals(Retry.Never, SecretOperations.Disconnect.retry)
+                assertEquals(Retry.Idempotent, SecretOperations.Refresh.retry)
             }
         }
 

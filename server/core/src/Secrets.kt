@@ -1,5 +1,8 @@
 package kinuvo.server
 
+import arrow.core.raise.Raise
+import arrow.core.raise.context.raise
+import kinuvo.protocol.secret.SecretError
 import kinuvo.server.plugin.SecretProvider
 import kinuvo.server.plugin.SecretResolver
 import kinuvo.server.plugin.Tool
@@ -33,7 +36,7 @@ class Secrets(val providers: List<SecretProvider> = emptyList(), private val ttl
             generation
         }
         val value = try {
-            provider(uri.substringBefore("://")).resolve(uri, reason)
+            (find(uri.substringBefore("://")) ?: error("No secret provider for ${uri.substringBefore("://")}:// references")).resolve(uri, reason)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -85,8 +88,10 @@ class Secrets(val providers: List<SecretProvider> = emptyList(), private val ttl
 
     private fun expire() = cache.values.removeAll { it.second.elapsedNow() >= ttl }
 
-    fun provider(scheme: String) =
-        providers.firstOrNull { it.scheme == scheme } ?: error("No secret provider for $scheme:// references")
+    context(_: Raise<SecretError>)
+    fun provider(scheme: String): SecretProvider = find(scheme) ?: raise(SecretError.UnknownProvider(scheme))
+
+    private fun find(scheme: String) = providers.firstOrNull { it.scheme == scheme }
 
     companion object {
         private const val MASK = "••••"

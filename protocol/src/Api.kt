@@ -266,14 +266,6 @@ object Api {
     /** Every list a task provider has, whether the Board shows it or not. */
     val ProviderLists = Method("tasks.providerLists", TaskProviderRef.serializer(), ListSerializer(TaskListInfo.serializer()))
     val AuthorizeTasks = Method("tasks.authorize", TaskProviderRef.serializer(), ListSerializer(TaskListInfo.serializer()))
-    /** The Server's password managers for Secret references. */
-    val SecretProviders = Method("secrets.status", Unit.serializer(), ListSerializer(SecretProviderStatus.serializer()))
-    val ConnectSecrets = Method("secrets.connect", ConnectSecretsParams.serializer(), SecretProviderStatus.serializer())
-    val DisconnectSecrets = Method("secrets.disconnect", SecretProviderRef.serializer(), SecretProviderStatus.serializer())
-    /** Vault, item or field names for picking a reference; never values. */
-    val BrowseSecrets = Method("secrets.browse", BrowseSecretsParams.serializer(), ListSerializer(SecretEntry.serializer()))
-    /** Forgets cached secret values, so the next use reads them again. */
-    val RefreshSecrets = Method("secrets.refresh", Unit.serializer(), Unit.serializer())
     val Presence = Method("client.presence", PresenceParams.serializer(), Unit.serializer())
     val Service = Method("service.settings", ServiceRef.serializer(), ServiceSetup.serializer())
     val SaveService = Method("service.save", SaveServiceParams.serializer(), ServiceSetup.serializer())
