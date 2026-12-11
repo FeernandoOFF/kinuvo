@@ -73,7 +73,14 @@ val ProtocolJson = Json {
     serializersModule = SessionEntryModule
 }
 
-class Method<P, R>(val name: String, val params: KSerializer<P>, val result: KSerializer<R>)
+/** A request a peer answers with one result: a legacy [Method] or a catalog [kinuvo.protocol.operation.Unary]. */
+interface RequestType<P, R> {
+    val name: String
+    val params: KSerializer<P>
+    val result: KSerializer<R>
+}
+
+class Method<P, R>(override val name: String, override val params: KSerializer<P>, override val result: KSerializer<R>) : RequestType<P, R>
 
 class EventType<T>(val name: String, val payload: KSerializer<T>)
 
