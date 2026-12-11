@@ -1,6 +1,6 @@
 # Kinuvo Push relay
 
-A stateless Cloudflare Worker that forwards encrypted Notifications from any Kinuvo Server to APNs and FCM ([ADR 0020](../../docs/adr/0020-push-relay.md)). Servers POST a Web Push `aes128gcm` record (RFC 8291); the relay never sees plaintext and stores nothing.
+A stateless Cloudflare Worker that forwards encrypted Notifications from any Kinuvo Server to APNs and FCM ([ADR 0020](../../docs/adr/archive/0020-push-relay.md)). Servers POST a Web Push `aes128gcm` record (RFC 8291); the relay never sees plaintext and stores nothing.
 
 ## API
 

@@ -50,7 +50,7 @@ Endpoints and keys remain on the Server. A configured STT service receives your 
 **Future enhancements**
 
 - **Transcript clean-up**: not implemented.
-- The design is recorded in [ADR 0013](../adr/0013-voice-providers.md).
+- The design is recorded in [ADR 0013](../adr/archive/0013-voice-providers.md).
 
 </div>
 

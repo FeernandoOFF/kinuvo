@@ -47,4 +47,4 @@ A Condition compares its left and right values. Choose Equals, NotEquals, Contai
 
 **Run** starts a run; a Review or Approval waits in the Workflow's Session in the app. **Retry** runs a failed or cancelled run again with its original graph and inputs. Done steps keep their outputs and Sessions; unfinished steps run again. Check for partial effects before retrying a step that sends or changes data. Only one run can be active at a time.
 
-See [ADR 0036](../adr/0036-workflows.md).
+See [ADR 0036](../adr/archive/0036-workflows.md).

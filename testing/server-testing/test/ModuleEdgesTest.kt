@@ -11,7 +11,7 @@ import java.io.File
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** Enforces the module layering of docs/adr/0029-module-layering-and-standalone-harness.md. */
+/** Enforces the module layering of docs/adr/archive/0029-module-layering-and-standalone-harness.md. */
 private class ModuleEdgesTestFixture {
     data class Edge(val from: String, val to: String, val test: Boolean) {
         override fun toString() = "$from -> $to" + if (test) " [test]" else ""
@@ -145,7 +145,7 @@ val ModuleEdgesTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 assertTrue(
                     violations.isEmpty(),
                     """
-                    Module dependency edges outside the layering of docs/adr/0029-module-layering-and-standalone-harness.md:
+                    Module dependency edges outside the layering of docs/adr/archive/0029-module-layering-and-standalone-harness.md:
                     ${violations.joinToString("\n") { "  $it" }}
 
                     Remove the dependency, or change the layering: update the rules in ModuleEdgesTest and the ADR together.

@@ -22,7 +22,7 @@ observation belongs to the destination scope; audio belongs to the singleton.
 Resolving a new Session runs in the call owner's scope.
 
 Every Device holds its own call with a `LiveCallPeer`; the Server only brokers it (see
-[ADR 0043](adr/0043-device-held-live-calls.md)). The earlier Server-held path, where the Server held the call and the
+[ADR 0043](adr/archive/0043-device-held-live-calls.md)). The earlier Server-held path, where the Server held the call and the
 Device streamed PCM over `voice.live.*`, is removed. A Device on a Server that has not been updated sees no
 `liveCalls` and uses speech-based Voice chat; a Device that still sends `voice.live.start` gets an unknown-method
 error. The `voice.live.settings` and `voice.live.save` methods remain for the owner's on/off switch.
