@@ -42,6 +42,7 @@ import kinuvo.protocol.approval.Question
 import kinuvo.protocol.approval.QuestionKind
 import kinuvo.protocol.session.SessionId
 import kinuvo.protocol.agent.AgentId
+import kinuvo.protocol.knowledge.KnowledgeOperations
 import kotlinx.serialization.json.JsonObject
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filter
@@ -153,7 +154,7 @@ val TestServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                             val client = server.client().also { it.connect() }
                             assertEquals(listOf("Plan mobile tests"), client.call(Api.Tasks, TasksParams()).map { it.title })
                             assertEquals(setOf("Plan mobile tests", "Completed fixture task"), client.call(Api.Tasks, TasksParams(includeDone = true)).map { it.title }.toSet())
-                            assertEquals(listOf("Kinuvo project"), client.call(Api.KnowledgeSearch, KnowledgeSearchParams("Kinuvo")).map { it.title })
+                            assertEquals(listOf("Kinuvo project"), client.call(KnowledgeOperations.Search, KnowledgeSearchParams("Kinuvo")).map { it.title })
                             assertEquals(2, server.spy.count(Api.Tasks))
                         }
                     }

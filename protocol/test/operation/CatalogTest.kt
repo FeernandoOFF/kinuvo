@@ -3,6 +3,9 @@ package kinuvo.protocol.operation
 import de.infix.testBalloon.framework.core.testSuite
 import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.ProtocolVersion
+import kinuvo.protocol.WireErrorCode
+import kinuvo.protocol.knowledge.KnowledgeError
+import kinuvo.protocol.knowledge.KnowledgeOperations
 import kotlinx.serialization.builtins.ListSerializer
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -30,9 +33,24 @@ val CatalogTest by testSuite {
         }
     }
 
+    test("families list their operations in declaration order") {
+        assertEquals(
+            listOf("knowledge.search", "knowledge.get", "knowledge.changes", "knowledge.undo", "knowledge.settings", "knowledge.saveSettings", "knowledge.test"),
+            KnowledgeOperations.operations.map { it.name },
+        )
+        assertTrue(KnowledgeOperations.operations.all { it in Catalog.operations })
+    }
+
+    test("a declared error carries a code of its type") {
+        assertEquals(WireErrorCode.NotFound, KnowledgeError.NoteNotFound("x").code)
+        assertTrue(KnowledgeError.NoteNotFound("x").code in KnowledgeError.descriptor.codes)
+    }
+
     test("descriptors are data") {
         val serializer = ListSerializer(OperationDescriptor.serializer())
         val json = ProtocolJson.encodeToString(serializer, Catalog.descriptors)
         assertEquals(Catalog.descriptors, ProtocolJson.decodeFromString(serializer, json))
+        val undo = Catalog.descriptors.single { it.name == "knowledge.undo" }
+        assertEquals(OperationDescriptor("knowledge.undo", OperationKind.Command, setOf(Capability.Management), ErrorTypeDescriptor("knowledge", setOf(WireErrorCode.NotFound)), 9, retry = Retry.Idempotent), undo)
     }
 }

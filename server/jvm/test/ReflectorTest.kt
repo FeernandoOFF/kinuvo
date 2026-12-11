@@ -20,6 +20,7 @@ import kinuvo.protocol.knowledge.KnowledgeChangeRef
 import kinuvo.protocol.knowledge.KnowledgeChangesParams
 import kinuvo.protocol.session.SessionEntry
 import kinuvo.protocol.session.SessionId
+import kinuvo.protocol.knowledge.KnowledgeOperations
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.flowOf
@@ -188,10 +189,10 @@ val ReflectorTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         val client = KinuvoClient("ws://127.0.0.1:$port/ws", "desk", pairingCode = server.auth.currentPairingCode())
                         client.connect()
                         harness.knowledge.create("person", "Sam")
-                        val change = client.call(Api.KnowledgeChanges, KnowledgeChangesParams()).single()
-                        assertEquals("People/Sam", client.call(Api.KnowledgeNote, kinuvo.protocol.knowledge.NoteRef("sam")).ref)
-                        assertTrue(client.call(Api.UndoKnowledgeChange, KnowledgeChangeRef(change.id)).undone)
-                        assertTrue(client.call(Api.KnowledgeSearch, kinuvo.protocol.knowledge.KnowledgeSearchParams("Sam")).isEmpty())
+                        val change = client.call(KnowledgeOperations.Changes, KnowledgeChangesParams()).single()
+                        assertEquals("People/Sam", client.call(KnowledgeOperations.GetNote, kinuvo.protocol.knowledge.NoteRef("sam")).ref)
+                        assertTrue(client.call(KnowledgeOperations.Undo, KnowledgeChangeRef(change.id)).undone)
+                        assertTrue(client.call(KnowledgeOperations.Search, kinuvo.protocol.knowledge.KnowledgeSearchParams("Sam")).isEmpty())
                         client.close()
                     }
                 } finally {

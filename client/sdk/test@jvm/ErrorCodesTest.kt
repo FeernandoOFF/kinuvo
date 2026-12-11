@@ -7,6 +7,8 @@ import de.infix.testBalloon.framework.core.testScope
 import kinuvo.protocol.*
 import kinuvo.protocol.capability.ServerCapabilities
 import kinuvo.protocol.connection.ConnectResult
+import kinuvo.protocol.knowledge.KnowledgeOperations
+import kinuvo.protocol.knowledge.NoteRef
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.runBlocking
@@ -95,6 +97,13 @@ val ErrorCodesTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         assertEquals(KinuvoError.NotFound("No agent 'x'"), client.request(Api.Agents, Unit).leftOrNull())
                     }
                 } finally { client.close() }
+                val note = client(WireError(WireErrorCode.NotFound, "No note 'x'"))
+                try {
+                    withTimeout(5_000) {
+                        note.connect()
+                        assertEquals(KinuvoError.NotFound("No note 'x'"), note.request(KnowledgeOperations.GetNote, NoteRef("x")).leftOrNull())
+                    }
+                } finally { note.close() }
                 val management = client(WireError(WireErrorCode.Forbidden, "Nope", buildJsonObject { put("reason", WireErrorReason.Management) }))
                 try {
                     withTimeout(5_000) {

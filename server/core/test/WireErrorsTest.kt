@@ -9,6 +9,8 @@ import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.agent.AgentRef
 import kinuvo.protocol.connection.*
 import kinuvo.protocol.device.*
+import kinuvo.protocol.knowledge.KnowledgeChangesParams
+import kinuvo.protocol.knowledge.KnowledgeOperations
 import kinuvo.protocol.operation.Capability
 import kinuvo.protocol.operation.ErrorType
 import kinuvo.protocol.operation.OperationError
@@ -86,6 +88,18 @@ val WireErrorsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertNull(missing?.reason)
                     assertEquals(WireError(WireErrorCode.NotFound, "Unknown method nope"), ask(Method("nope", Unit.serializer(), Unit.serializer()), Unit).error)
                 }
+            }
+        }
+
+        test("catalog operations need their declared capabilities") {
+            with(it) {
+                answers(management = false) { ask ->
+                    assertTrue(ask(KnowledgeOperations.Changes, KnowledgeChangesParams()).ok)
+                    val refused = ask(KnowledgeOperations.Settings, Unit).error
+                    assertEquals(WireErrorCode.Forbidden, refused?.code)
+                    assertEquals(WireErrorReason.Management, refused?.reason)
+                }
+                answers(management = true) { ask -> assertTrue(ask(KnowledgeOperations.Settings, Unit).ok) }
             }
         }
 

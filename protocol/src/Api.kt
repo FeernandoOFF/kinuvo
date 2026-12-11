@@ -266,12 +266,6 @@ object Api {
     val UpdateRoutine = Method("routine.update", UpdateRoutineParams.serializer(), Routine.serializer())
     val RunRoutine = Method("routine.run", RoutineParams.serializer(), Unit.serializer())
     val RemoveRoutine = Method("routine.remove", RoutineParams.serializer(), Unit.serializer())
-    val KnowledgeSearch = Method("knowledge.search", KnowledgeSearchParams.serializer(), ListSerializer(NoteSummary.serializer()))
-    /** A note by ref or title. */
-    val KnowledgeNote = Method("knowledge.get", NoteRef.serializer(), Note.serializer())
-    /** The latest changes Agents made, newest first. */
-    val KnowledgeChanges = Method("knowledge.changes", KnowledgeChangesParams.serializer(), ListSerializer(KnowledgeChange.serializer()))
-    val UndoKnowledgeChange = Method("knowledge.undo", KnowledgeChangeRef.serializer(), KnowledgeChange.serializer())
     val TaskLists = Method("tasks.lists", Unit.serializer(), ListSerializer(TaskListInfo.serializer()))
     val Tasks = Method("tasks.list", TasksParams.serializer(), ListSerializer(TaskInfo.serializer()))
     val CreateTask = Method("task.create", CreateTaskParams.serializer(), TaskInfo.serializer())
@@ -281,10 +275,6 @@ object Api {
     /** Every list a task provider has, whether the Board shows it or not. */
     val ProviderLists = Method("tasks.providerLists", TaskProviderRef.serializer(), ListSerializer(TaskListInfo.serializer()))
     val AuthorizeTasks = Method("tasks.authorize", TaskProviderRef.serializer(), ListSerializer(TaskListInfo.serializer()))
-    val KnowledgeSettings = Method("knowledge.settings", Unit.serializer(), KnowledgeSetup.serializer())
-    val SaveKnowledgeSettings = Method("knowledge.saveSettings", kinuvo.protocol.knowledge.KnowledgeSettings.serializer(), KnowledgeSetup.serializer())
-    /** Reads the schema with unsaved settings, so a broken setup shows in Settings rather than to Agents. */
-    val TestKnowledge = Method("knowledge.test", kinuvo.protocol.knowledge.KnowledgeSettings.serializer(), KnowledgeTestResult.serializer())
     /** The Server's password managers for Secret references. */
     val SecretProviders = Method("secrets.status", Unit.serializer(), ListSerializer(SecretProviderStatus.serializer()))
     val ConnectSecrets = Method("secrets.connect", ConnectSecretsParams.serializer(), SecretProviderStatus.serializer())

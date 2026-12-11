@@ -98,10 +98,6 @@ sealed class ProviderError(override val code: String, override val message: Stri
     data object NoCustomEndpoints : ProviderError(WireErrorCode.Unavailable, "Custom providers are unavailable on this Server")
 }
 
-sealed class KnowledgeError(override val code: String, override val message: String) : ServerError {
-    data class NoteNotFound(val ref: String) : KnowledgeError(WireErrorCode.NotFound, "No note '$ref'")
-}
-
 sealed class ExecutionError(override val code: String, override val message: String) : ServerError {
     data object NoRemoteServers : ExecutionError(WireErrorCode.Unavailable, "Remote Servers unavailable")
     data object ConnectionInUse : ExecutionError(WireErrorCode.Conflict, "Connection has live Sessions")
