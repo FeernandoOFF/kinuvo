@@ -43,7 +43,7 @@ private class QueuedDeliveryTestFixture {
     var retry = DeliveryRetry()
     /** Told of each run, e.g. to stop Sessions from inside a run's end like SubAgents does. */
     val observers = RunObservers()
-    /** Holds the first run of "held" after its RunStarted and before its user message, until it is stopped. */
+    /** Holds the first run of "held" after its admission, as if composing it, until it is stopped. */
     val holding = CompletableDeferred<Unit>()
     private var held = false
     /** The current exercise's Session log. */
@@ -77,7 +77,6 @@ private class QueuedDeliveryTestFixture {
                         val sink = state.boundSink()
                         sink.publish(AgentEvent.RunStarted(requireNotNull(input.runId)))
                         if (input.text == "held" && !held) { held = true; holding.complete(Unit); awaitCancellation() }
-                        sink.commit(listOf(SessionEntry.UserMessage(input.text, submissionId = input.submissionId)))
                         started.send(input.text)
                         release.receive()
                         val steering = if (input.text == "no-safe-point") emptyList() else input.steering()
@@ -304,7 +303,7 @@ val QueuedDeliveryTest by testSuite(testConfig = TestConfig.testScope(false)) {
             }
         }
 
-        test("a queued run stopped before it took its message runs again under a new run id") {
+        test("a queued run stopped while it is set up keeps its message and isn't delivered again") {
             with(it) {
                 exercise { native, started, release, runs, session ->
                     val queued = native.send(SendParams(agent, session, "held", delivery = SendDelivery.Queue))
@@ -314,15 +313,14 @@ val QueuedDeliveryTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     native.send(SendParams(agent, session, "resume"))
                     assertEquals("resume", started.receive())
                     release.send(Unit)
-                    assertEquals("held", started.receive())
-                    release.send(Unit)
                     runs.join(session)
-                    withTimeout(5_000) { while (entries(session).filterIsInstance<SessionEntry.RunEnded>().size < 3) delay(10) }
+                    withTimeout(5_000) { while (entries(session).filterIsInstance<SessionEntry.RunEnded>().size < 2) delay(10) }
+                    assertTrue(withTimeoutOrNull(300) { started.receive() } == null)
                     val log = entries(session)
                     val ids = log.filterIsInstance<SessionEntry.RunStarted>().map { it.runId }
-                    assertEquals(3, ids.distinct().size)
+                    assertEquals(2, ids.distinct().size)
                     assertEquals(queued.runId.value, ids.first())
-                    assertEquals(listOf(RunEndOutcome.Cancelled, RunEndOutcome.Completed, RunEndOutcome.Completed), log.filterIsInstance<SessionEntry.RunEnded>().map { it.outcome })
+                    assertEquals(listOf(RunEndOutcome.Cancelled, RunEndOutcome.Completed), log.filterIsInstance<SessionEntry.RunEnded>().map { it.outcome })
                     assertEquals(listOf(queued.runId.value), log.filterIsInstance<SessionEntry.UserMessage>().filter { it.text == "held" }.map { it.submissionId })
                     assertEquals(emptyList(), journal.load())
                 }

@@ -8,7 +8,10 @@ import kinuvo.harness.*
 import kinuvo.protocol.approval.InteractionAnswer
 import kinuvo.protocol.approval.InteractionId
 import kinuvo.protocol.execution.*
+import kinuvo.protocol.session.RunEndOutcome
+import kinuvo.protocol.session.SessionEntry
 import kinuvo.protocol.session.SessionId
+import kinuvo.server.execution.admitted
 import kinuvo.protocol.agent.AgentId
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
@@ -101,6 +104,32 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 assertTrue(runs.sessions().isEmpty())
                 assertEquals(0, runs.activity.value.runs)
             }
+        }
+    }
+
+    test("a run stopped while it is set up keeps its user message", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            val fixture = RuntimeFixture()
+            val session = fixture.store.createSession(fixture.agent.id, "")
+            val composing = CompletableDeferred<Unit>()
+            val factory = object : ExecutionFactory {
+                override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope) = object : ExecutionSession {
+                    override val capabilities = ExecutionCapabilities()
+                    override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance { composing.complete(Unit); awaitCancellation() }
+                    override suspend fun cancel() {}
+                    override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
+                }
+            }
+            val runs = Runs(SessionLog(fixture.store), this, factory)
+            val run = runs.start(fixture.agent, session.id, ExecutionInput("slow", submissionId = "sent"))
+            composing.await()
+            runs.stop(session.id)
+            run.job.join()
+            val entries = fixture.store.entries(fixture.agent.id, session.id)
+            assertEquals(listOf("RunStarted", "UserMessage", "RunEnded"), entries.filter { it is SessionEntry.RunStarted || it is SessionEntry.UserMessage || it is SessionEntry.RunEnded }.map { it::class.simpleName })
+            assertEquals("sent", entries.filterIsInstance<SessionEntry.UserMessage>().single().submissionId)
+            assertEquals(RunEndOutcome.Cancelled, entries.filterIsInstance<SessionEntry.RunEnded>().single().outcome)
+            assertTrue(admitted(entries, "sent"))
         }
     }
 

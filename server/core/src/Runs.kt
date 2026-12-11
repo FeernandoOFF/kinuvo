@@ -10,6 +10,7 @@ import kinuvo.harness.ExecutionInput
 import kinuvo.harness.ExecutionSink
 import kinuvo.harness.ExecutionState
 import kinuvo.harness.RunKind
+import kinuvo.harness.admission
 import kinuvo.protocol.session.AgentEvent
 import kinuvo.protocol.routine.RoutineRef
 import kinuvo.protocol.session.SessionEntry
@@ -133,11 +134,14 @@ class Runs(private val log: SessionLog, private val scope: CoroutineScope, priva
                     logger.info { "run.start session=${sessionId.value} agent=${agent.id.value} run=${runId.value}" }
                     try {
                         ensureActive()
-                        val model = log.storedSettings(agent.id, sessionId).model ?: agent.config.model
-                        log.appendAll(agent.id, sessionId, listOf(SessionEntry.RunStarted(runId.value, kind.name.lowercase(), BUILT_IN_HARNESS.id, model = model)))
-                        log.meterRun(sessionId)
-                        started = true
-                        session.prompt(input.copy(runId = runId, onSetupFailure = input.onSetupFailure?.let { failed ->
+                        // The run's input is logged with its start, so a Stop from here on never loses it.
+                        withContext(NonCancellable) {
+                            val model = log.storedSettings(agent.id, sessionId).model ?: agent.config.model
+                            log.appendAll(agent.id, sessionId, listOf(SessionEntry.RunStarted(runId.value, kind.name.lowercase(), BUILT_IN_HARNESS.id, model = model)) + input.admission())
+                            log.meterRun(sessionId)
+                            started = true
+                        }
+                        session.prompt(input.copy(runId = runId, admitted = true, onSetupFailure = input.onSetupFailure?.let { failed ->
                             { error ->
                                 setupFailed = true
                                 setupError = error

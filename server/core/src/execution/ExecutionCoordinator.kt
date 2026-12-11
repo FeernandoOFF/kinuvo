@@ -386,9 +386,8 @@ class ExecutionCoordinator(
             // Each attempt is its own run, so a submission delivered again after a crash is sealed again if it is cut short.
             val runId = Uuid.random().toString()
             lock.withLock { turn.runId = runId }
-            log.appendAll(p.agentId, id, listOf(SessionEntry.RunStarted(runId, kind.name.lowercase(), r.connection.id, nativeRef = r.externalSessionId)))
             mutate(id) { current -> current.copy(submissions = current.submissions + (submission to null), inputCheckpoint = input as? SessionEntry.UserMessage, reportCheckpoint = report) }
-            log.appendAll(p.agentId, id, listOf(input))
+            log.appendAll(p.agentId, id, listOf(SessionEntry.RunStarted(runId, kind.name.lowercase(), r.connection.id, nativeRef = r.externalSessionId), input))
             mutate(id) { it.copy(inputCheckpoint = null, reportCheckpoint = null) }
             handoff?.takeIf { it.text.isNotEmpty() }?.let { h -> log.appendAll(p.agentId, id, listOf(SessionEntry.ContextHandoff("handoff:$submission", r.connection.id, r.connection.name,
                 resumed = false, itemCount = h.selected.size, fromSeq = h.selected.minOrNull(), toSeq = h.selected.maxOrNull(), omittedCount = h.omitted.size, fallbackReason = r.handoff))) }
