@@ -1,6 +1,7 @@
 package kinuvo.server
 
 import kinuvo.server.plugin.ScreenGate
+import kinuvo.server.plugin.checkScreen
 import kinuvo.protocol.screen.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -29,7 +30,7 @@ class ScreenView(private val screen: ScreenRef, private val subscription: String
     }
 
     suspend fun ack(ack: ScreenFrameAck) = lock.withLock {
-        check(!closed && matches(ack, sent)) { "Unknown frame acknowledgement" }
+        checkScreen(!closed && matches(ack, sent)) { "Unknown frame acknowledgement" }
         displayed = sent
         sent = null
     }
@@ -39,9 +40,9 @@ class ScreenView(private val screen: ScreenRef, private val subscription: String
     suspend fun input(holder: String, input: ScreenInput, gate: ScreenGate,
         apply: suspend (ScreenAction) -> Unit): ScreenInputResult = gate.input(holder, input.generation) {
         lock.withLock {
-            check(!closed && matches(input.frame, displayed) && input.geometry == displayed?.sample?.geometry) { "Display a current frame before input" }
+            checkScreen(!closed && matches(input.frame, displayed) && input.geometry == displayed?.sample?.geometry) { "Display a current frame before input" }
             // New geometry invalidates input even when a newer image has not reached the client yet.
-            check(pending?.geometry.let { it == null || it == input.geometry } && sent?.sample?.geometry.let { it == null || it == input.geometry }) { "Screen geometry changed" }
+            checkScreen(pending?.geometry.let { it == null || it == input.geometry } && sent?.sample?.geometry.let { it == null || it == input.geometry }) { "Screen geometry changed" }
             require(input.sequence == nextInput && input.actions.size in 1..32) { "Invalid input sequence or batch size" }
             nextInput++
             var applied = 0

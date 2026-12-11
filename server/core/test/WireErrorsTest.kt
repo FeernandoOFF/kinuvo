@@ -17,6 +17,16 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import kinuvo.protocol.browser.BrowserOwner
+import kinuvo.protocol.execution.AgentRegistration
+import kinuvo.protocol.execution.ExecutionConnection
+import kinuvo.protocol.execution.HarnessConnection
+import kinuvo.protocol.screen.ScreenControlRequest
+import kinuvo.protocol.screen.ScreenFrameAck
+import kinuvo.protocol.screen.ScreenInfo
+import kinuvo.protocol.screen.ScreenOperations
+import kinuvo.protocol.screen.ScreenRef
+import kinuvo.protocol.screen.ScreenWatch
 import kinuvo.protocol.knowledge.KnowledgeChangesParams
 import kinuvo.protocol.knowledge.KnowledgeChangeRef
 import kinuvo.protocol.knowledge.KnowledgeOperations
@@ -44,13 +54,13 @@ private object Probes : OperationFamily<ProbeError>(ProbeError, since = Protocol
 }
 
 private class WireErrorsTestFixture {
-    suspend fun answers(management: Boolean, routes: Routes = serverRoutes(), link: Boolean = false, block: suspend (suspend (RequestType<*, *>, Any?) -> Frame.Response) -> Unit) {
+    suspend fun answers(management: Boolean, routes: Routes = serverRoutes(), link: Boolean = false, devices: List<ToolDevice> = emptyList(), block: suspend (suspend (RequestType<*, *>, Any?) -> Frame.Response) -> Unit) {
         val requests = Channel<Frame>(Channel.UNLIMITED)
         val responses = Channel<Frame.Response>(Channel.UNLIMITED)
         val auth = object : PeerRegistry {
             override fun authenticate(device: String, token: String?, pairingCode: String?) = "token"
             override fun management(token: String) = management
-            override fun toolDevices() = emptyList<ToolDevice>()
+            override fun toolDevices() = devices
             override fun setTools(token: String, tools: Set<DeviceToolKind>) = "device"
         }
         val links = RemoteLinks()
@@ -130,6 +140,29 @@ val WireErrorsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertEquals(restricted, ask(KnowledgeOperations.Changes, KnowledgeChangesParams()).error)
                     assertEquals(restricted, ask(KnowledgeOperations.Settings, Unit).error)
                     assertEquals(restricted, ask(nope, Unit).error)
+                }
+            }
+        }
+
+        test("declared screen errors reach the client with their code and message") {
+            with(it) {
+                val device = ToolDevice("source", "Computer", setOf(DeviceToolKind.Computer))
+                val computer = ScreenRef("computer", "source")
+                val browser = ScreenRef("browser", "tab", BrowserOwner(AgentId("test")))
+                answers(management = true, devices = listOf(device)) { ask ->
+                    assertEquals(WireError(WireErrorCode.NotFound, "No Computer 'nope'"), ask(ScreenOperations.Control, ScreenControlRequest(ScreenRef("computer", "nope"), 0, true)).error)
+                    assertEquals(WireError(WireErrorCode.NotFound, "No Computer 'nope'"), ask(ScreenOperations.Watch, ScreenWatch(ScreenRef("computer", "nope"))).error)
+                    assertEquals(WireError(WireErrorCode.NotFound, "Unknown Screen subscription"), ask(ScreenOperations.Ack, ScreenFrameAck("gone", "e", 1)).error)
+                    assertEquals(WireError(WireErrorCode.Conflict, "Screen control changed"), ask(ScreenOperations.Control, ScreenControlRequest(computer, 9, true)).error)
+                    assertEquals(WireError(WireErrorCode.Conflict, "Screen control changed"), ask(ScreenOperations.Control, ScreenControlRequest(computer, 9, false)).error)
+                    assertEquals(WireError(WireErrorCode.NotFound, "No agent 'nobody'"), ask(ScreenOperations.List, BrowserOwner(AgentId("nobody"))).error)
+                    assertEquals(WireError(WireErrorCode.Unavailable, "Browser is unavailable on this Server"), ask(ScreenOperations.List, BrowserOwner(AgentId("test"))).error)
+                    assertEquals(WireError(WireErrorCode.Unavailable, "Browser is unavailable on this Server"), ask(ScreenOperations.Control, ScreenControlRequest(browser, 0, true)).error)
+                    assertEquals(WireErrorCode.InvalidParams, ask(ScreenOperations.Control, ScreenControlRequest(ScreenRef("other", "x"), 0, true)).error?.code)
+                    assertTrue(ask(Api.SaveHarnessConnection, HarnessConnection("harness", "Harness", ExecutionConnection.Acp(listOf("agent")))).ok)
+                    val registered = ask(Api.RegisterExternalAgent, AgentRegistration(AgentId("managed"), "Managed", "harness", cwd = "/work", remoteAgentId = "test"))
+                    assertTrue(registered.ok, registered.error.toString())
+                    assertEquals(WireError(WireErrorCode.Unavailable, "Browser is managed by this Agent's harness and isn't available in Kinuvo"), ask(ScreenOperations.List, BrowserOwner(AgentId("managed"))).error)
                 }
             }
         }
