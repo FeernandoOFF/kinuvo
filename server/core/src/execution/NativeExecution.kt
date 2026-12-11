@@ -11,6 +11,7 @@ import kinuvo.harness.Agent
 import kinuvo.harness.ExecutionDispatch
 import kinuvo.harness.ExecutionInput
 import kinuvo.harness.RunKind
+import kinuvo.harness.admission
 import kinuvo.harness.ToolReports
 import kinuvo.server.AgentRuntime
 import kinuvo.server.Runs
@@ -292,8 +293,12 @@ class NativeExecution(
             }, onInterrupted = { runId ->
                 // Shutdown stopped it before its prompt reached the model: its claim is delivered again after a restart.
                 if (inbox.claims(p.session).any { it.message.id == p.message.id }) {
-                    val at = harness.store.entries(p.agent.id, p.session).indexOfFirst { it is SessionEntry.RunStarted && it.runId == runId.value }
-                    if (at >= 0) harness.log.discardSilentRun(p.agent.id, p.session, at + 1)
+                    val entries = harness.store.entries(p.agent.id, p.session)
+                    val at = entries.indexOfFirst { it is SessionEntry.RunStarted && it.runId == runId.value }
+                    // Only this attempt's admission, logged right after its start; what others wrote meanwhile stays.
+                    val admitted = p.input.admission()
+                    val positions = if (at < 0) emptySet() else admitted.indices.filter { entries.getOrNull(at + 1 + it)?.withWrittenAt(null) == admitted[it] }.map { at + 1 + it }.toSet()
+                    harness.log.discard(p.agent.id, p.session, positions)
                 }
             }) }
         } catch (e: Exception) { inbox.closeSteering(p.session); throw e }

@@ -49,6 +49,8 @@ private class QueuedDeliveryTestFixture {
     private var held = false
     /** A new NativeExecution on the current exercise's runtime and journal, as after a restart. */
     lateinit var restarted: () -> NativeExecution
+    /** The current exercise's Session log, to write to. */
+    lateinit var log: SessionLog
     /** The current exercise's Session log. */
     lateinit var entries: suspend (SessionId) -> List<SessionEntry>
     /** Whether the Agent's model is ready; the provider reports it while [managed]. */
@@ -95,6 +97,7 @@ private class QueuedDeliveryTestFixture {
             val runs = Runs(runtime.log, scope, factory, observers)
             val session = runtime.newSession(fixture.agent).id
             entries = { runtime.store.entries(fixture.agent.id, it) }
+            log = runtime.log
             restarted = { NativeExecution(runtime, runs, scope, { fixture.agent }, { ServerCapabilities("test") }, { _, _ -> }, { _, _ -> }, journal).also { it.retry = retry } }
             val native = restarted()
             try { test(native, started, release, runs, session); runs.join(session) }
@@ -339,6 +342,10 @@ val QueuedDeliveryTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
         test("shutdown while a queued run is set up keeps its message for one delivery after a restart") {
             with(it) {
+                // Like SubAgents, which notes children it stopped while their parent's run is cancelled.
+                observers.register(object : RunObserver {
+                    override suspend fun cancelled(session: SessionId) { log.append(agent, session, SessionEntry.Notice("child-stopped", "sub_agent_stopped", "Stopped")) }
+                })
                 exercise { native, started, release, runs, session ->
                     val queued = native.send(SendParams(agent, session, "held", delivery = SendDelivery.Queue))
                     holding.await()
@@ -350,6 +357,7 @@ val QueuedDeliveryTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertFalse(record.stopped)
                     assertFalse(settled(entries(session), queued.runId.value))
                     assertEquals(RunEndOutcome.Cancelled, entries(session).filterIsInstance<SessionEntry.RunEnded>().single().outcome)
+                    assertEquals(listOf("child-stopped"), entries(session).filterIsInstance<SessionEntry.Notice>().map { n -> n.id })
                     restarted().recover(record, entries(session))
                     assertEquals("held", started.receive())
                     release.send(Unit)
