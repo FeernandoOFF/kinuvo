@@ -23,9 +23,13 @@ data class CancelQueuedParams(val agentId: AgentId, val sessionId: SessionId, va
 @Serializable
 data class SendResult(val sessionId: SessionId, val runId: RunId, val message: String, val activation: SessionEntry.Activation? = null)
 
-/** Replaces the Session's [SessionSettings]; they apply from its next run. */
+/** Replaces the Session's [SessionSettings]; they apply from its next run. A null connection keeps the Session's unless [clearConnection]. */
 @Serializable
-data class ConfigureSessionParams(val agentId: AgentId, val sessionId: SessionId, val settings: SessionSettings)
+data class ConfigureSessionParams(val agentId: AgentId, val sessionId: SessionId, val settings: SessionSettings, val clearConnection: Boolean = false)
+
+/** Sets one harness option of [connectionId] for the Session, applied live when its harness session is open. */
+@Serializable
+data class SetHarnessOptionParams(val agentId: AgentId, val sessionId: SessionId, val connectionId: String, val optionId: String, val value: String)
 
 /** Renames the Session (blank: back to its first message) or marks it a favorite; null fields stay as they are. */
 @Serializable
@@ -52,10 +56,11 @@ data class SessionParams(val agentId: AgentId, val sessionId: SessionId)
 /**
  * Subscribes to a Session: the server sends a [SessionChange.Snapshot] as an [Api.Update], then frames until
  * [Api.Unsubscribe]. The snapshot holds the entries from [after] on, or only the last [limit] when there is no [after]
- * or more than [limit] entries are behind; older ones load with [Api.History].
+ * or more than [limit] entries are behind; older ones load with [Api.History]. [rewrite] is the
+ * [SessionSnapshot.rewrite] the client holds: entries before [after] rewritten since then come back as a new snapshot.
  */
 @Serializable
-data class SubscribeParams(val agentId: AgentId, val sessionId: SessionId, val after: Int? = null, val limit: Int = 100)
+data class SubscribeParams(val agentId: AgentId, val sessionId: SessionId, val after: Int? = null, val limit: Int = 100, val rewrite: Long? = null)
 
 @Serializable
 data class UnsubscribeParams(val sessionId: SessionId)

@@ -18,6 +18,9 @@ import kinuvo.server.ServerError
 import kinuvo.server.SessionError
 import kinuvo.server.throwing
 import kotlin.uuid.Uuid
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
@@ -75,9 +78,9 @@ class AgentExecution(
                     val wake = take() ?: return
                     try {
                         external.send(SendParams(agent, id, wake.report.content), wake.saved,
-                            onRejected = { restore(wake, it) }, onStopped = { restore(wake, null) }) {
+                            onRejected = { restore(wake, it) }, onStopped = { restore(wake, null) }, onBegin = {
                             subAgents?.begin(agent, id, Runs.Kind.Wake)
-                        }
+                        }, kind = Runs.Kind.Wake.name.lowercase())
                     } catch (e: Exception) {
                         withContext(NonCancellable) { restore(wake, e) }
                         throw e
@@ -114,8 +117,13 @@ class AgentExecution(
     }
 
     private suspend fun release(answer: RespondParams): Boolean {
-        log.pending(answer.sessionId).firstOrNull { it.id == answer.requestId }?.let { if (harness.respondToTool(it, answer.answer)) return true }
-        return forSession(answer.sessionId).answer(answer)
+        val request = log.pending(answer.sessionId).firstOrNull { it.id == answer.requestId }
+        suspend fun record() { request?.let { log.appendToOwner(answer.sessionId, it.resolution(answer)) } }
+        // Each decision and its answer go together, never one without the other if the caller is cancelled between.
+        // The answer is claimed, so nothing else can settle the waiting tool: log the decision before it resumes.
+        if (request != null && harness.toolWaiting(request, answer.answer))
+            return withContext(NonCancellable) { record(); harness.respondToTool(request, answer.answer) }
+        return withContext(NonCancellable) { forSession(answer.sessionId).answer(answer).also { if (it) record() } }
     }
 
     override suspend fun send(params: SendParams): SendResult = throwing<ServerError, _> { send(params, null) }
@@ -131,7 +139,7 @@ class AgentExecution(
         if (session != null && action != null && workflowSurface(params.agentId, session, action))
             return SendResult(session, RunId(Uuid.random().toString()), params.text)
         return if (registry.registration(params.agentId) != null) management.withLock {
-            external.send(params, null) { id -> subAgents?.begin(params.agentId, id, kind) }
+            external.send(params, null, onBegin = { id -> subAgents?.begin(params.agentId, id, kind) }, kind = kind.name.lowercase())
         }
         else native.send(params, catalogs, kind, onEvent)
     }
@@ -163,4 +171,36 @@ class AgentExecution(
             runs.join(id)
         }
     }
+}
+
+internal fun PendingInteraction.resolution(answer: RespondParams) = SessionEntry.InteractionResolved(
+    id.value, summary(), answer.answer.decision(), answer.answeredBy,
+    if (this is PendingInteraction.HarnessApproval) InteractionAuthority.Harness else InteractionAuthority.Kinuvo,
+    when (this) {
+        is PendingInteraction.Approval -> toolCallId.value
+        is PendingInteraction.Questions -> toolCallId.value
+        is PendingInteraction.Connect -> toolCallId.value
+        else -> null
+    },
+)
+
+private fun PendingInteraction.summary(): String = when (this) {
+    is PendingInteraction.Approval -> reason ?: toolCallName
+    is PendingInteraction.Questions -> title ?: questions.firstOrNull()?.label.orEmpty()
+    is PendingInteraction.HarnessApproval -> title
+    is PendingInteraction.OpenLink -> message
+    is PendingInteraction.Unsupported -> message
+    is PendingInteraction.Connect -> "Connect $server"
+}
+
+private fun InteractionAnswer.decision(): String = when (this) {
+    is InteractionAnswer.Approval -> when (decision) {
+        ApprovalDecision.AllowOnce -> "allow_once"
+        ApprovalDecision.AllowForSession -> "allow_session"
+        ApprovalDecision.AlwaysAllow -> "always_allow"
+        is ApprovalDecision.Deny -> "deny"
+    }
+    is InteractionAnswer.Questions -> if (answers == null) "declined" else "answered"
+    is InteractionAnswer.Harness -> (answer as? JsonPrimitive)?.contentOrNull ?: (answer as? JsonObject)?.let { (it["optionId"] as? JsonPrimitive)?.contentOrNull } ?: "answered"
+    is InteractionAnswer.Connect -> if (connected) "connected" else "not_connected"
 }

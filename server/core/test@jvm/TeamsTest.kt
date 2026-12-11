@@ -7,6 +7,7 @@ import de.infix.testBalloon.framework.core.testScope
 import kinuvo.protocol.Api
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.approval.*
+import kinuvo.protocol.session.SessionEntry
 import kinuvo.protocol.team.*
 import kinuvo.testing.server.TestServer
 import kinuvo.testing.server.FakeHarness
@@ -92,8 +93,17 @@ val TeamsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val pending = await(server, team.id) { it.pending.isNotEmpty() }.pending.single()
                     assertEquals(a, pending.agentId)
                     assertIs<PendingInteraction.Approval>(pending.interaction)
+                    server.client("owner").connect()
+                    val phone = server.client("phone").also { it.connect() }
+                    assertFailsWith<Exception> { phone.call(Api.TeamRespond, TeamRespondParams(team.id, pending.interaction.id, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))) }
                     assertTrue(client.call(Api.TeamRespond, TeamRespondParams(team.id, pending.interaction.id, InteractionAnswer.Approval(ApprovalDecision.Deny()))))
                     idle(server, team.id, 1)
+                    val entries = server.harness.store.entries(a, pending.sessionId)
+                    val decision = entries.filterIsInstance<SessionEntry.InteractionResolved>().single()
+                    val approval = pending.interaction as PendingInteraction.Approval
+                    assertEquals(listOf("deny", approval.toolCallId.value), listOf(decision.decision, decision.toolCallId))
+                    assertNotNull(decision.answeredBy)
+                    assertTrue(entries.indexOf(decision) < entries.indexOfFirst { it is SessionEntry.ToolResult && it.id == approval.toolCallId })
                     client.call(Api.TeamSend, TeamSendParams(team.id, "hold again"))
                     await(server, team.id) { it.pending.isNotEmpty() }
                     client.call(Api.TeamStop, team.id)

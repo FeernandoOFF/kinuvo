@@ -18,8 +18,10 @@ import kinuvo.protocol.session.SessionSettings
 import kinuvo.protocol.session.ToolCallId
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
+import kotlinx.serialization.json.Json
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 import kotlin.random.Random
@@ -104,6 +106,25 @@ val FileStoreTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertEquals(torn, file.readText())
                     file.appendText("\n{\"type\":\"user\",\"text\":\"after\"}\n")
                     assertEquals(false, assertFailsWith<CorruptSession> { home.store.entries(home.agent.id, session.id) }.trailing)
+                }
+            }
+        }
+
+        test("entries from a newer Server survive rewrites", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    val home = TestHome()
+                    val session = home.store.createSession(home.agent.id, "")
+                    val file = Path(home.files.sessions(home.agent.id), "${session.id}.jsonl")
+                    val future = """{"type":"future_entry","runId":"r","nested":{"a":[1]},"writtenAt":5}"""
+                    if (!file.readText().let { it.isEmpty() || it.endsWith("\n") }) file.appendText("\n")
+                    file.appendText("$future\n")
+                    home.store.appendAll(home.agent.id, session.id, listOf(SessionEntry.AssistantMessage("reply", "reply")))
+                    val count = home.store.entries(home.agent.id, session.id).size
+                    home.store.truncate(home.agent.id, session.id, count - 1)
+                    val kept = file.readText().lines().filter { it.isNotBlank() }.map { Json.parseToJsonElement(it) }
+                    assertEquals(Json.parseToJsonElement(future), kept.last())
+                    assertIs<SessionEntry.Unknown>(home.store.entries(home.agent.id, session.id).last())
                 }
             }
         }

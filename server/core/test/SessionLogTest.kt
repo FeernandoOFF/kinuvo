@@ -301,16 +301,111 @@ val SessionLogTest by testSuite(testConfig = TestConfig.testScope(false)) {
         assertFalse(log.watched(session))
     }
 
+    test("truncating never reuses positions and catch-up continues from them") {
+        val fixture = RuntimeFixture()
+        val log = SessionLog(fixture.store)
+        val agent = fixture.agent.id
+        val session = log.createSession(agent, "").id
+        log.append(agent, session, SessionEntry.UserMessage("one"))
+        log.append(agent, session, SessionEntry.AssistantMessage("two"))
+        val high = log.entries(agent, session).size
+        log.truncate(agent, session, 1)
+        val updates = mutableListOf<SessionChange>()
+        val rewrite = mutableListOf<SessionChange>().also { seen -> log.subscribe(agent, session, null, 100, { seen += it.change; true }) }
+            .filterIsInstance<SessionChange.Snapshot>().first().snapshot.rewrite
+        log.subscribe(agent, session, high, 100, { updates += it.change; true }, rewrite)
+        log.append(agent, session, SessionEntry.UserMessage("three"))
+        val entries = log.entries(agent, session)
+        assertEquals(high + 1, entries.size)
+        assertTrue(entries.subList(1, high).all { it is SessionEntry.Discarded })
+        val snapshot = (updates.first() as SessionChange.Snapshot).snapshot
+        assertEquals(high, snapshot.firstSeq)
+        assertEquals(SessionChange.Entry(high, entries.last()), updates.last())
+    }
+
+    test("discarded runs keep their records and bounded windows still page back to messages") {
+        val fixture = RuntimeFixture()
+        val log = SessionLog(fixture.store)
+        val agent = fixture.agent.id
+        val session = log.createSession(agent, "").id
+        log.append(agent, session, SessionEntry.UserMessage("keep"))
+        repeat(40) { n ->
+            val before = log.entries(agent, session).size
+            log.appendAll(agent, session, listOf(SessionEntry.RunStarted("r$n", "routine", "kinuvo"), SessionEntry.UserMessage("silent $n"), SessionEntry.AssistantMessage("nothing"), SessionEntry.RunEnded("r$n", kinuvo.protocol.session.RunEndOutcome.Completed)))
+            log.discardSilentRun(agent, session, before)
+        }
+        val entries = log.entries(agent, session)
+        assertEquals(80, entries.count { it is SessionEntry.RunStarted || it is SessionEntry.RunEnded })
+        assertTrue(entries.none { it is SessionEntry.UserMessage && it.text.startsWith("silent") })
+        val updates = mutableListOf<SessionChange>()
+        log.subscribe(agent, session, null, 5, { updates += it.change; true })
+        val snapshot = (updates.first() as SessionChange.Snapshot).snapshot
+        assertTrue(snapshot.entries.size <= 20, "window of ${snapshot.entries.size}")
+        assertTrue(snapshot.firstSeq > 0)
+        var before = snapshot.firstSeq
+        val older = mutableListOf<SessionEntry>()
+        while (before > 0 && older.none { it is SessionEntry.UserMessage }) {
+            val page = log.history(agent, session, before, 5)
+            assertTrue(page.size <= 20)
+            older.addAll(0, page.map { it.entry }); before = page.first().seq
+        }
+        assertTrue(older.any { it is SessionEntry.UserMessage && it.text == "keep" })
+        val unchanged = log.entries(agent, session)
+        log.discardSilentRun(agent, session, unchanged.size - 2)
+        assertEquals(unchanged, log.entries(agent, session))
+    }
+
+    test("a client holding a rewritten prefix gets a replacing snapshot") {
+        val fixture = RuntimeFixture()
+        val log = SessionLog(fixture.store)
+        val agent = fixture.agent.id
+        val session = log.createSession(agent, "").id
+        log.append(agent, session, SessionEntry.UserMessage("keep"))
+        val before = log.entries(agent, session).size
+        log.append(agent, session, SessionEntry.UserMessage("silent"))
+        val held = log.entries(agent, session).size
+        log.discardSilentRun(agent, session, before)
+        val stale = mutableListOf<SessionChange>()
+        log.subscribe(agent, session, held, 100, { stale += it.change; true })
+        val replacing = (stale.first() as SessionChange.Snapshot).snapshot
+        assertTrue(replacing.firstSeq < held)
+        assertTrue(replacing.entries.none { it is SessionEntry.UserMessage && it.text == "silent" })
+        val current = mutableListOf<SessionChange>()
+        log.subscribe(agent, session, held, 100, { current += it.change; true }, replacing.rewrite)
+        assertEquals(held, (current.first() as SessionChange.Snapshot).snapshot.firstSeq)
+
+        repeat(100) { log.append(agent, session, SessionEntry.AssistantMessage("more $it")) }
+        val far = mutableListOf<SessionChange>()
+        log.subscribe(agent, session, held, 5, { far += it.change; true })
+        val capped = (far.first() as SessionChange.Snapshot).snapshot
+        assertTrue(capped.entries.size <= 20, "window of ${capped.entries.size}")
+        assertTrue(capped.entries.none { it is SessionEntry.UserMessage && it.text == "silent" })
+    }
+
+    test("startup ends runs a restart interrupted, on either path") {
+        val fixture = RuntimeFixture()
+        val log = SessionLog(fixture.store)
+        val agent = fixture.agent.id
+        val session = log.createSession(agent, "").id
+        log.append(agent, session, SessionEntry.RunStarted("done", "user", "kinuvo"))
+        log.append(agent, session, SessionEntry.RunEnded("done", kinuvo.protocol.session.RunEndOutcome.Completed))
+        log.append(agent, session, SessionEntry.RunStarted("cut", "routine", "codex", nativeRef = "n"))
+        SessionLog(fixture.store).recoverOrphanedToolCalls { true }
+        val ended = log.entries(agent, session).filterIsInstance<SessionEntry.RunEnded>().map { it.copy(writtenAt = null) }
+        assertEquals(listOf("done", "cut"), ended.map { it.runId })
+        assertEquals(kinuvo.protocol.session.RunEndOutcome.Failed("interrupted"), ended.last().outcome)
+    }
+
     test("silent cleanup keeps settings and serializes concurrent changes") {
         withTimeout(10_000) {
             val files = RuntimeFixture().store
             val truncating = CompletableDeferred<Unit>()
             val resume = CompletableDeferred<Unit>()
             val store = object : Store by files {
-                override suspend fun truncate(agentId: AgentId, sessionId: SessionId, size: Int) {
+                override suspend fun replaceFrom(agentId: AgentId, sessionId: SessionId, from: Int, tail: List<SessionEntry>) {
                     truncating.complete(Unit)
                     resume.await()
-                    files.truncate(agentId, sessionId, size)
+                    files.replaceFrom(agentId, sessionId, from, tail)
                 }
             }
             val log = SessionLog(store)
@@ -328,7 +423,7 @@ val SessionLogTest by testSuite(testConfig = TestConfig.testScope(false)) {
             resume.complete(Unit)
             cleanup.await()
             change.await()
-            assertEquals((before + first + latest).map { it.withWrittenAt(null) }, log.entries(agent.id, session).map { it.withWrittenAt(null) })
+            assertEquals((before + SessionEntry.Discarded() + first + latest).map { it.withWrittenAt(null) }, log.entries(agent.id, session).map { it.withWrittenAt(null) })
             assertEquals(latest.settings, log.session(agent.id, session).settings)
         }
     }

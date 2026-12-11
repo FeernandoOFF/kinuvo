@@ -25,6 +25,8 @@ import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.sync.withLock
+import kinuvo.protocol.agent.AgentId
 import kotlinx.coroutines.currentCoroutineContext
 import kinuvo.protocol.reflection.ReflectionResult
 import kinuvo.protocol.session.SessionEntry
@@ -132,12 +134,32 @@ open class AgentRuntime(
         return store.createSession(agent.id, instructionsFor(agent, docs), routine)
     }
 
-    /** Replaces [sessionId]'s own settings; its next run uses them. */
-    suspend fun configure(agent: Agent, sessionId: SessionId, settings: SessionSettings): SessionInfo {
-        val s = checkConfigure(agent, sessionId, settings)
-        if (s != store.session(agent.id, sessionId).settings) store.append(agent.id, sessionId, SessionEntry.Settings(s))
-        return store.session(agent.id, sessionId)
+    /** Replaces [sessionId]'s own settings, keeping its Harness connection when [settings] names none and its harness options; its next run uses them. */
+    suspend fun configure(agent: Agent, sessionId: SessionId, settings: SessionSettings): SessionInfo = updateSettings(agent, sessionId) { current ->
+        settings.copy(connectionId = settings.connectionId ?: current.connectionId, harnessOptions = current.harnessOptions)
     }
+
+    private val settingsLocks = co.touchlab.stately.collections.ConcurrentMutableMap<SessionId, kotlinx.coroutines.sync.Mutex>()
+    /** Shapes every settings change, e.g. clamps harness modes to the Session's Risk tolerance. */
+    var settingsPolicy: suspend (Agent, SessionId, SessionSettings) -> SessionSettings = { _, _, s -> s }
+    /** Saves a Session's settings change with `commit`, e.g. after durably preparing for it. */
+    var settingsCommit: suspend (AgentId, SessionId, old: SessionSettings, new: SessionSettings, commit: suspend () -> Unit) -> Unit = { _, _, _, _, commit -> commit() }
+    /** Told after a Session's settings changed, e.g. to apply harness options live. */
+    var settingsChanged: suspend (AgentId, SessionId, old: SessionSettings, new: SessionSettings) -> Unit = { _, _, _, _ -> }
+
+    /** Changes [sessionId]'s settings with [edit], one change at a time per Session; [edit] keeps what it doesn't change. */
+    suspend fun updateSettings(agent: Agent, sessionId: SessionId, edit: suspend (SessionSettings) -> SessionSettings): SessionInfo =
+        settingsLocks.block { it.getOrPut(sessionId) { kotlinx.coroutines.sync.Mutex() } }.withLock {
+            val current = store.session(agent.id, sessionId).settings
+            val next = settingsPolicy(agent, sessionId, checkConfigure(agent, sessionId, edit(current)))
+            if (next != current) {
+                settingsCommit(agent.id, sessionId, current, next) { store.append(agent.id, sessionId, SessionEntry.Settings(next)) }
+                settingsChanged(agent.id, sessionId, current, next)
+            }
+            store.session(agent.id, sessionId)
+        }
+
+    fun forgetSettings(sessionId: SessionId) { settingsLocks.remove(sessionId) }
 
     /** [settings] as [configure] would save them; fails when they aren't allowed for [sessionId]. */
     suspend fun checkConfigure(agent: Agent, sessionId: SessionId, settings: SessionSettings): SessionSettings {
@@ -172,6 +194,14 @@ open class AgentRuntime(
         pending is PendingInteraction.Approval && answer is InteractionAnswer.Harness -> approvals.respond(pending.id, approvalDecision(harnessOption(pending, answer)))
         pending is PendingInteraction.Questions && answer is InteractionAnswer.Questions -> questions.respond(pending.id, answer.answers)
         pending is PendingInteraction.Connect && answer is InteractionAnswer.Connect -> connects.respond(pending.id, answer)
+        else -> false
+    }
+
+    /** Whether a run waits on [pending] for [answer], so [respondToTool] would take it. */
+    fun toolWaiting(pending: PendingInteraction, answer: InteractionAnswer): Boolean = when {
+        pending is PendingInteraction.Approval && (answer is InteractionAnswer.Approval || answer is InteractionAnswer.Harness) -> approvals.waiting(pending.id)
+        pending is PendingInteraction.Questions && answer is InteractionAnswer.Questions -> questions.waiting(pending.id)
+        pending is PendingInteraction.Connect && answer is InteractionAnswer.Connect -> connects.waiting(pending.id)
         else -> false
     }
 

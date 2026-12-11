@@ -13,6 +13,8 @@ import kinuvo.protocol.session.SessionEntry
 import kinuvo.protocol.session.SessionInfo
 import kinuvo.protocol.session.SessionOrder
 import kinuvo.protocol.session.SessionStatus
+import kinuvo.protocol.session.identity
+import kinuvo.protocol.session.withWrittenAt
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.session.SessionId
 import kinuvo.protocol.session.ToolCallId
@@ -23,6 +25,33 @@ val ExecutionContractsTest by testSuite {
         assertEquals("""{"type":"builtin"}""", ProtocolJson.encodeToString(ExecutionConnection.serializer(), ExecutionConnection.BuiltIn))
         assertEquals(ExecutionConnection.Acp(listOf("agent")), ProtocolJson.decodeFromString(ExecutionConnection.serializer(), """{"type":"kinuvo.protocol.ExecutionConnection.Acp","command":["agent"]}"""))
         assertEquals(ExecutionConnection.Remote("source"), ProtocolJson.decodeFromString(ExecutionConnection.serializer(), """{"type":"kinuvo.protocol.ExecutionConnection.Remote","serverId":"source"}"""))
+    }
+
+    test("context handoffs and harness options are additive") {
+        val handoff = SessionEntry.ContextHandoff("h", "codex", "Codex", resumed = false, itemCount = 3, fromSeq = 2, toSeq = 9, omittedCount = 4)
+        val json = ProtocolJson.encodeToString(SessionEntry.serializer(), handoff)
+        assertTrue(""""type":"context_handoff"""" in json)
+        assertEquals(handoff, ProtocolJson.decodeFromString(SessionEntry.serializer(), json))
+        assertEquals(kinuvo.protocol.session.SessionEntryIdentity("context_handoff", "h"), handoff.identity())
+        assertEquals(5L, handoff.withWrittenAt(5L).writtenAt)
+        assertEquals(ExecutionCapabilities(resume = true), ProtocolJson.decodeFromString(ExecutionCapabilities.serializer(), """{"resume":true}"""))
+        val option = HarnessConfigOption("mode", "Mode", HarnessOptionCategory.MODE, listOf(HarnessOptionValue("default", "Manual")), "default")
+        assertEquals(option, ProtocolJson.decodeFromString(HarnessConfigOption.serializer(), ProtocolJson.encodeToString(HarnessConfigOption.serializer(), option)))
+    }
+
+    test("entry types from a newer Server read as Unknown and write back unchanged") {
+        val raw = """{"type":"run_paused","runId":"r","nested":{"a":[1,2]},"writtenAt":7}"""
+        val entry = ProtocolJson.decodeFromString(SessionEntry.serializer(), raw)
+        assertIs<SessionEntry.Unknown>(entry)
+        assertEquals("run_paused" to 7L, entry.kind to entry.writtenAt)
+        assertEquals(ProtocolJson.parseToJsonElement(raw), ProtocolJson.parseToJsonElement(ProtocolJson.encodeToString(SessionEntry.serializer(), entry)))
+        assertEquals(9L, entry.withWrittenAt(9L).writtenAt)
+        val list = kotlinx.serialization.builtins.ListSerializer(SessionEntry.serializer())
+        val entries = ProtocolJson.decodeFromString(list, """[{"type":"user","text":"hi"},{"type":"future","x":{"y":1}},{"type":"assistant","text":"yo"}]""")
+        assertEquals(SessionEntry.UserMessage("hi"), entries[0])
+        assertEquals("future", (entries[1] as SessionEntry.Unknown).kind)
+        assertEquals(entries, ProtocolJson.decodeFromString(list, ProtocolJson.encodeToString(list, entries)))
+        assertFails { ProtocolJson.decodeFromString(SessionEntry.serializer(), """{"text":"no type"}""") }
     }
 
     test("notices and normalized prompts round trip") {

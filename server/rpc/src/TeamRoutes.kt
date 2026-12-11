@@ -10,5 +10,5 @@ internal fun RouteBuilder.teamRoutes() {
     device(Api.DeleteTeam) { server.teams.delete(it) }
     device(Api.TeamSend) { server.teams.send(it) }
     device(Api.TeamStop) { server.teams.stop(it) }
-    device(Api.TeamRespond) { server.teams.respond(it) }
+    device(Api.TeamRespond) { server.teams.respond(it, caller.deviceId, caller.management) }
 }

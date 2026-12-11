@@ -17,6 +17,9 @@ import kotlin.test.*
 
 private class QueuedDeliveryTestFixture {
     val agent = AgentId("test")
+    /** When set, opening a run's execution waits for it, to stop the run while it is still being set up. */
+    var opening: CompletableDeferred<Unit>? = null
+    val openingStarted = CompletableDeferred<Unit>()
 
     fun exercise(test: suspend (NativeExecution, Channel<String>, Channel<Unit>, Runs, SessionId) -> Unit): Unit = runBlocking {
         withTimeout(15_000) {
@@ -26,7 +29,12 @@ private class QueuedDeliveryTestFixture {
             val started = Channel<String>(Channel.UNLIMITED)
             val release = Channel<Unit>(Channel.UNLIMITED)
             val factory = object : ExecutionFactory {
-                override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope) = object : ExecutionSession {
+                override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope) = opened(state)
+                private suspend fun opened(state: ExecutionState): ExecutionSession {
+                    opening?.let { openingStarted.complete(Unit); it.await() }
+                    return session(state)
+                }
+                private fun session(state: ExecutionState) = object : ExecutionSession {
                     override val capabilities = ExecutionCapabilities()
                     override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance {
                         val sink = state.boundSink()
@@ -114,6 +122,19 @@ val QueuedDeliveryTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     release.send(Unit)
                     assertEquals("adjust", started.receive())
                     release.send(Unit)
+                }
+            }
+        }
+
+        test("a run stopped while it is set up ends without deadlocking its sender") {
+            with(it) {
+                opening = CompletableDeferred()
+                exercise { native, _, _, runs, session ->
+                    val sending = async { runCatching { native.send(SendParams(agent, session, "first")) } }
+                    openingStarted.await()
+                    runs.stop(session)
+                    opening!!.complete(Unit)
+                    assertIs<Runs.StoppedBeforeStart>(withTimeout(5_000) { sending.await() }.exceptionOrNull())
                 }
             }
         }

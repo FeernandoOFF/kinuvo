@@ -25,6 +25,8 @@ data class ExecutionInput(
     val inputs: List<MessageInput> = emptyList(),
     val steering: suspend () -> List<SessionEntry> = { emptyList() },
     val onSetupFailure: (suspend (Exception) -> Unit)? = null,
+    /** Harness option choices, by option id, to apply before the prompt. */
+    val options: Map<String, String> = emptyMap(),
 )
 
 /** Source insertion identity; null means unavailable, never rejection or foreground completion. */

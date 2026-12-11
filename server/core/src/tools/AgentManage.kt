@@ -24,8 +24,9 @@ class AgentManagement(private val harness: AgentRuntime, private val admin: Admi
     suspend fun check(agent: AgentId, session: SessionId, settings: SessionSettings) {
         harness.checkConfigure(harness.store.agents().first { it.id == agent }, session, settings)
     }
-    suspend fun configure(agent: AgentId, session: SessionId, settings: SessionSettings) =
-        harness.configure(harness.store.agents().first { it.id == agent }, session, settings)
+    /** Changes the Session's settings with [edit], applied to them as they are when saved. */
+    suspend fun configure(agent: AgentId, session: SessionId, edit: (SessionSettings) -> SessionSettings) =
+        harness.updateSettings(harness.store.agents().first { it.id == agent }, session) { edit(it) }
     suspend fun mcpServers(id: AgentId) = harness.mcp.mcpServers(harness.store.agents().first { it.id == id })
     suspend fun saveMcp(p: SaveMcpParams, createOnly: Boolean) = harness.mcp.saveMcp(p, createOnly)
     suspend fun removeMcp(p: McpParams) = harness.mcp.removeMcp(p)
@@ -383,9 +384,16 @@ private class SessionConfigure(management: AgentManagement, scope: AgentManageSc
     }
 
     override suspend fun execute(args: JsonObject): String {
-        val (session, settings, changes) = plan(args)
+        val (session, _, changes) = plan(args)
         if (changes.isEmpty) return "Nothing to change."
-        management.configure(session.agentId, session.id, settings)
+        val a = args.clean()
+        val agentDefault = management.details(scope.agentId).settings.approvals
+        // Applied to the settings as they are when saved, so a change in between is neither lost nor loosened.
+        management.configure(session.agentId, session.id) { current ->
+            a.string("approvals")?.let { neverLooser(it, current.approvals ?: agentDefault) }
+            current.copy(model = a.string("model") ?: current.model, reasoning = a.string("reasoning") ?: current.reasoning,
+                approvals = a.string("approvals") ?: current.approvals, provider = a.string("provider") ?: current.provider)
+        }
         return changes.text("Updated this Session")
     }
 
@@ -397,10 +405,9 @@ private class SessionConfigure(management: AgentManagement, scope: AgentManageSc
         require(a.string("provider") == null || a.string("model") != null) { "Give a model with its provider" }
         val approvals = a.string("approvals")?.also {
             require(it in Tolerance.ids) { "approvals must be one of ${Tolerance.ids.joinToString()}" }
-            val now = Tolerance.of(current.approvals ?: d.settings.approvals)
-            require(Tolerance.of(it) <= now) { "Risk tolerance can't be raised from a chat (it is ${now.id}). The user changes it in this Session's settings." }
+            neverLooser(it, current.approvals ?: d.settings.approvals)
         }
-        val settings = SessionSettings(
+        val settings = current.copy(
             model = a.string("model") ?: current.model, reasoning = a.string("reasoning") ?: current.reasoning,
             approvals = approvals ?: current.approvals, provider = a.string("provider") ?: current.provider,
         )
@@ -411,4 +418,9 @@ private class SessionConfigure(management: AgentManagement, scope: AgentManageSc
         }
         return Triple(session, settings, changes)
     }
+}
+
+private fun neverLooser(requested: String, current: String) {
+    val now = Tolerance.of(current)
+    require(Tolerance.of(requested) <= now) { "Risk tolerance can't be raised from a chat (it is ${now.id}). The user changes it in this Session's settings." }
 }

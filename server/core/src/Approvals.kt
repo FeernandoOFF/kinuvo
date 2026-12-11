@@ -164,6 +164,9 @@ class Broker<T>(private val settling: suspend (InteractionId, () -> Boolean) -> 
         fun close() = pending.update { it - id }
     }
 
+    /** Whether a run still waits on [id]. */
+    fun waiting(id: InteractionId): Boolean = pending.load()[id]?.isActive == true
+
     /** Returns false when nothing is waiting under [id] or it was already answered. */
     fun respond(id: InteractionId, answer: T): Boolean = pending.load()[id]?.complete(answer) == true
 }

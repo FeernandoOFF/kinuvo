@@ -36,8 +36,36 @@ data class AgentRegistration(val id: AgentId, val name: String, val connectionId
 @Serializable
 data class ExecutionReadiness(val configured: Boolean, val online: Boolean, val reason: String? = null, val reasonCode: String? = null)
 
+/** [options]: the settings the harness offers for its sessions, as last reported. */
 @Serializable
-data class ExecutionCapabilities(val resume: Boolean = false, val cancel: Boolean = false, val questions: Boolean = false, val approvals: Boolean = false, val supportedMimeTypes: Set<String> = emptySet(), val mcp: Boolean = false)
+data class ExecutionCapabilities(val resume: Boolean = false, val cancel: Boolean = false, val questions: Boolean = false, val approvals: Boolean = false, val supportedMimeTypes: Set<String> = emptySet(), val mcp: Boolean = false, val options: List<HarnessConfigOption> = emptyList())
+
+/** ACP config option categories; others pass through as reported. */
+object HarnessOptionCategory {
+    const val MODE = "mode"
+    const val MODEL = "model"
+    const val MODEL_CONFIG = "model_config"
+    const val THOUGHT_LEVEL = "thought_level"
+}
+
+/**
+ * A setting an external harness offers for its sessions (an ACP session config option), e.g. Claude Code's permission
+ * mode or Codex's reasoning effort. [current] is the value a new session starts with; [legacyMode] when it was read from
+ * ACP's deprecated session modes, which are set with `session/set_mode` instead.
+ */
+@Serializable
+data class HarnessConfigOption(
+    val id: String,
+    val name: String,
+    val category: String? = null,
+    val values: List<HarnessOptionValue> = emptyList(),
+    val current: String? = null,
+    val description: String? = null,
+    val legacyMode: Boolean = false,
+)
+
+@Serializable
+data class HarnessOptionValue(val id: String, val name: String, val description: String? = null)
 
 @Serializable
 data class HarnessConnectionStatus(val config: HarnessConnection, val readiness: ExecutionReadiness, val capabilities: ExecutionCapabilities = ExecutionCapabilities())

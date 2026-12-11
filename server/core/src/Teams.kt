@@ -189,10 +189,13 @@ class Teams internal constructor(
 
     context(_: Raise<TeamError>)
     suspend fun stop(id: TeamId) { lock.withLock { find(id); turns[id]?.job?.cancel() } }
-    context(_: Raise<TeamError>)
-    suspend fun respond(p: TeamRespondParams): Boolean {
+    /** Answers a member's interaction; an Approval needs a [management] Device, as in the member's own Session. */
+    context(_: Raise<TeamError>, _: Raise<AccessError>)
+    suspend fun respond(p: TeamRespondParams, deviceId: String? = null, management: Boolean = true): Boolean {
         val pending = lock.withLock { find(p.id); turns[p.id]?.pending?.get(p.requestId) } ?: return false
-        return dispatch.answer(RespondParams(pending.sessionId, p.requestId, p.answer))
+        val approving = p.answer is InteractionAnswer.Approval || pending.interaction is PendingInteraction.Approval || pending.interaction is PendingInteraction.HarnessApproval
+        if (!management && approving) raise(AccessError.ManagementRequired)
+        return dispatch.answer(RespondParams(pending.sessionId, p.requestId, p.answer, deviceId))
     }
 
     suspend fun tools(agent: AgentId, session: SessionId): List<Tool> = lock.withLock {

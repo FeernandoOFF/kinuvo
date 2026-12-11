@@ -7,6 +7,7 @@ import de.infix.testBalloon.framework.core.testScope
 import kinuvo.harness.Agent
 import kinuvo.harness.AgentConfig
 import kinuvo.harness.ToolTurn
+import kinuvo.protocol.Api
 import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.agent.*
 import kinuvo.protocol.approval.*
@@ -177,6 +178,23 @@ val AgentManageServerTest by testSuite(testConfig = TestConfig.testScope(false))
                     assertEquals("New Agent:\n- Agent: (none) → Helper (helper), blank: default settings, no Memory, Skills, MCP servers or rules from you\n- Soul: (none) → Be brief.", requests.last().preview!!.text())
                     val helper = server.harness.store.agents().single { it.id == AgentId("helper") }
                     assertEquals(AgentConfig().approvals, helper.config.approvals)
+                }
+            }
+        }
+
+        test("configuring a Session keeps its Harness connection") {
+            with(it) {
+                lateinit var agent: Agent
+                TestServer.start(scenario = { agent = agent("work") { it.copy(tools = listOf("agent_manage", "memory")) } }).use { server ->
+                    val session = server.startSession(agent.id)
+                    server.harness.configure(agent, session.id, SessionSettings(approvals = "relaxed", connectionId = "codex"))
+                    val turn = ToolTurn(emit = { event -> assertFalse(event is AgentEvent.InteractionRequested) })
+                    val result = server.harness.composer.compose(agent, session.id).gate.invoke(SessionEntry.ToolCall(ToolCallId("lower"), "session_configure", """{"approvals":"default"}"""), turn)
+                    assertFalse(result.isError, result.output)
+                    assertEquals(SessionSettings(approvals = "default", connectionId = "codex"), server.harness.store.session(agent.id, session.id).settings)
+                    val client = server.client(token = server.auth.sessionToken()); client.connect()
+                    client.call(Api.ConfigureSession, ConfigureSessionParams(agent.id, session.id, SessionSettings(approvals = "strict")))
+                    assertEquals("codex", server.harness.store.session(agent.id, session.id).settings.connectionId)
                 }
             }
         }

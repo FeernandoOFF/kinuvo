@@ -92,5 +92,90 @@ val AcpCoordinatorTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 }
             }
         }
+        test("a resumed session whose mode can't be reset is never prompted again") {
+            with(it) {
+                val dir = temporaryDirectories.create("kinuvo-acp-mode-reset")
+                val script = dir.resolve("mock.py")
+                val trace = dir.resolve("trace.txt")
+                Files.writeString(script, """
+                    import sys,json
+                    def reply(r,result): print(json.dumps({'jsonrpc':'2.0','id':r['id'],'result':result}),flush=True)
+                    opts=[{'configId':'mode','name':'Mode','category':'mode','type':'select','currentValue':'default','options':[{'value':'default','name':'Default'},{'value':'bypass','name':'Bypass'}]}]
+                    for line in sys.stdin:
+                        r=json.loads(line); m=r.get('method'); p=r.get('params') or {}
+                        if m: open(sys.argv[1],'a').write(m+' '+str(p.get('sessionId',''))+' '+str(p.get('value',''))+'\n')
+                        if m=='initialize': reply(r,{'protocolVersion':r['params']['protocolVersion'],'info':{'name':'mock','version':'1'},'capabilities':{'session':{'prompt':{}}}})
+                        elif m=='session/resume': reply(r,{'configOptions':opts})
+                        elif m=='session/new': reply(r,{'sessionId':'fresh','configOptions':opts})
+                        elif m=='session/set_config_option': reply(r,{'configOptions':opts})
+                        elif m=='session/prompt': reply(r,{})
+                """.trimIndent())
+                val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+                val batches = mutableListOf<List<SessionEntry>>()
+                val state = ExecutionState(SessionId("s"), initial = ExecutionSnapshot(SessionId("s"), externalSessionId = "old"), sink = object : ExecutionSink {
+                    override suspend fun publish(event: AgentEvent) {}
+                    override suspend fun commit(entries: List<SessionEntry>) { synchronized(batches) { batches += entries } }
+                })
+                val config = HarnessConnection("mock", "Mock", ExecutionConnection.Acp(listOf("/usr/bin/env", "python3", script.toString(), trace.toString())))
+                var session: ExecutionSession? = null
+                try {
+                    session = withTimeout(10_000) { AcpExecutionFactory().open(config, AgentRegistration(AgentId("external"), "External", "mock", cwd = dir.toString()), state, ExecutionBroker(state), scope) }
+                    withTimeout(10_000) {
+                        session.prompt(ExecutionInput("loose", options = mapOf("mode" to "bypass")))
+                        assertFailsWith<ExecutionRejected> { session.prompt(ExecutionInput("strict")) }
+                    }
+                    val calls = Files.readAllLines(trace).filter { it.startsWith("session/") }.map { it.trim() }
+                    assertEquals(listOf("session/resume old", "session/set_config_option old bypass", "session/prompt old"), calls)
+                    assertNull(state.snapshot().externalSessionId)
+                } finally {
+                    session?.close(); scope.cancel()
+                    dir.toFile().deleteRecursively()
+                }
+            }
+        }
+
+        test("discovery reads a new session's options without a prompt") {
+            with(it) {
+                val dir = temporaryDirectories.create("kinuvo-acp-discover")
+                val script = dir.resolve("mock.py")
+                Files.writeString(script, """
+                    import sys,json
+                    def reply(r,result): print(json.dumps({'jsonrpc':'2.0','id':r['id'],'result':result}),flush=True)
+                    for line in sys.stdin:
+                        r=json.loads(line); m=r.get('method')
+                        if m=='initialize': reply(r,{'protocolVersion':r['params']['protocolVersion'],'info':{'name':'mock','version':'1'},'capabilities':{'session':{'prompt':{}}}})
+                        elif m=='session/new': reply(r,{'sessionId':'n','modes':{'currentModeId':'ask','availableModes':[{'id':'ask','name':'Ask'}]}})
+                        elif m=='session/prompt': raise SystemExit(1)
+                """.trimIndent())
+                try {
+                    val config = HarnessConnection("mock", "Mock", ExecutionConnection.Acp(listOf("/usr/bin/env", "python3", script.toString())))
+                    val options = assertNotNull(AcpExecutionFactory().discover(config, dir.toString()))
+                    assertEquals(listOf("ask"), options.single().values.map { it.id })
+                    assertTrue(options.single().legacyMode)
+                    assertNull(AcpExecutionFactory().discover(HarnessConnection("r", "R", ExecutionConnection.Remote("x")), dir.toString()))
+                } finally { Files.deleteIfExists(script); Files.deleteIfExists(dir) }
+            }
+        }
+
+        test("discovery asks session/options without creating a session when the agent serves it") {
+            with(it) {
+                val dir = temporaryDirectories.create("kinuvo-acp-options")
+                val script = dir.resolve("mock.py")
+                Files.writeString(script, """
+                    import sys,json
+                    def reply(r,result): print(json.dumps({'jsonrpc':'2.0','id':r['id'],'result':result}),flush=True)
+                    for line in sys.stdin:
+                        r=json.loads(line); m=r.get('method')
+                        if m=='initialize': reply(r,{'protocolVersion':r['params']['protocolVersion'],'info':{'name':'mock','version':'1'},'capabilities':{'session':{'prompt':{},'options':{}}}})
+                        elif m=='session/options': reply(r,{'configOptions':[{'configId':'model','name':'Model','category':'model','type':'select','currentValue':'m','options':[{'value':'m','name':'M'}]}]})
+                        elif m=='session/new': raise SystemExit(1)
+                """.trimIndent())
+                try {
+                    val config = HarnessConnection("mock", "Mock", ExecutionConnection.Acp(listOf("/usr/bin/env", "python3", script.toString())))
+                    val option = assertNotNull(AcpExecutionFactory().discover(config, dir.toString())).single()
+                    assertEquals("model" to "m", option.id to option.current)
+                } finally { Files.deleteIfExists(script); Files.deleteIfExists(dir) }
+            }
+        }
     }
 }

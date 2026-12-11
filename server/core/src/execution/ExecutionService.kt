@@ -77,14 +77,14 @@ class ExecutionService internal constructor(
 
     /** Deciding any Approval takes management access, however the answer is shaped. */
     context(_: Raise<AccessError>)
-    suspend fun respond(answer: RespondParams, management: Boolean): Boolean {
+    suspend fun respond(answer: RespondParams, management: Boolean, deviceId: String? = null): Boolean {
         if (!management) {
             val pending = if (external.owns(answer.sessionId)) external.snapshot(answer.sessionId).pending else harness.log.pending(answer.sessionId)
             val approving = answer.answer is InteractionAnswer.Approval ||
                 pending.any { p -> p.id == answer.requestId && (p is PendingInteraction.Approval || p is PendingInteraction.HarnessApproval) }
             if (approving) raise(AccessError.ManagementRequired)
         }
-        return dispatch.answer(answer)
+        return dispatch.answer(answer.copy(answeredBy = deviceId))
     }
 
     suspend fun grant(grant: ExposureGrant): String {
@@ -223,3 +223,4 @@ class ExecutionService internal constructor(
         return AgentInfo(a.id, a.name, "external", a.avatar, when (c.config.connection) { is ExecutionConnection.Acp -> ExecutionKind.Acp; is ExecutionConnection.Remote -> ExecutionKind.Remote; ExecutionConnection.BuiltIn -> ExecutionKind.Native }, a.connectionId, c.config.host ?: serverName, c.readiness)
     }
 }
+

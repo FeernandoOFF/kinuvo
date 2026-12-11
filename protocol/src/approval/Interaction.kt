@@ -11,6 +11,7 @@ import kinuvo.protocol.session.SessionId
 import kinuvo.protocol.session.ToolCallId
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import kotlinx.serialization.json.JsonElement
 
 /**
@@ -118,7 +119,7 @@ sealed interface InteractionAnswer {
 
 /** Answers [requestId] in [sessionId]; true when this call claimed it, false when it was answered already or is gone. */
 @Serializable
-data class RespondParams(val sessionId: SessionId, val requestId: InteractionId, val answer: InteractionAnswer)
+data class RespondParams(val sessionId: SessionId, val requestId: InteractionId, val answer: InteractionAnswer, @Transient val answeredBy: String? = null)
 
 val AgentEvent.approval: PendingInteraction.Approval? get() = (this as? AgentEvent.InteractionRequested)?.interaction as? PendingInteraction.Approval
 

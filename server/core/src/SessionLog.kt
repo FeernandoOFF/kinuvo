@@ -2,6 +2,9 @@ package kinuvo.server
 
 import kinuvo.server.store.Store
 import kinuvo.protocol.session.AgentEvent
+import kinuvo.protocol.session.RunEndOutcome
+import kinuvo.protocol.session.isRecord
+import kinuvo.protocol.session.RunUsage
 import kinuvo.protocol.session.LiveState
 import kinuvo.protocol.approval.PendingInteraction
 import kinuvo.protocol.execution.ExecutionPhase
@@ -71,6 +74,17 @@ class SessionLog(
     private val owners = HashMap<SessionId, AgentId>()
     private val completions = HashMap<SessionId, AgentEvent>()
     private enum class RunReply { None, Chat, Routine, Report }
+    /** Token usage of each metered run, from the Measurements saved while it runs. */
+    private val metered = HashMap<SessionId, RunUsage?>()
+
+    /** Starts adding up the Measurements saved in [sessionId], for its run's [SessionEntry.RunEnded]. */
+    suspend fun meterRun(sessionId: SessionId) = lock.withLock { metered[sessionId] = null }
+
+    /** What [sessionId]'s run used since [meterRun]; null when it saved no Measurement. */
+    suspend fun meteredRun(sessionId: SessionId): RunUsage? = lock.withLock { metered.remove(sessionId) }
+
+    /** The saved settings, without the execution metadata [session] adds. */
+    suspend fun storedSettings(agentId: AgentId, sessionId: SessionId) = store.session(agentId, sessionId).settings
     private val runReplies = HashMap<SessionId, RunReply>()
     suspend fun completion(sessionId: SessionId): AgentEvent? = lock.withLock { completions[sessionId] }
     private val subscribers = HashMap<SessionId, MutableSet<Subscriber>>()
@@ -191,7 +205,11 @@ class SessionLog(
         }
     }
 
-    /** Drops entries from [size] on and sends subscribers a fresh snapshot, since the entries they hold changed. */
+    /**
+     * Discards the conversation from [size] on: each entry becomes [SessionEntry.Discarded] in one write, so positions
+     * never repeat, except run and decision records, Details and (with [keepSettings]) Settings, which stay where they
+     * are. Subscribers get a fresh snapshot, since the entries they hold changed.
+     */
     override suspend fun truncate(agentId: AgentId, sessionId: SessionId, size: Int) = lock.withLock {
         truncate(agentId, sessionId, size, false)
     }
@@ -201,18 +219,21 @@ class SessionLog(
     }
 
     private suspend fun truncate(agentId: AgentId, sessionId: SessionId, size: Int, keepSettings: Boolean) {
+        val at = clock()
+        fun kept(e: SessionEntry) = e.isRecord || e is SessionEntry.Details || keepSettings && e is SessionEntry.Settings || e is SessionEntry.Discarded
         val dropped = store.entries(agentId, sessionId).drop(size)
-        val kept = listOfNotNull(
-            dropped.filterIsInstance<SessionEntry.Settings>().lastOrNull()?.takeIf { keepSettings },
-            dropped.filterIsInstance<SessionEntry.Details>().lastOrNull(),
-        )
-        store.truncate(agentId, sessionId, size)
-        kept.forEach { store.append(agentId, sessionId, it) }
+        if (dropped.all(::kept)) return
+        val tail = dropped.map { if (kept(it)) it else SessionEntry.Discarded(at) }
+        store.replaceFrom(agentId, sessionId, size, tail)
         val entries = store.entries(agentId, sessionId)
         counts[sessionId] = entries.size
         subscribers[sessionId]?.toList()?.forEach { send(agentId, sessionId, entries, null, RESYNC_LIMIT, it) }
         changed(store.session(agentId, sessionId).copy(status = statusOf(sessionId)))
     }
+
+    /** Only [truncate] rewrites entries, under the lock and with subscribers resynced. */
+    override suspend fun replaceFrom(agentId: AgentId, sessionId: SessionId, from: Int, tail: List<SessionEntry>) =
+        throw UnsupportedOperationException("Session entries are rewritten only by truncate")
 
     suspend fun updateDetails(
         agentId: AgentId, sessionId: SessionId, title: String? = null, favorite: Boolean? = null,
@@ -258,6 +279,9 @@ class SessionLog(
 
     private fun saved(agentId: AgentId, sessionId: SessionId, seq: Int, entry: SessionEntry) {
         counts[sessionId] = seq + 1
+        if (entry is SessionEntry.Measurement && metered.containsKey(sessionId)) metered[sessionId] = (metered[sessionId] ?: RunUsage()).let {
+            it.copy(inputTokens = it.inputTokens + (entry.metrics.inputTokens ?: 0), outputTokens = it.outputTokens + (entry.metrics.outputTokens ?: 0))
+        }
         runReplies[sessionId]?.let { reply ->
             runReplies[sessionId] = when {
                 entry is SessionEntry.UserMessage && entry.routine != null -> RunReply.Routine
@@ -286,6 +310,13 @@ class SessionLog(
     private suspend fun metadata(agentId: AgentId, sessionId: SessionId, entries: List<SessionEntry>) {
         if (entries.any { it is SessionEntry.UserMessage || it is SessionEntry.Settings || it is SessionEntry.Details })
             changed(store.session(agentId, sessionId).copy(status = statusOf(sessionId)))
+    }
+
+    /** Appends [entry] to [sessionId] for the Agent whose run last published there; false if none has since startup. */
+    suspend fun appendToOwner(sessionId: SessionId, entry: SessionEntry): Boolean {
+        val agentId = lock.withLock { owners[sessionId] } ?: return false
+        append(agentId, sessionId, entry)
+        return true
     }
 
     suspend fun publish(agentId: AgentId, sessionId: SessionId, update: AgentEvent) {
@@ -360,33 +391,54 @@ class SessionLog(
      * At startup no run can still be active, so a tool call a Session's run never answered (the process restarted
      * mid-turn, e.g. while waiting on an `mcp_login` sign-in) would otherwise stay unresolved forever: no result
      * means no further event ever arrives to tell a client it stopped running. [owned] names Sessions an external
-     * harness already recovers on its own (its own draft/checkpoint bookkeeping handles those).
+     * harness already recovers on its own (its own draft/checkpoint bookkeeping handles those). Any run without its
+     * [SessionEntry.RunEnded], on either path, ends as interrupted.
      */
     suspend fun recoverOrphanedToolCalls(owned: suspend (SessionId) -> Boolean) {
         for (agent in store.agents()) {
             for (info in store.sessions(agent.id)) {
-                if (owned(info.id)) continue
                 val entries = store.entries(agent.id, info.id)
-                val answered = entries.filterIsInstance<SessionEntry.ToolResult>().mapTo(mutableSetOf()) { it.id }
-                val orphaned = entries.filterIsInstance<SessionEntry.ToolCall>().filter { it.parent == null && it.id !in answered }
-                for (call in orphaned)
-                    append(agent.id, info.id, SessionEntry.ToolResult(call.id, call.name, "The Server restarted before this tool call finished.", isError = true, identity = call.identity))
+                if (!owned(info.id)) {
+                    val answered = entries.filterIsInstance<SessionEntry.ToolResult>().mapTo(mutableSetOf()) { it.id }
+                    val orphaned = entries.filterIsInstance<SessionEntry.ToolCall>().filter { it.parent == null && it.id !in answered }
+                    for (call in orphaned)
+                        append(agent.id, info.id, SessionEntry.ToolResult(call.id, call.name, "The Server restarted before this tool call finished.", isError = true, identity = call.identity))
+                }
+                endInterruptedRuns(agent.id, info.id, entries)
             }
         }
     }
 
+    /** Ends each run of [sessionId] without its [SessionEntry.RunEnded] as interrupted, e.g. at startup. */
+    suspend fun endInterruptedRuns(agentId: AgentId, sessionId: SessionId, entries: List<SessionEntry>? = null, runId: String? = null, nativeRef: String? = null,
+        outcome: RunEndOutcome = RunEndOutcome.Failed("interrupted")) {
+        val all = entries ?: store.entries(agentId, sessionId)
+        val ended = all.filterIsInstance<SessionEntry.RunEnded>().mapTo(mutableSetOf()) { it.runId }
+        val unfinished = all.filterIsInstance<SessionEntry.RunStarted>().filter { it.runId !in ended && (runId == null || it.runId == runId) }
+        if (unfinished.isNotEmpty())
+            appendAll(agentId, sessionId, unfinished.map { SessionEntry.RunEnded(it.runId, outcome, nativeRef = nativeRef ?: it.nativeRef) })
+    }
+
     /** Sends [subscriber] a [SessionSnapshot] with the entries from [after] on (or the last [limit]), then keeps it subscribed. */
-    suspend fun subscribe(agentId: AgentId, sessionId: SessionId, after: Int?, limit: Int, subscriber: Subscriber) = lock.withLock {
+    suspend fun subscribe(agentId: AgentId, sessionId: SessionId, after: Int?, limit: Int, subscriber: Subscriber, rewrite: Long? = null) = lock.withLock {
         // Reads the whole file to send a window of it; a DB fetches just the range.
         val entries = store.entries(agentId, sessionId)
         counts[sessionId] = entries.size
         subscribers.getOrPut(sessionId) { mutableSetOf() } += subscriber
-        send(agentId, sessionId, entries, after, limit, subscriber)
+        send(agentId, sessionId, entries, after, limit, subscriber, rewrite)
     }
 
     /** The Snapshot and Continued frames that catch a client up from [after]; the lock must be held. */
-    private fun catchUp(sessionId: SessionId, entries: List<SessionEntry>, after: Int?, limit: Int): List<SessionChange> {
-        val from = if (after == null || after > entries.size || entries.size - after > limit) maxOf(0, entries.size - limit) else after
+    private fun catchUp(sessionId: SessionId, entries: List<SessionEntry>, after: Int?, limit: Int, rewrite: Long? = null): List<SessionChange> {
+        val start = windowStart(entries, entries.size, limit)
+        val latest = entries.maxOfOrNull { (it as? SessionEntry.Discarded)?.writtenAt ?: Long.MIN_VALUE }?.takeIf { it != Long.MIN_VALUE }
+        // A prefix the client holds that was rewritten since: a snapshot that can't continue it, so the client replaces it.
+        val stale = after != null && after <= entries.size && entries.take(after).any { it is SessionEntry.Discarded && (it.writtenAt ?: 0) > (rewrite ?: Long.MIN_VALUE) }
+        val from = when {
+            stale -> if (start == after) maxOf(0, after - 1) else start
+            after == null || after > entries.size || after < start -> start
+            else -> after
+        }
         if (after != null && from != after) logger.info { "session.resync session=${sessionId.value} after=$after entries=${entries.size} from=$from" }
         val children = entries.filterIsInstance<SessionEntry.Notice>().filterNot { it.code == "sub_agent_delivery" }
             .mapNotNull { it.child?.forClient() }.associateBy { it.sessionId }
@@ -397,7 +449,7 @@ class SessionLog(
         val inline = page.takeWhile { size += ProtocolJson.encodeToString(SessionEntry.serializer(), it).encodeToByteArray().size; size <= snapshotEntryBytes }
         var runSize = 0
         val inlineRun = run.takeWhile { runSize += ProtocolJson.encodeToString(AgUiEvent.serializer(), it).encodeToByteArray().size; runSize <= snapshotEntryBytes }
-        val snapshot = SessionSnapshot(from, entries.size, inline, state, inlineRun)
+        val snapshot = SessionSnapshot(from, entries.size, inline, state, inlineRun, latest)
         var next = from + inline.size
         return listOf<SessionChange>(SessionChange.Snapshot(snapshot)) +
             bounded(page.drop(inline.size)) { ProtocolJson.encodeToString(SessionEntry.serializer(), it) }
@@ -417,8 +469,8 @@ class SessionLog(
         return chunks
     }
 
-    private fun send(agentId: AgentId, sessionId: SessionId, entries: List<SessionEntry>, after: Int?, limit: Int, subscriber: Subscriber) {
-        for (change in catchUp(sessionId, entries, after, limit))
+    private fun send(agentId: AgentId, sessionId: SessionId, entries: List<SessionEntry>, after: Int?, limit: Int, subscriber: Subscriber, rewrite: Long? = null) {
+        for (change in catchUp(sessionId, entries, after, limit, rewrite))
             if (!subscriber.offer(SessionUpdate(agentId, sessionId, change))) return dropped(sessionId, subscriber)
     }
 
@@ -458,12 +510,15 @@ class SessionLog(
 
     suspend fun unsubscribeAll(subscriber: Subscriber) = lock.withLock { removeEverywhere(subscriber) }
 
-    /** Up to [limit] entries before seq [before]. Entries never change, so this needs no lock. */
+    /**
+     * Entries before seq [before] holding up to [limit] a client shows. Read without the lock: a page read during a
+     * [truncate] may still show entries it discards, and the resync snapshot that follows replaces them.
+     */
     suspend fun history(agentId: AgentId, sessionId: SessionId, before: Int, limit: Int): List<SessionChange.Entry> {
         // Reads the whole file for one page; a DB fetches just the range.
         val entries = store.entries(agentId, sessionId)
         val to = before.coerceIn(0, entries.size)
-        val from = maxOf(0, to - limit)
+        val from = windowStart(entries, to, limit)
         return entries.subList(from, to).mapIndexed { i, entry -> SessionChange.Entry(from + i, entry.forClient()) }
     }
 
@@ -492,6 +547,26 @@ class SessionLog(
     private companion object {
         const val RESYNC_LIMIT = 100
     }
+}
+
+/** Whether chats show [this]; entries it leaves out (as the client renders them) don't count toward a window's limit. */
+private val SessionEntry.shownInChat get() = !isRecord && when (this) {
+    is SessionEntry.Notice -> child == null
+    is SessionEntry.ReflectionReview -> !result?.proposals.isNullOrEmpty()
+    is SessionEntry.Discarded, is SessionEntry.Context, is SessionEntry.Started, is SessionEntry.Settings, is SessionEntry.Details,
+    is SessionEntry.Measurement, is SessionEntry.Outcome, is SessionEntry.ContextHandoff, is SessionEntry.Unknown -> false
+    else -> true
+}
+
+/** How many entries, shown or not, a window may hold per entry it shows. */
+private const val RAW_WINDOW = 4
+
+/** Where a window ending at [end] starts so it holds [limit] entries a client shows, at most [RAW_WINDOW] × [limit] in all. */
+private fun windowStart(entries: List<SessionEntry>, end: Int, limit: Int): Int {
+    var shown = 0
+    var i = end
+    while (i > 0 && shown < limit && end - i < limit.toLong() * RAW_WINDOW) { i--; if (entries[i].shownInChat) shown++ }
+    return i
 }
 
 internal fun SubAgentState.forClient() = if (private && !delivered && result != null) copy(result = null) else this

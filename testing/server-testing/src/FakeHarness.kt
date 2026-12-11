@@ -40,11 +40,20 @@ class FakeHarness(
     val id: String = "fake",
     val name: String = "Fake harness",
     val capabilities: ExecutionCapabilities = ExecutionCapabilities(cancel = true, questions = true, approvals = true),
+    /** Option values the fake refuses to set. */
+    val refusedOptions: Set<String> = emptySet(),
+    command: List<String> = listOf("fake-harness"),
     private val turn: suspend FakeExternalSession.(String) -> Unit = { reply("Fake harness replied") },
 ) : ExecutionFactory {
-    val connection = HarnessConnection(id, name, ExecutionConnection.Acp(listOf("fake-harness")))
+    val connection = HarnessConnection(id, name, ExecutionConnection.Acp(command))
     val sessions = CopyOnWriteArrayList<FakeExternalSession>()
     val probes = AtomicInteger()
+    /** The native reference each open was asked to resume; null opens a fresh native session. */
+    val opened = CopyOnWriteArrayList<String?>()
+    /** Opens left to fail, e.g. to test a fresh session that can't start. */
+    val failingOpens = AtomicInteger()
+    /** Each open takes the next gate, if any, and waits for it, e.g. to test what happens while an open is in flight. */
+    val openGates = java.util.concurrent.ConcurrentLinkedQueue<kotlinx.coroutines.CompletableDeferred<Unit>>()
 
     override suspend fun probe(config: HarnessConnection): ExecutionProbe {
         probes.incrementAndGet()
@@ -53,9 +62,15 @@ class FakeHarness(
 
     override suspend fun open(
         config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope,
-    ): ExecutionSession = FakeExternalSession(capabilities, state, broker, scope, turn).also {
-        state.reference("fake-${sessions.size + 1}")
-        sessions += it
+    ): ExecutionSession {
+        val previous = state.snapshot().externalSessionId
+        opened += previous
+        openGates.poll()?.await()
+        check(failingOpens.getAndUpdate { maxOf(0, it - 1) } == 0) { "Fake harness failed to open" }
+        return FakeExternalSession(capabilities, state, broker, scope, turn, refusedOptions, previous).also {
+            state.reference("fake-${sessions.size + 1}")
+            sessions += it
+        }
     }
 }
 
@@ -82,6 +97,9 @@ class FakeExternalSession internal constructor(
     private val broker: ExecutionBroker,
     private val scope: CoroutineScope,
     private val turn: suspend FakeExternalSession.(String) -> Unit,
+    private val refusedOptions: Set<String> = emptySet(),
+    /** The native reference this session resumed; null when it started fresh. */
+    val previous: String? = null,
 ) : ExecutionSession {
     private val sink = state.boundSink()
     private val turns = AtomicInteger()
@@ -90,6 +108,15 @@ class FakeExternalSession internal constructor(
     private var job: Job? = null
 
     val prompts = CopyOnWriteArrayList<ExecutionInput>()
+    /** Options set live, as (option, value). */
+    val options = CopyOnWriteArrayList<Pair<String, String>>()
+
+    override suspend fun setOption(optionId: String, value: String): Boolean {
+        check(value !in refusedOptions) { "Refused $optionId=$value" }
+        if (options.lastOrNull { it.first == optionId }?.second == value) return true
+        options += optionId to value
+        return true
+    }
 
     private val runId get() = "${state.generation}:${turns.get()}"
 
@@ -119,6 +146,9 @@ class FakeExternalSession internal constructor(
         sink.publish(AgentEvent.ExecutionEntryChanged(entry))
         sink.commit(listOf(entry))
     }
+
+    /** Drops the harness connection mid-turn. */
+    suspend fun disconnect() = broker.lost()
 
     /** Same as [say]; reads as the turn's last word. */
     suspend fun reply(text: String) = say(text)

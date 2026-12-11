@@ -16,6 +16,8 @@ interface ExecutionSession {
     suspend fun cancel()
     suspend fun respond(requestId: InteractionId, answer: InteractionAnswer): Boolean? = null
     suspend fun answer(requestId: InteractionId, answer: InteractionAnswer)
+    /** Sets one harness option live; false when this session can't. */
+    suspend fun setOption(optionId: String, value: String): Boolean = false
 }
 
 /** The harness confirmed that it did not accept the prompt. */
@@ -40,7 +42,7 @@ class ExecutionState(
     suspend fun hasStartedTool(): Boolean = lock.withLock { toolStarted }
 
     /** Prompt acceptance has no completion semantics. */
-    suspend fun reference(id: String) = lock.withLock { requireActive(); state = state.copy(externalSessionId = id); changed(state) }
+    suspend fun reference(id: String?) = lock.withLock { requireActive(); state = state.copy(externalSessionId = id); changed(state) }
 
     suspend fun begin() = lock.withLock {
         check(state.phase == ExecutionPhase.Idle) { "Execution is not idle" }

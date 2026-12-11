@@ -365,7 +365,9 @@ val ServerClientTest by testSuite(testConfig = TestConfig.testScope(false)) {
                             approvalRequest.cancel()
                             assertEquals("c1", approval.toolCallId.value)
                             assertTrue(client.call(Api.Respond, RespondParams(sessionId, approval.id, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))))
-                            val streamedChanges = streamed.awaitUntil { ((it as? SessionChange.Run)?.event as? AgUiEvent.RunFinished)?.outcome == RunOutcome.Success() }
+                            // The run's RunEnded entry is logged after its RunFinished event.
+                            val streamedChanges = streamed.awaitUntil { (it as? SessionChange.Entry)?.entry is SessionEntry.RunEnded }
+                            assertTrue(streamedChanges.any { ((it as? SessionChange.Run)?.event as? AgUiEvent.RunFinished)?.outcome == RunOutcome.Success() })
                             streamed.cancel()
                             statuses.awaitUntil { it == SessionStatus.Idle }
                             statuses.cancel()

@@ -16,6 +16,7 @@ import kinuvo.protocol.session.SessionEntry
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.session.SessionId
 import kinuvo.protocol.session.RunId
+import kinuvo.protocol.session.RunEndOutcome
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -79,7 +80,8 @@ class Runs(private val log: SessionLog, private val scope: CoroutineScope, priva
 
     /**
      * Starts a run of [input] in [sessionId], or fails when one is already active there. [onEvent] sees every event of the
-     * run; [onDone] runs once it ends, [stopped] or not, while the Session is still reserved. [reserved] runs once the
+     * run; [onDone] runs once it ends, [stopped] or not, while the Session is still reserved, in the caller's coroutine
+     * when the run is stopped before it starts, so it must not wait on a lock the caller holds. [reserved] runs once the
      * Session is reserved, before the run is set up.
      */
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -112,8 +114,10 @@ class Runs(private val log: SessionLog, private val scope: CoroutineScope, priva
         try {
             onBegin(agent.id, sessionId, kind)
             reserved()
+            var error: String? = null
             val sink = object : ExecutionSink {
                 override suspend fun publish(event: AgentEvent) {
+                    if (event is AgentEvent.RunError) error = event.message
                     onEvent(event); log.publish(agent.id, sessionId, event); activity.update { a -> a.copy(steps = a.steps + 1) }
                 }
                 override suspend fun commit(entries: List<SessionEntry>) { log.appendAll(agent.id, sessionId, entries) }
@@ -128,14 +132,21 @@ class Runs(private val log: SessionLog, private val scope: CoroutineScope, priva
                 scope.launch(start = CoroutineStart.ATOMIC) {
                     var stopped = false
                     var setupFailed = false
+                    var setupError: Exception? = null
                     var failure: Throwable? = null
+                    var started = false
                     val began = TimeSource.Monotonic.markNow()
                     logger.info { "run.start session=${sessionId.value} agent=${agent.id.value} run=${runId.value}" }
                     try {
                         ensureActive()
+                        val model = log.storedSettings(agent.id, sessionId).model ?: agent.config.model
+                        log.appendAll(agent.id, sessionId, listOf(SessionEntry.RunStarted(runId.value, kind.name.lowercase(), BUILT_IN_HARNESS.id, model = model)))
+                        log.meterRun(sessionId)
+                        started = true
                         session.prompt(input.copy(runId = runId, onSetupFailure = input.onSetupFailure?.let { failed ->
                             { error ->
                                 setupFailed = true
+                                setupError = error
                                 failed(error)
                             }
                         }))
@@ -151,6 +162,14 @@ class Runs(private val log: SessionLog, private val scope: CoroutineScope, priva
                         else logger.info { "run.finish session=${sessionId.value} run=${runId.value} stopped=$stopped duration=${took}ms" }
                         withContext(NonCancellable) {
                             try { session.close() } finally {
+                                if (started) runCatching {
+                                    val outcome = when {
+                                        stopped -> RunEndOutcome.Cancelled
+                                        failure != null || error != null || setupFailed -> RunEndOutcome.Failed(error ?: (failure ?: setupError)?.message ?: "Run failed")
+                                        else -> RunEndOutcome.Completed
+                                    }
+                                    log.appendAll(agent.id, sessionId, listOf(SessionEntry.RunEnded(runId.value, outcome, log.meteredRun(sessionId))))
+                                }.onFailure { logger.warn { "run.end.unsaved session=${sessionId.value} run=${runId.value}: ${it.message}" } }
                                 if (stopped) {
                                     if (log.completion(sessionId) != AgentEvent.RunFinished(runId, cancelled = true))
                                         sink.publish(AgentEvent.RunFinished(runId, cancelled = true))

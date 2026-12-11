@@ -20,6 +20,7 @@ import kinuvo.harness.AgentDoc
 import kinuvo.harness.identityName
 import kinuvo.protocol.routine.RoutineRef
 import kinuvo.protocol.session.SessionEntry
+import kinuvo.protocol.session.SessionEntryModule
 import kinuvo.protocol.session.withWrittenAt
 import kinuvo.protocol.session.SessionOrder
 import kinuvo.protocol.session.SessionInfo
@@ -50,7 +51,7 @@ class FileStore(
 ) : Store {
     /** Session writes go one at a time, so a truncate can't drop an append and JSONL lines don't interleave. */
     private val lock = Mutex()
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = Json { ignoreUnknownKeys = true; serializersModule = SessionEntryModule }
 
     /** What [session] and [entryCount] derive from a transcript, as it was when the file had [size] bytes and [modified]. */
     private class Summary(val size: Long, val modified: Long, val digest: Digest, val endsWithNewline: Boolean)
@@ -249,6 +250,14 @@ class FileStore(
             writeAtomically(file, encode(saved.take(size)))
             remember(file, digestOf(saved.take(size)))
         }
+    }
+
+    override suspend fun replaceFrom(agentId: AgentId, sessionId: SessionId, from: Int, tail: List<SessionEntry>) = lock.withLock {
+        val file = file(agentId, sessionId)
+        require(from >= 0)
+        val next = readEntries(file, sessionId).take(from) + tail.map { it.withWrittenAt(it.writtenAt ?: clock()) }
+        writeAtomically(file, encode(next))
+        remember(file, digestOf(next))
     }
 
     private fun load(id: String): Agent {

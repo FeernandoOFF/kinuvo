@@ -30,6 +30,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.currentCoroutineContext
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
@@ -114,12 +117,22 @@ class NativeExecution(
         }
     }
 
+    /** Marks a coroutine that holds [deliveryLock] while it starts a run. */
+    private object Delivering : AbstractCoroutineContextElement(Key) {
+        object Key : CoroutineContext.Key<Delivering>
+    }
+
+    /** [block] under [deliveryLock], unless this coroutine holds it already: a run stopped while set up ends inside [start]. */
+    private suspend fun <T> delivering(block: suspend () -> T): T =
+        if (currentCoroutineContext()[Delivering.Key] != null) block() else deliveryLock.withLock { block() }
+
+    /** Starts [p]; callers hold [deliveryLock]. */
     private suspend fun start(p: Pending, wake: SubAgentWake? = null): Runs.Run {
         check(!runs.isActive(p.session)) { "A run is already active in this session" }
         steering[p.session] = mutableListOf()
         var startingWake = wake
         try {
-            return runs.start(p.agent, p.session, p.input.copy(steering = {
+            return withContext(Delivering) { runs.start(p.agent, p.session, p.input.copy(steering = {
                 deliveryLock.withLock {
                     steering[p.session].orEmpty().map { pending ->
                         val kind = pending.input.kind as RunKind.Chat
@@ -134,7 +147,7 @@ class NativeExecution(
             }), kind = p.kind, reserved = {
                 wake?.let { harness.log.appendAll(p.agent.id, p.session, listOf(it.saved)) }
             }, onEvent = p.onEvent, onDone = { stopped ->
-                deliveryLock.withLock {
+                delivering {
                     val remaining = steering.remove(p.session).orEmpty()
                     val messages = remaining.filter { it.unsteered == null }
                     if (messages.isNotEmpty()) queued.getOrPut(p.session) { mutableListOf() }.addAll(0, messages)
@@ -156,7 +169,7 @@ class NativeExecution(
                 // interaction (e.g. an mcp_login Connect) would otherwise outlive the run that was holding it.
                 if (stopped) harness.log.clearIfStopped(p.agent.id, p.session)
                 ran(p.agent, p.session)
-            })
+            }) }
         } catch (e: Exception) { steering.remove(p.session); throw e }
     }
 

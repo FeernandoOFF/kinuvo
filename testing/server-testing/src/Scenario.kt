@@ -3,6 +3,7 @@ package kinuvo.testing.server
 import kinuvo.harness.Agent
 import kinuvo.harness.AgentConfig
 import kinuvo.harness.AgentDoc
+import kinuvo.protocol.execution.HarnessConnection
 import kinuvo.server.AgentRuntime
 import kinuvo.server.execution.ExecutionRecovery
 import kinuvo.server.execution.ExecutionRegistry
@@ -93,6 +94,12 @@ class Scenario internal constructor(
     /** Registers [harness] as an installed harness connection, without any Agent on it. */
     suspend fun connection(harness: FakeHarness) { executions.save(harness.connection) }
 
+    /** Registers [connection] and an external Agent on it, working in the Server's home, for a real execution factory. */
+    suspend fun externalAgent(connection: HarnessConnection, id: String, name: String = id): AgentRegistration {
+        if (executions.catalog().connections.none { it.config.id == connection.id }) executions.save(connection)
+        return executions.register(AgentRegistration(AgentId(id), name, connection.id, cwd = home.toString()))
+    }
+
     /** Registers [harness]'s connection and an external Agent on it, working in the Server's home. */
     suspend fun externalAgent(harness: FakeHarness, id: String, name: String = id): AgentRegistration {
         if (executions.catalog().connections.none { it.config.id == harness.id }) connection(harness)
@@ -108,6 +115,7 @@ class Scenario internal constructor(
         title: String? = null,
         draft: String? = null,
         support: ExecutionCapabilities = ExecutionCapabilities(cancel = true, questions = true),
+        externalSessionId: String = "fake-lost",
         transcript: Transcript.() -> Unit = {},
     ): SessionInfo {
         val registration = requireNotNull(executions.registration(agentId)) { "No external Agent $agentId" }
@@ -115,7 +123,7 @@ class Scenario internal constructor(
         harness.log.appendAll(agentId, info.id, Transcript().apply(transcript).entries)
         if (title != null) harness.log.updateDetails(agentId, info.id, title, null)
         recovery.save(ExecutionRecovery(agentId, info.id, executions.configured(agentId), registration, "lost-${info.id}",
-            externalSessionId = "fake-lost", support = support,
+            externalSessionId = externalSessionId, support = support,
             draft = listOfNotNull(draft?.let { SessionEntry.AssistantMessage(it, "draft") })))
         return harness.log.session(agentId, info.id)
     }

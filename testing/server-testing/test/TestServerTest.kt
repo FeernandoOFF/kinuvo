@@ -13,6 +13,7 @@ import kinuvo.client.AuthException
 import kinuvo.client.KinuvoClient
 import kinuvo.protocol.agent.AgentRef
 import kinuvo.protocol.session.AgentEvent
+import kinuvo.protocol.session.RunEndOutcome
 import kinuvo.protocol.Api
 import kinuvo.protocol.approval.ApprovalDecision
 import kinuvo.protocol.approval.InteractionAnswer
@@ -283,7 +284,9 @@ val TestServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val harness = FakeHarness("fake", capabilities = ExecutionCapabilities(supportedMimeTypes = setOf("text/plain")))
                     val server = TestServer.start(harnesses = listOf(harness), scenario = {
                         externalAgent(harness, "ext", "External")
-                        lostExternalSession(AgentId("ext"), title = "Lost run", draft = "Half an answer", support = harness.capabilities) { user("Start"); assistant("Saved reply") }
+                        lostExternalSession(AgentId("ext"), title = "Lost run", draft = "Half an answer", support = harness.capabilities) {
+                            entry(SessionEntry.RunStarted("cut", "user", "fake", nativeRef = "fake-lost")); user("Start"); assistant("Saved reply")
+                        }
                     })
                     server.use {
                         withContext(Dispatchers.Default) {
@@ -293,6 +296,8 @@ val TestServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                             assertEquals(ExecutionPhase.Lost, client.call(Api.ExecutionSnapshot, ExecutionRef(session.id.value)).phase)
                             val notice = client.call(Api.History, HistoryParams(AgentId("ext"), session.id, 100)).map { it.entry }.filterIsInstance<SessionEntry.Notice>().single()
                             assertEquals("Half an answer", (notice.draft.single() as SessionEntry.AssistantMessage).text)
+                            val ended = client.call(Api.History, HistoryParams(AgentId("ext"), session.id, 100)).map { it.entry }.filterIsInstance<SessionEntry.RunEnded>().single()
+                            assertEquals(listOf<Any?>("cut", RunEndOutcome.Failed("interrupted"), "fake-lost"), listOf(ended.runId, ended.outcome, ended.nativeRef))
                         }
                     }
                 }

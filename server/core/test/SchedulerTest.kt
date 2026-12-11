@@ -17,6 +17,7 @@ import kinuvo.protocol.routine.RoutineRan
 import kinuvo.protocol.routine.RunStatus
 import kinuvo.protocol.session.SessionEntry
 import kinuvo.protocol.session.withWrittenAt
+import kinuvo.protocol.session.isRecord
 import kinuvo.protocol.session.SessionSettings
 import kinuvo.protocol.routine.Trigger
 import kotlinx.coroutines.CoroutineScope
@@ -105,7 +106,7 @@ val SchedulerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 assertTrue(harness.log.page(agent.id, null, 10).sessions.isEmpty())
                 assertTrue(ran.isEmpty())
                 assertNull(routine(r.id).lastReport)
-                assertEquals(SessionEntry.Outcome(false), harness.store.entries(agent.id, routine(r.id).lastSessionId!!).last().withWrittenAt(null))
+                assertEquals(SessionEntry.Outcome(false), harness.store.entries(agent.id, routine(r.id).lastSessionId!!).last { !it.isRecord }.withWrittenAt(null))
             }
         }
 
@@ -138,7 +139,7 @@ val SchedulerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val entries = harness.store.entries(agent.id, beat.lastSessionId!!)
                 val sent = entries.filterIsInstance<SessionEntry.UserMessage>().single().text
                 assertTrue("## HEARTBEAT.md" in sent && "- anything overdue?" in sent && "routine_report" in sent, sent)
-                assertEquals(SessionEntry.Outcome(true, "The invoice is overdue"), entries.last { it !is SessionEntry.Details }.withWrittenAt(null))
+                assertEquals(SessionEntry.Outcome(true, "The invoice is overdue"), entries.last { it !is SessionEntry.Details && !it.isRecord }.withWrittenAt(null))
                 assertEquals("The invoice is overdue", ran.single().summary)
             }
         }
@@ -212,7 +213,7 @@ val SchedulerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 now += 5 * 60_000
                 tickAndWait()
 
-                assertEquals((before + SessionEntry.Settings(picked)).map { it.withWrittenAt(null) }, harness.store.entries(agent.id, session).map { it.withWrittenAt(null) })
+                assertEquals((before + SessionEntry.Settings(picked)).map { it.withWrittenAt(null) }, harness.store.entries(agent.id, session).filterNot { it is SessionEntry.Discarded || it.isRecord }.map { it.withWrittenAt(null) })
                 assertEquals(picked, harness.store.session(agent.id, session).settings)
             }
         }
@@ -228,7 +229,7 @@ val SchedulerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 tickAndWait()
 
                 assertEquals(RunStatus.Silent, routine(r.id).lastStatus)
-                assertEquals(before, harness.store.entries(agent.id, session))
+                assertEquals(before, harness.store.entries(agent.id, session).filterNot { it is SessionEntry.Discarded || it.isRecord })
             }
         }
 
@@ -246,7 +247,9 @@ val SchedulerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 now += 5 * 60_000
                 tickAndWait()
 
-                assertEquals(before, harness.store.entries(agent.id, session))
+                val after = harness.store.entries(agent.id, session)
+                assertTrue(after.size > before.size)
+                assertEquals(before.filterNot { it.isRecord }, after.filterNot { it is SessionEntry.Discarded || it.isRecord })
                 assertTrue(changes.isNotEmpty() && changes.all { it.inChats })
                 assertEquals(kinuvo.protocol.session.SessionStatus.Idle, changes.last().status)
                 assertEquals(listOf(session), harness.log.page(agent.id, null, 10).sessions.map { it.id })

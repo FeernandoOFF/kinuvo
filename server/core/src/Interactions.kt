@@ -47,13 +47,18 @@ class InteractionSets(private val log: SessionLog) {
                 if (unclaimed(session).none { it.id == answer.requestId }) return@withLock null
                 if (answer.requestId in stopped[session].orEmpty()) return@withLock null
                 if (answer.requestId in staged) return@withLock null
-                if (!grouped) return@withLock emptyList()
+                if (!grouped) { claimed[answer.requestId] = session; return@withLock emptyList() }
                 staged[answer.requestId] = Staged(answer, release)
                 log.staged(session, answer.requestId)
                 claimCovered(session)
             }
         } ?: return false
-        if (!grouped) return release(answer)
+        if (!grouped) {
+            val staged = Staged(answer, release)
+            val ok = try { release(answer) } catch (e: Throwable) { unclaim(listOf(staged)); throw e }
+            if (!ok) unclaim(listOf(staged))
+            return ok
+        }
         if (batch.isEmpty()) return true
         return scope.async { releaseAll(batch, answer.requestId) }.await()
     }

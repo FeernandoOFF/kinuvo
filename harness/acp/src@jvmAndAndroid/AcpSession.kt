@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.Base64
+import kotlin.uuid.Uuid
 
 class AcpSession internal constructor(
     session: ClientSession?,
@@ -44,6 +45,8 @@ class AcpSession internal constructor(
     private var firstPrompt = previous == null
     private var mcp: McpServerDescriptor? = null
     private val session get() = requireNotNull(sessions.value)
+    private val applied = mutableMapOf<String, String>()
+    private val refusedSeen = mutableSetOf<Triple<String, String, String>>()
 
     override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance = coroutineScope {
         if (sessions.value == null || input.mcp?.let { acceptsMcp && (it.url != mcp?.url || it.authorization != mcp?.authorization) } == true) {
@@ -52,8 +55,26 @@ class AcpSession internal constructor(
                 else connection.resumeSession(id, cwd, operations, input.mcp)
             mcp = input.mcp
             sessions.value = next
+            commands.withLock { applied.clear() }
             state.reference(next.sessionId.toString())
         }
+        val refused = commands.withLock {
+            // An option no longer chosen goes back to the value the harness started with, when it said.
+            val dropped = (applied.keys - input.options.keys).associateWith { id -> capabilities.options.firstOrNull { it.id == id }?.current }
+            // The Server restarts a native session whose mode can't be reset; never prompt one left in a looser mode.
+            if (dropped.any { (id, value) -> value == null && (capabilities.options.firstOrNull { it.id == id }?.category ?: id) == HarnessOptionCategory.MODE }) {
+                state.reference(null)
+                throw ExecutionRejected("The harness mode can't be reset; resume the Session to start a new harness session")
+            }
+            applied.keys.removeAll { dropped[it] == null && it in dropped }
+            (input.options + dropped.mapNotNull { (id, value) -> value?.let { id to it } }).filter { (option, value) -> applied[option] != value }.mapNotNull { (option, value) ->
+                try { connection.setOption(session, option, value); applied[option] = value; null }
+                catch (e: CancellationException) { throw e }
+                catch (e: Exception) { "$option=$value (${e.message})".takeIf { refusedSeen.add(Triple(session.sessionId.toString(), option, value)) } }
+            }
+        }
+        if (refused.isNotEmpty()) state.boundSink().commit(listOf(SessionEntry.Notice("option-refused:${state.generation}:${Uuid.random()}", "harness_option_refused",
+            "The harness refused saved options: ${refused.joinToString()}")))
         if (acceptsMcp) connection.offer(input.mcp)
         val content = input.content(capabilities)
         val response = commands.withLock {
@@ -76,6 +97,14 @@ class AcpSession internal constructor(
         }.await()
         state.accepted()
         ExecutionAcceptance((response as? JsonObject)?.string("messageId"))
+    }
+
+    override suspend fun setOption(optionId: String, value: String): Boolean = commands.withLock {
+        val active = sessions.value ?: return@withLock false
+        if (applied[optionId] == value) return@withLock true
+        connection.setOption(active, optionId, value)
+        applied[optionId] = value
+        true
     }
 
     override suspend fun cancel() = commands.withLock { sessions.value?.let(connection::cancel); cancelRequests() }

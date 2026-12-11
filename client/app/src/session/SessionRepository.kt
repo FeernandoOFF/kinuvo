@@ -50,6 +50,8 @@ data class SessionData(
     val loaded: Boolean = false,
     val loadingOlder: Boolean = false,
     val receivedAt: Map<String, Long> = emptyMap(),
+    /** The Server's [SessionSnapshot.rewrite] these entries match. */
+    val rewrite: Long? = null,
 ) {
     val children: Map<SessionId, SubAgentState> get() = entries.filterIsInstance<SessionEntry.Notice>().mapNotNull { it.child }.associateBy { it.sessionId } + live.children
     val seen get() = firstSeq + entries.size
@@ -220,7 +222,7 @@ class SessionRepository(private val notifications: Notifications, internal val c
     internal fun restore(lists: Map<AgentId, SessionList>, sessions: Map<SessionId, CachedSession>, capabilities: ServerCapabilities?) {
         recent += sessions.keys
         state.update { it.copy(lists = lists,
-            sessions = sessions.mapValues { (_, s) -> SessionData(s.agentId, s.firstSeq, s.entries, loaded = true, receivedAt = s.receivedAt) }) }
+            sessions = sessions.mapValues { (_, s) -> SessionData(s.agentId, s.firstSeq, s.entries, loaded = true, receivedAt = s.receivedAt, rewrite = s.rewrite) }) }
         capabilities?.let(::configureInbox)
         if (!serverInbox) state.update { it.withLocalSettled(it.settled) }
     }
@@ -228,7 +230,7 @@ class SessionRepository(private val notifications: Notifications, internal val c
     /** The cached Sessions, each with up to its last [MAX_SAVED] entries. */
     internal fun saved(): Map<SessionId, CachedSession> = state.value.sessions.filterValues { it.loaded }.mapValues { (_, d) ->
         val drop = (d.entries.size - MAX_SAVED).coerceAtLeast(0)
-        CachedSession(d.agentId, d.firstSeq + drop, d.entries.drop(drop), d.receivedAt)
+        CachedSession(d.agentId, d.firstSeq + drop, d.entries.drop(drop), d.receivedAt, d.rewrite)
     }
 
     /** [sessionId] is on screen (null: a new Session): keeps it cached and subscribed, and clears its finished mark. */
@@ -310,10 +312,18 @@ class SessionRepository(private val notifications: Notifications, internal val c
         val client = client ?: return@launch
         val data = state.value.sessions[sessionId]?.takeIf { it.hasOlder && !it.loadingOlder } ?: return@launch
         put(sessionId, data.copy(loadingOlder = true))
-        val page = catching { client.call(Api.History, HistoryParams(data.agentId, sessionId, before = data.firstSeq)) }.getOrNull()
+        var before = data.firstSeq
+        val older = mutableListOf<SessionChange.Entry>()
+        // Pages the chat shows nothing of (discarded runs, records, settings) would leave nothing new to see, so keep going back.
+        while (before > 0 && SessionData(data.agentId, entries = older.map { it.entry }).items.all { it is ChatItem.Measurement }) {
+            val page = catching { client.call(Api.History, HistoryParams(data.agentId, sessionId, before = before)) }.getOrNull()
+            if (page.isNullOrEmpty()) break
+            older.addAll(0, page)
+            before = page.first().seq
+        }
         val now = state.value.sessions[sessionId] ?: return@launch
-        put(sessionId, if (page.isNullOrEmpty() || now.firstSeq != data.firstSeq) now.copy(loadingOlder = false)
-            else now.copy(firstSeq = page.first().seq, entries = page.map { it.entry } + now.entries, loadingOlder = false))
+        put(sessionId, if (older.isEmpty() || now.firstSeq != data.firstSeq) now.copy(loadingOlder = false)
+            else now.copy(firstSeq = older.first().seq, entries = older.map { it.entry } + now.entries, loadingOlder = false))
     }
 
     suspend fun createSession(agentId: AgentId): SessionInfo = call { it.call(Api.CreateSession, AgentRef(agentId)) }
@@ -382,7 +392,7 @@ class SessionRepository(private val notifications: Notifications, internal val c
                 val committed = entries.flatMapTo(mutableSetOf()) { it.runIds() }
                 val run = snapshot.run.fold(AgUiRunState()) { run, item -> run.on(item, committed) }
                     .let { if (it.running) it.copy(done = committed) else it }
-                put(id, data.copy(firstSeq = if (continuing) data.firstSeq else snapshot.firstSeq, entries = entries, live = snapshot.state, run = run, loaded = true))
+                put(id, data.copy(firstSeq = if (continuing) data.firstSeq else snapshot.firstSeq, entries = entries, live = snapshot.state, run = run, loaded = true, rewrite = snapshot.rewrite))
             }
             is SessionChange.Entry -> when {
                 change.seq < data.seen -> log.info { "session.seq.dropped session=${id.value} seq=${change.seq} seen=${data.seen}" }
@@ -504,7 +514,7 @@ class SessionRepository(private val notifications: Notifications, internal val c
         val data = state.value.sessions[sessionId] ?: return
         if (!catchingUp.add(sessionId)) return
         try {
-            client.call(Api.Subscribe, SubscribeParams(data.agentId, sessionId, after = if (data.loaded) data.seen else null))
+            client.call(Api.Subscribe, SubscribeParams(data.agentId, sessionId, after = if (data.loaded) data.seen else null, rewrite = data.rewrite))
         } catch (e: Exception) {
             if (e is CancellationException) throw e
         } finally {
@@ -602,7 +612,8 @@ private fun SessionData.chatItems(): List<ChatItem> {
                 entry.code == "warning" -> items += ChatItem.Error(key("notice-${entry.id}", seq), "⚠ ${entry.message}")
                 entry.child == null -> items += ChatItem.Notice(key("notice-${entry.id}", seq), entry.code, entry.message, SessionData(agentId, entries = entry.draft).items)
             }
-            is SessionEntry.Started, is SessionEntry.Settings, is SessionEntry.Details, is SessionEntry.Context, is SessionEntry.Outcome -> Unit
+            is SessionEntry.Started, is SessionEntry.Settings, is SessionEntry.Details, is SessionEntry.Context, is SessionEntry.Outcome, is SessionEntry.ContextHandoff, is SessionEntry.Unknown,
+            is SessionEntry.RunStarted, is SessionEntry.RunEnded, is SessionEntry.InteractionResolved, is SessionEntry.Discarded -> Unit
         }
     }
     live.pending.forEach { request ->
@@ -661,3 +672,4 @@ private const val LOST_CODE = "kinuvo:lost"
 
 /** The tool name a Workflow's Approval step asks under; it stands for the step, not for a tool. */
 const val WORKFLOW_APPROVAL = "workflow_approval"
+

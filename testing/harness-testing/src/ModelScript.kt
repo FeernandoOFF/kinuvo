@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.update
 sealed interface ScriptedStep {
     data class ToolCall(val name: String, val args: String) : ScriptedStep
     data class Reply(val text: String, val after: CompletableDeferred<Unit>? = null) : ScriptedStep
+    data class Fail(val message: String) : ScriptedStep
 }
 
 class ScriptedTurn {
@@ -25,6 +26,9 @@ class ScriptedTurn {
 
     /** Answers once [after] completes, so a test can hold the reply back. */
     fun reply(text: String, after: CompletableDeferred<Unit>? = null) { steps += ScriptedStep.Reply(text, after) }
+
+    /** The model call fails with [message], like a provider error. */
+    fun fail(message: String) { steps += ScriptedStep.Fail(message) }
 }
 
 /**
@@ -62,6 +66,7 @@ class ModelScript(var fallback: String = "Scripted reply") {
         return when (val step = steps.getOrNull(answered) ?: ScriptedStep.Reply(fallback)) {
             is ScriptedStep.Reply -> flow { step.after?.await(); emit(StreamFrame.TextDelta(step.text)); emit(StreamFrame.End()) }
             is ScriptedStep.ToolCall -> flowOf(StreamFrame.ToolCallComplete(id, step.name, step.args), StreamFrame.End())
+            is ScriptedStep.Fail -> flow { throw IllegalStateException(step.message) }
         }
     }
 }

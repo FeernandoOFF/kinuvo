@@ -5,6 +5,8 @@ package kinuvo.harness.acp
 import com.agentclientprotocol.client.v2.*
 import com.agentclientprotocol.model.AcpMethod
 import com.agentclientprotocol.model.SessionId
+import com.agentclientprotocol.model.SessionConfigId
+import com.agentclientprotocol.model.SessionConfigValueId
 import kotlinx.serialization.json.*
 import kinuvo.protocol.ProtocolJson
 import com.agentclientprotocol.model.Implementation
@@ -13,6 +15,10 @@ import com.agentclientprotocol.model.PROTOCOL_VERSION_V2
 import com.agentclientprotocol.model.v2.*
 import com.agentclientprotocol.protocol.Protocol
 import com.agentclientprotocol.transport.StdioTransport
+import com.agentclientprotocol.transport.Transport
+import com.agentclientprotocol.rpc.JsonRpcSuccessResponse
+import com.agentclientprotocol.rpc.TransportFrame
+import com.agentclientprotocol.rpc.MethodName
 import kotlinx.coroutines.*
 import kotlinx.io.asSink
 import kotlinx.io.asSource
@@ -27,7 +33,11 @@ class AcpConnection private constructor(
     private val process: Process,
     private val protocol: Protocol,
     val client: Client,
+    private val initialized: JsonObject?,
 ) {
+    /** Whether the agent serves `session/options` (its `session.options` capability, which the SDK doesn't model yet). */
+    val servesOptions: Boolean get() = initialized.offersSessionOptions()
+
     @Volatile private var offered: McpServerDescriptor? = null
 
     internal fun offer(tools: McpServerDescriptor?) { offered = tools }
@@ -60,6 +70,10 @@ class AcpConnection private constructor(
         }
     }
 
+    suspend fun setOption(session: ClientSession, optionId: String, value: String) {
+        session.setConfigOption(SessionConfigId(optionId), SessionConfigOptionValue.Id(SessionConfigValueId(value)))
+    }
+
     suspend fun supportsResume() = client.agentInfo.await().capabilities.session != null
 
     suspend fun resumeSession(id: String, cwd: String, operations: ClientSessionOperations, tools: McpServerDescriptor? = null): ClientSession {
@@ -67,6 +81,15 @@ class AcpConnection private constructor(
         permissionHandler(operations, id)
         return client.resumeSession(SessionId(id), cwd, mcpServers = mcpServers(tools), replayFrom = null, operations = operations)
     }
+
+    /** The options a new session in [cwd] would start with, read without creating one; only when [servesOptions]. */
+    suspend fun sessionOptions(cwd: String): JsonObject =
+        protocol.sendRequestRaw(MethodName("session/options"), buildJsonObject { put("cwd", cwd) }, null).jsonObject
+
+    /** Starts a session only to read what it offers; the raw result keeps the deprecated `modes` the SDK drops. */
+    suspend fun setupResult(cwd: String): JsonObject =
+        protocol.sendRequestRaw(AcpMethod.AgentMethods.V2.SessionNew.methodName,
+            ProtocolJson.encodeToJsonElement(NewSessionRequest.serializer(), NewSessionRequest(cwd = cwd, mcpServers = emptyList())), null).jsonObject
 
     // SDK 0.33 drops PromptResponse and its unknown messageId field. Keep the raw acknowledgement.
     suspend fun prompt(session: ClientSession, content: List<ContentBlock>): JsonElement =
@@ -110,7 +133,8 @@ class AcpConnection private constructor(
                 }
                 currentCoroutineContext().ensureActive()
                 val owned = requireNotNull(process)
-                val transport = StdioTransport(parentScope = scope, ioDispatcher = Dispatchers.IO, input = owned.inputStream.asSource().buffered(), output = owned.outputStream.asSink().buffered())
+                var initialized: JsonObject? = null
+                val transport = FirstResult(StdioTransport(parentScope = scope, ioDispatcher = Dispatchers.IO, input = owned.inputStream.asSource().buffered(), output = owned.outputStream.asSink().buffered())) { initialized = it as? JsonObject }
                 val activeProtocol = Protocol(scope, transport)
                 protocol = activeProtocol
                 val client = Client(activeProtocol, elicitation)
@@ -120,13 +144,28 @@ class AcpConnection private constructor(
                     withContext(Dispatchers.IO) { owned.waitFor() }
                     onLost()
                 }
-                return AcpConnection(owned, activeProtocol, client)
+                return AcpConnection(owned, activeProtocol, client, initialized)
             } catch (e: Throwable) {
                 process?.let { cleanup(it, protocol) }
                 throw e
             }
         }
     }
+}
+
+/** Hands the first successful result it receives (the `initialize` response) to [observe], then passes every frame on. */
+private class FirstResult(private val delegate: Transport, private val observe: (JsonElement) -> Unit) : Transport by delegate {
+    @Volatile private var seen = false
+    override fun onFrame(handler: (TransportFrame) -> Unit) = delegate.onFrame { frame ->
+        if (!seen) ((frame as? TransportFrame.Single)?.message as? JsonRpcSuccessResponse)?.let { seen = true; observe(it.result) }
+        handler(frame)
+    }
+}
+
+/** v2 `capabilities.session.options`, or v1 `agentCapabilities.sessionCapabilities.options`. */
+internal fun JsonObject?.offersSessionOptions(): Boolean {
+    fun JsonElement?.at(vararg keys: String): JsonElement? = keys.fold(this) { at, key -> (at as? JsonObject)?.get(key) }
+    return listOf(at("capabilities", "session", "options"), at("agentCapabilities", "sessionCapabilities", "options")).any { it is JsonObject }
 }
 
 internal fun recognisesKinuvoCall(raw: JsonObject, offered: McpServerDescriptor?): Boolean {

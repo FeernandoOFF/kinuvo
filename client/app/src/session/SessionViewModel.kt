@@ -195,6 +195,8 @@ data class ChatState(
     val items: List<ChatItem> = emptyList(),
     val loaded: Boolean = true,
     val hasOlder: Boolean = false,
+    /** Where the loaded window starts, so paging past a window with nothing to show retries as it moves. */
+    val olderFrom: Int = 0,
     val running: Boolean = false,
     val queued: List<QueuedMessage> = emptyList(),
     val canQueue: Boolean = false,

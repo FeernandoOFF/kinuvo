@@ -36,4 +36,6 @@ interface Store : SessionStorage {
     suspend fun deleteSession(agentId: AgentId, sessionId: SessionId)
     /** Drops every entry from position [size] on. */
     suspend fun truncate(agentId: AgentId, sessionId: SessionId, size: Int)
+    /** Replaces every entry from position [from] on with [tail] in one write, so a crash leaves either version. */
+    suspend fun replaceFrom(agentId: AgentId, sessionId: SessionId, from: Int, tail: List<SessionEntry>)
 }

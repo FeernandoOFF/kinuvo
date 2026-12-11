@@ -149,7 +149,7 @@ class KinuvoClient(
                 var socket: FrameConnection? = null
                 var reader: Job? = null
                 try {
-                    val params = ConnectParams(device, token, if (token == null) pairingCode else null, timeZone, deviceTools(), version, ProtocolVersion.Minimum, registerDeviceTools)
+                    val params = ConnectParams(device, token, if (token == null) pairingCode else null, timeZone, deviceTools(), version, ProtocolVersion.Minimum, registerDeviceTools, tolerantEntries = true)
                     val prepared = if (connection == null) { requireSecureTransport(url, allowCleartext); http.prepareConnect(url, params) } else params
                     val ws = connection?.invoke() ?: http.connection(url)
                     socket = ws

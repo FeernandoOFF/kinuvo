@@ -13,7 +13,7 @@ import kotlinx.serialization.Serializable
 
 /** A Session's saved entries, from seq [firstSeq]; its live turn isn't kept. */
 @Serializable
-data class CachedSession(val agentId: AgentId, val firstSeq: Int, val entries: List<SessionEntry>, val receivedAt: Map<String, Long> = emptyMap())
+data class CachedSession(val agentId: AgentId, val firstSeq: Int, val entries: List<SessionEntry>, val receivedAt: Map<String, Long> = emptyMap(), val rewrite: Long? = null)
 
 /** What this Device last saw of one Server, shown before it connects and while it can't. [syncedAt] is in epoch milliseconds. */
 @Serializable
