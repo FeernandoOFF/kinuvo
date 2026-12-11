@@ -131,7 +131,7 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
                 }
             }
-            val runs = Runs(SessionLog(fixture.store), this, factory)
+            val runs = Runs(SessionLog(fixture.store, clock = testClock), this, factory, fixedSources().ids)
             val run = runs.start(fixture.agent, session.id, ExecutionInput("slow", submissionId = "sent"))
             composing.await()
             runs.stop(session.id)
@@ -146,7 +146,7 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
     test("a Stop right after its input was logged still ends the run, which keeps it", testConfig = TestConfig.testScope(true)) {
         with(testScope) {
-            val inner = kinuvo.server.store.InMemoryStore()
+            val inner = kinuvo.server.store.InMemoryStore(testClock)
             lateinit var runs: Runs
             val store = object : kinuvo.server.store.Store by inner {
                 override suspend fun appendAll(agentId: AgentId, sessionId: SessionId, entries: List<SessionEntry>) =
@@ -163,7 +163,7 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
                 }
             }
-            runs = Runs(SessionLog(store), this, factory)
+            runs = Runs(SessionLog(store, clock = testClock), this, factory, fixedSources().ids)
             val done = mutableListOf<Boolean>()
             val run = runs.start(agent, session.id, ExecutionInput("hi", submissionId = "sent"), onDone = { done += it })
             run.job.join()
@@ -192,7 +192,7 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
                     }
                 }
-                val runs = Runs(SessionLog(fixture.store), this, factory)
+                val runs = Runs(SessionLog(fixture.store, clock = testClock), this, factory, fixedSources().ids)
                 val interrupted = mutableListOf<RunId>()
                 val run = runs.start(fixture.agent, session.id, ExecutionInput("hi"), onInterrupted = { interrupted += it })
                 prompted.await()
@@ -205,7 +205,7 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
     test("stopping every run while one is being admitted waits for that run's cleanup", testConfig = TestConfig.testScope(true)) {
         with(testScope) {
-            val inner = kinuvo.server.store.InMemoryStore()
+            val inner = kinuvo.server.store.InMemoryStore(testClock)
             lateinit var runs: Runs
             var stoppedAll: List<SessionEntry>? = null
             val store = object : kinuvo.server.store.Store by inner {
@@ -229,7 +229,7 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
                 }
             }
-            runs = Runs(SessionLog(store), this, factory)
+            runs = Runs(SessionLog(store, clock = testClock), this, factory, fixedSources().ids)
             val interrupted = mutableListOf<RunId>()
             val done = mutableListOf<Boolean>()
             val run = runs.start(agent, session.id, ExecutionInput("hi", submissionId = "sent"), onDone = { done += it }, onInterrupted = { interrupted += it })
@@ -247,7 +247,7 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
     test("a run dispatched eagerly doesn't prompt once a Stop came during its admission") {
         val scope = CoroutineScope(Dispatchers.Unconfined + SupervisorJob())
         try {
-            val inner = kinuvo.server.store.InMemoryStore()
+            val inner = kinuvo.server.store.InMemoryStore(testClock)
             lateinit var runs: Runs
             val store = object : kinuvo.server.store.Store by inner {
                 override suspend fun appendAll(agentId: AgentId, sessionId: SessionId, entries: List<SessionEntry>) =
@@ -264,7 +264,7 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
                 }
             }
-            runs = Runs(SessionLog(store), scope, factory)
+            runs = Runs(SessionLog(store, clock = testClock), scope, factory, fixedSources().ids)
             // Unconfined runs the run's body inside launch, before start hands the handle its job.
             val run = runs.start(agent, session.id, ExecutionInput("hi"))
             run.job.join()
@@ -281,7 +281,7 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             val factory = object : ExecutionFactory {
                 override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession { opening.complete(Unit); awaitCancellation() }
             }
-            val runs = Runs(SessionLog(fixture.store), this, factory)
+            val runs = Runs(SessionLog(fixture.store, clock = testClock), this, factory, fixedSources().ids)
             val done = mutableListOf<Boolean>()
             val start = async { runCatching { runs.start(fixture.agent, session.id, ExecutionInput("hi"), onDone = { done += it }) } }
             opening.await()
@@ -307,7 +307,7 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 override suspend fun started(agent: AgentId, session: SessionId, kind: Runs.Kind) { observing.complete(Unit); awaitCancellation() }
                 override suspend fun ended(agent: AgentId, session: SessionId, cancelled: Boolean, error: String?) { ended += cancelled }
             }) }
-            val runs = Runs(SessionLog(fixture.store), this, factory, observers)
+            val runs = Runs(SessionLog(fixture.store, clock = testClock), this, factory, fixedSources().ids, observers)
             val done = mutableListOf<Boolean>()
             val start = async { runCatching { runs.start(fixture.agent, session.id, ExecutionInput("hi"), onDone = { done += it }) } }
             observing.await()
@@ -328,7 +328,7 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession =
                     withTimeout(1_000) { awaitCancellation() }
             }
-            val runs = Runs(SessionLog(fixture.store), this, factory)
+            val runs = Runs(SessionLog(fixture.store, clock = testClock), this, factory, fixedSources().ids)
             val done = mutableListOf<Boolean>()
             val failure = runCatching { runs.start(fixture.agent, session.id, ExecutionInput("hi"), onDone = { done += it }) }.exceptionOrNull()
             assertIs<kotlinx.coroutines.TimeoutCancellationException>(failure)
@@ -340,7 +340,7 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
     test("a run whose admission can't be logged closes its execution before releasing the Session", testConfig = TestConfig.testScope(true)) {
         with(testScope) {
-            val inner = kinuvo.server.store.InMemoryStore()
+            val inner = kinuvo.server.store.InMemoryStore(testClock)
             val store = object : kinuvo.server.store.Store by inner {
                 override suspend fun appendAll(agentId: AgentId, sessionId: SessionId, entries: List<SessionEntry>): List<SessionEntry> =
                     if (entries.any { it is SessionEntry.RunStarted }) error("Disk full") else inner.appendAll(agentId, sessionId, entries)
@@ -357,7 +357,7 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
                 }
             }
-            val runs = Runs(SessionLog(store), this, factory)
+            val runs = Runs(SessionLog(store, clock = testClock), this, factory, fixedSources().ids)
             assertFailsWith<IllegalStateException> { runs.start(agent, session.id, ExecutionInput("hi")) }
             assertEquals(1, closed)
             assertTrue(runs.sessions().isEmpty())

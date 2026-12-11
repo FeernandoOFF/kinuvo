@@ -56,7 +56,7 @@ val ServerInstallationTest by testSuite(testConfig = TestConfig.testScope(false)
 
         test("opens the Kinuvo database in the home and closes it on shutdown") {
             with(it) {
-                val dependencies = ServerInstallation.assemble(AgentFiles(home))
+                val dependencies = ServerInstallation.assemble(AgentFiles(home), sources = Sources.system())
                 val database = assertNotNull(dependencies.database)
                 assertTrue(SystemFileSystem.exists(Path(home, KinuvoDatabase.FILE_NAME)))
                 dependencies.resources.close()
@@ -73,7 +73,7 @@ val ServerInstallationTest by testSuite(testConfig = TestConfig.testScope(false)
                         override suspend fun close() { closed = true }
                     }
                     assertFailsWith<IllegalStateException> {
-                        ServerInstallation.assemble(AgentFiles(home), plugins = listOf(plugin), database = { error("No database") })
+                        ServerInstallation.assemble(AgentFiles(home), plugins = listOf(plugin), sources = Sources.system(), database = { error("No database") })
                     }
                     assertTrue(closed)
                 }

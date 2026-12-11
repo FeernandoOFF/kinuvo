@@ -307,7 +307,7 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
             with(it) {
                 val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
                 try {
-                    val inner = InMemoryStore()
+                    val inner = InMemoryStore(testClock)
                     var crash = true
                     val store = object : kinuvo.server.store.Store by inner {
                         override suspend fun appendAll(agentId: AgentId, sessionId: SessionId, entries: List<SessionEntry>): List<SessionEntry> {
@@ -315,7 +315,7 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                             return inner.appendAll(agentId, sessionId, entries)
                         }
                     }
-                    val log = SessionLog(store)
+                    val log = SessionLog(store, clock = testClock)
                     val storage = MemoryExecutionRecovery()
                     val factory = object : ExecutionFactory {
                         override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope) = object : ExecutionSession {
@@ -350,7 +350,7 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
         test("recovery replays an older record's input checkpoint, and an admission already logged only once", testConfig = TestConfig.testScope(true)) {
             with(it) {
                 with(it.testScope) {
-                    val log = SessionLog(InMemoryStore())
+                    val log = SessionLog(InMemoryStore(testClock), clock = testClock)
                     val agent = AgentId("a")
                     val legacy = log.createSession(agent, "").id
                     val logged = log.createSession(agent, "").id
