@@ -1,62 +1,65 @@
 ---
 title: "HTTP gateway"
-description: "One HTTP gateway generated from the catalog: request/response operations as POST, one multiplexed SSE stream per Device carrying view snapshots and deltas, AG-UI runs and Server-to-Device calls answered by POST, capability-scoped tokens, resume by Last-Event-ID, and the WebSocket RPC removed."
+description: "One HTTP gateway mapped from the catalog: request/response operations, one SSE stream per SDK instance with per-view revisions, bound Device calls, resource-scoped auth, AG-UI for outside clients and grant-scoped Remote execution."
 ---
 
 Status: Proposed
 
-Refines the gateway and client parts of [ADR 0050](0050-target-architecture.md). Operations and their kinds come from [0051](0051-kernel-and-operation-catalog.md), views from the projections of [0052](0052-storage-on-room.md). The Remote harness over this gateway is in [0055](0055-harness-policy-and-models.md). The run event shapes of archived ADR 0042 stay.
+Refines the gateway and client parts of [ADR 0050](0050-target-architecture.md). Operations and the invocation contract come from [0051](0051-kernel-and-operation-catalog.md). Views read projections and the token records of [0052](0052-storage-on-room.md). Run events keep the shapes of [archived ADR 0042](archive/0042-ag-ui-run-events.md).
 
 ## Context
 
-Every client speaks `Frame` over one WebSocket (`/ws`): requests, responses, events with a global `seq`, and Server-to-Device requests (`device.read`, `computer.act`) matched by id. The handshake negotiates `ProtocolVersion` 9. A Session subscription sends a `SessionSnapshot` and then `SessionChange` frames; other screens re-fetch on `*.changed` events. AG-UI events travel inside the subscription. `CUSTOM` is modelled but never sent, and `STATE_*` events do not exist. `harness/remote` polls `execution.remote.call` every 200 ms. Device tokens carry one `management` flag.
+Clients speak one WebSocket. It carries requests, responses, events with one global sequence, Device calls matched by id, ordered voice requests and screen frames. Tokens have one management flag. Execution grants see only the Sessions they created. `harness/remote` polls snapshots: `send` returns nothing, and a window of recent history can miss commits.
 
 ## Decision
 
-`gateways/http` is a KMP ktor-server module that maps the catalog through `Dispatch` and contains no per-operation code. Every path is under `/v1` (the catalog major).
+`gateways/http` maps the catalog through `protocol/runtime` and contains no per-operation code.
 
-**Catalog and negotiation.** `GET /v1/catalog` returns the `CatalogVersion`, the operations this Server serves (plugins included) and the capabilities of the caller's token. A client sends the minor it was built against in `Kinuvo-Catalog`. The Server refuses with `protocol_mismatch` only across majors. Within a major, the client hides what the Server lacks.
+**Request/response.** Queries and commands are POSTs, and errors carry the `WireError` code with a matching HTTP status. Command retries follow each command's declared semantics. A keyed command stores the caller's idempotency key with a fingerprint of the request and the durable result for a retention window. The same key with a different request is `conflict`.
 
-**Request/response.** `query` and `command` operations are `POST /v1/ops/<group>.<name>` with the params as the body. The response is the result, or `{code, message, data}` with status 400, 403, 404, 409, 503 or 500 by code. Bodies are JSON, or CBOR when `Content-Type: application/cbor`, which suits audio and attachments. Commands take an `Idempotency-Key`, which becomes the submission id that admission already dedupes.
+**Event stream.** Each active SDK instance, authenticated as a Device, holds one SSE stream.
 
-**One event stream per Device.** `GET /v1/events` opens an SSE stream and returns its id in the first event. Subscriptions are operations on that stream: `POST /v1/events/<stream>/subscribe {view, params, after?}` and `…/unsubscribe`. Every event names its subscription in `metadata.kinuvo.sub`.
+- The stream has its own transport sequence, used only to replay a dropped connection from a short buffer.
+- Each view keeps an independent revision. A snapshot and the live deltas after it attach at one cutoff, and every delta names the revision it applies to.
+- A client applies a delta only on top of that revision. A gap, or a change of view epoch (restart, rebuild, discard), resets the view with a fresh snapshot.
+- Run events are fenced by run id and event index, and events for any other run are dropped.
+- Kinuvo additions that are neither view state nor run events are `CUSTOM` events with `kinuvo:` names.
 
-- **Views** (`view` operations: the inbox, a Session, Agents, Devices, a plugin's Board). A view sends `STATE_SNAPSHOT` with its state and cursor, then `STATE_DELTA` events whose `delta` is JSON Patch. View state is a projection: the Server owns it, and clients only apply patches and cache. A Session view holds a window of recent entries, and older entries come from the `sessions.history` query.
-- **Runs.** While a Session view is subscribed, the active run's AG-UI events (`RUN_STARTED` through `RUN_FINISHED`/`RUN_ERROR`, interrupts included) are interleaved on the stream under that subscription, unchanged from ADR 0042. A committed entry reaches the view as a delta.
-- **Kinuvo extensions** that are neither state nor run events are `CUSTOM` with `kinuvo:` names: `kinuvo:device_call`, `kinuvo:notice`, `kinuvo:screen_status`.
-- **Server-to-Device calls** (`deviceCall` operations) arrive as `CUSTOM kinuvo:device_call {callId, op, params, deadline}`. The Device answers with `POST /v1/device-calls/<callId>` carrying the result or an error. With no stream open or past the deadline, the call fails `unavailable`. An open stream is the Device's presence. Keepalive comments go out every 15 s.
+**Presence.** *Connected* (a stream is open), *foreground* (the app reports it) and *watching* (a visible view of that Session is subscribed) are separate. Notifications and foreground-only hosts use the right one.
 
-One multiplexed stream keeps a browser under HTTP/1.1's six-connection limit and gives each Device one presence. Screen frames are binary and frequent, so they use their own `GET /v1/screens/<id>/frames` (`multipart/x-mixed-replace`, JPEG parts), and acknowledgements stay an operation.
+**Device calls.** Each Device elects one receiving stream, and the Server sends Device calls only there. An answer binds the target Device, the stream generation, the pending call id and the deadline, and only the first completion is accepted. A lost answer is an uncertain outcome. The call is retried only if the tool is repeatable or the Device deduplicates by call id.
 
-**AG-UI for outside clients.** `POST /v1/agents/<agent>/sessions/<session>/runs` accepts AG-UI `RunAgentInput` and answers with that run's event stream, so stock AG-UI clients work. The Server owns history: it takes only messages whose ids the log doesn't have, `forwardedProps.kinuvo.mode` picks Turn, Queue or Steer, and client `tools` and `state` are ignored. Kinuvo clients send with `sessions.send` and watch the Session view instead.
+**Ordered operations.** Operations the catalog marks ordered, such as Live voice start, peer, pause, resume and end, are serialized per Device, and cancellation keeps today's semantics. Screen watch, frames and acknowledgements are ported with their flow control.
 
 **Auth.**
 
-- Each Device pairs with `POST /v1/pair {pairingCode, device}` and gets a bearer token. The token is stored hashed and is scoped to a user, a Device and a capability set derived from the user's role and the owner's choice at pairing. It lasts 90 days and is rotated with `POST /v1/auth/rotate`.
-- The web app keeps the `__Host-kinuvo-session` cookie, and every non-GET request must carry the `Kinuvo-Client` header.
-- Harness bindings, plugins (0054) and Execution grants get short-lived tokens scoped to their Session, binding or granted Agents.
-- Authorisation is the one check in `Dispatch`, and the per-Device limit on concurrent requests carries over.
+- Credentials are the capability-scoped tokens of 0052. The web app uses a session cookie plus a required client header.
+- Origin checks and trusted-proxy rules carry over unchanged.
+- Each subscription, history read, screen frame stream and Device call is authorised for its resource when it opens. Streams are re-authorised or closed when their token is revoked, expires, is rotated or changes scope.
+- An Execution grant reaches only its granted Agents and the Sessions it created. Creation records that ownership.
+- A plugin operation is authorised against the intersection of the caller's scope, the installation's approved grants and the invocation scope (0054). Declaring an operation confers nothing.
 
-**Reconnect and resume.**
+**AG-UI for outside clients.**
 
-- Every event carries an SSE `id`: `<sub>:<cursor>`. A view's cursor is its source `gseq`, or a version counter for views not built from the log. A run event's cursor is its index in the run.
-- A client that reconnects sends `Last-Event-ID` and re-subscribes with `after`. If the gap is still in the view's in-memory delta ring, the Server replays the deltas. Otherwise it sends a fresh `STATE_SNAPSHOT`.
-- An active run replays from `RUN_STARTED`, as catch-up does today.
-- Device calls aren't replayed. A call lost with its stream fails, and the Server retries it when the tool allows.
-- The SDK keeps its exponential, jittered `Schedule` between attempts.
+- A run endpoint accepts AG-UI input. The thread id must match the route's Session.
+- A client-supplied run id is adopted if unused, otherwise the Server mints one and reports it in `RUN_STARTED`.
+- Only one new user message is admitted. History, client tools and state are ignored.
+- `resume` goes through interrupt settlement, exactly like an answer from a Kinuvo client.
+- Queue and Steer end the response with a `kinuvo:queued` or `kinuvo:steered` event, naming the queued message or the run it joined.
+
+**Remote execution.** Grant-scoped operations replace polling: discover Agents, create a Session, send, cancel and answer. Send returns an admission receipt (run id or queued id) and is idempotent by submission id. Committed entries carry their run id, and the Remote harness follows the Session view instead of a history window. This is a transport change. Packaging Remote as a plugin follows later ([0055](0055-harness-policy-and-models.md)).
 
 ## Consequences
 
-- Clients stop re-fetching on `*.changed`. Each screen subscribes to one view and caches the snapshot it patches.
-- Any HTTP client, `curl` included, and any AG-UI client can reach a Server, and the OpenAPI document describes it.
-- All clients and Servers move to the new transport together. Old apps stop connecting, as 0050 accepts.
-- Tailcat and the embedded Server carry HTTP as they carry the WebSocket today.
+Screens subscribe to one view instead of re-fetching. Stock HTTP and AG-UI clients can reach a Server. Clients and Servers switch together, and old apps stop connecting, as 0050 accepts.
 
 ## Migration
 
-1. **Request/response.** Add `gateways/http` with `/v1/catalog` and all `query`/`command` operations, on the existing listener beside `/ws`. Add pairing, rotation and the capability-scoped tokens. Contract tests call every operation over it.
-2. **Event stream and views.** Add the event stream, the inbox and Session views with snapshot, delta and resume, Device calls, and screen frames. Validate run events against AG-UI `schema.json` over HTTP.
-3. **AG-UI runs endpoint** for outside clients.
-4. **Clients.** Re-implement `KinuvoClient` over HTTP and SSE, keeping its `call`/`request` shape. Switch `ConnectedServer`, the apps, the CLI and `acp-agent`, and run the UI e2e flows and `TestServer` over the gateway. This is a `!` commit.
-5. **Remote harness.** Move `harness/remote` to the runs endpoint and the Session view, and delete `execution.remote.call` and its polling.
-6. **WebSocket removal.** Delete `/ws`, `Frame`, `FrameConnection`, `ServerRuntime`'s connection handling, `ProtocolVersion` and `MAX_CONCURRENT_REQUESTS`'s WebSocket enforcement.
+1. **Prerequisite.** The ownership and token model (0052 step 4).
+2. **Proof.** Serve one command and one view end to end through the new SDK path, with resume and resets tested.
+3. **Request/response.** All queries and commands, with keyed retries.
+4. **Event stream.** All views, Device calls with election and binding, presence, ordered voice, and screens.
+5. **AG-UI endpoint.**
+6. **SDK cutover.** The client, apps, CLI and `acp-agent` switch over (`!`).
+7. **Remote.** Grant-scoped operations and the Remote harness on them. Delete the polling call.
+8. **WebSocket removal.** Delete the WebSocket transport only after Device registration, foreground and watching, voice ordering and cancellation, and screen watch and acknowledgement are ported and covered by tests.
