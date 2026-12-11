@@ -28,12 +28,21 @@ fun List<SessionEntry>.activeHistory(): List<SessionEntry> {
     }.filterNot { it is SessionEntry.ToolCall && it.parent != null || it is SessionEntry.ToolResult && it.parent != null || it is SessionEntry.Compaction || it is SessionEntry.Started || it is SessionEntry.Settings || it is SessionEntry.Details || it is SessionEntry.Reflection || it is SessionEntry.ReflectionReview || it is SessionEntry.Measurement || it is SessionEntry.Outcome || it is SessionEntry.Notice || it is SessionEntry.ContextHandoff || it is SessionEntry.Unknown || it is SessionEntry.RunStarted || it is SessionEntry.RunEnded || it is SessionEntry.InteractionResolved || it is SessionEntry.Discarded }
 }
 
-/** A run's input is logged with its start, before the run composes its Context; the model still reads that Context first. */
+/**
+ * A run's input is logged with its start, before the run composes its Context; the model still reads that Context first.
+ * Metadata written meanwhile, e.g. a rename, doesn't separate the two.
+ */
 private fun List<SessionEntry>.contextBeforeInput(): List<SessionEntry> {
     val at = indexOfLast { it is SessionEntry.Context }
     var from = at
-    while (from > 0 && this[from - 1].let { it is SessionEntry.UserMessage || it is SessionEntry.Activation || it is SessionEntry.ToolReport }) from--
-    if (at < 0 || from == at || getOrNull(from - 1) !is SessionEntry.RunStarted) return this
+    var input = false
+    while (from > 0) {
+        val previous = this[from - 1]
+        if (previous is SessionEntry.UserMessage || previous is SessionEntry.Activation || previous is SessionEntry.ToolReport) input = true
+        else if (previous !is SessionEntry.Details && previous !is SessionEntry.Settings && previous !is SessionEntry.Notice) break
+        from--
+    }
+    if (at < 0 || !input || getOrNull(from - 1) !is SessionEntry.RunStarted) return this
     return take(from) + this[at] + subList(from, at) + drop(at + 1)
 }
 

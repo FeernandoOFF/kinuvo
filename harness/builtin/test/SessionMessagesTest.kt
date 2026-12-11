@@ -47,7 +47,10 @@ val SessionMessagesTest by testSuite(testConfig = TestConfig.testScope(false)) {
             with(it) {
                 val user = SessionEntry.UserMessage("hi")
                 val context = SessionEntry.Context("system")
-                assertEquals(listOf(context, user), listOf(SessionEntry.RunStarted("r", "user", "kinuvo"), user, context).activeHistory())
+                val started = SessionEntry.RunStarted("r", "user", "kinuvo")
+                assertEquals(listOf(context, user), listOf(started, user, context).activeHistory())
+                assertEquals(listOf(context, user), listOf(started, user, SessionEntry.Details(title = "Renamed", favorite = true), context).activeHistory())
+                assertEquals(listOf(context, user), listOf(started, SessionEntry.Details(title = "Renamed"), user, SessionEntry.Details(favorite = true), context).activeHistory())
             }
         }
 
