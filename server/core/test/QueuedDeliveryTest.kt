@@ -361,10 +361,12 @@ val QueuedDeliveryTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     restarted().recover(record, entries(session))
                     assertEquals("held", started.receive())
                     release.send(Unit)
-                    withTimeout(5_000) { while (entries(session).filterIsInstance<SessionEntry.RunEnded>().size < 2) delay(10) }
-                    assertTrue(withTimeoutOrNull(300) { started.receive() } == null)
-                    assertEquals(listOf(queued.runId.value), entries(session).filterIsInstance<SessionEntry.UserMessage>().map { m -> m.submissionId })
+                    // Joining waits for the run's cleanup, which acks its claim; with the inbox empty nothing is left to deliver.
+                    runs.join(session)
+                    assertEquals(2, entries(session).count { e -> e is SessionEntry.RunEnded })
                     assertEquals(emptyList(), journal.load())
+                    assertTrue(started.tryReceive().isFailure)
+                    assertEquals(listOf(queued.runId.value), entries(session).filterIsInstance<SessionEntry.UserMessage>().map { m -> m.submissionId })
                 }
             }
         }
