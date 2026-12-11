@@ -1,98 +1,97 @@
 ---
 title: "Kernel modules and the operation catalog"
-description: "The kernel's Gradle modules and allowed edges, the code-first operation DSL in protocol, generated schemas with a drift check, injected time, Arrow at kernel boundaries, and the Konsist rules that hold it together."
+description: "Kernel module edges, the code-first operation catalog with a data form for plugin operations, generated schemas with a compatibility check, a narrow invocation contract for gateways, injected time, ids and randomness, Arrow at kernel boundaries, and Konsist enforcement."
 ---
 
 Status: Proposed
 
-Refines the kernel, catalog, code style and determinism parts of [ADR 0050](0050-target-architecture.md). Storage is [0052](0052-storage-on-room.md), the HTTP gateway [0053](0053-http-gateway.md), plugins [0054](0054-plugin-host.md), harnesses and policy [0055](0055-harness-policy-and-models.md).
+Refines the kernel, catalog, code style and determinism parts of [ADR 0050](0050-target-architecture.md). Related ADRs: storage is [0052](0052-storage-on-room.md), the HTTP gateway [0053](0053-http-gateway.md), plugins [0054](0054-plugin-host.md), harnesses and policy [0055](0055-harness-policy-and-models.md).
 
 ## Context
 
-`protocol/src/Api.kt` declares 169 `Method<P, R>` and 25 `EventType` values: a name and two serializers, with no errors, access or streaming. Access lives in `server/rpc`'s route DSL (`handle`, `device`, `linked`), errors in `server/core`'s `ServerError` families, and nothing is generated: `gateways/kinuvo-mcp` writes its MCP handler by hand and depends on `server/core`. Time is read from `Clock.System` in about 52 places and server/core hard-codes `Dispatchers.Default`/`IO` 9 times. Konsist checks four import rules; `ModuleEdgesTest` checks Gradle edges.
+Today an RPC method is a name and two serializers. Errors, access and schemas sit elsewhere or nowhere, and the MCP gateway is hand-written against `server/core`. Durable state depends on ambient time, zone and randomness: Session ids come from local time and a random suffix.
 
 ## Decision
 
 ### Modules
 
-| Module | May depend on |
+| Module | Depends on |
 |---|---|
-| `protocol` | kotlinx-serialization only |
+| `protocol` | serialization only |
+| `protocol/runtime`: the invocation contract (invoke an operation or open its stream with an opaque credential; get a result, a `WireError` or events) | `protocol`, coroutines |
 | `harness/api` | `protocol` |
-| `server/kernel-api`: dispatch port, `Principal`, `Clocks`, `KinuvoDispatchers`, error mapping | `protocol`, coroutines, arrow-core |
-| `server/plugin-api` | `protocol`, `harness/api`, `server/kernel-api` |
-| `server/storage` (0052) | `protocol`, `server/kernel-api` |
-| `server/kernel` (today's `server/core`, shrinking) | the four above |
-| `server/plugin-wasm` (0054) | `server/plugin-api`, `server/kernel-api` |
-| `gateways/*` | `protocol`, `server/kernel-api` (`acp-agent` also `client/sdk`) |
-| `plugins/*`, `providers/*` | `protocol`, `server/plugin-api` |
-| hosts `server/jvm`, `server/embedded` | anything |
+| `server/plugin-api` | `protocol`, `harness/api` |
+| `server/storage` | `protocol` |
+| `server/kernel` (today's `server/core`) | the four above |
+| `server/host`: binds the kernel's dispatcher to `protocol/runtime`; the in-process gateway; keeps `Principal` and Arrow behind it | `server/kernel`, `protocol/runtime` |
+| `harness/builtin` (hosts inject it as an execution factory), `harness/acp` | `harness/api`, `protocol` |
+| `harness/remote` | the same, plus `client/sdk` |
+| `gateways/http`, `gateways/mcp` | `protocol`, `protocol/runtime` |
+| `gateways/acp-agent`, a client | `client/sdk` |
+| `client/*` | `protocol`, `protocol/runtime` |
+| `plugins/*`, `providers/*` | `protocol`, `harness/api`, `server/plugin-api` |
+| `server/jvm`, `server/embedded` | anything |
 
-`server/rpc` disappears: handlers bind inside the kernel's feature packages. The kernel never sees a harness adapter, plugin or gateway; hosts hand it the built-in harness and plugin list, as today.
+ACP and Remote gain `server/plugin-api` when they become plugins (0055). Teams stay in the kernel with Sessions, which refines 0050, where they are unlisted.
 
 ### Operations
 
-An operation is a value in `protocol`, grouped per feature:
+An operation declares:
 
-```kotlin
-object SessionOps : Operations("sessions") {
-    val Send = command("send", SendParams.serializer(), SendResult.serializer(), SessionError.serializer()) {
-        requires(Capability.SessionsWrite)
-        doc("Send a message to a Session as a Turn, Queue or Steer.")
-    }
-    val Inbox = view("inbox", InboxQuery.serializer(), Inbox.serializer()) { requires(Capability.SessionsRead) }
-    val Run = run("run", RunInput.serializer(), SessionError.serializer()) { requires(Capability.SessionsWrite) }
-}
-```
+- a kind: query, command, view (snapshot then deltas), run (AG-UI events) or device call;
+- params and result types;
+- a sealed error type carrying a `WireErrorCode`;
+- required `Capability` values;
+- `since`, and optionally `deprecated`;
+- for commands, its retry semantics: naturally idempotent, submission-id deduplicated, or keyed (0053).
 
-- **Kinds.** `query` (no side effects), `command`, `view` (a state snapshot followed by JSON Patch deltas), `run` (an AG-UI event stream) and `deviceCall` (the Server asks a Device). Gateways decide the transport from the kind alone.
-- **Errors.** Each operation names a sealed `@Serializable` error type implementing `OperationError`, which carries a `WireErrorCode`. `invalid_params`, `forbidden`, `unavailable` and `internal` are always possible and are not declared.
-- **Auth.** `requires` lists `Capability` values. Tokens carry capability sets ([0053](0053-http-gateway.md)). The dispatcher checks them once for every gateway before a handler runs, replacing `RouteAccess` and the check in `ServerRuntime.handle`. Resource scope (this user's Agents, a binding's Session) is the handler's job, through `Principal`.
-- **Versioning.** The catalog has `CatalogVersion(major, minor)`. Operations carry `since` and optionally `deprecated`; a removal waits one release after its deprecation.
+The kernel binds each operation exactly once, and a test fails otherwise.
 
-The kernel binds each operation exactly once (`bind(SessionOps.Send) { params -> sessions.send(principal, params) }`) inside a `Raise` of its declared error. The runtime catalog is the static one plus operations contributed by plugins (0054), named `<plugin>.<name>`. `server/kernel-api`'s `Dispatch` runs any operation for a `Principal` and returns `Either` or a `Flow`; gateways and in-process callers use only that.
+Every operation also has a data form, its descriptor: name, kind, capabilities, version and the JSON Schemas of its types. Kotlin operations derive it from their serializers. Plugin operations without Kotlin serializers, WASM ones included, supply it, and the gateway validates their params against it. The runtime catalog is the static descriptors plus those of active plugins.
 
-### Schemas
+### Compatibility and schemas
 
-`protocol/schema` is a JVM tool that walks the `SerialDescriptor`s of the static catalog and writes JSON Schema (2020-12, sealed types as `oneOf` on `type`), OpenAPI 3.1, and MCP tool definitions for operations marked `mcp()` to `protocol/schemas/`, which is committed. `:protocol:schema:check` runs in CI. It fails when the committed output differs from the generated output. It also fails when the change is not additive against the last release tag without a major bump: no operation or field removed unless it was deprecated, no new required field, no changed type. The gateway serves the runtime catalog, plugins included, as OpenAPI at `/v1/openapi.json`.
+Compatibility follows how clients really decode: unknown keys are ignored, unknown enum values fall back where tolerated, and unknown Session entries are kept as `Unknown`. Within a major version, a change may only add:
 
-### Time and dispatchers
+- operations;
+- optional fields with defaults;
+- enum values, where the field tolerates unknowns;
+- sealed variants, where the reader has an unknown fallback.
 
-`Clocks` (`clock: Clock`, `time: TimeSource.WithComparableMarks`) and `KinuvoDispatchers` (`default`, `io`) are constructor parameters of everything in the kernel, storage and plugin host. Hosts pass the system ones. Tests pass ones built on the `TestScope` scheduler, so time, timers and Room queries all advance virtually.
+A removal is deprecated for one release, then needs a major bump. JSON Schema, OpenAPI and MCP tool definitions are generated and committed. CI fails on drift, and on a break against the last release that has no major bump.
 
-### Arrow at boundaries
+### Auth and errors
 
-- Kernel services use `context(_: Raise<E>)` with the feature's sealed error. `Either` appears only as a stored or passed value.
-- `Dispatch` is the one place that runs `either {}`, maps errors to `WireError`, maps unexpected exceptions to `internal` with the trace id, and rethrows `CancellationException`.
-- Reducers are pure `(state, event) -> state` functions. An impossible event is an invariant violation, not a raised error.
-- Edges stay plain Kotlin and are translated where they enter the kernel: plugin results and `PluginFailure`, Room and SQLite exceptions (a constraint violation becomes `conflict`), and harness adapters.
+The kernel's dispatcher is the single authorisation point: it checks an operation's capabilities against the caller's credential. Resource scope is checked inside the operation.
 
-### Konsist rules
+Kernel services raise their feature's sealed error through `Raise`. Only the dispatcher runs `either`: it maps errors by code, maps unexpected exceptions to `internal` with a trace id, and never swallows cancellation. Reducers are pure. Edges stay plain Kotlin and are translated where they enter the kernel: plugins, Room and SQLite, harness adapters.
 
-`ModuleEdgesTest` and `ArchitectureTest` move to `testing/architecture` and add:
+### Determinism
 
-1. `kinuvo.kernel..` imports no `kinuvo.plugins`, `kinuvo.providers`, `kinuvo.gateways`, `harness.builtin|acp|remote` or ktor server package.
-2. Gateways import only `kinuvo.protocol`, `kinuvo.kernel.api`, ktor and, for `acp-agent`, the SDK.
-3. Outside hosts and the real `Clocks`/`KinuvoDispatchers`, no `Clock.System`, `Dispatchers.*`, `GlobalScope`, `runBlocking` or `Thread.sleep`.
-4. A test suite that uses real time (`testScope(false)`, sockets, a CIO engine, `Dispatchers.IO`) is annotated `@RealTime`.
-5. `protocol` imports no coroutines, ktor or IO, and every `OperationError` is `@Serializable`.
-6. No `runCatching` in `kinuvo.kernel..`; use `Either.catch`.
-7. Plugin and provider modules import only `kinuvo.protocol`, `kinuvo.harness.api`, `kinuvo.server.plugin` and `kinuvo.kernel.api`.
+Time, time zone, ids, randomness (jitter included) and dispatchers are injected wherever they affect durable state, ordering or retries. Tests are virtual by default. `@RealTime` marks wall time or external resources, and live suites stay behind their environment gate. File locks, process death, plugin callbacks and runtime limits get targeted `@RealTime` tests.
+
+### Konsist
+
+Konsist rules, in `testing/architecture` beside the edge test, enforce:
+
+- the import edges above;
+- no ambient clock, zone, random, dispatcher, `GlobalScope`, `runBlocking` or sleep outside hosts and real providers;
+- `@RealTime` on tests that use real resources;
+- no IO in `protocol`;
+- no `runCatching` in the kernel.
+
+Rules match qualified and aliased uses, not only imports, and are enabled per module once it complies.
 
 ## Consequences
 
-- One declaration gives a typed SDK call, a gateway route, a schema and an access rule. Forgetting any of them is a compile or test failure, not a review comment.
-- Errors become part of the public contract, so adding an error case is a catalog change.
-- About 400 `TestBalloon` suites need `@RealTime` or a move to virtual time.
+One declaration gives a typed SDK call, a route, a schema and an access rule. Error types become public contract. Several hundred suites must be classified.
 
 ## Migration
 
-Each step keeps CI green and deletes what it replaces.
-
-1. **Catalog DSL.** Add `Operations`, the kinds, `Capability` and `OperationError` to `protocol`. Convert `Api` mechanically, deriving each access level from today's route access, and delete `Method`/`EventType`. `RouteTable` takes operations. `RouteCompletenessTest` checks the new catalog.
-2. **Declared errors.** Each feature's `ServerError` family becomes the declared `OperationError` of its operations. `Rpc.respond` maps by code.
-3. **Clocks and dispatchers.** Add `server/kernel-api` with `Clocks` and `KinuvoDispatchers` and thread them through `server/core`. Add Konsist rule 3, with a temporary exception list that shrinks to empty within this step's PR series.
-4. **Schemas.** Add `protocol/schema`, the committed output and the CI check.
-5. **Kernel.** Rename `server/core` to `server/kernel`. Fold `server/rpc`'s route files into `bind` calls in the feature packages and delete `server/rpc`. Add `Dispatch`. Create `testing/architecture` with the rules above.
-6. **MCP gateway.** Rename `gateways/kinuvo-mcp` to `gateways/mcp`, drop its `server/core` edge, and serve generated tool definitions through `Dispatch`.
-7. **`@RealTime`.** Annotate or convert the real-time suites, then turn rule 4 on.
+1. **First family.** Add the DSL, descriptors and declared errors, and move one feature family and its callers through the existing route table.
+2. **Remaining families.** Move the rest one family per PR, with their callers: client, CLI, `harness/remote`, `acp-agent`, MCP. Delete `Method`/`EventType` after the last.
+3. **Injected sources.** Inject time, zone, ids, random and dispatchers, with the rule turned on per module.
+4. **Schemas.** Add schema generation and the compatibility check.
+5. **Kernel.** Rename `server/core` to `server/kernel`, fold the route registry into bindings, and add `server/host`, `protocol/runtime` and `testing/architecture`.
+6. **MCP gateway.** Move it onto `protocol/runtime` and drop its `server/core` edge.
+7. **Test categories.** Classify the real-time suites and enforce `@RealTime`.
