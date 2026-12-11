@@ -1,106 +1,84 @@
 ---
 title: "Plugin host"
-description: "Plugins contribute through one manifest and reach the kernel only through ports, over a handle/call message ABI with CBOR catalog types shared by in-process Kotlin and WASM (Chasm); capability manifests are approved by an admin and enforced on every port call; Server features move out one at a time."
+description: "Plugins contribute through a per-installation manifest and reach the kernel only through ports, over one message ABI shared by in-process Kotlin and WASM, with grants enforced on every call and features moved in gated slices."
 ---
 
 Status: Proposed
 
-Refines the plugin part of [ADR 0050](0050-target-architecture.md) and replaces archived ADR 0011's manifest format 1 and `PluginHost` grants. Plugin operations join the catalog of [0051](0051-kernel-and-operation-catalog.md), plugin tables and cursors come from [0052](0052-storage-on-room.md), and plugin UI is served by [0053](0053-http-gateway.md). Model providers and harness adapters as contributions are in [0055](0055-harness-policy-and-models.md).
+Refines the plugin part of [ADR 0050](0050-target-architecture.md), replacing archived ADR 0011's format 1 and grants. Operations and descriptors come from [0051](0051-kernel-and-operation-catalog.md), storage and durable delivery from [0052](0052-storage-on-room.md), and authorisation for plugin operations from [0053](0053-http-gateway.md). Model and harness contributions are in [0055](0055-harness-policy-and-models.md).
 
 ## Context
 
-`ServerPlugin` is a Kotlin interface with about fifteen typed, nullable contribution properties (`taskProviders`, `browser`, `voice`, `mcp`...) plus `prepare(run)` for tools. Hosts construct plugins by hand in `jvmPlugins()` and `sharedPlugins()`. Manifest format 1 declares tools, providers, settings and access (network, files, secrets). `PluginHosts.bind` enforces that access for HTTP, files and bound values, but native code can bypass it. There are no triggers, no UI contributions, no event subscriptions and no WASM. Most features (Routines, Workflows, Board, Knowledge, Artifacts, Skills, Screens, Teams) are still inside `server/core`.
+`ServerPlugin` contributes through typed properties, including confined files, attachment staging, Browser, Live voice and per-Agent teardown. Hosts construct plugins in code, and native code can bypass format 1's grants. There are no triggers, UI contributions, event subscriptions or WASM.
 
 ## Decision
 
-**Contributions.** Manifest format 2 is a catalog type in `protocol`. A plugin contributes:
+**Contributions.** Tools with declared Risk, operations (descriptors, named after the plugin), model providers, harness adapters, triggers, a settings schema, and UI surfaces.
 
-- tools, with their `ToolSpec` and declared Risk;
-- operations, named `<plugin>.<name>` and declared with the 0051 DSL, views included;
-- model providers and harness adapters (0055);
-- triggers: a schedule, a log-entry filter, or an operation another system calls as a webhook;
-- a settings schema;
-- UI surfaces: a Side panel tab, a settings page or a Session card, each an artifact bundle.
+**Ports** are the only way into the kernel: Sessions (submit, create), log reads in scope, own storage, named secrets, allow-listed HTTP, events, `Models`, timers, confined files, attachment staging, and Browser and Live voice access. The lifecycle covers activation, per-Agent release and shutdown. Each exists before the callers that need it move.
 
-**Ports.** A plugin reaches the kernel only through these ports:
+**Installations.** A manifest declares:
 
-| Port | Does |
-|---|---|
-| `sessions` | submit a Turn, Queue or report to a Session through its runner's admission; create a Session |
-| `log` | read entries of Sessions in scope |
-| `storage` | the plugin's own tables (0052) |
-| `secrets` | read a named Secret reference the admin bound |
-| `http` | fetch an allowed host; redirects off and size caps, as in ADR 0011 |
-| `events` | durable subscriptions and the live bus |
-| `models` | one-shot requests to the kernel `Models` service (0055) |
-| `timers` | ask the kernel scheduler to wake the plugin |
+- network hosts and secrets;
+- Session scope;
+- the highest tool Risk and the tool categories;
+- events;
+- UI surfaces;
+- operations and their capabilities;
+- tables and quota.
 
-**One message ABI.**
+An admin approves it for one installation instance. Schema, quota and grants are bound to that instance. A port call is allowed only within the intersection of the caller's scope, the instance's approved grants and the invocation's scope. Declaring something confers nothing. Refusals are logged.
 
-- A plugin exports `handle(bytes) -> bytes`, and the host gives it `call(bytes) -> bytes`. Both carry a CBOR envelope `{id, kind, target, payload}` whose payload is a catalog type encoded with kotlinx-serialization CBOR.
-- The host sends invoke tool, invoke operation, deliver event, fire trigger and validate settings. The plugin sends port requests.
-- `call` is synchronous from the plugin's side and has a deadline. Each plugin instance handles one message at a time.
-- In-process Kotlin plugins use the same envelope types through `server/plugin-api`'s typed SDK, without encoding. A test mode forces a CBOR round trip, so a plugin behaves the same in both tiers.
-- WASM plugins run in Chasm (`server/plugin-wasm`), which is pure Kotlin and so runs on JVM, Android and iOS hosts alike. They get fuel and memory limits.
-- A Component Model binding can replace the byte envelope later without changing the payload types.
+**Message ABI.**
 
-**Tiers and trust.**
+- A plugin exports `handle` and imports `call`. Each takes one envelope (`id`, `kind`, `target`, payload) and returns one.
+- For WASM, bytes cross through the guest's linear memory. The guest exports allocate and free, owns its buffers, and is told the maximum message size. The host bounds-checks every pointer and length and copies out before freeing.
+- The encoding profile is deterministic CBOR with serial names and a `type` discriminator. Shared fixtures that a Kotlin and a non-Kotlin guest both round-trip define it.
+- Types whose serializers are JSON-only, such as `SessionEntry.Unknown`, cross as embedded JSON text.
+- In-process Kotlin plugins pass the same envelope types without encoding. A test mode forces the CBOR round trip.
 
-- First-party plugins are Kotlin, in process. They are trusted code: the ports are their only API, but this is not a sandbox, as ADR 0011 already noted.
-- Third parties ship WASM, or an MCP server for tools only.
-- Hosts list plugins in one registry per host instead of constructing them in code. WASM plugins are installed from a file or URL by an admin.
+**Calls and time.**
 
-**Capability manifest.** A manifest declares:
+- Bounded host calls are synchronous for the guest: storage, secrets, and log reads with limits.
+- Slow calls (submit, HTTP, `Models`) return a pending handle at once. The result arrives later as a `handle` message.
+- Cancelling a pending call is its own message, distinct from exhausting fuel or memory.
+- No guest callback ever runs inside the database writer transaction.
+- Durable events follow 0052: the plugin handles the event outside the transaction, its storage writes are staged, and they commit with the cursor check and the outbox. Deliveries carry a stable key, and poison events are parked.
 
-- network hosts;
-- named secrets;
-- Session scope: none, Sessions it created, listed Agents, or all;
-- the highest Risk and the tool categories its tools may declare;
-- the entry types and events it subscribes to;
-- its UI surfaces;
-- its operations and their `Capability` values;
-- its storage tables and quota.
+**Streaming contributions.** Model providers and harness adapters stream. They use a separate bounded streaming contract with backpressure, cancellation and an end marker, not request and response envelopes.
 
-An admin approves the manifest at install and again when an update widens it. The host checks every port call against the approved manifest. A refusal returns `forbidden` to the plugin and logs it. First-party manifests are approved with the build and are enforced the same way.
+**Tiers.**
 
-**Events.**
+- First-party Kotlin plugins run in process. They are trusted code, and the ports are their API, not a sandbox.
+- Third parties ship WASM, run by Chasm, for contributions, or an MCP server for tools only.
+- WASM activation requires enforced grants.
+- Chasm's supported Android floor is checked against Kinuvo's minimum SDK. If it is higher, the WASM tier is unavailable on older Android.
 
-- **Durable** subscriptions are rows with a cursor (0052). A delivery is a `deliver event` message: port writes made while handling it share its transaction, and the cursor advances only when `handle` returns success. Use them for anything that changes state.
-- **Live** events go on an in-memory bus with no cursor and best-effort delivery. Use them for UI updates and telemetry.
+**Settings and UI.**
 
-**Settings.** `SettingsSchema` gains Secret reference, list and group fields beside Text, Url, Boolean, Integer and Choice. Every client renders it natively. The plugin validates a submitted value through `handle`, and errors are reported per field.
+- Settings schemas render natively in every client, and the plugin validates them field by field.
+- A UI surface is an artifact bundle in the sandboxed web view. Its bridge is origin-checked and calls only the plugin's own operations, through the catalog, as the viewer.
+- The viewer's credential stays in the host.
 
-**Custom UI.** A UI surface is an HTML artifact bundle that the gateway serves from `/v1/plugins/<id>/ui/`. It runs in the same sandboxed web view as an HTML Surface, with no network access. A `postMessage` bridge lets it call only its plugin's own operations, with the viewer's token.
+**Moving features.** The first slice is Board and Tasks, end to end: tables, import with its receipt, operations, a durable consumer and a UI surface. Later features each wait for the ports they need:
 
-**Features become plugins**, in this order:
+- Workflows wait for `sessions` and `timers`.
+- Reflection waits for `Models`.
+- Voice, Browser and Screens wait for their ports.
+- Providers and harnesses wait for the streaming contract.
 
-1. Board and Tasks; `TasksPlugin` is already plugin-shaped.
-2. Artifacts, with their metadata in plugin tables and their content in files.
-3. Knowledge; `KnowledgePlugin` is already plugin-shaped.
-4. Skills.
-5. Workflows, absorbing Routines as scheduled Workflows, with the Heartbeat as one of them.
-6. Reflection, over the `models` port.
-7. Voice and Live voice.
-8. Browser and Screens.
-9. Device tools.
-10. Computer use (`cua`, the Android driver).
-11. Model providers (0055).
-12. Harness adapters other than the built-in one (0055).
-
-Each move imports that feature's files into its tables and deletes the code from the kernel.
+Routines become scheduled Workflows once those Workflows keep the schedule, Session continuity, the prior run's outcome, the Approval timeout and quiet reporting.
 
 ## Consequences
 
-- The kernel loses most of `server/core` and its feature routes. Feature operations stay in the catalog under the plugin's name.
-- A WASM plugin runs unchanged on phone and desktop Servers.
-- Every port call costs a manifest check, and WASM calls also cost CBOR encoding.
-- Chasm's interpreter is slower than a JIT. Heavy work stays in first-party Kotlin or in an MCP server.
+The kernel loses most feature code. WASM plugins run alike wherever Chasm runs. Every port call costs a grant check.
 
 ## Migration
 
-1. **Format 2 and the in-process tier.** Add manifest format 2, the envelope types and the in-process tier in the kernel, with ports for `secrets`, `http` and tools. Port the existing plugins (ntfy, Firecrawl, Todoist, CalDAV, Anytype, Executor, exec, MCP, the browser, the secret providers) a few per PR. Delete each `ServerPlugin` property as its last user moves, and delete format 1 with the last of them.
-2. **Enforcement and approval.** Add capability enforcement and admin approval, plus the native settings renderer and per-field validation.
-3. **Storage and events.** Add the `storage` port with plugin tables (0052 step 6), the `events` port with durable cursors and the live bus, and the `sessions`, `log` and `timers` ports.
-4. **WASM tier.** Add `server/plugin-wasm` on Chasm and a sample plugin. One conformance suite runs the same plugin in both tiers.
-5. **Plugin operations and UI.** Contributed operations join the runtime catalog, and plugin UI is served and bridged.
-6. **Features.** Move each feature in the order above, one per PR series.
+1. **Format 2 and in-process tier.** Ports for what plugins use today, including confined files, attachments, Browser, Live voice and per-Agent release. Move today's plugins onto it a few per PR, and delete each `ServerPlugin` member after its last user moves.
+2. **Grants and settings.** Installation instances, approval, intersection enforcement, the native settings renderer.
+3. **Storage and events.** The storage port (0052 step 7), durable and live events, `sessions`, `log`, `timers`.
+4. **First slice.** Board and Tasks, end to end.
+5. **Streaming contract.**
+6. **WASM tier.** Chasm with the ABI fixtures and a conformance suite run against both tiers. This gates third-party installs.
+7. **Further features.** As their gates open.
