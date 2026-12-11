@@ -3,7 +3,6 @@ package kinuvo.server.embedded
 import kinuvo.server.plugin.TailcatServing
 import kinuvo.server.plugin.TailcatTunnel
 import kotlinx.coroutines.*
-import kotlinx.coroutines.IO
 import kotlin.concurrent.Volatile
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -19,6 +18,7 @@ class EmbeddedSharing(
     private val start: suspend () -> Int,
     private val stop: suspend () -> Unit,
     private val publish: (TailcatTunnel?, Boolean) -> Unit,
+    private val io: CoroutineDispatcher,
 ) {
     enum class State { Unavailable, Off, Starting, On, Error }
     @Volatile var state = State.Off
@@ -28,7 +28,7 @@ class EmbeddedSharing(
     val enabled get() = tunnel != null
 
     suspend fun restore() = lock.withLock {
-        withContext(Dispatchers.IO + NonCancellable) {
+        withContext(io + NonCancellable) {
             lan(saved(false))
             update()
             if (native() == null) state = State.Unavailable
@@ -41,7 +41,7 @@ class EmbeddedSharing(
     }
 
     suspend fun shareLan(enabled: Boolean) = lock.withLock {
-        withContext(Dispatchers.IO + NonCancellable) {
+        withContext(io + NonCancellable) {
             save(false, enabled)
             update()
             lan(enabled)
@@ -49,7 +49,7 @@ class EmbeddedSharing(
     }
 
     suspend fun share(enabled: Boolean) = lock.withLock {
-        withContext(Dispatchers.IO + NonCancellable) {
+        withContext(io + NonCancellable) {
             attempt {
                 if (enabled) enable() else disable()
                 save(true, enabled)
@@ -59,7 +59,7 @@ class EmbeddedSharing(
     }
 
     suspend fun reset() = lock.withLock {
-        withContext(Dispatchers.IO + NonCancellable) {
+        withContext(io + NonCancellable) {
             attempt {
                 val restart = saved(true)
                 disable()
@@ -70,7 +70,7 @@ class EmbeddedSharing(
     }
 
     suspend fun close() = lock.withLock {
-        withContext(Dispatchers.IO + NonCancellable) {
+        withContext(io + NonCancellable) {
             try { disable() } finally { lan(false); publish(null, false) }
         }
     }

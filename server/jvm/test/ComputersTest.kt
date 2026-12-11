@@ -1,5 +1,7 @@
 package kinuvo.server.jvm
 
+import kinuvo.testing.testNow
+
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -269,7 +271,7 @@ val ComputersTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
         test("reconnecting desktop app stays one computer") {
             with(it) {
-                val auth = DeviceAuth(Path(home.path, "devices.json"))
+                val auth = DeviceAuth(Path(home.path, "devices.json")) { testNow() }
                 repeat(2) {
                     val token = auth.sessionToken()
                     auth.authenticate("Mac", token, null)
