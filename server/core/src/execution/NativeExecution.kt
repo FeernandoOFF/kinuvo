@@ -373,7 +373,7 @@ class NativeExecution(
         require(p.text.isNotBlank() || p.attachments.isNotEmpty()) { "Add a message or attachment" }
         check(p.attachments.isEmpty() || ServerFeature.Attachments in capabilities().features) { "Attachments are not available on this Server" }
         require(p.attachments.size <= MAX_ATTACHMENTS && p.attachments.distinct().size == p.attachments.size) { "Attach up to 4 different files" }
-        val uploaded = withContext(Dispatchers.Default) { p.attachments.map(harness.attachments::get) }
+        val uploaded = withContext(harness.sources.dispatchers.default) { p.attachments.map(harness.attachments::get) }
         require(uploaded.sumOf { it.size } <= MAX_ATTACHMENT_TOTAL_BYTES) { "Attachments must total 20 MB or less" }
         val sessionId = p.sessionId?.also { id ->
             if (harness.store.sessions(agent.id).none { it.id == id }) raise(SessionError.NotOfAgent(id, agent.id))
@@ -394,7 +394,7 @@ class NativeExecution(
     private suspend fun stageLargeText(agent: Agent, list: List<Attachment>, allowed: Boolean): List<Attachment> = list.map { a ->
         if (attachmentInput(a.mimeType) != "text" || a.size <= MAX_TEXT_ATTACHMENT_BYTES) a else {
             val stager = harness.attachmentStager?.takeIf { allowed } ?: throw IllegalArgumentException(LARGE_TEXT_NEEDS_EXEC)
-            val bytes = withContext(Dispatchers.Default) { harness.attachments.bytes(a) }
+            val bytes = withContext(harness.sources.dispatchers.default) { harness.attachments.bytes(a) }
             a.copy(path = requireNotNull(stager.stage(agent, "${a.id}-${a.name}", bytes)) { LARGE_TEXT_NEEDS_EXEC })
         }
     }

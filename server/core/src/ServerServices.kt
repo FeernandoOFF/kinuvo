@@ -49,9 +49,9 @@ class ServerServices internal constructor(
 ) {
     fun capabilitiesChanged() = onCapabilitiesChanged()
 
-    suspend fun uploadAttachment(p: UploadAttachmentParams): Attachment = withContext(Dispatchers.Default) { harness.attachments.upload(prepareAttachment(p)) }
+    suspend fun uploadAttachment(p: UploadAttachmentParams): Attachment = withContext(harness.sources.dispatchers.default) { harness.attachments.upload(prepareAttachment(p)) }
 
-    suspend fun downloadAttachment(ref: AttachmentRef) = withContext(Dispatchers.Default) { harness.attachments.download(ref.id) }
+    suspend fun downloadAttachment(ref: AttachmentRef) = withContext(harness.sources.dispatchers.default) { harness.attachments.download(ref.id) }
 
     suspend fun modelCatalog(refresh: Boolean) = harness.modelCatalog(refresh)
 

@@ -126,11 +126,8 @@ server/core/src/Interactions.kt#Dispatchers.Default
 server/core/src/LiveCallSession.kt#Clock.System
 server/core/src/ModelCatalog.kt#Clock.System
 server/core/src/ModelCatalog.kt#Dispatchers.IO
-server/core/src/ServerRuntime.kt#Dispatchers.Default
-server/core/src/ServerServices.kt#Dispatchers.Default
 server/core/src/SessionLog.kt#Clock.System
 server/core/src/artifacts/Artifacts.kt#Clock.System
-server/core/src/execution/NativeExecution.kt#Dispatchers.Default
 server/core/src/knowledge/Knowledge.kt#Clock.System
 server/core/src/knowledge/Reflection.kt#Clock.System
 server/core/src/routines/RoutineRun.kt#Clock.System
