@@ -812,6 +812,26 @@ val WorkflowsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             }
         }
 
+        test("replaying an update re-enables a consumed one-shot without a next run") {
+            with(it) {
+                runBlocking<Unit> {
+                    TestServer.start(scenario = { agent("work") }).use { server ->
+                        val c = client(server)
+                        val once = workflow(turn("scheduled")).copy(trigger = Trigger.Once(1))
+                        val w = c.call(WorkflowOperations.Create, once)
+                        assertTrue(w.enabled)
+                        assertNull(server.harness.workflows!!.tick())
+                        val ran = await(c, w.id) { it.status != WorkflowRunStatus.Running }
+                        assertFalse(c.call(WorkflowOperations.Get, w.id).enabled)
+                        val replayed = c.call(WorkflowOperations.Update, w)
+                        assertTrue(replayed.enabled)
+                        assertNull(server.harness.workflows!!.tick())
+                        assertEquals(listOf(ran.id), c.call(WorkflowOperations.Runs, w.id).map { it.id })
+                    }
+                }
+            }
+        }
+
         test("repository receives live runs from real server") {
             with(it) {
                 runBlocking<Unit> {

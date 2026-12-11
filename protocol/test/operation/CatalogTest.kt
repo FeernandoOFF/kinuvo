@@ -63,7 +63,7 @@ val CatalogTest by testSuite {
             assertEquals(ErrorTypeDescriptor("workflows", setOf(WireErrorCode.NotFound, WireErrorCode.Conflict, WireErrorCode.InvalidParams)), it.errors, it.name)
         }
         assertEquals(
-            mapOf("workflows.create" to Retry.Idempotent, "workflows.update" to Retry.Idempotent, "workflows.delete" to Retry.Idempotent, "workflows.run" to Retry.Never,
+            mapOf("workflows.create" to Retry.Idempotent, "workflows.update" to Retry.Never, "workflows.delete" to Retry.Idempotent, "workflows.run" to Retry.Never,
                 "workflows.retry" to Retry.Never, "workflows.cancel" to Retry.Idempotent),
             descriptors.filterValues { it.kind == OperationKind.Command }.mapValues { it.value.retry },
         )

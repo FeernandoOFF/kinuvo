@@ -30,7 +30,7 @@ enum class Retry {
     Deduplicated,
     /** The caller's idempotency key returns the first result. */
     Keyed,
-    /** Sending it again repeats its effect, so a caller that lost the outcome checks before resending. */
+    /** No automatic resend after an uncertain outcome. */
     Never,
 }
 

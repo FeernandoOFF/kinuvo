@@ -20,8 +20,11 @@ sealed class WorkflowError(override val code: String, override val message: Stri
 object WorkflowOperations : OperationFamily<WorkflowError>(WorkflowError, since = 9) {
     val List = query("workflows.list", Unit.serializer(), ListSerializer(Workflow.serializer()), Management)
     val Get = query("workflows.get", WorkflowId.serializer(), Workflow.serializer(), Management)
+    /** A resend answers `conflict`, because the caller supplies the id: read the Workflow to learn whether the first call landed. */
     val Create = command("workflows.create", Workflow.serializer(), Workflow.serializer(), Retry.Idempotent, Management)
-    val Update = command("workflows.update", Workflow.serializer(), Workflow.serializer(), Retry.Idempotent, Management)
+    /** A replay can re-enable a one-shot Workflow that already ran, with no next run. */
+    val Update = command("workflows.update", Workflow.serializer(), Workflow.serializer(), Retry.Never, Management)
+    /** A resend answers `not_found` once the first call landed. */
     val Delete = command("workflows.delete", WorkflowId.serializer(), Unit.serializer(), Retry.Idempotent, Management)
     /** Starts a new run each time it is sent. */
     val Run = command("workflows.run", RunWorkflowParams.serializer(), WorkflowRun.serializer(), Retry.Never, Management)
