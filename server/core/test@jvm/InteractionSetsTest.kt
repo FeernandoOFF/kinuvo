@@ -13,6 +13,7 @@ import kinuvo.protocol.approval.*
 import kinuvo.protocol.execution.ExecutionPhase
 import kinuvo.protocol.execution.ExecutionRef
 import kinuvo.protocol.session.*
+import kinuvo.protocol.team.TeamError
 import kinuvo.protocol.team.TeamOperations
 import kinuvo.protocol.team.TeamRespondParams
 import kinuvo.protocol.team.TeamSendParams
@@ -332,8 +333,9 @@ val InteractionSetsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     untilReady { server.harness.log.pending(member).isNotEmpty() }
                     val ask = server.harness.log.pending(member).single()
                     val extra = server.extra(first, member)
+                    untilReady { throwing<TeamError, _> { server.harness.teams!!.get(team.id) }.pending.any { it.interaction.id == ask.id } }
                     assertTrue(client.call(TeamOperations.Respond, TeamRespondParams(team.id, ask.id, form)))
-                    delay(300)
+                    assertEquals(setOf(ask.id), server.live(first, member).staged)
                     assertFalse(server.replies(first, member).contains("first done"))
                     assertFalse(client.call(TeamOperations.Respond, TeamRespondParams(team.id, ask.id, form)))
                     assertTrue(client.call(Api.Respond, RespondParams(member, extra.id, form)))

@@ -8,6 +8,7 @@ import kinuvo.protocol.knowledge.KnowledgeError
 import kinuvo.protocol.knowledge.KnowledgeOperations
 import kinuvo.protocol.knowledge.KnowledgeChange
 import kinuvo.protocol.knowledge.NoteRef
+import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.team.TeamError
 import kinuvo.protocol.team.TeamId
 import kinuvo.protocol.team.TeamOperations
@@ -89,12 +90,12 @@ val CatalogTest by testSuite {
             assertEquals(ErrorTypeDescriptor("teams", codes), it.errors, it.name)
         }
         assertEquals(
-            mapOf("teams.create" to Retry.Never, "teams.update" to Retry.Idempotent, "teams.delete" to Retry.Idempotent, "teams.send" to Retry.Never,
+            mapOf("teams.create" to Retry.Never, "teams.update" to Retry.Never, "teams.delete" to Retry.Idempotent, "teams.send" to Retry.Never,
                 "teams.stop" to Retry.Never, "teams.respond" to Retry.Idempotent),
             descriptors.filterValues { it.kind == OperationKind.Command }.mapValues { it.value.retry },
         )
         assertEquals(setOf("teams.list", "teams.get"), descriptors.filterValues { it.kind == OperationKind.Query }.keys)
-        val errors = listOf(TeamError.Missing(TeamId("x")), TeamError.Busy, TeamError.Invalid("x"), TeamError.ManagementRequired)
+        val errors = listOf(TeamError.Missing(TeamId("x")), TeamError.Busy, TeamError.AgentMissing(AgentId("x")), TeamError.Invalid("x"), TeamError.ManagementRequired)
         assertEquals(codes, errors.map { it.code }.toSet())
         assertTrue(errors.all { it.code in TeamError.descriptor.codes })
     }

@@ -74,9 +74,13 @@ class Teams internal constructor(
     }
 
     context(_: Raise<TeamError>)
+    private suspend fun open(id: AgentId): SessionInfo =
+        try { dispatch.create(id) } catch (e: ServerException) { if (e.error is AgentError.NotFound) raise(TeamError.AgentMissing(id)) else throw e }
+
+    context(_: Raise<TeamError>)
     suspend fun create(spec: TeamSpec): TeamSnapshot = lock.withLock {
         validate(spec)
-        val members = spec.members.map { TeamMember(it, dispatch.create(it).id) }
+        val members = spec.members.map { TeamMember(it, open(it).id) }
         val team = Team(TeamId(Uuid.random().toString()), spec.name.trim(), members, spec.defaultMember ?: spec.members.first())
         members.forEach { harness.store.append(it.agentId, it.sessionId, SessionEntry.Details(teamId = team.id)) }
         harness.store.saveTeam(team)
@@ -89,7 +93,7 @@ class Teams internal constructor(
         if (p.id in turns) raise(TeamError.Busy)
         validate(p.spec)
         val before = find(p.id)
-        val members = p.spec.members.map { id -> before.members.firstOrNull { it.agentId == id } ?: TeamMember(id, dispatch.create(id).id).also {
+        val members = p.spec.members.map { id -> before.members.firstOrNull { it.agentId == id } ?: TeamMember(id, open(id).id).also {
             harness.store.append(id, it.sessionId, SessionEntry.Details(teamId = p.id))
         } }
         val team = before.copy(name = p.spec.name.trim(), members = members, defaultMember = p.spec.defaultMember ?: members.first().agentId)

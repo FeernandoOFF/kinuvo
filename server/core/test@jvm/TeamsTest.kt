@@ -5,6 +5,8 @@ import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
 
 import kinuvo.client.KinuvoException
+import kinuvo.protocol.Api
+import kinuvo.protocol.agent.AgentRef
 import kinuvo.protocol.WireErrorReason
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.approval.*
@@ -149,6 +151,26 @@ val TeamsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertTrue(client.call(TeamOperations.Respond, TeamRespondParams(team.id, pending.interaction.id, InteractionAnswer.Approval(ApprovalDecision.Deny()))))
                     assertFalse(client.call(TeamOperations.Respond, TeamRespondParams(team.id, pending.interaction.id, InteractionAnswer.Approval(ApprovalDecision.Deny()))))
                     idle(server, team.id, 1)
+                }
+            }
+        }
+
+        test("an Agent deleted while members are made is not found") {
+            with(it) {
+                val external = FakeHarness()
+                val gate = CompletableDeferred<Unit>()
+                external.openGates.add(gate)
+                TestServer.start(harnesses = listOf(external), scenario = {
+                    agent("first"); externalAgent(external, "second", "External")
+                }).use { server ->
+                    val client = server.client(token = server.auth.sessionToken()); client.connect()
+                    val creating = async { runCatching { client.call(TeamOperations.Create, TeamSpec("Work", listOf(b, a))) } }
+                    while (external.opened.isEmpty()) yield()
+                    client.call(Api.DeleteAgent, AgentRef(a))
+                    gate.complete(Unit)
+                    val error = assertIs<KinuvoException.NotFound>(creating.await().exceptionOrNull())
+                    assertEquals("No agent 'first'", error.message)
+                    assertTrue(client.call(TeamOperations.List, Unit).isEmpty())
                 }
             }
         }
