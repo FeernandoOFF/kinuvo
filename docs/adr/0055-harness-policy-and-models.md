@@ -1,92 +1,68 @@
 ---
 title: "Harness, policy and models"
-description: "Our own run model and built-in loop over a ModelClient port with Koog behind one adapter, one policy engine for every tool call, harness modes derived from it, native Claude Code and Codex adapters, Kinuvo Remote over the HTTP gateway, ACP for the long tail, and the kernel Models service."
+description: "Our own loop over a ModelClient port, migrated with parity gates; one policy engine keeping today's approval semantics, enforced per harness only through proven pre-execution gates; native Claude Code and Codex adapters; the kernel Models service."
 ---
 
 Status: Proposed
 
-Refines the harness and policy parts of [ADR 0050](0050-target-architecture.md). It keeps the `SessionRunner` seam of archived ADR 0049 and the log records of ADR 0047. Adapters other than the built-in one are plugins ([0054](0054-plugin-host.md)). The Remote adapter uses [0053](0053-http-gateway.md).
+Refines the harness and policy parts of [ADR 0050](0050-target-architecture.md). It keeps the runner seam of archived ADR 0049. Adapters become plugins ([0054](0054-plugin-host.md)). Remote's transport is in [0053](0053-http-gateway.md).
 
 ## Context
 
-The built-in harness is a Koog graph agent: `chatStrategy`, `routineStrategy` and `reflectionStrategy` run in an `AIAgent` with `ToolLoopFeature` and `SessionFeature`. `AgentModel` is made of Koog types, and `harness/builtin` exports Koog as `api`. Every provider wraps a Koog `LLMClient` in `RetryingLLMClient`.
-
-Claude Code and Codex run through the npm ACP adapters, and their modes come from a fixed table in `HarnessPresets`. Tool calls are decided in three places:
-
-- `ApprovalPolicy.decide` for Kinuvo tools;
-- `RunComposer.autoApproveHarness` for ACP permission requests;
-- mode clamping.
-
-The Workflow model step runs a full native run in a scratch Session to make a single model request. Titles are the first 60 characters of the first message.
+The built-in harness runs Koog graph strategies for chat, Routines and Reflection. Tool calls are decided in three places: `ApprovalPolicy`, an ACP auto-approve callback and a fixed mode table. A harness's permission callback sees only what the harness asks: Claude Code settles reads and its allow rules first, and Codex asks only about commands and patches.
 
 ## Decision
 
-**Run model.** `harness/api` owns Kinuvo's vocabulary: run, turn, item (message, reasoning, tool call, tool result, interaction), approval request, and Sub-agent spawn. Adapters report through `HarnessEvent` (`TurnStarted`, `Output`, `Commit`, `TurnTerminal`, `Background`, `Lost`), and the `SessionRunner` owns run boundaries. ADR 0049's 5d convergences finish here: `prompt()` and `PromptBridge` go away.
+**Run model.** `harness/api` owns runs, turns, items, approval requests and Sub-agent spawns. Adapters report `HarnessEvent`s, and the `SessionRunner` owns run boundaries.
 
 **`ModelClient`.**
 
-```kotlin
-interface ModelClient {
-    suspend fun models(): List<ModelInfo>
-    fun stream(request: ModelRequest): Flow<ModelEvent>   // text, reasoning and tool-call deltas, tool calls, usage, end(stopReason)
-}
-```
+- `ModelClient` is a port in `harness/api`: it lists models and streams one request as events, in our own message and `ToolSpec` types.
+- Retries happen only before any output is visible, or from a resume point the provider proves. They never cover auth, quota or billing failures.
+- Koog stays behind one adapter. Providers move to native clients when that is simpler.
 
-- `ModelRequest` holds our own message, part and `ToolSpec` types, plus parameters such as reasoning effort, maximum tokens and response format.
-- `RetryingModelClient` retries transient failures (429, 5xx, resets) with an Arrow `Schedule`, and never retries auth, quota or billing failures.
-- `KoogModelClient` in `providers/koog` is the only place Koog remains. The Codex Responses, LiteRT and Apple clients start behind it and move to native `ModelClient`s when that is simpler.
+**Built-in loop.** A reducer plus a driver: build the prompt from the log under the Model profile, stream, gate each tool call, run the allowed calls, commit, drain steering, and stop at the step limit or the Tool-call budget. Compaction and Result limits are steps. Spans come from the injected tracer.
 
-**Built-in loop.**
+**One policy engine.** The kernel's `Policy` decides every tool call from any harness, preserving today's semantics in this order:
 
-- `harness/builtin` becomes a reducer `(LoopState, LoopEvent) -> (LoopState, effects)` plus a small driver. The steps are: build the prompt from the log under the Model profile, stream the model, gate each tool call, run the allowed calls, commit items through `RunStore`, drain steering at safe points, and stop at the step limit or the Tool-call budget.
-- Compaction and Result limits are steps of the loop.
-- A Routine turn is a normal turn with a Routine prompt, run by the Workflows plugin.
-- Spans for run, turn, model call and tool call come from the injected tracer, replacing Koog's OpenTelemetry feature.
+1. A Deny rule, including the built-in ones and blocked shell commands, means deny.
+2. The Tool scope means deny, including scope ceilings inherited from a parent or a Routine.
+3. A mandatory ask means ask, with allow once and deny only. Mandatory asks are an action marked always-ask, a scope that must ask, and an MCP tool's own "requires approval" or the owner's `approval: ask` on its server.
+4. Strict means ask.
+5. Each action's Risk is compared with the tolerance, as capped by the scope. A Trust rule lifts only actions whose Risk floor is within the tolerance. A Trust match never removes a mandatory ask or a floor.
 
-**One policy engine.** `Policy.decide(ToolCallRequest): Decision` in the kernel decides every tool call, from any harness. The request carries the Agent, Session settings, run kind, tool identity, category (Kinuvo, MCP, shell, file edit, file read, web, other) and arguments. The decision is `Allow`, `Ask(options)` or `Deny(reason)`, applied in this order:
+Unattended runs treat an unanswered ask as a skipped call after the Routine timeout. Kinuvo's own tools are decided only by the binding-scoped KinuvoMCP that runs them. A harness's request about a tool with a Kinuvo name is not trusted by name.
 
-1. A Deny rule, including the built-in ones, means `Deny`.
-2. A tool outside the Tool scope means `Deny`.
-3. A declared requirement to ask, such as the MCP tool's own "requires approval" or the owner's `approval: ask` on its server, means `Ask` with allow once and deny only. Risk tolerance and Trust rules never skip it.
-4. Risk comes from `assess(args)`, with shell commands parsed per command. A Risk within the Risk tolerance means `Allow`.
-5. A matching Trust rule means `Allow`.
-6. Otherwise `Ask`.
+**Enforcement per harness.**
 
-An unattended run (Routine, Workflow) treats an `Ask` that times out as a skipped call. An adapter turns every harness-native permission request into a `ToolCallRequest`: an ACP `request_permission`, Claude Code's `can_use_tool`, or a Codex approval request. Calls to Kinuvo's own MCP tools were already decided when KinuvoMCP ran them, so they pass.
+- An adapter declares, for each tool or category the harness can run, whether every call reaches `Policy` before it executes. That is a proven pre-execution gate.
+- Anything without a gate is disabled through the harness's own configuration.
+- If the tools that remain can't be enforced for the Session's settings, Session admission fails with the reason.
+- The check runs again at turn start, on resume and on any settings or configuration change.
+- Native modes are derived from the policy and never grant more. Clients are offered only the tolerances and settings the adapter can honour.
 
-**Harness modes are derived.** Each adapter declares its native modes and, for each one, the categories and Risk it lets through without asking. The engine picks the most permissive mode in which everything let through would also get `Allow`, with the Session's Deny rules and declared requirements taken into account. A mode that bypasses asking is never chosen while any Deny rule or ask requirement could apply.
+**Adapters.** Claude Code over its stream-json protocol, Codex over app-server, Kinuvo Remote over the gateway operations of 0053, and ACP for the long tail. A native adapter is activated, and its ACP preset removed, only once it passes the policy conformance suite: every tool category either gated or disabled, Strict, scope ceilings, mandatory asks and Deny rules.
 
-Anything the chosen mode still asks about comes back to the engine. If the harness lets a category through in every mode and cannot route it to us (for example, reads under Strict), the Session refuses that tolerance on that harness and says why. The `riskModes` table and `clampModes` in `HarnessPresets` go.
+**`Models` service.** The kernel serves one-shot requests without a Session:
 
-**Adapters.**
-
-- **Claude Code.** The `claude` CLI over its stream-json input and output with the control protocol the Agent SDK uses: permission requests answered by the engine, interrupt, and user messages sent mid-turn as Steer. Instructions are appended to the system prompt, Kinuvo tools come through KinuvoMCP, and resume uses the native session id.
-- **Codex.** `codex app-server` over JSON-RPC: thread start and resume, turns, item events, and command and patch approvals answered by the engine. The approval and sandbox policy is derived as above.
-- **Kinuvo Remote.** Uses another Server's HTTP gateway: submit through the runs endpoint and follow the Session view (0053). The run id is returned on send, so source-started turns no longer get mixed into a dispatched run. Access is through an Execution grant token.
-- **ACP.** Kept for other agents. The `claude-agent-acp` and `codex-acp` presets are removed.
-
-**`Models` service.** The kernel owns the one-shot model requests: `complete(purpose, request)` and `structured<T>(purpose, request)`, with no Session.
-
-- A purpose picks the model: the Agent's own model, or the Server's utility model when the owner sets one.
-- The service applies retries, usage accounting and tracing.
-- Users: title generation (a short model title, falling back to today's truncation), the Workflow model step, Reflection through the `models` port, and `models.list`.
-- It resolves providers among the model-provider contributions, replacing `RunComposer.completion`'s scratch-Session run and `ModelCatalog`.
+- **Purpose.** Each request names its purpose (title, Workflow model step, Reflection). The purpose selects the model: the Agent's own, or an optional utility model the owner sets for that purpose.
+- **Privacy.** Content of a Hidden Session goes only to the model its Session pinned.
+- **Access.** A provider is used only if the Agent may use it.
+- **Usage.** Usage is attributed to the Agent, the Session and the purpose.
+- **Titles.** Model titles fall back to today's derivation.
 
 ## Consequences
 
-- Koog leaves `harness/builtin` and `server/plugin-api`, and a Koog upgrade touches one adapter.
-- Every tool call from any harness gets the same decision, Approval card and `interaction_resolved` record.
-- Some tolerances become unavailable on some harnesses instead of being silently loosened.
-- The native Claude Code and Codex adapters depend on CLI protocols we don't control. Their contract tests pin a tested CLI version, and a live suite checks newer ones.
+Koog shrinks to one adapter. Every harness gets the same decisions and records, or doesn't run tools it can't gate, so some offer fewer tolerances. Native adapters follow CLIs we don't control: contract tests pin a tested version, and a live suite checks newer ones.
 
 ## Migration
 
-1. **`ModelClient`.** Add `ModelClient`, `RetryingModelClient` and `KoogModelClient`. Providers expose `ModelClient`, and `AgentModel` and `koogExecutor` are deleted.
-2. **Built-in chat loop.** Replace `chatStrategy` with the built-in loop, keeping `HarnessContractTest` green. Delete `ToolLoopFeature`, `SessionFeature` and `HistoryCompression`.
-3. **`Models` service.** Add the kernel `Models` service. Move Reflection and the Workflow model step onto it and add model titles. Delete `routineStrategy`, `reflectionStrategy` and `RunComposer.completion`. Drop Koog from `harness/builtin`.
-4. **Policy engine.** Add `Policy.decide`, replacing `ApprovalPolicy`, `autoApproveHarness` and the ACP `autoApprove` callback. Route ACP permission requests through it, derive modes, and delete `riskModes` and `clampModes`.
-5. **Runner convergence.** Finish ADR 0049's 5d steps and remove `prompt()` and `PromptBridge`.
-6. **Claude Code adapter** as a plugin, deleting its ACP preset.
-7. **Codex adapter** as a plugin, deleting its ACP preset.
-8. **Remote adapter** on the gateway (0053 step 5).
-9. **Native clients.** Move providers to native `ModelClient`s where Koog adds nothing.
+1. **`ModelClient`.** Add `ModelClient` and its adapter beside today's graph seam. Providers expose both.
+2. **Chat.** Move chat to the new loop, gated on `HarnessContractTest` parity.
+3. **Routines.** Move Routine turns, gated on parity in Routine tests: gather, decide, deliver, quiet runs.
+4. **Reflection and `Models`.** Add the `Models` service, then move Reflection and the Workflow model step onto it with parity gates. Reflection stops using `prompt()`.
+5. **Graph removal.** Delete the graph strategies, Koog's features in `harness/builtin` and the scratch-Session completion.
+6. **Policy engine.** Add `Policy` with today's `ApprovalPolicy` tests carried over unchanged. Route ACP permission requests through it, add per-adapter gate declarations and admission checks, and derive modes.
+7. **Runner convergence.** Finish ADR 0049's convergences and remove `prompt()`.
+8. **Native adapters.** Claude Code, then Codex, each behind the conformance suite, then remove its preset.
+9. **Plugins.** Package the adapters, Remote included, as plugins once the streaming contract exists.
