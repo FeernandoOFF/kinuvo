@@ -17,6 +17,9 @@ import kinuvo.protocol.agent.AgentId
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.awaitCancellation
@@ -104,7 +107,8 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 assertEquals(listOf("first", "second"), order)
                 assertEquals(listOf(true), done)
                 assertEquals(listOf(session.id), cancelled)
-                assertEquals(1, closed)
+                // Stopped during setup, its execution was never opened.
+                assertEquals(if (duringSetup) 0 else 1, closed)
                 assertEquals(0, prompts)
                 assertTrue(runs.sessions().isEmpty())
                 assertEquals(0, runs.activity.value.runs)
@@ -235,6 +239,82 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             assertEquals(listOf(run.id), interrupted)
             assertEquals(listOf(true), done)
             assertTrue(runs.sessions().isEmpty())
+        }
+    }
+
+    test("a run dispatched eagerly doesn't prompt once a Stop came during its admission") {
+        val scope = CoroutineScope(Dispatchers.Unconfined + SupervisorJob())
+        try {
+            val inner = kinuvo.server.store.InMemoryStore()
+            lateinit var runs: Runs
+            val store = object : kinuvo.server.store.Store by inner {
+                override suspend fun appendAll(agentId: AgentId, sessionId: SessionId, entries: List<SessionEntry>) =
+                    inner.appendAll(agentId, sessionId, entries).also { if (entries.any { it is SessionEntry.RunStarted }) runs.stop(sessionId) }
+            }
+            val agent = RuntimeFixture().agent
+            val session = store.createSession(agent.id, "")
+            var prompts = 0
+            val factory = object : ExecutionFactory {
+                override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope) = object : ExecutionSession {
+                    override val capabilities = ExecutionCapabilities()
+                    override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance { prompts++; awaitCancellation() }
+                    override suspend fun cancel() {}
+                    override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
+                }
+            }
+            runs = Runs(SessionLog(store), scope, factory)
+            // Unconfined runs the run's body inside launch, before start hands the handle its job.
+            val run = runs.start(agent, session.id, ExecutionInput("hi"))
+            run.job.join()
+            assertEquals(0, prompts)
+            assertEquals(RunEndOutcome.Cancelled, store.entries(agent.id, session.id).filterIsInstance<SessionEntry.RunEnded>().single().outcome)
+        } finally { scope.cancel() }
+    }
+
+    test("stopping every run cancels one still opening its execution", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            val fixture = RuntimeFixture()
+            val session = fixture.store.createSession(fixture.agent.id, "")
+            val opening = CompletableDeferred<Unit>()
+            val factory = object : ExecutionFactory {
+                override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession { opening.complete(Unit); awaitCancellation() }
+            }
+            val runs = Runs(SessionLog(fixture.store), this, factory)
+            val done = mutableListOf<Boolean>()
+            val start = async { runCatching { runs.start(fixture.agent, session.id, ExecutionInput("hi"), onDone = { done += it }) } }
+            opening.await()
+            runs.stopAll()
+            assertIs<Runs.StoppedBeforeStart>(start.await().exceptionOrNull())
+            assertEquals(listOf(true), done)
+            assertTrue(fixture.store.entries(fixture.agent.id, session.id).none { it is SessionEntry.RunStarted || it is SessionEntry.UserMessage })
+            assertTrue(runs.sessions().isEmpty())
+        }
+    }
+
+    test("a run whose admission can't be logged closes its execution before releasing the Session", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            val inner = kinuvo.server.store.InMemoryStore()
+            val store = object : kinuvo.server.store.Store by inner {
+                override suspend fun appendAll(agentId: AgentId, sessionId: SessionId, entries: List<SessionEntry>): List<SessionEntry> =
+                    if (entries.any { it is SessionEntry.RunStarted }) error("Disk full") else inner.appendAll(agentId, sessionId, entries)
+            }
+            val agent = RuntimeFixture().agent
+            val session = store.createSession(agent.id, "")
+            var closed = 0
+            val factory = object : ExecutionFactory {
+                override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope) = object : ExecutionSession {
+                    override val capabilities = ExecutionCapabilities()
+                    override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance = awaitCancellation()
+                    override suspend fun close() { closed++ }
+                    override suspend fun cancel() {}
+                    override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
+                }
+            }
+            val runs = Runs(SessionLog(store), this, factory)
+            assertFailsWith<IllegalStateException> { runs.start(agent, session.id, ExecutionInput("hi")) }
+            assertEquals(1, closed)
+            assertTrue(runs.sessions().isEmpty())
+            runs.join(session.id)
         }
     }
 
