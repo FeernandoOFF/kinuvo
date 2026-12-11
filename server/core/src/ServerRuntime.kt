@@ -75,6 +75,8 @@ class ServerRuntime(
     private val executionFactory: ExecutionFactory? = null,
     nativeFactory: ExecutionFactory = harness.native,
     private val executionStorage: ExecutionRecoveryStore = MemoryExecutionRecovery(),
+    /** Where each Session's queued messages and pending wakes are journalled, to survive a restart. */
+    inboxJournal: InboxJournal = MemoryInboxJournal(),
     val remoteLinks: RemoteLinks = RemoteLinks(),
     remoteHarness: RemoteHarnessFactory? = null,
     private val prepareAttachment: (UploadAttachmentParams) -> UploadAttachmentParams = { it },
@@ -93,7 +95,7 @@ class ServerRuntime(
             clients.block { it.toList() }.filter { it.voiceSessionId == sessionId }.forEach { it.liveCall?.notify(text) }
         }
     }
-    private val assembly = ServerAssembly(harness, auth, name, scope, hub, executionRegistry, executionFactory, nativeFactory, executionStorage, remoteLinks, remoteHarness, prepareAttachment)
+    private val assembly = ServerAssembly(harness, auth, name, scope, hub, executionRegistry, executionFactory, nativeFactory, executionStorage, inboxJournal, remoteLinks, remoteHarness, prepareAttachment)
     private val clients = ConcurrentMutableSet<Client>()
     private val seq = AtomicLong(0)
     private val runs = assembly.runs
@@ -125,7 +127,10 @@ class ServerRuntime(
 
     private suspend fun connecting(sessionId: SessionId) = harness.log.pending(sessionId).any { it is PendingInteraction.Connect }
 
-    private fun changedCapabilities() = broadcast(Api.CapabilitiesChanged, Unit)
+    private fun changedCapabilities() {
+        broadcast(Api.CapabilitiesChanged, Unit)
+        if (started) scope.launch { assembly.dispatch.retry() }
+    }
     init {
         auth.onTailcatChanged(::changedCapabilities)
         if (foregroundOnly) harness.log.onChange { info ->
@@ -145,6 +150,7 @@ class ServerRuntime(
             external.reload()
             external.recover()
             harness.log.recoverOrphanedToolCalls(external::owns)
+            assembly.dispatch.recoverInbox()
             scope.launch { harness.usage.filterNotNull().collect { broadcast(Api.Usage, it) } }
             harness.log.onChange { if (!it.hidden) broadcast(Api.SessionChanged, it) }
             harness.log.onEvent(assembly.notifications::on)
@@ -189,6 +195,7 @@ class ServerRuntime(
         if (closed) return@withContext
         closed = true
         try {
+            assembly.dispatch.close()
             external.close()
             runs.stopAll()
             clients.block { it.toList() }.forEach { it.disconnect() }

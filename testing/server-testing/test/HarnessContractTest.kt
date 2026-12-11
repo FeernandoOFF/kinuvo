@@ -22,6 +22,9 @@ import kinuvo.protocol.execution.HarnessConnection
 import kinuvo.protocol.session.*
 import kinuvo.protocol.tool.ToolNames
 import kinuvo.server.execution.ExecutionRecoveryStore
+import kinuvo.server.execution.FileInboxJournal
+import kinuvo.server.execution.InboxMessage
+import kinuvo.server.execution.InboxRecord
 import kinuvo.server.execution.MemoryExecutionRecovery
 import kinuvo.testing.harness.TemporaryDirectories
 import kinuvo.testing.harness.awaitCondition
@@ -32,6 +35,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -70,6 +74,11 @@ private class Gates {
     val looking = CompletableDeferred<Unit>()
     val calls: File = File.createTempFile("kinuvo-acp-calls", ".log").apply { deleteOnExit() }
     fun calls() = calls.readLines()
+
+    init {
+        // The ACP script finishes a slow turn once this file exists.
+        hold.invokeOnCompletion { File("${calls.path}.release").apply { deleteOnExit() }.createNewFile() }
+    }
 }
 
 /** A deterministic ACP agent on stdio, like AcpCoordinatorTest's, that validates the answers it gets. */
@@ -104,7 +113,10 @@ private val acpScript: String by lazy {
             def end(sid,reason='end_turn'): active.discard(sid); update(sid,{'sessionUpdate':'state_update','state':'idle','stopReason':reason})
             def turn(sid,mid,text):
                 if 'hello' in text: say(sid,mid,'Hi ','there'); end(sid)
-                elif 'slow' in text: cancel.wait(); end(sid,'cancelled')
+                elif 'slow' in text:
+                    while not cancel.wait(0.05):
+                        if os.path.exists(sys.argv[1]+'.release'): say(sid,mid,'$SLOW'); end(sid); return
+                    end(sid,'cancelled')
                 elif 'deploy' in text:
                     res=ask('session/request_permission',{'sessionId':sid,'title':'Deploy',
                         'options':[{'optionId':'yes','name':'Allow','kind':'allow_once'},{'optionId':'no','name':'Deny','kind':'reject_once'}]})
@@ -181,7 +193,7 @@ private sealed class Subject(
     }
 
     /** A real AcpExecutionFactory and AcpSession driving [acpScript] through the ExecutionCoordinator. */
-    data object AcpScript : Subject("acp-script", AgentId("acp"), "acp-script", queue = false, steer = false, wake = false, separateProcess = true, authority = InteractionAuthority.Harness) {
+    data object AcpScript : Subject("acp-script", AgentId("acp"), "acp-script", queue = true, steer = false, wake = false, separateProcess = true, authority = InteractionAuthority.Harness) {
         val python by lazy { AcpExecutionFactory().locate("python3") != null }
 
         override suspend fun start(gates: Gates, home: Path?, recovery: ExecutionRecoveryStore, restart: Boolean, cut: Boolean) = TestServer.start(
@@ -254,12 +266,11 @@ val HarnessContractTest by testSuite(testConfig = TestConfig.testScope(false)) {
             subject.contract {
                 val capabilities = client.call(Api.Capabilities, CapabilitiesParams(agent, session))
                 assertEquals(subject.queue to subject.steer, capabilities.queue to capabilities.steer)
-                if (!subject.queue) {
-                    // differs: an external harness takes one message at a time; others are refused while it runs.
+                if (!subject.steer) {
+                    // differs: an external harness can't be steered, and refuses another turn while it runs.
                     send("slow"); started()
-                    assertTrue(runCatching { send("second", SendDelivery.Queue) }.isFailure)
-                    assertTrue(runCatching { send("second") }.isFailure)
                     assertTrue(runCatching { send("adjust", SendDelivery.Steer) }.isFailure)
+                    assertTrue(runCatching { send("second") }.isFailure)
                 }
             }
         }
@@ -528,6 +539,122 @@ val HarnessContractTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     }
                 }
             }
+        }
+
+        test("a queued message survives a restart and is delivered after it", testConfig = only(subject.queue)) {
+            subject.restarting(before = {
+                send("slow"); started()
+                send("second", SendDelivery.Queue)
+            }) {
+                ended()
+                // differs: an external Session is resumed first, then delivers its queue.
+                if (subject == Subject.AcpScript) client.call(Api.ResumeExecution, ExecutionRef(session.value))
+                assertEquals(RunEndOutcome.Completed, ended(2).last().outcome)
+                val entries = entries()
+                assertTrue(entries.indexOf(entries.filterIsInstance<SessionEntry.RunEnded>().first()) < entries.indexOfOnly { it is SessionEntry.UserMessage && it.text == "second" })
+                assertEquals(listOf(OTHER), assistantTexts())
+            }
+        }
+
+        test("a cancelled queued message stays gone after a restart", testConfig = only(subject.queue)) {
+            subject.restarting(before = {
+                send("slow"); started()
+                val queued = send("second", SendDelivery.Queue)
+                client.call(Api.CancelQueued, CancelQueuedParams(agent, session, queued.runId.value))
+            }) {
+                ended()
+                if (subject == Subject.AcpScript) client.call(Api.ResumeExecution, ExecutionRef(session.value))
+                send("hello")
+                assertEquals(RunEndOutcome.Completed, ended(2).last().outcome)
+                assertTrue(entries().none { it is SessionEntry.UserMessage && it.text == "second" })
+                assertEquals(2, entries().count { it is SessionEntry.RunStarted })
+            }
+        }
+
+        test("a stopped Session keeps its queue paused after a restart until a turn resumes it", testConfig = only(subject.queue)) {
+            subject.restarting(before = {
+                send("slow"); started()
+                send("second", SendDelivery.Queue)
+                client.call(Api.Stop, StopParams(session))
+                ended()
+            }) {
+                ended()
+                if (subject == Subject.AcpScript) client.call(Api.ResumeExecution, ExecutionRef(session.value))
+                delay(500)
+                assertTrue(entries().none { it is SessionEntry.UserMessage && it.text == "second" })
+                send("hello")
+                ended(3)
+                val texts = entries().filterIsInstance<SessionEntry.UserMessage>().map { it.text }
+                assertEquals(listOf("slow", "hello", "second"), texts)
+            }
+        }
+
+        test("a queued message a crash cut off mid-delivery is delivered once", testConfig = only(subject.queue)) {
+            var slow: RunId? = null
+            var second: RunId? = null
+            subject.restarting(before = {
+                slow = send("slow").runId; started()
+                second = send("second", SendDelivery.Queue).runId
+            }, between = { home, session ->
+                // As if the Server died after claiming both: "slow" reached its run, "second" never did.
+                val record = FileInboxJournal(home).load().single()
+                val claim = { id: RunId, text: String -> InboxMessage(id.value, SendParams(subject.agent, session, text), "User", claimed = true) }
+                FileInboxJournal(home).save(record.copy(queued = listOf(claim(slow!!, "slow"), claim(second!!, "second"))))
+            }) {
+                ended()
+                if (subject == Subject.AcpScript) client.call(Api.ResumeExecution, ExecutionRef(session.value))
+                assertEquals(RunEndOutcome.Completed, ended(2).last().outcome)
+                delay(300)
+                val texts = entries().filterIsInstance<SessionEntry.UserMessage>().map { it.text }
+                assertEquals(listOf("slow", "second"), texts)
+            }
+        }
+
+        test("a queued message next to an orphaned tool call runs after startup recovery, not sealed by it", testConfig = only(subject == Subject.BuiltIn)) {
+            TemporaryDirectories().use { directories ->
+                val home = Path(directories.create("kinuvo-contract-orphan").toString())
+                var session: SessionId? = null
+                TestServer.start(home = home, script = { reply(HELLO) }, scenario = {
+                    val agent = agent("work")
+                    session = session(agent) {
+                        entry(SessionEntry.RunStarted("cut", "user", "kinuvo")); user("deploy")
+                        entry(SessionEntry.ToolCall(ToolCallId("orphan"), "deploy", "{}"))
+                    }.id
+                    FileInboxJournal(home).save(InboxRecord(agent.id, session!!, listOf(InboxMessage("queued", SendParams(agent.id, session, "hello"), "User"))))
+                }).use { server ->
+                    withContext(Dispatchers.Default) {
+                        Contract(subject, server, server.client().also { it.connect() }, session!!, Gates()).run {
+                            val ends = ended(2)
+                            assertEquals(listOf(RunEndOutcome.Failed("interrupted"), RunEndOutcome.Completed), ends.map { it.outcome })
+                            assertEquals("cut", ends.first().runId)
+                            assertEquals("queued", entries().filterIsInstance<SessionEntry.UserMessage>().last().submissionId)
+                            assertTrue(entries().any { it is SessionEntry.ToolResult && it.id == ToolCallId("orphan") && it.isError })
+                            assertEquals(listOf(HELLO), assistantTexts())
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Runs [before] on a Server, stops it gracefully, edits its [home] in [between], and runs [after] on one started again on it. */
+private suspend fun Subject.restarting(before: suspend Contract.() -> Unit, between: suspend (home: Path, SessionId) -> Unit = { _, _ -> }, after: suspend Contract.() -> Unit) = TemporaryDirectories().use { directories ->
+    val home = Path(directories.create("kinuvo-contract-restart").toString())
+    val recovery = MemoryExecutionRecovery()
+    val gates = Gates()
+    val session = start(gates, home, recovery).use { server ->
+        withContext(Dispatchers.Default) {
+            val client = server.client().also { it.connect() }
+            val session = client.call(Api.CreateSession, AgentRef(agent)).id
+            Contract(this@restarting, server, client, session, gates).before()
+            session
+        }
+    }
+    between(home, session)
+    start(gates, home, recovery, restart = true).use { server ->
+        withContext(Dispatchers.Default) {
+            Contract(this@restarting, server, server.client().also { it.connect() }, session, gates).after()
         }
     }
 }

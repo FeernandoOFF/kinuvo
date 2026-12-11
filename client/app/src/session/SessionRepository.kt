@@ -53,7 +53,7 @@ data class SessionData(
     /** The Server's [SessionSnapshot.rewrite] these entries match. */
     val rewrite: Long? = null,
 ) {
-    val children: Map<SessionId, SubAgentState> get() = entries.filterIsInstance<SessionEntry.Notice>().mapNotNull { it.child }.associateBy { it.sessionId } + live.children
+    val children: Map<SessionId, SubAgentState> get() = entries.filterIsInstance<SessionEntry.Notice>().mapNotNull { it.currentChild }.associateBy { it.sessionId } + live.children
     val seen get() = firstSeq + entries.size
     val hasOlder get() = firstSeq > 0
     val items: List<ChatItem> by lazy { chatItems() }

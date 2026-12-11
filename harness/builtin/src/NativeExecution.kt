@@ -112,7 +112,7 @@ private class NativeExecutionSession(private val factory: NativeExecutionFactory
                 }
                 val chat = input.kind as? RunKind.Chat
                 try {
-                    run.run(sessionId, input.text, chat?.activation, runId, chat?.attachments.orEmpty(), chat?.voice ?: false, input.action, chat?.report, input.inputs, input.steering)
+                    run.run(sessionId, input.text, chat?.activation, runId, chat?.attachments.orEmpty(), chat?.voice ?: false, input.action, chat?.report, input.inputs, input.steering, input.submissionId)
                         .collect { if (it !is AgentEvent.RunStarted || it.runId != runId) sink.publish(it) }
                 } catch (e: CancellationException) {
                     withContext(NonCancellable) { sink.publish(AgentEvent.RunFinished(runId, cancelled = true)) }

@@ -43,7 +43,12 @@ internal class SubAgentWake(
 ) {
     val report get() = if (sections.size == saved.children.size) saved else
         saved.copy(content = sections.joinToString("\n\n") { it.second }, children = sections.map { it.first })
+
+    /** The results this wake delivers, as a parent's inbox journals them. */
+    val children get() = report.children.map { childKey(it.sessionId, it.turnId ?: it.callId.value) }
 }
+
+internal fun childKey(session: SessionId, turn: String) = "${session.value}:$turn"
 
 /** Server-owned child Sessions. Linkage and terminal results survive the run that created them. */
 class SubAgents internal constructor(
@@ -54,6 +59,13 @@ class SubAgents internal constructor(
     private val activationLimit: Int = 64,
 ) {
     var onBudgetExhausted: suspend (SessionId) -> Unit = {}
+
+    /** Links each run to its parent's children: a stopped parent cancels them and an ended child wakes its parent. */
+    val observer = object : RunObserver {
+        override suspend fun started(agent: AgentId, session: SessionId, kind: Runs.Kind) = begin(agent, session, kind)
+        override suspend fun cancelled(session: SessionId) = cancelChildren(session)
+        override suspend fun ended(agent: AgentId, session: SessionId, cancelled: Boolean, error: String?) = finish(agent, session, cancelled, error)
+    }
     private class Budget(var left: Int)
     private val lock = Mutex()
     private val delivering = mutableSetOf<SessionId>()
@@ -195,14 +207,14 @@ class SubAgents internal constructor(
 
     private suspend fun save(agent: AgentId, parent: SessionId, child: SubAgentState, historical: Boolean = false) {
         if (parent in deleting) return
-        val code = if (historical) "sub_agent_delivery" else "sub_agent"
+        val code = if (historical) SUB_AGENT_DELIVERY else "sub_agent"
         harness.log.append(agent, parent, SessionEntry.Notice("child-${child.sessionId}-${Uuid.random()}", code, "", child = child))
         if (!historical) harness.log.publish(agent, parent, AgentEvent.SubAgentChanged(child))
         changed.update { it + 1 }
     }
 
     private suspend fun childTurns(agent: AgentId, parent: SessionId): Collection<SubAgentState> =
-        harness.store.entries(agent, parent).filterIsInstance<SessionEntry.Notice>().mapNotNull { it.child }
+        harness.store.entries(agent, parent).filterIsInstance<SessionEntry.Notice>().filter { it.code != SUB_AGENT_TAKEN }.mapNotNull { it.child }
             .associateBy { it.sessionId to turnKey(it) }.values
 
     private suspend fun savedChildren(agent: AgentId, parent: SessionId) = childTurns(agent, parent).associateBy { it.sessionId }
@@ -260,6 +272,12 @@ class SubAgents internal constructor(
             val output = result(WaitResult(states, completed == null && states.any { it.status == SubAgentStatus.Running }))
             lock.withLock {
                 val delivered = states.filter { it.status != SubAgentStatus.Running }
+                // Logged before the journal forgets them, so a restart between the two still knows they were delivered.
+                val owed = dispatch.owed(parent)
+                if (parent !in deleting) delivered.filter { childKey(it) in owed }.forEach {
+                    harness.log.append(agent, parent, SessionEntry.Notice("taken-${childKey(it)}-${Uuid.random()}", SUB_AGENT_TAKEN, "", child = it.copy(result = null)))
+                }
+                dispatch.delivered(parent, delivered.map(::childKey))
                 wakes[parent]?.removeAll { pending -> delivered.any { sameTurn(it, pending) } }
                 for (pending in listOf(retryWakes, exhaustedWakes)) {
                     val remaining = pending[parent]?.mapNotNull { wake ->
@@ -364,6 +382,7 @@ class SubAgents internal constructor(
             val finished = state.copy(status = status, result = result.takeUnless { state.private })
             save(parent.agentId, parent.sessionId, finished)
             if (wakeParent && status != SubAgentStatus.Cancelled) {
+                dispatch.owe(parent.agentId, parent.sessionId, listOf(childKey(finished)))
                 wakes.getOrPut(parent.sessionId) { mutableListOf() } += finished
                 scheduleWake(parent.agentId, parent.sessionId)
             }
@@ -462,12 +481,28 @@ class SubAgents internal constructor(
         lock.withLock {
             child(agent, parent, id)
             stopped += id
-            wakes[parent]?.removeAll { it.sessionId == id }
+            val dropped = wakes[parent]?.filter { it.sessionId == id }.orEmpty()
+            wakes[parent]?.removeAll(dropped.toSet())
+            dispatch.delivered(parent, dropped.map(::childKey))
         }
         dispatch.stop(id)
     }
 
     internal suspend fun markStopped(id: SessionId) = lock.withLock { stopped += id }
+
+    /** Wakes [parent] again for the [owed] results of children that ended before a restart; returns the keys it found. */
+    internal suspend fun recoverWake(agent: AgentId, parent: SessionId, owed: Collection<String>): Set<String> {
+        val ended = childTurns(agent, parent).filter {
+            (it.status == SubAgentStatus.Completed || it.status == SubAgentStatus.Failed) && childKey(it) in owed
+        }
+        if (ended.isEmpty()) return emptySet()
+        lock.withLock {
+            val pending = wakes.getOrPut(parent) { mutableListOf() }
+            ended.filter { state -> pending.none { sameTurn(it, state) } }.forEach { pending += it }
+            scheduleWake(agent, parent)
+        }
+        return ended.map(::childKey).toSet()
+    }
 
     suspend fun cancelChildren(id: SessionId, includeSelf: Boolean = true, deletingSession: Boolean = false) {
         val children = lock.withLock {
@@ -496,6 +531,8 @@ class SubAgents internal constructor(
         a.sessionId == b.sessionId && turnKey(a) == turnKey(b)
 
     private fun turnKey(state: SubAgentState) = state.turnId ?: state.callId.value
+
+    private fun childKey(state: SubAgentState) = childKey(state.sessionId, turnKey(state))
 
     private fun privateResultId(state: SubAgentState) = "child-result:${turnKey(state)}"
 

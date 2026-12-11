@@ -68,7 +68,7 @@ class ExecutionService internal constructor(
     suspend fun catalog() = registry.catalog()
 
     context(_: Raise<SessionError>)
-    suspend fun resume(id: String) = management.withLock { external.resume(SessionId(id)) }
+    suspend fun resume(id: String) = management.withLock { external.resume(SessionId(id)) }.also { dispatch.deliver(SessionId(id)) }
 
     suspend fun closeExecution(id: String) = management.withLock { external.closeExecution(SessionId(id)) }
 

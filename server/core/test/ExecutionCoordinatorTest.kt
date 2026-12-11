@@ -72,9 +72,10 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                         }
                     }
                 }
-                val coordinator = ExecutionCoordinator(registry(), factory, scope, log)
                 val stuck = CompletableDeferred<Unit>()
-                coordinator.onFinish = { _, _, _, _ -> stuck.await() }
+                val coordinator = ExecutionCoordinator(registry(), factory, scope, log, observers = RunObservers().apply { register(object : RunObserver {
+                    override suspend fun ended(agent: AgentId, session: SessionId, cancelled: Boolean, error: String?) = stuck.await()
+                }) })
                 coordinator.drainTimeout = 200.milliseconds
                 val agent = AgentId("a")
                 val id = coordinator.send(SendParams(agent, null, "Go")).sessionId
@@ -203,15 +204,17 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                             }
                     }
                     val recovery = MemoryExecutionRecovery()
-                    val coordinator = ExecutionCoordinator(registry(), factory, backgroundScope, log, recovery)
+                    val coordinator = ExecutionCoordinator(registry(), factory, backgroundScope, log, recovery, observers = RunObservers().apply { register(object : RunObserver {
+                        override suspend fun started(agent: AgentId, session: SessionId, kind: Runs.Kind) {
+                            started.complete(Unit)
+                            continueSend.await()
+                        }
+                    }) })
                     val id = coordinator.create(agent).id
                     var restored = 0
                     val report = SessionEntry.ToolReport(ToolNames.AGENTS_SPAWN, null, "completion")
                     val sending = launch {
-                        coordinator.send(SendParams(agent, id, report.content, submissionId = "wake"), report, onStopped = { restored++ }) {
-                            started.complete(Unit)
-                            continueSend.await()
-                        }
+                        coordinator.send(SendParams(agent, id, report.content, submissionId = "wake"), report, onStopped = { restored++ })
                     }
                     started.await()
                     val stopping = launch(start = CoroutineStart.UNDISPATCHED) { coordinator.stop(id) }
@@ -391,9 +394,10 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                             }
                         }
                     }
-                    val coordinator = ExecutionCoordinator(registry(), factory, backgroundScope, log)
                     val finished = mutableListOf<Pair<Boolean, String?>>()
-                    coordinator.onFinish = { _, _, cancelled, error -> finished += cancelled to error }
+                    val coordinator = ExecutionCoordinator(registry(), factory, backgroundScope, log, observers = RunObservers().apply { register(object : RunObserver {
+                        override suspend fun ended(agent: AgentId, session: SessionId, cancelled: Boolean, error: String?) { finished += cancelled to error }
+                    }) })
                     val id = coordinator.create(agent).id
                     coordinator.stop(id)
                     assertEquals(1, cancellations)

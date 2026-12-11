@@ -15,6 +15,7 @@ import kinuvo.server.NetworkListener
 import kinuvo.server.ServerInstallation
 import kinuvo.server.ServerRuntime
 import kinuvo.server.execution.ExecutionRegistry
+import kinuvo.server.execution.FileInboxJournal
 import kinuvo.server.execution.MemoryExecutionRecovery
 import kinuvo.server.execution.ExecutionRecoveryStore
 import kinuvo.server.execution.RemoteLinks
@@ -179,7 +180,7 @@ class TestServer private constructor(
                 Scenario(harness, directory, registry, recovery).scenario()
                 val auth = DeviceAuth(Path(directory, "server-devices.json"))
                 val links = RemoteLinks()
-                val runtime = ServerRuntime(harness, auth, serverRoutes(), "Test Server", remoteLinks = links, remoteHarness = { RemoteExecutionFactory(links::link, harness.serverId, it) }, executionRegistry = registry, executionStorage = recovery,
+                val runtime = ServerRuntime(harness, auth, serverRoutes(), "Test Server", remoteLinks = links, remoteHarness = { RemoteExecutionFactory(links::link, harness.serverId, it) }, executionRegistry = registry, executionStorage = recovery, inboxJournal = FileInboxJournal(directory),
                     executionFactory = executionFactory?.invoke(harness) ?: harnesses.takeIf { it.isNotEmpty() }?.let(::FakeHarnesses))
                 runtime.start(schedule = schedule)
                 withContext(Dispatchers.Default) {

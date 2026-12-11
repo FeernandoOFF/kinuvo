@@ -12,6 +12,7 @@ import kinuvo.server.AgentRuntime
 import kinuvo.server.SubAgents
 import kinuvo.server.SubAgentWake
 import kinuvo.server.Runs
+import kinuvo.server.RunObserver
 import kinuvo.server.SessionLog
 import kinuvo.server.AgentError
 import kinuvo.server.ServerError
@@ -22,11 +23,20 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+
+private val logger = KotlinLogging.logger("kinuvo.server")
 
 /** The one way to run any Agent: sends each call to the built-in harness or to an external one, by who owns the Agent or Session. */
 class AgentExecution(
@@ -37,26 +47,190 @@ class AgentExecution(
     private val runs: Runs,
     private val log: SessionLog,
     private val harness: AgentRuntime,
+    private val workflowSurface: suspend (AgentId, SessionId, SurfaceAction) -> Boolean = { _, _, _ -> false },
+    private val journal: InboxJournal = MemoryInboxJournal(),
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob()),
 ) : ExecutionDispatch {
-    var workflowSurface: suspend (AgentId, SessionId, SurfaceAction) -> Boolean = { _, _, _ -> false }
     var subAgents: SubAgents? = null
-    private val finishListeners = mutableListOf<suspend (AgentId, SessionId, Boolean, String?) -> Unit>()
 
-    init {
-        external.onFinish = ::finished
-        native.takeRetryWakes = { subAgents?.takeRetryWakes(it).orEmpty() }
-        runs.onBegin = { agent, id, kind -> subAgents?.begin(agent, id, kind) }
-        runs.onCancel = { subAgents?.cancelChildren(it) }
-        runs.onFinish { agent, id, cancelled ->
-            finished(agent, id, cancelled, (log.completion(id) as? AgentEvent.RunError)?.message)
+    private class ExternalWake(val take: suspend () -> SubAgentWake?, val restore: suspend (SubAgentWake, Exception?) -> Boolean)
+    /** External Sessions' inboxes; native ones keep theirs in [native]. Guarded by [delivery]. */
+    private val inbox = RunInbox<Unit, ExternalWake>(journal)
+    private val delivery = Mutex()
+    /** Orders a Stop's pause against the pump taking and starting a queued message. */
+    private val admission = Mutex()
+    /** Each running pump's retry state, so a new trigger can cut its wait short. */
+    private val pumping = mutableMapOf<SessionId, Backoff>()
+    /** Set as the Server shuts down, so queued messages stay journalled instead of racing closing harnesses. */
+    @Volatile private var closing = false
+    internal var retry = DeliveryRetry()
+
+    fun close() { closing = true; native.close() }
+
+    /**
+     * Restores what was journalled before the Server stopped, settled against each Session log, and delivers it: queued
+     * messages, and a wake for children that ended meanwhile. Runs after startup recovery sealed interrupted runs.
+     */
+    suspend fun recoverInbox() {
+        val records = journal.load()
+        // A record that can't be restored is kept as it is rather than overwritten by new queue sends.
+        fun quarantine(id: SessionId) { inbox.quarantine(id); native.quarantine(id) }
+        journal.rejected().forEach(::quarantine)
+        for (record in records) {
+            val id = record.sessionId
+            val external = try {
+                val entries = harness.store.entries(record.agentId, id)
+                this.external.owns(id).also { owned ->
+                    if (owned) delivery.withLock { inbox.restore(record); inbox.reconcile(id, entries) } else native.restore(record, entries)
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                quarantine(id)
+                logger.error(e) { "Inbox of Session $id could not be restored; its journal is kept as it was" }
+                continue
+            }
+            try {
+                if (record.stopped) subAgents?.markStopped(id)
+                subAgents?.let { agents ->
+                    val owed = owed(id)
+                    if (owed.isNotEmpty()) delivered(id, owed - agents.recoverWake(record.agentId, id, owed))
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { logger.error(e) { "Owed Sub-agent results of Session $id could not be recovered" } }
+            try {
+                if (external) delivery.withLock { publishQueue(record.agentId, id); pump(record.agentId, id) } else native.deliverRestored(record)
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { logger.error(e) { "Inbox of Session $id could not start delivering" } }
         }
     }
 
-    private suspend fun finished(agent: AgentId, id: SessionId, cancelled: Boolean, error: String?) {
-        finishListeners.forEach { it(agent, id, cancelled, error) }
+    /** Forgets an external Session's reported results once its run ends, then delivers what's next. Claims are the pump's. */
+    val observer = object : RunObserver {
+        override suspend fun ended(agent: AgentId, session: SessionId, cancelled: Boolean, error: String?) {
+            if (!external.owns(session)) return
+            val reported = if (inbox.owed(session).isEmpty()) emptySet() else reportedChildren(harness.store.entries(agent, session))
+            delivery.withLock {
+                try { inbox.delivered(session, reported) }
+                catch (e: Exception) { logger.error(e) { "Inbox of Session $session could not forget reported results" } }
+                if (!closing && (inbox.hasWake(session) || (!inbox.paused(session) && inbox.hasQueued(session)))) pump(agent, session)
+            }
+        }
     }
 
-    internal fun onFinish(listener: suspend (AgentId, SessionId, Boolean, String?) -> Unit) { finishListeners += listener }
+    /**
+     * Settles external claim [message] once its send returned or failed: acked if the log shows its run took it (the
+     * coordinator logs the user message before a send returns), put back if its send failed while delivery may not run, and otherwise
+     * recorded as failed, then acked. Only this message's own claim is touched: the pump claims one at a time.
+     */
+    private suspend fun settle(agent: AgentId, id: SessionId, message: String, error: Exception?) {
+        when {
+            admitted(harness.store.entries(agent, id), message) -> delivery.withLock { inbox.ack(id, message) }
+            error != null && (closing || inbox.paused(id) || !ready(id) || external.isActive(id)) -> delivery.withLock { inbox.unclaim(id, message); publishQueue(agent, id) }
+            else -> {
+                log.queuedFailed(agent, id, message, error?.message ?: "Its run ended before taking it")
+                delivery.withLock { inbox.ack(id, message) }
+            }
+        }
+    }
+
+    /** Retries delivery that waited for readiness, e.g. once a model provider signed in. */
+    suspend fun retry() = native.retry()
+
+    internal suspend fun owed(id: SessionId) = if (external.owns(id)) inbox.owed(id) else native.owed(id)
+
+    /** Journals Sub-agent results [id] is owed until a wake or a wait delivers them. */
+    internal suspend fun owe(agent: AgentId, id: SessionId, children: Collection<String>) =
+        if (external.owns(id)) inbox.owe(agent, id, children) else native.owe(agent, id, children)
+
+    internal suspend fun delivered(id: SessionId, children: Collection<String>) =
+        if (external.owns(id)) inbox.delivered(id, children) else native.delivered(id, children)
+
+    private suspend fun ready(id: SessionId) = external.deliverable(id)
+
+    /** Delivers what waits in external Session [id], e.g. once it was resumed. */
+    internal suspend fun deliver(id: SessionId) = delivery.withLock {
+        val agent = inbox.agent(id) ?: return@withLock
+        if (inbox.hasWake(id) || (!inbox.paused(id) && inbox.hasQueued(id))) pump(agent, id)
+    }
+
+    private suspend fun publishQueue(agent: AgentId, id: SessionId) =
+        log.publish(agent, id, AgentEvent.QueueChanged(inbox.queued(id).map { it.display }))
+
+    /** Delivers [id]'s wake, then its queued messages, each once the external harness is idle with nothing to answer. */
+    private fun pump(agent: AgentId, id: SessionId) {
+        pumping[id]?.let { it.kick(); return }
+        val backoff = Backoff(retry).also { pumping[id] = it }
+        scope.launch {
+            try {
+                while (true) {
+                    external.join(id)
+                    harness.interactions.awaitClear(id)
+                    backoff.await()
+                    val more = try { management.withLock {
+                        if (closing) return@withLock false
+                        if (external.isActive(id) || harness.interactions.open(id)) return@withLock true
+                        delivery.withLock { inbox.takeWake(id)?.also { inbox.settleWake(id) } }?.let { pending ->
+                            val wake = pending.take()
+                            if (wake != null) {
+                                suspend fun restore(error: Exception?) { inbox.owe(agent, id, wake.children); pending.restore(wake, error) }
+                                try { external.send(SendParams(agent, id, wake.report.content), wake.saved, onRejected = { restore(it) }, onStopped = { restore(null) }, kind = Runs.Kind.Wake) }
+                                catch (e: CancellationException) { throw e }
+                                catch (e: Exception) {
+                                    withContext(NonCancellable) { restore(e) }
+                                    logger.warn(e) { "Sub-agent report could not start in Session $id" }
+                                }
+                                return@withLock true
+                            }
+                        }
+                        // A lost or closed execution keeps its queue until it is resumed.
+                        // TODO(PR5): resume a lost external Session by itself when queued input waits for it.
+                        // A claim left by a failed settle: its send is over, so the log tells whether its run took it.
+                        if (inbox.claims(id).isNotEmpty()) harness.store.entries(agent, id).let { delivery.withLock { inbox.reconcile(id, it); publishQueue(agent, id) } }
+                        if (!ready(id)) return@withLock false
+                        admission.withLock {
+                            val next = delivery.withLock { inbox.take(id)?.also { publishQueue(agent, id) } } ?: return@withLock false
+                            val message = next.message
+                            try { external.send(message.params.copy(delivery = SendDelivery.Turn, submissionId = message.id), null, kind = Runs.Kind.entries.firstOrNull { it.name == message.kind } ?: Runs.Kind.User) }
+                            catch (e: CancellationException) {
+                                withContext(NonCancellable) { delivery.withLock { inbox.unclaim(id, message.id); publishQueue(agent, id) } }
+                                currentCoroutineContext().ensureActive()
+                                // An observer vetoed the run, e.g. a stopped parent: try again later, not right away.
+                                throw VetoedRun(e)
+                            }
+                            catch (e: Exception) {
+                                settle(agent, id, message.id, e)
+                                return@withLock external.isActive(id) || inbox.queued(id).firstOrNull()?.message?.id != message.id
+                            }
+                            settle(agent, id, message.id, null)
+                            true
+                        }
+                    } } catch (e: CancellationException) { throw e }
+                    catch (e: Exception) {
+                        if (inbox.closed(id)) break
+                        if (backoff.failed(veto = e is VetoedRun)) {
+                            logger.error(e) { "Queued delivery in Session $id keeps failing; retrying every ${retry.slow}ms" }
+                            agent?.let { a -> try { harness.log.deliveryStalled(a, id, e) } catch (n: Exception) { logger.warn(n) { "Stalled delivery notice not saved" } } }
+                        }
+                        logger.warn { "Queued delivery failed in Session $id; retrying in ${backoff.delay}ms: ${e.message}" }
+                        continue
+                    }
+                    if (backoff.reset()) logger.info { "Queued delivery in Session $id recovered" }
+                    if (!more) break
+                }
+            } finally {
+                withContext(NonCancellable) {
+                    delivery.withLock {
+                        pumping.remove(id)
+                        if (!closing && (inbox.hasWake(id) || inbox.claims(id).isNotEmpty() || (!inbox.paused(id) && inbox.hasQueued(id) && ready(id)))) pump(agent, id)
+                    }
+                }
+            }
+        }
+    }
+
+    init {
+        native.takeRetryWakes = { subAgents?.takeRetryWakes(it).orEmpty() }
+    }
 
     suspend fun join(id: SessionId) = if (external.owns(id)) external.join(id) else runs.join(id)
 
@@ -69,26 +243,9 @@ class AgentExecution(
 
     internal suspend fun report(agent: AgentId, id: SessionId, take: suspend () -> SubAgentWake?, restore: suspend (SubAgentWake, Exception?) -> Boolean) {
         if (!external.owns(id)) native.report(agent, id, take, restore)
-        else {
-            while (true) {
-                external.join(id)
-                harness.interactions.awaitClear(id)
-                val sent = management.withLock {
-                    if (external.isActive(id) || harness.interactions.open(id)) return@withLock false
-                    val wake = take() ?: return
-                    try {
-                        external.send(SendParams(agent, id, wake.report.content), wake.saved,
-                            onRejected = { restore(wake, it) }, onStopped = { restore(wake, null) }, onBegin = {
-                            subAgents?.begin(agent, id, Runs.Kind.Wake)
-                        }, kind = Runs.Kind.Wake.name.lowercase())
-                    } catch (e: Exception) {
-                        withContext(NonCancellable) { restore(wake, e) }
-                        throw e
-                    }
-                    true
-                }
-                if (sent) return
-            }
+        else delivery.withLock {
+            inbox.offerWake(agent, id, ExternalWake(take, restore))
+            pump(agent, id)
         }
     }
 
@@ -138,18 +295,38 @@ class AgentExecution(
         val action = params.action
         if (session != null && action != null && workflowSurface(params.agentId, session, action))
             return SendResult(session, RunId(Uuid.random().toString()), params.text)
-        return if (registry.registration(params.agentId) != null) management.withLock {
-            external.send(params, null, onBegin = { id -> subAgents?.begin(params.agentId, id, kind) }, kind = kind.name.lowercase())
+        if (registry.registration(params.agentId) != null && params.delivery == SendDelivery.Queue) {
+            val id = session ?: management.withLock { external.create(params.agentId).id }
+            require(external.owns(id) && external.sessionAgent(id) == params.agentId) { "Session does not belong to this Agent" }
+            val message = QueuedMessage(params.submissionId ?: Uuid.random().toString(), params.text)
+            delivery.withLock {
+                inbox.enqueue(params.agentId, id, Queued(InboxMessage(message.id, params.copy(sessionId = id, submissionId = message.id), kind.name), message, Unit))
+                publishQueue(params.agentId, id)
+                pump(params.agentId, id)
+            }
+            return SendResult(id, RunId(message.id), params.text)
+        }
+        return if (registry.registration(params.agentId) != null) {
+            if (session != null) delivery.withLock { inbox.resume(session) }
+            management.withLock { external.send(params, null, kind = kind) }
         }
         else native.send(params, catalogs, kind, onEvent)
     }
 
-    suspend fun cancelQueued(params: CancelQueuedParams) = native.cancelQueued(params)
+    suspend fun cancelQueued(params: CancelQueuedParams) {
+        if (!external.owns(params.sessionId)) return native.cancelQueued(params)
+        require(external.sessionAgent(params.sessionId) == params.agentId) { "Session does not belong to this Agent" }
+        delivery.withLock {
+            if (inbox.cancel(params.sessionId, params.id) && !closing) pump(params.agentId, params.sessionId)
+            publishQueue(params.agentId, params.sessionId)
+        }
+    }
 
     override suspend fun stop(sessionId: SessionId) {
         val active = if (external.owns(sessionId)) external.isActive(sessionId) else runs.isActive(sessionId)
         if (active) harness.interactions.stop(sessionId)
         if (external.owns(sessionId)) {
+            admission.withLock { delivery.withLock { try { inbox.pauseForStop(sessionId) } finally { inbox.settleWake(sessionId) } } }
             subAgents?.cancelChildren(sessionId)
             external.stop(sessionId)
         } else {
@@ -161,6 +338,8 @@ class AgentExecution(
 
     internal suspend fun delete(agent: AgentId, id: SessionId) {
         subAgents?.cancelChildren(id, deletingSession = true)
+        delivery.withLock { inbox.forget(agent, id) }
+        native.forget(agent, id)
         if (external.owns(id)) management.withLock {
             try { withTimeoutOrNull(1_000) { external.stop(id) } }
             catch (e: CancellationException) { throw e }

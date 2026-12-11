@@ -344,6 +344,18 @@ val AgentRunTest by testSuite(testConfig = TestConfig.testScope(false)) {
             }
         }
 
+        test("stopping right after the run starts keeps the user message", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    val model = scriptedModel { _, _ -> flowOf(StreamFrame.TextDelta("never"), StreamFrame.End()) }
+                    val session = store.createSession(agent.id, "")
+                    AgentRun(agent, store, model, emptyList(), warnings = listOf("w")).run(session.id, "hi").first { it is AgentEvent.RunStarted }
+
+                    assertEquals(listOf("hi"), store.entries(agent.id, session.id).filterIsInstance<SessionEntry.UserMessage>().map { it.text })
+                }
+            }
+        }
+
         test("stopping mid tool call records cancelled result", testConfig = TestConfig.testScope(true)) {
             with(it) {
                 with(it.testScope) {

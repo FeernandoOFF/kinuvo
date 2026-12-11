@@ -52,6 +52,7 @@ import kinuvo.testing.server.FakeModelProvider
 import kinuvo.protocol.model.ModelInfo
 import kinuvo.protocol.model.ModelTier
 import kinuvo.protocol.capability.ExecutionLocation
+import kinuvo.server.execution.reportedChildren
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.mapNotNull
@@ -348,7 +349,9 @@ val SubAgentsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 TestServer.start(scenario = { agent = agent("work") { it.copy(approvals = "full") } }).use { server ->
                     val parent = server.startSession(agent.id)
                     val children = server.harness.subAgents!!
-                    val runs = Runs(server.harness.log, this, server.harness.native).also { it.onBegin = children::begin }
+                    val runs = Runs(server.harness.log, this, server.harness.native, RunObservers().apply { register(object : RunObserver {
+                        override suspend fun started(agent: AgentId, session: SessionId, kind: Runs.Kind) = children.begin(agent, session, kind)
+                    }) })
                     val background = listOf(Runs.Kind.Report, Runs.Kind.Task)
                     repeat(32) { children.consume(parent.id) }
                     for (kind in background) runs.start(agent, parent.id, ExecutionInput("background turn"), kind = kind).job.join()
@@ -362,7 +365,13 @@ val SubAgentsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         repeat(63) { children.consume(parent.id) }
                     }
                     val child = value { children.spawn(agent.id, parent.id, ToolCallId("child"), agent.id, "work") }
-                    assertEquals(SubAgentStatus.Completed, value { children.wait(agent.id, parent.id, listOf(child.sessionId), 5) }.single().status)
+                    val waited = value { children.wait(agent.id, parent.id, listOf(child.sessionId), 5) }.single()
+                    assertEquals(SubAgentStatus.Completed, waited.status)
+                    // The wait leaves a marker a restart settles owed results by, so the result isn't woken for again.
+                    val key = "${child.sessionId.value}:${waited.turnId ?: waited.callId.value}"
+                    assertTrue(key in reportedChildren(server.harness.store.entries(agent.id, parent.id)))
+                    value { children.wait(agent.id, parent.id, listOf(child.sessionId), 5) }
+                    assertEquals(1, server.harness.store.entries(agent.id, parent.id).count { it is SessionEntry.Notice && it.code == SUB_AGENT_TAKEN })
                 }
             }
         }

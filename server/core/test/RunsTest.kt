@@ -9,6 +9,7 @@ import kinuvo.protocol.approval.InteractionAnswer
 import kinuvo.protocol.approval.InteractionId
 import kinuvo.protocol.execution.*
 import kinuvo.protocol.session.SessionId
+import kinuvo.protocol.agent.AgentId
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.CoroutineScope
@@ -73,14 +74,18 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
                     }
                 }
-                val runs = Runs(SessionLog(fixture.store), this, factory)
-                runs.onCancel = { cancelled += it }
+                val observers = RunObservers()
+                val runs = Runs(SessionLog(fixture.store), this, factory, observers)
                 val order = mutableListOf<String>()
-                runs.onFinish { _, _, stopped -> finished += stopped; order += "first" }
-                runs.onFinish { _, _, _ -> order += "second" }
+                observers.register(object : RunObserver {
+                    override suspend fun started(agent: AgentId, session: SessionId, kind: Runs.Kind) { if (duringSetup) runs.stop(session) }
+                    override suspend fun cancelled(session: SessionId) { cancelled += session }
+                    override suspend fun ended(agent: AgentId, session: SessionId, cancelled: Boolean, error: String?) { finished += cancelled; order += "first" }
+                }, object : RunObserver {
+                    override suspend fun ended(agent: AgentId, session: SessionId, cancelled: Boolean, error: String?) { order += "second" }
+                })
                 val input = ExecutionInput("start")
                 if (duringSetup) {
-                    runs.onBegin = { _, id, _ -> runs.stop(id) }
                     assertFailsWith<Runs.StoppedBeforeStart> { runs.start(fixture.agent, session.id, input, onDone = { done += it }) }
                 } else {
                     val run = runs.start(fixture.agent, session.id, input, onDone = { done += it })
@@ -113,8 +118,8 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
                 }
             }
-            val runs = Runs(SessionLog(fixture.store), this, factory)
-            runs.onCancel = { cancelled += it }
+            val observers = RunObservers().apply { register(object : RunObserver { override suspend fun cancelled(session: SessionId) { cancelled += session } }) }
+            val runs = Runs(SessionLog(fixture.store), this, factory, observers)
             val keptRun = runs.start(fixture.agent, kept.id, ExecutionInput("start"))
             val stoppedRun = runs.start(fixture.agent, stopped.id, ExecutionInput("start"))
             runs.stopAll(except = setOf(kept.id))

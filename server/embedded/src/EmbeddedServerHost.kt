@@ -12,6 +12,7 @@ import kinuvo.harness.builtin.NativeExecutionFactory
 import kinuvo.harness.builtin.plugin.ModelSource
 import kinuvo.server.plugin.*
 import kinuvo.server.execution.ExecutionStorage
+import kinuvo.server.execution.FileInboxJournal
 import kinuvo.harness.remote.RemoteExecutionFactory
 import kinuvo.server.execution.remoteLinks
 import kinuvo.server.store.*
@@ -83,7 +84,7 @@ class EmbeddedServerHost(val runtime: ServerRuntime, val token: String) {
                 val links = remoteLinks(home)
                 val runtime = ServerRuntime(harness, auth, serverRoutes(), "On this device", foregroundOnly = !continuous,
                     remoteLinks = links, remoteHarness = { RemoteExecutionFactory(links::link, harness.serverId, it, forwarder, links::tunnel) }, executionRegistry = executionStorage.registry,
-                    executionStorage = executionStorage, executionFactory = executionFactory)
+                    executionStorage = executionStorage, executionFactory = executionFactory, inboxJournal = FileInboxJournal(home))
                 runtime.start(schedule = continuous)
                 return EmbeddedServerHost(runtime, token)
             } catch (e: Throwable) {

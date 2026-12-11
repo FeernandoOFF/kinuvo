@@ -40,7 +40,7 @@ private val logger = KotlinLogging.logger("kinuvo.runs")
 data class RunActivity(val runs: Int = 0, val steps: Long = 0)
 
 /** The active runs, at most one per Session. They belong to the server: they outlive the client that started them. */
-class Runs(private val log: SessionLog, private val scope: CoroutineScope, private val factory: ExecutionFactory) {
+class Runs(private val log: SessionLog, private val scope: CoroutineScope, private val factory: ExecutionFactory, private val observers: RunObservers = RunObservers()) {
     class Run(val id: RunId, val job: Job)
 
     enum class Kind { User, Child, Routine, Workflow, Report, Wake, Task }
@@ -51,12 +51,6 @@ class Runs(private val log: SessionLog, private val scope: CoroutineScope, priva
     /** The run was stopped while it was being set up, so nothing ran; its onDone has been called. */
     class StoppedBeforeStart : IllegalStateException("Stopped before it started")
 
-    var onBegin: suspend (AgentId, SessionId, Kind) -> Unit = { _, _, _ -> }
-    private val finishListeners = mutableListOf<suspend (AgentId, SessionId, Boolean) -> Unit>()
-
-    /** Adds a listener told when a run ends, [Boolean] being whether it was stopped; listeners run in the order added. */
-    fun onFinish(listener: suspend (AgentId, SessionId, Boolean) -> Unit) { finishListeners += listener }
-    var onCancel: suspend (SessionId) -> Unit = {}
     private val active = ConcurrentMutableMap<SessionId, Job>()
     /** The Routine behind each active run a Routine started, by Session. */
     private val routines = ConcurrentMutableMap<SessionId, RoutineRef>()
@@ -112,7 +106,7 @@ class Runs(private val log: SessionLog, private val scope: CoroutineScope, priva
         val counted = Job().also { activity.update { a -> a.copy(runs = a.runs + 1) } }
         counted.invokeOnCompletion { activity.update { a -> a.copy(runs = a.runs - 1) } }
         try {
-            onBegin(agent.id, sessionId, kind)
+            observers.started(agent.id, sessionId, kind)
             reserved()
             var error: String? = null
             val sink = object : ExecutionSink {
@@ -170,13 +164,14 @@ class Runs(private val log: SessionLog, private val scope: CoroutineScope, priva
                                     }
                                     log.appendAll(agent.id, sessionId, listOf(SessionEntry.RunEnded(runId.value, outcome, log.meteredRun(sessionId))))
                                 }.onFailure { logger.warn { "run.end.unsaved session=${sessionId.value} run=${runId.value}: ${it.message}" } }
-                                if (stopped) {
-                                    if (log.completion(sessionId) != AgentEvent.RunFinished(runId, cancelled = true))
-                                        sink.publish(AgentEvent.RunFinished(runId, cancelled = true))
-                                    onCancel(sessionId)
-                                }
-                                if (!setupFailed || stopped) finishListeners.forEach { it(agent.id, sessionId, stopped) }
-                                onDone(stopped)
+                                try {
+                                    if (stopped) {
+                                        if (log.completion(sessionId) != AgentEvent.RunFinished(runId, cancelled = true))
+                                            sink.publish(AgentEvent.RunFinished(runId, cancelled = true))
+                                        observers.cancelled(sessionId)
+                                    }
+                                    if (!setupFailed || stopped) observers.ended(agent.id, sessionId, stopped, (log.completion(sessionId) as? AgentEvent.RunError)?.message)
+                                } finally { onDone(stopped) }
                             }
                         }
                     }
@@ -186,10 +181,11 @@ class Runs(private val log: SessionLog, private val scope: CoroutineScope, priva
                 }
             } ?: withContext(NonCancellable) {
                 try { session.close() } finally {
-                    sink.publish(AgentEvent.RunFinished(runId, cancelled = true))
-                    onCancel(sessionId)
-                    finishListeners.forEach { it(agent.id, sessionId, true) }
-                    onDone(true)
+                    try {
+                        sink.publish(AgentEvent.RunFinished(runId, cancelled = true))
+                        observers.cancelled(sessionId)
+                        observers.ended(agent.id, sessionId, true, (log.completion(sessionId) as? AgentEvent.RunError)?.message)
+                    } finally { onDone(true) }
                 }
                 throw StoppedBeforeStart()
             }

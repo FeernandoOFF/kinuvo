@@ -9,6 +9,8 @@ import kinuvo.harness.*
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kinuvo.server.store.SessionCommitConflict
 import kinuvo.server.SessionLog
+import kinuvo.server.RunObservers
+import kinuvo.server.Runs
 import kinuvo.server.Tolerance
 import kinuvo.protocol.approval.*
 import kinuvo.protocol.capability.*
@@ -40,6 +42,7 @@ class ExecutionCoordinator(
     private val resolve: (String) -> AttachmentData = { error("Attachments unavailable") },
     private val readinessChanged: suspend () -> Unit = {},
     private val toolCatalog: suspend (Agent, SessionId?) -> List<ResolvedTool> = { _, _ -> emptyList() },
+    private val observers: RunObservers = RunObservers(),
 ) : ExecutionDispatch {
     private val lock = Mutex()
     private val journal = Mutex()
@@ -63,7 +66,6 @@ class ExecutionCoordinator(
     private val turns = mutableMapOf<SessionId, Turn>()
     /** How long closing waits for an old turn's finish before sealing it itself. */
     internal var drainTimeout = 10.seconds
-    internal var onFinish: suspend (AgentId, SessionId, Boolean, String?) -> Unit = { _, _, _, _ -> }
     /** Test seam: true drops a terminal event before it reaches its turn, as if it never came. */
     internal var dropsTerminal: (ExecutionPhase) -> Boolean = { false }
 
@@ -87,7 +89,7 @@ class ExecutionCoordinator(
         scope.launch(start = CoroutineStart.ATOMIC) {
             try {
                 val completion = log.completion(id)
-                // The run's outcome is written before onFinish, so a slow onFinish never leaves it to the drain.
+                // The run's outcome is written before its observers, so a slow observer never leaves it to the drain.
                 withContext(NonCancellable) {
                     lock.withLock { turn.runId?.takeUnless { turn.sealed }?.also { turn.sealed = true } }?.let { runId -> runCatching {
                         val outcome = when {
@@ -103,10 +105,10 @@ class ExecutionCoordinator(
                 if (rejected && !cancelled && !lost) return@launch
                 val error = (completion as? AgentEvent.RunError)?.message
                     ?: if (lost) "Harness connection lost" else null
-                onFinish(agent, id, cancelled || (completion as? AgentEvent.RunFinished)?.cancelled == true, error)
+                observers.ended(agent, id, cancelled || (completion as? AgentEvent.RunFinished)?.cancelled == true, error)
             } finally {
                 // Terminal event before release, so a turn waiting in join() cannot publish Running ahead of it. Checked
-                // after onFinish: a drain that gave up on this turn published already, and a newer execution owns the phase.
+                // after its observers: a drain that gave up on this turn published already, and a newer execution owns the phase.
                 withContext(NonCancellable) {
                     val publish = lock.withLock { !turn.published.also { turn.published = true } && states[id].let { it == null || it.generation == generation } }
                     try { if (publish) log.publish(agent, id, terminal) } finally { release(id, turn) }
@@ -185,6 +187,8 @@ class ExecutionCoordinator(
     suspend fun inUse(connectionId: String) = lock.withLock { records.values.any { it.connection.id == connectionId && (it.sessionId in live || it.sessionId in opening) } }
     suspend fun agentInUse(agentId: AgentId) = lock.withLock { records.values.any { it.agentId == agentId && (it.sessionId in live || it.sessionId in opening) } }
     suspend fun record(id: SessionId) = lock.withLock { records.getValue(id) }
+    /** Whether Session [id] is external and open to take a queued message now. */
+    suspend fun deliverable(id: SessionId) = lock.withLock { records[id]?.let { !it.archived && !it.closed && !it.lost && it.failure == null } == true }
     suspend fun archives() = lock.withLock { records.values.filter { it.archived }.map { it.registration }.distinctBy { it.id } }
     /** [agentId]'s registration, including one archived in the catalog or kept only by its saved Sessions. */
     suspend fun registrationOrArchived(agentId: AgentId) =
@@ -206,7 +210,7 @@ class ExecutionCoordinator(
             !readiness.online -> CapabilityState.unavailable(readiness.reason ?: "Check connection", readiness.reasonCode ?: "checking")
             else -> CapabilityState()
         }
-        return SessionCapabilities(seq, server, availability, tools = tools, attachments = support?.supportedMimeTypes.orEmpty().associateWith { availability }, execution = saved?.support)
+        return SessionCapabilities(seq, server, availability, tools = tools, queue = true, attachments = support?.supportedMimeTypes.orEmpty().associateWith { availability }, execution = saved?.support)
     }
 
     suspend fun restore(agentId: AgentId) { lock.withLock { records.values.filter { it.agentId == agentId && it.archived } }.forEach { saved -> mutate(saved.sessionId) { it.copy(archived = false) } } }
@@ -341,10 +345,9 @@ class ExecutionCoordinator(
     internal suspend fun send(
         p: SendParams,
         report: SessionEntry.ToolReport?,
-        kind: String = if (report != null) "wake" else "user",
+        kind: Runs.Kind = if (report != null) Runs.Kind.Wake else Runs.Kind.User,
         onRejected: suspend (ExecutionRejected) -> Unit = {},
         onStopped: suspend () -> Unit = {},
-        onBegin: suspend (SessionId) -> Unit = {},
     ): SendResult {
         require(p.delivery == SendDelivery.Turn) { "This external harness does not support Queue or Steer" }
         require(p.text.isNotBlank() || p.attachments.isNotEmpty())
@@ -374,14 +377,16 @@ class ExecutionCoordinator(
             }
         }
         try {
-            onBegin(id)
+            observers.started(p.agentId, id, kind)
             state.begin()
             state.boundSink().publish(AgentEvent.ExecutionPhaseChanged(ExecutionPhase.Running))
             val input = report ?: SessionEntry.UserMessage(p.text, attachments = attachments.map { it.attachment }, voice = p.voice, submissionId = submission, action = p.action)
             val handoff = if (r.handoff != null) buildContextHandoff(log.entries(p.agentId, id).withIndex().toList(), handoffBudget(currentInput = tokens(p.text)), freshSession = true) else null
             // A native session opened by this prompt has no reference yet, so RunEnded's nativeRef may differ from this one.
-            lock.withLock { turn.runId = submission }
-            log.appendAll(p.agentId, id, listOf(SessionEntry.RunStarted(submission, kind, r.connection.id, nativeRef = r.externalSessionId)))
+            // Each attempt is its own run, so a submission delivered again after a crash is sealed again if it is cut short.
+            val runId = Uuid.random().toString()
+            lock.withLock { turn.runId = runId }
+            log.appendAll(p.agentId, id, listOf(SessionEntry.RunStarted(runId, kind.name.lowercase(), r.connection.id, nativeRef = r.externalSessionId)))
             mutate(id) { current -> current.copy(submissions = current.submissions + (submission to null), inputCheckpoint = input as? SessionEntry.UserMessage, reportCheckpoint = report) }
             log.appendAll(p.agentId, id, listOf(input))
             mutate(id) { it.copy(inputCheckpoint = null, reportCheckpoint = null) }
@@ -543,7 +548,7 @@ class ExecutionCoordinator(
         val agent = if (owns(id)) record(id).agentId else null
         if (runId != null && agent != null) runCatching { log.endInterruptedRuns(agent, id, runId = runId, nativeRef = turn.nativeRef()) }
             .onFailure { logger.warn { "run.end.unsaved session=${id.value} run=$runId: ${it.message}" } }
-        // A finish that claimed publishing is past onFinish and only publishes then releases, so wait for it rather than
+        // A finish that claimed publishing is past its observers and only publishes then releases, so wait for it rather than
         // let a replacement start before its terminal lands. Otherwise this Lost is the turn's last word.
         if (!publish) { turn.done.await(); return }
         try { if (agent != null) log.publish(agent, id, AgentEvent.ExecutionPhaseChanged(ExecutionPhase.Lost)) } finally { release(id, turn) }

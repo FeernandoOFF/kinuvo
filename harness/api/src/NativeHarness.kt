@@ -34,6 +34,7 @@ interface AgentRunner {
         report: SessionEntry.ToolReport? = null,
         inputs: List<MessageInput> = emptyList(),
         steering: suspend () -> List<SessionEntry> = { emptyList() },
+        submissionId: String? = null,
     ): Flow<AgentEvent>
 }
 
