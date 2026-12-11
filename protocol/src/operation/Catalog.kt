@@ -7,4 +7,5 @@ object Catalog {
     val families: List<OperationFamily<*>> = listOf(KnowledgeOperations)
     val operations: List<Operation<*, *>> get() = families.flatMap { it.operations }
     val descriptors: List<OperationDescriptor> get() = operations.map { it.descriptor }
+    val events: List<Event<*>> get() = families.flatMap { it.events }
 }
