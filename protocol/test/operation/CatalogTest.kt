@@ -81,15 +81,16 @@ val CatalogTest by testSuite {
         val descriptors = SecretOperations.operations.associate { it.name to it.descriptor }
         descriptors.values.forEach {
             assertEquals(setOf(Capability.Management), it.capabilities, it.name)
-            assertEquals(ErrorTypeDescriptor("secrets", setOf(WireErrorCode.NotFound)), it.errors, it.name)
+            assertEquals(ErrorTypeDescriptor("secrets", setOf(WireErrorCode.NotFound, WireErrorCode.Unavailable, WireErrorCode.InvalidParams)), it.errors, it.name)
         }
         assertEquals(setOf("secrets.status", "secrets.browse"), descriptors.filterValues { it.kind == OperationKind.Query }.keys)
         assertEquals(
             mapOf("secrets.connect" to Retry.Never, "secrets.disconnect" to Retry.Never, "secrets.refresh" to Retry.Idempotent),
             descriptors.filterValues { it.kind == OperationKind.Command }.mapValues { it.value.retry },
         )
-        assertEquals(WireErrorCode.NotFound, SecretError.UnknownProvider("x").code)
-        assertTrue(SecretError.UnknownProvider("x").code in SecretError.descriptor.codes)
+        val errors = listOf(SecretError.UnknownProvider("x"), SecretError.Unavailable("x"), SecretError.TokenRejected("x"))
+        assertEquals(setOf(WireErrorCode.NotFound, WireErrorCode.Unavailable, WireErrorCode.InvalidParams), errors.map { it.code }.toSet())
+        assertTrue(errors.all { it.code in SecretError.descriptor.codes })
     }
 
     test("a declared error carries a code of its type") {

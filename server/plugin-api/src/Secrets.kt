@@ -19,6 +19,16 @@ interface SecretProvider {
     suspend fun browse(path: List<String>): List<SecretEntry>
 }
 
+/** A provider that can't do what was asked for a reason the caller can act on, with a [message] that never holds a token. */
+class SecretProviderRefused(message: String, val reason: Reason) : IllegalStateException(message) {
+    enum class Reason {
+        /** The Server lacks what the provider needs: its CLI, a keychain, or a token it can't remove. */
+        Unavailable,
+        /** The provider's CLI turned down the token. */
+        TokenRejected,
+    }
+}
+
 /** Expands `${VAR}`s and Secret references in config; plugins get the Server's resolver and never see how it caches. */
 interface SecretResolver {
     /** The value at the Secret reference [uri]; [reason] says what needs it. */

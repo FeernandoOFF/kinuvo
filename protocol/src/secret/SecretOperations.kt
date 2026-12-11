@@ -9,11 +9,18 @@ import kinuvo.protocol.operation.Retry
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
 
-/** A malformed token is `invalid_params`; a provider that fails to sign in, browse or reach its CLI is `internal`, and its message never reaches the client. */
+/**
+ * A malformed token is `invalid_params`. Messages here never hold a token. Any other provider failure is `internal` with
+ * only a trace id.
+ */
 sealed class SecretError(override val code: String, override val message: String) : OperationError {
     data class UnknownProvider(val scheme: String) : SecretError(WireErrorCode.NotFound, "No secret provider for $scheme:// references")
+    /** The provider's CLI isn't installed, the Server has no keychain, the token can't be removed from `.env`, or it isn't connected. */
+    data class Unavailable(val reason: String) : SecretError(WireErrorCode.Unavailable, reason)
+    /** The provider's CLI turned the token down; the caller can paste another. */
+    data class TokenRejected(val reason: String) : SecretError(WireErrorCode.InvalidParams, reason)
 
-    companion object : ErrorType<SecretError>("secrets", WireErrorCode.NotFound)
+    companion object : ErrorType<SecretError>("secrets", WireErrorCode.NotFound, WireErrorCode.Unavailable, WireErrorCode.InvalidParams)
 }
 
 object SecretOperations : OperationFamily<SecretError>(SecretError, since = 9) {

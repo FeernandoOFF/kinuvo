@@ -51,28 +51,34 @@ abstract class CliSecretProvider(
 
     override suspend fun connect(token: String) {
         val parsed = parse(token)
-        val keychain = checkNotNull(keychain) { "This Server has no keychain; set $tokenVariable in $envFile instead" }
-        check(installed()) { "Install $tool on the Server first: $install" }
-        verify(parsed)
+        val keychain = keychain ?: refuse("This Server has no keychain; set $tokenVariable in $envFile instead")
+        if (!installed()) refuse("Install $tool on the Server first: $install")
+        try {
+            verify(parsed)
+        } catch (e: ProcessFailed) {
+            throw SecretProviderRefused(e.message.orEmpty(), SecretProviderRefused.Reason.TokenRejected)
+        }
         keychain.write(parsed)
     }
 
     override suspend fun disconnect() {
         keychain?.delete()
-        check(env()[tokenVariable].isNullOrBlank()) { "Remove $tokenVariable from $envFile to disconnect" }
+        if (!env()[tokenVariable].isNullOrBlank()) refuse("Remove $tokenVariable from $envFile to disconnect")
         signOut()
     }
 
     protected suspend fun stored() = keychain?.read() ?: env()[tokenVariable]?.takeIf { it.isNotBlank() }
 
-    protected suspend fun token() = stored() ?: error("$name isn't connected; connect it with an access token")
+    protected suspend fun token() = stored() ?: refuse("$name isn't connected; connect it with an access token")
 
     /** [cli] with [args] and [env] added to its environment; fails when it isn't installed. */
     protected suspend fun exec(args: List<String>, env: Map<String, String> = emptyMap()): ProcessOutput = try {
         runProcess(listOf(cli) + args, env)
     } catch (e: IOException) {
-        throw IllegalStateException("Install $tool on the Server: $install", e)
+        throw SecretProviderRefused("Install $tool on the Server: $install", SecretProviderRefused.Reason.Unavailable).apply { initCause(e) }
     }
+
+    private fun refuse(message: String): Nothing = throw SecretProviderRefused(message, SecretProviderRefused.Reason.Unavailable)
 
     private suspend fun installed() = try {
         runProcess(listOf(cli, "--version")).ok

@@ -2,7 +2,10 @@ package kinuvo.server
 
 import arrow.core.raise.Raise
 import arrow.core.raise.context.raise
+import kinuvo.protocol.secret.SecretEntry
 import kinuvo.protocol.secret.SecretError
+import kinuvo.protocol.secret.SecretProviderStatus
+import kinuvo.server.plugin.SecretProviderRefused
 import kinuvo.server.plugin.SecretProvider
 import kinuvo.server.plugin.SecretResolver
 import kinuvo.server.plugin.Tool
@@ -90,6 +93,35 @@ class Secrets(val providers: List<SecretProvider> = emptyList(), private val ttl
 
     context(_: Raise<SecretError>)
     fun provider(scheme: String): SecretProvider = find(scheme) ?: raise(SecretError.UnknownProvider(scheme))
+
+    context(_: Raise<SecretError>)
+    suspend fun connect(scheme: String, token: String): SecretProviderStatus = provider(scheme).let { provider ->
+        refusing(token) { provider.connect(token) }
+        refresh()
+        provider.status()
+    }
+
+    context(_: Raise<SecretError>)
+    suspend fun disconnect(scheme: String): SecretProviderStatus = provider(scheme).let { provider ->
+        refusing { provider.disconnect() }
+        refresh()
+        provider.status()
+    }
+
+    context(_: Raise<SecretError>)
+    suspend fun browse(scheme: String, path: List<String>): List<SecretEntry> = provider(scheme).let { refusing { it.browse(path) } }
+
+    /** [block]'s result, or the provider's refusal as a declared error with [token] masked. */
+    context(_: Raise<SecretError>)
+    private suspend fun <T> refusing(token: String? = null, block: suspend () -> T): T = try {
+        block()
+    } catch (e: SecretProviderRefused) {
+        val message = token?.trim()?.takeIf { it.length >= MIN_REDACTED }?.let { e.message.orEmpty().replace(it, MASK) } ?: e.message.orEmpty()
+        raise(when (e.reason) {
+            SecretProviderRefused.Reason.Unavailable -> SecretError.Unavailable(message)
+            SecretProviderRefused.Reason.TokenRejected -> SecretError.TokenRejected(message)
+        })
+    }
 
     private fun find(scheme: String) = providers.firstOrNull { it.scheme == scheme }
 

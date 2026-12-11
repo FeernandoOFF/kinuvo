@@ -24,6 +24,7 @@ import kinuvo.protocol.secret.SecretOperations
 import kinuvo.protocol.secret.SecretProviderRef
 import kinuvo.protocol.secret.SecretProviderStatus
 import kinuvo.server.plugin.SecretProvider
+import kinuvo.server.plugin.SecretProviderRefused
 import kinuvo.protocol.knowledge.KnowledgeChangesParams
 import kinuvo.protocol.knowledge.KnowledgeChangeRef
 import kinuvo.protocol.knowledge.KnowledgeOperations
@@ -59,11 +60,16 @@ private class StoredSecretProvider : SecretProvider {
     override suspend fun status() = SecretProviderStatus(scheme, name, connected = stored != null)
     override suspend fun connect(token: String) {
         require(token.isNotBlank()) { "Paste the access token" }
-        check(token != "rejected") { "Rejected token $token" }
+        when (token) {
+            "no-cli" -> throw SecretProviderRefused("Install pass-cli first, not for $token", SecretProviderRefused.Reason.Unavailable)
+            "rejected" -> throw SecretProviderRefused("pass-cli turned down $token", SecretProviderRefused.Reason.TokenRejected)
+            "broken" -> error("Unexpected failure with $token")
+        }
         stored = token
     }
     override suspend fun disconnect() { stored = null }
-    override suspend fun browse(path: List<String>) = listOf(SecretEntry("Kinuvo"))
+    override suspend fun browse(path: List<String>) =
+        if (stored == null) throw SecretProviderRefused("Stored isn't connected", SecretProviderRefused.Reason.Unavailable) else listOf(SecretEntry("Kinuvo"))
 }
 
 private class WireErrorsTestFixture {
@@ -157,7 +163,7 @@ val WireErrorsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             }
         }
 
-        test("declared secret errors reach the client with their code and message, and provider failures never echo a token") {
+        test("declared secret errors reach the client with their code and message, and no failure echoes a token") {
             with(it) {
                 val provider = StoredSecretProvider()
                 val fixture = RuntimeFixture(secrets = Secrets(listOf(provider)))
@@ -169,9 +175,18 @@ val WireErrorsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertEquals(unknown, ask(SecretOperations.Disconnect, SecretProviderRef("nope")).error)
                     assertEquals(unknown, ask(SecretOperations.Browse, BrowseSecretsParams("nope")).error)
                     assertEquals(WireError(WireErrorCode.InvalidParams, "Paste the access token"), ask(SecretOperations.Connect, ConnectSecretsParams("pass", " ")).error)
-                    val failed = assertNotNull(ask(SecretOperations.Connect, ConnectSecretsParams("pass", "rejected")).error)
-                    assertEquals(WireErrorCode.Internal, failed.code)
-                    assertTrue(failed.message.startsWith("The Server failed (trace ") && "rejected" !in failed.message)
+                    assertEquals(WireError(WireErrorCode.Unavailable, "Stored isn't connected"), ask(SecretOperations.Browse, BrowseSecretsParams("pass")).error)
+                    val noCli = assertNotNull(ask(SecretOperations.Connect, ConnectSecretsParams("pass", "no-cli")).error)
+                    assertEquals(WireErrorCode.Unavailable, noCli.code)
+                    assertTrue(noCli.message == "Install pass-cli first, not for ••••" && "no-cli" !in noCli.message)
+                    val rejected = assertNotNull(ask(SecretOperations.Connect, ConnectSecretsParams("pass", "rejected")).error)
+                    assertEquals(WireErrorCode.InvalidParams, rejected.code)
+                    assertTrue(rejected.message == "pass-cli turned down ••••" && "rejected" !in rejected.message)
+                    val broken = assertNotNull(ask(SecretOperations.Connect, ConnectSecretsParams("pass", "broken")).error)
+                    assertEquals(WireErrorCode.Internal, broken.code)
+                    assertTrue(broken.message.startsWith("The Server failed (trace ") && "broken" !in broken.message)
+                    assertNull(provider.stored)
+                    assertTrue(ask(SecretOperations.Connect, ConnectSecretsParams("pass", "good")).ok)
                     assertTrue(ask(SecretOperations.Browse, BrowseSecretsParams("pass")).ok)
                 }
                 answers(management = false, fixture = fixture) { ask ->
@@ -179,7 +194,7 @@ val WireErrorsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         assertEquals(WireErrorReason.Management, ask(operation, params).error?.reason, operation.name)
                     }
                     assertEquals(WireErrorReason.Management, ask(SecretOperations.Connect, ConnectSecretsParams("pass", "tok")).error?.reason)
-                    assertNull(provider.stored)
+                    assertTrue(provider.stored == "good", "a refused connect leaves the token alone")
                 }
             }
         }

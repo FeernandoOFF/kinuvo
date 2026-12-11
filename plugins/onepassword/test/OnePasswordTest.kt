@@ -8,6 +8,7 @@ import de.infix.testBalloon.framework.core.testScope
 
 import kinuvo.testing.harness.TemporaryDirectories
 import kinuvo.server.plugin.Keychain
+import kinuvo.server.plugin.SecretProviderRefused
 import kinuvo.protocol.secret.SecretEntry
 import java.io.File
 import kotlin.test.assertEquals
@@ -81,7 +82,9 @@ val OnePasswordTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 with(it.testScope) {
                     val op = op()
                     assertFailsWith<IllegalArgumentException> { op.connect("not a token") }
-                    assertFailsWith<IllegalStateException> { op.connect("ops_bad") }
+                    val rejected = assertFailsWith<SecretProviderRefused> { op.connect("ops_bad") }
+                    assertEquals(SecretProviderRefused.Reason.TokenRejected, rejected.reason)
+                    assertFalse("ops_bad" in rejected.message.orEmpty())
                     assertNull(keychain.token)
                     op.connect(" ops_good ")
                     assertEquals("ops_good", keychain.token)
@@ -98,7 +101,10 @@ val OnePasswordTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val op = op(env = mapOf("OP_SERVICE_ACCOUNT_TOKEN" to "ops_good"), keychain = null)
                     assertEquals("hunter2", op.resolve("op://Kinuvo/GitHub/password", "r"))
                     assertTrue(File(dir, ".env").path in op.status().tokenStorage)
-                    assertTrue(File(dir, ".env").path in assertFailsWith<IllegalStateException> { op.disconnect() }.message!!)
+                    val held = assertFailsWith<SecretProviderRefused> { op.disconnect() }
+                    assertEquals(SecretProviderRefused.Reason.Unavailable, held.reason)
+                    assertTrue(File(dir, ".env").path in held.message!!)
+                    assertEquals(SecretProviderRefused.Reason.Unavailable, assertFailsWith<SecretProviderRefused> { op(keychain = null).connect("ops_good") }.reason)
                 }
             }
         }
@@ -123,6 +129,10 @@ val OnePasswordTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val status = op(cli = File(dir, "absent").path).status()
                     assertFalse(status.installed)
                     assertTrue("1password-cli" in status.detail)
+                    val missing = op(cli = File(dir, "absent").path)
+                    assertEquals(SecretProviderRefused.Reason.Unavailable, assertFailsWith<SecretProviderRefused> { missing.connect("ops_good") }.reason)
+                    keychain.token = "ops_good"
+                    assertEquals(SecretProviderRefused.Reason.Unavailable, assertFailsWith<SecretProviderRefused> { missing.browse(emptyList()) }.reason)
                 }
             }
         }
