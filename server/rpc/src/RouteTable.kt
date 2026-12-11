@@ -39,7 +39,7 @@ class RouteBuilder internal constructor() {
 
     /** Binds a catalog operation: the caller needs its declared capabilities, and [handler] may raise only its declared errors. */
     fun <P, R, E : OperationError> bind(operation: Unary<P, R, E>, ordered: Boolean = false, handler: suspend context(Raise<E>) Call.(P) -> R) =
-        add(operation.name, Route(Requirement.all(operation.capabilities), ordered) { call, request -> respond<P, R, E>(request, operation, { call.handler(it) }) })
+        add(operation.name, Route(Requirement.all(operation.capabilities), ordered) { call, request -> respond(request, operation) { call.handler(it) } })
 
     fun <P, R> route(method: Method<P, R>, requirement: Requirement, ordered: Boolean = false, handler: suspend context(Raise<ServerError>) Call.(P) -> R) =
         add(method.name, Route(requirement, ordered) { call, request -> respond(request, method) { call.handler(it) } })

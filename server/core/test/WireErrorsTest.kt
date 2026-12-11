@@ -12,7 +12,9 @@ import kinuvo.protocol.device.*
 import kinuvo.protocol.execution.ExposureGrant
 import kinuvo.protocol.execution.RemoteExecutionCall
 import kinuvo.server.execution.RemoteLinks
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kinuvo.protocol.knowledge.KnowledgeChangesParams
 import kinuvo.protocol.knowledge.KnowledgeOperations
@@ -129,11 +131,19 @@ val WireErrorsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             }
         }
 
-        test("a bound operation raises only its declared errors, sent by code") {
+        test("a bound operation sends only its declared errors, by phase") {
             with(it) {
                 var ran = 0
                 val routes = routes {
-                    bind(Probes.Find) { name -> ran++; if (name == "boom") error("Boom"); raise(ProbeError.Missing(name)) }
+                    bind(Probes.Find) { name ->
+                        ran++
+                        when (name) {
+                            "boom" -> error("Secret detail")
+                            "undeclared" -> throw ServerException(AgentError.OnlyAgent)
+                            "blank" -> require(false) { "Give a name" }
+                        }
+                        raise(ProbeError.Missing(name))
+                    }
                 }
                 answers(management = false, routes) { ask ->
                     assertEquals(WireErrorReason.Management, ask(Probes.Find, "x").error?.reason)
@@ -141,9 +151,15 @@ val WireErrorsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 }
                 answers(management = true, routes) { ask ->
                     assertEquals(WireError(WireErrorCode.NotFound, "No probe 'x'"), ask(Probes.Find, "x").error)
-                    assertEquals(WireError(WireErrorCode.Internal, "Boom"), ask(Probes.Find, "boom").error)
+                    listOf("boom", "undeclared").forEach { name ->
+                        val error = assertNotNull(ask(Probes.Find, name).error)
+                        assertEquals(WireErrorCode.Internal, error.code, name)
+                        val trace = assertNotNull((error.data as? JsonObject)?.get("traceId")?.jsonPrimitive?.content)
+                        assertEquals("The Server failed (trace $trace)", error.message)
+                    }
+                    assertEquals(WireError(WireErrorCode.InvalidParams, "Give a name"), ask(Probes.Find, "blank").error)
                     assertEquals(WireErrorCode.InvalidParams, ask(Method(Probes.Find.name, Int.serializer(), Unit.serializer()), 1).error?.code)
-                    assertEquals(2, ran)
+                    assertEquals(4, ran)
                 }
             }
         }
