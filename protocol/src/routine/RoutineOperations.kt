@@ -25,7 +25,9 @@ sealed class RoutineError(override val code: String, override val message: Strin
 object RoutineOperations : OperationFamily<RoutineError>(RoutineError, since = 9) {
     val List = query("routines.list", AgentRef.serializer(), ListSerializer(Routine.serializer()), Management)
     val Create = command("routine.create", CreateRoutineParams.serializer(), Routine.serializer(), Retry.Never, Management)
-    val Update = command("routine.update", UpdateRoutineParams.serializer(), Routine.serializer(), Retry.Idempotent, Management)
-    val Run = command("routine.run", RoutineParams.serializer(), Unit.serializer(), Retry.Idempotent, Management)
+    /** A replay can re-enable a one-shot Routine that already ran, with no next run. */
+    val Update = command("routine.update", UpdateRoutineParams.serializer(), Routine.serializer(), Retry.Never, Management)
+    /** A replay after the scheduler took the request starts another run. */
+    val Run = command("routine.run", RoutineParams.serializer(), Unit.serializer(), Retry.Never, Management)
     val Remove = command("routine.remove", RoutineParams.serializer(), Unit.serializer(), Retry.Idempotent, Management)
 }

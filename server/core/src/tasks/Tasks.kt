@@ -6,6 +6,7 @@ import arrow.core.raise.context.ensure
 import arrow.core.raise.context.raise
 import kinuvo.protocol.board.TaskError
 import kinuvo.server.plugin.ProviderTask
+import kinuvo.server.plugin.TaskAccessDenied
 import kinuvo.server.plugin.TaskApp
 import kinuvo.server.plugin.TaskChange
 import kinuvo.server.plugin.TaskProvider
@@ -180,7 +181,7 @@ class Tasks(
 
     context(_: Raise<TaskError>)
     suspend fun authorize(id: String): List<TaskListInfo> {
-        provider(id).authorize()
+        try { provider(id).authorize() } catch (e: TaskAccessDenied) { raise(TaskError.AccessDenied(e.message.orEmpty())) }
         return providerLists(id)
     }
 

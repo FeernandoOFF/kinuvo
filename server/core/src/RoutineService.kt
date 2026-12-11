@@ -9,6 +9,7 @@ import kinuvo.harness.Agent
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.routine.*
 import kinuvo.protocol.session.SessionId
+import kinuvo.server.routines.InvalidRoutine
 import kinuvo.server.routines.NEW_SESSIONS
 import kinuvo.server.routines.with
 
@@ -56,8 +57,8 @@ class RoutineService internal constructor(
         either<SessionError, Unit> { sessions.requireSession(agent.id, SessionId(id)) }.getOrElse { raise(RoutineError.NoSession(id)) }
     }
 
-    /** Params the schedule or the spec reject with `require` are the caller's to fix. */
+    /** Only what the spec or schedule rejects is the caller's to fix; a stored file or repository failing stays internal. */
     context(_: Raise<RoutineError>)
     private inline fun <A> valid(block: () -> A): A =
-        try { block() } catch (e: IllegalArgumentException) { raise(RoutineError.Invalid(e.message ?: "Invalid Routine")) }
+        try { block() } catch (e: InvalidRoutine) { raise(RoutineError.Invalid(e.message.orEmpty())) }
 }

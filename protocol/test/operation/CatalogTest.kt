@@ -103,7 +103,7 @@ val CatalogTest by testSuite {
     }
 
     test("task and routine errors carry the codes their type declares") {
-        val tasks = listOf(TaskError.NoTask("t"), TaskError.NoList("l", listOf("a", "b")), TaskError.NoProvider("p", listOf("local")), TaskError.NoAgent("a"), TaskError.NoLists, TaskError.Invalid("why"))
+        val tasks = listOf(TaskError.NoTask("t"), TaskError.NoList("l", listOf("a", "b")), TaskError.NoProvider("p", listOf("local")), TaskError.NoAgent("a"), TaskError.AccessDenied("allow it"), TaskError.NoLists, TaskError.Invalid("why"))
         assertEquals(TaskError.descriptor.codes, tasks.map { it.code }.toSet())
         assertEquals("No list 'l'; lists: a, b", tasks[1].message)
         val routines = listOf(RoutineError.NotFound("r"), RoutineError.NoAgent(kinuvo.protocol.agent.AgentId("a")), RoutineError.NoSession("s"), RoutineError.NoScheduler, RoutineError.Invalid("why"))

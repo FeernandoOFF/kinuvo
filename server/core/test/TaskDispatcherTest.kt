@@ -90,6 +90,25 @@ val TaskDispatcherTest by testSuite(testConfig = TestConfig.testScope(false)) {
             }
         }
 
+        test("replaying a reopen after the dispatcher moved the task on starts another run") {
+            with(it) {
+                val agent = harness.store.agents().single()
+                harness.store.saveConfig(agent, agent.config.copy(tools = emptyList()))
+                val task = harness.tasks.createOrThrow("Renew passport", assignee = AgentId("default"))
+                finish = false
+                suspend fun runOnce(sessions: Int) {
+                    dispatcher.tick()
+                    awaitCondition("run $sessions to finish") { harness.tasks.getOrThrow(task.id).let { t -> t.sessionIds.size == sessions && t.status == TaskStatus.Waiting && !runs.isActive(t.sessionIds.last()) } }
+                }
+                runOnce(1)
+
+                harness.tasks.updateOrThrow(task.id, status = TaskStatus.Todo)
+                runOnce(2)
+                harness.tasks.updateOrThrow(task.id, status = TaskStatus.Todo)
+                runOnce(3)
+            }
+        }
+
         test("failed runs keep partial replies in the session") {
             with(it) {
                 val agent = harness.store.agents().single()

@@ -28,6 +28,7 @@ import kinuvo.protocol.routine.RoutineParams
 import kinuvo.protocol.routine.RoutineSpec
 import kinuvo.protocol.routine.UpdateRoutineParams
 import kinuvo.server.plugin.ProviderTask
+import kinuvo.server.plugin.TaskAccessDenied
 import kinuvo.server.plugin.TaskApp
 import kinuvo.server.plugin.TaskChange
 import kinuvo.server.plugin.TaskList
@@ -188,6 +189,8 @@ val WireErrorsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     var lists = listOf(TaskList("inbox", "Inbox"))
                     override suspend fun lists() = lists
                     override suspend fun tasks(listId: String, includeDone: Boolean) = emptyList<ProviderTask>()
+                    var denied = false
+                    override suspend fun authorize() { if (denied) throw TaskAccessDenied("Enable Kinuvo in System Settings.") }
                     override suspend fun task(id: String): ProviderTask? = null
                     override suspend fun create(listId: String, title: String, notes: String, due: kotlinx.datetime.LocalDate?): ProviderTask = error("Not used")
                     override suspend fun update(taskId: String, change: TaskChange): ProviderTask = error("Not used")
@@ -209,6 +212,9 @@ val WireErrorsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 answers(management = true, fixture = fixture) { ask ->
                     assertEquals(WireError(WireErrorCode.NotFound, "No task provider 'nope'; available: local"), ask(TaskOperations.ProviderLists, TaskProviderRef("nope")).error)
                     assertEquals(WireError(WireErrorCode.NotFound, "No task provider 'nope'; available: local"), ask(TaskOperations.Authorize, TaskProviderRef("nope")).error)
+                    assertTrue(ask(TaskOperations.Authorize, TaskProviderRef("local")).ok)
+                    app.denied = true
+                    assertEquals(WireError(WireErrorCode.Forbidden, "Enable Kinuvo in System Settings."), ask(TaskOperations.Authorize, TaskProviderRef("local")).error)
                 }
                 answers(management = false, link = true, fixture = fixture) { ask ->
                     assertEquals(WireError(WireErrorCode.Forbidden, "Execution link does not allow this operation"), ask(TaskOperations.Lists, Unit).error)
@@ -234,8 +240,16 @@ val WireErrorsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertEquals(WireError(WireErrorCode.InvalidParams, "Give one of at, every or cron"), ask(RoutineOperations.Create, CreateRoutineParams(agent, RoutineSpec(name = "Brief", prompt = "Summarize"))).error)
                     assertEquals(WireError(WireErrorCode.InvalidParams, "name is required"), ask(RoutineOperations.Create, CreateRoutineParams(agent, RoutineSpec(prompt = "Summarize", every = "1h"))).error)
                     assertEquals(WireError(WireErrorCode.InvalidParams, "active hours must look like 08:00-22:00"), ask(RoutineOperations.Create, CreateRoutineParams(agent, spec.copy(activeHours = "late"))).error)
+                    assertEquals(WireError(WireErrorCode.InvalidParams, "Bad cron value 'FUNDAY'"), ask(RoutineOperations.Create, CreateRoutineParams(agent, RoutineSpec(name = "Brief", prompt = "Summarize", cron = "0 9 * * FUNDAY"))).error)
+                    assertEquals(WireError(WireErrorCode.InvalidParams, "Bad cron value 'FUNDAY'"), ask(RoutineOperations.Update, UpdateRoutineParams(agent, "heartbeat", RoutineSpec(cron = "0 9 * * FUNDAY"))).error)
                     val created = ask(RoutineOperations.Create, CreateRoutineParams(agent, spec))
                     assertTrue(created.ok, created.error?.message)
+                }
+                val broken = RuntimeFixture().apply { routineStorageFailure = SerializationException("Stored routines are broken") }
+                answers(management = true, fixture = broken) { ask ->
+                    val error = assertNotNull(ask(RoutineOperations.Create, CreateRoutineParams(agent, spec)).error)
+                    assertEquals(WireErrorCode.Internal, error.code)
+                    assertTrue("Stored routines" !in error.message)
                 }
                 answers(management = false, link = true) { ask ->
                     assertEquals(WireError(WireErrorCode.Forbidden, "Execution link does not allow this operation"), ask(RoutineOperations.List, AgentRef(agent)).error)

@@ -96,9 +96,13 @@ internal class RuntimeFixture(plugins: List<ServerPlugin> = emptyList(), private
         override val pushNotifications get() = push
     }
     private var savedRoutines = emptyList<Routine>()
+    var routineStorageFailure: Exception? = null
     val routines = Routines(object : RoutineRepository {
         override suspend fun get(agentId: AgentId) = savedRoutines
-        override suspend fun update(agentId: AgentId, transform: (List<Routine>) -> List<Routine>) = transform(savedRoutines).also { savedRoutines = it }
+        override suspend fun update(agentId: AgentId, transform: (List<Routine>) -> List<Routine>): List<Routine> {
+            routineStorageFailure?.let { throw it }
+            return transform(savedRoutines).also { savedRoutines = it }
+        }
     }, docs, defaultZone = { settings.timeZone }, clock = { 1000L })
     val artifactData = mutableMapOf<String, ArtifactData>()
     val artifacts = Artifacts(object : ArtifactRepository {

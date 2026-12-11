@@ -66,7 +66,7 @@ class Routines(
             )
         )
         validate(routine)
-        require(trigger !is Trigger.Once || trigger.at > now) { "The time is in the past" }
+        demand(trigger !is Trigger.Once || trigger.at > now) { "The time is in the past" }
         val saved = routine.rescheduled(now)
         lock.withLock { mutate(agent) { it + saved } }
         return saved
@@ -75,8 +75,8 @@ class Routines(
     /** A Routine from what the user wrote; [RoutineSpec.name], [RoutineSpec.prompt] and a schedule are required. */
     suspend fun create(agent: Agent, spec: RoutineSpec): Routine {
         val timeZone = spec.timeZone ?: defaultZone().id
-        val trigger = requireNotNull(spec.trigger(zone(timeZone))) { "Give one of at, every or cron" }
-        return create(agent, requireNotNull(spec.name) { "name is required" }, spec.prompt.orEmpty(), trigger, timeZone) { it.with(spec) }
+        val trigger = demandNotNull(spec.trigger(zone(timeZone))) { "Give one of at, every or cron" }
+        return create(agent, demandNotNull(spec.name) { "name is required" }, spec.prompt.orEmpty(), trigger, timeZone) { it.with(spec) }
     }
 
     /** Applies [transform] and reschedules when the schedule changed; null when there's no such Routine. */
@@ -108,10 +108,10 @@ class Routines(
     private fun Routine.rescheduled(now: Long) = copy(nextRunAt = if (enabled) Schedule.next(this, now) else null)
 
     private fun validate(r: Routine) {
-        require(r.name.isNotBlank()) { "name is required" }
-        require(r.heartbeat || r.prompt.isNotBlank()) { "prompt is required" }
+        demand(r.name.isNotBlank()) { "name is required" }
+        demand(r.heartbeat || r.prompt.isNotBlank()) { "prompt is required" }
         val zone = zone(r.timeZone)
-        r.activeHours?.let { h -> runCatching { h.contains(0, zone) }.getOrElse { throw IllegalArgumentException("active hours must be HH:mm-HH:mm") } }
+        r.activeHours?.let { h -> runCatching { h.contains(0, zone) }.getOrElse { throw InvalidRoutine("active hours must be HH:mm-HH:mm") } }
         Schedule.validate(r.trigger)
     }
 

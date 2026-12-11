@@ -52,7 +52,7 @@ object Schedule {
     fun validate(trigger: Trigger) {
         when (trigger) {
             is Trigger.Once -> Unit
-            is Trigger.Every -> require(trigger.minutes >= 1) { "every must be at least 1 minute" }
+            is Trigger.Every -> demand(trigger.minutes >= 1) { "every must be at least 1 minute" }
             is Trigger.Cron -> CronExpr(trigger.expr)
         }
     }
@@ -89,7 +89,7 @@ class CronExpr(expr: String) {
 
     init {
         val fields = expr.trim().split(Regex("\\s+"))
-        require(fields.size == 5) { "cron needs 5 fields (minute hour day month weekday), got '$expr'" }
+        demand(fields.size == 5) { "cron needs 5 fields (minute hour day month weekday), got '$expr'" }
         minutes = field(fields[0], 0, 59)
         hours = field(fields[1], 0, 23)
         days = field(fields[2], 1, 31)
@@ -134,18 +134,18 @@ class CronExpr(expr: String) {
 
     private fun field(text: String, min: Int, max: Int, names: List<String> = emptyList()): Set<Int> = text.split(",").flatMap { part ->
         val (range, step) = part.split("/").let { it[0] to (it.getOrNull(1)?.toIntOrNull() ?: 1) }
-        require(step >= 1) { "Bad step in '$part'" }
+        demand(step >= 1) { "Bad step in '$part'" }
         val (from, to) = when {
             range == "*" -> min to max
             "-" in range -> range.split("-").let { value(it[0], names, min) to value(it[1], names, min) }
             else -> value(range, names, min).let { it to if ("/" in part) max else it }
         }
-        require(from in min..max && to in min..max && from <= to) { "'$part' is out of range $min-$max" }
+        demand(from in min..max && to in min..max && from <= to) { "'$part' is out of range $min-$max" }
         (from..to step step).toList()
     }.toSet()
 
     private fun value(text: String, names: List<String>, min: Int): Int =
-        text.toIntOrNull() ?: names.indexOf(text.uppercase()).takeIf { it >= 0 }?.plus(min) ?: error("Bad cron value '$text'")
+        text.toIntOrNull() ?: names.indexOf(text.uppercase()).takeIf { it >= 0 }?.plus(min) ?: throw InvalidRoutine("Bad cron value '$text'")
 
     private companion object {
         val MONTHS = listOf("JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC")

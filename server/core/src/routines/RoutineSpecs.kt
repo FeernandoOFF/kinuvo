@@ -27,7 +27,7 @@ fun Routine.with(spec: RoutineSpec): Routine {
 
 /** The schedule [spec] gives, if any. */
 fun RoutineSpec.trigger(zone: TimeZone): Trigger? {
-    require(listOfNotNull(at, every, cron).size <= 1) { "Give only one of at, every or cron" }
+    demand(listOfNotNull(at, every, cron).size <= 1) { "Give only one of at, every or cron" }
     at?.let { return Trigger.Once(instant(it, zone)) }
     every?.let { return Trigger.Every(minutes(it)) }
     cron?.let { return Trigger.Cron(it.trim()) }
@@ -37,21 +37,21 @@ fun RoutineSpec.trigger(zone: TimeZone): Trigger? {
 const val NEW_SESSIONS = "new"
 
 internal fun zone(id: String): TimeZone =
-    try { TimeZone.of(id) } catch (e: IllegalTimeZoneException) { throw IllegalArgumentException("Unknown time zone '$id'") }
+    try { TimeZone.of(id) } catch (e: IllegalTimeZoneException) { throw InvalidRoutine("Unknown time zone '$id'") }
 
 private fun instant(text: String, zone: TimeZone): Long = runCatching { Instant.parse(text) }
     .recoverCatching { LocalDateTime.parse(text).toInstant(zone) }
-    .getOrElse { throw IllegalArgumentException("at must be an ISO date-time like 2026-05-01T09:00") }
+    .getOrElse { throw InvalidRoutine("at must be an ISO date-time like 2026-05-01T09:00") }
     .toEpochMilliseconds()
 
 private fun minutes(text: String): Long {
-    val match = requireNotNull(Regex("""(\d+)\s*([mhd])""").matchEntire(text.trim().lowercase())) { "every must look like 30m, 2h or 1d" }
+    val match = demandNotNull(Regex("""(\d+)\s*([mhd])""").matchEntire(text.trim().lowercase())) { "every must look like 30m, 2h or 1d" }
     val n = match.groupValues[1].toLong()
     return when (match.groupValues[2]) { "m" -> n; "h" -> n * 60; else -> n * 1440 }
 }
 
 private fun activeHours(text: String): ActiveHours? {
     if (text.isBlank() || text.equals("none", ignoreCase = true)) return null
-    val (start, end) = requireNotNull(text.split("-", "–").map { it.trim() }.takeIf { it.size == 2 }) { "active hours must look like 08:00-22:00" }
+    val (start, end) = demandNotNull(text.split("-", "–").map { it.trim() }.takeIf { it.size == 2 }) { "active hours must look like 08:00-22:00" }
     return ActiveHours(start, end)
 }
