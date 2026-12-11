@@ -1,7 +1,7 @@
 package kinuvo.testing.server
 
 import kinuvo.protocol.Frame
-import kinuvo.protocol.Method
+import kinuvo.protocol.RequestType
 import kinuvo.protocol.ProtocolJson
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -21,13 +21,13 @@ class RequestSpy {
 
     fun count(method: String) = requests.count { it.method == method }
 
-    fun count(method: Method<*, *>) = count(method.name)
+    fun count(method: RequestType<*, *>) = count(method.name)
 
-    fun <P> params(method: Method<P, *>): List<P> =
+    fun <P> params(method: RequestType<P, *>): List<P> =
         requests.filter { it.method == method.name }.map { ProtocolJson.decodeFromJsonElement(method.params, it.params) }
 
     /** Waits for at least [count] requests of [method], for requests still in flight when a test asserts. */
-    suspend fun await(method: Method<*, *>, count: Int = 1, timeoutMillis: Long = 5_000) {
+    suspend fun await(method: RequestType<*, *>, count: Int = 1, timeoutMillis: Long = 5_000) {
         withTimeout(timeoutMillis) { seen.first { requests -> requests.count { it.method == method.name } >= count } }
     }
 

@@ -5,7 +5,11 @@ import kinuvo.server.plugin.KnowledgeSource
 import kinuvo.server.plugin.NoteEdit
 import kinuvo.server.plugin.NoteFile
 import kinuvo.server.update
+import arrow.core.raise.Raise
+import arrow.core.raise.context.ensure
+import arrow.core.raise.context.raise
 import kinuvo.protocol.knowledge.KnowledgeChange
+import kinuvo.protocol.knowledge.KnowledgeError
 import kinuvo.protocol.knowledge.KnowledgeSchema
 import kinuvo.protocol.knowledge.Note
 import kinuvo.protocol.knowledge.NoteSummary
@@ -90,12 +94,13 @@ class Knowledge(
 
     suspend fun change(id: String) = changes.get(id)
 
-    /** Reverts a change, in the source it was made in, unless the note changed again since. */
+    /** Reverts a change, in the source it was made in, unless the note changed again since. Undoing it again returns the undone change, so a resent undo is safe. */
+    context(_: Raise<KnowledgeError>)
     suspend fun undo(changeId: String): KnowledgeChange = lock.withLock {
-        val change = changes.get(changeId) ?: error("No change '$changeId'")
-        check(!change.undone) { "Already undone" }
+        val change = changes.get(changeId) ?: raise(KnowledgeError.ChangeNotFound(changeId))
+        if (change.undone) return@withLock change
         val source = source
-        check(change.scope == source.scope) { "Switch Knowledge back to where this change was made before undoing it" }
+        ensure(change.scope == source.scope) { KnowledgeError.Moved }
         source.undo(change.undo)
         withContext(NonCancellable) { changes.markUndone(changeId) }
         change.copy(undone = true).also { notify(it) }

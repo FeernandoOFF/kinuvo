@@ -27,7 +27,7 @@ import kinuvo.testing.server.Scenario
 import kinuvo.testing.server.TestServer
 import kinuvo.testing.harness.ModelScript
 import kinuvo.protocol.FrameConnection
-import kinuvo.protocol.Method
+import kinuvo.protocol.RequestType
 import kinuvo.ui.KinuvoApp
 import kinuvo.ui.artifacts.LocalNativeViews
 import kinuvo.ui.design.LocalBackdropBlur
@@ -284,12 +284,12 @@ internal class AppTest(ui: ComposeUiTest, val server: TestServer, flow: String) 
     override fun diagnostics() = "requests seen: ${server.spy.methods}"
 
     /** Asserts the Server got exactly [count] requests of [method], waiting briefly for in-flight ones. */
-    suspend fun requests(method: Method<*, *>, count: Int) {
+    suspend fun requests(method: RequestType<*, *>, count: Int) {
         runCatching { until("${method.name} x$count", 3_000) { server.spy.count(method) == count } }
         assertEquals(count, server.spy.count(method), "requests of ${method.name}; ${diagnostics()}")
     }
 
-    suspend fun requestsAtLeast(method: Method<*, *>, count: Int = 1) {
+    suspend fun requestsAtLeast(method: RequestType<*, *>, count: Int = 1) {
         runCatching { until("${method.name} x$count+", 3_000) { server.spy.count(method) >= count } }
         assertTrue(server.spy.count(method) >= count, "requests of ${method.name}: ${server.spy.count(method)} < $count; ${diagnostics()}")
     }

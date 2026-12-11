@@ -1,5 +1,10 @@
 package kinuvo.server
 
+import kinuvo.protocol.knowledge.KnowledgeError
+import arrow.core.raise.context.raise
+import arrow.core.raise.context.ensure
+import arrow.core.raise.context.either
+import arrow.core.raise.Raise
 import kinuvo.server.plugin.ConfigurableProvider
 import kinuvo.server.plugin.ServerPlugin
 import kinuvo.server.plugin.NoPluginHost
@@ -154,9 +159,10 @@ internal class FileServerSettings(
     }
 
     /** Switches provider or Markdown folder (created if missing) from now on; what's already saved stays where it is. */
+    context(_: Raise<KnowledgeError>)
     override fun saveKnowledgeSettings(s: KnowledgeSettings): KnowledgeSetup {
         val (path, options) = checked(s)
-        s.conventions.keys.forEach(::knowledgeSource)
+        s.conventions.keys.forEach { known(it) }
         files.saveKnowledgeConfig(files.knowledgeConfig().copy(
             path = path, reflection = s.reflection, provider = s.provider, options = options,
             reflectionPrompt = s.reflectionPrompt?.trim()?.takeIf { it.isNotEmpty() && it != DEFAULT_REFLECTION_PROMPT },
@@ -169,9 +175,10 @@ internal class FileServerSettings(
 
     /** Reads the schema of the Knowledge [s] points at, without saving [s]. */
     override suspend fun testKnowledge(s: KnowledgeSettings): KnowledgeTestResult = try {
-        val (path, options) = checked(s)
-        val schema = knowledgeSource(s.provider).configured(options, files.knowledgeRoot(userHome, path)).schema()
-        KnowledgeTestResult("${schema.types.size} types, ${schema.properties.size} properties")
+        either { checked(s) }.fold({ KnowledgeTestResult(error = it.message) }) { (path, options) ->
+            val schema = knowledgeSource(s.provider).configured(options, files.knowledgeRoot(userHome, path)).schema()
+            KnowledgeTestResult("${schema.types.size} types, ${schema.properties.size} properties")
+        }
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -179,14 +186,21 @@ internal class FileServerSettings(
     }
 
     /** [s]'s folder and options, with unchanged secret options kept from the saved ones; fails on invalid ones. */
+    context(_: Raise<KnowledgeError>)
     private fun checked(s: KnowledgeSettings): Pair<String?, Map<String, String>> {
         val path = s.path?.trim()?.ifEmpty { null }
-        require(path == null || path.startsWith("/") || path.startsWith("~/")) { "Give an absolute folder, or one starting with ~/" }
+        ensure(path == null || path.startsWith("/") || path.startsWith("~/")) { KnowledgeError.InvalidSettings("Give an absolute folder, or one starting with ~/") }
         val old = files.knowledgeConfig().options
         val options = s.options.mapValues { (k, v) -> if (v == KnowledgeSettings.SECRET) old[k].orEmpty() else v.trim() }.filterValues { it.isNotEmpty() }
-        knowledgeSource(s.provider).checkOptions(options)
+        val source = known(s.provider)
+        // A provider's checkOptions is a plugin edge that rejects options with require.
+        try { source.checkOptions(options) } catch (e: IllegalArgumentException) { raise(KnowledgeError.InvalidSettings(e.message ?: "Invalid ${source.id} settings")) }
         return path to options
     }
+
+    context(_: Raise<KnowledgeError>)
+    private fun known(id: String) = knowledgeSources.firstOrNull { it.id == id }
+        ?: raise(KnowledgeError.InvalidSettings("No knowledge provider '$id'; available: ${knowledgeSources.joinToString { it.id }}"))
 
     override fun serviceSetup(kind: ServiceKind): ServiceSetup {
         val c = files.serviceConfig(kind)

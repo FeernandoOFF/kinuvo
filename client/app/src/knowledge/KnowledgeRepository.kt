@@ -32,15 +32,15 @@ class KnowledgeRepository(internal val connection: ConnectedServer) : ServerBoun
     override fun detach() { clear() }
 
     fun load() = scope.launch {
-        val loaded = catching { client?.call(Api.KnowledgeChanges, KnowledgeChangesParams(LIMIT)) }.getOrNull() ?: return@launch
+        val loaded = catching { client?.call(KnowledgeOperations.Changes, KnowledgeChangesParams(LIMIT)) }.getOrNull() ?: return@launch
         changes.value = loaded
     }
 
-    suspend fun search(query: String): List<NoteSummary> = call { it.call(Api.KnowledgeSearch, KnowledgeSearchParams(query)) }
+    suspend fun search(query: String): List<NoteSummary> = call { it.call(KnowledgeOperations.Search, KnowledgeSearchParams(query)) }
 
-    suspend fun note(ref: String): Note = call { it.call(Api.KnowledgeNote, NoteRef(ref)) }
+    suspend fun note(ref: String): Note = call { it.call(KnowledgeOperations.GetNote, NoteRef(ref)) }
 
-    suspend fun undo(changeId: String): KnowledgeChange = connection.run { call { it.call(Api.UndoKnowledgeChange, KnowledgeChangeRef(changeId)) }.also { put(it) } }
+    suspend fun undo(changeId: String): KnowledgeChange = connection.run { call { it.call(KnowledgeOperations.Undo, KnowledgeChangeRef(changeId)) }.also { put(it) } }
 
     private fun put(change: KnowledgeChange) {
         changes.update { all -> all?.let { (listOf(change) + it.filterNot { c -> c.id == change.id }).sortedByDescending { c -> c.at }.take(LIMIT) } }

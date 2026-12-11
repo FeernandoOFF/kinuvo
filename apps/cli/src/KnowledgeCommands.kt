@@ -16,7 +16,7 @@ private class SearchKnowledge : ServerCommand("search", "Find notes by title or 
     private val type by option("--type", help = "Only this note type (its key)")
 
     override suspend fun run() {
-        val found = session.call { client.call(Api.KnowledgeSearch, KnowledgeSearchParams(query, type)) }
+        val found = session.call { client.call(KnowledgeOperations.Search, KnowledgeSearchParams(query, type)) }
         echo(table(listOf("REF", "TYPE", "TITLE"), found.map { listOf(it.ref, it.type, it.title) }))
     }
 }
@@ -25,7 +25,7 @@ private class ShowNote : ServerCommand("show", "Show a note by ref or title.") {
     private val ref by argument("REF")
 
     override suspend fun run() {
-        val n = session.call { client.call(Api.KnowledgeNote, NoteRef(ref)) }
+        val n = session.call { client.call(KnowledgeOperations.GetNote, NoteRef(ref)) }
         echo("${n.title} (${n.type}), ref ${n.ref}")
         n.properties.forEach { (k, v) -> echo("$k: $v") }
         if (n.body.isNotBlank()) echo("\n${n.body.trim()}")
@@ -36,7 +36,7 @@ private class KnowledgeChanges : ServerCommand("changes", "List the latest chang
     private val limit by option("-n", "--limit").int().default(20)
 
     override suspend fun run() {
-        val changes = session.call { client.call(Api.KnowledgeChanges, KnowledgeChangesParams(limit)) }
+        val changes = session.call { client.call(KnowledgeOperations.Changes, KnowledgeChangesParams(limit)) }
         echo(table(listOf("ID", "WHEN", "BY", "CHANGE"), changes.map { c ->
             listOf(c.id.take(8), time(c.at, "UTC"), c.agentId?.value ?: "-", c.summary + if (c.undone) " (undone)" else "")
         }))
@@ -49,9 +49,9 @@ private class UndoChange : ServerCommand("undo", "Undo a change (give the ID or 
     override suspend fun run() {
         val undone = session.call {
             val full = if (id.length >= 36) id
-            else client.call(Api.KnowledgeChanges, KnowledgeChangesParams(200)).filter { it.id.startsWith(id) }.singleOrNull()?.id
+            else client.call(KnowledgeOperations.Changes, KnowledgeChangesParams(200)).filter { it.id.startsWith(id) }.singleOrNull()?.id
                 ?: error("No single recent change matches '$id'; give the full ID for older ones")
-            client.call(Api.UndoKnowledgeChange, KnowledgeChangeRef(full))
+            client.call(KnowledgeOperations.Undo, KnowledgeChangeRef(full))
         }
         echo("Undone: ${undone.summary}")
     }

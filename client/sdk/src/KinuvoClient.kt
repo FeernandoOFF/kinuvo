@@ -214,7 +214,7 @@ class KinuvoClient(
         return first.await()
     }
 
-    suspend fun <P, R> call(method: Method<P, R>, params: P): R = dispatchRequest(method, params)
+    suspend fun <P, R> call(method: RequestType<P, R>, params: P): R = dispatchRequest(method, params)
 
     suspend fun updateDeviceTools() = call(Api.DeviceTools, DeviceToolsParams(deviceTools()))
 
@@ -252,7 +252,7 @@ class KinuvoClient(
         scope.launch { runCatching { session?.close() } }.invokeOnCompletion { scope.cancel(); if (connection == null) http.close() }
     }
 
-    private suspend fun <P, R> dispatchRequest(method: Method<P, R>, params: P): R =
+    private suspend fun <P, R> dispatchRequest(method: RequestType<P, R>, params: P): R =
         if (method == Api.Connect) exchange(method, params) else {
             val connected = ready ?: throw DisconnectedException()
             connected.await()
@@ -262,7 +262,7 @@ class KinuvoClient(
             }
         }
 
-    private suspend fun <P, R> exchange(method: Method<P, R>, params: P): R {
+    private suspend fun <P, R> exchange(method: RequestType<P, R>, params: P): R {
         val ws = session ?: throw DisconnectedException("Not connected")
         val id = ids.incrementAndFetch().toString()
         val deferred = CompletableDeferred<Frame.Response>()

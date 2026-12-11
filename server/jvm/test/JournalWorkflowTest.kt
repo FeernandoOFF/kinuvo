@@ -98,7 +98,7 @@ val JournalWorkflowTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertTrue("Keep my writing." in updated && "Tomorrow's plans." in updated)
                     assertEquals(1, Regex("kinuvo-journal:start").findAll(updated).count())
                     assertTrue("35 min" in updated)
-                    harness.knowledge.undo(harness.knowledge.changes().first().id)
+                    harness.knowledge.undoOrThrow(harness.knowledge.changes().first().id)
                     assertEquals(created.body, harness.knowledge.find(created.ref)!!.body)
                 } finally { harness.close() }
             }
