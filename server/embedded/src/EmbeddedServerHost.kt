@@ -59,16 +59,15 @@ class EmbeddedServerHost(val runtime: ServerRuntime, val token: String) {
         /**
          * The first model provider, from [providers] then [plugins], runs the default Agent on a fresh install.
          * A [continuous] Server keeps running and scheduling Routines while its app is in the background.
-         * The Server owns [database]; without one it opens it in [home], which Android cannot do without a Context.
+         * [database] opens the database file in [home]; Android passes one bound to its Context.
          */
         suspend fun create(home: Path, providers: List<ModelProvider> = emptyList(), plugins: List<ServerPlugin> = emptyList(), modelSources: () -> List<ModelSource> = { emptyList() }, continuous: Boolean = false,
                            features: Set<ServerFeature> = setOf(ServerFeature.DeviceTools, ServerFeature.Computer),
                            peers: (PeerRegistry) -> PeerRegistry = { it }, executionFactory: ExecutionFactory? = null, forwarder: TailcatForwarder = UnsupportedTailcatForwarder,
-                           database: KinuvoDatabase? = null): EmbeddedServerHost {
+                           database: suspend (Path) -> KinuvoDatabase = { KinuvoDatabase.open(it.toString(), Dispatchers.IO) }): EmbeddedServerHost {
             val files = AgentFiles(home)
             val fresh = try { !files.config(AgentId("default")).exists() } catch (e: Throwable) {
                 ServerResources(plugins).close()
-                database?.close()
                 throw e
             }
             val dependencies = ServerInstallation.assemble(files, plugins = plugins, modelProviders = providers, modelSources = modelSources, database = database)

@@ -19,7 +19,6 @@ import kinuvo.server.store.*
 import kinuvo.server.tools.WebFetchTool
 import kinuvo.server.voice.OpenAICompatibleVoice
 import kinuvo.protocol.session.*
-import kotlin.coroutines.CoroutineContext
 import kotlin.time.Clock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -46,11 +45,10 @@ object ServerInstallation {
         secrets: Secrets = Secrets(),
         userHome: Path = files.home,
         clock: () -> Long = { Clock.System.now().toEpochMilliseconds() },
-        /** Opened in the Server home when null; the runtime owns and closes it either way. */
-        database: KinuvoDatabase? = null,
-        databaseContext: CoroutineContext = Dispatchers.IO,
+        /** Opens the database file in the Server home; the runtime owns and closes it. */
+        database: suspend (Path) -> KinuvoDatabase = { KinuvoDatabase.open(it.toString(), Dispatchers.IO) },
     ): RuntimeDependencies {
-        var opened = database
+        var opened: KinuvoDatabase? = null
         var http: HttpClient? = null
         var hosts: PluginHosts? = null
         var voice: OpenAICompatibleVoice? = null
@@ -58,7 +56,8 @@ object ServerInstallation {
         try {
             plugins.checkPluginInstances()
             checkModelSources(modelSources())
-            val kinuvoDatabase = opened ?: SystemFileSystem.createDirectories(files.home).let { KinuvoDatabase.open(Path(files.home, KinuvoDatabase.FILE_NAME).toString(), databaseContext) }.also { opened = it }
+            SystemFileSystem.createDirectories(files.home)
+            val kinuvoDatabase = database(Path(files.home, KinuvoDatabase.FILE_NAME)).also { opened = it }
             val installedStore = store ?: FileStore(files, clock)
             val docs = FileAgentDocs(files)
             val providers = object : AbstractList<ModelProvider>() {

@@ -109,7 +109,7 @@ internal class AndroidEmbeddedServer(private val context: Context) : EmbeddedSer
             val embedded = embeddedPlugins(home, browser + listOfNotNull(linux?.let { prootExecPlugin(it, AgentFiles(home)) }))
             EmbeddedServerHost.create(home, plugins = embedded.plugins, modelSources = embedded.modelSources, continuous = true, features = BUILT_IN_FEATURES, peers = { SharedPeers(it, auth) },
                 executionFactory = linux?.let { AcpExecutionFactory(launcher = prootAcpLauncher(it)) }, forwarder = Tailcat,
-                database = KinuvoDatabase.open(context, Path(home, KinuvoDatabase.FILE_NAME).toString(), Dispatchers.IO))
+                database = { KinuvoDatabase.open(context, it.toString(), Dispatchers.IO) })
                 .also {
                     server = it
                     sharingHost.restore()
