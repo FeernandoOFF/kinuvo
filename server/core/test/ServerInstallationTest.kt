@@ -10,6 +10,7 @@ import kinuvo.server.plugin.ServerPlugin
 import kinuvo.server.plugin.deleteTree
 import kinuvo.harness.builtin.plugin.*
 import kinuvo.server.plugin.*
+import kinuvo.server.storage.KinuvoDatabase
 import kinuvo.server.store.*
 import kinuvo.server.voice.VoiceConfig
 import kinuvo.server.voice.VoiceProviderConfig
@@ -21,6 +22,7 @@ import kotlin.test.*
 import kotlin.uuid.Uuid
 import kotlinx.datetime.TimeZone
 import kotlinx.io.files.Path
+import kotlinx.io.files.SystemFileSystem
 import kotlinx.io.files.SystemTemporaryDirectory
 
 private class ServerInstallationTestFixture {
@@ -44,6 +46,16 @@ val ServerInstallationTest by testSuite(testConfig = TestConfig.testScope(false)
                         assertNotNull(files.config().voice.synthesis)
                     } finally { dependencies.resources.close() }
                 }
+            }
+        }
+
+        test("opens the Kinuvo database in the home and closes it on shutdown") {
+            with(it) {
+                val dependencies = ServerInstallation.assemble(AgentFiles(home))
+                val database = assertNotNull(dependencies.database)
+                assertTrue(SystemFileSystem.exists(Path(home, KinuvoDatabase.FILE_NAME)))
+                dependencies.resources.close()
+                assertFalse(database.isOpen)
             }
         }
 

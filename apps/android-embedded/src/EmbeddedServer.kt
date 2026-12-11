@@ -20,6 +20,8 @@ import kinuvo.plugins.exec.prootLinux
 import kinuvo.harness.acp.AcpExecutionFactory
 import kinuvo.server.embedded.browserPlugins
 import kinuvo.server.store.AgentFiles
+import kinuvo.server.storage.KinuvoDatabase
+import kinuvo.server.storage.open
 import kinuvo.server.embedded.embeddedPlugins
 import kinuvo.server.NetworkSecurity
 import kinuvo.server.embedded.eraseEmbeddedServer
@@ -106,7 +108,8 @@ internal class AndroidEmbeddedServer(private val context: Context) : EmbeddedSer
             val linux = prootLinux(context)?.also { linux -> setup.launch { runCatching { linux.ensure() } } }
             val embedded = embeddedPlugins(home, browser + listOfNotNull(linux?.let { prootExecPlugin(it, AgentFiles(home)) }))
             EmbeddedServerHost.create(home, plugins = embedded.plugins, modelSources = embedded.modelSources, continuous = true, features = BUILT_IN_FEATURES, peers = { SharedPeers(it, auth) },
-                executionFactory = linux?.let { AcpExecutionFactory(launcher = prootAcpLauncher(it)) }, forwarder = Tailcat)
+                executionFactory = linux?.let { AcpExecutionFactory(launcher = prootAcpLauncher(it)) }, forwarder = Tailcat,
+                database = KinuvoDatabase.open(context, Path(home, KinuvoDatabase.FILE_NAME).toString(), Dispatchers.IO))
                 .also {
                     server = it
                     sharingHost.restore()

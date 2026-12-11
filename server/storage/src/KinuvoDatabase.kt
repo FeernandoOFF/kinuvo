@@ -11,7 +11,13 @@ import kotlin.coroutines.CoroutineContext
 
 /** The Server's operational state in one SQLite database; queries run on the context it is opened with. */
 class KinuvoDatabase internal constructor(internal val room: KinuvoRoomDatabase) : AutoCloseable {
-    override fun close() = room.close()
+    var isOpen = true
+        private set
+
+    override fun close() {
+        isOpen = false
+        room.close()
+    }
 
     companion object {
         const val FILE_NAME = "kinuvo.db"
