@@ -12,7 +12,7 @@ interface Routes {
     val methods: Set<String>
 
     /** What a caller needs for [method], or null when it has no route. */
-    fun capabilities(method: String): Set<Capability>?
+    fun requirement(method: String): Requirement?
 
     /** Whether the method must finish, in arrival order, before the connection reads the next request. */
     fun ordered(method: String): Boolean
@@ -28,12 +28,28 @@ val Caller.capabilities: Set<Capability>
         else -> setOf(Capability.Device)
     }
 
+/** What a route needs: every capability of at least one of [options]. */
+data class Requirement(val options: List<Set<Capability>>) {
+    init { require(options.isNotEmpty() && options.none { it.isEmpty() }) { "A route needs at least one capability" } }
+
+    fun allows(granted: Set<Capability>) = options.any(granted::containsAll)
+
+    operator fun contains(capability: Capability) = options.any { capability in it }
+
+    companion object {
+        fun all(capabilities: Set<Capability>) = Requirement(listOf(capabilities))
+
+        /** A paired Device or another Server's execution link, as for presence. */
+        val DeviceOrLink = Requirement(listOf(setOf(Capability.Device), setOf(Capability.Link)))
+    }
+}
+
 /**
  * Why a caller holding [granted] may not call [method], which needs [required] (null when it has no route), or null when it
  * may. A link hears only that it is restricted, and a Device without management access doesn't learn which methods exist.
  */
-fun refusal(granted: Set<Capability>, method: String, required: Set<Capability>?): AccessError? = when {
-    required != null && granted.containsAll(required) -> null
+fun refusal(granted: Set<Capability>, method: String, required: Requirement?): AccessError? = when {
+    required != null && required.allows(granted) -> null
     Capability.Link in granted -> AccessError.LinkRestricted
     Capability.Management !in granted && (required == null || Capability.Management in required) -> AccessError.ManagementRequired
     else -> AccessError.UnknownMethod(method)

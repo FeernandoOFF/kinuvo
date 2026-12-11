@@ -9,6 +9,11 @@ import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.agent.AgentRef
 import kinuvo.protocol.connection.*
 import kinuvo.protocol.device.*
+import kinuvo.protocol.execution.ExposureGrant
+import kinuvo.protocol.execution.RemoteExecutionCall
+import kinuvo.server.execution.RemoteLinks
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import kinuvo.protocol.knowledge.KnowledgeChangesParams
 import kinuvo.protocol.knowledge.KnowledgeOperations
 import kinuvo.protocol.operation.Capability
@@ -35,7 +40,7 @@ private object Probes : OperationFamily<ProbeError>(ProbeError, since = Protocol
 }
 
 private class WireErrorsTestFixture {
-    suspend fun answers(management: Boolean, routes: Routes = serverRoutes(), block: suspend (suspend (RequestType<*, *>, Any?) -> Frame.Response) -> Unit) {
+    suspend fun answers(management: Boolean, routes: Routes = serverRoutes(), link: Boolean = false, block: suspend (suspend (RequestType<*, *>, Any?) -> Frame.Response) -> Unit) {
         val requests = Channel<Frame>(Channel.UNLIMITED)
         val responses = Channel<Frame.Response>(Channel.UNLIMITED)
         val auth = object : PeerRegistry {
@@ -44,7 +49,9 @@ private class WireErrorsTestFixture {
             override fun toolDevices() = emptyList<ToolDevice>()
             override fun setTools(token: String, tools: Set<DeviceToolKind>) = "device"
         }
-        val runtime = ServerRuntime(RuntimeFixture().runtime(), auth, routes)
+        val links = RemoteLinks()
+        val token = if (link) links.grant(ExposureGrant("peer", setOf(AgentId("test")))) else "token"
+        val runtime = ServerRuntime(RuntimeFixture().runtime(), auth, routes, remoteLinks = links)
         val connection = object : FrameConnection {
             override val incoming = requests.receiveAsFlow()
             override suspend fun send(frame: Frame) { if (frame is Frame.Response) responses.send(frame) }
@@ -54,7 +61,7 @@ private class WireErrorsTestFixture {
             val serving = launch { runtime.serve(connection) }
             try {
                 withTimeout(10_000) {
-                    requests.send(Frame.Request("connect", Api.Connect.name, ProtocolJson.encodeToJsonElement(ConnectParams.serializer(), ConnectParams("device", token = "token"))))
+                    requests.send(Frame.Request("connect", Api.Connect.name, ProtocolJson.encodeToJsonElement(ConnectParams.serializer(), ConnectParams("device", token = token))))
                     assertTrue(responses.receive().ok)
                     var id = 0
                     block { method, params ->
@@ -91,15 +98,34 @@ val WireErrorsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             }
         }
 
-        test("catalog operations need their declared capabilities") {
+        test("each credential's access, frame by frame") {
             with(it) {
+                val management = WireError(WireErrorCode.Forbidden, MANAGEMENT_REQUIRED, buildJsonObject { put("reason", WireErrorReason.Management) })
+                val restricted = WireError(WireErrorCode.Forbidden, "Execution link does not allow this operation")
+                val nope = Method("nope", Unit.serializer(), Unit.serializer())
+                fun unknown(method: RequestType<*, *>) = WireError(WireErrorCode.NotFound, "Unknown method ${method.name}")
+                val presence = PresenceParams(active = true)
+                val remote = RemoteExecutionCall()
                 answers(management = false) { ask ->
+                    assertTrue(ask(Api.Presence, presence).ok)
                     assertTrue(ask(KnowledgeOperations.Changes, KnowledgeChangesParams()).ok)
-                    val refused = ask(KnowledgeOperations.Settings, Unit).error
-                    assertEquals(WireErrorCode.Forbidden, refused?.code)
-                    assertEquals(WireErrorReason.Management, refused?.reason)
+                    assertEquals(management, ask(KnowledgeOperations.Settings, Unit).error)
+                    assertEquals(unknown(Api.RemoteExecution), ask(Api.RemoteExecution, remote).error)
+                    assertEquals(management, ask(nope, Unit).error)
                 }
-                answers(management = true) { ask -> assertTrue(ask(KnowledgeOperations.Settings, Unit).ok) }
+                answers(management = true) { ask ->
+                    assertTrue(ask(Api.Presence, presence).ok)
+                    assertTrue(ask(KnowledgeOperations.Settings, Unit).ok)
+                    assertEquals(unknown(Api.RemoteExecution), ask(Api.RemoteExecution, remote).error)
+                    assertEquals(unknown(nope), ask(nope, Unit).error)
+                }
+                answers(management = false, link = true) { ask ->
+                    assertTrue(ask(Api.Presence, presence).ok)
+                    assertTrue(ask(Api.RemoteExecution, remote).ok)
+                    assertEquals(restricted, ask(KnowledgeOperations.Changes, KnowledgeChangesParams()).error)
+                    assertEquals(restricted, ask(KnowledgeOperations.Settings, Unit).error)
+                    assertEquals(restricted, ask(nope, Unit).error)
+                }
             }
         }
 

@@ -7,6 +7,7 @@ import de.infix.testBalloon.framework.core.testScope
 import kinuvo.protocol.Api
 import kinuvo.protocol.Method
 import kinuvo.protocol.operation.Catalog
+import kinuvo.server.Requirement
 import kinuvo.server.ServerRuntime
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -39,7 +40,7 @@ val RouteCompletenessTest by testSuite(testConfig = TestConfig.testScope(false))
         test("every catalog operation is bound with its declared capabilities") {
             with(it) {
                 val routes = serverRoutes()
-                Catalog.operations.forEach { op -> assertEquals(op.capabilities, routes.capabilities(op.name), op.name) }
+                Catalog.operations.forEach { op -> assertEquals(Requirement.all(op.capabilities), routes.requirement(op.name), op.name) }
             }
         }
 
