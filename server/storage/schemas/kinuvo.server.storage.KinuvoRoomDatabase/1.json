@@ -2,11 +2,11 @@
   "formatVersion": 1,
   "database": {
     "version": 1,
-    "identityHash": "3160b5542f1573517332c8063a1a1325",
+    "identityHash": "caae3ccc336042aba0a7e5aa838c930f",
     "entities": [
       {
         "tableName": "session_log",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`gseq` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `session_id` TEXT NOT NULL, `seq` INTEGER NOT NULL, `entry_id` TEXT NOT NULL, `type` TEXT NOT NULL, `run_id` TEXT, `body` TEXT)",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`gseq` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `session_id` TEXT NOT NULL, `seq` INTEGER NOT NULL, `entry_id` TEXT NOT NULL, `type` TEXT NOT NULL, `protocol_id` TEXT, `run_id` TEXT, `body` TEXT)",
         "fields": [
           {
             "fieldPath": "gseq",
@@ -37,6 +37,11 @@
             "columnName": "type",
             "affinity": "TEXT",
             "notNull": true
+          },
+          {
+            "fieldPath": "protocolId",
+            "columnName": "protocol_id",
+            "affinity": "TEXT"
           },
           {
             "fieldPath": "runId",
@@ -76,6 +81,17 @@
             "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_session_log_entry_id` ON `${TABLE_NAME}` (`entry_id`)"
           },
           {
+            "name": "index_session_log_session_id_type_protocol_id",
+            "unique": true,
+            "columnNames": [
+              "session_id",
+              "type",
+              "protocol_id"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_session_log_session_id_type_protocol_id` ON `${TABLE_NAME}` (`session_id`, `type`, `protocol_id`)"
+          },
+          {
             "name": "index_session_log_run_id",
             "unique": false,
             "columnNames": [
@@ -89,7 +105,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '3160b5542f1573517332c8063a1a1325')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'caae3ccc336042aba0a7e5aa838c930f')"
     ]
   }
 }
