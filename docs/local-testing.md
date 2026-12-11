@@ -92,6 +92,13 @@ The gallery writes PNGs to `client/ui/build/screens`. It is excluded from normal
 UI tests, `check`, and CI suites. Behavioral UI tests still write their own
 screenshots. Rendering a gallery is a visual aid, not a regression assertion.
 
+Some flow steps call `assertScreenshot` instead, comparing against a golden
+committed at `client/ui/test@jvm/screens/<name>.<os>.png` (CI's ubuntu is the
+source of truth; macOS and Linux render fonts differently, so goldens are kept
+per OS). `-Pkinuvo.screens.record=true` rewrites them instead of comparing; the
+`record-screens` GitHub Actions workflow runs that on ubuntu and uploads the
+result to commit.
+
 ## Standalone services and mobile apps
 
 An installed service runs its installed jar, not the source checkout. Build a new

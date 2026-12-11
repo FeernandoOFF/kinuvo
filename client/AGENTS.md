@@ -17,3 +17,4 @@
 
 - Shared behaviour: `./gradlew :client:app:jvmTest`. Compose rendering and end-to-end flows against the real in-process Server: `./gradlew :client:ui:jvmTest --tests 'kinuvo.ui.e2e.*'` (screenshots in `client/ui/build/screens/flows/`).
 - Tests that call `Dispatchers.setMain` tear down with `store.clearAndJoin()`, then close the `ConnectedServer`, then `Dispatchers.resetMain()`. A connection still finishing after `resetMain` leaks an error into a later test as `UncaughtExceptionsBeforeTest`.
+- A few flow steps call `assertScreenshot` instead of `screenshot`, checking the capture against a golden in `client/ui/test@jvm/screens/<name>.<os>.png` (CI's ubuntu is the source of truth; fonts render differently on macOS, so goldens are per OS). Rerecord with `./gradlew :client:ui:jvmTest --tests 'kinuvo.ui.e2e.*' -Pkinuvo.screens.record=true`, or run the `record-screens` workflow for Linux goldens and commit its artifact.

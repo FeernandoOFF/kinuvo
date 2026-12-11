@@ -18,7 +18,7 @@ val HomeFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
             openHome()
             tap("Board")
             await("Plan mobile tests")
-            screenshot("board")
+            assertScreenshot("board")
             tap("New task")
             tap("Renew passport")
             type("New mobile task")
@@ -38,6 +38,16 @@ val HomeFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
         }
     }
 
+    test("board in dark mode") {
+        appTest("board-dark", dark = true, scenario = { task("Plan mobile tests") }) {
+            pair()
+            openHome()
+            tap("Board")
+            await("Plan mobile tests")
+            assertScreenshot("board")
+        }
+    }
+
     test("knowledge searches and follows links") {
         appTest("knowledge", scenario = {
             note("human", "Fernando", "Maintains Kinuvo and Mockstro.")
@@ -46,7 +56,7 @@ val HomeFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
             pair()
             openHome()
             tap("Knowledge")
-            screenshot("knowledge")
+            assertScreenshot("knowledge")
             tap("Search people, projects, places…")
             type("Missing")
             requestsAtLeast(Api.KnowledgeSearch)
