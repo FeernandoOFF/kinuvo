@@ -1,23 +1,26 @@
 package kinuvo.server.rpc
 
+import arrow.core.raise.context.raise
 import kinuvo.protocol.Api
+import kinuvo.protocol.artifact.ArtifactError
+import kinuvo.protocol.artifact.ArtifactOperations
 import kinuvo.protocol.artifact.ArtifactState
 
-internal fun RouteBuilder.artifactRoutes() {
-    device(Api.Artifacts) { server.artifacts.list() }
-    device(Api.Artifact) { server.artifacts.get(it.id) }
-    device(Api.ArtifactFileList) { server.artifacts.files(it.id) }
-    device(Api.ArtifactFileRead) { server.artifacts.readFile(it.id, it.path, it.offset, it.length) }
-    handle(Api.SaveArtifact) { server.artifacts.replace(it.id, it.content) }
-    handle(Api.DeleteArtifact) { server.artifacts.delete(it.id) }
+internal fun RouteBuilder.artifactRoutes() = with(ArtifactOperations) {
+    bind(List) { server.artifacts.list() }
+    bind(Get) { server.artifacts.get(it.id) }
+    bind(Files) { server.artifacts.files(it.id) }
+    bind(ReadFile) { server.artifacts.readFile(it.id, it.path, it.offset, it.length) }
+    bind(Save) { server.artifacts.replace(it.id, it.content) }
+    bind(Delete) { server.artifacts.delete(it.id) }
     // Ordered, so a presenter's quick taps reach the other Devices in the order they were made.
-    device(Api.WatchArtifactState, ordered = true) {
+    bind(WatchState, ordered = true) {
         server.artifacts.get(it.id)
         ArtifactState(it.id, server.artifacts.states.watch(it.id, caller) { change -> caller.offer(Api.ArtifactStateChanged, change) })
     }
-    device(Api.UnwatchArtifactState, ordered = true) { server.artifacts.states.unwatch(it.id, caller) }
-    device(Api.SetArtifactState, ordered = true) {
-        check(server.artifacts.states.watching(it.id, caller)) { "Watch the artifact's state before setting it" }
+    bind(UnwatchState, ordered = true) { server.artifacts.states.unwatch(it.id, caller) }
+    bind(SetState, ordered = true) {
+        if (!server.artifacts.states.watching(it.id, caller)) raise(ArtifactError.NotWatching(it.id))
         server.artifacts.states.set(it.id, caller, it.state)
     }
 }
