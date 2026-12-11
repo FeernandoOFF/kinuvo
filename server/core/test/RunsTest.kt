@@ -20,10 +20,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
 import kotlin.test.*
 
 val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
-    test("joins waiting on factory open resume after replacement or failure", testConfig = TestConfig.testScope(true)) {
+    test("joins waiting on factory open resume once the run ends or its setup fails", testConfig = TestConfig.testScope(true)) {
         with(testScope) {
             val fixture = RuntimeFixture()
             val session = fixture.store.createSession(fixture.agent.id, "")
@@ -51,8 +53,10 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 opening.complete(Unit)
                 val result = start.await()
                 assertEquals(failOpen, result.isFailure)
-                withTimeout(1000) { join.await() }
+                testScheduler.advanceUntilIdle()
+                assertEquals(failOpen, join.isCompleted)
                 prompt.complete(Unit)
+                withTimeout(1000) { join.await() }
                 result.getOrNull()?.job?.join()
                 assertFalse(runs.isActive(session.id))
             }
@@ -190,6 +194,47 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 run.job.join()
                 assertEquals(if (stopAll && !composed) listOf(run.id) else emptyList(), interrupted, "stopAll=$stopAll composed=$composed")
             }
+        }
+    }
+
+    test("stopping every run while one is being admitted waits for that run's cleanup", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            val inner = kinuvo.server.store.InMemoryStore()
+            lateinit var runs: Runs
+            var stoppedAll: List<SessionEntry>? = null
+            val store = object : kinuvo.server.store.Store by inner {
+                override suspend fun appendAll(agentId: AgentId, sessionId: SessionId, entries: List<SessionEntry>): List<SessionEntry> {
+                    if (entries.any { it is SessionEntry.RunStarted }) {
+                        // stopAll runs while the admission write is in flight, before the run is dispatched.
+                        launch { runs.stopAll(); stoppedAll = inner.entries(agentId, sessionId) }
+                        yield()
+                    }
+                    return inner.appendAll(agentId, sessionId, entries)
+                }
+            }
+            val agent = RuntimeFixture().agent
+            val session = store.createSession(agent.id, "")
+            var prompts = 0
+            val factory = object : ExecutionFactory {
+                override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope) = object : ExecutionSession {
+                    override val capabilities = ExecutionCapabilities()
+                    override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance { prompts++; awaitCancellation() }
+                    override suspend fun cancel() {}
+                    override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
+                }
+            }
+            runs = Runs(SessionLog(store), this, factory)
+            val interrupted = mutableListOf<RunId>()
+            val done = mutableListOf<Boolean>()
+            val run = runs.start(agent, session.id, ExecutionInput("hi", submissionId = "sent"), onDone = { done += it }, onInterrupted = { interrupted += it })
+            run.job.join()
+            testScheduler.advanceUntilIdle()
+            val seen = assertNotNull(stoppedAll)
+            assertEquals(RunEndOutcome.Cancelled, seen.filterIsInstance<SessionEntry.RunEnded>().single().outcome)
+            assertEquals(0, prompts)
+            assertEquals(listOf(run.id), interrupted)
+            assertEquals(listOf(true), done)
+            assertTrue(runs.sessions().isEmpty())
         }
     }
 

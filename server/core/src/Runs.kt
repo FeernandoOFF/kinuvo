@@ -52,7 +52,18 @@ class Runs(private val log: SessionLog, private val scope: CoroutineScope, priva
     /** The run was stopped before its input was logged, so nothing ran; its onDone has been called. */
     class StoppedBeforeStart : IllegalStateException("Stopped before it started")
 
-    private val active = ConcurrentMutableMap<SessionId, Job>()
+    /**
+     * One run's handle from its reservation through its cleanup, changed under [active]'s lock: a cancel stops its
+     * admission or its run, whichever comes, and [done] completes once its cleanup is over.
+     */
+    private class Slot {
+        val done = Job()
+        var cancelled = false
+        var job: Job? = null
+        fun cancel() { cancelled = true; job?.cancel() }
+    }
+
+    private val active = ConcurrentMutableMap<SessionId, Slot>()
     /** The Routine behind each active run a Routine started, by Session. */
     private val routines = ConcurrentMutableMap<SessionId, RoutineRef>()
     /** Sessions whose run [stopAll] stopped, e.g. for shutdown, rather than a Stop of its own. */
@@ -96,7 +107,7 @@ class Runs(private val log: SessionLog, private val scope: CoroutineScope, priva
         onInterrupted: suspend (RunId) -> Unit = {},
     ): Run {
         // Reserve the Session before anything suspends, so two sends can't both start a run in it.
-        val reservation = Job()
+        val reservation = Slot()
         while (true) {
             val previous = active.block { runs ->
                 check(agent.id !in closed) { "Agent '${agent.id}' is being deleted" }
@@ -106,7 +117,7 @@ class Runs(private val log: SessionLog, private val scope: CoroutineScope, priva
                 previous
             }
             if (previous == null) break
-            previous.join()
+            previous.done.join()
         }
         // Counted from the reservation, while the session is still being opened; completing it releases the count once.
         val counted = Job().also { activity.update { a -> a.copy(runs = a.runs + 1) } }
@@ -126,14 +137,13 @@ class Runs(private val log: SessionLog, private val scope: CoroutineScope, priva
             val session = factory.open(BUILT_IN_HARNESS, builtInRegistration(agent), state, ExecutionBroker(state), scope)
             val runId = input.runId ?: RunId(Uuid.random().toString())
             val admitted = withContext(NonCancellable) {
-                if (!reservation.isActive) return@withContext false
+                if (active.block { reservation.cancelled }) return@withContext false
                 val model = log.storedSettings(agent.id, sessionId).model ?: agent.config.model
                 log.appendAll(agent.id, sessionId, listOf(SessionEntry.RunStarted(runId.value, kind.name.lowercase(), BUILT_IN_HARNESS.id, model = model)) + input.admission())
                 log.meterRun(sessionId)
                 true
             }
-            val job = active.block { runs ->
-                if (!admitted || runs[sessionId] != reservation) return@block null
+            val job = if (admitted) {
                 (input.kind as? RunKind.Routine)?.let { routines[sessionId] = it.turn.ref }
                 // Cancellation before dispatch must still enter the cleanup block.
                 scope.launch(start = CoroutineStart.ATOMIC) {
@@ -188,16 +198,14 @@ class Runs(private val log: SessionLog, private val scope: CoroutineScope, priva
                         }
                     }
                 }.also { job ->
-                    runs[sessionId] = job
-                    // Stopped after its input was logged: the run still ends through its own cleanup.
-                    if (!reservation.isActive) job.cancel()
-                    job.invokeOnCompletion { routines.remove(sessionId); active.removeExact(sessionId, job); counted.complete() }
+                    // A cancel that came after the admission check stops the run, which still ends through its cleanup.
+                    active.block { reservation.job = job; if (reservation.cancelled) job.cancel() }
+                    job.invokeOnCompletion { routines.remove(sessionId); active.removeExact(sessionId, reservation); counted.complete(); reservation.done.complete() }
                 }
-            } ?: withContext(NonCancellable) {
+            } else withContext(NonCancellable) {
                 active.block { interrupted.remove(sessionId) }
                 try { session.close() } finally {
                     try {
-                        if (admitted) log.appendAll(agent.id, sessionId, listOf(SessionEntry.RunEnded(runId.value, RunEndOutcome.Cancelled, log.meteredRun(sessionId))))
                         sink.publish(AgentEvent.RunFinished(runId, cancelled = true))
                         observers.cancelled(sessionId)
                         observers.ended(agent.id, sessionId, true, (log.completion(sessionId) as? AgentEvent.RunError)?.message)
@@ -209,9 +217,8 @@ class Runs(private val log: SessionLog, private val scope: CoroutineScope, priva
         } catch (e: Throwable) {
             active.removeExact(sessionId, reservation)
             counted.complete()
+            reservation.done.complete()
             throw e
-        } finally {
-            reservation.complete()
         }
     }
 
@@ -220,12 +227,14 @@ class Runs(private val log: SessionLog, private val scope: CoroutineScope, priva
     fun sessions(): Set<SessionId> = active.block { it.keys.toSet() }
 
     /** Waits for the active run in [sessionId], if any. */
-    suspend fun join(sessionId: SessionId) = active[sessionId]?.join()
+    suspend fun join(sessionId: SessionId) = active[sessionId]?.done?.join()
 
     /** Stops every run but those in [except], and waits for the stopped ones to save their partial output. */
     suspend fun stopAll(except: Set<SessionId> = emptySet()) {
-        val all = active.block { runs -> runs.filterKeys { id -> id !in except }.onEach { (id, job) -> if (!job.isCancelled) interrupted += id }.values.toSet() }
-        all.forEach { it.cancel() }
+        // Cancelled under the lock, so no run's admission slips between choosing it and stopping it.
+        val all = active.block { runs ->
+            runs.filterKeys { id -> id !in except }.onEach { (id, run) -> if (!run.cancelled) interrupted += id; run.cancel() }.values.map { it.done }
+        }
         all.joinAll()
     }
 }
