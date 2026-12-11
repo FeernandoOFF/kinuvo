@@ -1,5 +1,7 @@
 package kinuvo.server.jvm
 
+import kinuvo.sources.Sources
+import kinuvo.sources.system
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -105,7 +107,7 @@ val ServerClientTest by testSuite(testConfig = TestConfig.testScope(false)) {
     testFixture { ServerClientTestFixture() } closeWith { deleteTemporaryDirectories() } asContextForEach {
         test("harness accepts store interface") {
             with(it) {
-                val files = FileStore(AgentFiles(Path(home.path)))
+                val files = FileStore(AgentFiles(Path(home.path)), Sources.system())
                 val store = object : Store by files {}
                 val session = JvmAgentRuntime(Path(home.path), store).newSession(store.agents().single())
                 assertEquals(session.id, store.sessions(store.agents().single().id).single().id)

@@ -1,5 +1,7 @@
 package kinuvo.server
 
+import kinuvo.sources.Sources
+import kinuvo.sources.system
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -74,7 +76,7 @@ val SessionLogTest by testSuite(testConfig = TestConfig.testScope(false)) {
         val log = SessionLog(home.store)
         val id = log.createSession(agent, "").id
         log.updateDetails(agent, id, title = "Saved", favorite = true, settled = true)
-        assertTrue(SessionLog(FileStore(home.files)).page(agent, null, 10).sessions.single().settled)
+        assertTrue(SessionLog(FileStore(home.files, Sources.system())).page(agent, null, 10).sessions.single().settled)
 
         val run = RunId("run")
         log.publish(agent, id, AgentEvent.RunStarted(run))
@@ -87,14 +89,14 @@ val SessionLogTest by testSuite(testConfig = TestConfig.testScope(false)) {
         log.append(agent, id, SessionEntry.AssistantMessage("Finished"))
         log.publish(agent, id, AgentEvent.RunFinished(run))
 
-        val reopened = SessionLog(FileStore(home.files))
+        val reopened = SessionLog(FileStore(home.files, Sources.system()))
         val unread = reopened.page(agent, null, 10).sessions.single()
         assertTrue(unread.unread)
         assertTrue(unread.settled)
         assertTrue(unread.favorite)
         assertEquals("Saved", unread.title)
         reopened.updateDetails(agent, id, seen = true)
-        assertFalse(SessionLog(FileStore(home.files)).page(agent, null, 10).sessions.single().unread)
+        assertFalse(SessionLog(FileStore(home.files, Sources.system())).page(agent, null, 10).sessions.single().unread)
     }
 
     test("only reporting routine runs mark the session unread") {
@@ -525,7 +527,7 @@ val SessionLogTest by testSuite(testConfig = TestConfig.testScope(false)) {
             entries.indexOfFirst { it is SessionEntry.UserMessage && it.text == "second" })
 
         // A reconnect subscribes fresh, from a Server that may even have restarted; the entries must still be there.
-        val reopened = SessionLog(FileStore(home.files))
+        val reopened = SessionLog(FileStore(home.files, Sources.system()))
         assertEquals(entries.map { it.withWrittenAt(null) }, reopened.entries(agent, id).map { it.withWrittenAt(null) })
     }
 
@@ -570,7 +572,7 @@ val SessionLogTest by testSuite(testConfig = TestConfig.testScope(false)) {
         log.append(agent, external, SessionEntry.ToolCall(ToolCallId("c2"), "read", "{}"))
 
         // A fresh process: nothing can still be running, so any call still missing its result is orphaned.
-        val restarted = SessionLog(FileStore(home.files))
+        val restarted = SessionLog(FileStore(home.files, Sources.system()))
         restarted.recoverOrphanedToolCalls { it == external }
 
         val stuckResult = restarted.entries(agent, stuck).filterIsInstance<SessionEntry.ToolResult>().single()

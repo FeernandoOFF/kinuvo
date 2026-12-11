@@ -19,10 +19,9 @@ import kinuvo.server.store.*
 import kinuvo.server.tools.WebFetchTool
 import kinuvo.server.voice.OpenAICompatibleVoice
 import kinuvo.protocol.session.*
-import kotlin.time.Clock
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.IO
-import kotlin.uuid.Uuid
+import kinuvo.sources.Sources
+import kinuvo.sources.clockOf
+import kinuvo.sources.system
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import kotlinx.io.readByteArray
@@ -44,10 +43,14 @@ object ServerInstallation {
         modelSources: () -> List<ModelPolicy> = { emptyList() },
         secrets: Secrets = Secrets(),
         userHome: Path = files.home,
-        clock: () -> Long = { Clock.System.now().toEpochMilliseconds() },
+        sources: Sources = Sources.system(),
+        clock: () -> Long = { sources.clock.now().toEpochMilliseconds() },
         /** Opens the database file in the Server home; the runtime owns and closes it. */
-        database: suspend (Path) -> KinuvoDatabase = { KinuvoDatabase.open(it.toString(), Dispatchers.IO) },
+        database: suspend (Path) -> KinuvoDatabase = { KinuvoDatabase.open(it.toString(), sources.dispatchers.io) },
     ): RuntimeDependencies {
+        // `clock` is the long-standing seam most callers (and tests) override; folding it back into `sources`
+        // keeps FileStore's reading consistent with everyone else's, whichever of the two the caller customized.
+        val sources = sources.copy(clock = clockOf(clock))
         var opened: KinuvoDatabase? = null
         var http: HttpClient? = null
         var hosts: PluginHosts? = null
@@ -58,7 +61,7 @@ object ServerInstallation {
             checkModelSources(modelSources())
             SystemFileSystem.createDirectories(files.home)
             val kinuvoDatabase = database(Path(files.home, KinuvoDatabase.FILE_NAME)).also { opened = it }
-            val installedStore = store ?: FileStore(files, clock)
+            val installedStore = store ?: FileStore(files, sources)
             val docs = FileAgentDocs(files)
             val providers = object : AbstractList<ModelProvider>() {
                 private fun current() = (modelProviders + pairModelProviders(plugins, modelSources())).distinctBy { it.id }
@@ -91,7 +94,7 @@ object ServerInstallation {
                 override fun save(progress: Map<SessionId, Int>) = writeAtomically(files.reflections, Json.encodeToString(serializer, progress))
             }
             val serverId = Path(files.home, "server-id").let { file ->
-                file.readTextOrNull()?.trim()?.takeIf { it.isNotEmpty() } ?: Uuid.random().toString().also { writeAtomically(file, it) }
+                file.readTextOrNull()?.trim()?.takeIf { it.isNotEmpty() } ?: sources.ids.next().also { writeAtomically(file, it) }
             }
             return RuntimeDependencies(installedStore, docs, FileSkillRepository(files, userHome), FileTrustRules(files),
                 Routines(FileRoutineRepository(files), docs, defaultZone = { settings.timeZone }, clock = clock),
@@ -101,7 +104,7 @@ object ServerInstallation {
                     override fun get(id: String) = attachmentFiles.get(id)
                     override fun download(id: String) = attachmentFiles.download(id)
                     override fun bytes(attachment: Attachment) = attachmentFiles.bytes(attachment)
-                }, settings, secrets, progress, serverId, resources, providers, { catalog.list(it) }, { WebFetchTool(client, reader = it) }, files.traces.takeIf { files.config().tracing }, voiceProviders, clock, kinuvoDatabase)
+                }, settings, secrets, progress, serverId, resources, providers, { catalog.list(it) }, { WebFetchTool(client, reader = it) }, files.traces.takeIf { files.config().tracing }, voiceProviders, sources, clock, kinuvoDatabase)
         } catch (e: Throwable) {
             try { resources.close() } catch (cleanup: Throwable) { e.addSuppressed(cleanup) }
             throw e

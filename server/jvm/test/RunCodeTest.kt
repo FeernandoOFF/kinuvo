@@ -1,5 +1,7 @@
 package kinuvo.plugins.executor
 
+import kinuvo.sources.Sources
+import kinuvo.sources.system
 import kinuvo.plugins.executor.RunCodeTestFixture.FakeTool
 
 import de.infix.testBalloon.framework.core.testSuite
@@ -44,7 +46,7 @@ import kotlin.test.assertFailsWith
 
 private class RunCodeTestFixture {
     val files = AgentFiles(Path(SystemTemporaryDirectory, "kinuvo-test-${Random.nextLong().toULong().toString(16)}"))
-    val store = FileStore(files)
+    val store = FileStore(files, Sources.system())
 
     class FakeTool(name: String, override val risk: Risk, val output: (JsonObject) -> String) : Tool {
         val calls = mutableListOf<JsonObject>()

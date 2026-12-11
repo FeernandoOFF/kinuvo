@@ -1,5 +1,7 @@
 package kinuvo.server.jvm
 
+import kinuvo.sources.Sources
+import kinuvo.sources.system
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -126,7 +128,7 @@ val ReflectionReviewTest by testSuite(testConfig = TestConfig.testScope(false)) 
                 review.respond(agent, session, proposal.id, false)
                 review.respond(agent, session, proposal.id, false)
                 assertFailsWith<IllegalStateException> { review.respond(agent, session, proposal.id, true) }
-                val saved = FileStore(restarted.files).entries(agent.id, session).filterIsInstance<SessionEntry.ReflectionReview>().single()
+                val saved = FileStore(restarted.files, Sources.system()).entries(agent.id, session).filterIsInstance<SessionEntry.ReflectionReview>().single()
                 assertTrue(saved.writtenAt != null)
                 assertEquals(SessionEntry.ReflectionReview("p1", false, writtenAt = saved.writtenAt), saved)
 
