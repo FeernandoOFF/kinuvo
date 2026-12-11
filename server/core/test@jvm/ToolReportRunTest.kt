@@ -1,5 +1,6 @@
 package kinuvo.server
 
+import kinuvo.testing.fixedSources
 import kinuvo.testing.testClock
 
 import de.infix.testBalloon.framework.core.testSuite
@@ -42,6 +43,7 @@ val ToolReportRunTest by testSuite(testConfig = TestConfig.testScope(false)) {
             } }
             val service = ToolService(emptyList())
             val host = object : NativeHarnessHost {
+                override val sources = fixedSources()
                 override suspend fun run(agentId: AgentId, sessionId: SessionId, input: ExecutionInput) =
                     NativeRun(fixture.agent, fixture.store, ModelSelection(fixture.agent.config, null), service, service, profile = ModelProfile.of(ModelTier.Frontier))
                 override suspend fun reflection(agentId: AgentId, sessionId: SessionId): NativeReflection = error("No Reflection")

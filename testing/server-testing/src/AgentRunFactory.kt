@@ -18,6 +18,7 @@ import kinuvo.protocol.model.ModelTier
 import kinuvo.protocol.usage.RequestKind
 import kinuvo.protocol.session.SessionId
 import kinuvo.harness.ModelProfile
+import kinuvo.sources.Sources
 
 /** An [AgentRun] over a [ToolService] built from [tools] and the run's policy, for tests that exercise the whole path. */
 fun AgentRun(
@@ -39,7 +40,8 @@ fun AgentRun(
     routine: RoutineRun? = null,
     reports: ToolReports? = null,
     profile: ModelProfile = ModelProfile.of(ModelTier.Frontier),
+    sources: Sources = frozenSources(),
 ): AgentRun {
     val service = ToolService(tools, advertisedTools, approvals, questions, connects, attach, profile.resultLimits.maxItems, profile.tools.callsPerTurn, reports)
-    return AgentRun(agent, store, model, service, service, warnings, context, contextTokens, requestKind, tracing, traceSessionId, routine, profile)
+    return AgentRun(agent, store, model, service, service, sources, warnings, context, contextTokens, requestKind, tracing, traceSessionId, routine, profile)
 }

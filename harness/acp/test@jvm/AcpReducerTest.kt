@@ -2,6 +2,8 @@
 
 package kinuvo.harness.acp
 
+import kinuvo.sources.system
+import kinuvo.sources.Sources
 import kinuvo.harness.acp.AcpReducerTestFixture.Recording
 
 import de.infix.testBalloon.framework.core.testSuite
@@ -76,7 +78,7 @@ val AcpReducerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         withTimeout(10_000) {
                             val state = ExecutionState(SessionId("local"), sink = Recording())
                             val config = HarnessConnection("mock", "Mock", ExecutionConnection.Acp(listOf("/usr/bin/env", "python3", script.path)))
-                            val session = AcpExecutionFactory().open(config, AgentRegistration(AgentId("a"), "Agent", "mock", cwd = dir.path), state, ExecutionBroker(state), scope)
+                            val session = AcpExecutionFactory(Sources.system()).open(config, AgentRegistration(AgentId("a"), "Agent", "mock", cwd = dir.path), state, ExecutionBroker(state), scope)
                             try {
                                 val input = ExecutionInput("work", instructions = "context")
                                 assertFailsWith<ExecutionRejected> { session.prompt(input) }

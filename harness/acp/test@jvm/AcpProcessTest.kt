@@ -2,6 +2,8 @@
 
 package kinuvo.harness.acp
 
+import kinuvo.sources.system
+import kinuvo.sources.Sources
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -38,7 +40,7 @@ val AcpProcessTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 """.trimIndent())
                 try {
                     val result = withTimeout(10_000) {
-                        AcpExecutionFactory(probeTimeoutMillis = 1_000).probe(HarnessConnection("c", "Hung", ExecutionConnection.Acp(listOf("/usr/bin/env", "python3", script.toString()))))
+                        AcpExecutionFactory(Sources.system(), probeTimeoutMillis = 1_000).probe(HarnessConnection("c", "Hung", ExecutionConnection.Acp(listOf("/usr/bin/env", "python3", script.toString()))))
                     }
                     assertFalse(result.readiness.online)
                     assertEquals("unavailable", result.readiness.reasonCode)
@@ -71,7 +73,7 @@ val AcpProcessTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         AcpConnection.open(scope, ExecutionConnection.Acp(listOf("/usr/bin/env", "python3", script.toString()), mapOf("CODEX_HOME" to "/temporary-account")),
                             object : ElicitationHandler {
                                 override suspend fun createElicitation(request: CreateElicitationRequest): CreateElicitationResponse = error("Unexpected elicitation")
-                            }, { lost.complete(Unit) })
+                            }, { lost.complete(Unit) }, io = Sources.system().dispatchers.io)
                     }
                     connection.close()
                     withTimeout(10000) { lost.await() }

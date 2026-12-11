@@ -7,9 +7,8 @@ import kinuvo.protocol.usage.RequestKind
 import kinuvo.protocol.usage.RequestMetrics
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
-import kotlin.time.Clock
+import kinuvo.sources.Sources
 import kotlin.time.TimeSource
-import kotlin.uuid.Uuid
 import kotlinx.coroutines.currentCoroutineContext
 
 /** Request-local usage and timing, including complete calls collected from provider streams. */
@@ -27,6 +26,7 @@ class TokenUsageCapture : AbstractCoroutineContextElement(Key) {
 internal class ModelRequests(
     private val config: AgentConfig,
     private val kind: () -> RequestKind,
+    private val sources: Sources,
     private val save: suspend (RequestMetrics) -> Unit,
 ) {
     private var measurement: ModelMeasurement? = null
@@ -34,7 +34,7 @@ internal class ModelRequests(
     suspend fun start() {
         val capture = currentCoroutineContext()[TokenUsageCapture] ?: TokenUsageCapture()
         capture.input = null; capture.output = null; capture.reasoning = null; capture.cached = null; capture.cacheWrite = null; capture.completed = null
-        measurement = ModelMeasurement(config, kind(), capture)
+        measurement = ModelMeasurement(config, kind(), capture, sources)
     }
 
     fun frame(frame: StreamFrame) { measurement?.frame(frame) }
@@ -53,8 +53,8 @@ internal class ModelRequests(
     }
 }
 
-internal class ModelMeasurement(private val config: AgentConfig, private val kind: RequestKind, val capture: TokenUsageCapture) {
-    private val at = Clock.System.now().toEpochMilliseconds()
+internal class ModelMeasurement(private val config: AgentConfig, private val kind: RequestKind, val capture: TokenUsageCapture, private val sources: Sources) {
+    private val at = sources.clock.now().toEpochMilliseconds()
     private val start = TimeSource.Monotonic.markNow()
     private var first: Long? = null
 
@@ -70,7 +70,7 @@ internal class ModelMeasurement(private val config: AgentConfig, private val kin
 
     fun finish(success: Boolean): RequestMetrics {
         capture.recordFrame = null
-        return RequestMetrics(Uuid.random().toString(), at, kind, config.provider, config.model, config.reasoning,
+        return RequestMetrics(sources.ids.next(), at, kind, config.provider, config.model, config.reasoning,
             start.elapsedNow().inWholeMilliseconds, first, capture.input, capture.output, capture.cached, capture.cacheWrite, success && capture.completed != false,
             reasoningTokens = capture.reasoning)
     }

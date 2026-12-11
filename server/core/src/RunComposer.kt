@@ -107,6 +107,7 @@ class RunComposer internal constructor(
     private val routineApprovalWait: Duration,
     private val unmanagedModels: Boolean,
 ) : NativeHarnessHost {
+    override val sources get() = harness.sources
     private val store get() = harness.store
     private val docs get() = harness.docs
     private val skills get() = harness.skills

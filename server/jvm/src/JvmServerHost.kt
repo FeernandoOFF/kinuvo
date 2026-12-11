@@ -35,7 +35,7 @@ class JvmServerHost(val harness: JvmAgentRuntime, val auth: DeviceAuth = DeviceA
     private val links = remoteLinks(harness.files.home)
     val runtime: ServerRuntime = ServerRuntime(harness, auth, serverRoutes(), name,
         remoteLinks = links, remoteHarness = { RemoteExecutionFactory(links::link, harness.serverId, it, forwarder, links::tunnel) }, security = security, prepareAttachment = ::prepareAttachment, keepAwake = activity::hold,
-        executionRegistry = executionStorage.registry, executionFactory = McpExecutionFactory(AcpExecutionFactory(persistAttachment = ::persistExecutionAttachment, autoApprove = { registration, session, kind ->
+        executionRegistry = executionStorage.registry, executionFactory = McpExecutionFactory(AcpExecutionFactory(harness.sources, persistAttachment = ::persistExecutionAttachment, autoApprove = { registration, session, kind ->
             harness.composer.autoApproveHarness(registration.serverToolAgent(), session, kind)
         }), harness, mcpAccess, { mcpListener.url }), executionStorage = executionStorage, inboxJournal = FileInboxJournal(harness.files.home))
     private suspend fun persistExecutionAttachment(state: ExecutionState, data: AttachmentData) = runtime.persistExecutionAttachment(state, data)

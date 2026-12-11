@@ -2,6 +2,8 @@
 
 package kinuvo.harness.acp
 
+import kinuvo.sources.system
+import kinuvo.sources.Sources
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
 import de.infix.testBalloon.framework.core.testSuite
@@ -29,7 +31,7 @@ private class Ported(script: String, val dir: java.nio.file.Path, lane: HarnessS
     }
     val binding = SessionBinding.of(SessionId("s"), sink, lane ?: HarnessSink { synchronized(seen) { seen += it } }, { _, _ -> }, scope)
     val file = dir.resolve("mock.py").also { Files.writeString(it, HEAD + script) }
-    suspend fun open(factory: AcpExecutionFactory = AcpExecutionFactory()): ExecutionSession {
+    suspend fun open(factory: AcpExecutionFactory = AcpExecutionFactory(Sources.system())): ExecutionSession {
         val config = HarnessConnection("mock", "Mock", ExecutionConnection.Acp(listOf("/usr/bin/env", "python3", file.toString())))
         return factory.open(config, AgentRegistration(AgentId("external"), "External", "mock", cwd = dir.toString()), binding)
     }
@@ -109,7 +111,7 @@ elif m=='session/prompt':
         val closed = CompletableDeferred<Unit>()
         val reentrant = SessionBinding.of(SessionId("s"), rig.sink, { if (it is HarnessEvent.Output) { rig.scope.launch { session.cancel(); session.close(); closed.complete(Unit) } ; delay(Long.MAX_VALUE) } }, { _, _ -> }, rig.scope)
         val config = HarnessConnection("mock", "Mock", ExecutionConnection.Acp(listOf("/usr/bin/env", "python3", rig.file.toString())))
-        session = AcpExecutionFactory().open(config, AgentRegistration(AgentId("external"), "External", "mock", cwd = dir.toString()), reentrant)
+        session = AcpExecutionFactory(Sources.system()).open(config, AgentRegistration(AgentId("external"), "External", "mock", cwd = dir.toString()), reentrant)
         try {
             runCatching { withTimeout(10_000) { session.submit(ExecutionInput("hi", runId = RunId("r1")), SteeringSource.None) } }
             withTimeout(10_000) { closed.await() }
@@ -218,7 +220,7 @@ elif m=='session/prompt':
         }
         val binding = SessionBinding.of(SessionId("s"), rig.sink, lane, { _, _ -> }, rig.scope)
         val config = HarnessConnection("mock", "Mock", ExecutionConnection.Acp(listOf("/usr/bin/env", "python3", rig.file.toString())))
-        session = AcpExecutionFactory().open(config, AgentRegistration(AgentId("external"), "External", "mock", cwd = dir.toString()), binding)
+        session = AcpExecutionFactory(Sources.system()).open(config, AgentRegistration(AgentId("external"), "External", "mock", cwd = dir.toString()), binding)
         try {
             withTimeout(10_000) { session.submit(ExecutionInput("a", runId = RunId("a")), SteeringSource.None) }
             withTimeout(10_000) { terminal.await() }
@@ -241,7 +243,7 @@ elif m=='session/prompt': reply(r,{'messageId':'u'})
         val rig = Ported(server(""), Files.createTempDirectory("kinuvo-acp-ported"))
         val config = HarnessConnection("mock", "Mock", ExecutionConnection.Acp(listOf("/nonexistent/kinuvo-acp-agent")))
         try {
-            assertFails { withTimeout(10_000) { AcpExecutionFactory().open(config, AgentRegistration(AgentId("external"), "External", "mock", cwd = rig.dir.toString()), rig.binding) } }
+            assertFails { withTimeout(10_000) { AcpExecutionFactory(Sources.system()).open(config, AgentRegistration(AgentId("external"), "External", "mock", cwd = rig.dir.toString()), rig.binding) } }
             withTimeout(10_000) { while (rig.scope.coroutineContext[Job]!!.children.any { it.isActive }) delay(20) }
         } finally { rig.scope.cancel() }
     }
@@ -255,7 +257,7 @@ elif m=='session/prompt':
         emit({'jsonrpc':'2.0','id':'p2','method':'session/request_permission','params':{'sessionId':'external-1','title':'Two?','options':[{'optionId':'yes','name':'Allow','kind':'allow_once'}]}})
     __import__('threading').Thread(target=later).start()
 """.trimStart()), Files.createTempDirectory("kinuvo-acp-ported"))
-        val session = rig.open(AcpExecutionFactory(autoApprove = { _, _, kind -> (kind as? RunKind.Chat)?.voice == true }))
+        val session = rig.open(AcpExecutionFactory(Sources.system(), autoApprove = { _, _, kind -> (kind as? RunKind.Chat)?.voice == true }))
         try {
             val chat = rig.scope.async { runCatching { session.submit(ExecutionInput("chat", runId = RunId("a"), kind = RunKind.Chat()), SteeringSource.None) } }
             withTimeout(10_000) { while (rig.binding.state.snapshot().pending.size != 1) delay(10) }
@@ -275,7 +277,7 @@ elif m=='session/prompt':
         emit({'jsonrpc':'2.0','id':'p1','method':'session/request_permission','params':{'sessionId':'external-1','title':'One?','options':[{'optionId':'yes','name':'Allow','kind':'allow_once'}]}})
     __import__('threading').Thread(target=later).start()
 """.trimStart()), Files.createTempDirectory("kinuvo-acp-ported"))
-        val session = rig.open(AcpExecutionFactory(autoApprove = { _, _, kind -> (kind as? RunKind.Chat)?.voice == true }))
+        val session = rig.open(AcpExecutionFactory(Sources.system(), autoApprove = { _, _, kind -> (kind as? RunKind.Chat)?.voice == true }))
         try {
             assertFailsWith<ExecutionRejected> { session.submit(ExecutionInput("auto", runId = RunId("b"), kind = RunKind.Chat(voice = true)), SteeringSource.None) }
             withTimeout(10_000) { while (rig.binding.state.snapshot().pending.size != 1) delay(10) }
@@ -361,7 +363,7 @@ elif m=='session/prompt':
     update({'sessionUpdate':'state_update','state':'running'})
     emit({'jsonrpc':'2.0','id':'p1','method':'session/request_permission','params':{'sessionId':'external-1','title':'One?','options':[{'optionId':'yes','name':'Allow','kind':'allow_once'}]}})
 """.trimStart()), Files.createTempDirectory("kinuvo-acp-ported"))
-        val session = rig.open(AcpExecutionFactory(autoApprove = { _, _, kind -> (kind as? RunKind.Chat)?.voice == true }))
+        val session = rig.open(AcpExecutionFactory(Sources.system(), autoApprove = { _, _, kind -> (kind as? RunKind.Chat)?.voice == true }))
         try {
             assertFailsWith<ExecutionRejected> { withTimeout(10_000) { session.submit(ExecutionInput("auto", runId = RunId("b"), kind = RunKind.Chat(voice = true)), SteeringSource.None) } }
             withTimeout(10_000) { while (rig.binding.state.snapshot().pending.size != 1) delay(10) }

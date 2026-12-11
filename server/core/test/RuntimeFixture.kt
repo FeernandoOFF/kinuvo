@@ -1,6 +1,7 @@
 package kinuvo.server
 
 import arrow.core.raise.Raise
+import kinuvo.testing.fixedSources
 import kotlin.random.Random
 
 import kinuvo.testing.testClock
@@ -154,6 +155,6 @@ internal fun testRuntime(
 /** [Reflection.turn] run on the built-in harness's Reflection graph with [model]. */
 internal suspend fun Reflection.reflect(agent: Agent, model: AgentModel, sessionId: SessionId, entries: List<SessionEntry>, prompt: String = DEFAULT_REFLECTION_PROMPT, review: ReflectionRevision? = null, tracing: AgentTracing? = null): ReflectionResult {
     val run = turn(agent, sessionId, entries, prompt, review)
-    runReflection(run, agent, model, sessionId, tracing)
+    runReflection(run, agent, model, sessionId, tracing, fixedSources())
     return run.finish()
 }

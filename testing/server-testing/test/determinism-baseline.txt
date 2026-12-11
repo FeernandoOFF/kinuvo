@@ -65,13 +65,9 @@ client/ui/test@jvm/ProviderLoopbackTest.kt#Dispatchers.IO
 client/ui/test@jvm/ProviderLoopbackTest.kt#Socket
 client/ui/test@jvm/e2e/AppTest.kt#Dispatchers.Default
 client/ui/test@jvm/e2e/AppTest.kt#delay
-gateways/acp-agent/src/AcpServer.kt#Dispatchers.IO
 gateways/acp-agent/test/KinuvoAgentTest.kt#Dispatchers.Default
 gateways/acp-agent/test/KinuvoAgentTest.kt#delay
 gateways/kinuvo-mcp/test/McpAcpTest.kt#delay
-harness/acp/src@jvmAndAndroid/AcpConnection.kt#Dispatchers.IO
-harness/acp/src@jvmAndAndroid/AcpExecutionFactory.kt#Dispatchers.Default
-harness/acp/src@jvmAndAndroid/AcpInstall.kt#Dispatchers.IO
 harness/acp/test@jvm/AcpCancellationTest.kt#Dispatchers.Default
 harness/acp/test@jvm/AcpCancellationTest.kt#delay
 harness/acp/test@jvm/AcpCoordinatorTest.kt#Dispatchers.Default
@@ -81,7 +77,6 @@ harness/acp/test@jvm/AcpPortedTest.kt#Dispatchers.Default
 harness/acp/test@jvm/AcpPortedTest.kt#delay
 harness/acp/test@jvm/AcpProcessTest.kt#Dispatchers.Default
 harness/acp/test@jvm/AcpReducerTest.kt#Dispatchers.Default
-harness/builtin/src/ModelMeasurements.kt#Clock.System
 libs/diagnostics/src/CrashReports.kt#Clock.System
 libs/diagnostics/src/LogBundle.kt#Clock.System
 libs/diagnostics/src/LogWriter.kt#Clock.System
