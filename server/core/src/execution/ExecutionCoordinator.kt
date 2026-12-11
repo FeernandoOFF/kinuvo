@@ -178,6 +178,7 @@ class ExecutionCoordinator(
     private suspend fun admission(id: SessionId) = lock.withLock { admissions.getOrPut(id) { Mutex() } }
     /** The generation each Session's handoff prompt went to, until that native session shows it saw it. */
     private val handoffSent = mutableMapOf<SessionId, String>()
+    private fun clearHandoffSent(id: SessionId, generation: String): Boolean = handoffSent[id] == generation && handoffSent.remove(id) != null
     suspend fun currentStateOwner(state: ExecutionState): String = lock.withLock {
         states.entries.firstOrNull { it.value === state }?.let { records.getValue(it.key).agentId }?.value
             ?: error("Stale execution generation")
@@ -269,7 +270,7 @@ class ExecutionCoordinator(
         var written = TimeSource.Monotonic.markNow()
         suspend fun persist() { r = mutateIf(id, initial.generation) { r.copy(submissions = it.submissions, acceptedSubmissions = it.acceptedSubmissions, inputCheckpoint = it.inputCheckpoint, reportCheckpoint = it.reportCheckpoint, archived = it.archived, closed = it.closed, handoff = it.handoff) } ?: r; written = TimeSource.Monotonic.markNow() }
         // The native session saw the prompt carrying a handoff: never send it again, even after a drop and resume.
-        suspend fun handoffSeen() { if (lock.withLock { handoffSent.remove(id, initial.generation) }) r = mutateIf(id, initial.generation) { it.copy(handoff = null) } ?: r }
+        suspend fun handoffSeen() { if (lock.withLock { clearHandoffSent(id, initial.generation) }) r = mutateIf(id, initial.generation) { it.copy(handoff = null) } ?: r }
         val sink = object : ExecutionSink {
             override suspend fun publish(event: AgentEvent) {
                 if (event !is AgentEvent.ExecutionPhaseChanged) handoffSeen()
@@ -408,12 +409,12 @@ class ExecutionCoordinator(
                     val text = listOfNotNull(handoff?.text?.ifEmpty { null }, liveVoiceInstructions.takeIf { p.voice }, p.text).joinToString("\n\n")
                     if (handoff != null) lock.withLock { handoffSent[id] = state.generation }
                     val accepted = session.prompt(ExecutionInput(text, attachments, p.action, options = options))
-                    if (handoff != null) lock.withLock { handoffSent.remove(id, state.generation) }
+                    if (handoff != null) lock.withLock { clearHandoffSent(id, state.generation) }
                     if (lock.withLock { states[id] === state }) mutate(id) { current -> current.copy(submissions = current.submissions + (submission to accepted.messageId), acceptedSubmissions = current.acceptedSubmissions + submission,
                         handoff = if (handoff != null) null else current.handoff) }
                 } catch (e: Exception) {
                     withContext(NonCancellable) {
-                        lock.withLock { handoffSent.remove(id, state.generation) }
+                        lock.withLock { clearHandoffSent(id, state.generation) }
                         val rejected = e is ExecutionRejected && report != null
                         val broker = lock.withLock {
                             brokers[id]?.takeIf { states[id] === state && turns[id] === turn && !turn.finishing }
