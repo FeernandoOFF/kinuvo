@@ -8,7 +8,7 @@ Tiny or Base for transcription and Supertonic 3 for spoken replies, then select
 each part independently. Downloads never change the selected model automatically.
 Settings, model files, language and download progress belong to the selected
 Server and are shared by its paired Devices. Model inference currently requires
-a packaged Server on macOS (Apple silicon or Intel), Linux x64 or Windows x64.
+a packaged Server on macOS (Apple silicon), Linux x64 or Windows x64.
 Linux arm64 and mobile embedded Servers cannot run these downloaded models.
 
 Models live in `<Server home>/server-voice/models`; selections live in
