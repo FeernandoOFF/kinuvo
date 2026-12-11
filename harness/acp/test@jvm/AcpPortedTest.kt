@@ -1,0 +1,370 @@
+@file:OptIn(com.agentclientprotocol.annotations.UnstableApi::class)
+
+package kinuvo.harness.acp
+
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+import de.infix.testBalloon.framework.core.testSuite
+import kinuvo.harness.*
+import kinuvo.protocol.agent.AgentId
+import kinuvo.protocol.execution.*
+import kinuvo.protocol.session.*
+import kotlinx.coroutines.*
+import java.nio.file.Files
+import kotlin.test.*
+
+private const val HEAD = """
+import sys,json
+def emit(v): print(json.dumps(v),flush=True)
+def reply(r,result): emit({'jsonrpc':'2.0','id':r['id'],'result':result})
+def update(v): emit({'jsonrpc':'2.0','method':'session/update','params':{'sessionId':'external-1','update':v}})
+"""
+
+private class Ported(script: String, val dir: java.nio.file.Path, lane: HarnessSink? = null, publish: suspend (AgentEvent) -> Unit = {}) {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    val seen = mutableListOf<HarnessEvent>()
+    val sink = object : ExecutionSink {
+        override suspend fun publish(event: AgentEvent) { publish(event) }
+        override suspend fun commit(entries: List<SessionEntry>) {}
+    }
+    val binding = SessionBinding.of(SessionId("s"), sink, lane ?: HarnessSink { synchronized(seen) { seen += it } }, { _, _ -> }, scope)
+    val file = dir.resolve("mock.py").also { Files.writeString(it, HEAD + script) }
+    suspend fun open(factory: AcpExecutionFactory = AcpExecutionFactory()): ExecutionSession {
+        val config = HarnessConnection("mock", "Mock", ExecutionConnection.Acp(listOf("/usr/bin/env", "python3", file.toString())))
+        return factory.open(config, AgentRegistration(AgentId("external"), "External", "mock", cwd = dir.toString()), binding)
+    }
+    fun snapshot() = synchronized(seen) { seen.toList() }
+    suspend fun until(condition: (List<HarnessEvent>) -> Boolean) = withTimeout(10_000) { while (!condition(snapshot())) delay(10) }
+}
+
+private fun server(branches: String) = """
+for line in sys.stdin:
+    r=json.loads(line); m=r.get('method')
+    if m=='initialize': reply(r,{'protocolVersion':r['params']['protocolVersion'],'info':{'name':'mock','version':'1'},'capabilities':{'session':{'prompt':{}}}})
+    elif m=='session/new': reply(r,{'sessionId':'external-1'})
+""" + branches.trimEnd().lines().joinToString("\n") { "    $it" } + "\n"
+
+val AcpPortedTest by testSuite(testConfig = TestConfig.testScope(false)) {
+
+    test("a submitted turn reports start, output and one terminal under the requested id") {
+        val rig = Ported(server("""
+elif m=='session/prompt':
+    update({'sessionUpdate':'user_message','messageId':'u','content':r['params']['prompt']})
+    update({'sessionUpdate':'agent_message_chunk','messageId':'a','content':{'type':'text','text':'hello'}})
+    reply(r,{'messageId':'u'})
+    update({'sessionUpdate':'state_update','state':'idle','stopReason':'end_turn'})
+""".trimStart()), Files.createTempDirectory("kinuvo-acp-ported"))
+        val session = rig.open()
+        try {
+            withTimeout(10_000) { session.submit(ExecutionInput("hi", runId = RunId("r1")), SteeringSource.None) }
+            rig.until { events -> events.any { it is HarnessEvent.TurnTerminal } }
+            val events = rig.snapshot()
+            assertEquals(HarnessEvent.TurnStarted(RunId("r1")), events.first())
+            assertEquals(listOf(HarnessEvent.TurnTerminal(RunId("r1"), RunEndOutcome.Completed)), events.filterIsInstance<HarnessEvent.TurnTerminal>())
+            assertTrue(events.any { it is HarnessEvent.Commit })
+        } finally { session.close(); rig.scope.cancel() }
+    }
+
+    test("a cancelled turn ends once as cancelled") {
+        val rig = Ported(server("""
+elif m=='session/prompt':
+    update({'sessionUpdate':'agent_message_chunk','messageId':'a','content':{'type':'text','text':'working'}})
+    reply(r,{'messageId':'u'})
+elif m=='session/cancel': update({'sessionUpdate':'state_update','state':'idle','stopReason':'cancelled'})
+""".trimStart()), Files.createTempDirectory("kinuvo-acp-ported"))
+        val session = rig.open()
+        try {
+            withTimeout(10_000) { session.submit(ExecutionInput("hi", runId = RunId("r1")), SteeringSource.None) }
+            session.cancel()
+            rig.until { events -> events.any { it is HarnessEvent.TurnTerminal } }
+            delay(200)
+            assertEquals(listOf(RunEndOutcome.Cancelled), rig.snapshot().filterIsInstance<HarnessEvent.TurnTerminal>().map { it.outcome })
+        } finally { session.close(); rig.scope.cancel() }
+    }
+
+    test("a process that dies reports the loss and no terminal") {
+        val rig = Ported(server("""
+elif m=='session/prompt':
+    update({'sessionUpdate':'agent_message_chunk','messageId':'a','content':{'type':'text','text':'working'}})
+    sys.exit(1)
+""".trimStart()), Files.createTempDirectory("kinuvo-acp-ported"))
+        val session = rig.open()
+        try {
+            runCatching { withTimeout(10_000) { session.submit(ExecutionInput("hi", runId = RunId("r1")), SteeringSource.None) } }
+            rig.until { events -> events.any { it is HarnessEvent.Lost } }
+            val events = rig.snapshot()
+            assertEquals(1, events.count { it is HarnessEvent.Lost })
+            assertTrue(events.none { it is HarnessEvent.TurnTerminal })
+        } finally { session.close(); rig.scope.cancel() }
+    }
+
+    test("a lane that closes the session from emit doesn't deadlock it") {
+        val dir = Files.createTempDirectory("kinuvo-acp-ported")
+        val rig = Ported(server("""
+elif m=='session/prompt':
+    update({'sessionUpdate':'agent_message_chunk','messageId':'a','content':{'type':'text','text':'working'}})
+    reply(r,{'messageId':'u'})
+""".trimStart()), dir)
+        lateinit var session: ExecutionSession
+        val closed = CompletableDeferred<Unit>()
+        val reentrant = SessionBinding.of(SessionId("s"), rig.sink, { if (it is HarnessEvent.Output) { rig.scope.launch { session.cancel(); session.close(); closed.complete(Unit) } ; delay(Long.MAX_VALUE) } }, { _, _ -> }, rig.scope)
+        val config = HarnessConnection("mock", "Mock", ExecutionConnection.Acp(listOf("/usr/bin/env", "python3", rig.file.toString())))
+        session = AcpExecutionFactory().open(config, AgentRegistration(AgentId("external"), "External", "mock", cwd = dir.toString()), reentrant)
+        try {
+            runCatching { withTimeout(10_000) { session.submit(ExecutionInput("hi", runId = RunId("r1")), SteeringSource.None) } }
+            withTimeout(10_000) { closed.await() }
+        } finally { session.close(); rig.scope.cancel() }
+    }
+
+    test("a prompt the harness refuses is rejected and leaves the lane silent") {
+        val rig = Ported(server("""
+elif m=='session/prompt':
+    emit({'jsonrpc':'2.0','id':r['id'],'error':{'code':-32000,'message':'busy'}})
+""".trimStart()), Files.createTempDirectory("kinuvo-acp-ported"))
+        val session = rig.open()
+        try {
+            assertFailsWith<ExecutionRejected> { withTimeout(10_000) { session.submit(ExecutionInput("hi", runId = RunId("r1")), SteeringSource.None) } }
+            delay(200)
+            assertEquals(emptyList(), rig.snapshot())
+        } finally { session.close(); rig.scope.cancel() }
+    }
+
+    test("a second submit waits for the first and its refusal leaks nothing") {
+        val rig = Ported(server("""
+elif m=='session/prompt':
+    n=globals().get('n',0)+1; globals()['n']=n
+    if n==1:
+        update({'sessionUpdate':'agent_message_chunk','messageId':'a','content':{'type':'text','text':'one'}})
+        def late(r=r):
+            import time; time.sleep(0.4)
+            reply(r,{'messageId':'u'})
+            update({'sessionUpdate':'state_update','state':'idle','stopReason':'end_turn'})
+        __import__('threading').Thread(target=late).start()
+    else: emit({'jsonrpc':'2.0','id':r['id'],'error':{'code':-32000,'message':'busy'}})
+""".trimStart()), Files.createTempDirectory("kinuvo-acp-ported"))
+        val session = rig.open()
+        try {
+            val finished = java.util.concurrent.CopyOnWriteArrayList<String>()
+            val first = rig.scope.async { session.submit(ExecutionInput("a", runId = RunId("a")), SteeringSource.None).also { finished += "a" } }
+            delay(100)
+            val second = rig.scope.async { runCatching { session.submit(ExecutionInput("b", runId = RunId("b")), SteeringSource.None) }.also { finished += "b" } }
+            first.await()
+            assertTrue(second.await().isFailure)
+            assertEquals(listOf("a", "b"), finished.toList())
+            rig.until { events -> events.any { it is HarnessEvent.TurnTerminal } }
+            delay(200)
+            val events = rig.snapshot()
+            assertEquals(listOf(HarnessEvent.TurnTerminal(RunId("a"), RunEndOutcome.Completed)), events.filterIsInstance<HarnessEvent.TurnTerminal>())
+            assertTrue(events.none { it is HarnessEvent.TurnStarted && it.runId == RunId("b") })
+        } finally { session.close(); rig.scope.cancel() }
+    }
+
+    test("a failed open returns and closes the process though the lane never takes the loss") {
+        val dir = Files.createTempDirectory("kinuvo-acp-ported")
+        val pid = dir.resolve("pid")
+        val reached = CompletableDeferred<Unit>()
+        val released = CompletableDeferred<Unit>()
+        val rig = Ported("open('" + pid + "','w').write(str(__import__('os').getpid()))\n" + """
+for line in sys.stdin:
+    r=json.loads(line); m=r.get('method')
+    if m=='initialize': reply(r,{'protocolVersion':r['params']['protocolVersion'],'info':{'name':'mock','version':'1'},'capabilities':{'session':{'prompt':{}}}})
+    elif m=='session/new': emit({'jsonrpc':'2.0','id':r['id'],'error':{'code':-32000,'message':'no'}})
+""", dir, HarnessSink { reached.complete(Unit); try { awaitCancellation() } finally { released.complete(Unit) } })
+        try {
+            assertFalse(assertFails { withTimeout(10_000) { rig.open() } } is TimeoutCancellationException)
+            withTimeout(10_000) { reached.await() }
+            rig.scope.cancel()
+            withTimeout(10_000) { rig.scope.coroutineContext[Job]!!.join(); released.await() }
+            val handle = ProcessHandle.of(Files.readString(pid).trim().toLong())
+            withTimeout(10_000) { while (handle.isPresent && handle.get().isAlive) delay(20) }
+        } finally { rig.scope.cancel() }
+    }
+
+    test("a submit while the harness runs its own turn is rejected and that turn still ends on the lane") {
+        val rig = Ported(server("""
+elif m=='session/cancel': update({'sessionUpdate':'state_update','state':'idle','stopReason':'cancelled'})
+""".trimStart()).replace("reply(r,{'sessionId':'external-1'})", "reply(r,{'sessionId':'external-1'}); update({'sessionUpdate':'state_update','state':'running'}); update({'sessionUpdate':'agent_message_chunk','messageId':'h','content':{'type':'text','text':'busy'}})"), Files.createTempDirectory("kinuvo-acp-ported"))
+        val session = rig.open()
+        try {
+            rig.until { events -> events.any { it is HarnessEvent.Output } }
+            assertFailsWith<ExecutionRejected> { session.submit(ExecutionInput("hi", runId = RunId("r1")), SteeringSource.None) }
+            session.cancel()
+            rig.until { events -> events.any { it is HarnessEvent.TurnTerminal } }
+            val events = rig.snapshot()
+            assertEquals(listOf(null), events.filterIsInstance<HarnessEvent.TurnStarted>().map { it.runId })
+            assertEquals(listOf(RunEndOutcome.Cancelled), events.filterIsInstance<HarnessEvent.TurnTerminal>().map { it.outcome })
+        } finally { session.close(); rig.scope.cancel() }
+    }
+
+    test("a runner that submits from the coroutine draining the lane doesn't deadlock") {
+        val dir = Files.createTempDirectory("kinuvo-acp-ported")
+        val rig = Ported(server("""
+elif m=='session/prompt':
+    update({'sessionUpdate':'agent_message_chunk','messageId':'a','content':{'type':'text','text':'one'}})
+    def late(r=r):
+        import time; time.sleep(0.3)
+        reply(r,{'messageId':'u'})
+        update({'sessionUpdate':'state_update','state':'idle','stopReason':'end_turn'})
+    __import__('threading').Thread(target=late).start()
+""".trimStart()), dir)
+        lateinit var session: ExecutionSession
+        val reentered = CompletableDeferred<Unit>()
+        val terminal = CompletableDeferred<Unit>()
+        val lane = HarnessSink { event ->
+            if (event is HarnessEvent.TurnStarted && reentered.complete(Unit)) {
+                runCatching { session.submit(ExecutionInput("b", runId = RunId("b")), SteeringSource.None) }
+            }
+            if (event is HarnessEvent.TurnTerminal) terminal.complete(Unit)
+        }
+        val binding = SessionBinding.of(SessionId("s"), rig.sink, lane, { _, _ -> }, rig.scope)
+        val config = HarnessConnection("mock", "Mock", ExecutionConnection.Acp(listOf("/usr/bin/env", "python3", rig.file.toString())))
+        session = AcpExecutionFactory().open(config, AgentRegistration(AgentId("external"), "External", "mock", cwd = dir.toString()), binding)
+        try {
+            withTimeout(10_000) { session.submit(ExecutionInput("a", runId = RunId("a")), SteeringSource.None) }
+            withTimeout(10_000) { terminal.await() }
+        } finally { session.close(); rig.scope.cancel() }
+    }
+
+    test("a prompt accepted with only phase output still reaches the lane") {
+        val rig = Ported(server("""
+elif m=='session/prompt': reply(r,{'messageId':'u'})
+""".trimStart()), Files.createTempDirectory("kinuvo-acp-ported"))
+        val session = rig.open()
+        try {
+            withTimeout(10_000) { session.prompt(ExecutionInput("hi", runId = RunId("r1"))) }
+            rig.until { events -> events.any { it is HarnessEvent.TurnStarted } }
+            assertEquals(HarnessEvent.TurnStarted(RunId("r1")), rig.snapshot().first())
+        } finally { session.close(); rig.scope.cancel() }
+    }
+
+    test("a missing executable leaves nothing running") {
+        val rig = Ported(server(""), Files.createTempDirectory("kinuvo-acp-ported"))
+        val config = HarnessConnection("mock", "Mock", ExecutionConnection.Acp(listOf("/nonexistent/kinuvo-acp-agent")))
+        try {
+            assertFails { withTimeout(10_000) { AcpExecutionFactory().open(config, AgentRegistration(AgentId("external"), "External", "mock", cwd = rig.dir.toString()), rig.binding) } }
+            withTimeout(10_000) { while (rig.scope.coroutineContext[Job]!!.children.any { it.isActive }) delay(20) }
+        } finally { rig.scope.cancel() }
+    }
+
+    test("a run kind only applies once its turn is dispatched, not when it is refused") {
+        val rig = Ported(server("""
+elif m=='session/prompt':
+    emit({'jsonrpc':'2.0','id':'p1','method':'session/request_permission','params':{'sessionId':'external-1','title':'One?','options':[{'optionId':'yes','name':'Allow','kind':'allow_once'}]}})
+    def later():
+        import time; time.sleep(1.0)
+        emit({'jsonrpc':'2.0','id':'p2','method':'session/request_permission','params':{'sessionId':'external-1','title':'Two?','options':[{'optionId':'yes','name':'Allow','kind':'allow_once'}]}})
+    __import__('threading').Thread(target=later).start()
+""".trimStart()), Files.createTempDirectory("kinuvo-acp-ported"))
+        val session = rig.open(AcpExecutionFactory(autoApprove = { _, _, kind -> (kind as? RunKind.Chat)?.voice == true }))
+        try {
+            val chat = rig.scope.async { runCatching { session.submit(ExecutionInput("chat", runId = RunId("a"), kind = RunKind.Chat()), SteeringSource.None) } }
+            withTimeout(10_000) { while (rig.binding.state.snapshot().pending.size != 1) delay(10) }
+            val queued = rig.scope.async { runCatching { session.submit(ExecutionInput("auto", runId = RunId("b"), kind = RunKind.Chat(voice = true)), SteeringSource.None) } }
+            withTimeout(10_000) { while (rig.binding.state.snapshot().pending.size != 2) delay(10) }
+            chat.cancel(); queued.cancel()
+        } finally { session.close(); rig.scope.cancel() }
+    }
+
+    test("a refused prompt restores the run kind an adopted harness turn runs under") {
+        val rig = Ported(server("""
+elif m=='session/prompt':
+    update({'sessionUpdate':'state_update','state':'running'})
+    emit({'jsonrpc':'2.0','id':r['id'],'error':{'code':-32000,'message':'busy'}})
+    def later():
+        import time; time.sleep(0.5)
+        emit({'jsonrpc':'2.0','id':'p1','method':'session/request_permission','params':{'sessionId':'external-1','title':'One?','options':[{'optionId':'yes','name':'Allow','kind':'allow_once'}]}})
+    __import__('threading').Thread(target=later).start()
+""".trimStart()), Files.createTempDirectory("kinuvo-acp-ported"))
+        val session = rig.open(AcpExecutionFactory(autoApprove = { _, _, kind -> (kind as? RunKind.Chat)?.voice == true }))
+        try {
+            assertFailsWith<ExecutionRejected> { session.submit(ExecutionInput("auto", runId = RunId("b"), kind = RunKind.Chat(voice = true)), SteeringSource.None) }
+            withTimeout(10_000) { while (rig.binding.state.snapshot().pending.size != 1) delay(10) }
+        } finally { session.close(); rig.scope.cancel() }
+    }
+
+    test("concurrent prompts run one after the other") {
+        val rig = Ported(server("""
+elif m=='session/prompt':
+    n=globals().get('n',0)+1; globals()['n']=n
+    if n==1:
+        update({'sessionUpdate':'agent_message_chunk','messageId':'a','content':{'type':'text','text':'one'}})
+        def late(r=r):
+            import time; time.sleep(0.4)
+            reply(r,{'messageId':'u'})
+        __import__('threading').Thread(target=late).start()
+    else: emit({'jsonrpc':'2.0','id':r['id'],'error':{'code':-32000,'message':'busy'}})
+""".trimStart()), Files.createTempDirectory("kinuvo-acp-ported"))
+        val session = rig.open()
+        try {
+            val finished = java.util.concurrent.CopyOnWriteArrayList<String>()
+            val first = rig.scope.async { session.prompt(ExecutionInput("a", runId = RunId("a"))).also { finished += "a" } }
+            delay(100)
+            val second = rig.scope.async { runCatching { session.prompt(ExecutionInput("b", runId = RunId("b"))) }.also { finished += "b" } }
+            first.await(); second.await()
+            assertEquals(listOf("a", "b"), finished.toList())
+        } finally { session.close(); rig.scope.cancel() }
+    }
+
+    test("a failed open whose loss handling throws still finishes the lane") {
+        val dir = Files.createTempDirectory("kinuvo-acp-ported")
+        val rig = Ported("open('" + dir.resolve("pid") + "','w').write('x')\n" + """
+for line in sys.stdin:
+    r=json.loads(line); m=r.get('method')
+    if m=='initialize': reply(r,{'protocolVersion':r['params']['protocolVersion'],'info':{'name':'mock','version':'1'},'capabilities':{'session':{'prompt':{}}}})
+    elif m=='session/new': emit({'jsonrpc':'2.0','id':r['id'],'error':{'code':-32000,'message':'no'}})
+""", dir, publish = { event -> if (event is AgentEvent.ExecutionPhaseChanged && event.phase == ExecutionPhase.Lost) error("sink failed") })
+        try {
+            assertFalse(assertFails { withTimeout(10_000) { rig.open() } } is TimeoutCancellationException)
+            withTimeout(10_000) { while (rig.scope.coroutineContext[Job]!!.children.any { it.isActive }) delay(20) }
+        } finally { rig.scope.cancel() }
+    }
+
+    test("a close that is cancelled still closes the lane") {
+        val released = CompletableDeferred<Unit>()
+        val reached = CompletableDeferred<Unit>()
+        val rig = Ported(server("").replace("reply(r,{'sessionId':'external-1'})", "reply(r,{'sessionId':'external-1'}); update({'sessionUpdate':'state_update','state':'running'})"),
+            Files.createTempDirectory("kinuvo-acp-ported"), HarnessSink { reached.complete(Unit); try { awaitCancellation() } finally { released.complete(Unit) } })
+        val session = rig.open()
+        try {
+            withTimeout(10_000) { reached.await() }
+            val closing = rig.scope.launch(start = CoroutineStart.UNDISPATCHED) { session.close() }
+            closing.cancel()
+            withTimeout(10_000) { released.await() }
+        } finally { session.close(); rig.scope.cancel() }
+    }
+
+    test("a refusal that finds an interaction pending is still a rejection") {
+        val rig = Ported(server("""
+elif m=='session/prompt':
+    update({'sessionUpdate':'state_update','state':'running'})
+    emit({'jsonrpc':'2.0','id':'p1','method':'session/request_permission','params':{'sessionId':'external-1','title':'One?','options':[{'optionId':'yes','name':'Allow','kind':'allow_once'}]}})
+    import time; time.sleep(0.4)
+    emit({'jsonrpc':'2.0','id':r['id'],'error':{'code':-32000,'message':'busy'}})
+""".trimStart()), Files.createTempDirectory("kinuvo-acp-ported"))
+        val session = rig.open()
+        try {
+            assertFailsWith<ExecutionRejected> { withTimeout(10_000) { session.submit(ExecutionInput("hi", runId = RunId("r")), SteeringSource.None) } }
+            delay(200)
+            assertTrue(rig.snapshot().none { it is HarnessEvent.Output && it.runId == RunId("r") })
+        } finally { session.close(); rig.scope.cancel() }
+    }
+
+    for ((name, updates) in listOf(
+        "a refusal that arrives while idle" to "update({'sessionUpdate':'state_update','state':'running'}); update({'sessionUpdate':'state_update','state':'idle','stopReason':'end_turn'})",
+        "a refusal that arrives after a fresh harness turn began" to "update({'sessionUpdate':'state_update','state':'running'}); update({'sessionUpdate':'state_update','state':'idle','stopReason':'end_turn'}); update({'sessionUpdate':'state_update','state':'running'})",
+    )) test("$name is a rejection and restores the kind") {
+        val rig = Ported(server("""
+elif m=='session/prompt':
+    $updates
+    import time; time.sleep(0.3)
+    emit({'jsonrpc':'2.0','id':r['id'],'error':{'code':-32000,'message':'busy'}})
+    update({'sessionUpdate':'state_update','state':'running'})
+    emit({'jsonrpc':'2.0','id':'p1','method':'session/request_permission','params':{'sessionId':'external-1','title':'One?','options':[{'optionId':'yes','name':'Allow','kind':'allow_once'}]}})
+""".trimStart()), Files.createTempDirectory("kinuvo-acp-ported"))
+        val session = rig.open(AcpExecutionFactory(autoApprove = { _, _, kind -> (kind as? RunKind.Chat)?.voice == true }))
+        try {
+            assertFailsWith<ExecutionRejected> { withTimeout(10_000) { session.submit(ExecutionInput("auto", runId = RunId("b"), kind = RunKind.Chat(voice = true)), SteeringSource.None) } }
+            withTimeout(10_000) { while (rig.binding.state.snapshot().pending.size != 1) delay(10) }
+        } finally { session.close(); rig.scope.cancel() }
+    }
+}

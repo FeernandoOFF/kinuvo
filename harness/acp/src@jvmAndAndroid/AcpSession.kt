@@ -22,8 +22,10 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.util.Base64
 import kotlin.uuid.Uuid
 
@@ -39,8 +41,11 @@ class AcpSession internal constructor(
     private val cancelRequests: suspend () -> Unit,
     override val capabilities: ExecutionCapabilities,
     override val acceptsMcp: Boolean = false,
+    private val dispatched: (ExecutionInput) -> Unit = {},
+    private val refused: () -> Unit = {},
 ) : ExecutionSession {
     private val commands = Mutex()
+    private val submits = Mutex()
     private val sessions = MutableStateFlow(session)
     private var firstPrompt = previous == null
     private var mcp: McpServerDescriptor? = null
@@ -48,7 +53,7 @@ class AcpSession internal constructor(
     private val applied = mutableMapOf<String, String>()
     private val refusedSeen = mutableSetOf<Triple<String, String, String>>()
 
-    override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance = coroutineScope {
+    private suspend fun dispatch(input: ExecutionInput): ExecutionAcceptance = coroutineScope {
         if (sessions.value == null || input.mcp?.let { acceptsMcp && (it.url != mcp?.url || it.authorization != mcp?.authorization) } == true) {
             val id = sessions.value?.sessionId?.toString() ?: previous
             val next = if (id == null) connection.newSession(cwd, operations, input.mcp)
@@ -78,7 +83,8 @@ class AcpSession internal constructor(
         if (acceptsMcp) connection.offer(input.mcp)
         val content = input.content(capabilities)
         val response = commands.withLock {
-            reducer.submitted()
+            val dispatch = reducer.submitted(input.runId)
+            dispatched(input)
             val initial = firstPrompt
             val instructions = input.instructions?.takeIf { initial && it.isNotBlank() }
             firstPrompt = false
@@ -88,7 +94,8 @@ class AcpSession internal constructor(
                 try { connection.prompt(session, prompt) }
                 catch (e: JsonRpcException) {
                     commands.withLock {
-                        if (!reducer.rejected()) throw e
+                        if (!reducer.rejected(dispatch)) throw e
+                        refused()
                         firstPrompt = initial
                     }
                     throw ExecutionRejected(e.message, e)
@@ -97,6 +104,20 @@ class AcpSession internal constructor(
         }.await()
         state.accepted()
         ExecutionAcceptance((response as? JsonObject)?.string("messageId"))
+    }
+
+    override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance {
+        val lane = reducer.lane ?: return dispatch(input)
+        return submits.withLock {
+            try { dispatch(input).also { lane.release() } }
+            catch (e: Throwable) { withContext(NonCancellable) { lane.release() }; throw e }
+        }
+    }
+
+    /** Under a binding, the lane hears of the turn once it can no longer be rejected, and of its end; without one this is [prompt]. */
+    override suspend fun submit(input: ExecutionInput, steering: SteeringSource): ExecutionAcceptance {
+        if (reducer.lane == null) return super.submit(input, steering)
+        return prompt(input)
     }
 
     override suspend fun setOption(optionId: String, value: String): Boolean = commands.withLock {
