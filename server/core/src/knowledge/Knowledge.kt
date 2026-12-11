@@ -90,10 +90,10 @@ class Knowledge(
 
     suspend fun change(id: String) = changes.get(id)
 
-    /** Reverts a change, in the source it was made in, unless the note changed again since. */
+    /** Reverts a change, in the source it was made in, unless the note changed again since. Undoing it again returns the undone change, so a resent undo is safe. */
     suspend fun undo(changeId: String): KnowledgeChange = lock.withLock {
         val change = changes.get(changeId) ?: error("No change '$changeId'")
-        check(!change.undone) { "Already undone" }
+        if (change.undone) return@withLock change
         val source = source
         check(change.scope == source.scope) { "Switch Knowledge back to where this change was made before undoing it" }
         source.undo(change.undo)

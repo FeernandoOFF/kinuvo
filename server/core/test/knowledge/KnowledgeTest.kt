@@ -232,6 +232,8 @@ val KnowledgeTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     knowledge.undo(created.id)
                     assertNull(knowledge.find("Sam"))
                     assertTrue(knowledge.changes().all { it.undone })
+                    assertEquals(appended.copy(undone = true), knowledge.undo(appended.id))
+                    assertNull(knowledge.find("Sam"))
                 }
             }
         }
