@@ -12,14 +12,16 @@ import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.nullable
 import kotlinx.serialization.builtins.serializer
 
-/** Params that break a limit, such as too many subscriptions or a bad input batch, are `invalid_params` with a message for the user. */
+/** Params that are malformed, such as a bad input batch, are `invalid_params` with a message for the user; hitting the subscription cap is a [Conflict]. */
 sealed class ScreenError(override val code: String, override val message: String) : OperationError {
     data class NoComputer(val id: String) : ScreenError(WireErrorCode.NotFound, "No Computer '$id'")
     data class NoAgent(val id: AgentId) : ScreenError(WireErrorCode.NotFound, "No agent '$id'")
+    data class NoTab(val id: String) : ScreenError(WireErrorCode.NotFound, "No Browser tab '$id'")
     data object NoSubscription : ScreenError(WireErrorCode.NotFound, "Unknown Screen subscription")
     /** The control, frame or tab state the request was made against has changed; [reason] is worded for the user. */
     data class Conflict(val reason: String) : ScreenError(WireErrorCode.Conflict, reason)
     data object BrowserUnavailable : ScreenError(WireErrorCode.Unavailable, "Browser is unavailable on this Server")
+    data object BrowserDisabled : ScreenError(WireErrorCode.Unavailable, "Browser is disabled for this Agent")
     data object BrowserManaged : ScreenError(WireErrorCode.Unavailable, "Browser is managed by this Agent's harness and isn't available in Kinuvo")
 
     companion object : ErrorType<ScreenError>("screens", WireErrorCode.NotFound, WireErrorCode.Conflict, WireErrorCode.Unavailable)

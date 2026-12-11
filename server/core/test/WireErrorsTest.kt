@@ -21,6 +21,20 @@ import kinuvo.protocol.browser.BrowserOwner
 import kinuvo.protocol.execution.AgentRegistration
 import kinuvo.protocol.execution.ExecutionConnection
 import kinuvo.protocol.execution.HarnessConnection
+import kinuvo.protocol.browser.BrowserCommand
+import kinuvo.protocol.browser.BrowserFrame
+import kinuvo.protocol.browser.BrowserTab
+import kinuvo.protocol.plugin.PluginDefinition
+import kinuvo.protocol.screen.ScreenCapabilities
+import kinuvo.protocol.screen.ScreenDelivery
+import kinuvo.protocol.screen.ScreenOpen
+import kinuvo.protocol.screen.ScreenSample
+import kinuvo.server.plugin.BrowserService
+import kinuvo.server.plugin.BrowserTabNotFound
+import kinuvo.server.plugin.ScreenGate
+import kinuvo.server.plugin.ScreenSource
+import kinuvo.server.plugin.ServerPlugin
+import kotlinx.coroutines.flow.emptyFlow
 import kinuvo.protocol.screen.ScreenControlRequest
 import kinuvo.protocol.screen.ScreenFrameAck
 import kinuvo.protocol.screen.ScreenInfo
@@ -53,8 +67,34 @@ private object Probes : OperationFamily<ProbeError>(ProbeError, since = Protocol
     val Find = query("probe.find", String.serializer(), Unit.serializer(), Capability.Management)
 }
 
+private class BrowserOfTest : BrowserService {
+    private var check: suspend (BrowserOwner) -> Unit = {}
+    private val owner = BrowserOwner(AgentId("test"))
+    override fun authorize(check: suspend (BrowserOwner) -> Unit) { this.check = check }
+    override suspend fun owners() = listOf(owner)
+    override suspend fun tabs(owner: BrowserOwner): List<BrowserTab> { check(owner); return listOf(BrowserTab("live", AgentId("test"), "Page", "about:blank")) }
+    override suspend fun gate(owner: BrowserOwner, tabId: String) = when (tabId) {
+        "live" -> ScreenGate()
+        "broken" -> error("Plugin bug")
+        else -> throw BrowserTabNotFound(tabId)
+    }
+    override fun screen(owner: BrowserOwner, tabId: String) = object : ScreenSource {
+        override val ref = ScreenRef("browser", tabId, owner)
+        override val capabilities = ScreenCapabilities(ScreenDelivery.Continuous, setOf("tap"))
+        override fun frames(thumbnail: Boolean) = emptyFlow<ScreenSample>()
+    }
+    override fun openingGate(owner: BrowserOwner) = ScreenGate()
+    override suspend fun userCommand(command: BrowserCommand): BrowserFrame? { check(command.owner); return null }
+    override suspend fun command(command: BrowserCommand, user: Boolean): BrowserFrame? = null
+}
+
+private fun browserPlugin(browser: BrowserService) = object : ServerPlugin {
+    override val definition = PluginDefinition("test.wireerrorstest.browser", "Test")
+    override val browser = browser
+}
+
 private class WireErrorsTestFixture {
-    suspend fun answers(management: Boolean, routes: Routes = serverRoutes(), link: Boolean = false, devices: List<ToolDevice> = emptyList(), block: suspend (suspend (RequestType<*, *>, Any?) -> Frame.Response) -> Unit) {
+    suspend fun answers(management: Boolean, routes: Routes = serverRoutes(), link: Boolean = false, devices: List<ToolDevice> = emptyList(), runtimeFixture: RuntimeFixture = RuntimeFixture(), block: suspend (suspend (RequestType<*, *>, Any?) -> Frame.Response) -> Unit) {
         val requests = Channel<Frame>(Channel.UNLIMITED)
         val responses = Channel<Frame.Response>(Channel.UNLIMITED)
         val auth = object : PeerRegistry {
@@ -65,7 +105,7 @@ private class WireErrorsTestFixture {
         }
         val links = RemoteLinks()
         val token = if (link) links.grant(ExposureGrant("peer", setOf(AgentId("test")))) else "token"
-        val runtime = ServerRuntime(RuntimeFixture().runtime(), auth, routes, remoteLinks = links)
+        val runtime = ServerRuntime(runtimeFixture.runtime(), auth, routes, remoteLinks = links)
         val connection = object : FrameConnection {
             override val incoming = requests.receiveAsFlow()
             override suspend fun send(frame: Frame) { if (frame is Frame.Response) responses.send(frame) }
@@ -163,6 +203,20 @@ val WireErrorsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val registered = ask(Api.RegisterExternalAgent, AgentRegistration(AgentId("managed"), "Managed", "harness", cwd = "/work", remoteAgentId = "test"))
                     assertTrue(registered.ok, registered.error.toString())
                     assertEquals(WireError(WireErrorCode.Unavailable, "Browser is managed by this Agent's harness and isn't available in Kinuvo"), ask(ScreenOperations.List, BrowserOwner(AgentId("managed"))).error)
+                }
+            }
+        }
+
+        test("a disabled Browser is unavailable and a closed tab is not found, other plugin failures are internal") {
+            with(it) {
+                val owner = BrowserOwner(AgentId("test"))
+                val runtime = RuntimeFixture(listOf(browserPlugin(BrowserOfTest())))
+                answers(management = true, runtimeFixture = runtime) { ask ->
+                    val disabled = WireError(WireErrorCode.Unavailable, "Browser is disabled for this Agent")
+                    assertEquals(disabled, ask(ScreenOperations.List, owner).error)
+                    assertEquals(disabled, ask(ScreenOperations.Open, ScreenOpen(owner)).error)
+                    assertEquals(WireError(WireErrorCode.NotFound, "No Browser tab 'gone'"), ask(ScreenOperations.Watch, ScreenWatch(ScreenRef("browser", "gone", owner))).error)
+                    assertEquals(WireErrorCode.Internal, ask(ScreenOperations.Watch, ScreenWatch(ScreenRef("browser", "broken", owner))).error?.code)
                 }
             }
         }

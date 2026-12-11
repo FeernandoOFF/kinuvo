@@ -92,7 +92,7 @@ val CatalogTest by testSuite {
             (descriptors.keys - "screens.list").associateWith { Retry.Never },
             descriptors.filterValues { it.kind == OperationKind.Command }.mapValues { it.value.retry },
         )
-        val errors = listOf(ScreenError.NoComputer("x"), ScreenError.NoAgent(AgentId("x")), ScreenError.NoSubscription, ScreenError.Conflict("x"), ScreenError.BrowserUnavailable, ScreenError.BrowserManaged)
+        val errors = listOf(ScreenError.NoComputer("x"), ScreenError.NoAgent(AgentId("x")), ScreenError.NoSubscription, ScreenError.Conflict("x"), ScreenError.BrowserUnavailable, ScreenError.BrowserDisabled, ScreenError.BrowserManaged, ScreenError.NoTab("x"))
         assertEquals(setOf(WireErrorCode.NotFound, WireErrorCode.Conflict, WireErrorCode.Unavailable), errors.map { it.code }.toSet())
         assertTrue(errors.all { it.code in ScreenError.descriptor.codes })
     }

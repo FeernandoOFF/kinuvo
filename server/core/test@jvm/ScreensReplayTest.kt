@@ -15,9 +15,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlin.coroutines.CoroutineContext
 import kotlin.test.*
 
 private val owner = BrowserOwner(AgentId("test"))
@@ -27,12 +29,14 @@ private class FakeBrowser : BrowserService {
     val gates = mutableMapOf<String, ScreenGate>()
     val tabs = mutableListOf<BrowserTab>()
     val commands = mutableListOf<BrowserCommand>()
+    var failing: ((BrowserCommand) -> Unit)? = null
     override fun openingGate(owner: BrowserOwner) = opening
     override suspend fun gate(owner: BrowserOwner, tabId: String) = gates.getOrPut(tabId) { ScreenGate() }
     override suspend fun owners() = listOf(owner)
     override suspend fun tabs(owner: BrowserOwner) = tabs.toList()
     override suspend fun command(command: BrowserCommand, user: Boolean): BrowserFrame? = null
     override suspend fun userCommand(command: BrowserCommand): BrowserFrame? {
+        failing?.invoke(command)
         commands += command
         if (command.action != BrowserAction.Open) return null
         val tab = BrowserTab("tab${tabs.size + 1}", owner.agentId, "Page", "about:blank").also { tabs += it }
@@ -45,15 +49,35 @@ private class FakeBrowser : BrowserService {
     }
 }
 
-private class Replays(scope: CoroutineScope, val frames: Channel<ScreenFrame>) {
+private class Ready(val tab: ScreenInfo, val subscription: String, val ack: ScreenFrameAck) {
+    fun input(sequence: Long, vararg actions: ScreenAction, generation: Long = tab.control.generation) =
+        ScreenInputRequest(subscription, ScreenInput(ack, "10x10", generation, sequence, actions.toList()))
+}
+
+private class Replays(context: CoroutineContext, val frames: Channel<ScreenFrame>) {
+    private val job = Job()
+    private val scope = CoroutineScope(context + job)
+    private val budget = ScreenBudget()
+    private val connections = mutableListOf<Screens>()
     val browser = FakeBrowser()
-    val screens = Screens(Computers(SessionLog(RuntimeFixture().store)) { Broker() }, { browser }, {}, scope, { "phone" }, ScreenBudget(), { frames.trySend(it) }, {})
+    private val computers = Computers(SessionLog(RuntimeFixture().store)) { Broker() }
+    fun connect() = Screens(computers, { browser }, {}, scope, { "phone" }, budget, { frames.trySend(it) }, {}).also { connections += it }
+    val screens = connect()
+    suspend fun close() { connections.forEach { it.close("phone") }; job.cancelAndJoin() }
+    suspend fun ready(): Ready {
+        val tab = open()
+        val subscription = assertNotNull(raised { screens.watch(ScreenWatch(tab.ref)) }.getOrNull())
+        val frame = frames.receive()
+        val ack = ScreenFrameAck(frame.subscription, frame.epoch, frame.sequence)
+        assertTrue(raised { screens.ack(ack) }.isRight())
+        return Ready(tab, subscription.id, ack)
+    }
     suspend fun <A> raised(block: suspend context(arrow.core.raise.Raise<ScreenError>) () -> A) = either<ScreenError, A> { block() }
     suspend fun open(): ScreenInfo = assertNotNull(raised { screens.open("phone", ScreenOpen(owner)) }.getOrNull())
 }
 
 val ScreensReplayTest by testSuite(testConfig = TestConfig.testScope(true)) {
-    testFixture { Replays(CoroutineScope(currentCoroutineContext() + Job()), Channel(Channel.UNLIMITED)) } asContextForEach {
+    testFixture { Replays(currentCoroutineContext(), Channel(Channel.UNLIMITED)) } closeWith { close() } asContextForEach {
         test("a resent open opens another tab") {
             with(it) {
                 val first = open()
@@ -98,6 +122,43 @@ val ScreensReplayTest by testSuite(testConfig = TestConfig.testScope(true)) {
                 assertEquals(1, assertNotNull(raised { screens.input("phone", input) }.getOrNull()).applied)
                 assertFailsWith<IllegalArgumentException> { raised { screens.input("phone", input) } }
                 assertEquals(1, browser.commands.count { c -> c.action == BrowserAction.Click })
+            }
+        }
+
+        test("the subscription cap is a conflict, shared across connections, and frees with each release") {
+            with(it) {
+                val tab = open()
+                val ids = List(4) { assertNotNull(raised { screens.watch(ScreenWatch(tab.ref)) }.getOrNull()).id }
+                val other = connect()
+                val refused = raised { other.watch(ScreenWatch(tab.ref)) }.leftOrNull()
+                assertEquals(ScreenError.Conflict("Too many Screen subscriptions for this Device"), refused)
+                assertEquals(ScreenError.Conflict("Too many Screen subscriptions"), raised { screens.watch(ScreenWatch(tab.ref)) }.leftOrNull())
+                screens.unwatch(ids.first())
+                assertTrue(raised { other.watch(ScreenWatch(tab.ref)) }.isRight())
+            }
+        }
+
+        test("input stops before applying anything on a stale control or an out of range action") {
+            with(it) {
+                val ready = ready()
+                val tap = ScreenAction(ScreenActionKind.Tap, 1, 1)
+                assertIs<ScreenError.Conflict>(raised { screens.input("phone", ready.input(0, tap, generation = 99)) }.leftOrNull())
+                assertFailsWith<IllegalArgumentException> { raised { screens.input("phone", ready.input(0, tap, ScreenAction(ScreenActionKind.Tap, 50, 1))) } }
+                assertEquals(0, browser.commands.count { c -> c.action == BrowserAction.Click })
+            }
+        }
+
+        test("a backend failure before any action landed is an error, after one a partial outcome") {
+            with(it) {
+                val ready = ready()
+                val tap = ScreenAction(ScreenActionKind.Tap, 1, 1)
+                browser.failing = { error("Computer disconnected") }
+                assertFailsWith<IllegalStateException> { raised { screens.input("phone", ready.input(0, tap)) } }
+                var clicks = 0
+                browser.failing = { if (++clicks == 2) error("Computer disconnected") }
+                val partial = assertNotNull(raised { screens.input("phone", ready.input(1, tap, tap, tap)) }.getOrNull())
+                assertEquals(1, partial.applied)
+                assertNotNull(partial.message)
             }
         }
     }

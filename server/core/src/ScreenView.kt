@@ -45,22 +45,28 @@ class ScreenView(private val screen: ScreenRef, private val subscription: String
             checkScreen(pending?.geometry.let { it == null || it == input.geometry } && sent?.sample?.geometry.let { it == null || it == input.geometry }) { "Screen geometry changed" }
             require(input.sequence == nextInput && input.actions.size in 1..32) { "Invalid input sequence or batch size" }
             nextInput++
+            val sample = requireNotNull(displayed).sample
+            input.actions.forEach { action ->
+                action.x?.let { require(it in 0 until sample.width) }
+                action.y?.let { require(it in 0 until sample.height) }
+                action.toX?.let { require(it in 0 until sample.width) }
+                action.toY?.let { require(it in 0 until sample.height) }
+            }
             var applied = 0
             try {
                 input.actions.forEach { action ->
                     val control = gate.state.value
-                    check(control.holder == holder && control.generation == input.generation && !control.suspended && !control.draining) { "Control changed during input" }
-                    val sample = requireNotNull(displayed).sample
-                    action.x?.let { require(it in 0 until sample.width) }
-                    action.y?.let { require(it in 0 until sample.height) }
-                    action.toX?.let { require(it in 0 until sample.width) }
-                    action.toY?.let { require(it in 0 until sample.height) }
+                    checkScreen(control.holder == holder && control.generation == input.generation && !control.suspended && !control.draining) { "Control changed during input" }
                     apply(action)
                     applied++
                 }
                 ScreenInputResult(applied)
             } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { ScreenInputResult(applied, "Input stopped; the next action's outcome may be unknown. Observe before continuing.") }
+            catch (e: Exception) {
+                // Nothing applied means nothing to report: a conflict or backend failure is the call's own error.
+                if (applied == 0) throw e
+                ScreenInputResult(applied, "Input stopped; the next action's outcome may be unknown. Observe before continuing.")
+            }
         }
     }
 

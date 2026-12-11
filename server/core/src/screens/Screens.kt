@@ -4,6 +4,7 @@ import arrow.core.raise.Raise
 import arrow.core.raise.context.either
 import arrow.core.raise.context.raise
 import kinuvo.server.plugin.BrowserService
+import kinuvo.server.plugin.BrowserTabNotFound
 import kinuvo.server.plugin.ScreenConflict
 import kinuvo.server.plugin.ScreenGate
 import kinuvo.server.plugin.ScreenSource
@@ -44,6 +45,12 @@ class Screens internal constructor(
     context(_: Raise<ScreenError>)
     private inline fun <T> conflicting(block: () -> T): T = try { block() } catch (e: ScreenConflict) { raise(ScreenError.Conflict(e.message.orEmpty())) }
 
+    /** The Browser refusals and lookup failures the Screen operations declare; any other plugin failure stays internal. */
+    context(_: Raise<ScreenError>)
+    private inline fun <T> guarded(block: () -> T): T = try { block() }
+    catch (e: BrowserTabNotFound) { raise(ScreenError.NoTab(e.tabId)) }
+    catch (e: ServerException) { if (e.error == BrowserError.Disabled) raise(ScreenError.BrowserDisabled) else throw e }
+
     context(_: Raise<ScreenError>)
     private suspend fun source(ref: ScreenRef): ScreenSource = when (ref.source) {
         "computer" -> {
@@ -62,14 +69,14 @@ class Screens internal constructor(
     }
 
     context(_: Raise<ScreenError>)
-    suspend fun list(owner: BrowserOwner?): List<ScreenInfo> {
+    suspend fun list(owner: BrowserOwner?): List<ScreenInfo> = guarded {
         owner?.let { validate(it) }
         val result = computers.list().map { c ->
             val ref = ScreenRef("computer", c.id)
             ScreenInfo(ref, c.name, source(ref).capabilities, if (c.available) ScreenStatus.Ready else ScreenStatus.Unavailable, gate(ref).state.value)
         }
         val owners = owner?.let { listOf(it) } ?: browser()?.owners().orEmpty()
-        return result + owners.flatMap { current ->
+        result + owners.flatMap { current ->
             validate(current)
             service().tabs(current).map { tab ->
                 val ref = ScreenRef("browser", tab.id, current)
@@ -79,15 +86,15 @@ class Screens internal constructor(
     }
 
     context(_: Raise<ScreenError>)
-    suspend fun watch(p: ScreenWatch): ScreenSubscription = lock.withLock {
+    suspend fun watch(p: ScreenWatch): ScreenSubscription = guarded { lock.withLock {
         if (closed) raise(ScreenError.Conflict("Screen connection closed"))
-        require(watches.size < 4) { "Too many Screen subscriptions" }
+        if (watches.size >= 4) raise(ScreenError.Conflict("Too many Screen subscriptions"))
         val source = source(p.screen)
         gate(p.screen) // Validate ownership before starting production.
         val id = Uuid.random().toString()
         val epoch = Uuid.random().toString()
         val view = ScreenView(p.screen, id, epoch, 1024 * 1024)
-        budget.acquire(device())
+        conflicting { budget.acquire(device()) }
         val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 var last = TimeSource.Monotonic.markNow() - Duration.parse("2s")
@@ -108,7 +115,7 @@ class Screens internal constructor(
         watches[id] = Watch(p.screen, view, job)
         job.start()
         ScreenSubscription(id, epoch)
-    }
+    } }
 
     suspend fun unwatch(id: String) {
         val watch = lock.withLock { watches.remove(id) } ?: return
@@ -119,13 +126,13 @@ class Screens internal constructor(
     context(_: Raise<ScreenError>)
     suspend fun ack(p: ScreenFrameAck) {
         val watch = lock.withLock { watches[p.subscription] } ?: raise(ScreenError.NoSubscription)
-        gate(watch.ref)
+        guarded { gate(watch.ref) }
         conflicting { watch.view.ack(p) }
         watch.view.poll()?.let(emit)
     }
 
     context(_: Raise<ScreenError>)
-    suspend fun control(holder: String, p: ScreenControlRequest): ScreenControl = lock.withLock {
+    suspend fun control(holder: String, p: ScreenControlRequest): ScreenControl = guarded { lock.withLock {
         if (closed) raise(ScreenError.Conflict("Screen connection closed"))
         val gate = gate(p.screen)
         val result = conflicting { if (p.take) gate.acquire(holder, p.generation, steal = p.steal) else gate.release(holder, p.generation) }
@@ -133,17 +140,16 @@ class Screens internal constructor(
         if (p.screen.source == "browser") service().controlChanged(requireNotNull(p.screen.owner), p.screen.id)
         else computers.takeover(p.screen.id, p.take)
         result
-    }
+    } }
 
     context(_: Raise<ScreenError>)
-    suspend fun input(holder: String, p: ScreenInputRequest): ScreenInputResult {
+    suspend fun input(holder: String, p: ScreenInputRequest): ScreenInputResult = guarded {
         val watch = lock.withLock { watches[p.subscription] } ?: raise(ScreenError.NoSubscription)
         val ref = watch.ref
         val inputs = source(ref).capabilities.inputs
+        p.input.actions.forEach { require(it.kind.action in inputs) { "Unsupported Screen input" } }
         val gate = gate(ref)
-        return conflicting { watch.view.input(holder, p.input, gate) { action ->
-            require(action.kind.action in inputs) { "Unsupported Screen input" }
-
+        conflicting { watch.view.input(holder, p.input, gate) { action ->
             if (ref.source == "computer") computers.input(ref.id, ComputerAction(ComputerActionKind.entries.single { it.action == action.kind.action },
                 x = action.x, y = action.y, toX = action.toX, toY = action.toY, text = action.text, key = action.key, direction = action.direction))
             else {
@@ -162,7 +168,7 @@ class Screens internal constructor(
     }
 
     context(_: Raise<ScreenError>)
-    suspend fun open(holder: String, p: ScreenOpen): ScreenInfo {
+    suspend fun open(holder: String, p: ScreenOpen): ScreenInfo = guarded {
         validate(p.owner)
         val browser = service()
         val opening = browser.openingGate(p.owner)
@@ -175,18 +181,18 @@ class Screens internal constructor(
             }
             val ref = ScreenRef("browser", frame.tab.id, p.owner)
             control(holder, ScreenControlRequest(ref, 0, true))
-            return list(p.owner).single { it.ref == ref }
+            list(p.owner).single { it.ref == ref }
         } finally { opening.release(holder, claim.generation) }
     }
 
     context(_: Raise<ScreenError>)
-    suspend fun command(holder: String, p: ScreenCommand) {
+    suspend fun command(holder: String, p: ScreenCommand): Unit = guarded {
         require(p.screen.source == "browser")
         // Closing a tab needs no takeover, unless another Device holds it; the Agent sees it gone on its next step.
         if (p.action == ScreenCommandKind.Close) {
             gate(p.screen).state.value.holder?.let { if (it != holder) raise(ScreenError.Conflict("Another Device controls this tab")) }
             service().userCommand(BrowserCommand(requireNotNull(p.screen.owner), BrowserAction.Close, p.screen.id))
-            return
+            return@guarded
         }
         if (p.action == ScreenCommandKind.Resize) require(source(p.screen).capabilities.resize) { "Viewport resizing is unavailable" }
         val gate = gate(p.screen)

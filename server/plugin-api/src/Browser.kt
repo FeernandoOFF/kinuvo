@@ -3,6 +3,9 @@ package kinuvo.server.plugin
 import kinuvo.protocol.browser.*
 import kinuvo.protocol.capability.CapabilityState
 import kinuvo.protocol.agent.AgentId
+/** No tab of this Agent has [tabId], such as one closed since the caller listed them. */
+class BrowserTabNotFound(val tabId: String) : IllegalArgumentException("No browser tab for this Agent")
+
 /** Server-owned browsing, separate from paired Computers. Implementations never expose a debugging endpoint. */
 interface BrowserService {
     fun availability(): CapabilityState = CapabilityState()
