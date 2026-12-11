@@ -138,7 +138,7 @@ val PairingFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertTrue(Api.RevokeDevice.name in methods)
                     assertTrue(servers.all.isEmpty())
                     assertNull(app.state.value.notice)
-                } finally { store.clear(); owner.close(); Dispatchers.resetMain() }
+                } finally { store.clearAndJoin(); owner.close(); Dispatchers.resetMain() }
             }
         }
 
@@ -186,7 +186,7 @@ val PairingFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertEquals(RemoteTransport.Tailcat, saved.transport)
                     assertEquals("device-token", saved.token)
                     assertEquals("private-link", saved.tailcatLink)
-                } finally { store.clear(); owner.close(); Dispatchers.resetMain() }
+                } finally { store.clearAndJoin(); owner.close(); Dispatchers.resetMain() }
             }
         }
 
