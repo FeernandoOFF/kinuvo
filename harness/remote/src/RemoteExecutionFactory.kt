@@ -263,6 +263,8 @@ class RemoteExecutionFactory(
                 val first = !lostSent
                 lostSent = true
                 try { broker.lost() }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { }
                 finally { if (first) lane.send(HarnessEvent.Lost("Harness connection lost")) }
             }
             /** Marks the binding retired under the admission lock, so no submit gets past a loss the poller is about to report. */

@@ -183,14 +183,17 @@ val RemotePortedTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
     test("a loss still reaches the lane when the sink throws handling it") {
         val src = source()
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val uncaught = CopyOnWriteArrayList<Throwable>()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, e -> uncaught += e })
         val receiving = Receiving(scope)
         receiving.failOn = { if (it is AgentEvent.ExecutionPhaseChanged && it.phase == ExecutionPhase.Lost) IllegalStateException("sink failed") else null }
         val session = src.open(receiving)
         try {
             src.manager.call(Api.RevokeExecution, ExecutionRef("link"))
             receiving.until { events -> events.any { it is HarnessEvent.Lost } }
+            delay(300)
             assertEquals(1, receiving.lane().count { it is HarnessEvent.Lost })
+            assertEquals(emptyList(), uncaught.toList())
         } finally { session.close(); scope.cancel(); src.close() }
     }
 
