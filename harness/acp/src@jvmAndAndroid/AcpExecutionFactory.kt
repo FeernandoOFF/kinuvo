@@ -111,4 +111,56 @@ class AcpExecutionFactory(private val probeTimeoutMillis: Long = 15_000, private
             }
         } catch(e: Throwable) { reducer.lost(broker::lost); connection.close(); throw e }
     }
+
+    /** The same connection as [open], reporting to the binding's lane; kept as its own body so the legacy path stays as it was. */
+    override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession {
+        val state = binding.state
+        val broker = binding.broker
+        val scope = binding.scope
+        val acp = config.connection as? ExecutionConnection.Acp ?: error("Remote execution is not installed")
+        val lane = AcpLane(binding.events).also { it.start(scope) }
+        val requests = AcpRequests(broker)
+        val kind = MutableStateFlow<RunKind?>(null)
+        var prior: RunKind? = null
+        val reducer = AcpReducer(state, lane) { persistAttachment(state, it) }
+        val connection = try { AcpConnection.open(scope, acp, object : ElicitationHandler {
+            override suspend fun createElicitation(request: CreateElicitationRequest): CreateElicitationResponse {
+                val prompt = decodePrompt(Uuid.random().toString(), AcpRequestKind.Question, ProtocolJson.encodeToJsonElement(CreateElicitationRequest.serializer(), request))
+                val answer = requests.ask(prompt)
+                return ProtocolJson.decodeFromJsonElement(CreateElicitationResponse.serializer(), prompt.encodeAnswer(answer))
+            }
+        }, { reducer.lost(broker::lost) }, cwd = registration.cwd, launcher = launcher) } catch (e: Throwable) { lane.close(); throw e }
+        try {
+            val operations = object : ClientSessionOperations {
+                override suspend fun requestPermission(request: RequestPermissionRequest): RequestPermissionResponse {
+                    val prompt = decodePrompt(Uuid.random().toString(), AcpRequestKind.Approval,
+                        ProtocolJson.encodeToJsonElement(RequestPermissionRequest.serializer(), request), request.options.map {
+                            ExternalApprovalOption(it.optionId.toString(), it.name, ProtocolJson.encodeToJsonElement(PermissionOptionKind.serializer(), it.kind).jsonPrimitive.content)
+                        })
+                    val allow = request.options.firstOrNull { it.kind == PermissionOptionKind.AllowOnce }
+                    val active = state.snapshot().phase in setOf(ExecutionPhase.Running, ExecutionPhase.RequiresAction)
+                    val answer = if (allow != null && active && kind.value?.let { autoApprove(registration, state.sessionId, it) } == true)
+                        buildJsonObject { put("optionId", allow.optionId.toString()) }
+                    else requests.ask(prompt)
+                    return ProtocolJson.decodeFromJsonElement(RequestPermissionResponse.serializer(), prompt.encodeAnswer(answer))
+                }
+            }
+            val previous = state.snapshot().externalSessionId
+            val session = if (connection.supportsMcp()) null else if (previous == null) connection.newSession(requireNotNull(registration.cwd), operations)
+                else connection.resumeSession(previous, requireNotNull(registration.cwd), operations)
+            session?.let { state.reference(it.sessionId.toString()) }
+            val info = connection.client.agentInfo.await()
+            val adapter = AcpSession(session, previous, requireNotNull(registration.cwd), operations, connection, state, broker, reducer, requests::cancel, ExecutionCapabilities(
+                resume = connection.supportsResume(), cancel = true, questions = true, approvals = true,
+                supportedMimeTypes = info.capabilities.session?.prompt.supportedMimeTypes(), options = session?.configOptions?.harnessOptions().orEmpty().map { if (previous == null) it else it.copy(current = null) }), acceptsMcp = connection.supportsMcp(),
+                dispatched = { prior = kind.value; kind.value = it.kind }, refused = { kind.value = prior })
+            val collecting = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                try { adapter.collect() }
+                finally { withContext(NonCancellable) { try { reducer.lost(broker::lost) } finally { connection.close() } } }
+            }
+            return object : ExecutionSession by adapter {
+                override suspend fun close() { try { collecting.cancelAndJoin(); connection.close() } finally { lane.close() } }
+            }
+        } catch(e: Throwable) { try { connection.close(); reducer.lost(broker::lost) } finally { lane.finish() }; throw e }
+    }
 }

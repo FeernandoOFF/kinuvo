@@ -1,22 +1,28 @@
 package kinuvo.harness.acp
 
 import java.util.Base64
+import kinuvo.harness.ExecutionRejected
+import kinuvo.harness.ExecutionSink
 import kinuvo.harness.ExecutionState
 import kinuvo.protocol.execution.*
 import kinuvo.protocol.session.*
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 import kotlin.uuid.Uuid
 
 /** All source updates, completion and loss pass through this queue. */
 internal class AcpReducer(private val state: ExecutionState,
+    val lane: AcpLane? = null,
     private val persist: suspend (AttachmentData) -> Attachment = { error("Output attachment persistence is unavailable") },
 ) {
     private val queue = Mutex()
-    private val sink = state.boundSink()
+    private val sink: ExecutionSink = state.boundSink().let { real -> lane?.let { LanedSink(real, it) { RunId(runId()) } } ?: real }
     private var turn = 0L
     private var active = false
+    private var harnessRunning = false
     private var lost = false
     private val entries = linkedMapOf<SessionEntryIdentity, SessionEntry>()
     private val attachments = mutableMapOf<Pair<String, String>, Attachment>()
@@ -29,23 +35,46 @@ internal class AcpReducer(private val state: ExecutionState,
     private fun id(source: String) = "${state.generation}:$turn:$source"
     private fun runId() = "${state.generation}:$turn"
 
-    private suspend fun start() {
+    private suspend fun start(requested: RunId? = null, dispatched: Boolean = false) {
         if (active) return
         turn++
         serverTools.clear()
         active = true
+        harnessRunning = false
+        lane?.started(requested, RunId(runId()), dispatched)
         sink.publish(AgentEvent.ExecutionPhaseChanged(ExecutionPhase.Running))
         sink.publish(AgentEvent.RunStarted(RunId(runId())))
     }
 
-    suspend fun submitted() = queue.withLock { check(!lost); start() }
+    /** Starts the dispatched turn and returns its token, which [rejected] needs to settle only this dispatch. */
+    suspend fun submitted(requested: RunId? = null): Long = queue.withLock {
+        check(!lost)
+        if (lane != null && active) throw ExecutionRejected("The harness is already running a turn")
+        start(requested, dispatched = true)
+        turn
+    }
 
-    suspend fun rejected(): Boolean = queue.withLock {
+    suspend fun rejected(dispatch: Long? = null): Boolean = queue.withLock {
+        if (lane != null) return@withLock refusedOnLane(lane, dispatch)
         if (lost || !active || entries.isNotEmpty() || currentSources.isNotEmpty()
             || serverTools.isNotEmpty() || state.hasStartedTool() || state.snapshot().pending.isNotEmpty())
             return@withLock false
         active = false
         true
+    }
+
+    /** A ported prompt's refusal is settled from what the lane has sent: ended if its start escaped, else adopted if the harness started it, else dropped. */
+    private suspend fun refusedOnLane(lane: AcpLane, dispatch: Long?): Boolean {
+        if (lost) return false
+        // Its turn already ended, or a newer one started since: that turn keeps its own end; only the refusal is reported.
+        if (dispatch != null && (!active || turn != dispatch)) return true
+        if (!active) return false
+        when {
+            lane.escaped() -> lane.refused()
+            harnessRunning -> lane.adopt()
+            else -> { active = false; lane.discard() }
+        }
+        return true
     }
 
     suspend fun update(raw: JsonObject) = queue.withLock {
@@ -54,8 +83,8 @@ internal class AcpReducer(private val state: ExecutionState,
         if (kind == "state_update") {
             val phase = raw["state"] as? JsonObject ?: raw
             when (phase.string("state") ?: phase.string("type")) {
-                "running" -> start()
-                "requires_action" -> { start(); sink.publish(AgentEvent.ExecutionPhaseChanged(ExecutionPhase.RequiresAction)) }
+                "running" -> { if (active) harnessRunning = true; start() }
+                "requires_action" -> { if (active) harnessRunning = true; start(); sink.publish(AgentEvent.ExecutionPhaseChanged(ExecutionPhase.RequiresAction)) }
                 "idle" -> if (active) finish(phase.string("stopReason"))
             }
             return@withLock
@@ -170,7 +199,24 @@ internal class AcpReducer(private val state: ExecutionState,
         sink.publish(AgentEvent.ExecutionEntryChanged(entry))
     }
 
+    /** A ported turn's completion is published uninterruptibly together with what the lane is told, so a stop can't split them. */
     private suspend fun finish(reason: String?) {
+        if (lane == null) return complete(reason)
+        withContext(NonCancellable) {
+            complete(reason) {
+                lane.ended(when {
+                    reason == "cancelled" -> RunEndOutcome.Cancelled
+                    reason != null && reason !in setOf("end_turn", "max_tokens", "max_turn_requests") -> RunEndOutcome.Failed("The harness stopped this turn ($reason).")
+                    else -> RunEndOutcome.Completed
+                }, RunId(runId()))
+                // Also done at the end of complete(); done here so a failed Idle publish can't end the turn twice.
+                finalized.putAll(currentSources)
+                currentSources.clear(); entries.clear(); tools.clear(); attachments.clear(); active = false
+            }
+        }
+    }
+
+    private suspend fun complete(reason: String?, terminated: suspend () -> Unit = {}) {
         val interrupted = reason != null && reason !in setOf("end_turn", "max_tokens", "max_turn_requests")
         val batch = entries.values.toList()
         sink.commit(if (interrupted) listOf(SessionEntry.Notice("${runId()}:interrupted", "interrupted",
@@ -180,6 +226,7 @@ internal class AcpReducer(private val state: ExecutionState,
             interrupted -> AgentEvent.RunError(RunId(runId()), "The harness stopped this turn ($reason).")
             else -> AgentEvent.RunFinished(RunId(runId()))
         })
+        terminated()
         sink.publish(AgentEvent.ExecutionPhaseChanged(ExecutionPhase.Idle))
         state.update(ExecutionPhase.Idle, reason)
         finalized.putAll(currentSources)
@@ -190,7 +237,8 @@ internal class AcpReducer(private val state: ExecutionState,
         if (lost) return@withLock
         lost = true
         // Runtime's sink wrapper checkpoints these live drafts. Loss is never successful completion.
-        brokerLost()
+        if (lane == null) brokerLost()
+        else try { brokerLost() } finally { withContext(NonCancellable) { lane.lost() } }
     }
 
     private suspend fun media(content: JsonElement?): List<Attachment> {
