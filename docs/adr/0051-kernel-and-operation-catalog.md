@@ -25,7 +25,7 @@ Today an RPC method is a name and two serializers. Errors, access and schemas si
 | `server/kernel` (today's `server/core`) | the four above |
 | `server/host`: binds the kernel's dispatcher to `protocol/runtime`; the in-process gateway; keeps `Principal` and Arrow behind it | `server/kernel`, `protocol/runtime` |
 | `harness/builtin` (hosts inject it as an execution factory), `harness/acp` | `harness/api`, `protocol` |
-| `harness/remote` | the same, plus `client/sdk` |
+| `harness/remote` | the same; reaches another Server through a Remote transport port that hosts implement over `client/sdk` |
 | `gateways/http`, `gateways/mcp` | `protocol`, `protocol/runtime` |
 | `gateways/acp-agent`, a client | `client/sdk` |
 | `client/*` | `protocol`, `protocol/runtime` |

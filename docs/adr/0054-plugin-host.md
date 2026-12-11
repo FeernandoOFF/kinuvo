@@ -5,7 +5,7 @@ description: "Plugins contribute through a per-installation manifest and reach t
 
 Status: Proposed
 
-Refines the plugin part of [ADR 0050](0050-target-architecture.md), replacing archived ADR 0011's format 1 and grants. Operations and descriptors come from [0051](0051-kernel-and-operation-catalog.md), storage and durable delivery from [0052](0052-storage-on-room.md), and authorisation for plugin operations from [0053](0053-http-gateway.md). Model and harness contributions are in [0055](0055-harness-policy-and-models.md).
+Refines the plugin part of [ADR 0050](0050-target-architecture.md), replacing archived ADR 0011's format 1. See [0051](0051-kernel-and-operation-catalog.md) for descriptors, [0052](0052-storage-on-room.md) for storage and durable delivery, [0053](0053-http-gateway.md) for authorisation, [0055](0055-harness-policy-and-models.md) for model and harness contributions.
 
 ## Context
 
@@ -35,15 +35,15 @@ An admin approves it for one installation instance. Schema, quota and grants are
 - For WASM, bytes cross through the guest's linear memory. The guest exports allocate and free, owns its buffers, and is told the maximum message size. The host bounds-checks every pointer and length and copies out before freeing.
 - The encoding profile is deterministic CBOR with serial names and a `type` discriminator. Shared fixtures that a Kotlin and a non-Kotlin guest both round-trip define it.
 - Types whose serializers are JSON-only, such as `SessionEntry.Unknown`, cross as embedded JSON text.
-- In-process Kotlin plugins pass the same envelope types without encoding. A test mode forces the CBOR round trip.
+- In-process Kotlin plugins pass the same envelope types unencoded; a test mode forces CBOR.
 
 **Calls and time.**
 
 - Bounded host calls are synchronous for the guest: storage, secrets, and log reads with limits.
 - Slow calls (submit, HTTP, `Models`) return a pending handle at once. The result arrives later as a `handle` message.
-- Cancelling a pending call is its own message, distinct from exhausting fuel or memory.
+- Cancelling a pending call is its own message, distinct from exhausting fuel or memory. Every pending call settles exactly once: done, failed, cancelled, or uncertain when the host can't know whether the effect happened.
 - No guest callback ever runs inside the database writer transaction.
-- Durable events follow 0052: the plugin handles the event outside the transaction, its storage writes are staged, and they commit with the cursor check and the outbox. Deliveries carry a stable key, and poison events are parked.
+- Durable events follow 0052: the event is handled outside the transaction, storage writes are staged, and side-effecting calls (submit, HTTP, `Models`) become outbox entries instead of being issued. All commit with the cursor, discard and grant checks. Deliveries carry a stable key, and poison events are parked.
 
 **Streaming contributions.** Model providers and harness adapters stream. They use a separate bounded streaming contract with backpressure, cancellation and an end marker, not request and response envelopes.
 
@@ -51,8 +51,7 @@ An admin approves it for one installation instance. Schema, quota and grants are
 
 - First-party Kotlin plugins run in process. They are trusted code, and the ports are their API, not a sandbox.
 - Third parties ship WASM, run by Chasm, for contributions, or an MCP server for tools only.
-- WASM activation requires enforced grants.
-- Chasm's supported Android floor is checked against Kinuvo's minimum SDK. If it is higher, the WASM tier is unavailable on older Android.
+- WASM activation requires enforced grants and a passing conformance suite on that host target. Chasm's Android floor is checked against Kinuvo's minimum SDK; below it, the tier is off.
 
 **Settings and UI.**
 
@@ -80,5 +79,5 @@ The kernel loses most feature code. WASM plugins run alike wherever Chasm runs. 
 3. **Storage and events.** The storage port (0052 step 7), durable and live events, `sessions`, `log`, `timers`.
 4. **First slice.** Board and Tasks, end to end.
 5. **Streaming contract.**
-6. **WASM tier.** Chasm with the ABI fixtures and a conformance suite run against both tiers. This gates third-party installs.
+6. **WASM tier.** Chasm with the ABI fixtures and a conformance suite run against both tiers on each supported host target. This gates third-party installs.
 7. **Further features.** As their gates open.
