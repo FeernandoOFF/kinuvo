@@ -1,0 +1,48 @@
+package kinuvo.server.storage
+
+import androidx.room.ConstructedBy
+import androidx.room.Database
+import androidx.room.RoomDatabase
+import androidx.room.RoomDatabaseConstructor
+import androidx.room.migration.Migration
+import androidx.room.useReaderConnection
+import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import kotlin.coroutines.CoroutineContext
+
+/** The Server's operational state in one SQLite database; queries run on the context it is opened with. */
+class KinuvoDatabase internal constructor(internal val room: KinuvoRoomDatabase) : AutoCloseable {
+    override fun close() = room.close()
+
+    companion object {
+        const val FILE_NAME = "kinuvo.db"
+
+        /** Opens (creating or migrating) the database at [file] in WAL mode. */
+        suspend fun open(file: String, queryContext: CoroutineContext): KinuvoDatabase = open(roomBuilder(file), queryContext, wal = true)
+
+        fun inMemory(queryContext: CoroutineContext): KinuvoDatabase = KinuvoDatabase(roomBuilder(null).configure(queryContext).build())
+
+        internal suspend fun open(builder: RoomDatabase.Builder<KinuvoRoomDatabase>, queryContext: CoroutineContext, wal: Boolean): KinuvoDatabase {
+            val room = builder.configure(queryContext).apply { if (wal) setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING) }.build()
+            try { room.useReaderConnection { connection -> connection.usePrepared("SELECT 1") { it.step() } } } catch (e: Throwable) { room.close(); throw e }
+            return KinuvoDatabase(room)
+        }
+    }
+}
+
+internal val migrations = emptyList<Migration>()
+
+private fun RoomDatabase.Builder<KinuvoRoomDatabase>.configure(queryContext: CoroutineContext) =
+    setDriver(BundledSQLiteDriver()).setQueryCoroutineContext(queryContext).addMigrations(*migrations.toTypedArray())
+
+internal expect fun roomBuilder(file: String?): RoomDatabase.Builder<KinuvoRoomDatabase>
+
+@Database(entities = [SessionLogRow::class], version = 1)
+@ConstructedBy(KinuvoRoomDatabaseConstructor::class)
+internal abstract class KinuvoRoomDatabase : RoomDatabase() {
+    abstract fun sessionLog(): SessionLogDao
+}
+
+@Suppress("KotlinNoActualForExpect")
+internal expect object KinuvoRoomDatabaseConstructor : RoomDatabaseConstructor<KinuvoRoomDatabase> {
+    override fun initialize(): KinuvoRoomDatabase
+}
