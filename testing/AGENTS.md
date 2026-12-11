@@ -4,5 +4,6 @@
 
 - Tests use TestBalloon; kotlin-test supplies assertions only.
 - Tests are deterministic: inject the clock and dispatchers, drive time virtually, and wait on events or state, not on `delay`, sleeps or polling intervals. Real network and real time belong in live suites, which report skipped unless their environment gate is set. [ADR 0050](../docs/adr/0050-target-architecture.md) makes this a Konsist rule.
+- `DeterminismTest` enforces that rule across every module; today's exceptions are frozen in `server-testing/test/determinism-baseline.txt`, which only shrinks, and a genuine exception needs `@RealTime` from `kinuvo.testing`.
 - Add regression coverage through `Scenario` and the fakes before reaching for a real Server or a device.
 - Tests: `./gradlew :testing:server-testing:test --tests '<suite>*'`.
