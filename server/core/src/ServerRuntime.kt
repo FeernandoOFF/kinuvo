@@ -542,16 +542,7 @@ class ServerRuntime(
         }
     }
 
-    private suspend fun handle(r: Frame.Request, client: Client): Frame.Response {
-        val access = routes.access(r.method)
-        if (client.linked) {
-            if (access?.linked != true) return r.failure(AccessError.LinkRestricted)
-        } else {
-            if (access?.management != false && !client.authenticated(auth::management)) return r.failure(AccessError.ManagementRequired)
-            if (access == null || access == RouteAccess.Linked) return r.failure(AccessError.UnknownMethod(r.method))
-        }
-        return routes.dispatch(Call(services, client, r.id), r)
-    }
+    private suspend fun handle(r: Frame.Request, client: Client) = routes.dispatch(Call(services, client, r.id), r)
 
     private fun <T> broadcast(type: EventType<T>, payload: T) {
         val text = frame(type, payload)
