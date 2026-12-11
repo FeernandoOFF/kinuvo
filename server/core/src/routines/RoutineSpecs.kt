@@ -52,6 +52,6 @@ private fun minutes(text: String): Long {
 
 private fun activeHours(text: String): ActiveHours? {
     if (text.isBlank() || text.equals("none", ignoreCase = true)) return null
-    val (start, end) = text.split("-", "–").map { it.trim() }.takeIf { it.size == 2 } ?: error("active hours must look like 08:00-22:00")
+    val (start, end) = requireNotNull(text.split("-", "–").map { it.trim() }.takeIf { it.size == 2 }) { "active hours must look like 08:00-22:00" }
     return ActiveHours(start, end)
 }

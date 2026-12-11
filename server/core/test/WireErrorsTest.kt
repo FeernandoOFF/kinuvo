@@ -17,6 +17,20 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import kinuvo.protocol.board.CreateTaskParams
+import kinuvo.protocol.board.TaskOperations
+import kinuvo.protocol.board.TaskProviderRef
+import kinuvo.protocol.board.TasksParams
+import kinuvo.protocol.board.UpdateTaskParams
+import kinuvo.protocol.routine.CreateRoutineParams
+import kinuvo.protocol.routine.RoutineOperations
+import kinuvo.protocol.routine.RoutineParams
+import kinuvo.protocol.routine.RoutineSpec
+import kinuvo.protocol.routine.UpdateRoutineParams
+import kinuvo.server.plugin.ProviderTask
+import kinuvo.server.plugin.TaskApp
+import kinuvo.server.plugin.TaskChange
+import kinuvo.server.plugin.TaskList
 import kinuvo.protocol.knowledge.KnowledgeChangesParams
 import kinuvo.protocol.knowledge.KnowledgeChangeRef
 import kinuvo.protocol.knowledge.KnowledgeOperations
@@ -44,7 +58,7 @@ private object Probes : OperationFamily<ProbeError>(ProbeError, since = Protocol
 }
 
 private class WireErrorsTestFixture {
-    suspend fun answers(management: Boolean, routes: Routes = serverRoutes(), link: Boolean = false, block: suspend (suspend (RequestType<*, *>, Any?) -> Frame.Response) -> Unit) {
+    suspend fun answers(management: Boolean, routes: Routes = serverRoutes(), link: Boolean = false, fixture: RuntimeFixture = RuntimeFixture(), block: suspend (suspend (RequestType<*, *>, Any?) -> Frame.Response) -> Unit) {
         val requests = Channel<Frame>(Channel.UNLIMITED)
         val responses = Channel<Frame.Response>(Channel.UNLIMITED)
         val auth = object : PeerRegistry {
@@ -55,7 +69,7 @@ private class WireErrorsTestFixture {
         }
         val links = RemoteLinks()
         val token = if (link) links.grant(ExposureGrant("peer", setOf(AgentId("test")))) else "token"
-        val runtime = ServerRuntime(RuntimeFixture().runtime(), auth, routes, remoteLinks = links)
+        val runtime = ServerRuntime(fixture.runtime(), auth, routes, remoteLinks = links)
         val connection = object : FrameConnection {
             override val incoming = requests.receiveAsFlow()
             override suspend fun send(frame: Frame) { if (frame is Frame.Response) responses.send(frame) }
@@ -164,6 +178,67 @@ val WireErrorsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertEquals(WireError(WireErrorCode.InvalidParams, "Give a name"), ask(Probes.Find, "blank").error)
                     assertEquals(WireErrorCode.InvalidParams, ask(Method(Probes.Find.name, Int.serializer(), Unit.serializer()), 1).error?.code)
                     assertEquals(5, ran)
+                }
+            }
+        }
+
+        test("task operations send each declared code, and keep access by capability") {
+            with(it) {
+                val app = object : TaskApp {
+                    var lists = listOf(TaskList("inbox", "Inbox"))
+                    override suspend fun lists() = lists
+                    override suspend fun tasks(listId: String, includeDone: Boolean) = emptyList<ProviderTask>()
+                    override suspend fun task(id: String): ProviderTask? = null
+                    override suspend fun create(listId: String, title: String, notes: String, due: kotlinx.datetime.LocalDate?): ProviderTask = error("Not used")
+                    override suspend fun update(taskId: String, change: TaskChange): ProviderTask = error("Not used")
+                }
+                val fixture = RuntimeFixture(taskApp = app)
+                answers(management = false, fixture = fixture) { ask ->
+                    assertTrue(ask(TaskOperations.Lists, Unit).ok)
+                    assertEquals(WireError(WireErrorCode.NotFound, "No task 'gone'"), ask(TaskOperations.Update, UpdateTaskParams("gone", title = "x")).error)
+                    assertEquals(WireError(WireErrorCode.NotFound, "No list 'Work'; lists: Inbox"), ask(TaskOperations.Create, CreateTaskParams("Plan", list = "Work")).error)
+                    assertEquals(WireError(WireErrorCode.NotFound, "No agent 'nobody'"), ask(TaskOperations.Create, CreateTaskParams("Plan", assignee = AgentId("nobody"))).error)
+                    assertEquals(WireError(WireErrorCode.InvalidParams, "title is required"), ask(TaskOperations.Create, CreateTaskParams(" ")).error)
+                    assertEquals(WireErrorReason.Management, ask(TaskOperations.Settings, Unit).error?.reason)
+                    assertEquals(WireErrorReason.Management, ask(TaskOperations.ProviderLists, TaskProviderRef("local")).error?.reason)
+                }
+                app.lists = emptyList()
+                answers(management = false, fixture = fixture) { ask ->
+                    assertEquals(WireError(WireErrorCode.Unavailable, "No task lists; add one in your task app or in Settings"), ask(TaskOperations.Create, CreateTaskParams("Plan")).error)
+                }
+                answers(management = true, fixture = fixture) { ask ->
+                    assertEquals(WireError(WireErrorCode.NotFound, "No task provider 'nope'; available: local"), ask(TaskOperations.ProviderLists, TaskProviderRef("nope")).error)
+                    assertEquals(WireError(WireErrorCode.NotFound, "No task provider 'nope'; available: local"), ask(TaskOperations.Authorize, TaskProviderRef("nope")).error)
+                }
+                answers(management = false, link = true, fixture = fixture) { ask ->
+                    assertEquals(WireError(WireErrorCode.Forbidden, "Execution link does not allow this operation"), ask(TaskOperations.Lists, Unit).error)
+                }
+            }
+        }
+
+        test("routine operations send each declared code, for management only") {
+            with(it) {
+                val agent = AgentId("test")
+                val spec = RoutineSpec(name = "Brief", prompt = "Summarize", every = "1h")
+                answers(management = false) { ask ->
+                    assertEquals(WireErrorReason.Management, ask(RoutineOperations.List, AgentRef(agent)).error?.reason)
+                    assertEquals(WireErrorReason.Management, ask(RoutineOperations.Create, CreateRoutineParams(agent, spec)).error?.reason)
+                }
+                answers(management = true) { ask ->
+                    assertTrue(ask(RoutineOperations.List, AgentRef(agent)).ok)
+                    assertEquals(WireError(WireErrorCode.NotFound, "No agent 'nobody'"), ask(RoutineOperations.List, AgentRef(AgentId("nobody"))).error)
+                    assertEquals(WireError(WireErrorCode.NotFound, "No routine 'gone'"), ask(RoutineOperations.Update, UpdateRoutineParams(agent, "gone", RoutineSpec(enabled = false))).error)
+                    assertEquals(WireError(WireErrorCode.NotFound, "No routine 'gone'"), ask(RoutineOperations.Remove, RoutineParams(agent, "gone")).error)
+                    assertEquals(WireError(WireErrorCode.NotFound, "No session 'nope'"), ask(RoutineOperations.Create, CreateRoutineParams(agent, spec.copy(session = "nope"))).error)
+                    assertEquals(WireError(WireErrorCode.Unavailable, "No server is running to run it; start one with `kinuvo serve` or the desktop app"), ask(RoutineOperations.Run, RoutineParams(agent, "heartbeat")).error)
+                    assertEquals(WireError(WireErrorCode.InvalidParams, "Give one of at, every or cron"), ask(RoutineOperations.Create, CreateRoutineParams(agent, RoutineSpec(name = "Brief", prompt = "Summarize"))).error)
+                    assertEquals(WireError(WireErrorCode.InvalidParams, "name is required"), ask(RoutineOperations.Create, CreateRoutineParams(agent, RoutineSpec(prompt = "Summarize", every = "1h"))).error)
+                    assertEquals(WireError(WireErrorCode.InvalidParams, "active hours must look like 08:00-22:00"), ask(RoutineOperations.Create, CreateRoutineParams(agent, spec.copy(activeHours = "late"))).error)
+                    val created = ask(RoutineOperations.Create, CreateRoutineParams(agent, spec))
+                    assertTrue(created.ok, created.error?.message)
+                }
+                answers(management = false, link = true) { ask ->
+                    assertEquals(WireError(WireErrorCode.Forbidden, "Execution link does not allow this operation"), ask(RoutineOperations.List, AgentRef(agent)).error)
                 }
             }
         }

@@ -252,20 +252,6 @@ object Api {
     val UnwatchArtifactState = Method("artifact.state.unwatch", ArtifactRef.serializer(), Unit.serializer())
     /** Sets the state of a watched Artifact page; every other watching connection gets [ArtifactStateChanged]. */
     val SetArtifactState = Method("artifact.state.set", ArtifactStateSet.serializer(), Unit.serializer())
-    val Routines = Method("routines.list", AgentRef.serializer(), ListSerializer(Routine.serializer()))
-    val CreateRoutine = Method("routine.create", CreateRoutineParams.serializer(), Routine.serializer())
-    val UpdateRoutine = Method("routine.update", UpdateRoutineParams.serializer(), Routine.serializer())
-    val RunRoutine = Method("routine.run", RoutineParams.serializer(), Unit.serializer())
-    val RemoveRoutine = Method("routine.remove", RoutineParams.serializer(), Unit.serializer())
-    val TaskLists = Method("tasks.lists", Unit.serializer(), ListSerializer(TaskListInfo.serializer()))
-    val Tasks = Method("tasks.list", TasksParams.serializer(), ListSerializer(TaskInfo.serializer()))
-    val CreateTask = Method("task.create", CreateTaskParams.serializer(), TaskInfo.serializer())
-    val UpdateTask = Method("task.update", UpdateTaskParams.serializer(), TaskInfo.serializer())
-    val TasksSettings = Method("tasks.settings", Unit.serializer(), TasksSetup.serializer())
-    val SaveTasksSettings = Method("tasks.saveSettings", SaveTasksParams.serializer(), TasksSetup.serializer())
-    /** Every list a task provider has, whether the Board shows it or not. */
-    val ProviderLists = Method("tasks.providerLists", TaskProviderRef.serializer(), ListSerializer(TaskListInfo.serializer()))
-    val AuthorizeTasks = Method("tasks.authorize", TaskProviderRef.serializer(), ListSerializer(TaskListInfo.serializer()))
     /** The Server's password managers for Secret references. */
     val SecretProviders = Method("secrets.status", Unit.serializer(), ListSerializer(SecretProviderStatus.serializer()))
     val ConnectSecrets = Method("secrets.connect", ConnectSecretsParams.serializer(), SecretProviderStatus.serializer())

@@ -18,7 +18,7 @@ private class ListTasks : ServerCommand("list", "List open Tasks.") {
     private val all by option("--all", help = "Include done Tasks").flag()
 
     override suspend fun run() {
-        val tasks = session.call { client.call(Api.Tasks, TasksParams(all)) }
+        val tasks = session.call { client.call(TaskOperations.List, TasksParams(all)) }
         echo(table(listOf("ID", "LIST", "STATUS", "AGENT", "DUE", "TITLE"), tasks.map { t ->
             listOf(t.id.take(8), t.listName, t.status.label(), t.assignee?.value ?: "-", t.due ?: "-", t.title)
         }))
@@ -27,7 +27,7 @@ private class ListTasks : ServerCommand("list", "List open Tasks.") {
 
 private class TaskLists : ServerCommand("lists", "List the task lists the Board shows and their Agents.") {
     override suspend fun run() {
-        val lists = session.call { client.call(Api.TaskLists, Unit) }
+        val lists = session.call { client.call(TaskOperations.Lists, Unit) }
         echo(table(listOf("LIST", "AGENT"), lists.map { listOf(it.name, it.agentId?.value ?: "-") }))
     }
 }
@@ -40,7 +40,7 @@ private class AddTask : ServerCommand("add", "Add a Task; @agent in the title as
     private val assignee by option("--agent", help = "Agent to assign")
 
     override suspend fun run() {
-        val t = session.call { client.call(Api.CreateTask, CreateTaskParams(title, list, notes.orEmpty(), due, assignee?.let(::AgentId))) }
+        val t = session.call { client.call(TaskOperations.Create, CreateTaskParams(title, list, notes.orEmpty(), due, assignee?.let(::AgentId))) }
         echo("Added ${t.id.take(8)} to ${t.listName}" + (t.assignee?.let { ", assigned to $it" } ?: ""))
     }
 }
@@ -50,7 +50,7 @@ private class AssignTask : ServerCommand("assign", "Assign a Task to an Agent; n
     private val agent by argument("AGENT")
 
     override suspend fun run() {
-        val t = session.call { client.call(Api.UpdateTask, UpdateTaskParams(taskId(id), assignee = AgentId(if (agent == "none") "" else agent))) }
+        val t = session.call { client.call(TaskOperations.Update, UpdateTaskParams(taskId(id), assignee = AgentId(if (agent == "none") "" else agent))) }
         echo("${t.title}: ${t.assignee ?: "unassigned"}")
     }
 }
@@ -60,7 +60,7 @@ private class SetTaskStatus : ServerCommand("status", "Move a Task: todo (an Age
     private val status by argument("STATUS").enum<TaskStatus> { it.label() }
 
     override suspend fun run() {
-        val t = session.call { client.call(Api.UpdateTask, UpdateTaskParams(taskId(id), status = status)) }
+        val t = session.call { client.call(TaskOperations.Update, UpdateTaskParams(taskId(id), status = status)) }
         echo("${t.title}: ${t.status.label()}")
     }
 }
@@ -74,4 +74,4 @@ private fun TaskStatus.label() = when (this) {
 
 /** The full id of the Task whose id starts with [prefix]. */
 private suspend fun Calls.taskId(prefix: String): String =
-    client.call(Api.Tasks, TasksParams(includeDone = true)).filter { it.id.startsWith(prefix) }.singleOrNull()?.id ?: error("No single task matches '$prefix'")
+    client.call(TaskOperations.List, TasksParams(includeDone = true)).filter { it.id.startsWith(prefix) }.singleOrNull()?.id ?: error("No single task matches '$prefix'")

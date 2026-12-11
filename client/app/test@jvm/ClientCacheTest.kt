@@ -3,6 +3,7 @@
 package kinuvo.app
 
 import kinuvo.app.ClientCacheTestFixture.MemoryCache
+import kinuvo.protocol.routine.RoutineOperations
 import kinuvo.app.ClientCacheTestFixture.FakeServer
 
 import de.infix.testBalloon.framework.core.testSuite
@@ -88,12 +89,12 @@ private class ClientCacheTestFixture {
                     catchUpAfter.complete(ProtocolJson.decodeFromJsonElement(Api.Subscribe.params, request.params).after)
                     reply(request, Api.Subscribe, Unit)
                 }
-                Api.Routines.name -> reply(request, Api.Routines, emptyList())
+                RoutineOperations.List.name -> reply(request, RoutineOperations.List, emptyList())
                 else -> frames.send(Frame.Response(request.id, false, error = WireError(WireErrorCode.Internal, "Unsupported in test: ${request.method}")))
             }
         }
 
-        private suspend fun <P, R> reply(request: Frame.Request, method: Method<P, R>, result: R) {
+        private suspend fun <P, R> reply(request: Frame.Request, method: RequestType<P, R>, result: R) {
             frames.send(Frame.Response(request.id, true, ProtocolJson.encodeToJsonElement(method.result, result)))
         }
 

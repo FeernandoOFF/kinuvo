@@ -1,11 +1,15 @@
 package kinuvo.ui.e2e
 
 import de.infix.testBalloon.framework.core.testSuite
+import kinuvo.protocol.board.TaskOperations
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
 
 import kinuvo.protocol.Api
+import kinuvo.protocol.board.TaskError
+import kinuvo.protocol.board.TaskInfo
 import kinuvo.protocol.board.TaskStatus
+import kinuvo.server.throwing
 import kinuvo.protocol.knowledge.KnowledgeOperations
 import kotlin.test.assertEquals
 
@@ -26,16 +30,16 @@ val HomeFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
             tap("Add task")
             await("New mobile task")
             val created = server.harness.tasks.all().single { it.title == "New mobile task" }
-            server.harness.tasks.update(created.id, title = "Task updated by server")
+            throwing<TaskError, TaskInfo> { server.harness.tasks.update(created.id, title = "Task updated by server") }
             await("Task updated by server")
             gone("New mobile task")
             repeat(6) { if (!visible("Completed fixture task")) swipe(60, 60, 10, 60) }
             await("Completed fixture task")
             screenshot("board-done")
-            requestsAtLeast(Api.TaskLists)
-            requestsAtLeast(Api.Tasks)
-            requests(Api.CreateTask, 1)
-            assertEquals(listOf("New mobile task"), server.spy.params(Api.CreateTask).map { it.title })
+            requestsAtLeast(TaskOperations.Lists)
+            requestsAtLeast(TaskOperations.List)
+            requests(TaskOperations.Create, 1)
+            assertEquals(listOf("New mobile task"), server.spy.params(TaskOperations.Create).map { it.title })
         }
     }
 

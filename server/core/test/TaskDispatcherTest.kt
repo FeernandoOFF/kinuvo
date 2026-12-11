@@ -1,6 +1,9 @@
 package kinuvo.server
 
 import de.infix.testBalloon.framework.core.testSuite
+import kinuvo.server.tasks.createOrThrow
+import kinuvo.server.tasks.updateOrThrow
+import kinuvo.server.tasks.getOrThrow
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
 
@@ -65,23 +68,23 @@ val TaskDispatcherTest by testSuite(testConfig = TestConfig.testScope(false)) {
             with(it) {
                 val agent = harness.store.agents().single()
                 harness.store.saveConfig(agent, agent.config.copy(tools = emptyList()))
-                val done = harness.tasks.create("Renew passport", notes = "Original instructions", assignee = AgentId("default"))
+                val done = harness.tasks.createOrThrow("Renew passport", notes = "Original instructions", assignee = AgentId("default"))
                 finish = false
                 dispatcher.tick()
-                awaitCondition("the first run to finish") { harness.tasks.get(done.id).let { it.status != TaskStatus.InProgress && it.sessionIds.isNotEmpty() } }
-                assertEquals(TaskStatus.Waiting, harness.tasks.get(done.id).status)
-                assertEquals("Original instructions\n\n${agent.name}: On it.", harness.tasks.get(done.id).notes)
+                awaitCondition("the first run to finish") { harness.tasks.getOrThrow(done.id).let { it.status != TaskStatus.InProgress && it.sessionIds.isNotEmpty() } }
+                assertEquals(TaskStatus.Waiting, harness.tasks.getOrThrow(done.id).status)
+                assertEquals("Original instructions\n\n${agent.name}: On it.", harness.tasks.getOrThrow(done.id).notes)
 
-                harness.tasks.update(done.id, status = TaskStatus.Todo)
+                harness.tasks.updateOrThrow(done.id, status = TaskStatus.Todo)
                 finish = true
                 dispatcher.tick()
-                awaitCondition("the second run to finish") { harness.tasks.get(done.id).sessionIds.let { it.size >= 2 && !runs.isActive(it.last()) } }
+                awaitCondition("the second run to finish") { harness.tasks.getOrThrow(done.id).sessionIds.let { it.size >= 2 && !runs.isActive(it.last()) } }
                 val task = harness.tasks.all(includeDone = true).single()
                 assertEquals(TaskStatus.Done, task.status)
                 assertEquals("Original instructions\n\n${agent.name}: On it.\n\n${agent.name}: On it.", task.notes)
                 assertTrue(harness.tasks.all().isEmpty())
 
-                harness.tasks.create("Unassigned", assignee = AgentId(""))
+                harness.tasks.createOrThrow("Unassigned", assignee = AgentId(""))
                 dispatcher.tick()
                 assertTrue(harness.tasks.all().single().sessionIds.isEmpty())
             }
@@ -91,12 +94,12 @@ val TaskDispatcherTest by testSuite(testConfig = TestConfig.testScope(false)) {
             with(it) {
                 val agent = harness.store.agents().single()
                 harness.store.saveConfig(agent, agent.config.copy(tools = emptyList()))
-                val task = harness.tasks.create("Research", notes = "Original instructions", assignee = AgentId("default"))
+                val task = harness.tasks.createOrThrow("Research", notes = "Original instructions", assignee = AgentId("default"))
                 fail = true
                 dispatcher.tick()
-                awaitCondition("the run to finish") { harness.tasks.get(task.id).sessionIds.let { it.isNotEmpty() && !runs.isActive(it.last()) } }
-                assertEquals(TaskStatus.Waiting, harness.tasks.get(task.id).status)
-                assertEquals("Original instructions", harness.tasks.get(task.id).notes)
+                awaitCondition("the run to finish") { harness.tasks.getOrThrow(task.id).sessionIds.let { it.isNotEmpty() && !runs.isActive(it.last()) } }
+                assertEquals(TaskStatus.Waiting, harness.tasks.getOrThrow(task.id).status)
+                assertEquals("Original instructions", harness.tasks.getOrThrow(task.id).notes)
             }
         }
 

@@ -59,11 +59,6 @@ sealed class SessionError(override val code: String, override val message: Strin
     data object CannotResume : SessionError(WireErrorCode.Conflict, "This Session cannot resume")
 }
 
-sealed class RoutineError(override val code: String, override val message: String) : ServerError {
-    data class NotFound(val id: String) : RoutineError(WireErrorCode.NotFound, "No routine '$id'")
-    data object NoScheduler : RoutineError(WireErrorCode.Unavailable, "No server is running to run it; start one with `kinuvo serve` or the desktop app")
-}
-
 sealed class BrowserError(override val code: String, override val message: String) : ServerError {
     data object Unavailable : BrowserError(WireErrorCode.Unavailable, "Browser is unavailable on this Server")
     data object Managed : BrowserError(WireErrorCode.Unavailable, "Browser is managed by this Agent's harness and isn't available in Kinuvo")

@@ -1,6 +1,7 @@
 package kinuvo.server
 
 import kinuvo.protocol.knowledge.KnowledgeError
+import kinuvo.protocol.board.TaskError
 import arrow.core.raise.context.raise
 import arrow.core.raise.context.ensure
 import arrow.core.raise.context.either
@@ -134,20 +135,28 @@ internal class FileServerSettings(
     }
 
     /** Saves [s] once its provider accepts its options; secret options change only through [secretUpdates]. */
+    context(_: Raise<TaskError>)
     override suspend fun saveTasksSettings(s: TasksSettings, secretUpdates: Map<String, SecretUpdate>): TasksSetup {
-        val options = taskProvider(s.provider).merged(savedTaskOptions(s.provider), s.options, secretUpdates)
+        val options = mergedTaskOptions(s.provider, s.options, secretUpdates)
         val agents = store.agents().map { it.id.value }.toSet()
-        s.lists.values.filter { it.isNotEmpty() }.forEach { require(it in agents) { "No agent '$it'" } }
-        require(s.startBeforeDays in 0..365) { "Start before must be 0 to 365 days" }
-        require(s.pollMinutes in 1..1440) { "Check every must be 1 to 1440 minutes" }
+        s.lists.values.filter { it.isNotEmpty() }.forEach { ensure(it in agents) { TaskError.NoAgent(it) } }
+        ensure(s.startBeforeDays in 0..365) { TaskError.Invalid("Start before must be 0 to 365 days") }
+        ensure(s.pollMinutes in 1..1440) { TaskError.Invalid("Check every must be 1 to 1440 minutes") }
         files.saveTasksConfig(TasksConfig(s.provider, s.lists, s.defaultList?.ifBlank { null }, s.startBeforeDays, s.pollMinutes, options))
         return tasksSetup()
     }
 
+    context(_: Raise<TaskError>)
     override suspend fun taskProviderLists(ref: TaskProviderRef): List<TaskListInfo> = tasks.providerLists(ref.provider,
-        ref.options?.let { taskProvider(ref.provider).merged(savedTaskOptions(ref.provider), it, ref.secretUpdates) })
+        ref.options?.let { mergedTaskOptions(ref.provider, it, ref.secretUpdates) })
 
-    private fun taskProvider(id: String) = tasks.providers.firstOrNull { it.id == id } ?: error("No task provider '$id'; available: ${tasks.providers.joinToString { it.id }}")
+    /** [options] over the saved ones; a provider that rejects them (with `require`, as plugins do) is the caller's to fix. */
+    context(_: Raise<TaskError>)
+    private fun mergedTaskOptions(id: String, options: Map<String, String>, updates: Map<String, SecretUpdate>): Map<String, String> =
+        try { taskProvider(id).merged(savedTaskOptions(id), options, updates) } catch (e: IllegalArgumentException) { raise(TaskError.Invalid(e.message ?: "Invalid $id settings")) }
+
+    context(_: Raise<TaskError>)
+    private fun taskProvider(id: String) = tasks.providers.firstOrNull { it.id == id } ?: raise(TaskError.NoProvider(id, tasks.providers.map { it.id }))
 
     private fun savedTaskOptions(id: String) = files.tasksConfig().takeIf { it.provider == id }?.options.orEmpty()
 

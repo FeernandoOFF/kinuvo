@@ -216,12 +216,13 @@ val ReflectorTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 assertTrue(runCatching { harness.saveKnowledge(kinuvo.protocol.knowledge.KnowledgeSettings(conventions = mapOf("unknown" to "Text"))) }.isFailure)
                 assertEquals(before, harness.knowledgeSetup())
 
-                val saved = harness.saveTasksSettings(kinuvo.protocol.board.TasksSettings(lists = mapOf("Inbox" to "default"), startBeforeDays = 7))
+                val saved = harness.saveTasks(kinuvo.protocol.board.TasksSettings(lists = mapOf("Inbox" to "default"), startBeforeDays = 7))
                 assertEquals(7, saved.settings.startBeforeDays)
                 assertEquals("default", harness.tasks.lists().single().agentId?.value)
-                assertTrue(runCatching { harness.saveTasksSettings(kinuvo.protocol.board.TasksSettings(provider = "todoist")) }.isFailure)
-                assertTrue(runCatching { harness.saveTasksSettings(kinuvo.protocol.board.TasksSettings(lists = mapOf("Inbox" to "ghost"))) }.isFailure)
-                harness.saveTasksSettings(kinuvo.protocol.board.TasksSettings(lists = mapOf("Inbox" to "")))
+                assertEquals(kinuvo.protocol.board.TaskError.Invalid("API token is required").left(), harness.trySaveTasks(kinuvo.protocol.board.TasksSettings(provider = "todoist")).map { })
+                assertEquals(kinuvo.protocol.board.TaskError.NoProvider("nope", harness.tasks.providers.map { it.id }).left(), harness.trySaveTasks(kinuvo.protocol.board.TasksSettings(provider = "nope")).map { })
+                assertEquals(kinuvo.protocol.board.TaskError.NoAgent("ghost").left(), harness.trySaveTasks(kinuvo.protocol.board.TasksSettings(lists = mapOf("Inbox" to "ghost"))).map { })
+                harness.saveTasks(kinuvo.protocol.board.TasksSettings(lists = mapOf("Inbox" to "")))
                 assertEquals(null, harness.tasks.lists().single().agentId)
             }
         }

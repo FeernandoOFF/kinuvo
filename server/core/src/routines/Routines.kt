@@ -75,8 +75,8 @@ class Routines(
     /** A Routine from what the user wrote; [RoutineSpec.name], [RoutineSpec.prompt] and a schedule are required. */
     suspend fun create(agent: Agent, spec: RoutineSpec): Routine {
         val timeZone = spec.timeZone ?: defaultZone().id
-        val trigger = spec.trigger(zone(timeZone)) ?: error("Give one of at, every or cron")
-        return create(agent, spec.name ?: error("name is required"), spec.prompt.orEmpty(), trigger, timeZone) { it.with(spec) }
+        val trigger = requireNotNull(spec.trigger(zone(timeZone))) { "Give one of at, every or cron" }
+        return create(agent, requireNotNull(spec.name) { "name is required" }, spec.prompt.orEmpty(), trigger, timeZone) { it.with(spec) }
     }
 
     /** Applies [transform] and reschedules when the schedule changed; null when there's no such Routine. */
