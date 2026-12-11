@@ -13,7 +13,7 @@ During requested work an Agent can change Knowledge through its tools, subject t
 
 Replacing text you wrote uses a separate tool that needs an Approval. Switching Knowledge providers does not migrate Notes.
 
-[Connect your notes](../guides/notes.md) to get started. The design is recorded in [ADR 0004](../adr/0004-knowledge-as-native-notes-with-conventions.md).
+[Connect your notes](../guides/notes.md) to get started. The design is recorded in [ADR 0004](../adr/archive/0004-knowledge-as-native-notes-with-conventions.md).
 
 <div class="k-future">
 

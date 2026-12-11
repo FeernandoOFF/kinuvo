@@ -30,7 +30,7 @@ kinuvo tasks add "Review the trip plan" --agent default
 kinuvo tasks list
 ```
 
-See [CLI commands](../reference/cli.md), [Server configuration](../reference/config.md), [ADR 0002](../adr/0002-in-process-scheduler.md) and [ADR 0015](../adr/0015-routine-runs-have-their-own-strategy.md).
+See [CLI commands](../reference/cli.md), [Server configuration](../reference/config.md), [ADR 0002](../adr/archive/0002-in-process-scheduler.md) and [ADR 0015](../adr/archive/0015-routine-runs-have-their-own-strategy.md).
 
 <div class="k-future">
 

@@ -44,7 +44,7 @@ kinuvo knowledge changes
 kinuvo knowledge undo CHANGE_ID
 ```
 
-Requested work can apply changes through tools under the usual Approvals. Reflection proposes changes for review first. Switching providers does not migrate Notes. See [Knowledge](../concepts/knowledge.md), [Reflection](../concepts/reflection.md) and [ADR 0004](../adr/0004-knowledge-as-native-notes-with-conventions.md).
+Requested work can apply changes through tools under the usual Approvals. Reflection proposes changes for review first. Switching providers does not migrate Notes. See [Knowledge](../concepts/knowledge.md), [Reflection](../concepts/reflection.md) and [ADR 0004](../adr/archive/0004-knowledge-as-native-notes-with-conventions.md).
 
 <div class="k-future">
 

@@ -198,7 +198,7 @@ Kinuvo never changes host sysctls or disables Chromium's sandbox.
 
 The shared Screens interface requires an explicit protocol version on both sides of
 the connection; the Server and Device connect on the newest version both speak
-([ADR 0037](adr/0037-protocol-version-negotiation.md)). Without one, the Server
+([ADR 0037](adr/archive/0037-protocol-version-negotiation.md)). Without one, the Server
 rejects the connection before pairing/authentication, capabilities or cookie
 rotation; browser HTTP authentication returns 409. Clients check the response
 version before decoding and preserve saved credentials on a protocol mismatch.
