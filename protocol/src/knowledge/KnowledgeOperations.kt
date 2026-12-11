@@ -17,8 +17,10 @@ sealed class KnowledgeError(override val code: String, override val message: Str
     data object Moved : KnowledgeError(WireErrorCode.Conflict, "Switch Knowledge back to where this change was made before undoing it")
     /** Settings that can't be saved, with [reason] worded for the user. */
     data class InvalidSettings(val reason: String) : KnowledgeError(WireErrorCode.InvalidParams, reason)
+    /** A title or schema name that matches several; [reason] says what to use instead. */
+    data class Ambiguous(val reason: String) : KnowledgeError(WireErrorCode.InvalidParams, reason)
 
-    companion object : ErrorType<KnowledgeError>("knowledge", WireErrorCode.NotFound, WireErrorCode.Conflict, WireErrorCode.InvalidParams)
+    companion object : ErrorType<KnowledgeError>(KnowledgeError::class, "knowledge", WireErrorCode.NotFound, WireErrorCode.Conflict, WireErrorCode.InvalidParams)
 }
 
 object KnowledgeOperations : OperationFamily<KnowledgeError>(KnowledgeError, since = 9) {
