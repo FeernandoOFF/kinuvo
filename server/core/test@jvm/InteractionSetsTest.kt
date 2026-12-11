@@ -13,6 +13,7 @@ import kinuvo.protocol.approval.*
 import kinuvo.protocol.execution.ExecutionPhase
 import kinuvo.protocol.execution.ExecutionRef
 import kinuvo.protocol.session.*
+import kinuvo.protocol.team.TeamOperations
 import kinuvo.protocol.team.TeamRespondParams
 import kinuvo.protocol.team.TeamSendParams
 import kinuvo.protocol.team.TeamSpec
@@ -325,16 +326,16 @@ val InteractionSetsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     first = agent("first") { it.copy(approvals = "full") }; agent("second")
                 }).use { server ->
                     val client = server.client(token = server.auth.sessionToken()); client.connect()
-                    val team = client.call(Api.CreateTeam, TeamSpec("Work", listOf(AgentId("first"), AgentId("second")))).team
-                    client.call(Api.TeamSend, TeamSendParams(team.id, "hold"))
+                    val team = client.call(TeamOperations.Create, TeamSpec("Work", listOf(AgentId("first"), AgentId("second")))).team
+                    client.call(TeamOperations.Send, TeamSendParams(team.id, "hold"))
                     val member = team.members.first().sessionId
                     untilReady { server.harness.log.pending(member).isNotEmpty() }
                     val ask = server.harness.log.pending(member).single()
                     val extra = server.extra(first, member)
-                    assertTrue(client.call(Api.TeamRespond, TeamRespondParams(team.id, ask.id, form)))
+                    assertTrue(client.call(TeamOperations.Respond, TeamRespondParams(team.id, ask.id, form)))
                     delay(300)
                     assertFalse(server.replies(first, member).contains("first done"))
-                    assertFalse(client.call(Api.TeamRespond, TeamRespondParams(team.id, ask.id, form)))
+                    assertFalse(client.call(TeamOperations.Respond, TeamRespondParams(team.id, ask.id, form)))
                     assertTrue(client.call(Api.Respond, RespondParams(member, extra.id, form)))
                     untilReady { server.replies(first, member).contains("first done") }
                 }

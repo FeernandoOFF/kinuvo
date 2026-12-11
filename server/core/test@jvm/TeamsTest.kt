@@ -4,7 +4,8 @@ import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
 
-import kinuvo.protocol.Api
+import kinuvo.client.KinuvoException
+import kinuvo.protocol.WireErrorReason
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.approval.*
 import kinuvo.protocol.session.SessionEntry
@@ -13,6 +14,8 @@ import kinuvo.testing.server.TestServer
 import kinuvo.testing.server.FakeHarness
 import kotlinx.coroutines.*
 import kotlinx.io.files.Path
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import java.nio.file.Files
 import kotlin.test.*
 
@@ -41,14 +44,14 @@ val TeamsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         agent("first") { it.copy(approvals = "full") }; agent("second") { it.copy(approvals = "full") }
                     }).use { server ->
                         val client = server.client(token = server.auth.sessionToken()); client.connect()
-                        val team = client.call(Api.CreateTeam, TeamSpec("Work", listOf(a, b))).team
-                        client.call(Api.TeamSend, TeamSendParams(team.id, "hello"))
+                        val team = client.call(TeamOperations.Create, TeamSpec("Work", listOf(a, b))).team
+                        client.call(TeamOperations.Send, TeamSendParams(team.id, "hello"))
                         assertEquals(a, idle(server, team.id, 1).team.log.last().agentId)
-                        client.call(Api.TeamSend, TeamSendParams(team.id, "@second next"))
+                        client.call(TeamOperations.Send, TeamSendParams(team.id, "@second next"))
                         assertEquals(b, idle(server, team.id, 2).team.log.last().agentId)
                         assertContains(server.prompts.inputs.last().text, "hello")
                         assertContains(server.prompts.inputs.last().text, "member reply")
-                        client.call(Api.TeamSend, TeamSendParams(team.id, "@first @second together"))
+                        client.call(TeamOperations.Send, TeamSendParams(team.id, "@first @second together"))
                         saved = idle(server, team.id, 4).team
                         assertEquals(listOf(a, b), saved.log.filter { it.kind == TeamEntryKind.Reply }.takeLast(2).map { it.agentId })
                         assertTrue(saved.members.all { it.cursor > 0 })
@@ -69,8 +72,8 @@ val TeamsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     agent("first") { it.copy(approvals = "full") }; agent("second") { it.copy(approvals = "full") }
                 }).use { server ->
                     val client = server.client(token = server.auth.sessionToken()); client.connect()
-                    val team = client.call(Api.CreateTeam, TeamSpec("Work", listOf(a, b))).team
-                    client.call(Api.TeamSend, TeamSendParams(team.id, "start"))
+                    val team = client.call(TeamOperations.Create, TeamSpec("Work", listOf(a, b))).team
+                    client.call(TeamOperations.Send, TeamSendParams(team.id, "start"))
                     val result = idle(server, team.id, 5)
                     assertEquals(4, result.team.log.count { it.kind == TeamEntryKind.Handoff })
                     assertContains(server.prompts.inputs[1].text, "go")
@@ -88,15 +91,15 @@ val TeamsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     agent("first") { it.copy(approvals = "strict") }; agent("second")
                 }).use { server ->
                     val client = server.client(token = server.auth.sessionToken()); client.connect()
-                    val team = client.call(Api.CreateTeam, TeamSpec("Work", listOf(a, b))).team
-                    client.call(Api.TeamSend, TeamSendParams(team.id, "hold"))
+                    val team = client.call(TeamOperations.Create, TeamSpec("Work", listOf(a, b))).team
+                    client.call(TeamOperations.Send, TeamSendParams(team.id, "hold"))
                     val pending = await(server, team.id) { it.pending.isNotEmpty() }.pending.single()
                     assertEquals(a, pending.agentId)
                     assertIs<PendingInteraction.Approval>(pending.interaction)
                     server.client("owner").connect()
                     val phone = server.client("phone").also { it.connect() }
-                    assertFailsWith<Exception> { phone.call(Api.TeamRespond, TeamRespondParams(team.id, pending.interaction.id, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))) }
-                    assertTrue(client.call(Api.TeamRespond, TeamRespondParams(team.id, pending.interaction.id, InteractionAnswer.Approval(ApprovalDecision.Deny()))))
+                    assertFailsWith<Exception> { phone.call(TeamOperations.Respond, TeamRespondParams(team.id, pending.interaction.id, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))) }
+                    assertTrue(client.call(TeamOperations.Respond, TeamRespondParams(team.id, pending.interaction.id, InteractionAnswer.Approval(ApprovalDecision.Deny()))))
                     idle(server, team.id, 1)
                     val entries = server.harness.store.entries(a, pending.sessionId)
                     val decision = entries.filterIsInstance<SessionEntry.InteractionResolved>().single()
@@ -104,11 +107,48 @@ val TeamsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertEquals(listOf("deny", approval.toolCallId.value), listOf(decision.decision, decision.toolCallId))
                     assertNotNull(decision.answeredBy)
                     assertTrue(entries.indexOf(decision) < entries.indexOfFirst { it is SessionEntry.ToolResult && it.id == approval.toolCallId })
-                    client.call(Api.TeamSend, TeamSendParams(team.id, "hold again"))
+                    client.call(TeamOperations.Send, TeamSendParams(team.id, "hold again"))
                     await(server, team.id) { it.pending.isNotEmpty() }
-                    client.call(Api.TeamStop, team.id)
+                    client.call(TeamOperations.Stop, team.id)
                     val stopped = await(server, team.id) { it.runningMember == null }
                     assertTrue(stopped.pending.isEmpty())
+                }
+            }
+        }
+
+        test("declared errors reach the client with their code and message") {
+            with(it) {
+                TestServer.start(script = {
+                    on("hold") { toolCall("team_handoff", """{"agent_id":"second","note":"continue"}"""); reply("done") }
+                }, scenario = {
+                    agent("first") { it.copy(approvals = "strict") }; agent("second")
+                }).use { server ->
+                    val client = server.client(token = server.auth.sessionToken()); client.connect()
+                    suspend fun fails(block: suspend () -> Unit) = assertFailsWith<KinuvoException> { block() }.let { e -> Triple(e.code, e.message, e) }
+                    assertEquals(Pair("not_found", "No Team 'nope'"), fails { client.call(TeamOperations.Get, TeamId("nope")) }.let { it.first to it.second })
+                    assertEquals(Pair("not_found", "No Team 'nope'"), fails { client.call(TeamOperations.Stop, TeamId("nope")) }.let { it.first to it.second })
+                    assertEquals(Pair("invalid_params", "A Team name has 1 to 120 characters"), fails { client.call(TeamOperations.Create, TeamSpec(" ", listOf(a))) }.let { it.first to it.second })
+                    assertEquals(Pair("invalid_params", "A Team has 1 to 16 different members"), fails { client.call(TeamOperations.Create, TeamSpec("Work", emptyList())) }.let { it.first to it.second })
+                    assertEquals(Pair("invalid_params", "The default member must be a member"), fails { client.call(TeamOperations.Create, TeamSpec("Work", listOf(a), b)) }.let { it.first to it.second })
+                    assertEquals(Pair("invalid_params", "Unknown Agent 'ghost'"), fails { client.call(TeamOperations.Create, TeamSpec("Work", listOf(AgentId("ghost")))) }.let { it.first to it.second })
+                    val team = client.call(TeamOperations.Create, TeamSpec("Work", listOf(a, b))).team
+                    assertEquals(Pair("invalid_params", "Write a message"), fails { client.call(TeamOperations.Send, TeamSendParams(team.id, " ")) }.let { it.first to it.second })
+                    client.call(TeamOperations.Send, TeamSendParams(team.id, "hold"))
+                    val pending = await(server, team.id) { it.pending.isNotEmpty() }.pending.single()
+                    val busy = Pair("conflict", "The Team is running")
+                    assertEquals(busy, fails { client.call(TeamOperations.Send, TeamSendParams(team.id, "again")) }.let { it.first to it.second })
+                    assertEquals(busy, fails { client.call(TeamOperations.Update, UpdateTeamParams(team.id, TeamSpec("Renamed", listOf(a, b)))) }.let { it.first to it.second })
+                    assertEquals(busy, fails { client.call(TeamOperations.Delete, team.id) }.let { it.first to it.second })
+                    server.client("owner").connect()
+                    val phone = server.client("phone").also { it.connect() }
+                    val refused = fails { phone.call(TeamOperations.Respond, TeamRespondParams(team.id, pending.interaction.id, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))) }.third
+                    assertIs<KinuvoException.Forbidden>(refused)
+                    assertTrue(refused.management)
+                    assertEquals(MANAGEMENT_REQUIRED, TeamError.ManagementRequired.message)
+                    assertEquals(WireErrorReason.Management, refused.data?.let { (it as JsonObject)["reason"]?.jsonPrimitive?.content })
+                    assertTrue(client.call(TeamOperations.Respond, TeamRespondParams(team.id, pending.interaction.id, InteractionAnswer.Approval(ApprovalDecision.Deny()))))
+                    assertFalse(client.call(TeamOperations.Respond, TeamRespondParams(team.id, pending.interaction.id, InteractionAnswer.Approval(ApprovalDecision.Deny()))))
+                    idle(server, team.id, 1)
                 }
             }
         }
@@ -120,14 +160,14 @@ val TeamsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     agent("first"); externalAgent(external, "second", "External")
                 }).use { server ->
                     val client = server.client(token = server.auth.sessionToken()); client.connect()
-                    val team = client.call(Api.CreateTeam, TeamSpec("Work", listOf(a, b))).team
-                    client.call(Api.UpdateTeam, UpdateTeamParams(team.id, TeamSpec("Renamed", listOf(a, b), b)))
-                    client.call(Api.TeamSend, TeamSendParams(team.id, "hello external"))
+                    val team = client.call(TeamOperations.Create, TeamSpec("Work", listOf(a, b))).team
+                    client.call(TeamOperations.Update, UpdateTeamParams(team.id, TeamSpec("Renamed", listOf(a, b), b)))
+                    client.call(TeamOperations.Send, TeamSendParams(team.id, "hello external"))
                     val result = idle(server, team.id, 1)
                     assertEquals(b, result.team.log.last().agentId)
                     assertEquals("Fake harness replied", result.team.log.last().text)
-                    client.call(Api.DeleteTeam, team.id)
-                    assertTrue(client.call(Api.Teams, Unit).isEmpty())
+                    client.call(TeamOperations.Delete, team.id)
+                    assertTrue(client.call(TeamOperations.List, Unit).isEmpty())
                 }
             }
         }
@@ -145,11 +185,11 @@ val TeamsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     agent("first") { it.copy(approvals = "full") }; agent("second") { it.copy(approvals = "full") }
                 }).use { server ->
                     val client = server.client(token = server.auth.sessionToken()); client.connect()
-                    val team = client.call(Api.CreateTeam, TeamSpec("Work", listOf(a, b))).team
-                    client.call(Api.TeamSend, TeamSendParams(team.id, "hold"))
+                    val team = client.call(TeamOperations.Create, TeamSpec("Work", listOf(a, b))).team
+                    client.call(TeamOperations.Send, TeamSendParams(team.id, "hold"))
                     val first = await(server, team.id) { it.pending.isNotEmpty() }.pending.single()
                     repeat(60) { server.harness.subAgents!!.consume(team.members.first().sessionId) }
-                    client.call(Api.TeamRespond, TeamRespondParams(team.id, first.interaction.id, InteractionAnswer.Questions(mapOf("ok" to listOf("yes")))))
+                    client.call(TeamOperations.Respond, TeamRespondParams(team.id, first.interaction.id, InteractionAnswer.Questions(mapOf("ok" to listOf("yes")))))
                     await(server, team.id) { it.pending.any { p -> p.agentId == b } }
                     try { repeat(5) { server.harness.subAgents!!.consume(team.members.last().sessionId) }; fail("Budget must stop the Team") }
                     catch (_: CancellationException) { }
