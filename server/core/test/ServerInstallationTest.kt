@@ -39,7 +39,7 @@ val ServerInstallationTest by testSuite(testConfig = TestConfig.testScope(false)
                     val files = AgentFiles(home)
                     files.updateConfig { it.copy(voice = VoiceConfig(synthesis =
                         VoiceProviderConfig(model = "test", apiKey = "\${UNRESOLVED_VOICE_KEY}"))) }
-                    val dependencies = ServerInstallation.assemble(files)
+                    val dependencies = ServerInstallation.assemble(files, database = inMemoryDatabase)
                     try {
                         assertEquals(VoiceSetup(synthesizer = true), testRuntime(dependencies).voice.setup)
                         files.updateConfig { it.copy(timezone = "Europe/Dublin") }
@@ -59,6 +59,22 @@ val ServerInstallationTest by testSuite(testConfig = TestConfig.testScope(false)
             }
         }
 
+        test("a database that fails to open still closes the plugins", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    var closed = false
+                    val plugin = object : ServerPlugin {
+                        override val definition = PluginDefinition("test.serverinstallationtest.database", "Database")
+                        override suspend fun close() { closed = true }
+                    }
+                    assertFailsWith<IllegalStateException> {
+                        ServerInstallation.assemble(AgentFiles(home), plugins = listOf(plugin), database = { error("No database") })
+                    }
+                    assertTrue(closed)
+                }
+            }
+        }
+
         test("a plugins live calls reach the voice providers", testConfig = TestConfig.testScope(true)) {
             with(it) {
                 with(it.testScope) {
@@ -70,7 +86,7 @@ val ServerInstallationTest by testSuite(testConfig = TestConfig.testScope(false)
                         override val definition = PluginDefinition("test.serverinstallationtest.live", "Live")
                         override val liveCalls = calls
                     }
-                    val dependencies = ServerInstallation.assemble(AgentFiles(home), plugins = listOf(plugin))
+                    val dependencies = ServerInstallation.assemble(AgentFiles(home), plugins = listOf(plugin), database = inMemoryDatabase)
                     try {
                         assertSame(calls, dependencies.voice.liveCalls)
                         assertEquals(VoiceSetup(liveCalls = true), dependencies.voice.setup)
@@ -87,7 +103,7 @@ val ServerInstallationTest by testSuite(testConfig = TestConfig.testScope(false)
                         override val definition = PluginDefinition("example.plugin", "Example")
                         override suspend fun close() { closes++ }
                     }
-                    assertFailsWith<IllegalArgumentException> { ServerInstallation.assemble(AgentFiles(home), plugins = listOf(plugin(), plugin())) }
+                    assertFailsWith<IllegalArgumentException> { ServerInstallation.assemble(AgentFiles(home), plugins = listOf(plugin(), plugin()), database = inMemoryDatabase) }
                     assertEquals(2, closes)
                 }
             }
@@ -102,7 +118,7 @@ val ServerInstallationTest by testSuite(testConfig = TestConfig.testScope(false)
                         override val providerAdmins: List<ProviderAdmin> get() = error("Assembly failed")
                         override suspend fun close() { closes++ }
                     }
-                    assertFailsWith<IllegalArgumentException> { ServerInstallation.assemble(AgentFiles(home), plugins = listOf(plugin, plugin)) }
+                    assertFailsWith<IllegalArgumentException> { ServerInstallation.assemble(AgentFiles(home), plugins = listOf(plugin, plugin), database = inMemoryDatabase) }
                     assertEquals(1, closes)
                 }
             }
@@ -112,7 +128,7 @@ val ServerInstallationTest by testSuite(testConfig = TestConfig.testScope(false)
             with(it) {
                 with(it.testScope) {
                     val files = AgentFiles(home)
-                    var dependencies = ServerInstallation.assemble(files)
+                    var dependencies = ServerInstallation.assemble(files, database = inMemoryDatabase)
                     val id = dependencies.serverId
                     try {
                         val runtime = testRuntime(dependencies)
@@ -120,7 +136,7 @@ val ServerInstallationTest by testSuite(testConfig = TestConfig.testScope(false)
                         runtime.saveTasksSettings(TasksSettings(pollMinutes = 17))
                         runtime.saveKnowledgeSettings(KnowledgeSettings(reflection = false))
                     } finally { dependencies.resources.close() }
-                    dependencies = ServerInstallation.assemble(files)
+                    dependencies = ServerInstallation.assemble(files, database = inMemoryDatabase)
                     try {
                         assertEquals(id, dependencies.serverId)
                         assertEquals(TimeZone.of("Europe/Dublin"), dependencies.settings.timeZone)

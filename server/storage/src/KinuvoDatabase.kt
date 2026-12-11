@@ -22,10 +22,14 @@ class KinuvoDatabase internal constructor(internal val room: KinuvoRoomDatabase)
     companion object {
         const val FILE_NAME = "kinuvo.db"
 
-        /** Opens (creating or migrating) the database at [file] in WAL mode. */
+        /** Opens (creating or migrating) the database at [file] in WAL mode; Android uses its Context overload. */
         suspend fun open(file: String, queryContext: CoroutineContext): KinuvoDatabase = open(roomBuilder(file), queryContext, wal = true)
 
-        fun inMemory(queryContext: CoroutineContext): KinuvoDatabase = KinuvoDatabase(roomBuilder(null).configure(queryContext).build())
+        /** An empty database for tests, e.g. on a test dispatcher; Android uses its Context overload. */
+        fun inMemory(queryContext: CoroutineContext): KinuvoDatabase = inMemory(roomBuilder(null), queryContext)
+
+        internal fun inMemory(builder: RoomDatabase.Builder<KinuvoRoomDatabase>, queryContext: CoroutineContext) =
+            KinuvoDatabase(builder.configure(queryContext).build())
 
         internal suspend fun open(builder: RoomDatabase.Builder<KinuvoRoomDatabase>, queryContext: CoroutineContext, wal: Boolean): KinuvoDatabase {
             val room = builder.configure(queryContext).apply { if (wal) setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING) }.build()
