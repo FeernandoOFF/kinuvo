@@ -126,7 +126,7 @@ val RunPreparationTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
         test("exec inspection reports all tools without starting backend") {
             with(it) {
-                val harness = harness(listOf(ExecPlugin(AgentFiles(Path(home.path)))))
+                val harness = harness(listOf(ExecPlugin(AgentFiles(Path(home.path)), Sources.system())))
                 try {
                     val agent = agent(harness).let { it.copy(config = it.config.copy(exec = "ssh", workspace = listOf("/workspace"))) }
                     val tools = inspect(harness, agent).tools
@@ -239,7 +239,7 @@ val RunPreparationTest by testSuite(testConfig = TestConfig.testScope(false)) {
         test("offers what its plugins can set up") {
             with(it) {
                 val files = AgentFiles(Path(home.path))
-                val harness = harness(listOf(ExecPlugin(files), McpPlugin(files, Sources.system()), ExecutorPlugin(Sources.system())))
+                val harness = harness(listOf(ExecPlugin(files, Sources.system()), McpPlugin(files, Sources.system()), ExecutorPlugin(Sources.system())))
                 assertTrue(harness.integrations[Integration.Tools].orEmpty().containsAll(listOf("run_code", "memory", "computer")))
                 assertFalse("run_code" in harness(emptyList()).integrations[Integration.Tools].orEmpty())
                 assertEquals(setOf("host", "container", "ssh"), harness.integrations[Integration.Exec])

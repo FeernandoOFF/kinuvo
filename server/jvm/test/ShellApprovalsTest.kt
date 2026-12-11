@@ -34,7 +34,7 @@ val ShellApprovalsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val store = FileStore(files, Sources.system())
                 val base = store.agents().single()
                 val policy = ApprovalPolicy(base, FileTrustRules(files))
-                val shell = kinuvo.server.plugin.PluginTools(listOf(ShellTool(HostBackend(listOf(File(files.agent(base.id).toString()))))))
+                val shell = kinuvo.server.plugin.PluginTools(listOf(ShellTool(HostBackend(listOf(File(files.agent(base.id).toString())), Sources.system().dispatchers.io))))
                     .ownedBy(kinuvo.protocol.plugin.PluginInstanceId("kinuvo.exec")).tools.single()
                 val args = """{"command":"./gradlew test --tests core"}"""
 

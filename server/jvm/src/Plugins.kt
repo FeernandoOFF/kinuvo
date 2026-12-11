@@ -49,7 +49,7 @@ fun jvmProviders(files: AgentFiles, sources: Sources, secrets: Secrets = Secrets
 fun jvmPlugins(files: AgentFiles, sources: Sources, secrets: Secrets, providers: ModelProviders<ModelSource> = jvmProviders(files, sources, secrets), installed: (ServerPlugin) -> Unit = {}): List<ServerPlugin> =
     providers.plugins.onEach(installed) + listOf(
         { BrowserPlugin(File(files.home.toString(), "browser"), sources.dispatchers.io) },
-        { ExecPlugin(files, secrets) }, { McpPlugin(files, sources, secrets, Keychain.system("kinuvo", "mcp-oauth")) }, { ApplePlugin(loadAppleSystem(), sources.dispatchers.io) }, { TodoistPlugin(sources) }, { CalDavPlugin(sources) },
+        { ExecPlugin(files, sources, secrets) }, { McpPlugin(files, sources, secrets, Keychain.system("kinuvo", "mcp-oauth")) }, { ApplePlugin(loadAppleSystem(), sources.dispatchers.io) }, { TodoistPlugin(sources) }, { CalDavPlugin(sources) },
         { AnytypePlugin(files, secrets) }, { FirecrawlPlugin() }, { NtfyPlugin() }, { ExecutorPlugin(sources) }, { DownloadedVoice(File(files.home.toString()), sources) },
     ).map { it().also(installed) }
 

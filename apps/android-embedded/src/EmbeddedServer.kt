@@ -109,8 +109,8 @@ internal class AndroidEmbeddedServer(private val context: Context) : EmbeddedSer
     suspend fun host(): EmbeddedServerHost = lock.withLock {
         server ?: run {
             val browser = withContext(Dispatchers.Main.immediate) { browserRuntime.browserPlugins() }
-            val linux = prootLinux(context)?.also { linux -> setup.launch { runCatching { linux.ensure() } } }
-            val embedded = embeddedPlugins(home, sources, browser + listOfNotNull(linux?.let { prootExecPlugin(it, AgentFiles(home)) }))
+            val linux = prootLinux(context, sources.dispatchers.io)?.also { linux -> setup.launch { runCatching { linux.ensure() } } }
+            val embedded = embeddedPlugins(home, sources, browser + listOfNotNull(linux?.let { prootExecPlugin(it, AgentFiles(home), sources) }))
             EmbeddedServerHost.create(home, plugins = embedded.plugins, modelSources = embedded.modelSources, continuous = true, features = BUILT_IN_FEATURES, peers = { SharedPeers(it, auth) },
                 executionFactory = linux?.let { AcpExecutionFactory(sources, launcher = prootAcpLauncher(it)) }, forwarder = Tailcat, sources = sources,
                 database = { KinuvoDatabase.open(context, it.toString(), sources.dispatchers.io) })

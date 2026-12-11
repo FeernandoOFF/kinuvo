@@ -1,5 +1,6 @@
 package kinuvo.plugins.exec
 
+import kotlinx.coroutines.CoroutineDispatcher
 import java.io.File
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -16,7 +17,8 @@ class SshBackend(
     private val env: Map<String, String>,
     /** Where the shared connection's socket lives; null connects afresh each time, e.g. to check settings. */
     private val controlDir: File?,
-) : ExecBackend(workspace) {
+    io: CoroutineDispatcher,
+) : ExecBackend(workspace, io) {
     private val target = user?.let { "$it@$host" } ?: host
 
     override val label = "$target over SSH"

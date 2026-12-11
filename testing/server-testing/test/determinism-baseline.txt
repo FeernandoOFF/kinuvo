@@ -88,8 +88,6 @@ plugins/browser/test@jvm/BrowserRecoveryTest.kt#ServerSocket
 plugins/browser/test@jvm/BrowserRuntimeTest.kt#delay
 plugins/browser/test@jvm/KdriverBrowserRuntimeTest.kt#delay
 plugins/cua/test/CuaDownloadTest.kt#delay
-plugins/exec/src@android/ProotLinux.kt#Dispatchers.IO
-plugins/exec/src@jvmAndAndroid/ExecBackend.kt#Dispatchers.IO
 plugins/executor/test/ScriptTest.kt#delay
 plugins/mcp/test@jvm/McpAuthTest.kt#Dispatchers.IO
 plugins/mcp/test@jvm/McpServerTest.kt#ServerSocket
