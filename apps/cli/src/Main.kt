@@ -84,6 +84,9 @@ private suspend fun serve(host: String, port: Int, publicUrl: String? = null, tr
     }
 }
 
+/** Covers loading the client's classes from the fat jar on a busy machine; a stopped Server refuses at once anyway. */
+private const val CONNECT_TIMEOUT_MS = 15_000L
+
 /** The Server running on this machine, or else one started just for the command, without firing Routines. */
 private object LocalAccess : ServerAccess {
     override suspend fun <T> useRunning(block: suspend (KinuvoClient) -> T): T {
@@ -109,7 +112,7 @@ private object LocalAccess : ServerAccess {
 
     private suspend fun connect(host: String, port: Int, token: String): KinuvoClient? {
         val client = KinuvoClient("ws://${if (':' in host) "[$host]" else host}:$port/ws", "cli", token, timeZone = TimeZone.getDefault().id)
-        return withTimeoutOrNull(3_000) { Either.catch { client.connect() }.getOrNull() }?.let { client } ?: null.also { client.close() }
+        return withTimeoutOrNull(CONNECT_TIMEOUT_MS) { Either.catch { client.connect() }.getOrNull() }?.let { client } ?: null.also { client.close() }
     }
 
     private suspend fun <T> KinuvoClient.use(block: suspend (KinuvoClient) -> T): T = try { block(this) } finally { close() }
