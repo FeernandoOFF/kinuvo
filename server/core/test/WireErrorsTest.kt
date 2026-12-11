@@ -17,6 +17,13 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import kinuvo.protocol.artifact.ArtifactFileRef
+import kinuvo.protocol.artifact.ArtifactOperations
+import kinuvo.protocol.artifact.ArtifactRef
+import kinuvo.protocol.artifact.ArtifactSave
+import kinuvo.protocol.artifact.ArtifactStateSet
+import kinuvo.server.artifacts.Artifacts
+import kotlinx.serialization.json.JsonPrimitive
 import kinuvo.protocol.knowledge.KnowledgeChangesParams
 import kinuvo.protocol.knowledge.KnowledgeChangeRef
 import kinuvo.protocol.knowledge.KnowledgeOperations
@@ -44,7 +51,7 @@ private object Probes : OperationFamily<ProbeError>(ProbeError, since = Protocol
 }
 
 private class WireErrorsTestFixture {
-    suspend fun answers(management: Boolean, routes: Routes = serverRoutes(), link: Boolean = false, block: suspend (suspend (RequestType<*, *>, Any?) -> Frame.Response) -> Unit) {
+    suspend fun answers(management: Boolean, routes: Routes = serverRoutes(), link: Boolean = false, fixture: RuntimeFixture = RuntimeFixture(), block: suspend (suspend (RequestType<*, *>, Any?) -> Frame.Response) -> Unit) {
         val requests = Channel<Frame>(Channel.UNLIMITED)
         val responses = Channel<Frame.Response>(Channel.UNLIMITED)
         val auth = object : PeerRegistry {
@@ -55,7 +62,7 @@ private class WireErrorsTestFixture {
         }
         val links = RemoteLinks()
         val token = if (link) links.grant(ExposureGrant("peer", setOf(AgentId("test")))) else "token"
-        val runtime = ServerRuntime(RuntimeFixture().runtime(), auth, routes, remoteLinks = links)
+        val runtime = ServerRuntime(fixture.runtime(), auth, routes, remoteLinks = links)
         val connection = object : FrameConnection {
             override val incoming = requests.receiveAsFlow()
             override suspend fun send(frame: Frame) { if (frame is Frame.Response) responses.send(frame) }
@@ -130,6 +137,27 @@ val WireErrorsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertEquals(restricted, ask(KnowledgeOperations.Changes, KnowledgeChangesParams()).error)
                     assertEquals(restricted, ask(KnowledgeOperations.Settings, Unit).error)
                     assertEquals(restricted, ask(nope, Unit).error)
+                }
+            }
+        }
+
+        test("declared artifact errors reach the client with their code and message") {
+            with(it) {
+                val fixture = RuntimeFixture()
+                val page = fixture.artifacts.create(AgentId("main"), null, "Page", "html", "<p/>")
+                val missing = WireError(WireErrorCode.NotFound, "No artifact 'nope'")
+                answers(management = true, fixture = fixture) { ask ->
+                    assertEquals(missing, ask(ArtifactOperations.Get, ArtifactRef("nope")).error)
+                    assertEquals(missing, ask(ArtifactOperations.Files, ArtifactRef("nope")).error)
+                    assertEquals(missing, ask(ArtifactOperations.ReadFile, ArtifactFileRef("nope", "index.html")).error)
+                    assertEquals(missing, ask(ArtifactOperations.Save, ArtifactSave("nope", "x")).error)
+                    assertEquals(missing, ask(ArtifactOperations.Delete, ArtifactRef("nope")).error)
+                    assertEquals(missing, ask(ArtifactOperations.WatchState, ArtifactRef("nope")).error)
+                    assertEquals(WireError(WireErrorCode.NotFound, "No file 'other.js' in '${page.id}'"), ask(ArtifactOperations.ReadFile, ArtifactFileRef(page.id, "other.js")).error)
+                    assertEquals(WireError(WireErrorCode.Conflict, "Watch the artifact's state before setting it"), ask(ArtifactOperations.SetState, ArtifactStateSet(page.id, JsonPrimitive(1))).error)
+                    assertEquals(WireErrorCode.InvalidParams, ask(ArtifactOperations.Save, ArtifactSave(page.id, "x".repeat(Artifacts.MAX_CHARS + 1))).error?.code)
+                    assertTrue(ask(ArtifactOperations.Delete, ArtifactRef(page.id)).ok)
+                    assertEquals(WireError(WireErrorCode.NotFound, "No artifact '${page.id}'"), ask(ArtifactOperations.Delete, ArtifactRef(page.id)).error)
                 }
             }
         }

@@ -28,13 +28,20 @@ object ArtifactOperations : OperationFamily<ArtifactError>(ArtifactError, since 
     val Files = query("artifact.files", ArtifactRef.serializer(), ArtifactFiles.serializer(), Device)
     /** Up to a chunk of one file of an Artifact; ask again from the next offset for the rest. */
     val ReadFile = query("artifact.file", ArtifactFileRef.serializer(), ArtifactFileChunk.serializer(), Device)
-    /** Replaces the content; a resend keeps it and refreshes the update time, and answers not_found if the Artifact was deleted meanwhile. */
-    val Save = command("artifact.save", ArtifactSave.serializer(), ArtifactInfo.serializer(), Retry.Idempotent, Management)
-    /** A resend after the delete took effect answers not_found; the Artifact is gone either way. */
-    val Delete = command("artifact.delete", ArtifactRef.serializer(), Unit.serializer(), Retry.Idempotent, Management)
-    /** Starts sending this connection the state of an Artifact page, and returns the latest. A resend replaces the connection's watch. */
-    val WatchState = command("artifact.state.watch", ArtifactRef.serializer(), ArtifactState.serializer(), Retry.Idempotent, Device)
-    val UnwatchState = command("artifact.state.unwatch", ArtifactRef.serializer(), Unit.serializer(), Retry.Idempotent, Device)
+    /**
+     * Replaces the content. Never resent: a late resend would write stale content over a newer save, and for a folder the
+     * current manifest decides which file it replaces.
+     */
+    val Save = command("artifact.save", ArtifactSave.serializer(), ArtifactInfo.serializer(), Retry.Never, Management)
+    /** Never resent: ids can be reused by a new Artifact with the same title, so a late resend can delete its replacement. */
+    val Delete = command("artifact.delete", ArtifactRef.serializer(), Unit.serializer(), Retry.Never, Management)
+    /**
+     * Starts sending this connection the state of an Artifact page, and returns the latest. Never resent: a late resend
+     * would undo a newer unwatch, and after a reconnect it would reach another connection.
+     */
+    val WatchState = command("artifact.state.watch", ArtifactRef.serializer(), ArtifactState.serializer(), Retry.Never, Device)
+    /** Never resent, for the same reasons as [WatchState]. */
+    val UnwatchState = command("artifact.state.unwatch", ArtifactRef.serializer(), Unit.serializer(), Retry.Never, Device)
     /**
      * Sets the state of a watched Artifact page; every other watching connection gets the state event. Never resent: a late
      * resend would put back an earlier state over a newer one, and a resend after an unwatch answers conflict.

@@ -93,8 +93,7 @@ val CatalogTest by testSuite {
         )
         assertEquals(setOf("artifacts.list", "artifact.get", "artifact.files", "artifact.file"), descriptors.filterValues { it.kind == OperationKind.Query }.keys)
         assertEquals(
-            mapOf("artifact.save" to Retry.Idempotent, "artifact.delete" to Retry.Idempotent, "artifact.state.watch" to Retry.Idempotent,
-                "artifact.state.unwatch" to Retry.Idempotent, "artifact.state.set" to Retry.Never),
+            listOf("artifact.save", "artifact.delete", "artifact.state.watch", "artifact.state.unwatch", "artifact.state.set").associateWith { Retry.Never },
             descriptors.filterValues { it.kind == OperationKind.Command }.mapValues { it.value.retry },
         )
         val errors = listOf(ArtifactError.NotFound("x"), ArtifactError.FileNotFound("x", "y"), ArtifactError.NotWatching("x"))
