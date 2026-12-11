@@ -190,7 +190,8 @@ jobs:
           test "$CHANGES" = success
           test "$COMMITS" = success || test "$COMMITS" = skipped
           test "$CODE" = false || test "$TESTS" = success
-          test "$IOS_COMPILE" = success || test "$IOS_COMPILE" = skipped
+          # macOS runners are sometimes never assigned and the job is cancelled; only a real compile failure blocks.
+          test "$IOS_COMPILE" != failure
           test "$WINDOWS_SPEECH" = success || test "$WINDOWS_SPEECH" = skipped
           test "$VOICE_WORKER" = success || test "$VOICE_WORKER" = skipped
           test "$PACKAGING" = success
