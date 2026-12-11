@@ -12,8 +12,13 @@ import kotlinx.serialization.builtins.serializer
 
 sealed class KnowledgeError(override val code: String, override val message: String) : OperationError {
     data class NoteNotFound(val ref: String) : KnowledgeError(WireErrorCode.NotFound, "No note '$ref'")
+    data class ChangeNotFound(val id: String) : KnowledgeError(WireErrorCode.NotFound, "No change '$id'")
+    /** The change was made in another provider or space than Knowledge uses now. */
+    data object Moved : KnowledgeError(WireErrorCode.Conflict, "Switch Knowledge back to where this change was made before undoing it")
+    /** Settings that can't be saved, with [reason] worded for the user. */
+    data class InvalidSettings(val reason: String) : KnowledgeError(WireErrorCode.InvalidParams, reason)
 
-    companion object : ErrorType<KnowledgeError>("knowledge", WireErrorCode.NotFound)
+    companion object : ErrorType<KnowledgeError>("knowledge", WireErrorCode.NotFound, WireErrorCode.Conflict, WireErrorCode.InvalidParams)
 }
 
 object KnowledgeOperations : OperationFamily<KnowledgeError>(KnowledgeError, since = 9) {

@@ -15,6 +15,7 @@ import kinuvo.server.voice.VoiceConfig
 import kinuvo.server.voice.VoiceProviderConfig
 import kinuvo.protocol.board.*
 import kinuvo.protocol.knowledge.*
+import arrow.core.raise.either
 import kinuvo.protocol.plugin.*
 import kinuvo.protocol.voice.*
 import kotlin.test.*
@@ -106,7 +107,7 @@ val ServerInstallationTest by testSuite(testConfig = TestConfig.testScope(false)
                         val runtime = testRuntime(dependencies)
                         runtime.timeZone = TimeZone.of("Europe/Dublin")
                         runtime.saveTasksSettings(TasksSettings(pollMinutes = 17))
-                        runtime.saveKnowledgeSettings(KnowledgeSettings(reflection = false))
+                        either { runtime.saveKnowledgeSettings(KnowledgeSettings(reflection = false)) }.getOrNull()!!
                     } finally { dependencies.resources.close() }
                     dependencies = ServerInstallation.assemble(files)
                     try {

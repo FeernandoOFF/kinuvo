@@ -17,6 +17,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kinuvo.protocol.knowledge.KnowledgeChangesParams
+import kinuvo.protocol.knowledge.KnowledgeChangeRef
 import kinuvo.protocol.knowledge.KnowledgeOperations
 import kinuvo.protocol.operation.Capability
 import kinuvo.protocol.operation.ErrorType
@@ -118,6 +119,7 @@ val WireErrorsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 answers(management = true) { ask ->
                     assertTrue(ask(Api.Presence, presence).ok)
                     assertTrue(ask(KnowledgeOperations.Settings, Unit).ok)
+                    assertEquals(WireError(WireErrorCode.NotFound, "No change 'missing'"), ask(KnowledgeOperations.Undo, KnowledgeChangeRef("missing")).error)
                     assertEquals(unknown(Api.RemoteExecution), ask(Api.RemoteExecution, remote).error)
                     assertEquals(unknown(nope), ask(nope, Unit).error)
                 }
@@ -140,7 +142,7 @@ val WireErrorsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         when (name) {
                             "boom" -> error("Secret detail")
                             "undeclared" -> throw ServerException(AgentError.OnlyAgent)
-                            "blank" -> require(false) { "Give a name" }
+                            "blank" -> require(false) { "Stored data is broken" }
                         }
                         raise(ProbeError.Missing(name))
                     }
@@ -151,13 +153,12 @@ val WireErrorsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 }
                 answers(management = true, routes) { ask ->
                     assertEquals(WireError(WireErrorCode.NotFound, "No probe 'x'"), ask(Probes.Find, "x").error)
-                    listOf("boom", "undeclared").forEach { name ->
+                    listOf("boom", "undeclared", "blank").forEach { name ->
                         val error = assertNotNull(ask(Probes.Find, name).error)
                         assertEquals(WireErrorCode.Internal, error.code, name)
                         val trace = assertNotNull((error.data as? JsonObject)?.get("traceId")?.jsonPrimitive?.content)
                         assertEquals("The Server failed (trace $trace)", error.message)
                     }
-                    assertEquals(WireError(WireErrorCode.InvalidParams, "Give a name"), ask(Probes.Find, "blank").error)
                     assertEquals(WireErrorCode.InvalidParams, ask(Method(Probes.Find.name, Int.serializer(), Unit.serializer()), 1).error?.code)
                     assertEquals(4, ran)
                 }

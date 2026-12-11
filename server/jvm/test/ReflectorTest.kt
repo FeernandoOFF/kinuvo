@@ -1,5 +1,8 @@
 package kinuvo.server.jvm
 
+import arrow.core.left
+import kinuvo.protocol.knowledge.KnowledgeError
+
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -65,14 +68,14 @@ val ReflectorTest by testSuite(testConfig = TestConfig.testScope(false)) {
         test("knowledge settings keep keys private") {
             with(it) {
                 val s = kinuvo.protocol.knowledge.KnowledgeSettings(provider = "anytype", options = mapOf("apiKey" to "secret-key", "space" to "space-1"))
-                val saved = harness.saveKnowledgeSettings(s)
+                val saved = harness.saveKnowledge(s)
                 assertEquals(kinuvo.protocol.knowledge.KnowledgeSettings.SECRET, saved.settings.options["apiKey"])
                 assertEquals("space-1", saved.settings.options["space"])
-                harness.saveKnowledgeSettings(saved.settings.copy(options = saved.settings.options + ("space" to "space-2")))
+                harness.saveKnowledge(saved.settings.copy(options = saved.settings.options + ("space" to "space-2")))
                 val yaml = File(home, "config.yaml").readText()
                 assertTrue("secret-key" in yaml)
                 assertTrue("space-2" in yaml)
-                assertTrue(runCatching { harness.saveKnowledgeSettings(s.copy(options = emptyMap())) }.isFailure)
+                assertTrue(runCatching { harness.saveKnowledge(s.copy(options = emptyMap())) }.isFailure)
             }
         }
 
@@ -91,7 +94,7 @@ val ReflectorTest by testSuite(testConfig = TestConfig.testScope(false)) {
             with(it) {
                 val reference = "\${pass://Kinuvo/Anytype/api key}"
                 val s = kinuvo.protocol.knowledge.KnowledgeSettings(provider = "anytype", options = mapOf("apiKey" to reference, "space" to "space-1"))
-                assertEquals(reference, harness.saveKnowledgeSettings(s).settings.options["apiKey"])
+                assertEquals(reference, harness.saveKnowledge(s).settings.options["apiKey"])
             }
         }
 
@@ -100,7 +103,7 @@ val ReflectorTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val agent = harness.store.agents().single()
                 val session = harness.newSession(agent)
                 val conventions = "People are person notes.\nAdd dated facts under ## Timeline."
-                val saved = harness.saveKnowledgeSettings(kinuvo.protocol.knowledge.KnowledgeSettings(conventions = mapOf("markdown" to conventions, "anytype" to "Humans are profile.")))
+                val saved = harness.saveKnowledge(kinuvo.protocol.knowledge.KnowledgeSettings(conventions = mapOf("markdown" to conventions, "anytype" to "Humans are profile.")))
                 assertEquals(conventions, saved.settings.conventions["markdown"])
                 assertEquals(conventions + "\n", File(home, "conventions/markdown.md").readText())
                 assertTrue(conventions !in harness.store.entries(agent.id, harness.newSession(agent).id).filterIsInstance<SessionEntry.Started>().single().instructions)
@@ -119,7 +122,7 @@ val ReflectorTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 assertEquals(null, initial.reflectionPrompt)
                 val custom = "Save durable preferences in User Notes. Keep Memory concise."
                 val settings = initial.copy(reflectionPrompt = custom, conventions = mapOf("markdown" to "People are person notes."))
-                assertEquals(custom, harness.saveKnowledgeSettings(settings).settings.reflectionPrompt)
+                assertEquals(custom, harness.saveKnowledge(settings).settings.reflectionPrompt)
                 assertEquals(custom, harness.files.knowledgeConfig().reflectionPrompt)
                 harness.docs.write(agent.id, kinuvo.harness.AgentDoc.Memory, "- Use concrete examples\n")
                 harness.reflect(agent, SessionId("s1"), listOf(SessionEntry.UserMessage("I prefer concise replies")))
@@ -131,12 +134,12 @@ val ReflectorTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 assertTrue("Today is " in instructions)
                 assertTrue(instructionsSeen.any { "person" in it })
 
-                val reset = harness.saveKnowledgeSettings(settings.copy(reflectionPrompt = kinuvo.protocol.reflection.DEFAULT_REFLECTION_PROMPT))
+                val reset = harness.saveKnowledge(settings.copy(reflectionPrompt = kinuvo.protocol.reflection.DEFAULT_REFLECTION_PROMPT))
                 assertEquals(null, reset.settings.reflectionPrompt)
                 assertEquals(null, harness.files.knowledgeConfig().reflectionPrompt)
                 harness.reflect(agent, SessionId("s2"), listOf(SessionEntry.UserMessage("My sister Ana is visiting")))
                 assertTrue(instructionsSeen.last().startsWith(kinuvo.protocol.reflection.DEFAULT_REFLECTION_PROMPT))
-                assertEquals(null, harness.saveKnowledgeSettings(settings.copy(reflectionPrompt = "  ")).settings.reflectionPrompt)
+                assertEquals(null, harness.saveKnowledge(settings.copy(reflectionPrompt = "  ")).settings.reflectionPrompt)
             }
         }
 
@@ -204,13 +207,13 @@ val ReflectorTest by testSuite(testConfig = TestConfig.testScope(false)) {
         test("settings are validated and applied") {
             with(it) {
                 val folder = File(home, "vault/Kinuvo").path
-                assertEquals(folder, harness.saveKnowledgeSettings(kinuvo.protocol.knowledge.KnowledgeSettings(folder, reflection = false)).folder)
+                assertEquals(folder, harness.saveKnowledge(kinuvo.protocol.knowledge.KnowledgeSettings(folder, reflection = false)).folder)
                 harness.knowledge.create("person", "Sam")
                 assertTrue(File(folder, "People/Sam.md").isFile)
                 assertTrue(!harness.reflects(harness.store.agents().single()))
-                assertTrue(runCatching { harness.saveKnowledgeSettings(kinuvo.protocol.knowledge.KnowledgeSettings("relative/dir")) }.isFailure)
+                assertEquals(KnowledgeError.InvalidSettings("Give an absolute folder, or one starting with ~/").left(), harness.trySaveKnowledge(kinuvo.protocol.knowledge.KnowledgeSettings("relative/dir")))
                 val before = harness.knowledgeSetup()
-                assertTrue(runCatching { harness.saveKnowledgeSettings(kinuvo.protocol.knowledge.KnowledgeSettings(conventions = mapOf("unknown" to "Text"))) }.isFailure)
+                assertTrue(runCatching { harness.saveKnowledge(kinuvo.protocol.knowledge.KnowledgeSettings(conventions = mapOf("unknown" to "Text"))) }.isFailure)
                 assertEquals(before, harness.knowledgeSetup())
 
                 val saved = harness.saveTasksSettings(kinuvo.protocol.board.TasksSettings(lists = mapOf("Inbox" to "default"), startBeforeDays = 7))

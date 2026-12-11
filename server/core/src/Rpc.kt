@@ -34,9 +34,9 @@ suspend fun <P, R> respond(r: Frame.Request, method: Method<P, R>, block: suspen
     }
 
 /**
- * Answers [r] with [operation], one phase at a time: params that don't decode are `invalid_params`, a raised [E] is sent
- * by its code, and a `require` in [block] is `invalid_params` with its message. Anything else, including a [ServerException]
- * the operation doesn't declare, is `internal` with only a trace id, logged with that id.
+ * Answers [r] with [operation], one phase at a time: params that don't decode are `invalid_params`, and a raised [E] is
+ * sent by its code. Anything else [block] or encoding the result throws, including a [ServerException] the operation
+ * doesn't declare, is `internal` with only a trace id, logged with that id. Validation is a declared error, not `require`.
  */
 suspend fun <P, R, E : ServerError> respond(
     r: Frame.Request,
@@ -60,10 +60,6 @@ suspend fun <P, R, E : ServerError> respond(
         either { block(params) }
     } catch (e: CancellationException) {
         throw e
-    } catch (e: ServerException) {
-        return internal(e)
-    } catch (e: IllegalArgumentException) {
-        return Frame.Response(r.id, ok = false, error = WireError(WireErrorCode.InvalidParams, e.message ?: "Invalid params for ${operation.name}"))
     } catch (e: Exception) {
         return internal(e)
     }
