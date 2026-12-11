@@ -90,11 +90,26 @@ val CatalogTest by testSuite {
         assertFailsWith<IllegalArgumentException> { descriptors.getValue("probe.read").copy(kind = OperationKind.Query) }
     }
 
+    test("each instantiation of a generic type gets its own definition") {
+        val payload = Boxes.serializer().descriptor.toPayload()
+        val box = Box.serializer(String.serializer()).descriptor.serialName
+        val fields = assertIs<TypeDefinition.Object>(payload.definitions[Boxes.serializer().descriptor.serialName]).fields.associate { it.name to it.shape }
+        assertEquals(TypeShape.Ref(box), fields["text"])
+        assertEquals(fields["text"], fields["again"])
+        val shapes = listOf("text", "number", "texts", "numbers").map { name ->
+            val ref = assertIs<TypeShape.Ref>(fields[name])
+            assertIs<TypeDefinition.Object>(payload.definitions[ref.name]).fields.single().shape
+        }
+        assertEquals(listOf(TypeShape.Text, TypeShape.Integer, TypeShape.ListOf(TypeShape.Text), TypeShape.ListOf(TypeShape.Integer)), shapes)
+        assertEquals(4, fields.values.toSet().size)
+    }
+
     test("recursive and sealed types stay finite") {
         val payload = Shape.serializer().descriptor.toPayload()
         val shape = Shape.serializer().descriptor.serialName
         val group = Shape.Group.serializer().descriptor.serialName
-        assertEquals(TypeDefinition.Union(listOf(Shape.Dot.serializer().descriptor.serialName, group)), payload.definitions[shape])
+        val dot = Shape.Dot.serializer().descriptor.serialName
+        assertEquals(TypeDefinition.Union(listOf(Variant("dot", TypeShape.Ref(dot)), Variant("group", TypeShape.Ref(group)))), payload.definitions[shape])
         assertEquals(TypeDefinition.Object(listOf(Field("parts", TypeShape.ListOf(TypeShape.Ref(shape))))), payload.definitions[group])
         assertEquals(TypeDefinition.Enumeration(listOf("Red", "Blue")), payload.definitions[Tint.serializer().descriptor.serialName])
         val json = ProtocolJson.encodeToString(PayloadDescriptor.serializer(), payload)
@@ -103,6 +118,10 @@ val CatalogTest by testSuite {
 }
 
 @Serializable private enum class Tint { Red, Blue }
+
+@Serializable private data class Box<T>(val value: T)
+
+@Serializable private data class Boxes(val text: Box<String>, val number: Box<Int>, val again: Box<String>, val texts: Box<List<String>>, val numbers: Box<List<Int>>)
 
 @Serializable
 private sealed interface Shape {
