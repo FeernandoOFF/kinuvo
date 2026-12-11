@@ -21,7 +21,6 @@ import kinuvo.server.knowledge.ReflectionRevision
 import kinuvo.server.tasks.TasksPlugin
 import kinuvo.server.plugin.VoiceProviders
 import kotlinx.datetime.todayIn
-import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.CoroutineScope
@@ -77,6 +76,7 @@ open class AgentRuntime(
     var agentManagement: AgentManagement? = null
     var subAgents: SubAgents? = null
     var teams: Teams? = null
+    val sources = dependencies.sources
     val log = SessionLog(dependencies.store, clock = dependencies.clock)
     val store: Store = log
     val docs = dependencies.docs
@@ -102,7 +102,7 @@ open class AgentRuntime(
     val devices = DeviceTools(log, { questions }, { timeZone })
     val computers = Computers(log) { questions }
     internal val plugins = (listOf(KnowledgePlugin(knowledge), TasksPlugin(tasks), devices, computers) + external).also { it.checkPluginInstances() }
-    private val reflection = Reflection(knowledge, docs, skills, { trustRules.effective(it.id).deny }) { Clock.System.todayIn(timeZone) }
+    private val reflection = Reflection(knowledge, docs, skills, { trustRules.effective(it.id).deny }) { sources.clock.todayIn(timeZone) }
     internal val providers get() = dependencies.modelProviders.associateBy { it.id }
     suspend fun modelCatalog(refresh: Boolean = false) = dependencies.modelCatalog(refresh)
     val modelProviders get() = dependencies.modelProviders

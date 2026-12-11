@@ -27,7 +27,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.datetime.TimeZone
 import kotlinx.serialization.json.*
 import kinuvo.server.tools.ShowUiTool
-import kotlin.time.Clock
 import kotlin.uuid.Uuid
 
 sealed class WorkflowError(override val code: String, override val message: String) : ServerError {
@@ -43,7 +42,7 @@ class Workflows internal constructor(
     private val changed: (List<Workflow>) -> Unit = {}, private val runChanged: (WorkflowRun) -> Unit = {},
     private val stopSession: suspend (SessionId) -> Unit,
     private val wakeScheduler: () -> Unit = {},
-    private val clock: () -> Long = { Clock.System.now().toEpochMilliseconds() },
+    private val clock: () -> Long = { harness.sources.clock.now().toEpochMilliseconds() },
 ) {
     private val lock = Mutex()
     private var data = WorkflowData()

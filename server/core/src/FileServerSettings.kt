@@ -38,7 +38,7 @@ import kinuvo.server.store.LocalTaskApp
 import kinuvo.server.store.tasksConfig
 import kinuvo.server.tasks.Tasks
 import kotlinx.datetime.todayIn
-import kotlin.time.Clock
+import kinuvo.sources.clockOf
 import kinuvo.server.store.FileKnowledgeChangeLog
 import kinuvo.server.store.MarkdownKnowledgeSource
 import kinuvo.server.store.knowledgeConfig
@@ -109,7 +109,7 @@ internal class FileServerSettings(
         FileBoard(files.board),
         config = { files.tasksConfig() },
         agentIds = { store.agents().map { it.id.value }.toSet() },
-        today = { Clock.System.todayIn(timeZone) },
+        today = { clockOf(clock).todayIn(timeZone) },
         host = { p, options -> external.firstOrNull { p in it.taskProviders }?.let { host(it, p, options) } ?: NoPluginHost },
     )
     private val searchProviders = external.flatMap { it.webSearch }.uniqueProviders()
