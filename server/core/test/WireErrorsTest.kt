@@ -1,5 +1,6 @@
 package kinuvo.server
 
+import kotlinx.serialization.SerializationException
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -142,7 +143,8 @@ val WireErrorsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         when (name) {
                             "boom" -> error("Secret detail")
                             "undeclared" -> throw ServerException(AgentError.OnlyAgent)
-                            "blank" -> require(false) { "Stored data is broken" }
+                            "blank" -> require(false) { "Give a name" }
+                            "corrupt" -> throw SerializationException("Stored data is broken")
                         }
                         raise(ProbeError.Missing(name))
                     }
@@ -153,14 +155,15 @@ val WireErrorsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 }
                 answers(management = true, routes) { ask ->
                     assertEquals(WireError(WireErrorCode.NotFound, "No probe 'x'"), ask(Probes.Find, "x").error)
-                    listOf("boom", "undeclared", "blank").forEach { name ->
+                    listOf("boom", "undeclared", "corrupt").forEach { name ->
                         val error = assertNotNull(ask(Probes.Find, name).error)
                         assertEquals(WireErrorCode.Internal, error.code, name)
                         val trace = assertNotNull((error.data as? JsonObject)?.get("traceId")?.jsonPrimitive?.content)
                         assertEquals("The Server failed (trace $trace)", error.message)
                     }
+                    assertEquals(WireError(WireErrorCode.InvalidParams, "Give a name"), ask(Probes.Find, "blank").error)
                     assertEquals(WireErrorCode.InvalidParams, ask(Method(Probes.Find.name, Int.serializer(), Unit.serializer()), 1).error?.code)
-                    assertEquals(4, ran)
+                    assertEquals(5, ran)
                 }
             }
         }

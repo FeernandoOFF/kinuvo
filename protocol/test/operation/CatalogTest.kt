@@ -61,7 +61,7 @@ val CatalogTest by testSuite {
         val undo = KnowledgeOperations.Undo.descriptor
         assertEquals(OperationKind.Command, undo.kind)
         assertEquals(setOf(Capability.Management), undo.capabilities)
-        assertEquals(ErrorTypeDescriptor("knowledge", setOf(WireErrorCode.NotFound)), undo.errors)
+        assertEquals(ErrorTypeDescriptor("knowledge", setOf(WireErrorCode.NotFound, WireErrorCode.Conflict, WireErrorCode.InvalidParams)), undo.errors)
         assertEquals(Retry.Idempotent, undo.retry)
     }
 

@@ -1,5 +1,6 @@
 package kinuvo.server
 
+import kotlinx.serialization.SerializationException
 import arrow.core.Either
 import arrow.core.raise.Raise
 import arrow.core.raise.context.either
@@ -34,9 +35,9 @@ suspend fun <P, R> respond(r: Frame.Request, method: Method<P, R>, block: suspen
     }
 
 /**
- * Answers [r] with [operation], one phase at a time: params that don't decode are `invalid_params`, and a raised [E] is
- * sent by its code. Anything else [block] or encoding the result throws, including a [ServerException] the operation
- * doesn't declare, is `internal` with only a trace id, logged with that id. Validation is a declared error, not `require`.
+ * Answers [r] with [operation], one phase at a time: params that don't decode are `invalid_params`, a raised [E] is sent
+ * by its code, and a `require` in [block] is `invalid_params` with its message (ADR 0031). Anything else, including a
+ * [ServerException] the operation doesn't declare or stored data that doesn't decode, is `internal` with only a trace id.
  */
 suspend fun <P, R, E : ServerError> respond(
     r: Frame.Request,
@@ -60,6 +61,10 @@ suspend fun <P, R, E : ServerError> respond(
         either { block(params) }
     } catch (e: CancellationException) {
         throw e
+    } catch (e: SerializationException) {
+        return internal(e)
+    } catch (e: IllegalArgumentException) {
+        return Frame.Response(r.id, ok = false, error = WireError(WireErrorCode.InvalidParams, e.message ?: "Invalid params for ${operation.name}"))
     } catch (e: Exception) {
         return internal(e)
     }
