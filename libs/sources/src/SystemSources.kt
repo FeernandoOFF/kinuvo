@@ -10,7 +10,7 @@ import kotlinx.datetime.TimeZone
 /** The real clock, time zone, dispatchers, random generator and id source. Call once, at a composition root. */
 fun Sources.Companion.system() = Sources(
     clock = Clock.System,
-    timeZone = TimeZone.currentSystemDefault(),
+    timeZone = { TimeZone.currentSystemDefault() },
     ids = IdSource { Uuid.random().toString() },
     random = Random,
     dispatchers = Sources.Dispatchers(default = Dispatchers.Default, io = systemIo()),

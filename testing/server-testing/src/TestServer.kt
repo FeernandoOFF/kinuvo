@@ -186,7 +186,7 @@ class TestServer private constructor(
                 val runtime = ServerRuntime(harness, auth, serverRoutes(), "Test Server", remoteLinks = links, remoteHarness = { RemoteExecutionFactory(links::link, harness.serverId, it) }, executionRegistry = registry, executionStorage = recovery, inboxJournal = FileInboxJournal(directory),
                     executionFactory = executionFactory?.invoke(harness) ?: harnesses.takeIf { it.isNotEmpty() }?.let(::FakeHarnesses))
                 runtime.start(schedule = schedule)
-                withContext(Dispatchers.Default) {
+                withContext(sources.dispatchers.default) {
                     withTimeout(5_000) { while (registry.catalog().connections.any { it.readiness.reasonCode == "checking" }) delay(10) }
                 }
                 return TestServer(directory, harness, runtime, auth, modelScript, harnesses, prompts, temporary = temporary)

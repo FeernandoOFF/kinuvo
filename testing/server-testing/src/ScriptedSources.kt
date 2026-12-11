@@ -20,7 +20,7 @@ fun frozenSources(epochMilliseconds: Long = 1_790_000_000_000L): Sources {
     val inline = InlineDispatcher()
     return Sources(
         clock = object : Clock { override fun now() = Instant.fromEpochMilliseconds(epochMilliseconds) },
-        timeZone = TimeZone.UTC,
+        timeZone = { TimeZone.UTC },
         ids = IdSource { "frozen-${++counter}" },
         random = Random(0),
         dispatchers = Sources.Dispatchers(default = inline, io = inline),

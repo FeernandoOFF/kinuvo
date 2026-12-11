@@ -62,7 +62,7 @@ class CalDav(
     private val sources: Sources,
 ) : TaskApp {
     private val clock = sources.clock
-    private val zone = sources.timeZone
+    private val zone get() = sources.timeZone()
     private val basePath = base.encodedPath.decodeURLPart().trimEnd('/')
 
     override suspend fun lists(): List<TaskList> {

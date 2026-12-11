@@ -38,7 +38,7 @@ fun TestScope.testSources(
     }
     return Sources(
         clock = clock,
-        timeZone = timeZone,
+        timeZone = { timeZone },
         ids = SequentialIds(idPrefix),
         random = Random(randomSeed),
         dispatchers = Sources.Dispatchers(default = dispatcher, io = dispatcher),
@@ -69,7 +69,7 @@ fun fixedSources(
     val dispatcher = UnconfinedTestDispatcher()
     return Sources(
         clock = object : Clock { override fun now(): Instant = epoch },
-        timeZone = timeZone,
+        timeZone = { timeZone },
         ids = SequentialIds(idPrefix),
         random = Random(randomSeed),
         dispatchers = Sources.Dispatchers(default = dispatcher, io = dispatcher),

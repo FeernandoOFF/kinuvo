@@ -191,7 +191,7 @@ class FileStore(
     }
 
     override suspend fun createSession(agentId: AgentId, instructions: String, routine: RoutineRef?): SessionInfo {
-        val now = Instant.fromEpochMilliseconds(clock()).toLocalDateTime(sources.timeZone)
+        val now = Instant.fromEpochMilliseconds(clock()).toLocalDateTime(sources.timeZone())
         val prefix = ID_FORMAT.format(now) + "-"
         val id = lock.withLock {
             sessionDirectory(agentId).createDirectories()
@@ -293,7 +293,7 @@ class FileStore(
     private fun createdAt(sessionId: SessionId): Long? {
         if (!NATIVE_SESSION_ID.matches(sessionId.value)) return null
         return runCatching {
-            LocalDateTime.parse(sessionId.value.take(15), ID_FORMAT).toInstant(sources.timeZone).toEpochMilliseconds()
+            LocalDateTime.parse(sessionId.value.take(15), ID_FORMAT).toInstant(sources.timeZone()).toEpochMilliseconds()
         }.getOrNull()
     }
 

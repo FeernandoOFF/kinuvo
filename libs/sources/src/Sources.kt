@@ -18,7 +18,7 @@ fun interface IdSource {
  */
 data class Sources(
     val clock: Clock,
-    val timeZone: TimeZone,
+    val timeZone: () -> TimeZone,
     val ids: IdSource,
     val random: Random,
     val dispatchers: Dispatchers,

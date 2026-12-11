@@ -81,7 +81,7 @@ internal class FileServerSettings(
         get() = files.config().imageModel
         set(value) { files.updateConfig { it.copy(imageModel = value) } }
 
-    override var timeZone: TimeZone = files.config().timezone?.let { id -> runCatching { TimeZone.of(id) }.getOrNull() } ?: sources.timeZone
+    override var timeZone: TimeZone = files.config().timezone?.let { id -> runCatching { TimeZone.of(id) }.getOrNull() } ?: sources.timeZone()
         set(value) {
             if (value == field) return
             field = value
