@@ -1,5 +1,7 @@
 package kinuvo.testing.server
 
+import kinuvo.sources.Sources
+import kinuvo.sources.system
 import kinuvo.server.rpc.serverRoutes
 import kinuvo.client.KinuvoClient
 import kinuvo.harness.ExecutionFactory
@@ -151,7 +153,7 @@ class TestServer private constructor(
          * Starts a Server on a fresh temporary home (or [home]), seeded by [scenario] before it serves. [script] sets up the
          * model's answers, [plugins] adds what a test needs beyond the built-in tools, Tasks and Knowledge, and [harnesses]
          * are the external harnesses the Server can run Agents on, once [scenario] registers them. With [schedule] the Server also
-         * runs Routines and Tasks; [prompts] records what the built-in harness is asked to run. [modelDelayMillis] delays
+         * runs Routines and Tasks; [prompts] records what the built-in harness is asked to run. [sources] replaces the real clock, ids and dispatchers (a virtual-time bundle makes timers deterministic); [modelDelayMillis] delays
          * every streamed frame, to widen a run's live window for tests of events while a run is still in progress.
          */
         suspend fun start(
@@ -164,13 +166,14 @@ class TestServer private constructor(
             scenario: suspend Scenario.() -> Unit = {},
             modelDelayMillis: Long = 0,
             recovery: ExecutionRecoveryStore = MemoryExecutionRecovery(),
+            sources: Sources = Sources.system(),
         ): TestServer {
             val temporary = TemporaryDirectories()
             val directory = home ?: Path(temporary.create("kinuvo-test-server").toString())
             val files = AgentFiles(directory)
             files.saveKnowledgeConfig(files.knowledgeConfig().copy(reflection = false))
             val modelScript = ModelScript().apply(script)
-            val dependencies = ServerInstallation.assemble(files, plugins = plugins, modelSources = { plugins.filterIsInstance<FakeModels>().flatMap { it.modelSources } }, userHome = directory, database = inMemoryDatabase)
+            val dependencies = ServerInstallation.assemble(files, plugins = plugins, modelSources = { plugins.filterIsInstance<FakeModels>().flatMap { it.modelSources } }, userHome = directory, sources = sources, database = inMemoryDatabase)
             val prompts = PromptLog()
             val models = { plugins.filterIsInstance<FakeModels>().flatMap { it.modelSources } }
             fun model(): AgentModel = modelScript.model.let { m -> if (modelDelayMillis <= 0) m else m.copy(executor = DelayedExecutor(m.executor, modelDelayMillis)) }

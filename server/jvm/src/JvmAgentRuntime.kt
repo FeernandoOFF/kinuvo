@@ -24,15 +24,14 @@ class JvmAgentRuntime private constructor(home: Path, installed: Installed, mode
 ) {
     val files = AgentFiles(home)
     constructor(home: Path = kinuvoHome(), store: Store? = null, providers: ModelProviders<ModelSource>? = null,
-        modelFactory: ((AgentConfig) -> AgentModel)? = null, clock: () -> Long = System::currentTimeMillis,
+        modelFactory: ((AgentConfig) -> AgentModel)? = null, sources: Sources = Sources.system(),
         plugins: List<ServerPlugin>? = null, secretProviders: List<SecretProvider>? = null,
-    ) : this(home, install(home, store, providers, plugins, secretProviders, clock), modelFactory)
+    ) : this(home, install(home, store, providers, plugins, secretProviders, sources), modelFactory)
 
     private class Installed(val dependencies: RuntimeDependencies, val sources: () -> List<ModelSource>)
 
     private companion object {
-        private fun install(home: Path, store: Store?, providers: ModelProviders<ModelSource>?, plugins: List<ServerPlugin>?, secretProviders: List<SecretProvider>?, clock: () -> Long): Installed = runBlocking {
-            val systemSources = Sources.system()
+        private fun install(home: Path, store: Store?, providers: ModelProviders<ModelSource>?, plugins: List<ServerPlugin>?, secretProviders: List<SecretProvider>?, systemSources: Sources): Installed = runBlocking {
             val files = AgentFiles(home)
             val secrets = Secrets(secretProviders ?: jvmSecretProviders(files))
             val owned = mutableListOf<ServerPlugin>()
@@ -44,7 +43,7 @@ class JvmAgentRuntime private constructor(home: Path, installed: Installed, mode
                 throw e
             }
             ServerInstallation.assemble(files, store, selected, modelSources = sources,
-                secrets = secrets, userHome = Path(System.getProperty("user.home")), sources = systemSources, clock = clock).let { Installed(it, sources) }
+                secrets = secrets, userHome = Path(System.getProperty("user.home")), sources = systemSources).let { Installed(it, sources) }
         }
     }
 }

@@ -20,8 +20,6 @@ import kinuvo.server.tools.WebFetchTool
 import kinuvo.server.voice.OpenAICompatibleVoice
 import kinuvo.protocol.session.*
 import kinuvo.sources.Sources
-import kinuvo.sources.clockOf
-import kinuvo.sources.system
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import kotlinx.io.readByteArray
@@ -43,14 +41,11 @@ object ServerInstallation {
         modelSources: () -> List<ModelPolicy> = { emptyList() },
         secrets: Secrets = Secrets(),
         userHome: Path = files.home,
-        sources: Sources = Sources.system(),
-        clock: () -> Long = { sources.clock.now().toEpochMilliseconds() },
+        sources: Sources,
         /** Opens the database file in the Server home; the runtime owns and closes it. */
         database: suspend (Path) -> KinuvoDatabase = { KinuvoDatabase.open(it.toString(), sources.dispatchers.io) },
     ): RuntimeDependencies {
-        // `clock` is the long-standing seam most callers (and tests) override; folding it back into `sources`
-        // keeps FileStore's reading consistent with everyone else's, whichever of the two the caller customized.
-        val sources = sources.copy(clock = clockOf(clock))
+        val clock = { sources.clock.now().toEpochMilliseconds() }
         var opened: KinuvoDatabase? = null
         var http: HttpClient? = null
         var hosts: PluginHosts? = null
@@ -104,7 +99,7 @@ object ServerInstallation {
                     override fun get(id: String) = attachmentFiles.get(id)
                     override fun download(id: String) = attachmentFiles.download(id)
                     override fun bytes(attachment: Attachment) = attachmentFiles.bytes(attachment)
-                }, settings, secrets, progress, serverId, resources, providers, { catalog.list(it) }, { WebFetchTool(client, reader = it) }, files.traces.takeIf { files.config().tracing }, voiceProviders, sources, clock, kinuvoDatabase)
+                }, settings, secrets, progress, serverId, resources, providers, { catalog.list(it) }, { WebFetchTool(client, reader = it) }, files.traces.takeIf { files.config().tracing }, voiceProviders, sources, kinuvoDatabase)
         } catch (e: Throwable) {
             try { resources.close() } catch (cleanup: Throwable) { e.addSuppressed(cleanup) }
             throw e

@@ -1,5 +1,9 @@
 package kinuvo.server
 
+import kinuvo.sources.system
+
+import kinuvo.sources.Sources
+
 import kinuvo.testing.fixedSources
 import kinuvo.testing.testClock
 
@@ -50,7 +54,7 @@ val ModelCatalogTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         return scriptedModel { _, _ -> emptyFlow() }
                     }
                 }
-                val harness = testRuntime(ServerInstallation.assemble(AgentFiles(Path(home, "installation")), plugins = listOf(plugin), modelSources = { listOf(plugin) }, database = inMemoryDatabase), { listOf(plugin) })
+                val harness = testRuntime(ServerInstallation.assemble(AgentFiles(Path(home, "installation")), plugins = listOf(plugin), modelSources = { listOf(plugin) }, sources = Sources.system(), database = inMemoryDatabase), { listOf(plugin) })
                 try {
                     val original = harness.store.agents().single()
                     val agent = harness.store.saveConfig(original, AgentConfig(provider = "test", model = "resolved"))

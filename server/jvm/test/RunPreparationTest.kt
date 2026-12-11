@@ -75,7 +75,7 @@ private class RunPreparationTestFixture {
     }
     val provider = ProviderFixture()
     suspend fun harness(plugins: List<ServerPlugin> = emptyList(), providers: List<ModelProvider> = listOf(provider)) =
-        AgentRuntime(ServerInstallation.assemble(AgentFiles(Path(home.path)), plugins = plugins, modelProviders = providers, database = inMemoryDatabase), { NativeExecutionFactory(it, { providers.filterIsInstance<ModelSource>() }) })
+        AgentRuntime(ServerInstallation.assemble(AgentFiles(Path(home.path)), plugins = plugins, modelProviders = providers, sources = Sources.system(), database = inMemoryDatabase), { NativeExecutionFactory(it, { providers.filterIsInstance<ModelSource>() }) })
     suspend fun agent(harness: AgentRuntime, tools: List<String> = emptyList()) = harness.store.agents().single().let {
         it.copy(config = it.config.copy(provider = "test", model = "tools", tools = tools))
     }

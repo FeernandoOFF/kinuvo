@@ -1,5 +1,9 @@
 package kinuvo.server
 
+import kinuvo.sources.system
+
+import kinuvo.sources.Sources
+
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -53,9 +57,9 @@ private class TaskDispatcherTestFixture {
             StreamFrame.ToolCallComplete("c1", "tasks", """{"action":"update","id":"$id","status":"done"}"""), StreamFrame.End(),
         ) else flowOf(StreamFrame.TextDelta("On it."), StreamFrame.End())
     }
-    val harness = runBlocking { testRuntime(ServerInstallation.assemble(AgentFiles(home), database = inMemoryDatabase), modelFactory = { model }) }
+    val harness = runBlocking { testRuntime(ServerInstallation.assemble(AgentFiles(home), sources = Sources.system(), database = inMemoryDatabase), modelFactory = { model }) }
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    val runs = Runs(harness.log, scope, harness.native)
+    val runs = Runs(harness.log, scope, harness.native, harness.sources.ids)
     val dispatcher = TaskDispatcher(harness, runs, scope)
 }
 
@@ -108,7 +112,7 @@ val TaskDispatcherTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val failing = object : ExecutionFactory {
                     override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession { preparing.await(); error("no session") }
                 }
-                val failingRuns = Runs(harness.log, scope, failing)
+                val failingRuns = Runs(harness.log, scope, failing, harness.sources.ids)
                 val started = scope.async {
                     kotlin.runCatching { failingRuns.start(agent, session.id, ExecutionInput("hi")) }
                 }

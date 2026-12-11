@@ -233,7 +233,7 @@ val RunPreparationRuntimeTest by testSuite(testConfig = TestConfig.testScope(fal
                     flowOf(StreamFrame.End())
                 })
                 val scope = CoroutineScope(coroutineContext + SupervisorJob())
-                val runs = Runs(harness.log, scope, harness.native)
+                val runs = Runs(harness.log, scope, harness.native, harness.sources.ids)
                 val native = NativeExecution(harness, runs, scope, { fixture.agent }, { ServerCapabilities("test") }, { _, _ -> }, { _, _ -> })
                 try {
                     val agent = fixture.agent

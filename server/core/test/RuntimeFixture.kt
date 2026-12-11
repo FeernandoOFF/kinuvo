@@ -1,6 +1,8 @@
 package kinuvo.server
 
 import arrow.core.raise.Raise
+import kinuvo.sources.Sources
+import kinuvo.sources.system
 import kinuvo.testing.fixedSources
 import kotlin.random.Random
 
@@ -46,7 +48,7 @@ import kinuvo.server.providers.ModelProvider
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 
-internal class RuntimeFixture(plugins: List<ServerPlugin> = emptyList(), private val providers: List<ModelProvider> = emptyList(), closeNetwork: () -> Unit = {}, voice: VoiceProviders = VoiceProviders()) {
+internal class RuntimeFixture(plugins: List<ServerPlugin> = emptyList(), private val providers: List<ModelProvider> = emptyList(), closeNetwork: () -> Unit = {}, voice: VoiceProviders = VoiceProviders(), val sources: Sources = Sources.system().copy(clock = fixedSources().clock)) {
     val agent = Agent(AgentId("test"), "Test", AgentConfig(provider = "test", model = "tools", tools = emptyList()))
     val transcripts = InMemoryStore(testClock)
     val store = object : Store by transcripts {
@@ -139,7 +141,7 @@ internal class RuntimeFixture(plugins: List<ServerPlugin> = emptyList(), private
         }, "in-memory-server", resources, providers, {
             catalogReads++
             ModelsCatalog(providers.map { ProviderModels(it.id, it.name, it.models(), false) })
-        }, { fetch(it) }, voice = voice)
+        }, { fetch(it) }, voice = voice, sources = sources)
     fun runtime(model: AgentModel? = null, features: Set<ServerFeature> = BUILT_IN_FEATURES) =
         testRuntime(dependencies, { providers.filterIsInstance<ModelSource>() }, model?.let { { _: AgentConfig -> it } }, builtInFeatures = features)
 }

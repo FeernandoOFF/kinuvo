@@ -65,7 +65,7 @@ val SessionSettingsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
                 var harness = JvmAgentRuntime(Path(home.path), providers = ModelProviders.of(plugins), plugins = plugins)
                 try {
-                    val admin = Admin(harness, Runs(harness.log, scope, harness.native)) {}
+                    val admin = Admin(harness, Runs(harness.log, scope, harness.native, harness.sources.ids)) {}
                     either { admin.update(UpdateAgentParams(AgentId("default"), provider = "first", model = "shared-id")) }.getOrElse { fail(it.message) }
                     val agent = harness.store.agents().single()
                     val session = harness.newSession(agent).id

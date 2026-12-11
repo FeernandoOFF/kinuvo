@@ -1,6 +1,7 @@
 package kinuvo.server.jvm
 
 import kinuvo.sources.Sources
+import kinuvo.sources.clockOf
 import kinuvo.sources.system
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
@@ -519,7 +520,7 @@ val ServerClientTest by testSuite(testConfig = TestConfig.testScope(false)) {
         test("pages sessions and entries") {
             with(it) {
                 val ticks = AtomicLong(System.currentTimeMillis())
-                val harness = JvmAgentRuntime(home = Path(home.path), providers = ModelProviders.of(CodexProvider(CodexAuth(Sources.system(), PrivateFile(Path(home.path, "none.json"))))), modelFactory = { model }, clock = { ticks.getAndAdd(1_100) })
+                val harness = JvmAgentRuntime(home = Path(home.path), providers = ModelProviders.of(CodexProvider(CodexAuth(Sources.system(), PrivateFile(Path(home.path, "none.json"))))), modelFactory = { model }, sources = Sources.system().copy(clock = clockOf { ticks.getAndAdd(1_100) }))
                 val server = JvmServerHost(harness)
                 val port = server.start("127.0.0.1", 0)
                 try {
