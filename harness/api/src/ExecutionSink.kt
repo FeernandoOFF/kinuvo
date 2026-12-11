@@ -25,6 +25,8 @@ data class ExecutionInput(
     val inputs: List<MessageInput> = emptyList(),
     val steering: suspend () -> List<SessionEntry> = { emptyList() },
     val onSetupFailure: (suspend (Exception) -> Unit)? = null,
+    /** Called once the run is composed, just before its prompt goes to the model. */
+    val onComposed: (() -> Unit)? = null,
     /** Harness option choices, by option id, to apply before the prompt. */
     val options: Map<String, String> = emptyMap(),
     /** The id the user message is logged under, so a queued message can be recognized after a restart. */

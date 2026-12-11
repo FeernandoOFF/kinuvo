@@ -9,6 +9,7 @@ import kinuvo.protocol.approval.InteractionAnswer
 import kinuvo.protocol.approval.InteractionId
 import kinuvo.protocol.execution.*
 import kinuvo.protocol.session.RunEndOutcome
+import kinuvo.protocol.session.RunId
 import kinuvo.protocol.session.SessionEntry
 import kinuvo.protocol.session.SessionId
 import kinuvo.server.execution.admitted
@@ -130,6 +131,65 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             assertEquals("sent", entries.filterIsInstance<SessionEntry.UserMessage>().single().submissionId)
             assertEquals(RunEndOutcome.Cancelled, entries.filterIsInstance<SessionEntry.RunEnded>().single().outcome)
             assertTrue(admitted(entries, "sent"))
+        }
+    }
+
+    test("a Stop right after its input was logged still ends the run, which keeps it", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            val inner = kinuvo.server.store.InMemoryStore()
+            lateinit var runs: Runs
+            val store = object : kinuvo.server.store.Store by inner {
+                override suspend fun appendAll(agentId: AgentId, sessionId: SessionId, entries: List<SessionEntry>) =
+                    inner.appendAll(agentId, sessionId, entries).also { if (entries.any { it is SessionEntry.RunStarted }) runs.stop(sessionId) }
+            }
+            val agent = RuntimeFixture().agent
+            val session = store.createSession(agent.id, "")
+            var prompts = 0
+            val factory = object : ExecutionFactory {
+                override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope) = object : ExecutionSession {
+                    override val capabilities = ExecutionCapabilities()
+                    override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance { prompts++; awaitCancellation() }
+                    override suspend fun cancel() {}
+                    override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
+                }
+            }
+            runs = Runs(SessionLog(store), this, factory)
+            val done = mutableListOf<Boolean>()
+            val run = runs.start(agent, session.id, ExecutionInput("hi", submissionId = "sent"), onDone = { done += it })
+            run.job.join()
+            val entries = store.entries(agent.id, session.id)
+            assertEquals(listOf("RunStarted", "UserMessage", "RunEnded"), entries.filter { it is SessionEntry.RunStarted || it is SessionEntry.UserMessage || it is SessionEntry.RunEnded }.map { it::class.simpleName })
+            assertEquals(RunEndOutcome.Cancelled, entries.filterIsInstance<SessionEntry.RunEnded>().single().outcome)
+            assertEquals(listOf(true), done)
+            assertEquals(0, prompts)
+        }
+    }
+
+    test("only stopping every run before its prompt is composed lets the caller deliver it again", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            for ((stopAll, composed) in listOf(true to false, false to false, true to true)) {
+                val fixture = RuntimeFixture()
+                val session = fixture.store.createSession(fixture.agent.id, "")
+                val prompted = CompletableDeferred<Unit>()
+                val factory = object : ExecutionFactory {
+                    override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope) = object : ExecutionSession {
+                        override val capabilities = ExecutionCapabilities()
+                        override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance {
+                            if (composed) input.onComposed?.invoke()
+                            prompted.complete(Unit); awaitCancellation()
+                        }
+                        override suspend fun cancel() {}
+                        override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
+                    }
+                }
+                val runs = Runs(SessionLog(fixture.store), this, factory)
+                val interrupted = mutableListOf<RunId>()
+                val run = runs.start(fixture.agent, session.id, ExecutionInput("hi"), onInterrupted = { interrupted += it })
+                prompted.await()
+                if (stopAll) runs.stopAll() else runs.stop(session.id)
+                run.job.join()
+                assertEquals(if (stopAll && !composed) listOf(run.id) else emptyList(), interrupted, "stopAll=$stopAll composed=$composed")
+            }
         }
     }
 

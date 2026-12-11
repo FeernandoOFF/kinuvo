@@ -166,6 +166,7 @@ private class NativeExecutionSession(private val factory: NativeExecutionFactory
                 failed?.invoke(e)
                 return
             }
+            input.onComposed?.invoke()
             val chat = input.kind as? RunKind.Chat
             run.run(state.sessionId, input.text, chat?.activation, runId, chat?.attachments.orEmpty(), chat?.voice ?: false, input.action, chat?.report, input.inputs, input.steering, input.submissionId, input.admitted)
                 .collect {
@@ -216,6 +217,7 @@ private class NativeExecutionSession(private val factory: NativeExecutionFactory
                     } else sink.publish(AgentEvent.RunError(runId, e.message ?: e.toString()))
                     return
                 }
+                input.onComposed?.invoke()
                 val chat = input.kind as? RunKind.Chat
                 try {
                     run.run(sessionId, input.text, chat?.activation, runId, chat?.attachments.orEmpty(), chat?.voice ?: false, input.action, chat?.report, input.inputs, input.steering, input.submissionId, input.admitted)

@@ -289,6 +289,12 @@ class NativeExecution(
                 // interaction (e.g. an mcp_login Connect) would otherwise outlive the run that was holding it.
                 if (stopped) harness.log.clearIfStopped(p.agent.id, p.session)
                 ran(p.agent, p.session)
+            }, onInterrupted = { runId ->
+                // Shutdown stopped it before its prompt reached the model: its claim is delivered again after a restart.
+                if (inbox.claims(p.session).any { it.message.id == p.message.id }) {
+                    val at = harness.store.entries(p.agent.id, p.session).indexOfFirst { it is SessionEntry.RunStarted && it.runId == runId.value }
+                    if (at >= 0) harness.log.discardSilentRun(p.agent.id, p.session, at + 1)
+                }
             }) }
         } catch (e: Exception) { inbox.closeSteering(p.session); throw e }
     }

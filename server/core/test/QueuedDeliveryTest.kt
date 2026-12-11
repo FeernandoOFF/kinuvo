@@ -21,6 +21,7 @@ import kinuvo.server.execution.MemoryInboxJournal
 import kinuvo.server.execution.NativeExecution
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
+import kinuvo.server.execution.settled
 import kotlin.test.*
 
 private suspend fun awaitPumpIdle() = delay(200)
@@ -46,6 +47,8 @@ private class QueuedDeliveryTestFixture {
     /** Holds the first run of "held" after its admission, as if composing it, until it is stopped. */
     val holding = CompletableDeferred<Unit>()
     private var held = false
+    /** A new NativeExecution on the current exercise's runtime and journal, as after a restart. */
+    lateinit var restarted: () -> NativeExecution
     /** The current exercise's Session log. */
     lateinit var entries: suspend (SessionId) -> List<SessionEntry>
     /** Whether the Agent's model is ready; the provider reports it while [managed]. */
@@ -92,7 +95,8 @@ private class QueuedDeliveryTestFixture {
             val runs = Runs(runtime.log, scope, factory, observers)
             val session = runtime.newSession(fixture.agent).id
             entries = { runtime.store.entries(fixture.agent.id, it) }
-            val native = NativeExecution(runtime, runs, scope, { fixture.agent }, { ServerCapabilities("test") }, { _, _ -> }, { _, _ -> }, journal).also { it.retry = retry }
+            restarted = { NativeExecution(runtime, runs, scope, { fixture.agent }, { ServerCapabilities("test") }, { _, _ -> }, { _, _ -> }, journal).also { it.retry = retry } }
+            val native = restarted()
             try { test(native, started, release, runs, session); runs.join(session) }
             finally { scope.cancel(); scope.coroutineContext.job.join(); runtime.close() }
         }
@@ -303,25 +307,55 @@ val QueuedDeliveryTest by testSuite(testConfig = TestConfig.testScope(false)) {
             }
         }
 
-        test("a queued run stopped while it is set up keeps its message and isn't delivered again") {
+        test("a Stop while a queued run is set up keeps its message and pauses the rest of the queue") {
             with(it) {
                 exercise { native, started, release, runs, session ->
                     val queued = native.send(SendParams(agent, session, "held", delivery = SendDelivery.Queue))
                     holding.await()
+                    native.send(SendParams(agent, session, "later", delivery = SendDelivery.Queue))
                     native.stop(session)
                     runs.join(session)
+                    val paused = journal.load().single()
+                    assertTrue(paused.stopped)
+                    assertEquals(listOf("later"), paused.queued.map { m -> m.params.text })
+                    assertTrue(withTimeoutOrNull(300) { started.receive() } == null)
                     native.send(SendParams(agent, session, "resume"))
                     assertEquals("resume", started.receive())
                     release.send(Unit)
-                    runs.join(session)
-                    withTimeout(5_000) { while (entries(session).filterIsInstance<SessionEntry.RunEnded>().size < 2) delay(10) }
+                    assertEquals("later", started.receive())
+                    release.send(Unit)
+                    withTimeout(5_000) { while (entries(session).filterIsInstance<SessionEntry.RunEnded>().size < 3) delay(10) }
                     assertTrue(withTimeoutOrNull(300) { started.receive() } == null)
                     val log = entries(session)
                     val ids = log.filterIsInstance<SessionEntry.RunStarted>().map { it.runId }
-                    assertEquals(2, ids.distinct().size)
+                    assertEquals(3, ids.distinct().size)
                     assertEquals(queued.runId.value, ids.first())
-                    assertEquals(listOf(RunEndOutcome.Cancelled, RunEndOutcome.Completed), log.filterIsInstance<SessionEntry.RunEnded>().map { it.outcome })
+                    assertEquals(listOf(RunEndOutcome.Cancelled, RunEndOutcome.Completed, RunEndOutcome.Completed), log.filterIsInstance<SessionEntry.RunEnded>().map { it.outcome })
                     assertEquals(listOf(queued.runId.value), log.filterIsInstance<SessionEntry.UserMessage>().filter { it.text == "held" }.map { it.submissionId })
+                    assertEquals(emptyList(), journal.load())
+                }
+            }
+        }
+
+        test("shutdown while a queued run is set up keeps its message for one delivery after a restart") {
+            with(it) {
+                exercise { native, started, release, runs, session ->
+                    val queued = native.send(SendParams(agent, session, "held", delivery = SendDelivery.Queue))
+                    holding.await()
+                    native.close()
+                    runs.stopAll()
+                    runs.join(session)
+                    val record = journal.load().single()
+                    assertEquals(listOf(InboxMessage(queued.runId.value, record.queued.single().params, "User")), record.queued)
+                    assertFalse(record.stopped)
+                    assertFalse(settled(entries(session), queued.runId.value))
+                    assertEquals(RunEndOutcome.Cancelled, entries(session).filterIsInstance<SessionEntry.RunEnded>().single().outcome)
+                    restarted().recover(record, entries(session))
+                    assertEquals("held", started.receive())
+                    release.send(Unit)
+                    withTimeout(5_000) { while (entries(session).filterIsInstance<SessionEntry.RunEnded>().size < 2) delay(10) }
+                    assertTrue(withTimeoutOrNull(300) { started.receive() } == null)
+                    assertEquals(listOf(queued.runId.value), entries(session).filterIsInstance<SessionEntry.UserMessage>().map { m -> m.submissionId })
                     assertEquals(emptyList(), journal.load())
                 }
             }
