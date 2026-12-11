@@ -22,6 +22,7 @@ private val PRODUCTION_ALLOW_LIST = setOf(
     "libs/sources/src/SystemSources.kt",
     "libs/sources/src@ios/SystemIo.kt",
     "libs/sources/src@jvmAndAndroid/SystemIo.kt",
+    "libs/sources/src@web/SystemIo.kt",
 )
 
 private val PRODUCTION_TOKENS = listOf("Clock.System", "Dispatchers.Default", "Dispatchers.IO", "Dispatchers.Main", "Dispatchers.Unconfined")

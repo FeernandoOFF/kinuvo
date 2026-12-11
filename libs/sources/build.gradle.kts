@@ -4,7 +4,7 @@ plugins {
     id("kinuvo.kmp-lib")
 }
 
-kinuvo { jvm(); android(); ios() }
+kinuvo { jvm(); android(); ios(); web() }
 
 kotlin {
     sourceSets {
