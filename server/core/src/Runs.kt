@@ -20,6 +20,8 @@ import kinuvo.protocol.session.RunId
 import kinuvo.protocol.session.RunEndOutcome
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.async
 import kinuvo.harness.ExecutionSession
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.CompletableDeferred
@@ -127,8 +129,8 @@ class Runs(private val log: SessionLog, private val scope: CoroutineScope, priva
         val counted = Job().also { activity.update { a -> a.copy(runs = a.runs + 1) } }
         counted.invokeOnCompletion { activity.update { a -> a.copy(runs = a.runs - 1) } }
         var opened: ExecutionSession? = null
+        var notified = false
         try {
-            observers.started(agent.id, sessionId, kind)
             var error: String? = null
             val sink = object : ExecutionSink {
                 override suspend fun publish(event: AgentEvent) {
@@ -139,16 +141,22 @@ class Runs(private val log: SessionLog, private val scope: CoroutineScope, priva
             }
             val state = ExecutionState(sessionId, sink = sink)
             // Setup runs under the handle, so a Stop meanwhile cancels it rather than waiting it out.
-            val setup = Job(currentCoroutineContext()[Job])
-            active.block { if (reservation.cancelled) setup.cancel() else reservation.job = setup }
             try {
-                withContext(setup) {
-                    reserved()
-                    opened = factory.open(BUILT_IN_HARNESS, builtInRegistration(agent), state, ExecutionBroker(state), scope)
+                supervisorScope {
+                    val setup = async(start = CoroutineStart.LAZY) {
+                        notified = true
+                        observers.started(agent.id, sessionId, kind)
+                        reserved()
+                        opened = factory.open(BUILT_IN_HARNESS, builtInRegistration(agent), state, ExecutionBroker(state), scope)
+                    }
+                    active.block { reservation.job = setup; if (reservation.cancelled) setup.cancel() }
+                    setup.await()
                 }
             } catch (e: CancellationException) {
+                // Only a Stop makes it a run stopped before it started; any other cancellation, e.g. a timeout, is the caller's.
                 currentCoroutineContext().ensureActive()
-            } finally { setup.complete() }
+                if (!active.block { reservation.cancelled }) throw e
+            }
             val session = opened
             val runId = input.runId ?: RunId(Uuid.random().toString())
             val admitted = session != null && withContext(NonCancellable) {
@@ -222,11 +230,14 @@ class Runs(private val log: SessionLog, private val scope: CoroutineScope, priva
                     job.invokeOnCompletion { routines.remove(sessionId); active.removeExact(sessionId, reservation); counted.complete(); reservation.done.complete() }
                 }
             } else withContext(NonCancellable) {
-                try { session?.close() } finally {
+                val closing = opened.also { opened = null }
+                try { closing?.close() } finally {
                     try {
                         sink.publish(AgentEvent.RunFinished(runId, cancelled = true))
-                        observers.cancelled(sessionId)
-                        observers.ended(agent.id, sessionId, true, (log.completion(sessionId) as? AgentEvent.RunError)?.message)
+                        if (notified) {
+                            observers.cancelled(sessionId)
+                            observers.ended(agent.id, sessionId, true, (log.completion(sessionId) as? AgentEvent.RunError)?.message)
+                        }
                     } finally { onDone(true) }
                 }
                 throw StoppedBeforeStart()
@@ -234,7 +245,8 @@ class Runs(private val log: SessionLog, private val scope: CoroutineScope, priva
             return Run(runId, job)
         } catch (e: Throwable) {
             // E.g. the admission write failed: the opened session is closed before the handle completes.
-            if (e !is StoppedBeforeStart) withContext(NonCancellable) { runCatching { opened?.close() } }
+            val closing = opened.also { opened = null }
+            if (closing != null) withContext(NonCancellable) { runCatching { closing.close() } }
             active.removeExact(sessionId, reservation)
             counted.complete()
             reservation.done.complete()

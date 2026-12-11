@@ -107,8 +107,7 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 assertEquals(listOf("first", "second"), order)
                 assertEquals(listOf(true), done)
                 assertEquals(listOf(session.id), cancelled)
-                // Stopped during setup, its execution was never opened.
-                assertEquals(if (duringSetup) 0 else 1, closed)
+                assertEquals(1, closed)
                 assertEquals(0, prompts)
                 assertTrue(runs.sessions().isEmpty())
                 assertEquals(0, runs.activity.value.runs)
@@ -288,6 +287,51 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             assertEquals(listOf(true), done)
             assertTrue(fixture.store.entries(fixture.agent.id, session.id).none { it is SessionEntry.RunStarted || it is SessionEntry.UserMessage })
             assertTrue(runs.sessions().isEmpty())
+        }
+    }
+
+    test("stopping every run cancels one whose started observer is still suspended", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            val fixture = RuntimeFixture()
+            val session = fixture.store.createSession(fixture.agent.id, "")
+            var opens = 0
+            val factory = object : ExecutionFactory {
+                override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession { opens++; awaitCancellation() }
+            }
+            val observing = CompletableDeferred<Unit>()
+            val ended = mutableListOf<Boolean>()
+            val observers = RunObservers().apply { register(object : RunObserver {
+                override suspend fun started(agent: AgentId, session: SessionId, kind: Runs.Kind) { observing.complete(Unit); awaitCancellation() }
+                override suspend fun ended(agent: AgentId, session: SessionId, cancelled: Boolean, error: String?) { ended += cancelled }
+            }) }
+            val runs = Runs(SessionLog(fixture.store), this, factory, observers)
+            val done = mutableListOf<Boolean>()
+            val start = async { runCatching { runs.start(fixture.agent, session.id, ExecutionInput("hi"), onDone = { done += it }) } }
+            observing.await()
+            runs.stopAll()
+            assertIs<Runs.StoppedBeforeStart>(start.await().exceptionOrNull())
+            assertEquals(0, opens)
+            assertEquals(listOf(true), ended)
+            assertEquals(listOf(true), done)
+            assertTrue(runs.sessions().isEmpty())
+        }
+    }
+
+    test("a setup that cancels itself, e.g. timing out, fails the start rather than counting as a Stop", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            val fixture = RuntimeFixture()
+            val session = fixture.store.createSession(fixture.agent.id, "")
+            val factory = object : ExecutionFactory {
+                override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession =
+                    withTimeout(1_000) { awaitCancellation() }
+            }
+            val runs = Runs(SessionLog(fixture.store), this, factory)
+            val done = mutableListOf<Boolean>()
+            val failure = runCatching { runs.start(fixture.agent, session.id, ExecutionInput("hi"), onDone = { done += it }) }.exceptionOrNull()
+            assertIs<kotlinx.coroutines.TimeoutCancellationException>(failure)
+            assertTrue(done.isEmpty())
+            assertTrue(runs.sessions().isEmpty())
+            assertTrue(fixture.store.entries(fixture.agent.id, session.id).none { it is SessionEntry.RunStarted })
         }
     }
 
