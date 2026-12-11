@@ -18,9 +18,10 @@ val DiskDatabaseTest by testSuite(testConfig = TestConfig.testScope(false)) {
         val directory = Files.createTempDirectory("kinuvo-database")
         try {
             val database = KinuvoDatabase.open(directory.resolve(KinuvoDatabase.FILE_NAME).toString(), Dispatchers.IO)
-            val mode = database.room.useReaderConnection { connection -> connection.usePrepared("PRAGMA journal_mode") { it.step(); it.getText(0) } }
-            assertEquals("wal", mode)
-            database.close()
+            database.use {
+                val mode = it.room.useReaderConnection { connection -> connection.usePrepared("PRAGMA journal_mode") { s -> s.step(); s.getText(0) } }
+                assertEquals("wal", mode)
+            }
             assertFailsWith<Exception> { database.room.sessionLog().entries("a") }
         } finally {
             directory.deleteRecursively()
