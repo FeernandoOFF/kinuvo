@@ -103,6 +103,10 @@ class AcpExecutionFactory(private val probeTimeoutMillis: Long = 15_000, private
                     kind.value = input.kind
                     return adapter.prompt(input)
                 }
+                override suspend fun submit(input: ExecutionInput, steering: SteeringSource): ExecutionAcceptance {
+                    kind.value = input.kind
+                    return adapter.submit(input, steering)
+                }
                 override suspend fun close() { collecting.cancelAndJoin(); connection.close() }
             }
         } catch(e: Throwable) { reducer.lost(broker::lost); connection.close(); throw e }

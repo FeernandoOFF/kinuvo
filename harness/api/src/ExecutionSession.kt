@@ -13,6 +13,8 @@ interface ExecutionSession {
     val capabilities: ExecutionCapabilities
     suspend fun close() {}
     suspend fun prompt(input: ExecutionInput): ExecutionAcceptance
+    /** Submits a turn, taking [steering] at safe points. A decorator that delegates with `by` must override this too. */
+    suspend fun submit(input: ExecutionInput, steering: SteeringSource): ExecutionAcceptance = PromptBridge(this).submit(input, steering)
     suspend fun cancel()
     suspend fun respond(requestId: InteractionId, answer: InteractionAnswer): Boolean? = null
     suspend fun answer(requestId: InteractionId, answer: InteractionAnswer)
@@ -34,6 +36,7 @@ class ExecutionState(
     private val lock = Mutex()
     private var state = initial
     private var live = LiveState()
+    private var notifications: Notifications? = null
     private var toolStarted = false
     private val resolved = mutableSetOf<InteractionId>()
 
@@ -98,16 +101,19 @@ class ExecutionState(
 
     /** The caller must drain/revoke this generation before installing its replacement. */
     fun boundSink(expectedGeneration: String = generation): ExecutionSink = object : ExecutionSink {
-        override suspend fun publish(event: AgentEvent) = lock.withLock {
-            requireActive(expectedGeneration)
-            val target = checkNotNull(sink) { "Execution sink is not attached" }
-            if (event is AgentEvent.RunFinished || event is AgentEvent.RunError)
-                check(live.entries.isEmpty()) { "Commit output before publishing completion" }
-            if (event is AgentEvent.ToolCallStart) toolStarted = true
-            val next = live.on(event)
-            target.publish(event)
-            live = next
-            if (event is AgentEvent.ExecutionPhaseChanged) state = state.copy(phase = event.phase)
+        override suspend fun publish(event: AgentEvent) {
+            lock.withLock {
+                requireActive(expectedGeneration)
+                val target = checkNotNull(sink) { "Execution sink is not attached" }
+                if (event is AgentEvent.RunFinished || event is AgentEvent.RunError)
+                    check(live.entries.isEmpty()) { "Commit output before publishing completion" }
+                if (event is AgentEvent.ToolCallStart) toolStarted = true
+                val next = live.on(event)
+                target.publish(event)
+                live = next
+                if (event is AgentEvent.ExecutionPhaseChanged) state = state.copy(phase = event.phase)
+                notify(event)
+            }
         }
 
         override suspend fun commit(entries: List<SessionEntry>) = lock.withLock {
@@ -125,10 +131,21 @@ class ExecutionState(
     }
 
     suspend fun lost() = lock.withLock {
-        state = state.copy(phase = ExecutionPhase.Lost, pending = emptyList(), stopReason = null)
         val event = AgentEvent.ExecutionPhaseChanged(ExecutionPhase.Lost)
+        state = state.copy(phase = ExecutionPhase.Lost, pending = emptyList(), stopReason = null)
         live = live.on(event)
-        sink?.publish(event)
-        changed(state)
+        try { sink?.publish(event); changed(state) } finally { notify(event) }
+    }
+
+    internal suspend fun install(next: Notifications): Boolean = lock.withLock { (notifications == null).also { if (it) notifications = next } }
+
+    internal suspend fun uninstall(previous: Notifications) = lock.withLock { if (notifications === previous) notifications = null }
+
+    /** Under [lock], and never suspends: queues what a bridged execution reports as a turn end or a loss, in publish order. */
+    private fun notify(event: AgentEvent) {
+        val target = notifications ?: return
+        val loss = event is AgentEvent.ExecutionPhaseChanged && event.phase == ExecutionPhase.Lost
+        if (event is AgentEvent.RunFinished || event is AgentEvent.RunError || loss) target.queue.trySend(event)
+        if (loss) target.lost.complete(Unit)
     }
 }
