@@ -3,6 +3,7 @@ package kinuvo.sources
 import kotlin.random.Random
 import kotlin.time.Clock
 import kotlin.uuid.Uuid
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.datetime.TimeZone
 
@@ -12,5 +13,7 @@ fun Sources.Companion.system() = Sources(
     timeZone = TimeZone.currentSystemDefault(),
     ids = IdSource { Uuid.random().toString() },
     random = Random,
-    dispatchers = Sources.Dispatchers(default = Dispatchers.Default, io = Dispatchers.IO),
+    dispatchers = Sources.Dispatchers(default = Dispatchers.Default, io = systemIo()),
 )
+
+internal expect fun systemIo(): CoroutineDispatcher
