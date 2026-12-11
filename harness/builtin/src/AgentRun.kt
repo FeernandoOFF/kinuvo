@@ -63,7 +63,6 @@ class AgentRun(
         submissionId: String?,
     ): Flow<AgentEvent> = channelFlow {
         send(AgentEvent.RunStarted(runId))
-        warnings.forEach { send(AgentEvent.Warning(it)) }
         val session = RunSession(agent, store, sessionId, runId, model, tools, requestKind, contextTokens, profile.history.latestTurnOnly, profile, { send(it) }, voice = voice, steering = steering)
         var stopped = "Cancelled by user"
         var cancelled = false
@@ -78,11 +77,14 @@ class AgentRun(
         )
         val calls = ToolCalls(tools, gate, turn)
         val result: AgentEvent = try {
-            if (context.isNotBlank() && store.entries(agent.id, sessionId).activeHistory().filterIsInstance<SessionEntry.Context>().lastOrNull()?.content != context)
-                session.append(SessionEntry.Context(context))
-            activation?.let { session.append(it) }
-            report?.let { session.append(it) }
-            if (routine == null && (userText.isNotBlank() || attachments.isNotEmpty() || inputs.isNotEmpty())) session.append(SessionEntry.UserMessage(userText, null, attachments, voice, submissionId = submissionId, action = action, inputs = inputs))
+            withContext(NonCancellable) {
+                if (context.isNotBlank() && store.entries(agent.id, sessionId).activeHistory().filterIsInstance<SessionEntry.Context>().lastOrNull()?.content != context)
+                    session.append(SessionEntry.Context(context))
+                activation?.let { session.append(it) }
+                report?.let { session.append(it) }
+                if (routine == null && (userText.isNotBlank() || attachments.isNotEmpty() || inputs.isNotEmpty())) session.append(SessionEntry.UserMessage(userText, null, attachments, voice, submissionId = submissionId, action = action, inputs = inputs))
+            }
+            warnings.forEach { send(AgentEvent.Warning(it)) }
             val koog = AIAgent(
                 id = agent.id.value,
                 promptExecutor = model.executor,
