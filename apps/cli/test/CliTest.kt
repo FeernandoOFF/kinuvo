@@ -27,6 +27,8 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kinuvo.server.providers.ModelProviders
 
+private val systemSources = Sources.system()
+
 private class CliTestFixture {
     val temporaryDirectories = TemporaryDirectories()
 
@@ -39,7 +41,7 @@ val CliTest by testSuite(testConfig = TestConfig.testScope(false)) {
     testFixture { CliTestFixture() } closeWith { deleteTemporaryDirectories() } asContextForEach {
         test("manages the server from the command line") {
             with(it) {
-                val server = JvmServerHost(JvmAgentRuntime(home = Path(home.path), providers = ModelProviders.of(CodexProvider(CodexAuth(Sources.system(), PrivateFile(Path(home.path, "none.json")))))))
+                val server = JvmServerHost(JvmAgentRuntime(home = Path(home.path), providers = ModelProviders.of(CodexProvider(CodexAuth(systemSources, PrivateFile(Path(home.path, "none.json"))))), sources = systemSources))
                 val port = server.start("127.0.0.1", 0, schedule = false)
                 val access = object : ServerAccess {
                     override suspend fun <T> use(block: suspend (KinuvoClient) -> T): T {

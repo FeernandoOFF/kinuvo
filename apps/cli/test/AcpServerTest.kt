@@ -34,6 +34,8 @@ import kotlin.test.*
 import kinuvo.server.providers.ModelProviders
 import kinuvo.protocol.agent.AgentId
 
+private val systemSources = Sources.system()
+
 private class AcpServerTestFixture {
     val temporaryDirectories = TemporaryDirectories()
 
@@ -46,7 +48,7 @@ val AcpServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
             with(it) {
                 val dir = temporaryDirectories.create("kinuvo-native-acp").toFile()
                 val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-                val server = JvmServerHost(JvmAgentRuntime(home = Path(dir.path), providers = ModelProviders.of(CodexProvider(CodexAuth(Sources.system(), PrivateFile(Path(dir.path, "none.json"))))), modelFactory = { scriptedModel { _, _ -> flowOf(StreamFrame.TextDelta("native ACP reply"), StreamFrame.End()) } }))
+                val server = JvmServerHost(JvmAgentRuntime(home = Path(dir.path), providers = ModelProviders.of(CodexProvider(CodexAuth(systemSources, PrivateFile(Path(dir.path, "none.json"))))), modelFactory = { scriptedModel { _, _ -> flowOf(StreamFrame.TextDelta("native ACP reply"), StreamFrame.End()) } }, sources = systemSources))
                 var native: KinuvoClient? = null
                 var agentProtocol: Protocol? = null
                 var clientProtocol: Protocol? = null

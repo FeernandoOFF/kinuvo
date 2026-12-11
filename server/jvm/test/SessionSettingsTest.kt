@@ -39,6 +39,8 @@ import kinuvo.server.Runs
 import kinuvo.server.providers.ModelProvider
 import kinuvo.server.providers.ModelProviders
 
+private val systemSources = Sources.system()
+
 private class SessionSettingsTestFixture {
     val temporaryDirectories = TemporaryDirectories()
 
@@ -91,10 +93,10 @@ val SessionSettingsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             with(it) {
                 val used = mutableListOf<String>()
                 val seen = mutableListOf<List<Message>>()
-                val harness = JvmAgentRuntime(Path(home.path), providers = ModelProviders.of(CodexProvider(CodexAuth(Sources.system(), PrivateFile(Path(home.path, "none.json"))))), modelFactory = { config ->
+                val harness = JvmAgentRuntime(Path(home.path), providers = ModelProviders.of(CodexProvider(CodexAuth(systemSources, PrivateFile(Path(home.path, "none.json"))))), modelFactory = { config ->
                     used += "${config.model}/${config.reasoning}/${config.approvals}"
                     scriptedModel { prompt, _ -> seen += prompt.messages; flowOf(StreamFrame.TextDelta("ok"), StreamFrame.End()) }
-                }, plugins = emptyList())
+                }, plugins = emptyList(), sources = systemSources)
                 val agent = harness.store.agents().single()
                 val session = harness.newSession(agent).id
 

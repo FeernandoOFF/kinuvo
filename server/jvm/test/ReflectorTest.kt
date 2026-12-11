@@ -38,6 +38,8 @@ import kotlin.test.assertTrue
 import kinuvo.server.SessionLog
 import kinuvo.server.providers.ModelProviders
 
+private val systemSources = Sources.system()
+
 private class ReflectorTestFixture {
     val temporaryDirectories = TemporaryDirectories()
 
@@ -62,7 +64,7 @@ private class ReflectorTestFixture {
             }
         }
     }
-    val harness = JvmAgentRuntime(home = Path(home.path), providers = ModelProviders.of(CodexProvider(CodexAuth(Sources.system(), PrivateFile(Path(home.path, "none.json"))))), modelFactory = { model })
+    val harness = JvmAgentRuntime(home = Path(home.path), providers = ModelProviders.of(CodexProvider(CodexAuth(systemSources, PrivateFile(Path(home.path, "none.json"))))), modelFactory = { model }, sources = systemSources)
 }
 
 val ReflectorTest by testSuite(testConfig = TestConfig.testScope(false)) {

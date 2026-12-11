@@ -44,13 +44,15 @@ import kinuvo.protocol.session.*
 import kinuvo.protocol.settings.*
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toLocalDateTime
 import kinuvo.server.providers.ModelProvider
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 
-internal class RuntimeFixture(plugins: List<ServerPlugin> = emptyList(), private val providers: List<ModelProvider> = emptyList(), closeNetwork: () -> Unit = {}, voice: VoiceProviders = VoiceProviders(), val sources: Sources = Sources.system().copy(clock = fixedSources().clock)) {
+internal class RuntimeFixture(plugins: List<ServerPlugin> = emptyList(), private val providers: List<ModelProvider> = emptyList(), closeNetwork: () -> Unit = {}, voice: VoiceProviders = VoiceProviders(), val sources: Sources = fixedSources().copy(dispatchers = Sources.system().dispatchers)) {
+    private val clock: () -> Long = { sources.clock.now().toEpochMilliseconds() }
     val agent = Agent(AgentId("test"), "Test", AgentConfig(provider = "test", model = "tools", tools = emptyList()))
-    val transcripts = InMemoryStore(testClock)
+    val transcripts = InMemoryStore(clock)
     val store = object : Store by transcripts {
         override suspend fun agents() = listOf(agent)
         override suspend fun session(agentId: AgentId, sessionId: SessionId) = transcripts.session(agentId, sessionId).copy(settings = transcripts.entries(agentId, sessionId).filterIsInstance<SessionEntry.Settings>().lastOrNull()?.settings ?: SessionSettings())
@@ -80,7 +82,7 @@ internal class RuntimeFixture(plugins: List<ServerPlugin> = emptyList(), private
     var providerTest = ServiceTestResult(error = "Pick a provider first")
     val settings = object : ServerSettings {
         override var liveVoiceEnabled = false
-        override var timeZone: TimeZone = TimeZone.UTC
+        override var timeZone: TimeZone = sources.timeZone()
         override val reflectionModel get() = reflectionConfig
         override val reflectionEnabled = true
         override val reflectionPrompt = DEFAULT_REFLECTION_PROMPT
@@ -103,7 +105,7 @@ internal class RuntimeFixture(plugins: List<ServerPlugin> = emptyList(), private
     val routines = Routines(object : RoutineRepository {
         override suspend fun get(agentId: AgentId) = savedRoutines
         override suspend fun update(agentId: AgentId, transform: (List<Routine>) -> List<Routine>) = transform(savedRoutines).also { savedRoutines = it }
-    }, docs, defaultZone = { settings.timeZone }, clock = { 1000L }, random = Random(0))
+    }, docs, defaultZone = { settings.timeZone }, clock = clock, random = sources.random)
     val artifactData = mutableMapOf<String, ArtifactData>()
     val artifacts = Artifacts(object : ArtifactRepository {
         override suspend fun list() = artifactData.values.map { it.info }
@@ -114,17 +116,17 @@ internal class RuntimeFixture(plugins: List<ServerPlugin> = emptyList(), private
         override suspend fun readFile(id: String, path: String, offset: Long, length: Int): ByteArray? = null
         override suspend fun writeFile(id: String, path: String, bytes: ByteArray) = error("Not used")
         override suspend fun deleteFile(id: String, path: String) = false
-    }, Random(0), clock = { 1000L })
+    }, sources.random, clock)
     val knowledge = Knowledge({ error("No Knowledge source") }, object : KnowledgeChangeLog {
         override suspend fun add(change: KnowledgeChange) = error("Not used")
         override suspend fun list(limit: Int) = emptyList<KnowledgeChange>()
         override suspend fun get(id: String): KnowledgeChange? = null
         override suspend fun markUndone(id: String) = error("Not used")
-    }, clock = testClock)
+    }, clock = clock)
     val tasks = Tasks(emptyList(), object : BoardRepository {
         override suspend fun get() = emptyMap<String, TaskState>()
         override suspend fun update(transform: (Map<String, TaskState>) -> Map<String, TaskState>) = error("Not used")
-    }, { TasksConfig() }, { setOf(agent.id.value) }, { LocalDate(2026, 10, 12) })
+    }, { TasksConfig() }, { setOf(agent.id.value) }, { sources.clock.now().toLocalDateTime(sources.timeZone()).date })
     var progress = emptyMap<SessionId, Int>()
     var catalogReads = 0
     val resources = ServerResources(plugins, closeNetwork)
