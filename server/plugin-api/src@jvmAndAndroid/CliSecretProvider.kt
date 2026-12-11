@@ -55,8 +55,8 @@ abstract class CliSecretProvider(
         if (!installed()) refuse("Install $tool on the Server first: $install")
         try {
             verify(parsed)
-        } catch (e: ProcessFailed) {
-            throw SecretProviderRefused(e.message.orEmpty(), SecretProviderRefused.Reason.TokenRejected)
+        } catch (_: ProcessFailed) {
+            throw SecretProviderRefused("$name turned down this token; check it and paste it again", SecretProviderRefused.Reason.TokenRejected)
         }
         keychain.write(parsed)
     }

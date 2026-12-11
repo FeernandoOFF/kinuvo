@@ -84,7 +84,7 @@ val OnePasswordTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertFailsWith<IllegalArgumentException> { op.connect("not a token") }
                     val rejected = assertFailsWith<SecretProviderRefused> { op.connect("ops_bad") }
                     assertEquals(SecretProviderRefused.Reason.TokenRejected, rejected.reason)
-                    assertFalse("ops_bad" in rejected.message.orEmpty())
+                    assertEquals("1Password turned down this token; check it and paste it again", rejected.message)
                     assertNull(keychain.token)
                     op.connect(" ops_good ")
                     assertEquals("ops_good", keychain.token)

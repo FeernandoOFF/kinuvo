@@ -78,7 +78,7 @@ val BitwardenTest by testSuite(testConfig = TestConfig.testScope(false)) {
             with(it) {
                 with(it.testScope) {
                     val bws = bws()
-                    assertEquals("Access token is not valid", assertFailsWith<IllegalStateException> { bws.connect("bad") }.message)
+                    assertEquals("Bitwarden Secrets Manager turned down this token; check it and paste it again", assertFailsWith<IllegalStateException> { bws.connect("bad") }.message)
                     assertNull(keychain.token)
                     bws.connect(" good ")
                     assertEquals("good", keychain.token)

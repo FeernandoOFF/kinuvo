@@ -96,7 +96,7 @@ val ProtonPassTest by testSuite(testConfig = TestConfig.testScope(false)) {
             with(it) {
                 with(it.testScope) {
                     val pass = pass()
-                    assertEquals("Invalid token", assertFailsWith<IllegalStateException> { pass.connect("bad") }.message)
+                    assertEquals("Proton Pass turned down this token; check it and paste it again", assertFailsWith<IllegalStateException> { pass.connect("bad") }.message)
                     assertNull(keychain.token)
                     pass.connect(" good ")
                     assertEquals("good", keychain.token)
