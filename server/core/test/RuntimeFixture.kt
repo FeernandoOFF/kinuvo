@@ -1,6 +1,10 @@
 package kinuvo.server
 
 import arrow.core.raise.Raise
+import kotlin.random.Random
+
+import kinuvo.testing.testClock
+
 import kinuvo.harness.Agent
 import kinuvo.harness.AgentConfig
 import kinuvo.harness.AgentDoc
@@ -43,7 +47,7 @@ import kotlin.time.Duration.Companion.minutes
 
 internal class RuntimeFixture(plugins: List<ServerPlugin> = emptyList(), private val providers: List<ModelProvider> = emptyList(), closeNetwork: () -> Unit = {}, voice: VoiceProviders = VoiceProviders()) {
     val agent = Agent(AgentId("test"), "Test", AgentConfig(provider = "test", model = "tools", tools = emptyList()))
-    val transcripts = InMemoryStore()
+    val transcripts = InMemoryStore(testClock)
     val store = object : Store by transcripts {
         override suspend fun agents() = listOf(agent)
         override suspend fun session(agentId: AgentId, sessionId: SessionId) = transcripts.session(agentId, sessionId).copy(settings = transcripts.entries(agentId, sessionId).filterIsInstance<SessionEntry.Settings>().lastOrNull()?.settings ?: SessionSettings())
@@ -96,7 +100,7 @@ internal class RuntimeFixture(plugins: List<ServerPlugin> = emptyList(), private
     val routines = Routines(object : RoutineRepository {
         override suspend fun get(agentId: AgentId) = savedRoutines
         override suspend fun update(agentId: AgentId, transform: (List<Routine>) -> List<Routine>) = transform(savedRoutines).also { savedRoutines = it }
-    }, docs, defaultZone = { settings.timeZone }, clock = { 1000L })
+    }, docs, defaultZone = { settings.timeZone }, clock = { 1000L }, random = Random(0))
     val artifactData = mutableMapOf<String, ArtifactData>()
     val artifacts = Artifacts(object : ArtifactRepository {
         override suspend fun list() = artifactData.values.map { it.info }
@@ -107,13 +111,13 @@ internal class RuntimeFixture(plugins: List<ServerPlugin> = emptyList(), private
         override suspend fun readFile(id: String, path: String, offset: Long, length: Int): ByteArray? = null
         override suspend fun writeFile(id: String, path: String, bytes: ByteArray) = error("Not used")
         override suspend fun deleteFile(id: String, path: String) = false
-    }, clock = { 1000L })
+    }, Random(0), clock = { 1000L })
     val knowledge = Knowledge({ error("No Knowledge source") }, object : KnowledgeChangeLog {
         override suspend fun add(change: KnowledgeChange) = error("Not used")
         override suspend fun list(limit: Int) = emptyList<KnowledgeChange>()
         override suspend fun get(id: String): KnowledgeChange? = null
         override suspend fun markUndone(id: String) = error("Not used")
-    })
+    }, clock = testClock)
     val tasks = Tasks(emptyList(), object : BoardRepository {
         override suspend fun get() = emptyMap<String, TaskState>()
         override suspend fun update(transform: (Map<String, TaskState>) -> Map<String, TaskState>) = error("Not used")

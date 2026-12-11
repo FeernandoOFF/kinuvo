@@ -1,5 +1,7 @@
 package kinuvo.server
 
+import kinuvo.testing.testClock
+
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -38,7 +40,7 @@ import kotlin.test.*
 private class ComputerToolsTestFixture {
     val fixture = RuntimeFixture()
     private val testSources = Sources.system()
-    val computers = Computers(SessionLog(fixture.store), { Broker() }, { testSources.clock.now().toEpochMilliseconds() }, testSources.dispatchers.default)
+    val computers = Computers(SessionLog(fixture.store, clock = testClock), { Broker() }, { testSources.clock.now().toEpochMilliseconds() }, testSources.dispatchers.default)
     val agent = fixture.agent.copy(config = fixture.agent.config.copy(tools = listOf(ToolNames.COMPUTER)))
     val requests = mutableListOf<ComputerRequest>()
     val attachments = mutableListOf<ByteArray>()

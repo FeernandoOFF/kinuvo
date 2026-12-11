@@ -1,5 +1,7 @@
 package kinuvo.server
 
+import kinuvo.testing.testClock
+
 import kinuvo.sources.Sources
 import kinuvo.sources.system
 import de.infix.testBalloon.framework.core.testSuite
@@ -38,7 +40,7 @@ val ExecutionStorageTest by testSuite(testConfig = TestConfig.testScope(false)) 
                     storage.registry.save(connection)
                     val registration = AgentRegistration(AgentId("external"), "External", "c", cwd = "/tmp")
                     storage.registry.register(registration)
-                    val log = SessionLog(FileStore(AgentFiles(home), Sources.system()))
+                    val log = SessionLog(FileStore(AgentFiles(home), Sources.system()), clock = testClock)
                     val id = log.createSession(AgentId("external"), "").id
                     val healthy = ExecutionRecovery(AgentId("external"), id, connection, registration, "g", checkpoint = listOf(SessionEntry.AssistantMessage("recovered", "m")))
                     storage.save(healthy)
@@ -78,7 +80,7 @@ val ExecutionStorageTest by testSuite(testConfig = TestConfig.testScope(false)) 
                 val oldFile = Path(home, "execution-sessions.json")
                 val original = ProtocolJson.encodeToString(ListSerializer(ExternalSession.serializer()), legacy)
                 writeAtomically(oldFile, original)
-                val log = SessionLog(FileStore(AgentFiles(home), Sources.system()))
+                val log = SessionLog(FileStore(AgentFiles(home), Sources.system()), clock = testClock)
                 repeat(2) { assertEquals(1, storage.migrate(log).size) }
                 assertEquals(original, oldFile.readText())
                 assertTrue(Path(home, "execution-sessions.legacy.json").exists())

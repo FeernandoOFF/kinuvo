@@ -62,5 +62,5 @@ class ServerServices internal constructor(
 
     suspend fun appCallTool(agent: Agent, request: McpAppToolRequest) = harness.appCalls.appCallTool(agent, request)
 
-    suspend fun surfaceImage(url: String): SurfaceImage = fetchSurfaceImage(url)
+    suspend fun surfaceImage(url: String): SurfaceImage = fetchSurfaceImage(url, harness.sources.dispatchers.io)
 }

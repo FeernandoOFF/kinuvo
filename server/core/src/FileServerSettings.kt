@@ -38,7 +38,7 @@ import kinuvo.server.store.LocalTaskApp
 import kinuvo.server.store.tasksConfig
 import kinuvo.server.tasks.Tasks
 import kotlinx.datetime.todayIn
-import kinuvo.sources.clockOf
+import kinuvo.sources.Sources
 import kinuvo.server.store.FileKnowledgeChangeLog
 import kinuvo.server.store.MarkdownKnowledgeSource
 import kinuvo.server.store.knowledgeConfig
@@ -71,7 +71,7 @@ internal class FileServerSettings(
     private val external: List<ServerPlugin>,
     private val secrets: Secrets,
     private val hosts: PluginHosts,
-    clock: () -> Long,
+    sources: Sources,
 ) : ServerSettings {
     override var liveVoiceEnabled: Boolean
         get() = files.config().liveVoiceEnabled
@@ -81,7 +81,7 @@ internal class FileServerSettings(
         get() = files.config().imageModel
         set(value) { files.updateConfig { it.copy(imageModel = value) } }
 
-    override var timeZone: TimeZone = files.config().timezone?.let { id -> runCatching { TimeZone.of(id) }.getOrNull() } ?: TimeZone.currentSystemDefault()
+    override var timeZone: TimeZone = files.config().timezone?.let { id -> runCatching { TimeZone.of(id) }.getOrNull() } ?: sources.timeZone
         set(value) {
             if (value == field) return
             field = value
@@ -102,14 +102,14 @@ internal class FileServerSettings(
             check(files.knowledgeConventions(provider) == before) { "Conventions changed; review a fresh proposal" }
             writeAtomically(files.conventions(provider), content)
         },
-        clock = clock,
+        clock = { sources.clock.now().toEpochMilliseconds() },
     )
     val tasks = Tasks(
         listOf(TaskProvider.of("local", "Kinuvo (built in)", LocalTaskApp(files.localTasks))) + external.flatMap { it.taskProviders },
         FileBoard(files.board),
         config = { files.tasksConfig() },
         agentIds = { store.agents().map { it.id.value }.toSet() },
-        today = { clockOf(clock).todayIn(timeZone) },
+        today = { sources.clock.todayIn(timeZone) },
         host = { p, options -> external.firstOrNull { p in it.taskProviders }?.let { host(it, p, options) } ?: NoPluginHost },
     )
     private val searchProviders = external.flatMap { it.webSearch }.uniqueProviders()

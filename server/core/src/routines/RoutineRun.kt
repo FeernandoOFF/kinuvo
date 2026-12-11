@@ -13,7 +13,6 @@ import kinuvo.protocol.routine.RoutineRef
 import kinuvo.protocol.routine.RunStatus
 import kinuvo.protocol.session.SessionEntry
 import kotlinx.serialization.json.JsonObject
-import kotlin.time.Clock
 
 /**
  * One unattended run of [routine]: what it knows going in, what its Agent reports and how that reaches the user.
@@ -21,7 +20,7 @@ import kotlin.time.Clock
  */
 class RoutineRun(
     override val routine: Routine,
-    private val clock: () -> Long = { Clock.System.now().toEpochMilliseconds() },
+    private val clock: () -> Long,
     private val notified: suspend (SessionEntry.Outcome) -> Unit = {},
 ) : RoutineTurn {
     override val ref = RoutineRef(routine.id, routine.name)

@@ -79,14 +79,14 @@ object ServerInstallation {
             val voiceProviders = OpenAICompatibleVoice(client) { value ->
                 secrets.expand(value, files.loadEnv(), "Kinuvo: voice provider")
             }.also { voice = it }.providers(files.config().voice).let { VoiceProviders(it.transcriber, it.processor, it.synthesizer, plugins.firstNotNullOfOrNull { plugin -> plugin.liveCalls }) }
-            val settings = FileServerSettings(files, userHome, installedStore, plugins, secrets, pluginHosts, clock)
+            val settings = FileServerSettings(files, userHome, installedStore, plugins, secrets, pluginHosts, sources)
             val catalog = ModelCatalog(Path(files.home, "cache", "models.json"), providers, {
                 val response = client.get("https://models.dev/api.json")
                 check(response.status.value == 200) { "Models.dev request failed" }
                 val bytes = response.bodyAsChannel().readBuffer(10 * 1024 * 1024L + 1).readByteArray()
                 require(bytes.size <= 10 * 1024 * 1024) { "Model catalog is too large" }
                 Json.parseToJsonElement(bytes.decodeToString()).jsonObject
-            }, clock)
+            }, clock, sources.dispatchers.io)
             val attachmentFiles = FileAttachments(Path(files.home, "attachments"))
             val progress = object : ReflectionProgress {
                 private val serializer = MapSerializer(SessionId.serializer(), Int.serializer())
@@ -97,8 +97,8 @@ object ServerInstallation {
                 file.readTextOrNull()?.trim()?.takeIf { it.isNotEmpty() } ?: sources.ids.next().also { writeAtomically(file, it) }
             }
             return RuntimeDependencies(installedStore, docs, FileSkillRepository(files, userHome), FileTrustRules(files),
-                Routines(FileRoutineRepository(files), docs, defaultZone = { settings.timeZone }, clock = clock),
-                Artifacts(FileArtifacts(files.artifacts), clock), settings.knowledge, settings.tasks,
+                Routines(FileRoutineRepository(files), docs, defaultZone = { settings.timeZone }, clock = clock, random = sources.random),
+                Artifacts(FileArtifacts(files.artifacts), sources.random, clock), settings.knowledge, settings.tasks,
                 object : Attachments {
                     override fun upload(params: UploadAttachmentParams) = attachmentFiles.upload(params)
                     override fun get(id: String) = attachmentFiles.get(id)

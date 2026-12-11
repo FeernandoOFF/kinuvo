@@ -22,7 +22,6 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.concurrent.atomics.update
 import kotlin.io.encoding.Base64
 import kotlin.random.Random
-import kotlin.time.Clock
 
 /**
  * Where Artifacts are kept: each one's latest content and its [ArtifactInfo]. A bundle ([ArtifactInfo.bundle]) keeps its content
@@ -45,7 +44,7 @@ interface ArtifactRepository {
 
 /** The Artifacts every Agent shares; saving one replaces its content. Reads take the lock too, so they never see half a save. */
 @OptIn(ExperimentalAtomicApi::class)
-class Artifacts(private val repo: ArtifactRepository, private val clock: () -> Long = { Clock.System.now().toEpochMilliseconds() }) {
+class Artifacts(private val repo: ArtifactRepository, private val random: Random, private val clock: () -> Long) {
     private val lock = Mutex()
     private val listeners = AtomicReference(emptyList<(ArtifactChange) -> Unit>())
 
@@ -68,7 +67,7 @@ class Artifacts(private val repo: ArtifactRepository, private val clock: () -> L
         require(title.isNotBlank()) { "Give the artifact a title" }
         val taken = repo.list().map { it.id }.toSet()
         val slug = title.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').take(40).ifEmpty { "artifact" }
-        return generateSequence { "$slug-${Random.nextInt(0x10000).toString(16).padStart(4, '0')}" }.first { it !in taken }
+        return generateSequence { "$slug-${random.nextInt(0x10000).toString(16).padStart(4, '0')}" }.first { it !in taken }
     }
 
     suspend fun create(agentId: AgentId, sessionId: SessionId?, title: String, type: String, content: String): ArtifactInfo = lock.withLock {

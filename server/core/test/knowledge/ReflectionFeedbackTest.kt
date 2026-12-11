@@ -1,5 +1,9 @@
 package kinuvo.server.knowledge
 
+import kinuvo.testing.testClock
+
+import kinuvo.testing.testToday
+
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -37,8 +41,8 @@ val ReflectionFeedbackTest by testSuite(testConfig = TestConfig.testScope(false)
                 flowOf(StreamFrame.End())
             }
             val knowledge = Knowledge({ kinuvo.server.store.MarkdownKnowledgeSource(kotlinx.io.files.Path(home.files.home, "vault")) },
-                kinuvo.server.store.FileKnowledgeChangeLog(home.files.knowledgeChanges))
-            assertNull(Reflection(knowledge, home.docs, home.skills).reflect(home.agent, model, SessionId("s1"), listOf(SessionEntry.UserMessage("Review"))).error)
+                kinuvo.server.store.FileKnowledgeChangeLog(home.files.knowledgeChanges), clock = testClock)
+            assertNull(Reflection(knowledge, home.docs, home.skills) { testToday() }.reflect(home.agent, model, SessionId("s1"), listOf(SessionEntry.UserMessage("Review"))).error)
         }
     }
 }

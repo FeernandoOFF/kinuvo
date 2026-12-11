@@ -1,5 +1,7 @@
 package kinuvo.server.artifacts
 
+import kotlin.random.Random
+
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -28,7 +30,7 @@ import kotlin.test.assertTrue
 private class ArtifactBundlesTestFixture {
     val home = TestHome()
     var now = 1L
-    val artifacts = Artifacts(FileArtifacts(home.files.artifacts)) { now++ }
+    val artifacts = Artifacts(FileArtifacts(home.files.artifacts), Random(0)) { now++ }
     val agent = AgentId("main")
     val session = SessionId("s1")
     val wasm = byteArrayOf(0, 0x61, 0x73, 0x6d, 1, 0, 0, 0)

@@ -1,5 +1,7 @@
 package kinuvo.server
 
+import kinuvo.testing.testNow
+
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -467,7 +469,7 @@ val SubAgentsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val agent = fixture.agent
                 val parent = harness.newSession(agent)
                 val directory = Files.createTempDirectory("native-wake-model").toFile()
-                val runtime = ServerRuntime(harness, DeviceAuth(Path(directory.path, "devices.json")), serverRoutes())
+                val runtime = ServerRuntime(harness, DeviceAuth(Path(directory.path, "devices.json")) { testNow() }, serverRoutes())
                 try {
                     runtime.start()
                     val child = value { harness.subAgents!!.spawn(agent.id, parent.id, ToolCallId("child"), agent.id, "work") }
@@ -496,7 +498,7 @@ val SubAgentsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val errors = AtomicInteger()
                 harness.log.onEvent { _, id, event -> if (id == parent.id && event is AgentEvent.RunError) errors.incrementAndGet() }
                 val directory = Files.createTempDirectory("native-wake-exhausted").toFile()
-                val runtime = ServerRuntime(harness, DeviceAuth(Path(directory.path, "devices.json")), serverRoutes())
+                val runtime = ServerRuntime(harness, DeviceAuth(Path(directory.path, "devices.json")) { testNow() }, serverRoutes())
                 try {
                     runtime.start()
                     value { harness.subAgents!!.spawn(agent.id, parent.id, ToolCallId("child"), agent.id, "work") }
@@ -527,7 +529,7 @@ val SubAgentsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         binding.bridge { state, broker, scope -> open(config, registration, state, broker, scope) }
                 }
                 val directory = Files.createTempDirectory("native-wake").toFile()
-                val runtime = ServerRuntime(harness, DeviceAuth(Path(directory.path, "devices.json")), serverRoutes(), nativeFactory = factory)
+                val runtime = ServerRuntime(harness, DeviceAuth(Path(directory.path, "devices.json")) { testNow() }, serverRoutes(), nativeFactory = factory)
                 try {
                     runtime.start()
                     val children = harness.subAgents!!
@@ -563,7 +565,7 @@ val SubAgentsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         binding.bridge { state, broker, scope -> open(config, registration, state, broker, scope) }
                 }
                 val directory = Files.createTempDirectory("native-wake").toFile()
-                val runtime = ServerRuntime(harness, DeviceAuth(Path(directory.path, "devices.json")), serverRoutes(), nativeFactory = factory)
+                val runtime = ServerRuntime(harness, DeviceAuth(Path(directory.path, "devices.json")) { testNow() }, serverRoutes(), nativeFactory = factory)
                 try {
                     runtime.start()
                     val children = harness.subAgents!!
@@ -612,7 +614,7 @@ val SubAgentsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val fixture = RuntimeFixture()
                 val source = fixture.runtime(ModelScript().model)
                 val directory = Files.createTempDirectory("subagent-remote-source").toFile()
-                val auth = DeviceAuth(Path(directory.path, "devices.json"))
+                val auth = DeviceAuth(Path(directory.path, "devices.json")) { testNow() }
                 val links = RemoteLinks()
                 val token = links.grant(ExposureGrant("test", setOf(fixture.agent.id)))
                 val sourceSending = CompletableDeferred<Unit>()

@@ -23,7 +23,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonElement
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
-import kotlin.time.Clock
 import kotlin.uuid.Uuid
 
 /** Every change Agents made to Knowledge, newest last. */
@@ -47,7 +46,7 @@ class Knowledge(
     private val sources: () -> KnowledgeSource,
     private val changes: KnowledgeChangeLog,
     val conventions: () -> String = { "" },
-    private val clock: () -> Long = { Clock.System.now().toEpochMilliseconds() },
+    private val clock: () -> Long,
     private val updateConventions: (String, String, String) -> Unit = { _, _, _ -> error("Conventions cannot be edited") },
 ) {
     private val lock = Mutex()

@@ -1,5 +1,7 @@
 package kinuvo.server
 
+import kinuvo.testing.testClock
+
 import kinuvo.server.LiveCallSessionTestFixture.Call
 import kinuvo.server.LiveCallSessionTestFixture.Replies
 
@@ -62,7 +64,7 @@ val LiveCallSessionTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 with(it.testScope) {
                     val call = Call()
                     val updates = mutableListOf<LiveCallUpdate>()
-                    val session = LiveCallSession(call, this, { updates += it; true }, { _, _ -> "" }, attachTimeoutMillis = 1_000)
+                    val session = LiveCallSession(call, this, { updates += it; true }, { _, _ -> "" }, attachTimeoutMillis = 1_000, wallClock = testClock)
                     session.start()
                     advanceTimeBy(999)
                     runCurrent()
@@ -80,7 +82,7 @@ val LiveCallSessionTest by testSuite(testConfig = TestConfig.testScope(false)) {
             with(it) {
                 with(it.testScope) {
                     val updates = mutableListOf<LiveCallUpdate>()
-                    val session = LiveCallSession(Call(LiveCallException("The call dropped.")), this, { updates += it; true }, { _, _ -> "" })
+                    val session = LiveCallSession(Call(LiveCallException("The call dropped.")), this, { updates += it; true }, { _, _ -> "" }, wallClock = testClock)
                     session.start()
                     session.peer(LivePeerState.Connecting)
                     runCurrent()
@@ -93,7 +95,7 @@ val LiveCallSessionTest by testSuite(testConfig = TestConfig.testScope(false)) {
             with(it) {
                 with(it.testScope) {
                     val updates = mutableListOf<LiveCallUpdate>()
-                    val session = LiveCallSession(Call(), this, { updates += it; true }, { _, _ -> "" })
+                    val session = LiveCallSession(Call(), this, { updates += it; true }, { _, _ -> "" }, wallClock = testClock)
                     session.start()
                     session.peer(LivePeerState.Connected)
                     runCurrent()
@@ -109,7 +111,7 @@ val LiveCallSessionTest by testSuite(testConfig = TestConfig.testScope(false)) {
             with(it) {
                 with(it.testScope) {
                     val call = Call()
-                    val session = LiveCallSession(call, this, { it !is LiveCallUpdate.Phase }, { _, _ -> "" })
+                    val session = LiveCallSession(call, this, { it !is LiveCallUpdate.Phase }, { _, _ -> "" }, wallClock = testClock)
                     session.start()
                     session.peer(LivePeerState.Connecting)
                     runCurrent()
@@ -131,7 +133,7 @@ val LiveCallSessionTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         override suspend fun resume() {}
                         override suspend fun end() {}
                     }
-                    val session = LiveCallSession(call, this, { updates += it; true }, { _, _ -> "" }, { error("store unavailable") }, { AutoCloseable { released = true } })
+                    val session = LiveCallSession(call, this, { updates += it; true }, { _, _ -> "" }, { error("store unavailable") }, { AutoCloseable { released = true } }, wallClock = testClock)
                     session.start()
                     session.peer(LivePeerState.Connecting)
                     runCurrent()
@@ -148,7 +150,7 @@ val LiveCallSessionTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 with(it.testScope) {
                     var activeAtEnd: Boolean? = null
                     lateinit var session: LiveCallSession
-                    session = LiveCallSession(Call(), this, { if (it is LiveCallUpdate.Ended) activeAtEnd = session.active; true }, { _, _ -> "" })
+                    session = LiveCallSession(Call(), this, { if (it is LiveCallUpdate.Ended) activeAtEnd = session.active; true }, { _, _ -> "" }, wallClock = testClock)
                     session.start()
                     session.peer(LivePeerState.Connecting)
                     runCurrent()
@@ -163,7 +165,7 @@ val LiveCallSessionTest by testSuite(testConfig = TestConfig.testScope(false)) {
             with(it) {
                 with(it.testScope) {
                     val call = Replies()
-                    val session = LiveCallSession(call, this, { true }, { _, progress -> progress(AgentProgress.Text("half way")); "done" })
+                    val session = LiveCallSession(call, this, { true }, { _, progress -> progress(AgentProgress.Text("half way")); "done" }, wallClock = testClock)
                     session.start()
                     session.peer(LivePeerState.Connecting)
                     call.events.send(LiveCallEvent.Delegation("d1", "task"))
@@ -183,7 +185,7 @@ val LiveCallSessionTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         progress(AgentProgress.ApprovalRequested("shell", "rm build"))
                         progress(AgentProgress.Question("Which file?"))
                         "done"
-                    })
+                    }, wallClock = testClock)
                     session.start()
                     session.peer(LivePeerState.Connecting)
                     call.events.send(LiveCallEvent.Delegation("d1", "task"))
@@ -200,7 +202,7 @@ val LiveCallSessionTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 with(it.testScope) {
                     val call = Replies()
                     val finish = CompletableDeferred<String>()
-                    val session = LiveCallSession(call, this, { true }, { _, _ -> finish.await() })
+                    val session = LiveCallSession(call, this, { true }, { _, _ -> finish.await() }, wallClock = testClock)
                     session.start()
                     session.peer(LivePeerState.Connecting)
                     call.events.send(LiveCallEvent.Delegation("d1", "task"))
@@ -220,7 +222,7 @@ val LiveCallSessionTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 with(it.testScope) {
                     val call = Replies()
                     val saved = mutableListOf<SessionEntry.VoiceCall>()
-                    val session = LiveCallSession(call, this, { true }, { _, _ -> "done" }, { saved += it })
+                    val session = LiveCallSession(call, this, { true }, { _, _ -> "done" }, { saved += it }, wallClock = testClock)
                     session.start()
                     session.peer(LivePeerState.Connecting)
                     call.events.send(LiveCallEvent.Transcript("t1", "build me a page", user = true))

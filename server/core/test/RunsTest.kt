@@ -1,5 +1,7 @@
 package kinuvo.server
 
+import kinuvo.testing.testClock
+
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -47,7 +49,7 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         }
                     }
                 }
-                val runs = Runs(SessionLog(fixture.store), this, factory)
+                val runs = Runs(SessionLog(fixture.store, clock = testClock), this, factory)
                 val start = async(start = CoroutineStart.UNDISPATCHED) {
                     runCatching { runs.start(fixture.agent, session.id, ExecutionInput("start")) }
                 }
@@ -86,7 +88,7 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     }
                 }
                 val observers = RunObservers()
-                val runs = Runs(SessionLog(fixture.store), this, factory, observers)
+                val runs = Runs(SessionLog(fixture.store, clock = testClock), this, factory, observers)
                 val order = mutableListOf<String>()
                 observers.register(object : RunObserver {
                     override suspend fun started(agent: AgentId, session: SessionId, kind: Runs.Kind) { if (duringSetup) runs.stop(session) }
@@ -377,7 +379,7 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 }
             }
             val observers = RunObservers().apply { register(object : RunObserver { override suspend fun cancelled(session: SessionId) { cancelled += session } }) }
-            val runs = Runs(SessionLog(fixture.store), this, factory, observers)
+            val runs = Runs(SessionLog(fixture.store, clock = testClock), this, factory, observers)
             val keptRun = runs.start(fixture.agent, kept.id, ExecutionInput("start"))
             val stoppedRun = runs.start(fixture.agent, stopped.id, ExecutionInput("start"))
             runs.stopAll(except = setOf(kept.id))

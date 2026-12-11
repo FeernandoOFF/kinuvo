@@ -1,5 +1,7 @@
 package kinuvo.server
 
+import kinuvo.testing.testClock
+
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -180,7 +182,7 @@ val RunPreparationRuntimeTest by testSuite(testConfig = TestConfig.testScope(fal
                     assertFalse("## First session" in harness.composer.compose(agent, normal.id).context)
                     assertFalse("## First session" in harness.composer.compose(agent, normal.id, taskId = "task", discovery = true).context)
                     assertFalse("## First session" in harness.composer.compose(agent, normal.id, requireModel = false, discovery = true).context)
-                    val routine = RoutineRun(Routine("r", agent.id, "Routine", "Check", Trigger.Every(60), "UTC")) {}
+                    val routine = RoutineRun(Routine("r", agent.id, "Routine", "Check", Trigger.Every(60), "UTC"), testClock) {}
                     assertFalse("## First session" in harness.composer.compose(agent, normal.id, routine = routine, discovery = true).context)
                     assertFalse("## First session" in harness.composer.compose(agent).context)
                 } finally { harness.close() }
@@ -209,7 +211,7 @@ val RunPreparationRuntimeTest by testSuite(testConfig = TestConfig.testScope(fal
                     assertFalse("## First session" in context(RunKind.Chat(taskId = "task")))
                     assertFalse("## First session" in context(RunKind.Chat(report = SessionEntry.ToolReport("tool", null, "Done"))))
                     assertFalse("## First session" in context(RunKind.Chat(discovery = true, report = SessionEntry.ToolReport("tool", null, "Done"))))
-                    val routine = RoutineRun(Routine("r", agent.id, "Routine", "Check", Trigger.Every(60), "UTC")) {}
+                    val routine = RoutineRun(Routine("r", agent.id, "Routine", "Check", Trigger.Every(60), "UTC"), testClock) {}
                     assertFalse("## First session" in context(RunKind.Routine(routine)))
                     assertFalse("## First session" in harness.composer.completion(agent, null, null).context)
                     harness.composer.runner(agent, session.id).run(session.id, "Background").toList()

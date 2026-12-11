@@ -38,7 +38,8 @@ internal class LiveCallBridge(
         catch (e: LiveCallException) { raise(VoiceError.CallFailed(e.message ?: "Couldn't start the call.")) }
         catch (e: TimeoutCancellationException) { raise(VoiceError.CallFailed("Couldn't start the call. Check the Server's connection.")) }
         val session = LiveCallSession(started.call, scope, emit, askAgent(p.agentId, p.sessionId, registration),
-            record = { entry -> harness.store.append(p.agentId, p.sessionId, entry) }, keepAwake = keepAwake)
+            record = { entry -> harness.store.append(p.agentId, p.sessionId, entry) }, keepAwake = keepAwake,
+            wallClock = { harness.sources.clock.now().toEpochMilliseconds() })
         attach(session)
         session.start()
         return LiveCallAnswer(session.id, started.answerSdp)

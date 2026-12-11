@@ -25,7 +25,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlin.concurrent.Volatile
-import kotlin.time.Clock
 import kotlin.time.TimeSource
 import kotlin.uuid.Uuid
 
@@ -44,6 +43,7 @@ internal class LiveCallSession(
     private val keepAwake: () -> AutoCloseable = { AutoCloseable {} },
     private val attachTimeoutMillis: Long = 15_000,
     private val endTimeoutMillis: Long = 5_000,
+    private val wallClock: () -> Long,
 ) {
     val id = Uuid.random().toString()
     private val attached = CompletableDeferred<Unit>()
@@ -57,7 +57,7 @@ internal class LiveCallSession(
         log.info { "Live call $id starting" }
         job = scope.launch {
             val awake = keepAwake()
-            val transcript = Transcript(id, record)
+            val transcript = Transcript(id, wallClock, record)
             var error: String? = null
             try {
                 try { withTimeout(attachTimeoutMillis) { attached.await() } }
@@ -169,10 +169,10 @@ internal class LiveCallSession(
 
 
 /** The call's turns, saved to the Session in parts: each delegation saves what was said before it, so the Session reads in the order things happened. */
-private class Transcript(private val callId: String, private val record: suspend (SessionEntry.VoiceCall) -> Unit) {
+private class Transcript(private val callId: String, private val wallClock: () -> Long, private val record: suspend (SessionEntry.VoiceCall) -> Unit) {
     private val turns = mutableListOf<VoiceTurn>()
     private val clock = TimeSource.Monotonic.markNow()
-    private var from = Clock.System.now().toEpochMilliseconds()
+    private var from = wallClock()
     private var offset = 0L
     private var part = 0
 

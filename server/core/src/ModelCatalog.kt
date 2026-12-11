@@ -7,7 +7,7 @@ import kinuvo.server.plugin.writeAtomically
 import kinuvo.protocol.*
 import kinuvo.protocol.model.*
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -16,7 +16,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.files.Path
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
-import kotlin.time.Clock
 import kinuvo.server.providers.ModelProvider
 
 @Serializable
@@ -33,14 +32,15 @@ class ModelCatalog(
     private val file: Path,
     private val providers: List<ModelProvider>,
     private val fetchMetadata: suspend () -> JsonObject,
-    private val clock: () -> Long = { Clock.System.now().toEpochMilliseconds() },
+    private val clock: () -> Long,
+    private val io: CoroutineDispatcher,
 ) {
     private val lock = Mutex()
     private var cache = runCatching { file.readTextOrNull()?.let { ProtocolJson.decodeFromString<ModelCache>(it) } }.getOrNull() ?: ModelCache()
     private val attempted = mutableMapOf<String, Long>()
     private val failed = mutableSetOf<String>()
 
-    suspend fun list(refresh: Boolean = false): ModelsCatalog = withContext(Dispatchers.IO) { lock.withLock {
+    suspend fun list(refresh: Boolean = false): ModelsCatalog = withContext(io) { lock.withLock {
         val now = clock()
         var dirty = false
         if (providers.any { it.catalogId != null } && (refresh || due("metadata", cache.metadataAt, DAY, now))) {

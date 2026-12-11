@@ -6,7 +6,7 @@ import kinuvo.protocol.approval.RespondParams
 import kinuvo.protocol.session.SessionId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
@@ -21,7 +21,7 @@ import kotlinx.coroutines.sync.withLock
  * waiting work is released only once every open interaction has one. One claim under [lock] settles each batch of
  * answers and each [settle]ment, so an answer, a timeout and a duplicate can't both win.
  */
-class InteractionSets(private val log: SessionLog) {
+class InteractionSets(private val log: SessionLog, dispatcher: CoroutineDispatcher) {
     private class Staged(val answer: RespondParams, val release: suspend (RespondParams) -> Boolean)
 
     private val lock = Mutex()
@@ -34,7 +34,7 @@ class InteractionSets(private val log: SessionLog) {
     }
 
     /** Releases each claimed batch, so a responder that goes away can't interrupt it, and one a resolution completed outside the publisher, which may hold the lock of the very work being released. */
-    internal var scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    internal var scope = CoroutineScope(SupervisorJob() + dispatcher)
 
     /**
      * Stages [answer]; [release] hands it to the waiting work. False when it is a duplicate, late or unknown. Without a

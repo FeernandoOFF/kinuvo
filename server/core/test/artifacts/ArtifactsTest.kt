@@ -1,5 +1,7 @@
 package kinuvo.server.artifacts
 
+import kotlin.random.Random
+
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -24,7 +26,7 @@ import kotlin.test.assertTrue
 private class ArtifactsTestFixture {
     val home = TestHome()
     var now = 1L
-    val artifacts = Artifacts(FileArtifacts(home.files.artifacts)) { now++ }
+    val artifacts = Artifacts(FileArtifacts(home.files.artifacts), Random(0)) { now++ }
     val workspace = mapOf("out/chart.html" to "<svg/>")
     val tool = ArtifactTool(home.agent, SessionId("s1"), artifacts, object : WorkspaceFiles {
         override suspend fun text(path: String) = workspace[path] ?: error("missing $path")

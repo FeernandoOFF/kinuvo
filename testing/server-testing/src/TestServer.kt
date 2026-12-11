@@ -178,7 +178,7 @@ class TestServer private constructor(
             val registry = ExecutionRegistry()
             try {
                 Scenario(harness, directory, registry, recovery).scenario()
-                val auth = DeviceAuth(Path(directory, "server-devices.json"))
+                val auth = DeviceAuth(Path(directory, "server-devices.json")) { dependencies.sources.clock.now() }
                 val links = RemoteLinks()
                 val runtime = ServerRuntime(harness, auth, serverRoutes(), "Test Server", remoteLinks = links, remoteHarness = { RemoteExecutionFactory(links::link, harness.serverId, it) }, executionRegistry = registry, executionStorage = recovery, inboxJournal = FileInboxJournal(directory),
                     executionFactory = executionFactory?.invoke(harness) ?: harnesses.takeIf { it.isNotEmpty() }?.let(::FakeHarnesses))

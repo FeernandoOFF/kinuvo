@@ -413,7 +413,7 @@ class RunComposer internal constructor(
             ToolNames.MEMORY -> MemoryTool(agent, docs, memoryCap = e.memoryCap, userCap = e.userCap)
             ToolNames.WEB_FETCH -> dependencies.webFetch(search)
             ToolNames.WORKFLOWS -> harness.workflows?.let { WorkflowTool(it, agent.id, sessionId) }
-            ToolNames.SCHEDULE -> ScheduleTool(agent, routines, { timeZone }, sessionId, routine?.routine)
+            ToolNames.SCHEDULE -> ScheduleTool(agent, routines, { timeZone }, sessionId, routine?.routine, { harness.sources.clock.now().toEpochMilliseconds() })
             ToolNames.ASK_USER -> AskUserTool(routine != null).takeIf { routine?.routine?.approvals != RoutineApprovals.Deny }
             ToolNames.ARTIFACT -> ArtifactTool(agent, sessionId, artifacts, object : WorkspaceFiles {
                 override suspend fun text(path: String) = readFile(agent, path)

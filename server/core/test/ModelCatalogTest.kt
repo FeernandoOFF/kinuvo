@@ -1,5 +1,8 @@
 package kinuvo.server
 
+import kinuvo.testing.fixedSources
+import kinuvo.testing.testClock
+
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -65,7 +68,7 @@ val ModelCatalogTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     override suspend fun models() = listOf(ModelInfo("qwen2.5-7b"), ModelInfo("no-tools", tools = false), ModelInfo("big-one"),
                         ModelInfo("declared", tier = ModelTier.Micro), ModelInfo("on-device", context = 8192, location = ExecutionLocation.ServerHost))
                 }
-                val tiers = ModelCatalog(Path(home, "tiers.json"), listOf(plugin), { error("No metadata needed") }).list().providers.single().models.associate { it.id to it.tier }
+                val tiers = ModelCatalog(Path(home, "tiers.json"), listOf(plugin), { error("No metadata needed") }, testClock, fixedSources().dispatchers.io).list().providers.single().models.associate { it.id to it.tier }
                 assertEquals(mapOf("qwen2.5-7b" to ModelTier.Small, "no-tools" to ModelTier.NoTools, "big-one" to ModelTier.Frontier,
                     "declared" to ModelTier.Micro, "on-device" to ModelTier.Small), tiers)
             }
@@ -79,7 +82,7 @@ val ModelCatalogTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     override suspend fun models() = listOf(ModelInfo("downloaded"), ModelInfo("missing"))
                     override suspend fun availability(model: String) = if (model == "missing") CapabilityState.unavailable("Download it", "not-downloaded") else CapabilityState()
                 }
-                val models = ModelCatalog(Path(home, "availability.json"), listOf(plugin), { error("No metadata needed") }).list().providers.single().models
+                val models = ModelCatalog(Path(home, "availability.json"), listOf(plugin), { error("No metadata needed") }, testClock, fixedSources().dispatchers.io).list().providers.single().models
                 assertEquals(mapOf("downloaded" to true, "missing" to false), models.associate { it.id to it.state.actionable })
             }
         }
@@ -98,7 +101,7 @@ val ModelCatalogTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     "available":{"name":"Friendly","reasoning_options":[{"type":"effort","values":["low"]}],"limit":{"context":999},"modalities":{"input":["text","image"]}},
                     "unavailable":{"name":"Never selectable"}
                 }}}""").jsonObject
-                val catalog = ModelCatalog(file, listOf(plugin), { metadata })
+                val catalog = ModelCatalog(file, listOf(plugin), { metadata }, testClock, fixedSources().dispatchers.io)
                 val result = catalog.list().providers.single()
                 assertEquals(listOf("available", "new-private"), result.models.map { it.id })
                 assertEquals("Friendly", result.models.first().name)
@@ -124,7 +127,7 @@ val ModelCatalogTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         return listOf(ModelInfo("custom"))
                     }
                 }
-                fun catalog() = ModelCatalog(file, listOf(plugin), { error("No metadata needed") }, { now })
+                fun catalog() = ModelCatalog(file, listOf(plugin), { error("No metadata needed") }, { now }, fixedSources().dispatchers.io)
                 assertEquals("custom", catalog().list().providers.single().models.single().id)
                 failing = true
                 val restored = catalog()

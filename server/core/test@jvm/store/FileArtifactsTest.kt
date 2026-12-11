@@ -1,5 +1,9 @@
 package kinuvo.server.store
 
+import kinuvo.testing.testClock
+
+import kotlin.random.Random
+
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -17,7 +21,7 @@ import kotlin.test.assertTrue
 
 private class FileArtifactsTestFixture {
     val home = TestHome()
-    val artifacts = Artifacts(FileArtifacts(home.files.artifacts))
+    val artifacts = Artifacts(FileArtifacts(home.files.artifacts), Random(0), testClock)
     val root = Path(home.files.artifacts.toString()).toAbsolutePath()
 }
 

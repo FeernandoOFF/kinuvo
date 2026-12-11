@@ -178,7 +178,7 @@ open class AgentRuntime(
     /** `/name rest` activates a user-invocable Skill; returns null when [text] isn't a Skill command. */
     suspend fun slashActivation(agent: Agent, text: String) = skills.slashActivation(agent, text)
 
-    val interactions = InteractionSets(log)
+    val interactions = InteractionSets(log, sources.dispatchers.default)
     val approvals = ApprovalBroker(interactions::settle)
     internal val sessionTrust = SessionTrust()
     /** Pending `ask_user` forms; null answers mean skipped. */
