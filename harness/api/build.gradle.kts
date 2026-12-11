@@ -9,6 +9,7 @@ kotlin {
         commonMain {
             dependencies {
                 api(projects.protocol)
+                api(projects.libs.sources)
                 api(libs.kotlinx.io.core)
             }
         }

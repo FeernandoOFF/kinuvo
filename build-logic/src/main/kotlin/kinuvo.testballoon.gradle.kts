@@ -31,5 +31,20 @@ afterEvaluate {
     }
 }
 
+// testing/test-support's TestSources.kt needs kinuvo.sources.Sources on every module's test classpath, however far
+// that module sits from libs/sources in the module layering; everywhere else reaches it through its main dependencies.
+if (project.path != ":libs:sources") {
+    plugins.withId("org.jetbrains.kotlin.multiplatform") {
+        extensions.configure<KotlinMultiplatformExtension> {
+            sourceSets.named("commonTest") {
+                dependencies { implementation(project(":libs:sources")) }
+            }
+        }
+    }
+    plugins.withId("org.jetbrains.kotlin.jvm") {
+        dependencies.add("testImplementation", project(":libs:sources"))
+    }
+}
+
 // A module whose only suites are env-gated Live checks discovers no tests when they are disabled.
 tasks.withType<Test>().configureEach { failOnNoDiscoveredTests = false }

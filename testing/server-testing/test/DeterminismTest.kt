@@ -19,6 +19,7 @@ private val PRODUCTION_ALLOW_LIST = setOf(
     "server/core/src/RuntimeDependencies.kt",
     "server/core/src/ServerInstallation.kt",
     "server/embedded/src/EmbeddedServerHost.kt",
+    "libs/sources/src/SystemSources.kt",
 )
 
 private val PRODUCTION_TOKENS = listOf("Clock.System", "Dispatchers.Default", "Dispatchers.IO", "Dispatchers.Main", "Dispatchers.Unconfined")
