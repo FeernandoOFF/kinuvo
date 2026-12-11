@@ -10,6 +10,7 @@ import kinuvo.protocol.knowledge.KnowledgeChange
 import kinuvo.protocol.knowledge.NoteRef
 import kinuvo.protocol.secret.SecretError
 import kinuvo.protocol.secret.SecretOperations
+import kinuvo.protocol.secret.SecretRefusal
 import kinuvo.protocol.workflow.WorkflowError
 import kinuvo.protocol.workflow.WorkflowOperations
 import kotlinx.serialization.SerialName
@@ -88,9 +89,11 @@ val CatalogTest by testSuite {
             mapOf("secrets.connect" to Retry.Never, "secrets.disconnect" to Retry.Never, "secrets.refresh" to Retry.Idempotent),
             descriptors.filterValues { it.kind == OperationKind.Command }.mapValues { it.value.retry },
         )
-        val errors = listOf(SecretError.UnknownProvider("x"), SecretError.Unavailable("x"), SecretError.TokenRejected("x"))
+        val errors = listOf(SecretError.UnknownProvider("x"), SecretError.Unavailable(SecretRefusal.CliMissing), SecretError.TokenRejected)
         assertEquals(setOf(WireErrorCode.NotFound, WireErrorCode.Unavailable, WireErrorCode.InvalidParams), errors.map { it.code }.toSet())
         assertTrue(errors.all { it.code in SecretError.descriptor.codes })
+        assertEquals(setOf("secrets.connect"), descriptors.filterValues { it.sensitive }.keys)
+        assertTrue(SecretRefusal.entries.none { it.text.isBlank() })
     }
 
     test("a declared error carries a code of its type") {

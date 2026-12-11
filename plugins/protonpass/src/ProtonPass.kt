@@ -33,6 +33,7 @@ class ProtonPass internal constructor(home: File, env: () -> Map<String, String>
     override val tokenVariable = "PROTON_PASS_PERSONAL_ACCESS_TOKEN"
     override val install = "brew install protonpass/tap/pass-cli"
     override val tokenHelp = "Add an AI agent access token from Proton Pass → Settings → Access tokens"
+    override val rejections = listOf("invalid token", "unauthorized")
     private val sessionDir = File(home, "protonpass")
     private val lock = Mutex()
 

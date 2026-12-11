@@ -11,6 +11,8 @@ import de.infix.testBalloon.framework.core.testScope
 import kinuvo.testing.harness.TemporaryDirectories
 import kinuvo.server.plugin.Keychain
 import kinuvo.protocol.secret.SecretEntry
+import kinuvo.protocol.secret.SecretRefusal
+import kinuvo.server.plugin.SecretProviderRefused
 import java.io.File
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -37,7 +39,7 @@ private class ProtonPassTestFixture {
             need() { [ -f "${'$'}S" ] || { echo "Error: Unauthorized" >&2; exit 1; }; }
             case "${'$'}1 ${'$'}2" in
               "--version "*) echo "Proton Pass CLI 2.3.3" ;;
-              "login "*) [ "${'$'}PROTON_PASS_PERSONAL_ACCESS_TOKEN" = good ] || { echo "Error: Invalid token" >&2; exit 1; }; mkdir -p "${'$'}PROTON_PASS_SESSION_DIR"; touch "${'$'}S" ;;
+              "login "*) [ "${'$'}PROTON_PASS_PERSONAL_ACCESS_TOKEN" = offline ] && { echo "Error: connection refused (token ${'$'}PROTON_PASS_PERSONAL_ACCESS_TOKEN)" >&2; exit 1; }; [ "${'$'}PROTON_PASS_PERSONAL_ACCESS_TOKEN" = good ] || { echo "Error: Invalid token" >&2; exit 1; }; mkdir -p "${'$'}PROTON_PASS_SESSION_DIR"; touch "${'$'}S" ;;
               "logout "*) rm -f "${'$'}S" ;;
               "info "*) need; echo "- Agent: kinuvo" ;;
               "vault list") need; echo '{"vaults":[{"name":"Kinuvo","vault_id":"v","share_id":"s"}]}' ;;
@@ -96,7 +98,7 @@ val ProtonPassTest by testSuite(testConfig = TestConfig.testScope(false)) {
             with(it) {
                 with(it.testScope) {
                     val pass = pass()
-                    assertEquals("Proton Pass turned down this token; check it and paste it again", assertFailsWith<IllegalStateException> { pass.connect("bad") }.message)
+                    assertEquals(SecretRefusal.TokenRejected.text, assertFailsWith<IllegalStateException> { pass.connect("bad") }.message)
                     assertNull(keychain.token)
                     pass.connect(" good ")
                     assertEquals("good", keychain.token)
@@ -111,6 +113,21 @@ val ProtonPassTest by testSuite(testConfig = TestConfig.testScope(false)) {
             }
         }
 
+        test("only a confirmed refusal blames the token, and no failure echoes CLI output", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    val pass = pass()
+                    val offline = assertFailsWith<SecretProviderRefused> { pass.connect("offline") }
+                    assertEquals(SecretRefusal.CheckFailed, offline.refusal)
+                    assertEquals(SecretRefusal.CheckFailed.text, offline.message)
+                    assertNull(offline.cause)
+                    assertNull(keychain.token)
+                    keychain.token = "offline"
+                    assertEquals(SecretRefusal.CheckFailed.text, pass.status().detail)
+                }
+            }
+        }
+
         test("falls back to the environment without a keychain", testConfig = TestConfig.testScope(true)) {
             with(it) {
                 with(it.testScope) {
@@ -118,8 +135,8 @@ val ProtonPassTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertEquals("hunter2", pass.resolve("pass://Kinuvo/GitHub/password", "r"))
                     assertTrue("ROTON_PASS_PERSONAL_ACCESS_TOKEN" in pass.status().tokenStorage)
                     assertTrue(File(dir, ".env").path in pass.status().tokenStorage)
-                    assertTrue(File(dir, ".env").path in assertFailsWith<IllegalStateException> { pass.connect("good") }.message!!)
-                    assertTrue(File(dir, ".env").path in assertFailsWith<IllegalStateException> { pass.disconnect() }.message!!)
+                    assertEquals(SecretRefusal.NoKeychain, assertFailsWith<SecretProviderRefused> { pass.connect("good") }.refusal)
+                    assertEquals(SecretRefusal.HeldInEnv, assertFailsWith<SecretProviderRefused> { pass.disconnect() }.refusal)
                 }
             }
         }

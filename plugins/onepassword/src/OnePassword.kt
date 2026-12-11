@@ -31,6 +31,7 @@ class OnePassword internal constructor(home: File, env: () -> Map<String, String
     override val tokenVariable = "OP_SERVICE_ACCOUNT_TOKEN"
     override val install = "brew install 1password-cli"
     override val tokenHelp = "Add a service account token from 1Password → Developer → Service accounts"
+    override val rejections = listOf("invalid service account token", "unauthorized", "not authorized")
     private val configDir = File(home, "1password")
 
     override suspend fun resolve(uri: String, reason: String) = op(token(), "read", "--no-newline", "op://" + secretPath(uri).joinToString("/"))

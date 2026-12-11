@@ -5,6 +5,7 @@ import arrow.core.raise.context.raise
 import kinuvo.protocol.secret.SecretEntry
 import kinuvo.protocol.secret.SecretError
 import kinuvo.protocol.secret.SecretProviderStatus
+import kinuvo.protocol.secret.SecretRefusal
 import kinuvo.server.plugin.SecretProviderRefused
 import kinuvo.server.plugin.SecretProvider
 import kinuvo.server.plugin.SecretResolver
@@ -12,6 +13,7 @@ import kinuvo.server.plugin.Tool
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -38,12 +40,15 @@ class Secrets(val providers: List<SecretProvider> = emptyList(), private val ttl
             cache[uri]?.let { return it.first }
             generation
         }
+        val provider = find(uri.substringBefore("://")) ?: throw IllegalStateException("Can't read $uri: No secret provider for ${uri.substringBefore("://")}:// references")
         val value = try {
-            (find(uri.substringBefore("://")) ?: error("No secret provider for ${uri.substringBefore("://")}:// references")).resolve(uri, reason)
+            provider.resolve(uri, reason)
         } catch (e: CancellationException) {
             throw e
+        } catch (e: SecretProviderRefused) {
+            throw IllegalStateException("Can't read $uri: ${e.refusal.text}")
         } catch (e: Exception) {
-            throw IllegalStateException("Can't read $uri: ${e.message ?: e::class.simpleName}")
+            throw IllegalStateException("Can't read $uri: the ${provider.name} provider failed (${e::class.simpleName})")
         }
         lock.withLock { if (generation == started) cache[uri] = value to time.markNow() }
         return value
@@ -94,33 +99,51 @@ class Secrets(val providers: List<SecretProvider> = emptyList(), private val ttl
     context(_: Raise<SecretError>)
     fun provider(scheme: String): SecretProvider = find(scheme) ?: raise(SecretError.UnknownProvider(scheme))
 
+    /** Every provider's status, with nothing a failure printed. */
+    suspend fun statuses(): List<SecretProviderStatus> = providers.map { statusOf(it) }
+
     context(_: Raise<SecretError>)
     suspend fun connect(scheme: String, token: String): SecretProviderStatus = provider(scheme).let { provider ->
-        refusing(token) { provider.connect(token) }
+        refusing(provider) { provider.connect(token) }
         refresh()
-        provider.status()
+        statusOf(provider)
     }
 
     context(_: Raise<SecretError>)
     suspend fun disconnect(scheme: String): SecretProviderStatus = provider(scheme).let { provider ->
-        refusing { provider.disconnect() }
+        refusing(provider) { provider.disconnect() }
         refresh()
-        provider.status()
+        statusOf(provider)
     }
 
     context(_: Raise<SecretError>)
-    suspend fun browse(scheme: String, path: List<String>): List<SecretEntry> = provider(scheme).let { refusing { it.browse(path) } }
+    suspend fun browse(scheme: String, path: List<String>): List<SecretEntry> = provider(scheme).let { provider -> refusing(provider) { provider.browse(path) } }
 
-    /** [block]'s result, or the provider's refusal as a declared error with [token] masked. */
+    private suspend fun statusOf(provider: SecretProvider): SecretProviderStatus = try {
+        provider.status()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        SecretProviderStatus(provider.scheme, provider.name, detail = SecretRefusal.CheckFailed.text)
+    }
+
+    /**
+     * [block]'s result, or the provider's refusal as a declared error. Any other failure is rethrown without its message
+     * or cause, which can hold what a CLI printed, so neither the wire nor a log can carry a token from it.
+     */
     context(_: Raise<SecretError>)
-    private suspend fun <T> refusing(token: String? = null, block: suspend () -> T): T = try {
+    private suspend fun <T> refusing(provider: SecretProvider, block: suspend () -> T): T = try {
         block()
+    } catch (e: CancellationException) {
+        throw e
     } catch (e: SecretProviderRefused) {
-        val message = token?.trim()?.takeIf { it.length >= MIN_REDACTED }?.let { e.message.orEmpty().replace(it, MASK) } ?: e.message.orEmpty()
-        raise(when (e.reason) {
-            SecretProviderRefused.Reason.Unavailable -> SecretError.Unavailable(message)
-            SecretProviderRefused.Reason.TokenRejected -> SecretError.TokenRejected(message)
-        })
+        raise(if (e.refusal == SecretRefusal.TokenRejected) SecretError.TokenRejected else SecretError.Unavailable(e.refusal))
+    } catch (e: SerializationException) {
+        throw SecretProviderFailed(provider, e)
+    } catch (e: IllegalArgumentException) {
+        throw e
+    } catch (e: Exception) {
+        throw SecretProviderFailed(provider, e)
     }
 
     private fun find(scheme: String) = providers.firstOrNull { it.scheme == scheme }
@@ -130,3 +153,6 @@ class Secrets(val providers: List<SecretProvider> = emptyList(), private val ttl
         private const val MIN_REDACTED = 4
     }
 }
+
+/** A provider failed in a way that has no declared error; it names the failure's type, never its message or cause. */
+class SecretProviderFailed(provider: SecretProvider, failure: Throwable) : IllegalStateException("The ${provider.name} provider failed (${failure::class.simpleName})")

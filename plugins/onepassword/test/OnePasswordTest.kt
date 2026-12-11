@@ -10,6 +10,7 @@ import kinuvo.testing.harness.TemporaryDirectories
 import kinuvo.server.plugin.Keychain
 import kinuvo.server.plugin.SecretProviderRefused
 import kinuvo.protocol.secret.SecretEntry
+import kinuvo.protocol.secret.SecretRefusal
 import java.io.File
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -32,6 +33,7 @@ private class OnePasswordTestFixture {
             #!/bin/bash
             echo "${'$'}@" >> "${'$'}OP_CONFIG_DIR/../args"
             [ "${'$'}1" = --version ] && { echo 2.30.0; exit 0; }
+            [ "${'$'}OP_SERVICE_ACCOUNT_TOKEN" = ops_offline ] && { echo "[ERROR] dial tcp: lookup my.1password.com: no such host (token ${'$'}OP_SERVICE_ACCOUNT_TOKEN)" >&2; exit 1; }
             [ "${'$'}OP_SERVICE_ACCOUNT_TOKEN" = ops_good ] || { echo "[ERROR] invalid service account token" >&2; exit 1; }
             case "${'$'}1 ${'$'}2" in
               "read --no-newline")
@@ -83,14 +85,33 @@ val OnePasswordTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val op = op()
                     assertFailsWith<IllegalArgumentException> { op.connect("not a token") }
                     val rejected = assertFailsWith<SecretProviderRefused> { op.connect("ops_bad") }
-                    assertEquals(SecretProviderRefused.Reason.TokenRejected, rejected.reason)
-                    assertEquals("1Password turned down this token; check it and paste it again", rejected.message)
+                    assertEquals(SecretRefusal.TokenRejected, rejected.refusal)
+                    assertEquals(SecretRefusal.TokenRejected.text, rejected.message)
                     assertNull(keychain.token)
                     op.connect(" ops_good ")
                     assertEquals("ops_good", keychain.token)
                     assertTrue(op.status().let { it.connected && "1 vaults" in it.detail })
                     op.disconnect()
                     assertFalse(op.status().connected)
+                }
+            }
+        }
+
+        test("only a confirmed refusal blames the token, and no failure echoes CLI output", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    val op = op()
+                    val offline = assertFailsWith<SecretProviderRefused> { op.connect("ops_offline") }
+                    assertEquals(SecretRefusal.CheckFailed, offline.refusal)
+                    assertEquals(SecretRefusal.CheckFailed.text, offline.message)
+                    assertNull(offline.cause)
+                    assertNull(keychain.token)
+                    keychain.token = "ops_offline"
+                    val status = op.status()
+                    assertEquals(SecretRefusal.CheckFailed.text, status.detail)
+                    assertTrue(status.connected)
+                    keychain.token = "ops_bad"
+                    assertEquals(SecretRefusal.CheckFailed.text, op.status().detail)
                 }
             }
         }
@@ -102,9 +123,8 @@ val OnePasswordTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertEquals("hunter2", op.resolve("op://Kinuvo/GitHub/password", "r"))
                     assertTrue(File(dir, ".env").path in op.status().tokenStorage)
                     val held = assertFailsWith<SecretProviderRefused> { op.disconnect() }
-                    assertEquals(SecretProviderRefused.Reason.Unavailable, held.reason)
-                    assertTrue(File(dir, ".env").path in held.message!!)
-                    assertEquals(SecretProviderRefused.Reason.Unavailable, assertFailsWith<SecretProviderRefused> { op(keychain = null).connect("ops_good") }.reason)
+                    assertEquals(SecretRefusal.HeldInEnv, held.refusal)
+                    assertEquals(SecretRefusal.NoKeychain, assertFailsWith<SecretProviderRefused> { op(keychain = null).connect("ops_good") }.refusal)
                 }
             }
         }
@@ -130,9 +150,9 @@ val OnePasswordTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertFalse(status.installed)
                     assertTrue("1password-cli" in status.detail)
                     val missing = op(cli = File(dir, "absent").path)
-                    assertEquals(SecretProviderRefused.Reason.Unavailable, assertFailsWith<SecretProviderRefused> { missing.connect("ops_good") }.reason)
+                    assertEquals(SecretRefusal.CliMissing, assertFailsWith<SecretProviderRefused> { missing.connect("ops_good") }.refusal)
                     keychain.token = "ops_good"
-                    assertEquals(SecretProviderRefused.Reason.Unavailable, assertFailsWith<SecretProviderRefused> { missing.browse(emptyList()) }.reason)
+                    assertEquals(SecretRefusal.CliMissing, assertFailsWith<SecretProviderRefused> { missing.browse(emptyList()) }.refusal)
                 }
             }
         }
