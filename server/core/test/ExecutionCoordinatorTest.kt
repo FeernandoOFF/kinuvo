@@ -301,6 +301,76 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
             }
         }
 
+        test("a crash between a run's admission checkpoint and its log write recovers the whole batch once") {
+            with(it) {
+                val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+                try {
+                    val inner = InMemoryStore()
+                    var crash = true
+                    val store = object : kinuvo.server.store.Store by inner {
+                        override suspend fun appendAll(agentId: AgentId, sessionId: SessionId, entries: List<SessionEntry>): List<SessionEntry> {
+                            if (crash && entries.any { it is SessionEntry.RunStarted }) { crash = false; error("Server died") }
+                            return inner.appendAll(agentId, sessionId, entries)
+                        }
+                    }
+                    val log = SessionLog(store)
+                    val storage = MemoryExecutionRecovery()
+                    val factory = object : ExecutionFactory {
+                        override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope) = object : ExecutionSession {
+                            override val capabilities = ExecutionCapabilities()
+                            override suspend fun prompt(input: ExecutionInput) = ExecutionAcceptance()
+                            override suspend fun cancel() {}
+                            override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
+                        }
+                    }
+                    val agent = AgentId("a")
+                    val registry = registry()
+                    val coordinator = ExecutionCoordinator(registry, factory, scope, log, storage)
+                    assertFailsWith<IllegalStateException> { coordinator.send(SendParams(agent, null, "Go", submissionId = "sent")) }
+                    val id = storage.load().single().sessionId
+                    assertTrue(log.entries(agent, id).none { it is SessionEntry.RunStarted || it is SessionEntry.UserMessage })
+                    val batch = storage.load().single().admission
+                    assertEquals(listOf("RunStarted", "UserMessage"), batch.map { it::class.simpleName })
+                    val restarted = ExecutionCoordinator(registry, null, scope, log, storage)
+                    restarted.reload()
+                    repeat(2) { restarted.recover() }
+                    val entries = log.entries(agent, id)
+                    val started = entries.filterIsInstance<SessionEntry.RunStarted>().single()
+                    assertEquals((batch.first() as SessionEntry.RunStarted).runId, started.runId)
+                    assertEquals("sent", entries.filterIsInstance<SessionEntry.UserMessage>().single().submissionId)
+                    assertEquals(started.runId, entries.filterIsInstance<SessionEntry.RunEnded>().single().runId)
+                    assertTrue(admitted(entries, "sent"))
+                    assertTrue(storage.load().single().admission.isEmpty())
+                } finally { scope.cancel() }
+            }
+        }
+
+        test("recovery replays an older record's input checkpoint, and an admission already logged only once", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    val log = SessionLog(InMemoryStore())
+                    val agent = AgentId("a")
+                    val legacy = log.createSession(agent, "").id
+                    val logged = log.createSession(agent, "").id
+                    val registry = registry()
+                    val storage = MemoryExecutionRecovery()
+                    val config = registry.configured(agent)
+                    val registration = requireNotNull(registry.registration(agent))
+                    val batch = listOf(SessionEntry.RunStarted("run", "user", "c"), SessionEntry.UserMessage("Go", submissionId = "sent"))
+                    log.appendAll(agent, logged, batch)
+                    storage.save(ExecutionRecovery(agent, legacy, config, registration, "one", inputCheckpoint = SessionEntry.UserMessage("Old", submissionId = "old")))
+                    storage.save(ExecutionRecovery(agent, logged, config, registration, "two", admission = batch))
+                    val coordinator = ExecutionCoordinator(registry, null, backgroundScope, log, storage)
+                    coordinator.reload()
+                    repeat(2) { coordinator.recover() }
+                    assertEquals(listOf("old"), log.entries(agent, legacy).filterIsInstance<SessionEntry.UserMessage>().map { it.submissionId })
+                    assertEquals(1, log.entries(agent, logged).count { it is SessionEntry.RunStarted })
+                    assertEquals(1, log.entries(agent, logged).count { it is SessionEntry.UserMessage })
+                    assertEquals(1, log.entries(agent, logged).count { it is SessionEntry.RunEnded })
+                }
+            }
+        }
+
         test("late old prompt failure cannot revoke replacement and stop does not wait for acceptance", testConfig = TestConfig.testScope(true)) {
             with(it) {
                 with(it.testScope) {

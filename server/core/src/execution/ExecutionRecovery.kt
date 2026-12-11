@@ -20,6 +20,7 @@ data class ExecutionRecovery(
     val archived: Boolean = false,
     val submissions: Map<String, String?> = emptyMap(),
     val acceptedSubmissions: Set<String> = emptySet(),
+    /** Written before older Servers logged a run's input; read so their records still recover it. */
     val inputCheckpoint: SessionEntry.UserMessage? = null,
     val draft: List<SessionEntry> = emptyList(),
     val checkpoint: List<SessionEntry> = emptyList(),
@@ -28,6 +29,8 @@ data class ExecutionRecovery(
     val reportCheckpoint: SessionEntry.ToolReport? = null,
     /** Why the native session was replaced, e.g. `mode_reset`: its next prompt carries a context handoff from the Session log. */
     val handoff: String? = null,
+    /** A run's start and input while they are being logged, replayed after a crash; the log keeps each entry once. */
+    val admission: List<SessionEntry> = emptyList(),
 )
 
 /** Host-supplied atomic persistence; tests need no filesystem or process adapter. */
