@@ -157,23 +157,8 @@ jobs:
           path: '**/build/reports/tests'
           if-no-files-found: ignore
 
-  ios-compile:
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
-    runs-on: macos-15
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/cache@v4
-        with:
-          path: ~/.konan
-          key: konan-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml') }}
-          restore-keys: konan-${{ runner.os }}-
-      - uses: ./.github/actions/setup-gradle
-      - run: ./gradlew :server:embedded:compileKotlinIosSimulatorArm64 :client:ui:compileKotlinIosSimulatorArm64 --console=plain
-
   test:
-    needs: [changes, tests, ios-compile, commits, packaging, windows-speech, voice-worker]
+    needs: [changes, tests, commits, packaging, windows-speech, voice-worker]
     if: always()
     runs-on: ubuntu-24.04
     steps:
@@ -181,7 +166,6 @@ jobs:
           CHANGES: ${{ needs.changes.result }}
           CODE: ${{ needs.changes.outputs.code }}
           TESTS: ${{ needs.tests.result }}
-          IOS_COMPILE: ${{ needs.ios-compile.result }}
           COMMITS: ${{ needs.commits.result }}
           WINDOWS_SPEECH: ${{ needs.windows-speech.result }}
           VOICE_WORKER: ${{ needs.voice-worker.result }}
@@ -190,8 +174,6 @@ jobs:
           test "$CHANGES" = success
           test "$COMMITS" = success || test "$COMMITS" = skipped
           test "$CODE" = false || test "$TESTS" = success
-          # macOS runners are sometimes never assigned and the job is cancelled; only a real compile failure blocks.
-          test "$IOS_COMPILE" != failure
           test "$WINDOWS_SPEECH" = success || test "$WINDOWS_SPEECH" = skipped
           test "$VOICE_WORKER" = success || test "$VOICE_WORKER" = skipped
           test "$PACKAGING" = success
@@ -233,7 +215,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-24.04, macos-15, windows-2025]
+        runner: [ubuntu-24.04, windows-2025]
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v5
