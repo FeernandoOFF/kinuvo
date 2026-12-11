@@ -43,7 +43,7 @@ An operation declares:
 - a sealed error type carrying a `WireErrorCode`;
 - required `Capability` values;
 - `since`, and optionally `deprecated`;
-- for commands, its retry semantics: naturally idempotent, submission-id deduplicated, or keyed (0053).
+- for commands, its retry semantics: naturally idempotent, submission-id deduplicated, keyed (0053), or never (no automatic resend after an uncertain outcome, until the gateway stores keys and original results).
 
 The kernel binds each operation exactly once, and a test fails otherwise.
 
