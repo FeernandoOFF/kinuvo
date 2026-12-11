@@ -51,8 +51,8 @@ class WorkflowRepository(internal val connection: ConnectedServer) : ServerBound
             catching {
                 connection.call { client ->
                     val version = revision
-                    val workflows = client.call(Api.Workflows, Unit)
-                    val histories = requested.toList().filter { id -> workflows.any { it.id == id } }.associateWith { client.call(Api.WorkflowRuns, it) }
+                    val workflows = client.call(WorkflowOperations.List, Unit)
+                    val histories = requested.toList().filter { id -> workflows.any { it.id == id } }.associateWith { client.call(WorkflowOperations.Runs, it) }
                     state.update { it.copy(workflows = if (version == revision) workflows else it.workflows, runs = it.runs + histories, loading = false) }
                 }
             }.onFailure { error -> state.update { it.copy(loading = false, error = error.message) } }
@@ -60,17 +60,17 @@ class WorkflowRepository(internal val connection: ConnectedServer) : ServerBound
     }
 
     suspend fun save(workflow: Workflow, create: Boolean = false): Workflow = connection.call {
-        val saved = it.call(if (create) Api.CreateWorkflow else Api.UpdateWorkflow, workflow)
+        val saved = it.call(if (create) WorkflowOperations.Create else WorkflowOperations.Update, workflow)
         revision++
         state.update { data -> data.copy(workflows = data.workflows.filterNot { it.id == saved.id } + saved) }
         saved
     }
     suspend fun models() = connection.config.models()
     suspend fun tools(agent: AgentId): List<String> = connection.call { it.call(Api.Capabilities, CapabilitiesParams(agent)).tools.map { tool -> tool.id } }
-    suspend fun run(id: WorkflowId, input: JsonObject = JsonObject(emptyMap())) = connection.call { it.call(Api.RunWorkflow, RunWorkflowParams(id, input)) }
-    suspend fun retry(id: WorkflowRunId) = connection.call { it.call(Api.RetryWorkflow, id) }
-    suspend fun cancel(id: WorkflowRunId) = connection.call { it.call(Api.CancelWorkflow, id) }
-    suspend fun delete(id: WorkflowId) = connection.call { it.call(Api.DeleteWorkflow, id) }
+    suspend fun run(id: WorkflowId, input: JsonObject = JsonObject(emptyMap())) = connection.call { it.call(WorkflowOperations.Run, RunWorkflowParams(id, input)) }
+    suspend fun retry(id: WorkflowRunId) = connection.call { it.call(WorkflowOperations.RetryRun, id) }
+    suspend fun cancel(id: WorkflowRunId) = connection.call { it.call(WorkflowOperations.Cancel, id) }
+    suspend fun delete(id: WorkflowId) = connection.call { it.call(WorkflowOperations.Delete, id) }
     suspend fun approve(step: StepRun, allow: Boolean): Boolean = connection.call {
         it.call(Api.Respond, RespondParams(requireNotNull(step.sessionId), requireNotNull(step.interactionId),
             InteractionAnswer.Approval(if (allow) ApprovalDecision.AllowOnce else ApprovalDecision.Deny())))

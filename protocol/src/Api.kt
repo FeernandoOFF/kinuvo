@@ -108,15 +108,6 @@ open class KnownEnumSet<E : Enum<E>>(element: KSerializer<E>) : JsonTransforming
 const val MAX_CONCURRENT_REQUESTS = 8
 
 object Api {
-    val Workflows = Method("workflows.list", Unit.serializer(), ListSerializer(WorkflowValue.serializer()))
-    val Workflow = Method("workflows.get", WorkflowId.serializer(), WorkflowValue.serializer())
-    val CreateWorkflow = Method("workflows.create", WorkflowValue.serializer(), WorkflowValue.serializer())
-    val UpdateWorkflow = Method("workflows.update", WorkflowValue.serializer(), WorkflowValue.serializer())
-    val DeleteWorkflow = Method("workflows.delete", WorkflowId.serializer(), Unit.serializer())
-    val RunWorkflow = Method("workflows.run", RunWorkflowParams.serializer(), WorkflowRun.serializer())
-    val RetryWorkflow = Method("workflows.retry", WorkflowRunId.serializer(), WorkflowRun.serializer())
-    val CancelWorkflow = Method("workflows.cancel", WorkflowRunId.serializer(), WorkflowRun.serializer())
-    val WorkflowRuns = Method("workflows.runs", WorkflowId.serializer(), ListSerializer(WorkflowRun.serializer()))
     val WorkflowsChanged = EventType("workflows.changed", ListSerializer(WorkflowValue.serializer()))
     val WorkflowRunChanged = EventType("workflows.runChanged", WorkflowRun.serializer())
     val Teams = Method("teams.list", Unit.serializer(), ListSerializer(TeamSnapshot.serializer()))

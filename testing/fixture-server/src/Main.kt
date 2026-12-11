@@ -54,7 +54,7 @@ private suspend fun seedWorkflows(server: TestServer) {
     val agent = AgentId("e2e")
     fun edge(from: String, to: String, branch: Boolean? = null) = WorkflowEdge(StepId(from), StepId(to), branch)
     val client = server.client(token = server.auth.sessionToken()).also { it.connect() }
-    client.call(Api.CreateWorkflow, Workflow(WorkflowId("triage"), "Triage a message", listOf(
+    client.call(WorkflowOperations.Create, Workflow(WorkflowId("triage"), "Triage a message", listOf(
         WorkflowStep.Model(StepId("model-1"), "Classify this message. Reply with urgent, customer and reason as JSON:\n\n{{input.message}}"),
         WorkflowStep.Tool(StepId("tool-1"), "orders_lookup", buildJsonObject { put("customer", "{{steps.model-1.output.customer}}") }),
         WorkflowStep.Condition(StepId("condition-1"), "{{steps.model-1.output.urgent}}", ConditionOp.Equals, "true"),
@@ -67,7 +67,7 @@ private suspend fun seedWorkflows(server: TestServer) {
         edge("approval-1", "agent-1"), edge("agent-1", "tool-2"), edge("condition-1", "tool-3", false)), agentId = agent,
         description = "Classifies a message, checks the order and replies when it is urgent.",
         inputs = listOf(WorkflowInput("message", "The message to triage", "The production database is down and customers cannot log in."))))
-    client.call(Api.CreateWorkflow, Workflow(WorkflowId("publish"), "Publish with approval", listOf(
+    client.call(WorkflowOperations.Create, Workflow(WorkflowId("publish"), "Publish with approval", listOf(
         WorkflowStep.Approval(StepId("approval-1"), "Publish the draft?"),
         WorkflowStep.Tool(StepId("tool-1"), "orders_lookup"),
     ), listOf(edge("approval-1", "tool-1")), agentId = agent))

@@ -8,6 +8,8 @@ import kinuvo.protocol.knowledge.KnowledgeError
 import kinuvo.protocol.knowledge.KnowledgeOperations
 import kinuvo.protocol.knowledge.KnowledgeChange
 import kinuvo.protocol.knowledge.NoteRef
+import kinuvo.protocol.workflow.WorkflowError
+import kinuvo.protocol.workflow.WorkflowOperations
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
@@ -47,6 +49,28 @@ val CatalogTest by testSuite {
             KnowledgeOperations.operations.map { it.name },
         )
         assertTrue(KnowledgeOperations.operations.all { it in Catalog.operations })
+    }
+
+    test("workflows are Management operations that declare their errors and retry semantics") {
+        assertEquals(
+            listOf("workflows.list", "workflows.get", "workflows.create", "workflows.update", "workflows.delete", "workflows.run", "workflows.retry", "workflows.cancel", "workflows.runs"),
+            WorkflowOperations.operations.map { it.name },
+        )
+        assertTrue(WorkflowOperations.operations.all { it in Catalog.operations })
+        val descriptors = WorkflowOperations.operations.associate { it.name to it.descriptor }
+        descriptors.values.forEach {
+            assertEquals(setOf(Capability.Management), it.capabilities, it.name)
+            assertEquals(ErrorTypeDescriptor("workflows", setOf(WireErrorCode.NotFound, WireErrorCode.Conflict, WireErrorCode.InvalidParams)), it.errors, it.name)
+        }
+        assertEquals(
+            mapOf("workflows.create" to Retry.Idempotent, "workflows.update" to Retry.Idempotent, "workflows.delete" to Retry.Idempotent, "workflows.run" to Retry.Never,
+                "workflows.retry" to Retry.Never, "workflows.cancel" to Retry.Idempotent),
+            descriptors.filterValues { it.kind == OperationKind.Command }.mapValues { it.value.retry },
+        )
+        assertEquals(setOf("workflows.list", "workflows.get", "workflows.runs"), descriptors.filterValues { it.kind == OperationKind.Query }.keys)
+        assertEquals(setOf(WireErrorCode.NotFound, WireErrorCode.Conflict, WireErrorCode.InvalidParams),
+            listOf(WorkflowError.NotFound("x"), WorkflowError.Conflict("x"), WorkflowError.Invalid("x")).map { it.code }.toSet())
+        assertTrue(listOf(WorkflowError.NotFound("x"), WorkflowError.Conflict("x"), WorkflowError.Invalid("x")).all { it.code in WorkflowError.descriptor.codes })
     }
 
     test("a declared error carries a code of its type") {

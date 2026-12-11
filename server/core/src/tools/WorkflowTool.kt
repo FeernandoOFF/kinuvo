@@ -7,7 +7,7 @@ import kinuvo.protocol.session.SessionId
 import kinuvo.protocol.tool.ToolNames
 import kinuvo.protocol.workflow.*
 import kinuvo.server.Workflows
-import kinuvo.server.WorkflowError
+import kinuvo.protocol.workflow.WorkflowError
 import kinuvo.server.throwing
 import kinuvo.server.plugin.*
 import kotlinx.coroutines.delay

@@ -30,12 +30,6 @@ import kinuvo.server.tools.ShowUiTool
 import kotlin.time.Clock
 import kotlin.uuid.Uuid
 
-sealed class WorkflowError(override val code: String, override val message: String) : ServerError {
-    data class NotFound(val id: String) : WorkflowError(WireErrorCode.NotFound, "Workflow or run '$id' not found")
-    data class Conflict(val reason: String) : WorkflowError(WireErrorCode.Conflict, reason)
-    data class Invalid(val reason: String) : WorkflowError(WireErrorCode.InvalidParams, reason)
-}
-
 /** Durable graph snapshots and results; runs resume after a restart, but interrupted Tool and Agent work is never replayed. */
 @OptIn(ExperimentalCoroutinesApi::class, DelicateCoroutinesApi::class)
 class Workflows internal constructor(

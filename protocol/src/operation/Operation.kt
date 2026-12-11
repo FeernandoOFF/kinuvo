@@ -30,6 +30,8 @@ enum class Retry {
     Deduplicated,
     /** The caller's idempotency key returns the first result. */
     Keyed,
+    /** Sending it again repeats its effect, so a caller that lost the outcome checks before resending. */
+    Never,
 }
 
 /** An expected failure of an operation: a [kinuvo.protocol.WireErrorCode] clients branch on, a [message] for people and optional [data]. */

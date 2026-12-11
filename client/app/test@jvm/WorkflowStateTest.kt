@@ -54,7 +54,7 @@ private class WorkflowStateTestFixture {
                     try {
                         val client = server.client(token = server.auth.sessionToken())
                         owner.open(client, "local:test"); client.connect(); owner.activate()
-                        client.call(Api.CreateWorkflow, seed)
+                        client.call(WorkflowOperations.Create, seed)
                         block(owner, this)
                     } finally { owner.close() }
                 }
@@ -136,9 +136,9 @@ val WorkflowStateTest by testSuite(testConfig = TestConfig.testScope(false)) {
                             val result = when (request.method) {
                                 Api.Connect.name -> ProtocolJson.encodeToJsonElement(Api.Connect.result,
                                     ConnectResult("token", "Server", capabilities = ServerCapabilities("server"), management = true))
-                                Api.Workflows.name -> ProtocolJson.encodeToJsonElement(Api.Workflows.result, listOf(seed))
-                                Api.WorkflowRuns.name -> { history = request; return }
-                                Api.UpdateWorkflow.name -> ProtocolJson.encodeToJsonElement(Api.UpdateWorkflow.result, renamed)
+                                WorkflowOperations.List.name -> ProtocolJson.encodeToJsonElement(WorkflowOperations.List.result, listOf(seed))
+                                WorkflowOperations.Runs.name -> { history = request; return }
+                                WorkflowOperations.Update.name -> ProtocolJson.encodeToJsonElement(WorkflowOperations.Update.result, renamed)
                                 else -> buildJsonObject {}
                             }
                             frames.send(Frame.Response(request.id, true, result))
@@ -161,7 +161,7 @@ val WorkflowStateTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         owner.workflows.save(renamed)
                         assertEquals(renamed, owner.workflows.state.value.workflows.single())
                         frames.send(Frame.Response(history!!.id, true,
-                            ProtocolJson.encodeToJsonElement(Api.WorkflowRuns.result, emptyList())))
+                            ProtocolJson.encodeToJsonElement(WorkflowOperations.Runs.result, emptyList())))
                         runCurrent()
                         assertFalse(owner.workflows.state.value.loading)
                         assertEquals(renamed, owner.workflows.state.value.workflows.single())
