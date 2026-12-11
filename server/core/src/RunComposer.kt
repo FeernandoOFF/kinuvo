@@ -307,9 +307,13 @@ class RunComposer internal constructor(
         val firstSession = e.profile.tier == ModelTier.Frontier && discovery && requireModel && routine == null && taskId == null && sessionId != null &&
             store.session(agent.id, sessionId).let { !it.hidden && it.parent == null && it.routine == null && it.teamId == null } &&
             memory.isBlank() && userNotes.isBlank() &&
-            // The current user message is appended by the runner after composition.
-            store.entries(agent.id, sessionId).all {
-                it is SessionEntry.Started || it is SessionEntry.Settings || it is SessionEntry.Details || it is SessionEntry.Activation || it is SessionEntry.RunStarted
+            // The current run's user message is logged with its start, before composition.
+            store.entries(agent.id, sessionId).let { entries ->
+                val current = entries.indexOfLast { it is SessionEntry.RunStarted }
+                entries.withIndex().all { (index, it) ->
+                    it is SessionEntry.Started || it is SessionEntry.Settings || it is SessionEntry.Details || it is SessionEntry.Activation || it is SessionEntry.RunStarted ||
+                        index > current && current >= 0 && it is SessionEntry.UserMessage
+                }
             }
         val context = when (style) {
             PromptStyle.Basic, PromptStyle.BasicWithIdentity -> basicContextFor(agent, docs, advertised, today, identity = style == PromptStyle.BasicWithIdentity)

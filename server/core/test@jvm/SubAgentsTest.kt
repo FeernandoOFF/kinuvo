@@ -666,7 +666,9 @@ val SubAgentsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         val children = server.harness.subAgents!!
                         val child = value { children.spawn(agent.id, parent.id, ToolCallId("remote"), alias, "work") }
                         val id = withTimeout(5_000) { sourceSession.await() }
-                        assertTrue(source.store.entries(fixture.agent.id, id).all { it is SessionEntry.Started || it is SessionEntry.Details || it is SessionEntry.RunStarted || it is SessionEntry.RunEnded })
+                        // The stopped run keeps its prompt, logged with its start, and wrote nothing else.
+                        assertTrue(source.store.entries(fixture.agent.id, id).all { it is SessionEntry.Started || it is SessionEntry.Details || it is SessionEntry.RunStarted || it is SessionEntry.UserMessage || it is SessionEntry.RunEnded })
+                        assertEquals(1, source.store.entries(fixture.agent.id, id).count { it is SessionEntry.UserMessage })
                         untilReady { children.list(agent.id, parent.id).getValue(child.sessionId).status != SubAgentStatus.Running }
                         val result = children.list(agent.id, parent.id).getValue(child.sessionId)
                         assertEquals(SubAgentStatus.Cancelled, result.status)

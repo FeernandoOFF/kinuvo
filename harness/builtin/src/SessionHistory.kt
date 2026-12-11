@@ -20,12 +20,30 @@ fun List<SessionEntry>.activeHistory(): List<SessionEntry> {
     val at = current.indexOfLast { it is SessionEntry.Compaction && it.history.isNotEmpty() }
     val history = (if (at < 0) current else (current[at] as SessionEntry.Compaction).history + current.drop(at + 1)).flatMap { entry ->
         if (entry is SessionEntry.VoiceCall) entry.turns.map { if (it.user) SessionEntry.UserMessage(it.text, voice = true) else SessionEntry.AssistantMessage(it.text) } else listOf(entry)
-    }
+    }.contextBeforeInput()
     val contextAt = history.indexOfLast { it is SessionEntry.Context }
     val activations = history.filterIsInstance<SessionEntry.Activation>().associateBy { it.name }
     return history.filterIndexed { index, entry -> (entry !is SessionEntry.Context || index == contextAt) &&
         (entry !is SessionEntry.Activation || activations[entry.name] === entry)
     }.filterNot { it is SessionEntry.ToolCall && it.parent != null || it is SessionEntry.ToolResult && it.parent != null || it is SessionEntry.Compaction || it is SessionEntry.Started || it is SessionEntry.Settings || it is SessionEntry.Details || it is SessionEntry.Reflection || it is SessionEntry.ReflectionReview || it is SessionEntry.Measurement || it is SessionEntry.Outcome || it is SessionEntry.Notice || it is SessionEntry.ContextHandoff || it is SessionEntry.Unknown || it is SessionEntry.RunStarted || it is SessionEntry.RunEnded || it is SessionEntry.InteractionResolved || it is SessionEntry.Discarded }
+}
+
+/**
+ * A run's input is logged with its start, before the run composes its Context; the model still reads that Context first.
+ * Metadata written meanwhile, e.g. a rename, doesn't separate the two.
+ */
+private fun List<SessionEntry>.contextBeforeInput(): List<SessionEntry> {
+    val at = indexOfLast { it is SessionEntry.Context }
+    var from = at
+    var input = false
+    while (from > 0) {
+        val previous = this[from - 1]
+        if (previous is SessionEntry.UserMessage || previous is SessionEntry.Activation || previous is SessionEntry.ToolReport) input = true
+        else if (previous !is SessionEntry.Details && previous !is SessionEntry.Settings && previous !is SessionEntry.Notice) break
+        from--
+    }
+    if (at < 0 || !input || getOrNull(from - 1) !is SessionEntry.RunStarted) return this
+    return take(from) + this[at] + subList(from, at) + drop(at + 1)
 }
 
 /** The latest user message and what follows it, with the current [SessionEntry.Context] and Skill activations. */
