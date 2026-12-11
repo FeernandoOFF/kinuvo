@@ -55,6 +55,7 @@ val ScheduleTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 assertFailsWith<IllegalArgumentException> { CronExpr("0 9 * *") }
                 assertFailsWith<IllegalArgumentException> { CronExpr("61 9 * * *") }
                 assertFailsWith<InvalidRoutine> { CronExpr("0 9 * * FUNDAY") }
+                listOf("*/oops * * * *", "*/ * * * *", "*/0 * * * *", "*/5/2 * * * *").forEach { expr -> assertFailsWith<InvalidRoutine>(expr) { CronExpr(expr) } }
             }
         }
 

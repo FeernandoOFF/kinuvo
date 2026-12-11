@@ -331,12 +331,16 @@ val SchedulerTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
         test("replaying an update re-enables a spent one-shot without a next run") {
             with(it) {
-                val r = harness.routines.create(agent, "Call", "Remind me to call", Trigger.Once(now + 60_000))
+                val r = harness.routines.create(agent, "Call", "Remind me to call", Trigger.Once(now + 60_000)) { it.copy(enabled = false) }
+                val enable = RoutineSpec(enabled = true)
+                harness.routines.update(agent, r.id) { it.with(enable) }
+                assertEquals(now + 60_000, routine(r.id).nextRunAt)
                 now += 60_000
                 tickAndWait()
                 assertEquals(false, routine(r.id).enabled)
+                assertEquals(1, ran.size)
 
-                harness.routines.update(agent, r.id) { it.with(RoutineSpec(enabled = true)) }
+                harness.routines.update(agent, r.id) { it.with(enable) }
                 assertEquals(true, routine(r.id).enabled)
                 assertNull(routine(r.id).nextRunAt)
                 tickAndWait()

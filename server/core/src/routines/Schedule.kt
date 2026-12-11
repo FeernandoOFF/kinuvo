@@ -133,7 +133,10 @@ class CronExpr(expr: String) {
     }
 
     private fun field(text: String, min: Int, max: Int, names: List<String> = emptyList()): Set<Int> = text.split(",").flatMap { part ->
-        val (range, step) = part.split("/").let { it[0] to (it.getOrNull(1)?.toIntOrNull() ?: 1) }
+        val pieces = part.split("/")
+        demand(pieces.size <= 2) { "Bad step in '$part'" }
+        val range = pieces[0]
+        val step = if (pieces.size == 2) demandNotNull(pieces[1].toIntOrNull()) { "Bad step in '$part'" } else 1
         demand(step >= 1) { "Bad step in '$part'" }
         val (from, to) = when {
             range == "*" -> min to max

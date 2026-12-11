@@ -150,10 +150,10 @@ internal class FileServerSettings(
     override suspend fun taskProviderLists(ref: TaskProviderRef): List<TaskListInfo> = tasks.providerLists(ref.provider,
         ref.options?.let { mergedTaskOptions(ref.provider, it, ref.secretUpdates) })
 
-    /** [options] over the saved ones; a provider that rejects them (with `require`, as plugins do) is the caller's to fix. */
+    /** [options] over the saved ones; a provider that rejects them (with `require`, as plugins do) is the caller's to fix, an unreadable config is not. */
     context(_: Raise<TaskError>)
     private fun mergedTaskOptions(id: String, options: Map<String, String>, updates: Map<String, SecretUpdate>): Map<String, String> =
-        try { taskProvider(id).merged(savedTaskOptions(id), options, updates) } catch (e: IllegalArgumentException) { raise(TaskError.Invalid(e.message ?: "Invalid $id settings")) }
+        savedTaskOptions(id).let { saved -> try { taskProvider(id).merged(saved, options, updates) } catch (e: IllegalArgumentException) { raise(TaskError.Invalid(e.message ?: "Invalid $id settings")) } }
 
     context(_: Raise<TaskError>)
     private fun taskProvider(id: String) = tasks.providers.firstOrNull { it.id == id } ?: raise(TaskError.NoProvider(id, tasks.providers.map { it.id }))
