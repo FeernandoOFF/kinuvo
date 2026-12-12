@@ -377,64 +377,70 @@ class ExecutionCoordinator(
                 Triple(requireNotNull(live[id]), states.getValue(id), r).also { turn = Turn(it.second.generation) { it.second.snapshot().externalSessionId }; turns[id] = turn }
             }
         }
+        var began = false
         try {
             observers.started(p.agentId, id, kind)
             state.begin()
+            began = true
             state.boundSink().publish(AgentEvent.ExecutionPhaseChanged(ExecutionPhase.Running))
             val input = report ?: SessionEntry.UserMessage(p.text, attachments = attachments.map { it.attachment }, voice = p.voice, submissionId = submission, action = p.action)
             val handoff = if (r.handoff != null) buildContextHandoff(log.entries(p.agentId, id).withIndex().toList(), handoffBudget(currentInput = tokens(p.text)), freshSession = true) else null
             // A native session opened by this prompt has no reference yet, so RunEnded's nativeRef may differ from this one.
             // Each attempt is its own run, so a submission delivered again after a crash is sealed again if it is cut short.
             val runId = Uuid.random().toString()
-            lock.withLock { turn.runId = runId }
-            val batch = listOf(SessionEntry.RunStarted(runId, kind.name.lowercase(), r.connection.id, nativeRef = r.externalSessionId), input)
-            mutate(id) { current -> current.copy(submissions = current.submissions + (submission to null), admission = batch) }
-            log.appendAll(p.agentId, id, batch)
-            mutate(id) { it.copy(admission = emptyList()) }
-            handoff?.takeIf { it.text.isNotEmpty() }?.let { h -> log.appendAll(p.agentId, id, listOf(SessionEntry.ContextHandoff("handoff:$submission", r.connection.id, r.connection.name,
-                resumed = false, itemCount = h.selected.size, fromSeq = h.selected.minOrNull(), toSeq = h.selected.maxOrNull(), omittedCount = h.omitted.size, fallbackReason = r.handoff))) }
-            if (lock.withLock { turn.cancelled }) {
-                turn.submitted.complete(false)
-                try {
-                    if (report != null) mutate(id) { it.copy(submissions = it.submissions - submission) }
-                } finally {
-                    state.boundSink().publish(AgentEvent.ExecutionPhaseChanged(ExecutionPhase.Idle))
+            // Once admitted, the run goes on whatever happens to the caller; it is cancelled only through stop().
+            withContext(NonCancellable) {
+                lock.withLock { turn.runId = runId }
+                val batch = listOf(SessionEntry.RunStarted(runId, kind.name.lowercase(), r.connection.id, nativeRef = r.externalSessionId), input)
+                mutate(id) { current -> current.copy(submissions = current.submissions + (submission to null), admission = batch) }
+                log.appendAll(p.agentId, id, batch)
+                mutate(id) { it.copy(admission = emptyList()) }
+                handoff?.takeIf { it.text.isNotEmpty() }?.let { h -> log.appendAll(p.agentId, id, listOf(SessionEntry.ContextHandoff("handoff:$submission", r.connection.id, r.connection.name,
+                    resumed = false, itemCount = h.selected.size, fromSeq = h.selected.minOrNull(), toSeq = h.selected.maxOrNull(), omittedCount = h.omitted.size, fallbackReason = r.handoff))) }
+                if (lock.withLock { turn.cancelled }) {
+                    turn.submitted.complete(false)
+                    try {
+                        if (report != null) mutate(id) { it.copy(submissions = it.submissions - submission) }
+                    } finally {
+                        state.boundSink().publish(AgentEvent.ExecutionPhaseChanged(ExecutionPhase.Idle))
+                    }
+                    if (report != null) onStopped()
+                    return@withContext
                 }
-                if (report != null) onStopped()
-                return SendResult(id, RunId(submission), p.text)
-            }
-            val job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                try {
-                    val options = clampModes(r.registration.serverToolAgent(), log.storedSettings(p.agentId, id)).harnessOptions[r.connection.id].orEmpty()
-                    val text = listOfNotNull(handoff?.text?.ifEmpty { null }, liveVoiceInstructions.takeIf { p.voice }, p.text).joinToString("\n\n")
-                    if (handoff != null) lock.withLock { handoffSent[id] = state.generation }
-                    val accepted = session.prompt(ExecutionInput(text, attachments, p.action, options = options))
-                    if (handoff != null) lock.withLock { clearHandoffSent(id, state.generation) }
-                    if (lock.withLock { states[id] === state }) mutate(id) { current -> current.copy(submissions = current.submissions + (submission to accepted.messageId), acceptedSubmissions = current.acceptedSubmissions + submission,
-                        handoff = if (handoff != null) null else current.handoff) }
-                } catch (e: Exception) {
-                    withContext(NonCancellable) {
-                        lock.withLock { clearHandoffSent(id, state.generation) }
-                        val rejected = e is ExecutionRejected && report != null
-                        val broker = lock.withLock {
-                            brokers[id]?.takeIf { states[id] === state && turns[id] === turn && !turn.finishing }
-                                ?.also { turn.rejected = rejected }
-                        } ?: return@withContext
-                        if (rejected) {
-                            mutate(id) { it.copy(submissions = it.submissions - submission) }
-                            onRejected(e)
-                            try { state.boundSink().publish(AgentEvent.ExecutionPhaseChanged(ExecutionPhase.Idle)) }
-                            catch (_: IllegalStateException) { /* Execution was lost or replaced meanwhile. */ }
-                        } else broker.lost()
+                val job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                    try {
+                        val options = clampModes(r.registration.serverToolAgent(), log.storedSettings(p.agentId, id)).harnessOptions[r.connection.id].orEmpty()
+                        val text = listOfNotNull(handoff?.text?.ifEmpty { null }, liveVoiceInstructions.takeIf { p.voice }, p.text).joinToString("\n\n")
+                        if (handoff != null) lock.withLock { handoffSent[id] = state.generation }
+                        val accepted = session.prompt(ExecutionInput(text, attachments, p.action, options = options))
+                        if (handoff != null) lock.withLock { clearHandoffSent(id, state.generation) }
+                        if (lock.withLock { states[id] === state }) mutate(id) { current -> current.copy(submissions = current.submissions + (submission to accepted.messageId), acceptedSubmissions = current.acceptedSubmissions + submission,
+                            handoff = if (handoff != null) null else current.handoff) }
+                    } catch (e: Exception) {
+                        withContext(NonCancellable) {
+                            lock.withLock { clearHandoffSent(id, state.generation) }
+                            val rejected = e is ExecutionRejected && report != null
+                            val broker = lock.withLock {
+                                brokers[id]?.takeIf { states[id] === state && turns[id] === turn && !turn.finishing }
+                                    ?.also { turn.rejected = rejected }
+                            } ?: return@withContext
+                            if (rejected) {
+                                mutate(id) { it.copy(submissions = it.submissions - submission) }
+                                onRejected(e)
+                                try { state.boundSink().publish(AgentEvent.ExecutionPhaseChanged(ExecutionPhase.Idle)) }
+                                catch (_: IllegalStateException) { /* Execution was lost or replaced meanwhile. */ }
+                            } else broker.lost()
+                        }
                     }
                 }
+                lock.withLock { if (states[id] === state && turns[id] === turn) dispatch[id] = job }
+                turn.submitted.complete(true)
             }
-            lock.withLock { if (states[id] === state && turns[id] === turn) dispatch[id] = job }
-            turn.submitted.complete(true)
         } catch (e: Throwable) {
             withContext(NonCancellable) {
                 val runId = lock.withLock { turn.runId.takeUnless { turn.finishing || turn.sealed }?.also { turn.sealed = true } }
                 // Only a run whose RunStarted was written gets its end.
+                if (runId == null && began) runCatching { state.boundSink().publish(AgentEvent.ExecutionPhaseChanged(ExecutionPhase.Idle)) }
                 if (runId != null) runCatching { log.endInterruptedRuns(p.agentId, id, runId = runId, nativeRef = r.externalSessionId, outcome = RunEndOutcome.Failed(e.message ?: "Send failed")) }
                     .onFailure { logger.warn { "run.end.unsaved session=${id.value} run=$runId: ${it.message}" } }
                 release(id, turn)

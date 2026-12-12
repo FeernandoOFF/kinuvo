@@ -11,6 +11,7 @@ import de.infix.testBalloon.framework.core.testScope
 import arrow.core.raise.context.either
 import kinuvo.harness.*
 import kinuvo.server.store.InMemoryStore
+import kinuvo.server.store.Store
 import kinuvo.server.execution.*
 import kinuvo.protocol.*
 import kinuvo.protocol.approval.*
@@ -85,6 +86,88 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                 delay(100)
                 check(log, coordinator, agent, id, stuck)
             } finally { scope.cancel() }
+        }
+
+        fun finishingFactory(prompts: MutableList<String> = mutableListOf()) = object : ExecutionFactory {
+            override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession {
+                state.reference("native-1")
+                return object : ExecutionSession {
+                    override val capabilities = ExecutionCapabilities(cancel = true)
+                    override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance {
+                        prompts += input.text
+                        scope.launch {
+                            state.boundSink().publish(AgentEvent.ExecutionPhaseChanged(ExecutionPhase.Idle))
+                            state.update(ExecutionPhase.Idle, "end_turn")
+                        }
+                        return ExecutionAcceptance()
+                    }
+                    override suspend fun cancel() {}
+                    override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
+                }
+            }
+        }
+
+        test("an admitted run goes on when its caller is cancelled while its input is being logged", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    val gate = CompletableDeferred<Unit>()
+                    val inner = InMemoryStore(testClock)
+                    val store = object : Store by inner {
+                        override suspend fun appendAll(agentId: AgentId, sessionId: SessionId, entries: List<SessionEntry>): List<SessionEntry> {
+                            if (entries.any { e -> e is SessionEntry.UserMessage }) gate.await()
+                            return inner.appendAll(agentId, sessionId, entries)
+                        }
+                    }
+                    val log = SessionLog(store, clock = testClock)
+                    val prompts = mutableListOf<String>()
+                    val coordinator = ExecutionCoordinator(registry(), finishingFactory(prompts), backgroundScope, log)
+                    val agent = AgentId("a")
+                    val id = coordinator.create(agent).id
+                    val caller = launch { coordinator.send(SendParams(agent, id, "Go")) }
+                    runCurrent()
+                    assertTrue(coordinator.isActive(id))
+                    caller.cancel()
+                    runCurrent()
+                    gate.complete(Unit)
+                    advanceUntilIdle()
+                    coordinator.join(id)
+                    assertEquals(listOf("Go"), prompts)
+                    val entries = log.entries(agent, id)
+                    assertEquals(listOf("go"), entries.filterIsInstance<SessionEntry.UserMessage>().map { m -> m.text.lowercase() })
+                    assertEquals(RunEndOutcome.Completed, entries.filterIsInstance<SessionEntry.RunEnded>().single().outcome)
+                    assertEquals(1, entries.filterIsInstance<SessionEntry.RunStarted>().size)
+                    assertFalse(coordinator.isActive(id))
+                }
+            }
+        }
+
+        test("a caller cancelled before its input is logged leaves nothing registered", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    val log = SessionLog(InMemoryStore(testClock), clock = testClock)
+                    val gate = CompletableDeferred<Unit>()
+                    val prompts = mutableListOf<String>()
+                    val observers = RunObservers().apply { register(object : RunObserver {
+                        override suspend fun started(agent: AgentId, session: SessionId, kind: Runs.Kind) = gate.await()
+                    }) }
+                    val coordinator = ExecutionCoordinator(registry(), finishingFactory(prompts), backgroundScope, log, observers = observers)
+                    val agent = AgentId("a")
+                    val id = coordinator.create(agent).id
+                    val caller = launch { coordinator.send(SendParams(agent, id, "Go")) }
+                    runCurrent()
+                    assertTrue(coordinator.isActive(id))
+                    caller.cancel()
+                    runCurrent()
+                    assertFalse(coordinator.isActive(id))
+                    assertTrue(prompts.isEmpty())
+                    assertTrue(log.entries(agent, id).none { e -> e is SessionEntry.UserMessage || e is SessionEntry.RunStarted })
+                    gate.complete(Unit)
+                    coordinator.send(SendParams(agent, id, "Again"))
+                    advanceUntilIdle()
+                    coordinator.join(id)
+                    assertEquals(listOf("Again"), prompts)
+                }
+            }
         }
 
         test("a turn that ended keeps its outcome when only its onFinish is slow") {
