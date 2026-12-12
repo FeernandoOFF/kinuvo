@@ -52,8 +52,8 @@ val ExternalServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val port = server.start("127.0.0.1", 0, schedule = false)
                     val connected = KinuvoClient("ws://127.0.0.1:$port/ws", "manager", token = server.auth.sessionToken())
                     client = connected; connected.connect()
-                    connected.call(Api.SaveHarnessConnection, HarnessConnection("media", "Media", ExecutionConnection.Acp(listOf("python3", script.path))))
-                    connected.call(Api.RegisterExternalAgent, AgentRegistration(AgentId("media"), "Media", "media", cwd = dir.path))
+                    connected.call(ExecutionOperations.SaveConnection, HarnessConnection("media", "Media", ExecutionConnection.Acp(listOf("python3", script.path))))
+                    connected.call(ExecutionOperations.SaveAgent, AgentRegistration(AgentId("media"), "Media", "media", cwd = dir.path))
                     val id = connected.call(SessionOperations.Create, AgentRef(AgentId("media"))).id
                     connected.call(ChatOperations.Send, SendParams(AgentId("media"), id, "image", submissionId = "image"))
                     val attachment = awaitValue("the image attachment") {
@@ -100,45 +100,45 @@ val ExternalServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     client = first
                     val token = first.connect().token
                     val connection = HarnessConnection("mock", "Mock", ExecutionConnection.Acp(listOf("/usr/bin/env", "python3", script.path)))
-                    first.call(Api.SaveHarnessConnection, connection)
-                    first.call(Api.RegisterExternalAgent, AgentRegistration(AgentId("external"), "External", "mock", cwd = dir.path))
+                    first.call(ExecutionOperations.SaveConnection, connection)
+                    first.call(ExecutionOperations.SaveAgent, AgentRegistration(AgentId("external"), "External", "mock", cwd = dir.path))
                     assertEquals(ExecutionKind.Acp, first.call(AgentOperations.List, Unit).first { it.id.value == "external" }.executionKind)
-                    assertTrue(first.call(Api.ProbeHarnessConnection, connection).readiness.online)
+                    assertTrue(first.call(ExecutionOperations.CheckConnection, connection).readiness.online)
                     val id = first.call(SessionOperations.Create, AgentRef(AgentId("external"))).id
                     val owner = BrowserOwner(AgentId("external"))
                     assertTrue(first.call(Api.BrowserTabs, owner).isEmpty())
                     assertTrue(first.call(ScreenOperations.List, owner).isEmpty())
-                    first.call(Api.SaveHarnessConnection, HarnessConnection("remote", "Remote", ExecutionConnection.Remote("other-server")))
+                    first.call(ExecutionOperations.SaveConnection, HarnessConnection("remote", "Remote", ExecutionConnection.Remote("other-server")))
                     val remote = BrowserOwner(AgentId("remote"))
-                    first.call(Api.RegisterExternalAgent, AgentRegistration(remote.agentId, "Remote", "remote", remoteAgentId = "source"))
+                    first.call(ExecutionOperations.SaveAgent, AgentRegistration(remote.agentId, "Remote", "remote", remoteAgentId = "source"))
                     val browserError = assertFails { first.call(Api.BrowserTabs, remote) }
                     assertTrue(browserError.message.orEmpty().contains("managed by this Agent's harness"))
                     val screensError = assertFails { first.call(ScreenOperations.List, remote) }
                     assertTrue(screensError.message.orEmpty().contains("managed by this Agent's harness"))
-                    first.call(Api.UnregisterExternalAgent, ExecutionRef(remote.agentId.value))
+                    first.call(ExecutionOperations.DeleteAgent, ExecutionRef(remote.agentId.value))
                     first.call(ChatOperations.Send, SendParams(AgentId("external"), id, "wait"))
                     first.close()
                     val second = KinuvoClient("ws://127.0.0.1:$port/ws", "manager", token = token)
                     client = second
                     second.connect()
-                    assertEquals(ExecutionPhase.Running, second.call(Api.ExecutionSnapshot, ExecutionRef(id.value)).phase)
+                    assertEquals(ExecutionPhase.Running, second.call(ExecutionOperations.Snapshot, ExecutionRef(id.value)).phase)
                     second.call(SessionOperations.Subscribe, SubscribeParams(AgentId("external"), id))
                     assertEquals("wait", second.call(SessionOperations.History, HistoryParams(AgentId("external"), id, 100)).map { it.entry }.filterIsInstance<SessionEntry.UserMessage>().single().text)
-                    assertFails { second.call(Api.SaveHarnessConnection, connection) }
-                    second.call(Api.RegisterExternalAgent, AgentRegistration(AgentId("unused"), "Unused", "mock", cwd = dir.path))
-                    second.call(Api.UnregisterExternalAgent, ExecutionRef("unused"))
-                    assertFails { second.call(Api.UnregisterExternalAgent, ExecutionRef("external")) }
+                    assertFails { second.call(ExecutionOperations.SaveConnection, connection) }
+                    second.call(ExecutionOperations.SaveAgent, AgentRegistration(AgentId("unused"), "Unused", "mock", cwd = dir.path))
+                    second.call(ExecutionOperations.DeleteAgent, ExecutionRef("unused"))
+                    assertFails { second.call(ExecutionOperations.DeleteAgent, ExecutionRef("external")) }
                     second.call(ChatOperations.Stop, StopParams(id))
-                    awaitCondition("the run to stop", 5.seconds) { second.call(Api.ExecutionSnapshot, ExecutionRef(id.value)).phase == ExecutionPhase.Idle }
+                    awaitCondition("the run to stop", 5.seconds) { second.call(ExecutionOperations.Snapshot, ExecutionRef(id.value)).phase == ExecutionPhase.Idle }
                     second.call(ChatOperations.Send, SendParams(AgentId("external"), id, "permission"))
-                    awaitCondition("a pending permission", 5.seconds) { second.call(Api.ExecutionSnapshot, ExecutionRef(id.value)).pending.isNotEmpty() }
+                    awaitCondition("a pending permission", 5.seconds) { second.call(ExecutionOperations.Snapshot, ExecutionRef(id.value)).pending.isNotEmpty() }
                     second.close()
                     val responder = KinuvoClient("ws://127.0.0.1:$port/ws", "chat-device", pairingCode = server.auth.pairing(false, false)!!.code)
                     client = responder
                     responder.connect()
-                    assertFails { responder.call(Api.ExecutionCatalog, Unit) }
-                    assertFails { responder.call(Api.SaveHarnessConnection, connection) }
-                    val approval = responder.call(Api.ExecutionSnapshot, ExecutionRef(id.value)).pending.single()
+                    assertFails { responder.call(ExecutionOperations.Catalog, Unit) }
+                    assertFails { responder.call(ExecutionOperations.SaveConnection, connection) }
+                    val approval = responder.call(ExecutionOperations.Snapshot, ExecutionRef(id.value)).pending.single()
                     assertEquals("Allow", (approval as PendingInteraction.HarnessApproval).options.single().label)
                     val answer = RespondParams(id, approval.id, InteractionAnswer.Harness(kotlinx.serialization.json.Json.parseToJsonElement("""{"optionId":"yes"}""")))
                     assertFails { responder.call(SessionOperations.Respond, answer) }
@@ -148,13 +148,13 @@ val ExternalServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         assertTrue(manager.call(SessionOperations.Respond, answer))
                         assertFalse(manager.call(SessionOperations.Respond, answer))
                     } finally { manager.close() }
-                    awaitCondition("the run to go idle", 5.seconds) { responder.call(Api.ExecutionSnapshot, ExecutionRef(id.value)).phase == ExecutionPhase.Idle }
+                    awaitCondition("the run to go idle", 5.seconds) { responder.call(ExecutionOperations.Snapshot, ExecutionRef(id.value)).phase == ExecutionPhase.Idle }
                     responder.call(ChatOperations.Send, SendParams(AgentId("external"), id, "question"))
-                    awaitCondition("a pending question", 5.seconds) { responder.call(Api.ExecutionSnapshot, ExecutionRef(id.value)).pending.isNotEmpty() }
-                    val question = responder.call(Api.ExecutionSnapshot, ExecutionRef(id.value)).pending.single()
+                    awaitCondition("a pending question", 5.seconds) { responder.call(ExecutionOperations.Snapshot, ExecutionRef(id.value)).pending.isNotEmpty() }
+                    val question = responder.call(ExecutionOperations.Snapshot, ExecutionRef(id.value)).pending.single()
                     assertEquals("example.test", (question as PendingInteraction.OpenLink).site)
                     assertTrue(responder.call(SessionOperations.Respond, RespondParams(id, question.id, InteractionAnswer.Harness(kotlinx.serialization.json.Json.parseToJsonElement("""{"opened":false}""")))))
-                    awaitCondition("the run to go idle", 5.seconds) { responder.call(Api.ExecutionSnapshot, ExecutionRef(id.value)).phase == ExecutionPhase.Idle }
+                    awaitCondition("the run to go idle", 5.seconds) { responder.call(ExecutionOperations.Snapshot, ExecutionRef(id.value)).phase == ExecutionPhase.Idle }
                     responder.close()
                     server.stop()
                     server = JvmServerHost(JvmAgentRuntime(home = Path(dir.path)))
@@ -162,19 +162,19 @@ val ExternalServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val third = KinuvoClient("ws://127.0.0.1:$restartedPort/ws", "manager", token = token)
                     client = third
                     third.connect()
-                    assertEquals("external", third.call(Api.ExecutionCatalog, Unit).agents.single { !it.archived }.id.value)
-                    assertEquals(ExecutionPhase.Lost, third.call(Api.ExecutionSnapshot, ExecutionRef(id.value)).phase)
-                    assertEquals("external", third.call(Api.ExecutionSnapshot, ExecutionRef(id.value)).externalSessionId)
-                    val saved = third.call(Api.ExecutionSnapshot, ExecutionRef(id.value)).messages
-                    val resumed = third.call(Api.ResumeExecution, ExecutionRef(id.value))
+                    assertEquals("external", third.call(ExecutionOperations.Catalog, Unit).agents.single { !it.archived }.id.value)
+                    assertEquals(ExecutionPhase.Lost, third.call(ExecutionOperations.Snapshot, ExecutionRef(id.value)).phase)
+                    assertEquals("external", third.call(ExecutionOperations.Snapshot, ExecutionRef(id.value)).externalSessionId)
+                    val saved = third.call(ExecutionOperations.Snapshot, ExecutionRef(id.value)).messages
+                    val resumed = third.call(ExecutionOperations.Resume, ExecutionRef(id.value))
                     assertEquals(id, resumed.sessionId)
                     assertEquals(saved, resumed.messages.take(saved.size))
                     assertTrue(resumed.messages.any { it.role == "notice" && it.text.contains("disconnected") })
                     assertEquals("external", resumed.externalSessionId)
-                    third.call(Api.CloseExecution, ExecutionRef(id.value))
-                    third.call(Api.UnregisterExternalAgent, ExecutionRef("external"))
-                    third.call(Api.CloseExecution, ExecutionRef(id.value))
-                    assertEquals(resumed.messages, third.call(Api.ExecutionSnapshot, ExecutionRef(id.value)).messages)
+                    third.call(ExecutionOperations.Close, ExecutionRef(id.value))
+                    third.call(ExecutionOperations.DeleteAgent, ExecutionRef("external"))
+                    third.call(ExecutionOperations.Close, ExecutionRef(id.value))
+                    assertEquals(resumed.messages, third.call(ExecutionOperations.Snapshot, ExecutionRef(id.value)).messages)
                 } finally { client?.close(); server.stop(); dir.deleteRecursively() }
             }
         }

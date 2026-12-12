@@ -43,14 +43,14 @@ class HarnessRepository(internal val connection: ConnectedServer) : ServerBound 
     }
 
     fun load() = connection.scope.launch {
-        catching { connection.call { it.call(Api.ExecutionCatalog, Unit) } }.onSuccess { c -> state.update { it.copy(catalog = c) } }
+        catching { connection.call { it.call(ExecutionOperations.Catalog, Unit) } }.onSuccess { c -> state.update { it.copy(catalog = c) } }
     }
 
     /** Checks [config], saved or not, on the Server's machine; a saved one's readiness updates for every Device. */
     suspend fun probe(config: HarnessConnection): ExecutionProbe {
         state.update { it.copy(checking = it.checking + config.id) }
         try {
-            return connection.call { it.call(Api.ProbeHarnessConnection, config) }.also { p -> state.update { it.copy(probes = it.probes + (config.id to p)) } }
+            return connection.call { it.call(ExecutionOperations.CheckConnection, config) }.also { p -> state.update { it.copy(probes = it.probes + (config.id to p)) } }
         } finally {
             if (connection.isCurrent()) state.update { it.copy(checking = it.checking - config.id) }
         }
@@ -62,13 +62,13 @@ class HarnessRepository(internal val connection: ConnectedServer) : ServerBound 
         probe(config)
     }
 
-    suspend fun save(config: HarnessConnection) = connection.call { it.call(Api.SaveHarnessConnection, config) }.also { reload() }
+    suspend fun save(config: HarnessConnection) = connection.call { it.call(ExecutionOperations.SaveConnection, config) }.also { reload() }
 
-    suspend fun delete(id: String) = connection.call { it.call(Api.DeleteHarnessConnection, ExecutionRef(id)) }.also { reload() }
+    suspend fun delete(id: String) = connection.call { it.call(ExecutionOperations.DeleteConnection, ExecutionRef(id)) }.also { reload() }
 
-    suspend fun unregister(id: String) = connection.call { it.call(Api.UnregisterExternalAgent, ExecutionRef(id)) }.also { reload() }
+    suspend fun unregister(id: String) = connection.call { it.call(ExecutionOperations.DeleteAgent, ExecutionRef(id)) }.also { reload() }
 
-    suspend fun register(agent: AgentRegistration) = connection.call { it.call(Api.RegisterExternalAgent, agent) }.also { reload() }
+    suspend fun register(agent: AgentRegistration) = connection.call { it.call(ExecutionOperations.SaveAgent, agent) }.also { reload() }
 
     /**
      * Links another Server with a link code from it: keeps the code privately, checks which Agents it shares, then saves
@@ -76,7 +76,7 @@ class HarnessRepository(internal val connection: ConnectedServer) : ServerBound 
      */
     suspend fun link(config: HarnessConnection, url: String, token: String): List<AgentInfo> {
         val linkId = (config.connection as ExecutionConnection.Remote).serverId
-        connection.call { it.call(Api.SaveRemoteLink, SaveRemoteLink(linkId, url, token)) }
+        connection.call { it.call(ExecutionOperations.SaveRemote, SaveRemoteLink(linkId, url, token)) }
         val agents = discover(linkId)
         save(config)
         return agents
@@ -88,25 +88,25 @@ class HarnessRepository(internal val connection: ConnectedServer) : ServerBound 
      */
     suspend fun join(config: HarnessConnection, invite: String): List<AgentInfo> {
         val linkId = (config.connection as ExecutionConnection.Remote).serverId
-        connection.call { it.call(Api.JoinRemote, JoinRemoteLink(linkId, invite)) }
+        connection.call { it.call(ExecutionOperations.JoinRemote, JoinRemoteLink(linkId, invite)) }
         val agents = discover(linkId)
         save(config)
         return agents
     }
 
     /** The Agents the linked Server [linkId] shares with this one. */
-    suspend fun discover(linkId: String) = connection.call { it.call(Api.DiscoverRemote, ExecutionRef(linkId)) }.agents
+    suspend fun discover(linkId: String) = connection.call { it.call(ExecutionOperations.DiscoverRemote, ExecutionRef(linkId)) }.agents
 
     /** A link code another Server uses to run [agentIds]; making one again under [id] revokes the old one. */
-    suspend fun share(id: String, agentIds: Set<AgentId>) = connection.call { it.call(Api.GrantExecution, ExposureGrant(id, agentIds)) }
+    suspend fun share(id: String, agentIds: Set<AgentId>) = connection.call { it.call(ExecutionOperations.Grant, ExposureGrant(id, agentIds)) }
 
     /** A private-tunnel invite another Server pastes to link this one through the link code [id]; fails when Tailcat sharing is off. */
-    suspend fun invite(id: String) = connection.call { it.call(Api.InviteExecution, ExecutionRef(id)) }
+    suspend fun invite(id: String) = connection.call { it.call(ExecutionOperations.Invite, ExecutionRef(id)) }
 
-    suspend fun revoke(id: String) = connection.call { it.call(Api.RevokeExecution, ExecutionRef(id)) }
+    suspend fun revoke(id: String) = connection.call { it.call(ExecutionOperations.Revoke, ExecutionRef(id)) }
 
     /** What this Server shares now, by link code ID; the codes themselves aren't kept where they could be shown. */
-    suspend fun grants() = connection.call { it.call(Api.ExecutionGrants, Unit) }
+    suspend fun grants() = connection.call { it.call(ExecutionOperations.Grants, Unit) }
 
-    private suspend fun reload() = connection.call { it.call(Api.ExecutionCatalog, Unit) }.let { c -> state.update { it.copy(catalog = c) } }
+    private suspend fun reload() = connection.call { it.call(ExecutionOperations.Catalog, Unit) }.let { c -> state.update { it.copy(catalog = c) } }
 }

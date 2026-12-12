@@ -86,8 +86,8 @@ private class ExternalPromptsTestFixture {
                 DeviceOperations.Presence.name -> reply(request, DeviceOperations.Presence, Unit)
                 AgentOperations.List.name -> reply(request, AgentOperations.List, listOf(wren))
                 ProviderOperations.Models.name -> reply(request, ProviderOperations.Models, ModelsCatalog())
-                Api.ExecutionCatalog.name -> reply(request, Api.ExecutionCatalog, ExecutionCatalog(emptyList(), listOf(AgentRegistration(AgentId("wren"), "Wren", "codex"))))
-                Api.ExecutionSnapshot.name -> { snapshotReads++; error("Snapshot path must not be used") }
+                ExecutionOperations.Catalog.name -> reply(request, ExecutionOperations.Catalog, ExecutionCatalog(emptyList(), listOf(AgentRegistration(AgentId("wren"), "Wren", "codex"))))
+                ExecutionOperations.Snapshot.name -> { snapshotReads++; error("Snapshot path must not be used") }
                 AttachmentOperations.Upload.name -> reply(request, AttachmentOperations.Upload, Attachment("file", "note.txt", "text/plain", 2))
                 ChatOperations.Send.name -> {
                     dispatches += request.method
@@ -96,7 +96,7 @@ private class ExternalPromptsTestFixture {
                     else reply(request, ChatOperations.Send, SendResult(SessionId("s1"), RunId("run"), ""))
                 }
                 SessionOperations.Respond.name -> reply(request, SessionOperations.Respond, acceptAnswer)
-                Api.ResumeExecution.name -> {
+                ExecutionOperations.Resume.name -> {
                     actions += request.method
                     dispatches += request.method
                     if (resumeError != null) {
@@ -104,13 +104,13 @@ private class ExternalPromptsTestFixture {
                         return
                     }
                     snapshot = snapshot.copy(executionPhase = ExecutionPhase.Idle)
-                    reply(request, Api.ResumeExecution, ExecutionSnapshot(SessionId("s1")))
+                    reply(request, ExecutionOperations.Resume, ExecutionSnapshot(SessionId("s1")))
                     event(Api.Update, SessionUpdate(AgentId("wren"), SessionId("s1"), SessionChange.Snapshot(SessionSnapshot(0, 0, emptyList(), snapshot))))
                 }
-                Api.CloseExecution.name -> {
+                ExecutionOperations.Close.name -> {
                     actions += request.method
                     snapshot = snapshot.copy(executionPhase = ExecutionPhase.Lost)
-                    reply(request, Api.CloseExecution, Unit)
+                    reply(request, ExecutionOperations.Close, Unit)
                     event(Api.Update, SessionUpdate(AgentId("wren"), SessionId("s1"), SessionChange.Snapshot(SessionSnapshot(0, 0, emptyList(), snapshot))))
                 }
                 SessionOperations.Get.name -> reply(request, SessionOperations.Get, SessionInfo(SessionId("s1"), AgentId("wren"), "Slack"))
@@ -172,7 +172,7 @@ val ExternalPromptsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                             vm.state.first { it.phase == ExecutionPhase.Idle && !it.resuming }
                             vm.closeExternal()
                             vm.state.first { it.phase == ExecutionPhase.Lost }
-                            assertEquals(listOf(Api.ResumeExecution.name, Api.CloseExecution.name), script.actions)
+                            assertEquals(listOf(ExecutionOperations.Resume.name, ExecutionOperations.Close.name), script.actions)
                             assertEquals("s1", vm.state.value.route.sessionId?.value)
                             assertEquals(0, script.snapshotReads)
                         } finally { clearAndJoin() }
@@ -194,7 +194,7 @@ val ExternalPromptsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                             vm.send("Continue here")
                             vm.send("Continue here")
                             vm.state.first { !it.sending && script.sends.isNotEmpty() }
-                            assertEquals(listOf(Api.ResumeExecution.name, ChatOperations.Send.name), script.dispatches)
+                            assertEquals(listOf(ExecutionOperations.Resume.name, ChatOperations.Send.name), script.dispatches)
                             assertEquals("Continue here", script.sends.single().text)
                             assertEquals("s1", script.sends.single().sessionId?.value)
                             assertEquals(0, script.snapshotReads)
@@ -223,7 +223,7 @@ val ExternalPromptsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                             script.resumeError = null
                             vm.send("Keep this draft")
                             vm.state.first { !it.sending && script.sends.isNotEmpty() }
-                            assertEquals(listOf(Api.ResumeExecution.name, Api.ResumeExecution.name, ChatOperations.Send.name), script.dispatches)
+                            assertEquals(listOf(ExecutionOperations.Resume.name, ExecutionOperations.Resume.name, ChatOperations.Send.name), script.dispatches)
                             assertEquals("Keep this draft", script.sends.single().text)
                         } finally { clearAndJoin() }
                     }

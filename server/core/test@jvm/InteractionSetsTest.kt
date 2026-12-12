@@ -1,5 +1,6 @@
 package kinuvo.server
 
+import kinuvo.protocol.execution.ExecutionOperations
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -350,7 +351,7 @@ val InteractionSetsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 TestServer.start(harnesses = listOf(harness), scenario = { externalAgent(harness, "ext", "External") }).use { server ->
                     val session = server.startSession(AgentId("ext"), "Start")
                     val client = server.client(token = server.auth.sessionToken()); client.connect()
-                    suspend fun snapshot() = client.call(Api.ExecutionSnapshot, ExecutionRef(session.id.value))
+                    suspend fun snapshot() = client.call(ExecutionOperations.Snapshot, ExecutionRef(session.id.value))
                     untilReady { snapshot().pending.size == 2 }
                     val (a, b) = snapshot().pending.map { it.id }
                     val answer = InteractionAnswer.Questions(emptyMap())
@@ -380,10 +381,10 @@ val InteractionSetsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 TestServer.start(harnesses = listOf(harness), scenario = { externalAgent(harness, "ext", "External") }).use { server ->
                     val session = server.startSession(AgentId("ext"), "Start")
                     val client = server.client(token = server.auth.sessionToken()); client.connect()
-                    suspend fun snapshot() = client.call(Api.ExecutionSnapshot, ExecutionRef(session.id.value))
+                    suspend fun snapshot() = client.call(ExecutionOperations.Snapshot, ExecutionRef(session.id.value))
                     untilReady { snapshot().pending.size == 2 }
                     val ids = snapshot().pending.map { it.id }
-                    client.call(Api.CloseExecution, ExecutionRef(session.id.value))
+                    client.call(ExecutionOperations.Close, ExecutionRef(session.id.value))
                     assertEquals(ExecutionPhase.Lost, snapshot().phase)
                     assertTrue(snapshot().pending.isEmpty())
                     ids.forEach { assertFalse(client.call(SessionOperations.Respond, RespondParams(session.id, it, InteractionAnswer.Questions(emptyMap())))) }
