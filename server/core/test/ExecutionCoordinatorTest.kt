@@ -170,6 +170,49 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
             }
         }
 
+        test("a caller cancelled after its run began holds the turn until the rollback's terminal event is out", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    var publishing: CompletableDeferred<Unit>? = null
+                    val inner = TestHome(fixedSources()).store
+                    val store = object : Store by inner {
+                        override suspend fun entryCount(agentId: AgentId, sessionId: SessionId): Int {
+                            publishing?.await()
+                            return inner.entryCount(agentId, sessionId)
+                        }
+                    }
+                    val log = SessionLog(store, clock = testClock)
+                    val phases = mutableListOf<ExecutionPhase>()
+                    log.onEvent { _, _, event -> if (event is AgentEvent.ExecutionPhaseChanged) phases += event.phase }
+                    val ended = CompletableDeferred<Unit>()
+                    val observers = RunObservers().apply { register(object : RunObserver {
+                        override suspend fun ended(agent: AgentId, session: SessionId, cancelled: Boolean, error: String?) = ended.await()
+                    }) }
+                    val prompts = mutableListOf<String>()
+                    val coordinator = ExecutionCoordinator(registry(), finishingFactory(prompts), backgroundScope, log, observers = observers)
+                    val agent = AgentId("a")
+                    val id = coordinator.create(agent).id
+                    phases.clear()
+                    publishing = CompletableDeferred()
+                    val caller = launch { coordinator.send(SendParams(agent, id, "Go")) }
+                    runCurrent()
+                    caller.cancel()
+                    runCurrent()
+                    publishing.complete(Unit)
+                    val again = launch { coordinator.send(SendParams(agent, id, "Again")) }
+                    runCurrent()
+                    assertTrue(prompts.isEmpty())
+                    assertTrue(coordinator.isActive(id))
+                    ended.complete(Unit)
+                    again.join()
+                    advanceUntilIdle()
+                    coordinator.join(id)
+                    assertEquals(listOf("Again"), prompts)
+                    assertEquals(listOf(ExecutionPhase.Idle, ExecutionPhase.Running, ExecutionPhase.Idle), phases)
+                }
+            }
+        }
+
         test("a turn that ended keeps its outcome when only its onFinish is slow") {
             with(it) {
                 stuckTurn(endsItself = true) { log, coordinator, agent, id, stuck ->

@@ -443,7 +443,8 @@ class ExecutionCoordinator(
                 if (runId == null && began) runCatching { state.boundSink().publish(AgentEvent.ExecutionPhaseChanged(ExecutionPhase.Idle)) }
                 if (runId != null) runCatching { log.endInterruptedRuns(p.agentId, id, runId = runId, nativeRef = r.externalSessionId, outcome = RunEndOutcome.Failed(e.message ?: "Send failed")) }
                     .onFailure { logger.warn { "run.end.unsaved session=${id.value} run=$runId: ${it.message}" } }
-                release(id, turn)
+                // A turn that reached finish() is released by it, after its terminal event.
+                if (!lock.withLock { turn.finishing }) release(id, turn)
             }
             throw e
         }
