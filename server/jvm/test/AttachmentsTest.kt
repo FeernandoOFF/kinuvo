@@ -14,6 +14,7 @@ import kinuvo.client.KinuvoClient
 import kinuvo.protocol.*
 import kinuvo.protocol.session.*
 import kinuvo.protocol.agent.AgentId
+import kinuvo.server.store.FileAttachments
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.io.files.Path
@@ -88,6 +89,16 @@ val AttachmentsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 assertEquals(2048, image.width)
                 assertEquals(1024, image.height)
                 assertFails { prepareAttachment(UploadAttachmentParams("fake.png", Base64.encode("bad".encodeToByteArray()))) }
+            }
+        }
+
+        test("unreadable images and text are refused as invalid files") {
+            with(it) {
+                val damaged = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 0, 16) + ByteArray(64) { 0x41 }
+                assertEquals("Couldn't read image", assertFailsWith<IllegalArgumentException> { prepareAttachment(UploadAttachmentParams("photo.jpg", Base64.encode(damaged))) }.message)
+                val files = FileAttachments(Path(temporaryDirectories.create("attachments").toString()))
+                val latin1 = byteArrayOf(0x63, 0x61, 0x66, 0xE9.toByte())
+                assertEquals("This file isn't plain text", assertFailsWith<IllegalArgumentException> { files.upload(UploadAttachmentParams("note.txt", Base64.encode(latin1))) }.message)
             }
         }
     }
