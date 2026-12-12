@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalCoroutinesApi::class)
+@file:OptIn(ExperimentalCoroutinesApi::class, DelicateCoroutinesApi::class)
 
 package kinuvo.app
 
@@ -32,7 +32,11 @@ import kotlin.test.*
 
 private class PairingManagementTestFixture {
     suspend fun withApp(embedded: EmbeddedServer? = null, permission: NotificationPermission = NotificationPermission.None, block: suspend (AppViewModel, Servers, ConnectedServer) -> Unit) {
-        Dispatchers.setMain(Dispatchers.Unconfined)
+        val main = newSingleThreadContext("pairing-main")
+        Dispatchers.setMain(main)
+        pendingLink.value = null
+        pendingServerLink.value = null
+        pendingPairLink.value = null
         val store = ViewModelStore()
         val prefs = MemoryPreferences()
         val servers = Servers(prefs, embedded, prefs.credentials)
@@ -46,13 +50,14 @@ private class PairingManagementTestFixture {
         val owner = ConnectedServer(notifications, access)
         val app = AppViewModel(servers, Device("test"), owner, access, notificationPermission = permission)
         store.put("app", app)
-        try { block(app, servers, owner) }
+        try { withContext(main) { block(app, servers, owner) } }
         finally {
             val serverJob = owner.scope.coroutineContext.job
             store.clearAndJoin()
             owner.close()
             serverJob.join()
             Dispatchers.resetMain()
+            main.close()
         }
     }
 
