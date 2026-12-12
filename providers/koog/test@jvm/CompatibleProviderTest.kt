@@ -220,6 +220,14 @@ val CompatibleProviderTest by testSuite(testConfig = TestConfig.testScope(false)
                         assertTrue(proton.availability("m").actionable)
                         proton.models(); proton.close()
                         assertEquals(listOf<String?>("Bearer shared-env"), bearers)
+
+                        bearers.clear()
+                        account("bitwarden").value = "0.token"
+                        File(home, "credentials").apply { mkdirs() }.resolve("bitwarden-reference").writeText("\${OLD_BITWARDEN_ENDPOINT_KEY}")
+                        val bitwarden = provider("bitwarden")
+                        assertFalse(bitwarden.availability("m").actionable)
+                        runCatching { bitwarden.models() }; bitwarden.close()
+                        assertTrue(bearers.none { it == "Bearer shared-env" }, "an earlier version's bare reference still counts: $bearers")
                     } finally { home.deleteRecursively() }
                 }
             }

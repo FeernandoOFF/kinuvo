@@ -67,13 +67,13 @@ fun compatibleProviders(keys: ProviderKeys, configs: CustomProviderStore, attach
 
 private fun keyAccount(id: String) = "model-key_$id"
 
-/** Accounts of other parts of Kinuvo, whose bare names are no provider's old key. */
+/** Keychain accounts of other parts of Kinuvo, whose bare names are no provider's old key. They write no reference files. */
 private val NON_MODEL_ACCOUNTS = setOf("codex", "protonpass", "1password", "bitwarden", "mcp-oauth")
 
 /** Where an earlier version may have saved [id]'s key; only whether they are blank is ever checked. */
 private fun oldKeys(id: String, keys: ProviderKeys) = listOfNotNull(
     keys.store("custom-$id"), keys.reference("custom-$id"),
-    keys.store(id).takeIf { id !in NON_MODEL_ACCOUNTS }, keys.reference(id).takeIf { id !in NON_MODEL_ACCOUNTS },
+    keys.store(id).takeIf { id !in NON_MODEL_ACCOUNTS }, keys.reference(id),
 )
 
 private suspend fun hasOldKey(id: String, keys: ProviderKeys) = oldKeys(id, keys).any { !it.read().isNullOrBlank() }
