@@ -24,7 +24,7 @@ sealed class TeamError(override val code: String, override val message: String, 
     /** Deciding an Approval takes management access, as in a member's own Session. */
     data object ManagementRequired : TeamError(WireErrorCode.Forbidden, "This action requires management access", buildJsonObject { put("reason", WireErrorReason.Management) })
 
-    companion object : ErrorType<TeamError>("teams", WireErrorCode.NotFound, WireErrorCode.Conflict, WireErrorCode.InvalidParams, WireErrorCode.Forbidden)
+    companion object : ErrorType<TeamError>(TeamError::class, "teams", WireErrorCode.NotFound, WireErrorCode.Conflict, WireErrorCode.InvalidParams, WireErrorCode.Forbidden)
 }
 
 object TeamOperations : OperationFamily<TeamError>(TeamError, since = 9) {

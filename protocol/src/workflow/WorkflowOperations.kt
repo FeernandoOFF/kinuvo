@@ -14,7 +14,7 @@ sealed class WorkflowError(override val code: String, override val message: Stri
     data class Conflict(val reason: String) : WorkflowError(WireErrorCode.Conflict, reason)
     data class Invalid(val reason: String) : WorkflowError(WireErrorCode.InvalidParams, reason)
 
-    companion object : ErrorType<WorkflowError>("workflows", WireErrorCode.NotFound, WireErrorCode.Conflict, WireErrorCode.InvalidParams)
+    companion object : ErrorType<WorkflowError>(WorkflowError::class, "workflows", WireErrorCode.NotFound, WireErrorCode.Conflict, WireErrorCode.InvalidParams)
 }
 
 object WorkflowOperations : OperationFamily<WorkflowError>(WorkflowError, since = 9) {

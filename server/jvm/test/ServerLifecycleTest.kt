@@ -31,6 +31,8 @@ val ServerLifecycleTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 try {
                     assertFailsWith<IllegalArgumentException> { server.start("0.0.0.0", 8787, schedule = false) }
                     assertEquals(1, closes)
+                    assertTrue(java.io.File(home, "kinuvo.db").exists())
+                    assertFalse(java.io.File(home, "kinuvo.db-wal").exists(), "closing the installation closes the database")
                     server.stop()
                     server.stop()
                     assertEquals(1, closes)

@@ -18,7 +18,7 @@ case "$(uname -m)" in
   arm64 | aarch64) arch=arm64 ;;
   *) fail "unsupported architecture $(uname -m)" ;;
 esac
-[ "$os-$arch" = macos-x64 ] && fail "Intel Macs are not supported; run kinuvo.jar from the release with Java 25 instead"
+[ "$os-$arch" = macos-x64 ] && fail "Intel Macs cannot run a Kinuvo Server; connect from the web app to a Server on another machine"
 
 if [ "$(id -u)" = 0 ]; then
   install_dir=${KINUVO_INSTALL_DIR:-/opt/kinuvo}

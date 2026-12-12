@@ -11,6 +11,7 @@ import kinuvo.testing.server.TestServer
 import kinuvo.testing.server.showcase
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.io.files.Path
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
@@ -39,6 +40,9 @@ private val SCENARIOS: Map<String, suspend Scenario.() -> Unit> = mapOf(
         showcase(agent("e2e", "E2E Agent"))
         withoutDefaultAgent()
     },
+    // For the opt-in live-server round trip (see testing/server-testing/test/LiveServerTest.kt): no setup of its
+    // own, so restarting it on the same home never replays Agent or Task creation against existing data.
+    "live" to {},
 )
 
 /** Tools the fixture Workflows call: a lookup that needs no Approval and a send that does. */
@@ -74,13 +78,17 @@ private suspend fun seedWorkflows(server: TestServer) {
     client.close()
 }
 
-/** Usage: `fixture-server [scenario] [--port=N]`; the port defaults to `KINUVO_FIXTURE_PORT`, then 18081. */
+/**
+ * Usage: `fixture-server [scenario] [--port=N] [--home=path]`. The port defaults to `KINUVO_FIXTURE_PORT`, then
+ * 18081; `--port=0` picks any free port. Without `--home`, data is lost when the process exits.
+ */
 fun main(args: Array<String>): Unit = runBlocking {
     val name = args.firstOrNull { !it.startsWith("--") } ?: "chat"
     val scenario = requireNotNull(SCENARIOS[name]) { "Unknown scenario '$name'; choose one of ${SCENARIOS.keys.joinToString()}" }
     val port = args.firstOrNull { it.startsWith("--port=") }?.substringAfter('=')?.toInt()
         ?: System.getenv("KINUVO_FIXTURE_PORT")?.toInt() ?: DEFAULT_PORT
-    val server = TestServer.start(plugins = listOf(FIXTURE_TOOLS), script = {
+    val home = args.firstOrNull { it.startsWith("--home=") }?.substringAfter('=')?.let(::Path)
+    val server = TestServer.start(home = home, plugins = listOf(FIXTURE_TOOLS), script = {
         on("Classify this message") { reply("```json\n{\"urgent\":true,\"customer\":\"Dana Whitfield\",\"reason\":\"Production is down\"}\n```") }
         on("Draft a reply") { reply("Hi Dana, we are on it and will update you within the hour.") }
         on("Deploy") { toolCall("deploy"); reply("Deployed to production.") }
@@ -90,7 +98,7 @@ fun main(args: Array<String>): Unit = runBlocking {
     }, scenario = scenario)
     if (name == "workflows") seedWorkflows(server)
     Runtime.getRuntime().addShutdownHook(Thread { server.close() })
-    val url = server.listen(port)
+    val url = server.listen(if (port == 0) null else port)
     println("Fixture Server '$name' listening on $url")
     var shown = ""
     while (true) {

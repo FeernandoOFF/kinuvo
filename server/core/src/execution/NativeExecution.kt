@@ -11,6 +11,7 @@ import kinuvo.harness.Agent
 import kinuvo.harness.ExecutionDispatch
 import kinuvo.harness.ExecutionInput
 import kinuvo.harness.RunKind
+import kinuvo.harness.admission
 import kinuvo.harness.ToolReports
 import kinuvo.server.AgentRuntime
 import kinuvo.server.Runs
@@ -27,6 +28,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlin.concurrent.Volatile
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -289,6 +291,16 @@ class NativeExecution(
                 // interaction (e.g. an mcp_login Connect) would otherwise outlive the run that was holding it.
                 if (stopped) harness.log.clearIfStopped(p.agent.id, p.session)
                 ran(p.agent, p.session)
+            }, onInterrupted = { runId ->
+                // Shutdown stopped it before its prompt reached the model: its claim is delivered again after a restart.
+                if (inbox.claims(p.session).any { it.message.id == p.message.id }) {
+                    val entries = harness.store.entries(p.agent.id, p.session)
+                    val at = entries.indexOfFirst { it is SessionEntry.RunStarted && it.runId == runId.value }
+                    // Only this attempt's admission, logged right after its start; what others wrote meanwhile stays.
+                    val admitted = p.input.admission()
+                    val positions = if (at < 0) emptySet() else admitted.indices.filter { entries.getOrNull(at + 1 + it)?.withWrittenAt(null) == admitted[it] }.map { at + 1 + it }.toSet()
+                    harness.log.discard(p.agent.id, p.session, positions)
+                }
             }) }
         } catch (e: Exception) { inbox.closeSteering(p.session); throw e }
     }

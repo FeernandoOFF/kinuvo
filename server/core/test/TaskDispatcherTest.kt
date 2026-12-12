@@ -53,7 +53,7 @@ private class TaskDispatcherTestFixture {
             StreamFrame.ToolCallComplete("c1", "tasks", """{"action":"update","id":"$id","status":"done"}"""), StreamFrame.End(),
         ) else flowOf(StreamFrame.TextDelta("On it."), StreamFrame.End())
     }
-    val harness = runBlocking { testRuntime(ServerInstallation.assemble(AgentFiles(home)), modelFactory = { model }) }
+    val harness = runBlocking { testRuntime(ServerInstallation.assemble(AgentFiles(home), database = inMemoryDatabase), modelFactory = { model }) }
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val runs = Runs(harness.log, scope, harness.native)
     val dispatcher = TaskDispatcher(harness, runs, scope)

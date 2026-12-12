@@ -18,6 +18,7 @@ import kinuvo.server.AgentError
 import kinuvo.server.ServerError
 import kinuvo.server.SessionError
 import kinuvo.server.throwing
+import kotlin.concurrent.Volatile
 import kotlin.uuid.Uuid
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
