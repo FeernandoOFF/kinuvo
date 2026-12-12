@@ -6,6 +6,7 @@ import de.infix.testBalloon.framework.core.testSuite
 import io.ktor.utils.io.ByteChannel
 import io.ktor.utils.io.readRemaining
 import io.ktor.utils.io.readUTF8Line
+import io.ktor.utils.io.ByteWriteChannel
 import kinuvo.protocol.WireError
 import kinuvo.protocol.WireErrorCode
 import kinuvo.protocol.operation.Capability
@@ -23,6 +24,7 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -74,10 +76,17 @@ private const val LARGE = 64 * 1024
 private fun TestScope.streams(runtime: ScriptedRuntime, limits: StreamLimits = StreamLimits(heartbeat = 1.days)) =
     Streams(runtime, backgroundScope, limits) { "stream" }
 
+/** A channel whose flushes hang once [stalled], like a client that stopped reading with the socket buffer full. */
+private class Stallable(val inner: ByteChannel = ByteChannel()) : ByteWriteChannel by inner {
+    var stalled = false
+    override suspend fun flush() = if (stalled) awaitCancellation() else inner.flush()
+}
+
 /** Writes [connection] into a fresh channel until it ends; [text] closes the channel and reads what was written. */
 private class Written(scope: CoroutineScope, connection: Connection) {
-    val out = ByteChannel()
-    val job = scope.launch { connection.write(out, "e1", 1.days) }
+    val channel = Stallable()
+    val out = channel.inner
+    val job = scope.launch { connection.write(channel, "e1", 1.days) }
     suspend fun text(): String = coroutineScope {
         val reading = async { out.readRemaining().readString() }
         out.flushAndClose()
@@ -105,9 +114,7 @@ val StreamsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             runtime.revoke()
             advanceTimeBy(5.seconds)
             assertTrue(written.job.isCompleted)
-            val text = written.text()
-            assertTrue(text.count(StreamEvents.Delta) < 50, "the replay went on after revocation")
-            assertEquals(0, text.count(StreamEvents.Closed))
+            assertTrue(written.out.isClosedForWrite, "the stuck response was not aborted")
         }
     }
 
@@ -124,8 +131,7 @@ val StreamsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             advanceTimeBy(5.seconds)
             assertTrue(written.job.isCompleted)
             assertTrue(connection.live.isClosedForReceive)
-            val text = written.text()
-            assertTrue(text.count(StreamEvents.Delta) < 25, "queued events were delivered after revocation")
+            assertTrue(written.out.isClosedForWrite, "the stuck response was not aborted")
             assertNull(streams["stream"])
         }
     }
@@ -160,6 +166,24 @@ val StreamsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             advanceTimeBy(61.seconds)
             assertNull(streams["stream"])
             assertTrue(!runtime.viewOpen && !runtime.watching)
+        }
+    }
+
+    test("a close event that hits backpressure aborts the response after the grace", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            val runtime = ScriptedRuntime()
+            val streams = streams(runtime)
+            val written = Written(backgroundScope, streams.attach(credential, views, null))
+            runtime.push(1)
+            runCurrent()
+            written.channel.stalled = true
+            runtime.revoke()
+            runCurrent()
+            assertTrue(!written.job.isCompleted)
+            advanceTimeBy(2.seconds)
+            assertTrue(written.job.isCompleted)
+            assertTrue(written.out.isClosedForWrite)
+            assertNull(streams["stream"])
         }
     }
 }

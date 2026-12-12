@@ -28,6 +28,7 @@ import kinuvo.protocol.runtime.ViewRequest
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.Uuid
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
@@ -100,8 +101,8 @@ fun Route.httpGateway(admit: suspend ApplicationCall.() -> Boolean = { true }, g
 
 /**
  * Writes this connection to [out] until it ends: the opening, the replay, then live events with a comment every [heartbeat]. Once it
- * ends nothing more is written; a credential that went invalid gets a [StreamEvents.Closed] event, unless a slow client holds the
- * writer mid-event for [STOP_GRACE].
+ * ends nothing more is written; a credential that went invalid gets a [StreamEvents.Closed] event. A client that doesn't take the
+ * last writes within [STOP_GRACE] has its response aborted instead.
  */
 internal suspend fun Connection.write(out: ByteWriteChannel, epoch: String, heartbeat: Duration) = coroutineScope {
     val writing = Mutex()
@@ -124,12 +125,15 @@ internal suspend fun Connection.write(out: ByteWriteChannel, epoch: String, hear
         }
     }
     select { writer.onJoin {}; ended.onAwait {} }
-    val idle = withTimeoutOrNull(STOP_GRACE) { writing.lock() } != null
-    writer.cancelAndJoin()
-    val reason = if (ended.isCompleted) ended.await() else null
-    if (idle) {
-        if (reason != null) out.send(StreamEvents.Closed, reason, null)
-        writing.unlock()
+    val stopped = withTimeoutOrNull(STOP_GRACE) {
+        writing.lock()
+        writer.cancelAndJoin()
+        ended.takeIf { it.isCompleted }?.await()?.let { out.send(StreamEvents.Closed, it, null) }
+        true
+    } ?: false
+    if (!stopped) {
+        writer.cancelAndJoin()
+        out.cancel(CancellationException("The client stopped reading"))
     }
 }
 
