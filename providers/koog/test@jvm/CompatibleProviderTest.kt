@@ -186,6 +186,45 @@ val CompatibleProviderTest by testSuite(testConfig = TestConfig.testScope(false)
             }
         }
 
+        test("removing the saved key mid-request never falls back to the shared key, and another part's bare account isn't an old key", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    val home = temporaryDirectories.create("koog-race").toFile()
+                    File(home, ".env").writeText("OPENAI_COMPATIBLE_API_KEY=shared-env\n")
+                    val files = AgentFiles(Path(home.path))
+                    class Memory(override val name: String, var value: String? = null, var vanishesAfterFirstRead: Boolean = false) : kinuvo.server.plugin.Keychain {
+                        override suspend fun read() = value.also { if (vanishesAfterFirstRead) value = null }
+                        override suspend fun write(token: String) { value = token }
+                        override suspend fun delete() { value = null }
+                    }
+                    val accounts = mutableMapOf<String, Memory>()
+                    fun account(name: String) = accounts.getOrPut(name) { Memory(name) }
+                    val keys = ProviderKeys(files, Secrets()) { name -> account(name) }
+                    val bearers = mutableListOf<String?>()
+                    val engine = MockEngine { request ->
+                        bearers += request.headers[HttpHeaders.Authorization]
+                        respond("""{"data":[{"id":"m"}]}""", headers = headersOf(HttpHeaders.ContentType, "application/json"))
+                    }
+                    fun provider(id: String) = CompatibleProvider(id, ModelProviderConfig(baseUrl = "http://localhost:1/v1", apiKeyRequired = true), keys, null, engine)
+                    try {
+                        account("custom-foo").value = "old-key"
+                        account("model-key_foo").apply { value = "sk-own"; vanishesAfterFirstRead = true }
+                        val foo = provider("foo")
+                        runCatching { foo.models() }
+                        assertTrue(bearers.none { it == "Bearer shared-env" }, "a key removed between reads never lets the shared key in: $bearers")
+                        foo.close()
+
+                        bearers.clear()
+                        account("protonpass").value = "pat-token"
+                        val proton = provider("protonpass")
+                        assertTrue(proton.availability("m").actionable)
+                        proton.models(); proton.close()
+                        assertEquals(listOf<String?>("Bearer shared-env"), bearers)
+                    } finally { home.deleteRecursively() }
+                }
+            }
+        }
+
         test("providers are built from the config that was validated", testConfig = TestConfig.testScope(true)) {
             with(it) {
                 with(it.testScope) {

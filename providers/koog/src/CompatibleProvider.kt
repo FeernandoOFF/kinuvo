@@ -67,15 +67,32 @@ fun compatibleProviders(keys: ProviderKeys, configs: CustomProviderStore, attach
 
 private fun keyAccount(id: String) = "model-key_$id"
 
-/** A custom provider's key, in `model-key_<id>` and nowhere else: no other account is ever read, so a password manager's token or another provider's key can't be sent to its endpoint. */
+/** Accounts of other parts of Kinuvo, whose bare names are no provider's old key. */
+private val NON_MODEL_ACCOUNTS = setOf("codex", "protonpass", "1password", "bitwarden", "mcp-oauth")
+
+/** Where an earlier version may have saved [id]'s key; only whether they are blank is ever checked. */
+private fun oldKeys(id: String, keys: ProviderKeys) = listOfNotNull(
+    keys.store("custom-$id"), keys.reference("custom-$id"),
+    keys.store(id).takeIf { id !in NON_MODEL_ACCOUNTS }, keys.reference(id).takeIf { id !in NON_MODEL_ACCOUNTS },
+)
+
+private suspend fun hasOldKey(id: String, keys: ProviderKeys) = oldKeys(id, keys).any { !it.read().isNullOrBlank() }
+
+/**
+ * A custom provider's key, in `model-key_<id>` and nowhere else: no other account is ever read, so a password manager's
+ * token or another provider's key can't be sent to its endpoint. An earlier version's key was used ahead of the shared
+ * `OPENAI_COMPATIBLE_API_KEY` and isn't reused, so while one is present and none is saved the shared variable mustn't take
+ * its place unnoticed. A provider with its own `apiKeyEnv` keeps it: the owner chose that variable for this provider.
+ */
 private fun customKey(id: String, options: ModelProviderConfig, keys: ProviderKeys): StoredProviderKey =
     StoredProviderKey(keyAccount(id), options.name ?: id, options.apiKeyEnv ?: "OPENAI_COMPATIBLE_API_KEY", keys.secrets,
-        keys.store(keyAccount(id)), keys.reference(keyAccount(id)), { keys.storage.loadEnv() })
+        keys.store(keyAccount(id)), keys.reference(keyAccount(id)), { keys.storage.loadEnv() },
+        allowEnvFallback = { !options.apiKeyRequired || options.apiKeyEnv != null || !hasOldKey(id, keys) })
 
 internal class CompatibleProvider(
     private val configId: String,
     private val options: ModelProviderConfig,
-    keys: ProviderKeys,
+    private val keys: ProviderKeys,
     private val attachments: ((Attachment) -> ByteArray)?,
     engine: HttpClientEngine = providerEngine(),
     private val key: StoredProviderKey = customKey(configId, options, keys),
@@ -83,32 +100,18 @@ internal class CompatibleProvider(
     override val images: ImageGeneration get() = CompatibleImages(http)
     override val id = CUSTOM_PROVIDERS + configId
     override val name = options.name ?: configId
-    private val ownKeys = listOf(keys.store(keyAccount(configId)), keys.reference(keyAccount(configId)))
-    private val oldKeys = listOf(keys.store(configId), keys.store("custom-$configId"), keys.reference(configId), keys.reference("custom-$configId"))
-
-    /**
-     * Whether the owner must enter this provider's key again: an earlier version saved one (which took precedence over the
-     * shared `OPENAI_COMPATIBLE_API_KEY`) and it isn't reused, so the shared variable mustn't take its place unnoticed. Only
-     * whether an old account is non-blank is checked; its value is never read into a request. A provider with its own
-     * `apiKeyEnv` keeps it, since the owner chose that variable for this provider, and so does one with no key setting.
-     */
-    private suspend fun needsReentry() = options.apiKeyRequired && options.apiKeyEnv == null &&
-        ownKeys.none { !it.read().isNullOrBlank() } && oldKeys.any { !it.read().isNullOrBlank() }
-
-    override val apiKey: ProviderApiKey? = if (options.apiKeyRequired) object : ProviderApiKey {
-        override suspend fun status() = key.status().let { if (needsReentry()) it.copy(configured = false) else it }
-        override suspend fun save(value: String) = key.save(value)
-    } else null
+    override val apiKey: ProviderApiKey? = if (options.apiKeyRequired) key else null
     override val definition = PluginDefinition("kinuvo.provider.$configId", name)
     override val providerAdmins get() = listOf(this)
-    private val http = providerHttpClient(endpoint(options.baseUrl.orEmpty()), { if (needsReentry()) null else key.resolve() }, options.apiKeyRequired, engine)
+    private val http = providerHttpClient(endpoint(options.baseUrl.orEmpty()), key::resolve, options.apiKeyRequired, engine)
     private val client = CompatibleClient(KoogHttpClient.fromKtorClient(configId, KotlinLogging.logger(configId), http))
     private val executor = koogExecutor(client)
 
-    override suspend fun availability(model: String) = if (needsReentry())
-        CapabilityState.unavailable("Enter this provider's API key again in Settings → Model providers", "needs_api_key")
-    else if (options.apiKeyRequired && !key.status().configured)
-        CapabilityState.unavailable("Set an API key in Settings → Model providers, or ${options.apiKeyEnv ?: "OPENAI_COMPATIBLE_API_KEY"} on the Server", "needs_api_key") else CapabilityState()
+    override suspend fun availability(model: String) = when {
+        !options.apiKeyRequired || key.status().configured -> CapabilityState()
+        options.apiKeyEnv == null && hasOldKey(configId, keys) -> CapabilityState.unavailable("Enter this provider's API key again in Settings → Model providers", "needs_api_key")
+        else -> CapabilityState.unavailable("Set an API key in Settings → Model providers, or ${options.apiKeyEnv ?: "OPENAI_COMPATIBLE_API_KEY"} on the Server", "needs_api_key")
+    }
 
     override suspend fun models(): List<ModelInfo> {
         if (options.models.isNotEmpty()) return options.models

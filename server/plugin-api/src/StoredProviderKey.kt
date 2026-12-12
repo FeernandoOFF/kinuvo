@@ -13,12 +13,14 @@ class StoredProviderKey(
     private val store: Keychain,
     private val references: Keychain,
     private val env: () -> Map<String, String>,
+    /** Whether the environment may stand in when nothing is saved, asked under the same lock as the read so it can't go stale. */
+    private val allowEnvFallback: suspend () -> Boolean = { true },
 ) : ProviderApiKey {
     private val lock = Mutex()
 
     private suspend fun value() = references.read()?.takeIf { it.isNotBlank() }
         ?: store.read()?.takeIf { it.isNotBlank() }
-        ?: env()[environmentKey]?.takeIf { it.isNotBlank() }
+        ?: env()[environmentKey]?.takeIf { it.isNotBlank() && allowEnvFallback() }
 
     suspend fun resolve(): String? = lock.withLock {
         value()?.let { secrets.expand(it, env(), "Kinuvo: $name") }
@@ -27,7 +29,7 @@ class StoredProviderKey(
     override suspend fun status(): ProviderApiKeyStatus = lock.withLock {
         val reference = references.read()?.takeIf { it.isNotBlank() }
         val stored = if (reference == null) store.read()?.takeIf { it.isNotBlank() } else null
-        val value = reference ?: stored ?: env()[environmentKey]?.takeIf { it.isNotBlank() }
+        val value = reference ?: stored ?: env()[environmentKey]?.takeIf { it.isNotBlank() && allowEnvFallback() }
         ProviderApiKeyStatus(value != null,
             if (reference != null) "${references.name} (reference only)" else if (stored != null) store.name else "$environmentKey in the Server environment or .env",
             reference != null || stored != null, value?.takeIf { SecretReferences.isReference(it) })
