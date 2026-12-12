@@ -1,9 +1,12 @@
+@file:RealTime
+
 package kinuvo.server.storage
 
 import androidx.room.useReaderConnection
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
 import de.infix.testBalloon.framework.core.testSuite
+import kinuvo.testing.RealTime
 import kotlinx.coroutines.Dispatchers
 import java.nio.file.Files
 import kotlin.io.path.ExperimentalPathApi
