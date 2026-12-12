@@ -8,6 +8,8 @@ import kinuvo.protocol.board.TaskError
 import kinuvo.protocol.board.TaskOperations
 import kinuvo.protocol.routine.RoutineError
 import kinuvo.protocol.routine.RoutineOperations
+import kinuvo.protocol.execution.ExecutionError
+import kinuvo.protocol.execution.ExecutionOperations
 import kinuvo.protocol.knowledge.KnowledgeError
 import kinuvo.protocol.knowledge.KnowledgeOperations
 import kinuvo.protocol.knowledge.KnowledgeChange
@@ -238,6 +240,33 @@ val CatalogTest by testSuite {
         )
         assertEquals(VoiceError.descriptor.codes, errors.map { it.code }.toSet())
         assertEquals("No voice model 'm'", errors[7].message)
+    }
+
+    test("execution declares its errors, gates Link and Device apart from management, and retries only what a resend leaves unchanged") {
+        assertEquals(
+            listOf("execution.catalog", "execution.connection.check", "execution.connection.save", "execution.connection.delete", "execution.agent.save", "execution.agent.delete", "execution.snapshot", "execution.resume",
+                "execution.close", "execution.exposure.list", "execution.exposure.grant", "execution.exposure.invite", "execution.exposure.revoke", "execution.remote.discover", "execution.remote.save", "execution.remote.join", "execution.remote.call"),
+            ExecutionOperations.operations.map { it.name },
+        )
+        assertTrue(ExecutionOperations.operations.all { it in Catalog.operations })
+        val descriptors = ExecutionOperations.operations.associate { it.name to it.descriptor }
+        descriptors.values.forEach {
+            assertEquals(ErrorTypeDescriptor("execution", setOf(WireErrorCode.Unavailable, WireErrorCode.Conflict, WireErrorCode.Forbidden, WireErrorCode.InvalidParams, WireErrorCode.NotFound)), it.errors, it.name)
+        }
+        assertEquals(setOf("execution.snapshot", "execution.resume", "execution.close"), descriptors.filterValues { it.capabilities == setOf(Capability.Device) }.keys)
+        assertEquals(setOf("execution.remote.call"), descriptors.filterValues { it.capabilities == setOf(Capability.Link) }.keys)
+        assertTrue(descriptors.filterKeys { it !in setOf("execution.snapshot", "execution.resume", "execution.close", "execution.remote.call") }.all { it.value.capabilities == setOf(Capability.Management) })
+        assertEquals(setOf("execution.catalog", "execution.connection.check", "execution.snapshot", "execution.exposure.list", "execution.remote.discover"), descriptors.filterValues { it.kind == OperationKind.Query }.keys)
+        assertEquals(
+            mapOf("execution.resume" to Retry.Never, "execution.exposure.grant" to Retry.Never, "execution.exposure.invite" to Retry.Never, "execution.remote.join" to Retry.Never, "execution.remote.call" to Retry.Never,
+                "execution.connection.save" to Retry.Idempotent, "execution.connection.delete" to Retry.Idempotent, "execution.agent.save" to Retry.Idempotent, "execution.agent.delete" to Retry.Idempotent,
+                "execution.close" to Retry.Idempotent, "execution.exposure.revoke" to Retry.Idempotent, "execution.remote.save" to Retry.Idempotent),
+            descriptors.filterValues { it.kind == OperationKind.Command }.mapValues { it.value.retry },
+        )
+        assertEquals(setOf("execution.connection.check", "execution.connection.save", "execution.remote.save", "execution.remote.join"), descriptors.filterValues { it.sensitive }.keys)
+        val errors = listOf(ExecutionError.NoRemoteServers, ExecutionError.ConnectionInUse, ExecutionError.AccessRevoked, ExecutionError.Invalid("x"), ExecutionError.NotFound("x"), ExecutionError.Conflict("x"), ExecutionError.Failed("x"))
+        assertEquals(setOf(WireErrorCode.Unavailable, WireErrorCode.Conflict, WireErrorCode.Forbidden, WireErrorCode.InvalidParams, WireErrorCode.NotFound), errors.map { it.code }.toSet())
+        assertTrue(errors.all { it.code in ExecutionError.descriptor.codes })
     }
 
     test("tasks and routines are declared in order, Device reads apart from management") {

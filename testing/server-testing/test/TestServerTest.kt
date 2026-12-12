@@ -1,5 +1,6 @@
 package kinuvo.testing.server
 
+import kinuvo.protocol.execution.ExecutionOperations
 import kinuvo.protocol.provider.ProviderOperations
 import kinuvo.protocol.screen.ScreenOperations
 import de.infix.testBalloon.framework.core.testSuite
@@ -265,12 +266,12 @@ val TestServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         withContext(Dispatchers.Default) {
                             val session = server.startSession(AgentId("ext"), "Start", title = "External run")
                             val client = server.client().also { it.connect() }
-                            assertEquals(true, client.call(Api.ProbeHarnessConnection, harness.connection).readiness.online)
-                            val pending = awaitValue("a pending request", 5.seconds) { client.call(Api.ExecutionSnapshot, ExecutionRef(session.id.value)).pending.takeIf { it.isNotEmpty() } }.single()
+                            assertEquals(true, client.call(ExecutionOperations.CheckConnection, harness.connection).readiness.online)
+                            val pending = awaitValue("a pending request", 5.seconds) { client.call(ExecutionOperations.Snapshot, ExecutionRef(session.id.value)).pending.takeIf { it.isNotEmpty() } }.single()
                             assertIs<PendingInteraction.Questions>(pending)
-                            assertEquals(ExecutionPhase.RequiresAction, client.call(Api.ExecutionSnapshot, ExecutionRef(session.id.value)).phase)
+                            assertEquals(ExecutionPhase.RequiresAction, client.call(ExecutionOperations.Snapshot, ExecutionRef(session.id.value)).phase)
                             assertTrue(client.call(Api.Respond, RespondParams(session.id, pending.id, InteractionAnswer.Questions(emptyMap()))))
-                            awaitCondition("the run to go idle", 5.seconds) { client.call(Api.ExecutionSnapshot, ExecutionRef(session.id.value)).phase == ExecutionPhase.Idle }
+                            awaitCondition("the run to go idle", 5.seconds) { client.call(ExecutionOperations.Snapshot, ExecutionRef(session.id.value)).phase == ExecutionPhase.Idle }
                             val entries = client.call(Api.History, HistoryParams(AgentId("ext"), session.id, 100)).map { it.entry }
                             assertEquals(listOf("Working on Start", "Limit accepted"), entries.filterIsInstance<SessionEntry.AssistantMessage>().map { it.text })
                             assertEquals("External run", client.call(Api.Session, SessionParams(AgentId("ext"), session.id)).title)
@@ -297,7 +298,7 @@ val TestServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                             val client = server.client().also { it.connect() }
                             val session = client.call(Api.Sessions, SessionsParams(AgentId("ext"))).sessions.single()
                             assertEquals("Lost run", session.title)
-                            assertEquals(ExecutionPhase.Lost, client.call(Api.ExecutionSnapshot, ExecutionRef(session.id.value)).phase)
+                            assertEquals(ExecutionPhase.Lost, client.call(ExecutionOperations.Snapshot, ExecutionRef(session.id.value)).phase)
                             val notice = client.call(Api.History, HistoryParams(AgentId("ext"), session.id, 100)).map { it.entry }.filterIsInstance<SessionEntry.Notice>().single()
                             assertEquals("Half an answer", (notice.draft.single() as SessionEntry.AssistantMessage).text)
                             val ended = client.call(Api.History, HistoryParams(AgentId("ext"), session.id, 100)).map { it.entry }.filterIsInstance<SessionEntry.RunEnded>().single()

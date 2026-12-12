@@ -2,6 +2,7 @@
 
 package kinuvo.app
 
+import kinuvo.protocol.execution.ExecutionOperations
 import kinuvo.protocol.provider.ProviderOperations
 import kinuvo.app.ConnectCardTestFixture.ScriptedBrowser
 
@@ -101,7 +102,7 @@ private class ConnectCardTestFixture {
                 Api.Presence.name -> reply(request, Api.Presence, Unit)
                 Api.Agents.name -> reply(request, Api.Agents, listOf(main))
                 ProviderOperations.Models.name -> reply(request, ProviderOperations.Models, ModelsCatalog())
-                Api.ExecutionCatalog.name -> reply(request, Api.ExecutionCatalog, kinuvo.protocol.execution.ExecutionCatalog(emptyList(), emptyList()))
+                ExecutionOperations.Catalog.name -> reply(request, ExecutionOperations.Catalog, kinuvo.protocol.execution.ExecutionCatalog(emptyList(), emptyList()))
                 Api.Session.name -> reply(request, Api.Session, SessionInfo(SessionId("s1"), AgentId("main"), "Connect a service"))
                 Api.Capabilities.name -> reply(request, Api.Capabilities, SessionCapabilities(0, ServerCapabilities("test", features = setOf(ServerFeature.Attachments)), attachments = mapOf("text/plain" to CapabilityState())))
                 Api.Subscribe.name -> {

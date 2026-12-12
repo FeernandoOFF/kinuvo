@@ -1,5 +1,6 @@
 package kinuvo.server
 
+import kinuvo.protocol.execution.ExecutionOperations
 import arrow.core.raise.either
 import kinuvo.protocol.provider.ProviderError
 import kotlinx.serialization.SerializationException
@@ -12,7 +13,10 @@ import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.agent.AgentRef
 import kinuvo.protocol.connection.*
 import kinuvo.protocol.device.*
+import kinuvo.protocol.execution.ExecutionRef
 import kinuvo.protocol.execution.ExposureGrant
+import kinuvo.protocol.execution.JoinRemoteLink
+import kinuvo.protocol.execution.SaveRemoteLink
 import kinuvo.protocol.execution.RemoteExecutionCall
 import kinuvo.server.execution.RemoteLinks
 import kotlinx.serialization.json.JsonObject
@@ -305,19 +309,19 @@ val WireErrorsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertTrue(ask(Api.Presence, presence).ok)
                     assertTrue(ask(KnowledgeOperations.Changes, KnowledgeChangesParams()).ok)
                     assertEquals(management, ask(KnowledgeOperations.Settings, Unit).error)
-                    assertEquals(unknown(Api.RemoteExecution), ask(Api.RemoteExecution, remote).error)
+                    assertEquals(unknown(ExecutionOperations.CallRemote), ask(ExecutionOperations.CallRemote, remote).error)
                     assertEquals(management, ask(nope, Unit).error)
                 }
                 answers(management = true) { ask ->
                     assertTrue(ask(Api.Presence, presence).ok)
                     assertTrue(ask(KnowledgeOperations.Settings, Unit).ok)
                     assertEquals(WireError(WireErrorCode.NotFound, "No change 'missing'"), ask(KnowledgeOperations.Undo, KnowledgeChangeRef("missing")).error)
-                    assertEquals(unknown(Api.RemoteExecution), ask(Api.RemoteExecution, remote).error)
+                    assertEquals(unknown(ExecutionOperations.CallRemote), ask(ExecutionOperations.CallRemote, remote).error)
                     assertEquals(unknown(nope), ask(nope, Unit).error)
                 }
                 answers(management = false, link = true) { ask ->
                     assertTrue(ask(Api.Presence, presence).ok)
-                    assertTrue(ask(Api.RemoteExecution, remote).ok)
+                    assertTrue(ask(ExecutionOperations.CallRemote, remote).ok)
                     assertEquals(restricted, ask(KnowledgeOperations.Changes, KnowledgeChangesParams()).error)
                     assertEquals(restricted, ask(KnowledgeOperations.Settings, Unit).error)
                     assertEquals(restricted, ask(nope, Unit).error)
@@ -377,10 +381,37 @@ val WireErrorsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertEquals(WireError(WireErrorCode.Unavailable, "Browser is unavailable on this Server"), ask(ScreenOperations.List, BrowserOwner(AgentId("test"))).error)
                     assertEquals(WireError(WireErrorCode.Unavailable, "Browser is unavailable on this Server"), ask(ScreenOperations.Control, ScreenControlRequest(browser, 0, true)).error)
                     assertEquals(WireErrorCode.InvalidParams, ask(ScreenOperations.Control, ScreenControlRequest(ScreenRef("other", "x"), 0, true)).error?.code)
-                    assertTrue(ask(Api.SaveHarnessConnection, HarnessConnection("harness", "Harness", ExecutionConnection.Acp(listOf("agent")))).ok)
-                    val registered = ask(Api.RegisterExternalAgent, AgentRegistration(AgentId("managed"), "Managed", "harness", cwd = "/work", remoteAgentId = "test"))
+                    assertTrue(ask(ExecutionOperations.SaveConnection, HarnessConnection("harness", "Harness", ExecutionConnection.Acp(listOf("agent")))).ok)
+                    val registered = ask(ExecutionOperations.SaveAgent, AgentRegistration(AgentId("managed"), "Managed", "harness", cwd = "/work", remoteAgentId = "test"))
                     assertTrue(registered.ok, registered.error.toString())
                     assertEquals(WireError(WireErrorCode.Unavailable, "Browser is managed by this Agent's harness and isn't available in Kinuvo"), ask(ScreenOperations.List, BrowserOwner(AgentId("managed"))).error)
+                }
+            }
+        }
+
+        test("declared execution errors reach the client with their code and message") {
+            with(it) {
+                answers(management = true) { ask ->
+                    val unknown = WireError(WireErrorCode.NotFound, "Unknown Session")
+                    assertEquals(unknown, ask(ExecutionOperations.Snapshot, ExecutionRef("nope")).error)
+                    assertEquals(unknown, ask(ExecutionOperations.Resume, ExecutionRef("nope")).error)
+                    assertEquals(unknown, ask(ExecutionOperations.Close, ExecutionRef("nope")).error)
+                    assertEquals(WireError(WireErrorCode.NotFound, "Link code not found"), ask(ExecutionOperations.Invite, ExecutionRef("nope")).error)
+                    assertEquals(WireErrorCode.InvalidParams, ask(ExecutionOperations.Grant, ExposureGrant("code", emptySet())).error?.code)
+                    assertEquals(WireErrorCode.InvalidParams, ask(ExecutionOperations.SaveConnection, HarnessConnection("harness", "Harness", ExecutionConnection.Acp(emptyList()))).error?.code)
+                    assertEquals(WireError(WireErrorCode.Unavailable, "The built-in harness is not configurable"), ask(ExecutionOperations.SaveConnection, HarnessConnection("harness", "Harness", ExecutionConnection.BuiltIn)).error)
+                    assertEquals(WireError(WireErrorCode.InvalidParams, "Unknown execution connection"), ask(ExecutionOperations.SaveAgent, AgentRegistration(AgentId("managed"), "Managed", "nope", cwd = "/work")).error)
+                    assertEquals(WireErrorCode.InvalidParams, ask(ExecutionOperations.SaveRemote, SaveRemoteLink("source", "ws://127.0.0.1/ws", " ")).error?.code)
+                    val noRemote = WireError(WireErrorCode.Unavailable, "Remote Servers unavailable")
+                    assertEquals(noRemote, ask(ExecutionOperations.DiscoverRemote, ExecutionRef("source")).error)
+                    assertEquals(noRemote, ask(ExecutionOperations.JoinRemote, JoinRemoteLink("source", "invite")).error)
+                    assertTrue(ask(ExecutionOperations.Catalog, Unit).ok)
+                    assertTrue(ask(ExecutionOperations.Grants, Unit).ok)
+                }
+                answers(management = false) { ask ->
+                    assertEquals(WireErrorReason.Management, ask(ExecutionOperations.Catalog, Unit).error?.reason)
+                    assertEquals(WireErrorReason.Management, ask(ExecutionOperations.Grant, ExposureGrant("code", emptySet())).error?.reason)
+                    assertEquals(WireError(WireErrorCode.NotFound, "Unknown Session"), ask(ExecutionOperations.Snapshot, ExecutionRef("nope")).error)
                 }
             }
         }

@@ -4,6 +4,7 @@ import arrow.core.raise.Raise
 import kinuvo.protocol.EventStream
 import kinuvo.protocol.device.DeviceToolKind
 import kinuvo.protocol.device.PairedDeviceInfo
+import kinuvo.protocol.execution.ExecutionError
 import kinuvo.protocol.execution.RemoteExecutionCall
 import kinuvo.protocol.execution.RemoteExecutionResult
 import kinuvo.protocol.push.PushSubscription

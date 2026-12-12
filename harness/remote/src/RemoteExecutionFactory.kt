@@ -64,7 +64,7 @@ class RemoteExecutionFactory(
 
     override suspend fun discover(linkId: String): RemoteExecutionResult {
         val client = connect(linkId)
-        try { return client.call(Api.RemoteExecution, RemoteExecutionCall()) }
+        try { return client.call(ExecutionOperations.CallRemote, RemoteExecutionCall()) }
         finally { client.close() }
     }
 
@@ -83,9 +83,9 @@ class RemoteExecutionFactory(
         try {
             val agentId = requireNotNull(registration.remoteAgentId)
             val previous = state.snapshot().externalSessionId
-            val snapshot = if (previous == null) requireNotNull(client.call(Api.RemoteExecution, RemoteExecutionCall(AgentId(agentId), action = "create")).snapshot)
+            val snapshot = if (previous == null) requireNotNull(client.call(ExecutionOperations.CallRemote, RemoteExecutionCall(AgentId(agentId), action = "create")).snapshot)
             else try {
-                requireNotNull(client.call(Api.RemoteExecution, RemoteExecutionCall(AgentId(agentId), SessionId(previous), "snapshot")).snapshot)
+                requireNotNull(client.call(ExecutionOperations.CallRemote, RemoteExecutionCall(AgentId(agentId), SessionId(previous), "snapshot")).snapshot)
             } catch (e: KinuvoException) {
                 if (e is KinuvoException.Forbidden || e is KinuvoException.NotFound) readiness(config.id, false, "access_revoked")
                 throw IllegalStateException("The source Server no longer grants this Session", e)
@@ -155,7 +155,7 @@ class RemoteExecutionFactory(
                             try {
                                 val observed = commands.withLock { submission }
                                 val snapshot = requireNotNull(withTimeout(10_000) {
-                                    client.call(Api.RemoteExecution, RemoteExecutionCall(AgentId(agentId), sessionId, "snapshot"))
+                                    client.call(ExecutionOperations.CallRemote, RemoteExecutionCall(AgentId(agentId), sessionId, "snapshot"))
                                 }.snapshot)
                                 val phase = commands.withLock {
                                     if (observed != submission) return@withLock null
@@ -183,7 +183,7 @@ class RemoteExecutionFactory(
                     require(input.attachments.isEmpty()) { "Remote attachments are unsupported" }
                     submission++
                     try {
-                        client.call(Api.RemoteExecution, RemoteExecutionCall(AgentId(agentId), sessionId, "send", messageText(input.text, input.inputs), surfaceAction = input.action))
+                        client.call(ExecutionOperations.CallRemote, RemoteExecutionCall(AgentId(agentId), sessionId, "send", messageText(input.text, input.inputs), surfaceAction = input.action))
                     } catch (e: KinuvoException) {
                         when (e) {
                             is KinuvoException.InvalidParams, is KinuvoException.NotFound, is KinuvoException.Forbidden, is KinuvoException.Conflict ->
@@ -194,9 +194,9 @@ class RemoteExecutionFactory(
                     activeTurn = true
                     ExecutionAcceptance()
                 }
-                override suspend fun cancel() { commands.withLock { client.call(Api.RemoteExecution, RemoteExecutionCall(AgentId(agentId), sessionId, "cancel")) } }
+                override suspend fun cancel() { commands.withLock { client.call(ExecutionOperations.CallRemote, RemoteExecutionCall(AgentId(agentId), sessionId, "cancel")) } }
                 override suspend fun respond(requestId: InteractionId, answer: InteractionAnswer): Boolean {
-                    val accepted = client.call(Api.RemoteExecution, RemoteExecutionCall(AgentId(agentId), sessionId, "answer", requestId = requestId, answer = answer)).accepted
+                    val accepted = client.call(ExecutionOperations.CallRemote, RemoteExecutionCall(AgentId(agentId), sessionId, "answer", requestId = requestId, answer = answer)).accepted
                     if (accepted) state.resolve(requestId)
                     return accepted
                 }
@@ -217,9 +217,9 @@ class RemoteExecutionFactory(
         try {
             val agentId = requireNotNull(registration.remoteAgentId)
             val previous = state.snapshot().externalSessionId
-            val snapshot = if (previous == null) requireNotNull(client.call(Api.RemoteExecution, RemoteExecutionCall(AgentId(agentId), action = "create")).snapshot)
+            val snapshot = if (previous == null) requireNotNull(client.call(ExecutionOperations.CallRemote, RemoteExecutionCall(AgentId(agentId), action = "create")).snapshot)
             else try {
-                requireNotNull(client.call(Api.RemoteExecution, RemoteExecutionCall(AgentId(agentId), SessionId(previous), "snapshot")).snapshot)
+                requireNotNull(client.call(ExecutionOperations.CallRemote, RemoteExecutionCall(AgentId(agentId), SessionId(previous), "snapshot")).snapshot)
             } catch (e: KinuvoException) {
                 if (e is KinuvoException.Forbidden || e is KinuvoException.NotFound) readiness(config.id, false, "access_revoked")
                 throw IllegalStateException("The source Server no longer grants this Session", e)
@@ -327,7 +327,7 @@ class RemoteExecutionFactory(
                             val observed = commands.withLock { submission }
                             val snapshot = try {
                                 requireNotNull(withTimeout(10_000) {
-                                    client.call(Api.RemoteExecution, RemoteExecutionCall(AgentId(agentId), sessionId, "snapshot"))
+                                    client.call(ExecutionOperations.CallRemote, RemoteExecutionCall(AgentId(agentId), sessionId, "snapshot"))
                                 }.snapshot)
                             }
                             catch (_: DisconnectedException) { readiness(config.id, false, "host_offline"); null }
@@ -364,7 +364,7 @@ class RemoteExecutionFactory(
                     if (activeTurn) throw ExecutionRejected("The source is already running a turn")
                     submission++
                     try {
-                        client.call(Api.RemoteExecution, RemoteExecutionCall(AgentId(agentId), sessionId, "send", messageText(input.text, input.inputs), surfaceAction = input.action))
+                        client.call(ExecutionOperations.CallRemote, RemoteExecutionCall(AgentId(agentId), sessionId, "send", messageText(input.text, input.inputs), surfaceAction = input.action))
                     } catch (e: KinuvoException) {
                         when (e) {
                             is KinuvoException.InvalidParams, is KinuvoException.NotFound, is KinuvoException.Forbidden, is KinuvoException.Conflict ->
@@ -378,9 +378,9 @@ class RemoteExecutionFactory(
                 }
                 /** The source has no steering channel, so [steering] is left to the runner for the next turn. */
                 override suspend fun submit(input: ExecutionInput, steering: SteeringSource): ExecutionAcceptance = prompt(input)
-                override suspend fun cancel() { commands.withLock { client.call(Api.RemoteExecution, RemoteExecutionCall(AgentId(agentId), sessionId, "cancel")) } }
+                override suspend fun cancel() { commands.withLock { client.call(ExecutionOperations.CallRemote, RemoteExecutionCall(AgentId(agentId), sessionId, "cancel")) } }
                 override suspend fun respond(requestId: InteractionId, answer: InteractionAnswer): Boolean {
-                    val accepted = client.call(Api.RemoteExecution, RemoteExecutionCall(AgentId(agentId), sessionId, "answer", requestId = requestId, answer = answer)).accepted
+                    val accepted = client.call(ExecutionOperations.CallRemote, RemoteExecutionCall(AgentId(agentId), sessionId, "answer", requestId = requestId, answer = answer)).accepted
                     if (accepted) state.resolve(requestId)
                     return accepted
                 }
