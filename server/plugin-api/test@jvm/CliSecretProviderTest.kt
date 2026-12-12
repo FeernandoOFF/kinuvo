@@ -74,6 +74,19 @@ val CliSecretProviderTest by testSuite(testConfig = TestConfig.testScope(false))
             }
         }
 
+        test("a CLI that is there but fails its --version probe is a failed check, only a missing one isn't installed", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    cli.writeText("#!/bin/bash\necho 'broken install' >&2\nexit 3\n")
+                    assertEquals(SecretRefusal.CheckFailed, assertFailsWith<SecretProviderRefused> { provider().connect("tok") }.refusal)
+                    assertEquals(SecretRefusal.CheckFailed.text, provider().status().detail)
+                    cli.delete()
+                    assertEquals(SecretRefusal.CliMissing, assertFailsWith<SecretProviderRefused> { provider().connect("tok") }.refusal)
+                    assertEquals(false, provider().status().installed)
+                }
+            }
+        }
+
         test("a token with a NUL or newline is refused before the CLI runs", testConfig = TestConfig.testScope(true)) {
             with(it) {
                 with(it.testScope) {

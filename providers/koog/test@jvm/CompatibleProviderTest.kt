@@ -92,7 +92,7 @@ val CompatibleProviderTest by testSuite(testConfig = TestConfig.testScope(false)
             }
         }
 
-        test("a password manager's token is never moved into a custom provider or sent as its bearer", testConfig = TestConfig.testScope(true)) {
+        test("model keys never share an account with a password manager's token or another provider's key", testConfig = TestConfig.testScope(true)) {
             with(it) {
                 with(it.testScope) {
                     val home = temporaryDirectories.create("koog-token").toFile()
@@ -103,36 +103,46 @@ val CompatibleProviderTest by testSuite(testConfig = TestConfig.testScope(false)
                         override suspend fun delete() { value = null }
                     }
                     val accounts = mutableMapOf<String, Memory>()
-                    val keys = ProviderKeys(files, Secrets()) { account -> accounts.getOrPut(account) { Memory(account) } }
+                    fun account(name: String) = accounts.getOrPut(name) { Memory(name) }
+                    val keys = ProviderKeys(files, Secrets()) { name -> account(name) }
                     val bearers = mutableListOf<String?>()
                     val engine = MockEngine { request ->
                         bearers += request.headers[HttpHeaders.Authorization]
                         respond("""{"data":[{"id":"m"}]}""", headers = headersOf(HttpHeaders.ContentType, "application/json"))
                     }
-                    suspend fun models(id: String) = CompatibleProvider(id, ModelProviderConfig(baseUrl = "http://localhost:1/v1", apiKeyRequired = false), keys, null, engine).also { it.models(); it.close() }
+                    fun provider(id: String, required: Boolean = false) = CompatibleProvider(id, ModelProviderConfig(baseUrl = "http://localhost:1/v1", apiKeyRequired = required), keys, null, engine)
+                    suspend fun models(id: String) = provider(id).also { it.models(); it.close() }
                     try {
-                        accounts.getOrPut("bitwarden") { Memory("bitwarden") }.value = "0.bitwarden-token"
-                        accounts.getOrPut("1password") { Memory("1password") }.value = "ops_onepassword-token"
+                        account("bitwarden").value = "0.bitwarden-token"
+                        account("1password").value = "ops_onepassword-token"
                         models("bitwarden"); models("1password")
                         assertEquals(listOf<String?>(null, null), bearers)
-                        assertEquals("0.bitwarden-token", accounts.getValue("bitwarden").value)
-                        assertEquals("ops_onepassword-token", accounts.getValue("1password").value)
-                        assertNull(accounts["custom-bitwarden"]?.value)
-                        assertNull(accounts["custom-1password"]?.value)
+                        assertEquals("0.bitwarden-token", account("bitwarden").value)
+                        assertEquals("ops_onepassword-token", account("1password").value)
 
                         bearers.clear()
-                        accounts.getValue("bitwarden").value = null
-                        accounts.getOrPut("custom-bitwarden") { Memory("custom-bitwarden") }.value = "0.moved-earlier"
+                        account("custom-bitwarden").value = "0.moved-earlier"
+                        models("custom-bitwarden")
                         models("bitwarden")
+                        assertEquals(listOf<String?>(null, null), bearers, "a token in another provider's account is never a bearer")
+                        assertEquals("0.moved-earlier", account("custom-bitwarden").value)
+                        assertEquals("0.bitwarden-token", account("bitwarden").value)
+
+                        bearers.clear()
+                        account("bitwarden").value = null
+                        models("bitwarden")
+                        assertNull(account("bitwarden").value, "reading a model key never restores a disconnected token")
+                        assertEquals("0.moved-earlier", account("custom-bitwarden").value)
                         assertEquals(listOf<String?>(null), bearers)
-                        assertEquals("0.moved-earlier", accounts.getValue("bitwarden").value)
-                        assertNull(accounts.getValue("custom-bitwarden").value)
 
                         bearers.clear()
-                        accounts.getValue("custom-bitwarden").value = "sk-own-key"
-                        models("bitwarden")
-                        assertEquals(listOf<String?>("Bearer sk-own-key"), bearers)
-                        assertEquals("0.moved-earlier", accounts.getValue("bitwarden").value)
+                        account("bitwarden").value = "0.new-token"
+                        val own = provider("bitwarden", required = true)
+                        own.apiKey!!.save("0.valid-model-key")
+                        own.models(); own.close()
+                        assertEquals(listOf<String?>("Bearer 0.valid-model-key"), bearers)
+                        assertEquals("0.new-token", account("bitwarden").value)
+                        assertEquals("0.moved-earlier", account("custom-bitwarden").value)
                     } finally { home.deleteRecursively() }
                 }
             }

@@ -99,12 +99,14 @@ abstract class CliSecretProvider(
     /** Runs `[cli] --version`. */
     protected open suspend fun probe(): ProcessOutput = runProcess(listOf(cli, "--version"))
 
-    /** Whether [cli] runs; a probe that fails or times out is a refused check, not an internal error. */
+    /** Whether [cli] exists; one that is there but fails or times out is a refused check, not a missing CLI. */
     private suspend fun installed(): Boolean = try {
-        probe().ok
+        probe().ok || refuse(SecretRefusal.CheckFailed)
     } catch (_: IOException) {
         false
     } catch (e: CancellationException) {
+        throw e
+    } catch (e: SecretProviderRefused) {
         throw e
     } catch (_: Exception) {
         refuse(SecretRefusal.CheckFailed)

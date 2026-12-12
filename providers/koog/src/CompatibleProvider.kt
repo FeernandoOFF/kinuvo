@@ -64,40 +64,29 @@ fun compatibleProviders(keys: ProviderKeys, configs: CustomProviderStore, attach
     return CompatibleEndpoints(keys, configs, attachments)
 }
 
-/** A custom provider's key, apart from built-in providers' keys; one saved under its bare ID before is moved on first read. */
+/**
+ * A custom provider's key, apart from built-in providers' keys; one saved under its bare ID before is moved on first read.
+ * Model keys never share an account with anything else: IDs Kinuvo keeps its own secrets under (the password managers'
+ * tokens among them) use `custom_<id>`, which no ID can produce, and neither they nor IDs starting `custom-`, whose bare
+ * account is another provider's, read or move a legacy key. `openai`'s key is shared with the built-in provider, so it's copied.
+ */
 private fun customKey(configId: String, options: ModelProviderConfig, keys: ProviderKeys): StoredProviderKey {
     fun store(account: String) = keys.store(account)
     fun reference(account: String) = keys.reference(account)
-    val account = "custom-$configId"
-    // Other parts of Kinuvo keep their own secrets under these names, including the password managers' tokens; `openai`'s key is shared with the built-in provider, so it's copied.
-    val legacy = configId !in NON_MODEL_ACCOUNTS
+    val reserved = configId in NON_MODEL_ACCOUNTS
+    val account = if (reserved) "custom_$configId" else "custom-$configId"
+    val legacy = !reserved && !configId.startsWith("custom-")
     val shared = configId == "openai"
-    val misplaced = PASSWORD_MANAGER_TOKEN_PREFIX[configId]
     return StoredProviderKey(account, options.name ?: configId, options.apiKeyEnv ?: "OPENAI_COMPATIBLE_API_KEY", keys.secrets,
-        MovedKeychain(store(account), store(configId).takeIf { legacy }, shared, misplaced?.let { store(configId) to it }), MovedKeychain(reference(account), reference(configId).takeIf { legacy }, shared),
+        MovedKeychain(store(account), store(configId).takeIf { legacy }, shared), MovedKeychain(reference(account), reference(configId).takeIf { legacy }, shared),
         { keys.storage.loadEnv() })
 }
 
 private val NON_MODEL_ACCOUNTS = setOf("codex", "protonpass", "1password", "bitwarden", "mcp-oauth")
 
-/** The start of a password manager's token, to put back one an earlier version moved into a custom provider with its ID. */
-private val PASSWORD_MANAGER_TOKEN_PREFIX = mapOf("bitwarden" to "0.", "1password" to "ops_")
-
-private class MovedKeychain(private val current: Keychain, private val legacy: Keychain?, private val shared: Boolean, private val misplaced: Pair<Keychain, String>? = null) : Keychain {
+private class MovedKeychain(private val current: Keychain, private val legacy: Keychain?, private val shared: Boolean) : Keychain {
     override val name get() = current.name
-    override suspend fun read(): String? {
-        restoreMisplaced()
-        return moved()
-    }
-
-    private suspend fun restoreMisplaced() {
-        val (home, prefix) = misplaced ?: return
-        val value = current.read()?.takeIf { it.startsWith(prefix) } ?: return
-        if (home.read().isNullOrBlank()) home.write(value)
-        if (home.read() == value) current.delete()
-    }
-
-    private suspend fun moved() = current.read()?.takeIf { it.isNotBlank() && misplaced?.let { (_, prefix) -> !it.startsWith(prefix) } != false }
+    override suspend fun read() = current.read()?.takeIf { it.isNotBlank() }
         ?: legacy?.read()?.takeIf { it.isNotBlank() }?.also { if (current.read().isNullOrBlank()) current.write(it); if (!shared) legacy.delete() }
     override suspend fun write(token: String) = current.write(token)
     override suspend fun delete() { current.delete(); if (!shared) legacy?.delete() }
