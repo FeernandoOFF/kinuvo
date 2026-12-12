@@ -8,6 +8,7 @@ import kotlinx.serialization.SerializationStrategy
 import kotlinx.serialization.serializerOrNull
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kinuvo.protocol.KnownEnumSet
 import kinuvo.protocol.ProtocolJson
 import kotlin.reflect.KClass
 import kotlinx.serialization.descriptors.PolymorphicKind
@@ -30,7 +31,8 @@ sealed interface TypeShape {
     /** Any JSON, or a type only known at runtime. */
     @Serializable @SerialName("json") data object Json : TypeShape
     @Serializable @SerialName("ref") data class Ref(val name: String) : TypeShape
-    @Serializable @SerialName("list") data class ListOf(val element: TypeShape) : TypeShape
+    /** With [dropsUnknown], readers drop elements they don't know instead of failing. */
+    @Serializable @SerialName("list") data class ListOf(val element: TypeShape, val dropsUnknown: Boolean = false) : TypeShape
     @Serializable @SerialName("map") data class MapOf(val key: TypeShape, val value: TypeShape) : TypeShape
     @Serializable @SerialName("nullable") data class Nullable(val of: TypeShape) : TypeShape
 }
@@ -118,7 +120,7 @@ private fun shapeOf(nullable: SerialDescriptor, definitions: Definitions): TypeS
             PrimitiveKind.BYTE, PrimitiveKind.SHORT, PrimitiveKind.INT, PrimitiveKind.LONG -> TypeShape.Integer
             PrimitiveKind.FLOAT, PrimitiveKind.DOUBLE -> TypeShape.Decimal
             PrimitiveKind.CHAR, PrimitiveKind.STRING -> TypeShape.Text
-            StructureKind.LIST -> TypeShape.ListOf(shapeOf(descriptor.getElementDescriptor(0), definitions))
+            StructureKind.LIST -> TypeShape.ListOf(shapeOf(descriptor.getElementDescriptor(0), definitions), dropsUnknown = name == KnownEnumSet.SERIAL_NAME)
             StructureKind.MAP -> TypeShape.MapOf(shapeOf(descriptor.getElementDescriptor(0), definitions), shapeOf(descriptor.getElementDescriptor(1), definitions))
             SerialKind.ENUM, StructureKind.CLASS, StructureKind.OBJECT, PolymorphicKind.SEALED -> {
                 val key = definitions.key(descriptor) ?: definitions.claim(descriptor).also { key ->
