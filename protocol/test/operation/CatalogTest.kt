@@ -23,6 +23,8 @@ import kinuvo.protocol.artifact.ArtifactOperations
 import kinuvo.protocol.team.TeamError
 import kinuvo.protocol.team.TeamId
 import kinuvo.protocol.team.TeamOperations
+import kinuvo.protocol.voice.VoiceError
+import kinuvo.protocol.voice.VoiceOperations
 import kinuvo.protocol.workflow.WorkflowError
 import kinuvo.protocol.workflow.WorkflowOperations
 import kotlinx.serialization.SerialName
@@ -127,6 +129,42 @@ val CatalogTest by testSuite {
         val errors = listOf(ScreenError.NoComputer("x"), ScreenError.NoAgent(AgentId("x")), ScreenError.NoSubscription, ScreenError.Conflict("x"), ScreenError.BrowserUnavailable, ScreenError.BrowserDisabled, ScreenError.BrowserManaged, ScreenError.NoTab("x"), ScreenError.Invalid("x"))
         assertEquals(setOf(WireErrorCode.NotFound, WireErrorCode.Conflict, WireErrorCode.Unavailable, WireErrorCode.InvalidParams), errors.map { it.code }.toSet())
         assertTrue(errors.all { it.code in ScreenError.descriptor.codes })
+    }
+
+    test("voice splits Device speech and calls from Management models, and declares its retry semantics") {
+        assertEquals(
+            listOf(
+                "voice.models", "voice.download", "voice.cancelDownload", "voice.remove", "voice.select", "voice.language", "voice.setup", "voice.transcribe", "voice.synthesize", "voice.cancel",
+                "voice.live.settings", "voice.live.save", "voice.call.start", "voice.call.peer", "voice.call.pause", "voice.call.resume", "voice.call.end",
+            ),
+            VoiceOperations.operations.map { it.name },
+        )
+        assertEquals(listOf("voice.call.update"), VoiceOperations.events.map { it.name })
+        assertEquals(setOf(Capability.Device), VoiceOperations.events.single().capabilities)
+        assertTrue(VoiceOperations.operations.all { it in Catalog.operations })
+        val descriptors = VoiceOperations.operations.associate { it.name to it.descriptor }
+        descriptors.values.forEach {
+            assertEquals(ErrorTypeDescriptor("voice", setOf(WireErrorCode.NotFound, WireErrorCode.Conflict, WireErrorCode.Unavailable, WireErrorCode.InvalidParams)), it.errors, it.name)
+        }
+        assertEquals(
+            setOf("voice.models", "voice.download", "voice.cancelDownload", "voice.remove", "voice.select", "voice.language", "voice.live.save"),
+            descriptors.filterValues { it.capabilities == setOf(Capability.Management) }.keys,
+        )
+        assertEquals(
+            descriptors.keys - descriptors.filterValues { it.capabilities == setOf(Capability.Management) }.keys,
+            descriptors.filterValues { it.capabilities == setOf(Capability.Device) }.keys,
+        )
+        assertEquals(setOf("voice.models", "voice.setup", "voice.live.settings"), descriptors.filterValues { it.kind == OperationKind.Query }.keys)
+        assertEquals(
+            (descriptors.keys - setOf("voice.models", "voice.setup", "voice.live.settings")).associateWith { Retry.Idempotent } + mapOf("voice.download" to Retry.Never, "voice.call.start" to Retry.Never),
+            descriptors.filterValues { it.kind == OperationKind.Command }.mapValues { it.value.retry },
+        )
+        val errors = listOf(
+            VoiceError.NoDownloads, VoiceError.NoTranscription, VoiceError.NoSynthesis, VoiceError.NoLiveVoice, VoiceError.RequestActive, VoiceError.CallActive,
+            VoiceError.NoAgent(AgentId("x")), VoiceError.NoModel("m"), VoiceError.CallFailed("x"), VoiceError.Conflict("x"), VoiceError.Invalid("x"),
+        )
+        assertEquals(VoiceError.descriptor.codes, errors.map { it.code }.toSet())
+        assertEquals("No voice model 'm'", errors[7].message)
     }
 
     test("tasks and routines are declared in order, Device reads apart from management") {

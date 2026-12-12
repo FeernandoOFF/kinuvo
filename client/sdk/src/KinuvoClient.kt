@@ -244,7 +244,7 @@ class KinuvoClient(
         ws.send(Frame.Event(type.name, ProtocolJson.encodeToJsonElement(type.payload, payload), 0))
     }
 
-    fun <T> events(type: EventType<T>): Flow<T> =
+    fun <T> events(type: EventStream<T>): Flow<T> =
         _events.filter { it.event == type.name }.map { ProtocolJson.decodeFromJsonElement(type.payload, it.payload) }
 
     fun close() {
@@ -272,11 +272,11 @@ class KinuvoClient(
             ws.send(frame)
             deferred.await()
         } catch (e: CancellationException) {
-            if (method == Api.Transcribe || method == Api.Synthesize) withContext(NonCancellable) {
+            if (method == VoiceOperations.Transcribe || method == VoiceOperations.Synthesize) withContext(NonCancellable) {
                 withTimeoutOrNull(5_000) {
                     if (session === ws) runCatching {
-                        ws.send(Frame.Request("$id:cancel", Api.CancelVoice.name,
-                            ProtocolJson.encodeToJsonElement(Api.CancelVoice.params, CancelVoiceParams(id))))
+                        ws.send(Frame.Request("$id:cancel", VoiceOperations.Cancel.name,
+                            ProtocolJson.encodeToJsonElement(VoiceOperations.Cancel.params, CancelVoiceParams(id))))
                     }
                 }
             }

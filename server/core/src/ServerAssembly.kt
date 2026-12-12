@@ -21,7 +21,7 @@ internal interface ServerHub {
     val capabilities: ServerCapabilities
     val scheduling: Boolean
     val sequence: Long
-    fun <T> broadcast(type: EventType<T>, payload: T)
+    fun <T> broadcast(type: EventStream<T>, payload: T)
     fun changedCapabilities()
     suspend fun notifyVoice(sessionId: SessionId, text: String)
 }
