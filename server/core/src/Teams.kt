@@ -2,7 +2,6 @@ package kinuvo.server
 
 import arrow.core.raise.Raise
 import arrow.core.raise.context.raise
-import kinuvo.protocol.WireErrorCode
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.agent.AgentInfo
 import kinuvo.protocol.approval.*
@@ -17,11 +16,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonObject
 import kotlin.uuid.Uuid
-
-sealed class TeamError(override val code: String, override val message: String) : ServerError {
-    data class Missing(val id: TeamId) : TeamError(WireErrorCode.NotFound, "No Team '$id'")
-    data object Busy : TeamError(WireErrorCode.Conflict, "The Team is running")
-}
 
 class Teams internal constructor(
     private val harness: AgentRuntime,
@@ -70,18 +64,23 @@ class Teams internal constructor(
     context(_: Raise<TeamError>)
     suspend fun get(id: TeamId) = lock.withLock { snapshot(find(id)) }
 
+    context(_: Raise<TeamError>)
     private suspend fun validate(spec: TeamSpec) {
-        require(spec.name.isNotBlank() && spec.name.length <= 120)
-        require(spec.members.isNotEmpty() && spec.members.size <= 16 && spec.members.distinct() == spec.members)
-        require(spec.defaultMember == null || spec.defaultMember in spec.members)
+        if (spec.name.isBlank() || spec.name.length > 120) raise(TeamError.Invalid("A Team name has 1 to 120 characters"))
+        if (spec.members.isEmpty() || spec.members.size > 16 || spec.members.distinct() != spec.members) raise(TeamError.Invalid("A Team has 1 to 16 different members"))
+        if (spec.defaultMember != null && spec.defaultMember !in spec.members) raise(TeamError.Invalid("The default member must be a member"))
         val agents = agents().map { it.id }
-        spec.members.forEach { require(it in agents) { "Unknown Agent '$it'" } }
+        spec.members.forEach { if (it !in agents) raise(TeamError.Invalid("Unknown Agent '$it'")) }
     }
+
+    context(_: Raise<TeamError>)
+    private suspend fun open(id: AgentId): SessionInfo =
+        try { dispatch.create(id) } catch (e: ServerException) { if (e.error is AgentError.NotFound) raise(TeamError.AgentMissing(id)) else throw e }
 
     context(_: Raise<TeamError>)
     suspend fun create(spec: TeamSpec): TeamSnapshot = lock.withLock {
         validate(spec)
-        val members = spec.members.map { TeamMember(it, dispatch.create(it).id) }
+        val members = spec.members.map { TeamMember(it, open(it).id) }
         val team = Team(TeamId(Uuid.random().toString()), spec.name.trim(), members, spec.defaultMember ?: spec.members.first())
         members.forEach { harness.store.append(it.agentId, it.sessionId, SessionEntry.Details(teamId = team.id)) }
         harness.store.saveTeam(team)
@@ -94,7 +93,7 @@ class Teams internal constructor(
         if (p.id in turns) raise(TeamError.Busy)
         validate(p.spec)
         val before = find(p.id)
-        val members = p.spec.members.map { id -> before.members.firstOrNull { it.agentId == id } ?: TeamMember(id, dispatch.create(id).id).also {
+        val members = p.spec.members.map { id -> before.members.firstOrNull { it.agentId == id } ?: TeamMember(id, open(id).id).also {
             harness.store.append(id, it.sessionId, SessionEntry.Details(teamId = p.id))
         } }
         val team = before.copy(name = p.spec.name.trim(), members = members, defaultMember = p.spec.defaultMember ?: members.first().agentId)
@@ -127,7 +126,7 @@ class Teams internal constructor(
 
     context(_: Raise<TeamError>)
     suspend fun send(p: TeamSendParams) = lock.withLock {
-        require(p.text.isNotBlank())
+        if (p.text.isBlank()) raise(TeamError.Invalid("Write a message"))
         if (p.id in turns) raise(TeamError.Busy)
         val team = find(p.id)
         val targets = mentions(team, p.text)
@@ -195,11 +194,11 @@ class Teams internal constructor(
     context(_: Raise<TeamError>)
     suspend fun stop(id: TeamId) { lock.withLock { find(id); turns[id]?.job?.cancel() } }
     /** Answers a member's interaction; an Approval needs a [management] Device, as in the member's own Session. */
-    context(_: Raise<TeamError>, _: Raise<AccessError>)
+    context(_: Raise<TeamError>)
     suspend fun respond(p: TeamRespondParams, deviceId: String? = null, management: Boolean = true): Boolean {
         val pending = lock.withLock { find(p.id); turns[p.id]?.pending?.get(p.requestId) } ?: return false
         val approving = p.answer is InteractionAnswer.Approval || pending.interaction is PendingInteraction.Approval || pending.interaction is PendingInteraction.HarnessApproval
-        if (!management && approving) raise(AccessError.ManagementRequired)
+        if (!management && approving) raise(TeamError.ManagementRequired)
         return dispatch.answer(RespondParams(pending.sessionId, p.requestId, p.answer, deviceId))
     }
 
