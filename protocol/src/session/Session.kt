@@ -81,12 +81,46 @@ enum class SessionStatus { Idle, Running, Waiting }
 /** One page of an Agent's Sessions, newest first. The first page includes the [settledCount] of settled non-favorite chats and, for chat listings, all [favorites]. */
 @Serializable
 data class SessionPage(val sessions: List<SessionInfo>, val hasMore: Boolean, val favorites: List<SessionInfo> = emptyList(), val settledCount: Int = 0) {
-    /** This page after [change], a [SessionOperations.Sessions] delta: an existing Session is replaced, a new one comes first. */
-    fun with(change: SessionInfo): SessionPage {
-        val index = sessions.indexOfFirst { it.id == change.id }
-        return copy(sessions = if (index < 0) listOf(change) + sessions else sessions.toMutableList().also { it[index] = change },
-            favorites = favorites.map { if (it.id == change.id) change else it })
+    /** This page after a [SessionOperations.Sessions] delta. */
+    fun apply(changes: List<SessionPageChange>): SessionPage = changes.fold(this) { page, change ->
+        when (change) {
+            is SessionPageChange.Put -> page.copy(sessions = page.sessions.filter { it.id != change.session.id }.toMutableList().apply { add(change.index.coerceAtMost(size), change.session) })
+            is SessionPageChange.Remove -> page.copy(sessions = page.sessions.filter { it.id != change.id })
+            is SessionPageChange.Summary -> page.copy(sessions = page.sessions.take(change.size), hasMore = change.hasMore, settledCount = change.settledCount)
+            is SessionPageChange.Favorites -> page.copy(favorites = change.favorites)
+        }
     }
+
+    /** The changes that turn this page into [next], so `apply(diff(next)) == next`; null when they are equal. */
+    fun diff(next: SessionPage): List<SessionPageChange>? {
+        if (next == this) return null
+        val kept = next.sessions.map { it.id }.toSet()
+        val changes = mutableListOf<SessionPageChange>()
+        val working = sessions.filter { it.id in kept }.toMutableList()
+        sessions.filter { it.id !in kept }.forEach { changes += SessionPageChange.Remove(it.id) }
+        next.sessions.forEachIndexed { index, session ->
+            if (working.getOrNull(index) != session) {
+                changes += SessionPageChange.Put(session, index)
+                working.removeAll { it.id == session.id }
+                working.add(index.coerceAtMost(working.size), session)
+            }
+        }
+        if (working.size != next.sessions.size || hasMore != next.hasMore || settledCount != next.settledCount) changes += SessionPageChange.Summary(next.sessions.size, next.hasMore, next.settledCount)
+        if (favorites != next.favorites) changes += SessionPageChange.Favorites(next.favorites)
+        return changes
+    }
+}
+
+/** One step of a [SessionOperations.Sessions] delta. */
+@Serializable
+sealed interface SessionPageChange {
+    /** Puts [session] at [index], moving it if it was elsewhere on the page. */
+    @Serializable @SerialName("put") data class Put(val session: SessionInfo, val index: Int) : SessionPageChange
+    /** A Session left the page: deleted, hidden, or no longer among the chats. */
+    @Serializable @SerialName("remove") data class Remove(val id: SessionId) : SessionPageChange
+    /** The page keeps its first [size] Sessions, with these aggregates. */
+    @Serializable @SerialName("summary") data class Summary(val size: Int, val hasMore: Boolean, val settledCount: Int) : SessionPageChange
+    @Serializable @SerialName("favorites") data class Favorites(val favorites: List<SessionInfo>) : SessionPageChange
 }
 
 @Serializable
