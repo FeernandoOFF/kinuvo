@@ -170,7 +170,7 @@ class TestServer private constructor(
             val files = AgentFiles(directory)
             files.saveKnowledgeConfig(files.knowledgeConfig().copy(reflection = false))
             val modelScript = ModelScript().apply(script)
-            val dependencies = ServerInstallation.assemble(files, plugins = plugins, modelSources = { plugins.filterIsInstance<FakeModels>().flatMap { it.modelSources } }, userHome = directory)
+            val dependencies = ServerInstallation.assemble(files, plugins = plugins, modelSources = { plugins.filterIsInstance<FakeModels>().flatMap { it.modelSources } }, userHome = directory, database = inMemoryDatabase)
             val prompts = PromptLog()
             val models = { plugins.filterIsInstance<FakeModels>().flatMap { it.modelSources } }
             fun model(): AgentModel = modelScript.model.let { m -> if (modelDelayMillis <= 0) m else m.copy(executor = DelayedExecutor(m.executor, modelDelayMillis)) }

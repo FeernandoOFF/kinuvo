@@ -1,0 +1,23 @@
+name: Record screenshot goldens
+
+# Manual only: renders client/ui's e2e flows with -Pkinuvo.screens.record=true on ubuntu (CI's source of truth for
+# font rendering) and uploads the goldens as an artifact. Download it and commit its contents under
+# client/ui/test@jvm/screens/ to update or add goldens for assertScreenshot. See client/AGENTS.md.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  record-screens:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/fetch-libs
+      - uses: ./.github/actions/setup-gradle
+      - run: ./gradlew :client:ui:jvmTest --tests 'kinuvo.ui.e2e.*' -Pkinuvo.screens.record=true --console=plain
+      - uses: actions/upload-artifact@v4
+        with:
+          name: screenshot-goldens
+          path: client/ui/test@jvm/screens

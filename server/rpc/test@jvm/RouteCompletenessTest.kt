@@ -6,6 +6,8 @@ import de.infix.testBalloon.framework.core.testScope
 
 import kinuvo.protocol.Api
 import kinuvo.protocol.Method
+import kinuvo.protocol.operation.Catalog
+import kinuvo.server.Requirement
 import kinuvo.server.ServerRuntime
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -14,7 +16,7 @@ import kotlin.test.assertTrue
 private class RouteCompletenessTestFixture {
     val declared = Api::class.java.declaredFields
         .filter { Method::class.java.isAssignableFrom(it.type) }
-        .map { field -> field.isAccessible = true; (field.get(Api) as Method<*, *>).name }
+        .map { field -> field.isAccessible = true; (field.get(Api) as Method<*, *>).name } + Catalog.operations.map { it.name }
 
     /** Requests the Server sends to a Device, which answers them. */
     val sentToDevices = setOf(Api.DeviceRead.name, Api.ComputerAct.name)
@@ -32,6 +34,13 @@ val RouteCompletenessTest by testSuite(testConfig = TestConfig.testScope(false))
                 assertEquals(emptySet(), routed.intersect(handled), "Methods both routed and handled by the runtime")
                 assertEquals(emptySet(), routed.intersect(sentToDevices), "Methods the Server sends, routed as requests to it")
                 assertEquals(emptySet(), (routed + handled) - declared.toSet(), "Routes for methods Api doesn't declare")
+            }
+        }
+
+        test("every catalog operation is bound with its declared capabilities") {
+            with(it) {
+                val routes = serverRoutes()
+                Catalog.operations.forEach { op -> assertEquals(Requirement.all(op.capabilities), routes.requirement(op.name), op.name) }
             }
         }
 

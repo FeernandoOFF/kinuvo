@@ -14,3 +14,15 @@ dependencies {
     testImplementation(libs.turbine)
     testImplementation(libs.kotlinx.coroutines.test)
 }
+
+// ArchitectureTest and DeterminismTest read source files directly from every module with
+// Konsist.scopeFromExternalDirectory(), which Gradle otherwise can't see: declare those files (and
+// the determinism baseline) as test inputs so edits to them aren't masked by a cached test result.
+tasks.test {
+    val moduleRoots = listOf("apps", "client", "gateways", "harness", "libs", "plugins", "protocol", "providers", "server", "testing")
+    inputs.files(fileTree(rootProject.rootDir) {
+        moduleRoots.forEach { include("$it/**/*.kt") }
+        exclude("**/build/**")
+    }).withPropertyName("architectureAndDeterminismSources").withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.file(file("test/determinism-baseline.txt")).withPropertyName("determinismBaseline").withPathSensitivity(PathSensitivity.RELATIVE)
+}

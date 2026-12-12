@@ -1,5 +1,6 @@
 package kinuvo.server
 
+import arrow.core.raise.Raise
 import kinuvo.harness.Agent
 import kinuvo.harness.AgentConfig
 import kinuvo.harness.AgentDoc
@@ -81,6 +82,7 @@ internal class RuntimeFixture(plugins: List<ServerPlugin> = emptyList(), private
         override suspend fun saveTasksSettings(s: TasksSettings, secretUpdates: Map<String, SecretUpdate>): TasksSetup = error("Not used")
         override suspend fun taskProviderLists(ref: TaskProviderRef): List<TaskListInfo> = error("Not used")
         override fun knowledgeSetup() = KnowledgeSetup(KnowledgeSettings(), "", emptyList())
+        context(_: Raise<KnowledgeError>)
         override fun saveKnowledgeSettings(s: KnowledgeSettings): KnowledgeSetup = error("Not used")
         override suspend fun testKnowledge(s: KnowledgeSettings): KnowledgeTestResult = error("Not used")
         override fun serviceSetup(kind: ServiceKind) = ServiceSetup(kind, ServiceSettings(push = push), emptyList())

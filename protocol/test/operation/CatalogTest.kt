@@ -1,0 +1,144 @@
+package kinuvo.protocol.operation
+
+import de.infix.testBalloon.framework.core.testSuite
+import kinuvo.protocol.ProtocolJson
+import kinuvo.protocol.ProtocolVersion
+import kinuvo.protocol.WireErrorCode
+import kinuvo.protocol.knowledge.KnowledgeError
+import kinuvo.protocol.knowledge.KnowledgeOperations
+import kinuvo.protocol.knowledge.KnowledgeChange
+import kinuvo.protocol.knowledge.NoteRef
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.nullable
+import kotlinx.serialization.builtins.serializer
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
+
+val CatalogTest by testSuite {
+    test("operation names are unique") {
+        val names = Catalog.operations.map { it.name }
+        assertEquals(emptyList(), names.groupBy { it }.filterValues { it.size > 1 }.keys.toList())
+    }
+
+    test("every operation declares a capability and an error type") {
+        Catalog.operations.forEach {
+            assertTrue(it.capabilities.isNotEmpty(), "${it.name} declares no capability")
+            assertTrue(it.errors.name.isNotBlank() && it.errors.descriptor.codes.isNotEmpty(), "${it.name} declares no error codes")
+            assertTrue(it.since in 1..ProtocolVersion.Current, "${it.name} since ${it.since}")
+        }
+    }
+
+    test("commands declare retry semantics and queries don't") {
+        Catalog.descriptors.forEach {
+            when (it.kind) {
+                OperationKind.Command -> assertTrue(it.retry != null, "${it.name} has no retry semantics")
+                else -> assertEquals(null, it.retry, it.name)
+            }
+        }
+    }
+
+    test("families list their operations in declaration order") {
+        assertEquals(
+            listOf("knowledge.search", "knowledge.get", "knowledge.changes", "knowledge.undo", "knowledge.settings", "knowledge.saveSettings", "knowledge.test"),
+            KnowledgeOperations.operations.map { it.name },
+        )
+        assertTrue(KnowledgeOperations.operations.all { it in Catalog.operations })
+    }
+
+    test("a declared error carries a code of its type") {
+        assertEquals(WireErrorCode.NotFound, KnowledgeError.NoteNotFound("x").code)
+        assertTrue(KnowledgeError.NoteNotFound("x").code in KnowledgeError.descriptor.codes)
+    }
+
+    test("descriptors are data") {
+        val serializer = ListSerializer(OperationDescriptor.serializer())
+        val json = ProtocolJson.encodeToString(serializer, Catalog.descriptors)
+        assertEquals(Catalog.descriptors, ProtocolJson.decodeFromString(serializer, json))
+        val undo = KnowledgeOperations.Undo.descriptor
+        assertEquals(OperationKind.Command, undo.kind)
+        assertEquals(setOf(Capability.Management), undo.capabilities)
+        assertEquals(ErrorTypeDescriptor("knowledge", setOf(WireErrorCode.NotFound, WireErrorCode.Conflict, WireErrorCode.InvalidParams)), undo.errors)
+        assertEquals(Retry.Idempotent, undo.retry)
+    }
+
+    test("unary payloads describe params and result") {
+        val get = assertIs<Payloads.Unary>(KnowledgeOperations.GetNote.descriptor.payloads)
+        assertEquals(PayloadDescriptor(TypeShape.Ref(NoteRef.serializer().descriptor.serialName),
+            mapOf(NoteRef.serializer().descriptor.serialName to TypeDefinition.Object(listOf(Field("ref", TypeShape.Text))))), get.params)
+        val changes = assertIs<Payloads.Unary>(KnowledgeOperations.Changes.descriptor.payloads).result
+        val change = KnowledgeChange.serializer().descriptor.serialName
+        assertEquals(TypeShape.ListOf(TypeShape.Ref(change)), changes.root)
+        val fields = assertIs<TypeDefinition.Object>(changes.definitions[change]).fields.associateBy { it.name }
+        assertEquals(Field("at", TypeShape.Integer), fields["at"])
+        assertEquals(Field("agentId", TypeShape.Nullable(TypeShape.Text), optional = true), fields["agentId"])
+        assertEquals(TypeShape.Json, fields["undo"]?.shape)
+        val unit = assertIs<Payloads.Unary>(KnowledgeOperations.Settings.descriptor.payloads).params
+        assertEquals(TypeDefinition.Object(), unit.definitions[(unit.root as TypeShape.Ref).name])
+    }
+
+    test("every kind carries its own payload slots") {
+        val descriptors = Probes.operations.associate { it.name to it.descriptor }
+        assertIs<Payloads.View>(descriptors.getValue("probe.watch").payloads).also { assertEquals(TypeShape.ListOf(TypeShape.Text), it.delta.root) }
+        assertIs<Payloads.Run>(descriptors.getValue("probe.run").payloads).also { assertEquals(TypeShape.Ref(Shape.serializer().descriptor.serialName), it.event.root) }
+        assertIs<Payloads.DeviceCall>(descriptors.getValue("probe.read").payloads).also { assertEquals(TypeShape.Flag, it.reply.root) }
+        assertEquals(listOf("probe.changed"), Probes.events.map { it.name })
+        assertEquals(TypeShape.Nullable(TypeShape.Integer), Probes.Changed.descriptor.payload.root)
+        assertFailsWith<IllegalArgumentException> { descriptors.getValue("probe.read").copy(kind = OperationKind.Query) }
+    }
+
+    test("each instantiation of a generic type gets its own definition") {
+        val payload = Boxes.serializer().descriptor.toPayload()
+        val box = Box.serializer(String.serializer()).descriptor.serialName
+        val fields = assertIs<TypeDefinition.Object>(payload.definitions[Boxes.serializer().descriptor.serialName]).fields.associate { it.name to it.shape }
+        assertEquals(TypeShape.Ref(box), fields["text"])
+        assertEquals(fields["text"], fields["again"])
+        val shapes = listOf("text", "number", "texts", "numbers").map { name ->
+            val ref = assertIs<TypeShape.Ref>(fields[name])
+            assertIs<TypeDefinition.Object>(payload.definitions[ref.name]).fields.single().shape
+        }
+        assertEquals(listOf(TypeShape.Text, TypeShape.Integer, TypeShape.ListOf(TypeShape.Text), TypeShape.ListOf(TypeShape.Integer)), shapes)
+        assertEquals(4, fields.values.toSet().size)
+    }
+
+    test("recursive and sealed types stay finite") {
+        val payload = Shape.serializer().descriptor.toPayload()
+        val shape = Shape.serializer().descriptor.serialName
+        val group = Shape.Group.serializer().descriptor.serialName
+        val dot = Shape.Dot.serializer().descriptor.serialName
+        assertEquals(TypeDefinition.Union(listOf(Variant("dot", TypeShape.Ref(dot)), Variant("group", TypeShape.Ref(group)))), payload.definitions[shape])
+        assertEquals(TypeDefinition.Object(listOf(Field("parts", TypeShape.ListOf(TypeShape.Ref(shape))))), payload.definitions[group])
+        assertEquals(TypeDefinition.Enumeration(listOf("Red", "Blue")), payload.definitions[Tint.serializer().descriptor.serialName])
+        val json = ProtocolJson.encodeToString(PayloadDescriptor.serializer(), payload)
+        assertEquals(payload, ProtocolJson.decodeFromString(PayloadDescriptor.serializer(), json))
+    }
+}
+
+@Serializable private enum class Tint { Red, Blue }
+
+@Serializable private data class Box<T>(val value: T)
+
+@Serializable private data class Boxes(val text: Box<String>, val number: Box<Int>, val again: Box<String>, val texts: Box<List<String>>, val numbers: Box<List<Int>>)
+
+@Serializable
+private sealed interface Shape {
+    @Serializable @SerialName("dot") data class Dot(val tint: Tint) : Shape
+    @Serializable @SerialName("group") data class Group(val parts: List<Shape>) : Shape
+}
+
+private data object ProbeError : OperationError {
+    override val code = WireErrorCode.NotFound
+    override val message = "No probe"
+}
+
+private object ProbeErrors : ErrorType<ProbeError>("probe", WireErrorCode.NotFound)
+
+private object Probes : OperationFamily<ProbeError>(ProbeErrors, since = ProtocolVersion.Current) {
+    val Watch = view("probe.watch", String.serializer(), ListSerializer(String.serializer()), ListSerializer(String.serializer()), Capability.Device)
+    val Stream = run("probe.run", String.serializer(), Shape.serializer(), Capability.Device)
+    val Read = deviceCall("probe.read", String.serializer(), Boolean.serializer(), Capability.Device)
+    val Changed = event("probe.changed", Int.serializer().nullable, Capability.Device)
+}

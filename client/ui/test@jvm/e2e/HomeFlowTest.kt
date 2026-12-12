@@ -6,6 +6,7 @@ import de.infix.testBalloon.framework.core.testScope
 
 import kinuvo.protocol.Api
 import kinuvo.protocol.board.TaskStatus
+import kinuvo.protocol.knowledge.KnowledgeOperations
 import kotlin.test.assertEquals
 
 val HomeFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
@@ -18,7 +19,7 @@ val HomeFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
             openHome()
             tap("Board")
             await("Plan mobile tests")
-            screenshot("board")
+            assertScreenshot("board")
             tap("New task")
             tap("Renew passport")
             type("New mobile task")
@@ -38,6 +39,16 @@ val HomeFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
         }
     }
 
+    test("board in dark mode") {
+        appTest("board-dark", dark = true, scenario = { task("Plan mobile tests") }) {
+            pair()
+            openHome()
+            tap("Board")
+            await("Plan mobile tests")
+            assertScreenshot("board")
+        }
+    }
+
     test("knowledge searches and follows links") {
         appTest("knowledge", scenario = {
             note("human", "Fernando", "Maintains Kinuvo and Mockstro.")
@@ -46,14 +57,14 @@ val HomeFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
             pair()
             openHome()
             tap("Knowledge")
-            screenshot("knowledge")
+            assertScreenshot("knowledge")
             tap("Search people, projects, places…")
             type("Missing")
-            requestsAtLeast(Api.KnowledgeSearch)
+            requestsAtLeast(KnowledgeOperations.Search)
             await("No matches.")
             clear()
             type("Kinuvo")
-            requestsAtLeast(Api.KnowledgeSearch, 2)
+            requestsAtLeast(KnowledgeOperations.Search, 2)
             await("Kinuvo project")
             screenshot("knowledge-search")
             tap("Kinuvo project")
@@ -63,10 +74,10 @@ val HomeFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
             await("Maintains Kinuvo and Mockstro.")
             tap("Back")
             await("Kinuvo project")
-            requestsAtLeast(Api.KnowledgeChanges)
-            requestsAtLeast(Api.KnowledgeSearch, 2)
-            requests(Api.KnowledgeNote, 2)
-            assertEquals(setOf("Missing", "Kinuvo"), server.spy.params(Api.KnowledgeSearch).map { it.query }.toSet())
+            requestsAtLeast(KnowledgeOperations.Changes)
+            requestsAtLeast(KnowledgeOperations.Search, 2)
+            requests(KnowledgeOperations.GetNote, 2)
+            assertEquals(setOf("Missing", "Kinuvo"), server.spy.params(KnowledgeOperations.Search).map { it.query }.toSet())
         }
     }
 }

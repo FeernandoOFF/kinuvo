@@ -3,7 +3,7 @@ package kinuvo.client
 import arrow.core.Either
 import arrow.core.left
 import arrow.core.right
-import kinuvo.protocol.Method
+import kinuvo.protocol.RequestType
 import kinuvo.protocol.WireError
 import kinuvo.protocol.WireErrorCode
 import kinuvo.protocol.WireErrorReason
@@ -64,7 +64,7 @@ fun KinuvoException.toError(): KinuvoError = when (this) {
 }
 
 /** Like [KinuvoClient.call], but a Server error or a closed connection is a [KinuvoError] value instead of an exception. */
-suspend fun <P, R> KinuvoClient.request(method: Method<P, R>, params: P): Either<KinuvoError, R> =
+suspend fun <P, R> KinuvoClient.request(method: RequestType<P, R>, params: P): Either<KinuvoError, R> =
     try { call(method, params).right() }
     catch (e: KinuvoException) { e.toError().left() }
     catch (e: DisconnectedException) { KinuvoError.Disconnected(e.message.orEmpty()).left() }

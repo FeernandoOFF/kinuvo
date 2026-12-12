@@ -20,6 +20,10 @@ import kinuvo.server.plugin.writeAtomically
 import kinuvo.protocol.session.SessionEntry
 import kinuvo.protocol.reflection.ReflectionResult
 import kinuvo.protocol.knowledge.KnowledgeChange
+import kinuvo.protocol.knowledge.KnowledgeError
+import arrow.core.left
+import arrow.core.right
+import arrow.core.raise.either
 import kinuvo.protocol.knowledge.KnowledgeSchema
 import kinuvo.protocol.knowledge.Note
 import kinuvo.protocol.knowledge.NoteProperty
@@ -191,7 +195,7 @@ val KnowledgeTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertEquals("Hello", source.read(ana.ref)!!.body)
                     assertNull(other.read(ana.ref))
                     assertEquals(source.scope, k.changes().first().scope)
-                    assertFailsWith<IllegalStateException> { k.undo(k.changes().first().id) }
+                    assertEquals(KnowledgeError.Moved.left(), k.tryUndo(k.changes().first().id))
 
                     var folder = root
                     val dynamic = MarkdownKnowledgeSource { folder }
@@ -226,12 +230,15 @@ val KnowledgeTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     knowledge.update("Sam", body = listOf(BodyEdit.Append("Likes chess")))
                     val (appended, created) = knowledge.changes()
                     assertEquals("Sam: Likes chess", appended.summary)
-                    assertFailsWith<IllegalStateException> { knowledge.undo(created.id) }
-                    knowledge.undo(appended.id)
+                    assertFailsWith<IllegalStateException> { knowledge.tryUndo(created.id) }
+                    knowledge.tryUndo(appended.id)
                     assertEquals("", knowledge.find("Sam")!!.body)
-                    knowledge.undo(created.id)
+                    knowledge.tryUndo(created.id)
                     assertNull(knowledge.find("Sam"))
                     assertTrue(knowledge.changes().all { it.undone })
+                    assertEquals(appended.copy(undone = true).right(), knowledge.tryUndo(appended.id))
+                    assertEquals(KnowledgeError.ChangeNotFound("missing").left(), knowledge.tryUndo("missing"))
+                    assertNull(knowledge.find("Sam"))
                 }
             }
         }
@@ -261,9 +268,9 @@ val KnowledgeTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     k.create("person", "Ana")
                     k.update("Ana", body = listOf(BodyEdit.Append("Hello")))
                     val change = k.changes().first()
-                    assertFailsWith<IllegalStateException> { k.undo(change.id) }
+                    assertFailsWith<IllegalStateException> { k.tryUndo(change.id) }
                     assertEquals("", k.find("Ana")!!.body)
-                    assertTrue(k.undo(change.id).undone)
+                    assertTrue(k.tryUndo(change.id).getOrNull()!!.undone)
                 }
             }
         }
@@ -314,3 +321,5 @@ val KnowledgeTest by testSuite(testConfig = TestConfig.testScope(false)) {
         }
     }
 }
+
+private suspend fun Knowledge.tryUndo(id: String) = either { undo(id) }

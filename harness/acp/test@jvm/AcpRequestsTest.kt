@@ -10,6 +10,9 @@ import kinuvo.protocol.execution.*
 import kinuvo.protocol.session.SessionId
 import kinuvo.harness.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.*
 import kotlin.test.*
 
@@ -45,20 +48,22 @@ val AcpRequestsTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
         test("cancellation releases waiters and keeps next turn usable") {
             with(it) {
-                val state = ExecutionState(SessionId("s"))
+                val snapshots = MutableStateFlow<ExecutionSnapshot?>(null)
+                val state = ExecutionState(SessionId("s"), changed = { snapshots.value = it })
                 val broker = ExecutionBroker(state)
                 val owner = AcpRequests(broker)
                 val prompt = AcpPrompt(PendingInteraction.HarnessApproval(InteractionId("source"), "Run?", null, listOf(ExternalApprovalOption("yes", "Allow", "allow_once"))))
+                suspend fun asked() = snapshots.filterNotNull().first { it.pending.isNotEmpty() }.pending.single().id
                 val first = async { owner.ask(prompt) }
-                withTimeout(1000) { while (state.snapshot().pending.isEmpty()) yield() }
-                val old = state.snapshot().pending.single().id
+                val old = asked()
                 owner.cancel()
+                // cancel() ends the waiting ask; its caller completes once it resumes.
+                first.join()
                 assertTrue(first.isCancelled)
                 assertTrue(state.snapshot().pending.isEmpty())
                 assertFalse(broker.answer(old, JsonNull))
                 val second = async { owner.ask(prompt) }
-                withTimeout(1000) { while (state.snapshot().pending.isEmpty()) yield() }
-                assertTrue(broker.answer(state.snapshot().pending.single().id, JsonNull))
+                assertTrue(broker.answer(asked(), JsonNull))
                 assertEquals(JsonNull, second.await())
             }
         }

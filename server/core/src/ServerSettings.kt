@@ -1,5 +1,6 @@
 package kinuvo.server
 
+import arrow.core.raise.Raise
 import kinuvo.server.plugin.Notifier
 import kinuvo.server.plugin.WebSearch
 import kinuvo.protocol.board.*
@@ -29,6 +30,7 @@ interface ServerSettings {
     /** Every list of [ref]'s provider, with its draft settings when given. */
     suspend fun taskProviderLists(ref: TaskProviderRef): List<TaskListInfo>
     fun knowledgeSetup(): KnowledgeSetup
+    context(_: Raise<KnowledgeError>)
     fun saveKnowledgeSettings(s: KnowledgeSettings): KnowledgeSetup
     suspend fun testKnowledge(s: KnowledgeSettings): KnowledgeTestResult
     fun serviceSetup(kind: ServiceKind): ServiceSetup

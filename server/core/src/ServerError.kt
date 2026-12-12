@@ -11,6 +11,7 @@ import kinuvo.protocol.WireErrorCode
 import kinuvo.protocol.WireErrorReason
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.connection.ProtocolRange
+import kinuvo.protocol.operation.OperationError
 import kinuvo.protocol.session.SessionId
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.buildJsonObject
@@ -19,12 +20,8 @@ import kotlinx.serialization.json.put
 /** The shown text of a refusal that needs management access. */
 const val MANAGEMENT_REQUIRED = "This action requires management access"
 
-/** An expected failure of a request. Services raise one per feature; the route registry sends it as a [WireError] with its [code]. */
-interface ServerError {
-    val code: String
-    val message: String
-    val data: JsonElement? get() = null
-}
+/** An expected failure of a request. Services raise one per feature; the route registry sends it as a [WireError] with its code. */
+typealias ServerError = OperationError
 
 fun ServerError.toWireError() = WireError(code, message, data)
 
@@ -99,10 +96,6 @@ sealed class VoiceError(override val code: String, override val message: String)
 
 sealed class ProviderError(override val code: String, override val message: String) : ServerError {
     data object NoCustomEndpoints : ProviderError(WireErrorCode.Unavailable, "Custom providers are unavailable on this Server")
-}
-
-sealed class KnowledgeError(override val code: String, override val message: String) : ServerError {
-    data class NoteNotFound(val ref: String) : KnowledgeError(WireErrorCode.NotFound, "No note '$ref'")
 }
 
 sealed class ExecutionError(override val code: String, override val message: String) : ServerError {

@@ -1,0 +1,31 @@
+name: Live server
+
+# Opt-in only: boots the real Server as a separate process (testing/fixture-server) and talks to it over a real
+# WebSocket. Never part of the default pull_request/push suites; see testing/server-testing/test/LiveServerTest.kt
+# and docs/local-testing.md.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 5 * * *'
+
+permissions:
+  contents: read
+
+jobs:
+  live-server:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/fetch-libs
+      - uses: ./.github/actions/setup-gradle
+      - run: ./gradlew :testing:fixture-server:installDist --console=plain
+      - env:
+          KINUVO_LIVE_SERVER: '1'
+        run: ./gradlew :testing:server-testing:test --tests 'kinuvo.testing.server.LiveServerTest*' --console=plain
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-server-test-report
+          path: testing/server-testing/build/reports/tests
+          if-no-files-found: ignore
