@@ -1,5 +1,6 @@
 package kinuvo.server
 
+import kinuvo.protocol.execution.ExecutionOperations
 import kinuvo.testing.testNow
 
 import de.infix.testBalloon.framework.core.testSuite
@@ -625,8 +626,8 @@ val SubAgentsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val routeTable = serverRoutes()
                 val cancelOnSend = object : Routes by routeTable {
                     override suspend fun dispatch(call: Call, request: Frame.Request): Frame.Response {
-                        if (request.method != Api.RemoteExecution.name) return routeTable.dispatch(call, request)
-                        val input = ProtocolJson.decodeFromJsonElement(Api.RemoteExecution.params, request.params)
+                        if (request.method != ExecutionOperations.CallRemote.name) return routeTable.dispatch(call, request)
+                        val input = ProtocolJson.decodeFromJsonElement(ExecutionOperations.CallRemote.params, request.params)
                         if (input.action == "send") sourceSending.complete(Unit)
                         if (input.action == "snapshot" && sourceSending.isCompleted) sourceSession.await()
                         if (input.action == "snapshot" && holdSnapshot.isCompleted) {
@@ -660,10 +661,10 @@ val SubAgentsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     lateinit var agent: Agent
                     TestServer.start(scenario = { agent = agent("work") { it.copy(approvals = "full") } }).use { server ->
                         val client = server.client(); client.connect()
-                        client.call(Api.SaveRemoteLink, SaveRemoteLink("source", "ws://127.0.0.1:$port/ws", token))
-                        client.call(Api.SaveHarnessConnection, HarnessConnection("remote", "Remote", ExecutionConnection.Remote("source")))
+                        client.call(ExecutionOperations.SaveRemote, SaveRemoteLink("source", "ws://127.0.0.1:$port/ws", token))
+                        client.call(ExecutionOperations.SaveConnection, HarnessConnection("remote", "Remote", ExecutionConnection.Remote("source")))
                         val alias = AgentId("alias")
-                        client.call(Api.RegisterExternalAgent, AgentRegistration(alias, "Alias", "remote", remoteAgentId = fixture.agent.id.value))
+                        client.call(ExecutionOperations.SaveAgent, AgentRegistration(alias, "Alias", "remote", remoteAgentId = fixture.agent.id.value))
                         val parent = server.startSession(agent.id)
                         val children = server.harness.subAgents!!
                         val child = value { children.spawn(agent.id, parent.id, ToolCallId("remote"), alias, "work") }

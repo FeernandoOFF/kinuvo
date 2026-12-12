@@ -47,19 +47,6 @@ sealed class SessionError(override val code: String, override val message: Strin
     data object CannotResume : SessionError(WireErrorCode.Conflict, "This Session cannot resume")
 }
 
-sealed class ExecutionError(override val code: String, override val message: String) : ServerError {
-    data object NoRemoteServers : ExecutionError(WireErrorCode.Unavailable, "Remote Servers unavailable")
-    data object ConnectionInUse : ExecutionError(WireErrorCode.Conflict, "Connection has live Sessions")
-    data object AgentInUse : ExecutionError(WireErrorCode.Conflict, "Agent has live Sessions")
-    data object NativeAgentId : ExecutionError(WireErrorCode.Conflict, "Agent ID belongs to a native Agent")
-    data object TunnelOff : ExecutionError(WireErrorCode.Unavailable, "Turn on Tailcat sharing to invite another Server")
-    data object TunnelUnsupported : ExecutionError(WireErrorCode.Unavailable, "This Server cannot link through Tailcat")
-    data object AlreadyLinked : ExecutionError(WireErrorCode.Conflict, "Another Server is already linked through this link code; make the link code again to replace it")
-    data object AccessRevoked : ExecutionError(WireErrorCode.Forbidden, "Remote access revoked")
-    data object NotExposed : ExecutionError(WireErrorCode.Forbidden, "Agent is not exposed")
-    data object NotGranted : ExecutionError(WireErrorCode.Forbidden, "Session does not belong to this execution grant")
-}
-
 /** Who may make a request; a refusal that needs management access says so in its data. */
 sealed class AccessError(override val code: String, override val message: String, override val data: JsonElement? = null) : ServerError {
     data object ManagementRequired : AccessError(WireErrorCode.Forbidden, MANAGEMENT_REQUIRED, buildJsonObject { put("reason", WireErrorReason.Management) })

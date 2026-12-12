@@ -6,7 +6,6 @@ import kinuvo.protocol.execution.*
 import kinuvo.protocol.surface.*
 import arrow.core.raise.Raise
 import arrow.core.raise.context.raise
-import kinuvo.server.ExecutionError
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 

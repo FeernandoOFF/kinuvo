@@ -345,9 +345,9 @@ class SessionRepository(private val notifications: Notifications, internal val c
             }
         }
 
-    suspend fun resume(sessionId: SessionId) = call { it.call(Api.ResumeExecution, ExecutionRef(sessionId.value)) }
+    suspend fun resume(sessionId: SessionId) = call { it.call(ExecutionOperations.Resume, ExecutionRef(sessionId.value)) }
 
-    suspend fun close(sessionId: SessionId) = call { it.call(Api.CloseExecution, ExecutionRef(sessionId.value)) }
+    suspend fun close(sessionId: SessionId) = call { it.call(ExecutionOperations.Close, ExecutionRef(sessionId.value)) }
 
     /** Answers the pending request [requestId]; false when another Device answered first or it is gone. */
     suspend fun respond(sessionId: SessionId, requestId: InteractionId, answer: InteractionAnswer): Boolean =

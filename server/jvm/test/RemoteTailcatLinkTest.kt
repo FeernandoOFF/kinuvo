@@ -98,52 +98,52 @@ val RemoteTailcatLinkTest by testSuite(testConfig = TestConfig.testScope(false))
                         val origin = manager(source, sourcePort)
                         val destination = manager(local, local.start("127.0.0.1", 0, schedule = false))
                         val grant = ExposureGrant("studio", setOf(AgentId("default")))
-                        origin.call(Api.GrantExecution, grant)
+                        origin.call(ExecutionOperations.Grant, grant)
                         assertFalse(ServerFeature.LinkInvite in source.runtime.capabilities.features)
-                        assertFails { origin.call(Api.InviteExecution, ExecutionRef("studio")) }
+                        assertFails { origin.call(ExecutionOperations.Invite, ExecutionRef("studio")) }
                         assertTrue(ServerFeature.LinkJoin in local.runtime.capabilities.features)
                         assertFalse(ServerFeature.LinkJoin in source.runtime.capabilities.features)
 
                         source.shareTailcat(true)
                         assertTrue(ServerFeature.LinkInvite in source.runtime.capabilities.features)
-                        assertFails { origin.call(Api.InviteExecution, ExecutionRef("missing")) }
-                        val invite = origin.call(Api.InviteExecution, ExecutionRef("studio"))
+                        assertFails { origin.call(ExecutionOperations.Invite, ExecutionRef("missing")) }
+                        val invite = origin.call(ExecutionOperations.Invite, ExecutionRef("studio"))
                         assertTrue(invite.link.startsWith("kinuvo://link?tailcat="))
                         assertNull(source.runtime.remoteLinks.grant("studio")!!.phone)
 
-                        assertFails { destination.call(Api.SaveRemoteLink, SaveRemoteLink("x", "tailcat:abc", "token")) }
+                        assertFails { destination.call(ExecutionOperations.SaveRemote, SaveRemoteLink("x", "tailcat:abc", "token")) }
                         forwarder.payload = """{"code":"123456"}"""
-                        val wrong = assertFails { destination.call(Api.JoinRemote, JoinRemoteLink("studio-source", invite.invite)) }
+                        val wrong = assertFails { destination.call(ExecutionOperations.JoinRemote, JoinRemoteLink("studio-source", invite.invite)) }
                         assertContains(wrong.message.orEmpty(), "pairs a Device")
-                        assertFails { destination.call(Api.JoinRemote, JoinRemoteLink("studio-source", "https://example.com")) }
+                        assertFails { destination.call(ExecutionOperations.JoinRemote, JoinRemoteLink("studio-source", "https://example.com")) }
                         forwarder.payload = null
 
-                        destination.call(Api.JoinRemote, JoinRemoteLink("studio-source", invite.link))
-                        assertEquals(listOf("default"), destination.call(Api.DiscoverRemote, ExecutionRef("studio-source")).agents.map { it.id.value })
+                        destination.call(ExecutionOperations.JoinRemote, JoinRemoteLink("studio-source", invite.link))
+                        assertEquals(listOf("default"), destination.call(ExecutionOperations.DiscoverRemote, ExecutionRef("studio-source")).agents.map { it.id.value })
                         assertEquals(PHONE, source.runtime.remoteLinks.grant("studio")!!.phone)
                         assertTrue(forwarder.opened > 0)
-                        val error = assertFails { origin.call(Api.InviteExecution, ExecutionRef("studio")) }
+                        val error = assertFails { origin.call(ExecutionOperations.Invite, ExecutionRef("studio")) }
                         assertContains(error.message.orEmpty(), "already linked")
 
-                        origin.call(Api.GrantExecution, grant)
+                        origin.call(ExecutionOperations.Grant, grant)
                         assertEquals(listOf(PHONE), serving.tunnel!!.revoked)
                         assertNull(source.runtime.remoteLinks.grant("studio")!!.phone)
 
-                        val again = origin.call(Api.InviteExecution, ExecutionRef("studio"))
-                        destination.call(Api.JoinRemote, JoinRemoteLink("studio-source", again.invite))
-                        destination.call(Api.DiscoverRemote, ExecutionRef("studio-source"))
+                        val again = origin.call(ExecutionOperations.Invite, ExecutionRef("studio"))
+                        destination.call(ExecutionOperations.JoinRemote, JoinRemoteLink("studio-source", again.invite))
+                        destination.call(ExecutionOperations.DiscoverRemote, ExecutionRef("studio-source"))
                         assertEquals(PHONE, source.runtime.remoteLinks.grant("studio")!!.phone)
-                        origin.call(Api.RevokeExecution, ExecutionRef("studio"))
+                        origin.call(ExecutionOperations.Revoke, ExecutionRef("studio"))
                         assertEquals(listOf(PHONE, PHONE), serving.tunnel!!.revoked)
-                        assertEquals(emptyList(), origin.call(Api.ExecutionGrants, Unit))
+                        assertEquals(emptyList(), origin.call(ExecutionOperations.Grants, Unit))
 
-                        origin.call(Api.GrantExecution, grant)
-                        val last = origin.call(Api.InviteExecution, ExecutionRef("studio"))
-                        destination.call(Api.JoinRemote, JoinRemoteLink("studio-source", last.invite))
-                        destination.call(Api.DiscoverRemote, ExecutionRef("studio-source"))
+                        origin.call(ExecutionOperations.Grant, grant)
+                        val last = origin.call(ExecutionOperations.Invite, ExecutionRef("studio"))
+                        destination.call(ExecutionOperations.JoinRemote, JoinRemoteLink("studio-source", last.invite))
+                        destination.call(ExecutionOperations.DiscoverRemote, ExecutionRef("studio-source"))
                         source.shareTailcat(false)
                         assertFalse(ServerFeature.LinkInvite in source.runtime.capabilities.features)
-                        origin.call(Api.RevokeExecution, ExecutionRef("studio"))
+                        origin.call(ExecutionOperations.Revoke, ExecutionRef("studio"))
                         assertEquals(listOf(PHONE), serving.offline)
                     } finally {
                         clients.forEach { it.close() }
