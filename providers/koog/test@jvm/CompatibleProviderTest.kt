@@ -29,6 +29,7 @@ import kinuvo.protocol.model.CustomEndpointParams
 import kinuvo.protocol.model.ModelInfo
 import kinuvo.protocol.session.SessionEntry
 import kinuvo.protocol.session.ToolCallId
+import java.io.File
 import kotlinx.io.files.Path
 import kotlinx.serialization.json.*
 import kotlin.test.*
@@ -135,6 +136,51 @@ val CompatibleProviderTest by testSuite(testConfig = TestConfig.testScope(false)
                         assertFailsWith<IllegalStateException> { bar.models() }
                         bar.close()
                         assertEquals(2, bearers.size, "an unset key sends nothing, whatever sits in older accounts")
+                    } finally { home.deleteRecursively() }
+                }
+            }
+        }
+
+        test("an upgraded provider needs its key entered again instead of falling back to the shared environment key", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    val home = temporaryDirectories.create("koog-reentry").toFile()
+                    File(home, ".env").writeText("OPENAI_COMPATIBLE_API_KEY=shared-env\nOWN_KEY=own-env\n")
+                    val files = AgentFiles(Path(home.path))
+                    class Memory(override val name: String, var value: String? = null) : kinuvo.server.plugin.Keychain {
+                        override suspend fun read() = value
+                        override suspend fun write(token: String) { value = token }
+                        override suspend fun delete() { value = null }
+                    }
+                    val accounts = mutableMapOf<String, Memory>()
+                    val keys = ProviderKeys(files, Secrets()) { name -> accounts.getOrPut(name) { Memory(name) } }
+                    val bearers = mutableListOf<String?>()
+                    val engine = MockEngine { request ->
+                        bearers += request.headers[HttpHeaders.Authorization]
+                        respond("""{"data":[{"id":"m"}]}""", headers = headersOf(HttpHeaders.ContentType, "application/json"))
+                    }
+                    fun provider(id: String, env: String? = null) = CompatibleProvider(id, ModelProviderConfig(baseUrl = "http://localhost:1/v1", apiKeyRequired = true, apiKeyEnv = env), keys, null, engine)
+                    try {
+                        accounts.getOrPut("custom-foo") { Memory("custom-foo") }.value = "old-key"
+                        val foo = provider("foo")
+                        assertFailsWith<IllegalStateException> { foo.models() }
+                        assertTrue(bearers.isEmpty(), "the shared environment key isn't sent")
+                        val availability = foo.availability("m")
+                        assertTrue("again in Settings → Model providers" in availability.toString())
+                        assertEquals(false, foo.apiKey!!.status().configured)
+                        assertEquals("old-key", accounts.getValue("custom-foo").value, "the old key is left alone")
+
+                        foo.apiKey!!.save("sk-new")
+                        foo.models()
+                        assertEquals(listOf<String?>("Bearer sk-new"), bearers)
+                        assertEquals(true, foo.apiKey!!.status().configured)
+                        foo.close()
+
+                        bearers.clear()
+                        accounts.getOrPut("bar") { Memory("bar") }.value = "old-bar"
+                        val bar = provider("bar", env = "OWN_KEY")
+                        bar.models(); bar.close()
+                        assertEquals(listOf<String?>("Bearer own-env"), bearers, "a variable the owner chose for this provider still applies")
                     } finally { home.deleteRecursively() }
                 }
             }
