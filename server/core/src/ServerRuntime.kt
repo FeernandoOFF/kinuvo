@@ -140,6 +140,8 @@ class ServerRuntime(
         }
     }
 
+    private val toolRegistration = Mutex()
+
     private fun unwatched() = clients.block { it.none { c -> c.watching } }
 
     suspend fun start(schedule: Boolean = false) = lifecycle.withLock {
@@ -275,17 +277,26 @@ class ServerRuntime(
             deviceId = auth.setTools(requireNotNull(token), tools)
         }
 
-        fun registerTools() = harness.devices.lock.withLock {
-            if (detached) return@withLock
-            val id = requireNotNull(deviceId)
-            harness.devices.connect(id, tools, watching, readDevice)
-            if (DeviceToolKind.Computer in tools) harness.computers.connect(id, actComputer) else harness.computers.disconnect(id, actComputer)
+        /** Persists this connection's tools and makes it the Device's one connection; registrations are serialized, so a replaced connection can't take the Device back. */
+        private suspend fun publishTools() {
+            if (detached) return
+            try { deviceId = auth.setTools(requireNotNull(token), tools) }
+            catch (e: CancellationException) { throw e }
+            catch (e: IllegalStateException) { return }
+            harness.devices.lock.withLock {
+                if (detached) return@withLock
+                val id = requireNotNull(deviceId)
+                harness.devices.connect(id, tools, watching, readDevice)
+                if (DeviceToolKind.Computer in tools) harness.computers.connect(id, actComputer) else harness.computers.disconnect(id, actComputer)
+            }
         }
 
-        suspend fun refreshTools(tools: Set<DeviceToolKind> = this.tools) {
-            if (deviceId?.let { harness.devices.owns(it, readDevice) } != true) return
-            recordTools(tools)
-            registerTools()
+        suspend fun registerTools() = toolRegistration.withLock { publishTools() }
+
+        suspend fun refreshTools(tools: Set<DeviceToolKind> = this.tools) = toolRegistration.withLock {
+            if (deviceId?.let { harness.devices.owns(it, readDevice) } != true) return@withLock
+            this.tools = tools
+            publishTools()
         }
 
         fun detachTools() {
