@@ -50,10 +50,10 @@ val ArtifactDeckSyncTest by testSuite(testConfig = TestConfig.testScope(false)) 
                             val payload = when (request.method) {
                                 "connect" -> ProtocolJson.encodeToJsonElement(ConnectResult("token", "Server", capabilities = ServerCapabilities("server"), management = true))
                                 Api.Presence.name -> buildJsonObject {}
-                                Api.Artifacts.name -> ProtocolJson.encodeToJsonElement(listOf(info))
-                                Api.Artifact.name -> ProtocolJson.encodeToJsonElement(ArtifactData(info, "<p/>"))
-                                Api.WatchArtifactState.name -> { watched += ProtocolJson.decodeFromJsonElement<ArtifactRef>(request.params).id; ProtocolJson.encodeToJsonElement(ArtifactState("deck", latest)) }
-                                Api.SetArtifactState.name -> { sets += ProtocolJson.decodeFromJsonElement<ArtifactStateSet>(request.params); buildJsonObject {} }
+                                ArtifactOperations.List.name -> ProtocolJson.encodeToJsonElement(listOf(info))
+                                ArtifactOperations.Get.name -> ProtocolJson.encodeToJsonElement(ArtifactData(info, "<p/>"))
+                                ArtifactOperations.WatchState.name -> { watched += ProtocolJson.decodeFromJsonElement<ArtifactRef>(request.params).id; ProtocolJson.encodeToJsonElement(ArtifactState("deck", latest)) }
+                                ArtifactOperations.SetState.name -> { sets += ProtocolJson.decodeFromJsonElement<ArtifactStateSet>(request.params); buildJsonObject {} }
                                 else -> { frames.send(Frame.Response(request.id, false, error = WireError(WireErrorCode.Internal, "Unused in test"))); return }
                             }
                             frames.send(Frame.Response(request.id, true, payload))

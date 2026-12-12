@@ -12,6 +12,12 @@ import kinuvo.protocol.knowledge.KnowledgeError
 import kinuvo.protocol.knowledge.KnowledgeOperations
 import kinuvo.protocol.knowledge.KnowledgeChange
 import kinuvo.protocol.knowledge.NoteRef
+import kinuvo.protocol.artifact.ArtifactError
+import kinuvo.protocol.artifact.ArtifactOperations
+import kinuvo.protocol.agent.AgentId
+import kinuvo.protocol.team.TeamError
+import kinuvo.protocol.team.TeamId
+import kinuvo.protocol.team.TeamOperations
 import kinuvo.protocol.workflow.WorkflowError
 import kinuvo.protocol.workflow.WorkflowOperations
 import kotlinx.serialization.SerialName
@@ -109,6 +115,55 @@ val CatalogTest by testSuite {
         val routines = listOf(RoutineError.NotFound("r"), RoutineError.NoAgent(kinuvo.protocol.agent.AgentId("a")), RoutineError.NoSession("s"), RoutineError.NoScheduler, RoutineError.Invalid("why"))
         assertEquals(RoutineError.descriptor.codes, routines.map { it.code }.toSet())
         assertEquals("No agent 'a'", routines[1].message)
+    }
+
+    test("artifacts split Device reads and state from Management edits, and declare their retry semantics") {
+        assertEquals(
+            listOf("artifacts.list", "artifact.get", "artifact.files", "artifact.file", "artifact.save", "artifact.delete", "artifact.state.watch", "artifact.state.unwatch", "artifact.state.set"),
+            ArtifactOperations.operations.map { it.name },
+        )
+        assertTrue(ArtifactOperations.operations.all { it in Catalog.operations })
+        val descriptors = ArtifactOperations.operations.associate { it.name to it.descriptor }
+        descriptors.values.forEach {
+            assertEquals(ErrorTypeDescriptor("artifacts", setOf(WireErrorCode.NotFound, WireErrorCode.Conflict, WireErrorCode.InvalidParams)), it.errors, it.name)
+        }
+        assertEquals(setOf("artifact.save", "artifact.delete"), descriptors.filterValues { Capability.Management in it.capabilities }.keys)
+        assertEquals(setOf(Capability.Management), descriptors.getValue("artifact.save").capabilities)
+        assertEquals(
+            (descriptors.keys - setOf("artifact.save", "artifact.delete")),
+            descriptors.filterValues { it.capabilities == setOf(Capability.Device) }.keys,
+        )
+        assertEquals(setOf("artifacts.list", "artifact.get", "artifact.files", "artifact.file"), descriptors.filterValues { it.kind == OperationKind.Query }.keys)
+        assertEquals(
+            listOf("artifact.save", "artifact.delete", "artifact.state.watch", "artifact.state.unwatch", "artifact.state.set").associateWith { Retry.Never },
+            descriptors.filterValues { it.kind == OperationKind.Command }.mapValues { it.value.retry },
+        )
+        val errors = listOf(ArtifactError.NotFound("x"), ArtifactError.FileNotFound("x", "y"), ArtifactError.NotWatching("x"), ArtifactError.Invalid("x"))
+        assertEquals(setOf(WireErrorCode.NotFound, WireErrorCode.Conflict, WireErrorCode.InvalidParams), errors.map { it.code }.toSet())
+        assertTrue(errors.all { it.code in ArtifactError.descriptor.codes })
+    }
+
+    test("teams are Device operations that declare their errors and retry semantics") {
+        assertEquals(
+            listOf("teams.list", "teams.get", "teams.create", "teams.update", "teams.delete", "teams.send", "teams.stop", "teams.respond"),
+            TeamOperations.operations.map { it.name },
+        )
+        assertTrue(TeamOperations.operations.all { it in Catalog.operations })
+        val descriptors = TeamOperations.operations.associate { it.name to it.descriptor }
+        val codes = setOf(WireErrorCode.NotFound, WireErrorCode.Conflict, WireErrorCode.InvalidParams, WireErrorCode.Forbidden)
+        descriptors.values.forEach {
+            assertEquals(setOf(Capability.Device), it.capabilities, it.name)
+            assertEquals(ErrorTypeDescriptor("teams", codes), it.errors, it.name)
+        }
+        assertEquals(
+            mapOf("teams.create" to Retry.Never, "teams.update" to Retry.Never, "teams.delete" to Retry.Idempotent, "teams.send" to Retry.Never,
+                "teams.stop" to Retry.Never, "teams.respond" to Retry.Idempotent),
+            descriptors.filterValues { it.kind == OperationKind.Command }.mapValues { it.value.retry },
+        )
+        assertEquals(setOf("teams.list", "teams.get"), descriptors.filterValues { it.kind == OperationKind.Query }.keys)
+        val errors = listOf(TeamError.Missing(TeamId("x")), TeamError.Busy, TeamError.AgentMissing(AgentId("x")), TeamError.Invalid("x"), TeamError.ManagementRequired)
+        assertEquals(codes, errors.map { it.code }.toSet())
+        assertTrue(errors.all { it.code in TeamError.descriptor.codes })
     }
 
     test("a declared error carries a code of its type") {

@@ -42,9 +42,9 @@ val ArtifactsViewModelTest by testSuite(testConfig = TestConfig.testScope(false)
                     val payload = when (request.method) {
                         "connect" -> ProtocolJson.encodeToJsonElement(ConnectResult("token", "Server", capabilities = ServerCapabilities("server"), management = true))
                         Api.Presence.name -> buildJsonObject {}
-                        Api.Artifacts.name -> ProtocolJson.encodeToJsonElement(listOf(info))
-                        Api.Artifact.name -> ProtocolJson.encodeToJsonElement(ArtifactData(info, content))
-                        Api.SaveArtifact.name -> {
+                        ArtifactOperations.List.name -> ProtocolJson.encodeToJsonElement(listOf(info))
+                        ArtifactOperations.Get.name -> ProtocolJson.encodeToJsonElement(ArtifactData(info, content))
+                        ArtifactOperations.Save.name -> {
                             if (failSave) { frames.send(Frame.Response(request.id, false, error = WireError(WireErrorCode.Internal, "Too big"))); return }
                             val save = ProtocolJson.decodeFromJsonElement<ArtifactSave>(request.params)
                             content = save.content
@@ -129,10 +129,10 @@ val ArtifactsViewModelTest by testSuite(testConfig = TestConfig.testScope(false)
                     val payload = when (request.method) {
                         "connect" -> ProtocolJson.encodeToJsonElement(ConnectResult("token", "Server", capabilities = ServerCapabilities("server"), management = true))
                         Api.Presence.name -> buildJsonObject {}
-                        Api.Artifacts.name -> ProtocolJson.encodeToJsonElement(listOf(info))
-                        Api.Artifact.name -> ProtocolJson.encodeToJsonElement(ArtifactData(info, "<p/>"))
-                        Api.ArtifactFileList.name -> ProtocolJson.encodeToJsonElement(ArtifactFiles("a1", "index.html", listOf(ArtifactFile("index.html", 4, "text/html", "h"), ArtifactFile("m.wasm", wasm.size.toLong(), "application/wasm", "w"))))
-                        Api.ArtifactFileRead.name -> {
+                        ArtifactOperations.List.name -> ProtocolJson.encodeToJsonElement(listOf(info))
+                        ArtifactOperations.Get.name -> ProtocolJson.encodeToJsonElement(ArtifactData(info, "<p/>"))
+                        ArtifactOperations.Files.name -> ProtocolJson.encodeToJsonElement(ArtifactFiles("a1", "index.html", listOf(ArtifactFile("index.html", 4, "text/html", "h"), ArtifactFile("m.wasm", wasm.size.toLong(), "application/wasm", "w"))))
+                        ArtifactOperations.ReadFile.name -> {
                             val read = ProtocolJson.decodeFromJsonElement<ArtifactFileRef>(request.params)
                             if (read.path != "m.wasm") { frames.send(Frame.Response(request.id, false, error = WireError(WireErrorCode.Internal, "No file"))); return }
                             asked += read.offset
