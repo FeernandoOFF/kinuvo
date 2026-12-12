@@ -11,7 +11,7 @@ git tag v0.1.0 && git push origin v0.1.0
 
 | Asset | Built by |
 |---|---|
-| `kinuvo.jar` | `./gradlew :apps:cli:packageJar`: the Server and CLI with the web app, for any Java 25+ |
+| `kinuvo.jar` | `./gradlew :apps:cli:packageJar`: the Server and CLI with the web app, for any Java 25+ on macOS arm64, Linux x64/arm64 or Windows x64 (its SQLite driver has no Intel macOS library) |
 | `kinuvo-<os>-<arch>.tar.gz` / `.zip` | `./gradlew :apps:cli:packageCli`: the same jar with a bundled runtime, for `install.sh` / `install.ps1` |
 | `Kinuvo-desktop-macos-arm64.dmg` and `.zip`, `Kinuvo-desktop-linux-<arch>.deb` and `.AppImage`, `Kinuvo-desktop-windows-x64.exe` (per-user NSIS installer) | `./gradlew :apps:desktop:packageDistributionForCurrentOS -PkinuvoVersion=<version>` (the Nucleus plugin; macOS runs `notarizeDistributionForCurrentOS`) |
 | `latest-mac.yml`, `latest.yml`, `latest-linux.yml` and the `*.blockmap` files | the desktop packaging tasks write them next to the installers; `scripts/merge-update-feeds.py` merges the runners' feeds. They are what the desktop auto-updater reads |

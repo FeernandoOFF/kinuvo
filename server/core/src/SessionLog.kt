@@ -224,8 +224,20 @@ class SessionLog(
         fun kept(e: SessionEntry) = e.isRecord || e is SessionEntry.Details || keepSettings && e is SessionEntry.Settings || e is SessionEntry.Discarded
         val dropped = store.entries(agentId, sessionId).drop(size)
         if (dropped.all(::kept)) return
-        val tail = dropped.map { if (kept(it)) it else SessionEntry.Discarded(at) }
-        store.replaceFrom(agentId, sessionId, size, tail)
+        rewrite(agentId, sessionId, size, dropped.map { if (kept(it)) it else SessionEntry.Discarded(at) })
+    }
+
+    /** Discards only the entries at [positions], e.g. an admission that shutdown cut short; every other entry stays. */
+    suspend fun discard(agentId: AgentId, sessionId: SessionId, positions: Set<Int>) = lock.withLock {
+        val from = positions.minOrNull() ?: return@withLock
+        val at = clock()
+        rewrite(agentId, sessionId, from, store.entries(agentId, sessionId).drop(from).mapIndexed { index, entry ->
+            if (from + index in positions && entry !is SessionEntry.Discarded) SessionEntry.Discarded(at) else entry
+        })
+    }
+
+    private suspend fun rewrite(agentId: AgentId, sessionId: SessionId, from: Int, tail: List<SessionEntry>) {
+        store.replaceFrom(agentId, sessionId, from, tail)
         val entries = store.entries(agentId, sessionId)
         counts[sessionId] = entries.size
         subscribers[sessionId]?.toList()?.forEach { send(agentId, sessionId, entries, null, RESYNC_LIMIT, it) }

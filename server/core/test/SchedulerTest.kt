@@ -54,7 +54,7 @@ private class SchedulerTestFixture {
         else flow { during(); emit(StreamFrame.TextDelta(reply)); emit(StreamFrame.End()) }
     }
     var now = 1_790_000_000_000L
-    val harness = runBlocking { testRuntime(ServerInstallation.assemble(AgentFiles(home), clock = { now }), modelFactory = { model }, routineApprovalWait = 200.milliseconds) }.apply { timeZone = TimeZone.UTC }
+    val harness = runBlocking { testRuntime(ServerInstallation.assemble(AgentFiles(home), clock = { now }, database = inMemoryDatabase), modelFactory = { model }, routineApprovalWait = 200.milliseconds) }.apply { timeZone = TimeZone.UTC }
     val agent = runBlocking { harness.store.agents().single() }
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val ran = mutableListOf<RoutineRan>()

@@ -43,6 +43,17 @@ val SessionMessagesTest by testSuite(testConfig = TestConfig.testScope(false)) {
             }
         }
 
+        test("a run's Context precedes the input logged with its start") {
+            with(it) {
+                val user = SessionEntry.UserMessage("hi")
+                val context = SessionEntry.Context("system")
+                val started = SessionEntry.RunStarted("r", "user", "kinuvo")
+                assertEquals(listOf(context, user), listOf(started, user, context).activeHistory())
+                assertEquals(listOf(context, user), listOf(started, user, SessionEntry.Details(title = "Renamed", favorite = true), context).activeHistory())
+                assertEquals(listOf(context, user), listOf(started, SessionEntry.Details(title = "Renamed"), user, SessionEntry.Details(favorite = true), context).activeHistory())
+            }
+        }
+
         test("nested display entries stay out of model history") {
             with(it) {
                 val parent = ToolCallId("script")

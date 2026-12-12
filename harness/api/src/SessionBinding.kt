@@ -170,7 +170,7 @@ internal class TurnTerminals(private val events: HarnessSink) {
                 try {
                     end(event.runId, when {
                         !event.cancelled -> RunEndOutcome.Completed
-                        watch != null -> select {
+                        watch != null -> select<RunEndOutcome> {
                             watch.outcome.onAwait { it }
                             notifications.lost.onAwait { watch.settle(); watch.outcome.getCompleted() }
                         }

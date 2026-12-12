@@ -17,7 +17,7 @@ sealed class ArtifactError(override val code: String, override val message: Stri
     /** The connection hasn't watched the Artifact's state. */
     data class NotWatching(val id: String) : ArtifactError(WireErrorCode.Conflict, "Watch the artifact's state before setting it")
 
-    companion object : ErrorType<ArtifactError>("artifacts", WireErrorCode.NotFound, WireErrorCode.Conflict)
+    companion object : ErrorType<ArtifactError>(ArtifactError::class, "artifacts", WireErrorCode.NotFound, WireErrorCode.Conflict)
 }
 
 object ArtifactOperations : OperationFamily<ArtifactError>(ArtifactError, since = 9) {

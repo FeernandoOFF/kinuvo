@@ -1,5 +1,7 @@
 package kinuvo.server.jvm
 
+import kinuvo.testing.server.inMemoryDatabase
+
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -47,7 +49,7 @@ val ServicePluginSettingsTest by testSuite(testConfig = TestConfig.testScope(fal
                 }.start(wait = false)
                 val home = temporaryDirectories.create("plugin-host-notifications").toFile()
                 val files = AgentFiles(Path(home.path))
-                val installation = ServerInstallation.assemble(files, plugins = listOf(NtfyPlugin()))
+                val installation = ServerInstallation.assemble(files, plugins = listOf(NtfyPlugin()), database = inMemoryDatabase)
                 try {
                     val settings = installation.settings
                     settings.saveService(ServiceKind.Notifications,
@@ -74,7 +76,7 @@ val ServicePluginSettingsTest by testSuite(testConfig = TestConfig.testScope(fal
                     val home = temporaryDirectories.create("service-plugin-settings").toFile()
                     val files = AgentFiles(Path(home.path))
                     val secrets = Secrets()
-                    val installation = ServerInstallation.assemble(files, plugins = listOf(NtfyPlugin(), FirecrawlPlugin()), secrets = secrets)
+                    val installation = ServerInstallation.assemble(files, plugins = listOf(NtfyPlugin(), FirecrawlPlugin()), secrets = secrets, database = inMemoryDatabase)
                     try {
                         val server = installation.settings
                         server.saveService(ServiceKind.Notifications, ServiceSettings("ntfy", mapOf("topic" to "kinuvo-subscribe")), mapOf("token" to SecretUpdate.Replace("private-token")))

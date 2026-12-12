@@ -43,7 +43,7 @@ import kotlin.test.*
 
 private sealed class ProbeError(override val code: String, override val message: String) : OperationError {
     data class Missing(val name: String) : ProbeError(WireErrorCode.NotFound, "No probe '$name'")
-    companion object : ErrorType<ProbeError>("probe", WireErrorCode.NotFound)
+    companion object : ErrorType<ProbeError>(ProbeError::class, "probe", WireErrorCode.NotFound)
 }
 
 private object Probes : OperationFamily<ProbeError>(ProbeError, since = ProtocolVersion.Current) {
@@ -172,6 +172,7 @@ val WireErrorsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                             "boom" -> error("Secret detail")
                             "undeclared" -> throw ServerException(AgentError.OnlyAgent)
                             "blank" -> require(false) { "Give a name" }
+                            "thrown" -> throw ServerException(ProbeError.Missing("thrown"))
                             "corrupt" -> throw SerializationException("Stored data is broken")
                         }
                         raise(ProbeError.Missing(name))
@@ -183,15 +184,15 @@ val WireErrorsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 }
                 answers(management = true, routes) { ask ->
                     assertEquals(WireError(WireErrorCode.NotFound, "No probe 'x'"), ask(Probes.Find, "x").error)
-                    listOf("boom", "undeclared", "corrupt").forEach { name ->
+                    assertEquals(WireError(WireErrorCode.NotFound, "No probe 'thrown'"), ask(Probes.Find, "thrown").error)
+                    listOf("boom", "undeclared", "blank", "corrupt").forEach { name ->
                         val error = assertNotNull(ask(Probes.Find, name).error)
                         assertEquals(WireErrorCode.Internal, error.code, name)
                         val trace = assertNotNull((error.data as? JsonObject)?.get("traceId")?.jsonPrimitive?.content)
                         assertEquals("The Server failed (trace $trace)", error.message)
                     }
-                    assertEquals(WireError(WireErrorCode.InvalidParams, "Give a name"), ask(Probes.Find, "blank").error)
                     assertEquals(WireErrorCode.InvalidParams, ask(Method(Probes.Find.name, Int.serializer(), Unit.serializer()), 1).error?.code)
-                    assertEquals(5, ran)
+                    assertEquals(6, ran)
                 }
             }
         }
