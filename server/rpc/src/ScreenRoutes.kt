@@ -1,14 +1,14 @@
 package kinuvo.server.rpc
 
-import kinuvo.protocol.Api
+import kinuvo.protocol.screen.ScreenOperations
 
-internal fun RouteBuilder.screenRoutes() {
-    handle(Api.ScreenOpen) { caller.screens.open(caller.requireDevice(), it) }
-    handle(Api.Screens) { caller.screens.list(it) }
-    handle(Api.ScreenWatch) { caller.screens.watch(it) }
-    handle(Api.ScreenUnwatch) { caller.screens.unwatch(it); caller.unwatchScreen(it) }
-    handle(Api.ScreenAck) { caller.screens.ack(it) }
-    handle(Api.ScreenControl) { caller.screens.control(caller.requireDevice(), it) }
-    handle(Api.ScreenInput) { caller.screens.input(caller.requireDevice(), it) }
-    handle(Api.ScreenCommand) { caller.screens.command(caller.requireDevice(), it) }
+internal fun RouteBuilder.screenRoutes() = with(ScreenOperations) {
+    bind(Open) { caller.screens.open(caller.requireDevice(), it) }
+    bind(List) { caller.screens.list(it) }
+    bind(Watch) { caller.screens.watch(it) }
+    bind(Unwatch) { caller.screens.unwatch(it); caller.unwatchScreen(it) }
+    bind(Ack) { caller.screens.ack(it) }
+    bind(Control) { caller.screens.control(caller.requireDevice(), it) }
+    bind(Input) { caller.screens.input(caller.requireDevice(), it) }
+    bind(Command) { caller.screens.command(caller.requireDevice(), it) }
 }

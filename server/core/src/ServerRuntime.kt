@@ -222,7 +222,7 @@ class ServerRuntime(
         override val browser = connection.credential != null
         val outbox = Channel<Frame>(OUTBOX_SIZE)
         val screenFrames = ScreenFrameLane()
-        override val screens = Screens(harness.computers, { harness.browser }, { owner -> throwing<ServerError, Unit> { assembly.browserAccess.validate(owner) } }, scope, { requireNotNull(deviceId) }, assembly.screenBudget,
+        override val screens = Screens(harness.computers, { harness.browser }, { owner -> assembly.browserAccess.validateScreen(owner) }, scope, { requireNotNull(deviceId) }, assembly.screenBudget,
             screenFrames::offer, { screenFrames.remove(it.subscription); offer(frame(Api.ScreenStatus, it)) })
         @Volatile override var watching = true
         @Volatile override var tolerantEntries = false
@@ -469,7 +469,7 @@ class ServerRuntime(
         try {
             connection.incoming.collect { decoded ->
                 if (window.elapsedNow().inWholeMilliseconds >= 60_000) { window = TimeSource.Monotonic.markNow(); messages = 0; screenAcks = 0 }
-                if (authed && client.valid() && client.closeAfterResponse == null && decoded is Frame.Request && decoded.method == Api.ScreenAck.name) {
+                if (authed && client.valid() && client.closeAfterResponse == null && decoded is Frame.Request && decoded.method == ScreenOperations.Ack.name) {
                     if (++screenAcks > security.screenAcksPerMinute) { client.disconnect(); return@collect }
                     val response = handle(decoded, client)
                     if (!response.ok && ++messages > security.messagesPerMinute) { client.disconnect(); return@collect }

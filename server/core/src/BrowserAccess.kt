@@ -1,10 +1,13 @@
 package kinuvo.server
 
+import arrow.core.Either
 import arrow.core.raise.Raise
+import arrow.core.raise.context.either
 import arrow.core.raise.context.raise
 
 import kinuvo.harness.Agent
 import kinuvo.protocol.browser.*
+import kinuvo.protocol.screen.ScreenError
 import kinuvo.server.execution.ExecutionRegistry
 import kinuvo.server.execution.serverToolAgent
 
@@ -42,5 +45,19 @@ class BrowserAccess internal constructor(private val harness: AgentRuntime, priv
     suspend fun command(command: BrowserCommand): Nothing {
         validate(command.owner)
         raise(BrowserError.UseScreens)
+    }
+
+    /** [validate] for the Screens, which declare their own errors. */
+    context(_: Raise<ScreenError>)
+    suspend fun validateScreen(owner: BrowserOwner) {
+        val outcome = either<AgentError, Either<BrowserError, Agent>> { either { validate(owner) } }
+        outcome.fold(
+            { raise(if (it is AgentError.NotFound) ScreenError.NoAgent(it.id) else error("Unexpected $it")) },
+            { it.onLeft { failure -> raise(when (failure) {
+                BrowserError.Managed -> ScreenError.BrowserManaged
+                BrowserError.Unavailable -> ScreenError.BrowserUnavailable
+                else -> error("Unexpected $failure")
+            }) } },
+        )
     }
 }

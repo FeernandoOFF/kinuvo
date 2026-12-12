@@ -1,5 +1,6 @@
 package kinuvo.testing.server
 
+import kinuvo.protocol.screen.ScreenOperations
 import de.infix.testBalloon.framework.core.testSuite
 import kinuvo.protocol.board.TaskOperations
 import de.infix.testBalloon.framework.core.TestConfig
@@ -192,9 +193,9 @@ val TestServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         withContext(Dispatchers.Default) {
                             val client = server.client().also { it.connect() }
                             server.computer("Pixel")
-                            val screens = client.call(Api.Screens, null)
+                            val screens = client.call(ScreenOperations.List, null)
                             assertEquals(setOf("Pixel", "Private site"), screens.map { it.title }.toSet())
-                            assertEquals(listOf(AgentId("default")), client.call(Api.Screens, BrowserOwner(AgentId("default"))).mapNotNull { it.ref.owner?.agentId })
+                            assertEquals(listOf(AgentId("default")), client.call(ScreenOperations.List, BrowserOwner(AgentId("default"))).mapNotNull { it.ref.owner?.agentId })
                         }
                     }
                 }

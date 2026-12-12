@@ -1,5 +1,6 @@
 package kinuvo.ui.e2e
 
+import kinuvo.protocol.screen.ScreenOperations
 import de.infix.testBalloon.framework.core.testSuite
 import kinuvo.protocol.board.TaskOperations
 import de.infix.testBalloon.framework.core.TestConfig
@@ -109,11 +110,11 @@ val SessionFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
             tap("Android Home")
             tap("Hand back")
             await("Watching")
-            requestsAtLeast(Api.Screens)
-            requestsAtLeast(Api.ScreenWatch)
-            requests(Api.ScreenControl, 2)
-            assertEquals(listOf(true, false), server.spy.params(Api.ScreenControl).map { it.take })
-            requests(Api.ScreenInput, 1)
+            requestsAtLeast(ScreenOperations.List)
+            requestsAtLeast(ScreenOperations.Watch)
+            requests(ScreenOperations.Control, 2)
+            assertEquals(listOf(true, false), server.spy.params(ScreenOperations.Control).map { it.take })
+            requests(ScreenOperations.Input, 1)
             assertTrue(pixel.requests.any { it.action?.kind == ComputerActionKind.Key && it.action?.key.equals("home", ignoreCase = true) })
         }
     }
@@ -134,10 +135,10 @@ val SessionFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
             screenshot("in-control")
             tap("Back")
             await(REPLY)
-            requestsAtLeast(Api.Screens)
-            requestsAtLeast(Api.ScreenWatch)
-            requestsAtLeast(Api.ScreenAck)
-            assertEquals(true, server.spy.params(Api.ScreenControl).first().take)
+            requestsAtLeast(ScreenOperations.List)
+            requestsAtLeast(ScreenOperations.Watch)
+            requestsAtLeast(ScreenOperations.Ack)
+            assertEquals(true, server.spy.params(ScreenOperations.Control).first().take)
         }
     }
 }

@@ -120,47 +120,47 @@ val BrowserServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val agent = client.call(Api.Agents, Unit).first()
                     val session = client.call(Api.CreateSession, AgentRef(agent.id))
                     val owner = BrowserOwner(agent.id)
-                    val opened = client.call(Api.ScreenOpen, ScreenOpen(owner))
+                    val opened = client.call(ScreenOperations.Open, ScreenOpen(owner))
                     val ref = opened.ref
                     client.call(Api.CreateSession, AgentRef(agent.id))
                     assertEquals(listOf(ref.id), client.call(Api.BrowserTabs, BrowserOwner(agent.id)).map { it.id })
-                    val initial = client.call(Api.Screens, owner).single { it.ref == ref }
+                    val initial = client.call(ScreenOperations.List, owner).single { it.ref == ref }
                     assertNotNull(initial.control.holder)
                     assertTrue(initial.capabilities.resize)
-                    client.call(Api.ScreenCommand, ScreenCommand(ref, initial.control.generation, ScreenCommandKind.Resize, width = 390, height = 600))
+                    client.call(ScreenOperations.Command, ScreenCommand(ref, initial.control.generation, ScreenCommandKind.Resize, width = 390, height = 600))
                     val fixtureUrl = "http://127.0.0.1:${fixture.address.port}"
-                    for (path in listOf("first", "second")) client.call(Api.ScreenCommand,
+                    for (path in listOf("first", "second")) client.call(ScreenOperations.Command,
                         ScreenCommand(ref, initial.control.generation, ScreenCommandKind.Navigate, "$fixtureUrl/$path"))
-                    client.call(Api.ScreenCommand, ScreenCommand(ref, initial.control.generation, ScreenCommandKind.Back))
-                    assertEquals("/first", client.call(Api.Screens, owner).single { it.ref == ref }.title)
-                    client.call(Api.ScreenCommand, ScreenCommand(ref, initial.control.generation, ScreenCommandKind.Forward))
-                    assertEquals("/second", client.call(Api.Screens, owner).single { it.ref == ref }.title)
-                    assertFailsWith<IllegalStateException> { client.call(Api.Screens, owner.copy(agentId = AgentId("missing"))) }
+                    client.call(ScreenOperations.Command, ScreenCommand(ref, initial.control.generation, ScreenCommandKind.Back))
+                    assertEquals("/first", client.call(ScreenOperations.List, owner).single { it.ref == ref }.title)
+                    client.call(ScreenOperations.Command, ScreenCommand(ref, initial.control.generation, ScreenCommandKind.Forward))
+                    assertEquals("/second", client.call(ScreenOperations.List, owner).single { it.ref == ref }.title)
+                    assertFailsWith<IllegalStateException> { client.call(ScreenOperations.List, owner.copy(agentId = AgentId("missing"))) }
                     assertFailsWith<IllegalStateException> { client.call(Api.BrowserCommand, BrowserCommand(owner, BrowserAction.Takeover, ref.id, take = false)) }
                     val pairing = client.call(Api.Pairing, PairingParams(refresh = true, management = false))
                     ordinary = KinuvoClient(address, "Ordinary", pairingCode = pairing.code)
                     ordinary.connect()
-                    assertContains(assertFailsWith<IllegalStateException> { ordinary.call(Api.Screens, owner) }.message.orEmpty(), "management")
-                    assertFailsWith<IllegalStateException> { ordinary.call(Api.ScreenWatch, ScreenWatch(ref)) }
-                    assertFailsWith<IllegalStateException> { ordinary.call(Api.ScreenControl, ScreenControlRequest(ref, initial.control.generation, false)) }
+                    assertContains(assertFailsWith<IllegalStateException> { ordinary.call(ScreenOperations.List, owner) }.message.orEmpty(), "management")
+                    assertFailsWith<IllegalStateException> { ordinary.call(ScreenOperations.Watch, ScreenWatch(ref)) }
+                    assertFailsWith<IllegalStateException> { ordinary.call(ScreenOperations.Control, ScreenControlRequest(ref, initial.control.generation, false)) }
                     val images = kotlinx.coroutines.channels.Channel<ScreenFrame>(kotlinx.coroutines.channels.Channel.UNLIMITED)
                     val viewingClient = client
                     val watching = launch(start = CoroutineStart.UNDISPATCHED) { viewingClient.events(Api.ScreenFrame).collect { images.send(it) } }
-                    val subscription = client.call(Api.ScreenWatch, ScreenWatch(ref))
+                    val subscription = client.call(ScreenOperations.Watch, ScreenWatch(ref))
                     val image = withTimeout(15_000) { images.receive() }
                     assertEquals(subscription.epoch, image.epoch)
                     assertTrue(image.sample.image.length > 1000)
                     assertEquals(390, image.sample.width)
                     assertEquals(600, image.sample.height)
                     val ack = ScreenFrameAck(image.subscription, image.epoch, image.sequence)
-                    assertFailsWith<IllegalStateException> { ordinary.call(Api.ScreenAck, ack) }
+                    assertFailsWith<IllegalStateException> { ordinary.call(ScreenOperations.Ack, ack) }
                     for (action in listOf(ScreenCommandKind.Back, ScreenCommandKind.Forward, ScreenCommandKind.Resize))
-                        assertFailsWith<IllegalStateException> { ordinary.call(Api.ScreenCommand, ScreenCommand(ref, initial.control.generation, action)) }
-                    client.call(Api.ScreenAck, ack)
+                        assertFailsWith<IllegalStateException> { ordinary.call(ScreenOperations.Command, ScreenCommand(ref, initial.control.generation, action)) }
+                    client.call(ScreenOperations.Ack, ack)
                     val input = ScreenInputRequest(subscription.id, ScreenInput(ack, image.sample.geometry, initial.control.generation, 0,
                         listOf(ScreenAction(ScreenActionKind.Key, key = "Tab"))))
-                    assertEquals(1, client.call(Api.ScreenInput, input).applied)
-                    assertFailsWith<IllegalStateException> { client.call(Api.ScreenInput, input) }
+                    assertEquals(1, client.call(ScreenOperations.Input, input).applied)
+                    assertFailsWith<IllegalStateException> { client.call(ScreenOperations.Input, input) }
                     // Responses use the durable lane even while a viewer stops drawing.
                     repeat(20) { assertTrue(client.call(Api.Agents, Unit).isNotEmpty()) }
                     watching.cancelAndJoin()
@@ -168,9 +168,9 @@ val BrowserServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     client = KinuvoClient(address, "Browser proof reconnect", token = pairedToken)
                     client.connect()
                     val reconnected = client
-                    val suspended = awaitValue("the Screen to suspend", 5.seconds) { reconnected.call(Api.Screens, owner).single { it.ref == ref }.control.takeIf { it.suspended } }
-                    assertFailsWith<IllegalStateException> { client.call(Api.ScreenAck, ack) }
-                    assertFailsWith<IllegalStateException> { client.call(Api.ScreenCommand, ScreenCommand(ref, initial.control.generation, ScreenCommandKind.Navigate, "about:blank")) }
+                    val suspended = awaitValue("the Screen to suspend", 5.seconds) { reconnected.call(ScreenOperations.List, owner).single { it.ref == ref }.control.takeIf { it.suspended } }
+                    assertFailsWith<IllegalStateException> { client.call(ScreenOperations.Ack, ack) }
+                    assertFailsWith<IllegalStateException> { client.call(ScreenOperations.Command, ScreenCommand(ref, initial.control.generation, ScreenCommandKind.Navigate, "about:blank")) }
                     if (jar == null) {
                         client.close()
                         server!!.stop()
@@ -180,26 +180,26 @@ val BrowserServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         activeAddress = "ws://127.0.0.1:$restartedPort/ws"
                         client = KinuvoClient(activeAddress, "Restored viewer", token = pairedToken)
                         client.connect()
-                        val restored = client.call(Api.Screens, owner).single { it.ref == ref }
+                        val restored = client.call(ScreenOperations.List, owner).single { it.ref == ref }
                         assertTrue(restored.control.suspended)
                         assertEquals(initial.control.holder, restored.control.holder)
                     }
-                    val current = client.call(Api.Screens, owner).single { it.ref == ref }.control
-                    val held = client.call(Api.ScreenControl, ScreenControlRequest(ref, current.generation, true))
-                    assertFailsWith<IllegalStateException> { client.call(Api.ScreenControl, ScreenControlRequest(ref, suspended.generation, false)) }
+                    val current = client.call(ScreenOperations.List, owner).single { it.ref == ref }.control
+                    val held = client.call(ScreenOperations.Control, ScreenControlRequest(ref, current.generation, true))
+                    assertFailsWith<IllegalStateException> { client.call(ScreenOperations.Control, ScreenControlRequest(ref, suspended.generation, false)) }
                     val secondPairing = client.call(Api.Pairing, PairingParams(refresh = true, management = true))
                     val second = KinuvoClient(activeAddress, "Second management viewer", pairingCode = secondPairing.code)
                     try {
                         second.connect()
-                        second.call(Api.ScreenWatch, ScreenWatch(ref))
-                        assertFailsWith<IllegalStateException> { second.call(Api.ScreenControl, ScreenControlRequest(ref, held.generation, true)) }
-                        val stolen = second.call(Api.ScreenControl, ScreenControlRequest(ref, held.generation, true, steal = true))
+                        second.call(ScreenOperations.Watch, ScreenWatch(ref))
+                        assertFailsWith<IllegalStateException> { second.call(ScreenOperations.Control, ScreenControlRequest(ref, held.generation, true)) }
+                        val stolen = second.call(ScreenOperations.Control, ScreenControlRequest(ref, held.generation, true, steal = true))
                         assertNotEquals(held.holder, stolen.holder)
-                        assertFailsWith<IllegalStateException> { client.call(Api.ScreenCommand, ScreenCommand(ref, held.generation, ScreenCommandKind.Close)) }
+                        assertFailsWith<IllegalStateException> { client.call(ScreenOperations.Command, ScreenCommand(ref, held.generation, ScreenCommandKind.Close)) }
                         client.call(Api.RevokeDevice, DeviceRef(requireNotNull(stolen.holder)))
-                        val revoked = awaitValue("the Screen to suspend", 5.seconds) { client.call(Api.Screens, owner).single { it.ref == ref }.control.takeIf { it.suspended } }
-                        val finalHold = client.call(Api.ScreenControl, ScreenControlRequest(ref, revoked.generation, true))
-                        client.call(Api.ScreenCommand, ScreenCommand(ref, finalHold.generation, ScreenCommandKind.Close))
+                        val revoked = awaitValue("the Screen to suspend", 5.seconds) { client.call(ScreenOperations.List, owner).single { it.ref == ref }.control.takeIf { it.suspended } }
+                        val finalHold = client.call(ScreenOperations.Control, ScreenControlRequest(ref, revoked.generation, true))
+                        client.call(ScreenOperations.Command, ScreenCommand(ref, finalHold.generation, ScreenCommandKind.Close))
                     } finally { second.close() }
                     assertTrue(client.call(Api.BrowserTabs, owner).isEmpty())
                     println("Browser Server proof: ${if (jar == null) "JVM classpath" else "packaged executable jar"}; home ${home.absolutePath}")
