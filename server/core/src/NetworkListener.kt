@@ -105,7 +105,7 @@ class NetworkListener(private val runtime: ServerRuntime, private val auth: Devi
                         if (!rotate && existing != null && params.pairingCode == null && params.token == null) {
                             call.respondText("", status = HttpStatusCode.NoContent); return@post
                         }
-                        val token = if (rotate) existing?.let(runtime::rotateBrowserToken)
+                        val token = if (rotate) existing?.let { runtime.rotateBrowserToken(it) }
                             else auth.authenticate(params.device, params.token, params.pairingCode)
                         if (token == null) {
                             limits.audit(source, "authentication_failed")

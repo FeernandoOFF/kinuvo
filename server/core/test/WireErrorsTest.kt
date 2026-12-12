@@ -294,10 +294,10 @@ private class WireErrorsTestFixture {
         val requests = Channel<Frame>(Channel.UNLIMITED)
         val responses = Channel<Frame.Response>(Channel.UNLIMITED)
         val auth = object : PeerRegistry {
-            override fun authenticate(device: String, token: String?, pairingCode: String?) = "token"
+            override suspend fun authenticate(device: String, token: String?, pairingCode: String?) = "token"
             override fun management(token: String) = management
             override fun toolDevices() = devices
-            override fun setTools(token: String, tools: Set<DeviceToolKind>) = "device"
+            override suspend fun setTools(token: String, tools: Set<DeviceToolKind>) = "device"
         }
         val links = RemoteLinks()
         val token = if (link) links.grant(ExposureGrant("peer", setOf(AgentId("test")))) else "token"

@@ -1,6 +1,8 @@
 package kinuvo.server.devices
 
 import kinuvo.protocol.device.DeviceToolKind
+import kinuvo.protocol.operation.Capability
+import kinuvo.server.storage.KinuvoDatabase
 import kinuvo.protocol.device.PairedDeviceInfo
 import kinuvo.protocol.device.PairingCode
 import kinuvo.protocol.push.PushSubscription
@@ -9,14 +11,18 @@ import kinuvo.server.plugin.TailcatInvite
 
 interface PeerRegistry {
     val pairable: Boolean get() = false
-    fun authenticate(device: String, token: String?, pairingCode: String?): String?
-    fun authenticate(device: String, token: String?, pairingCode: String?, tailcatPeer: String?): String? =
+    /** Reads the Devices and their tokens from [database]; the Server calls it before it serves. */
+    suspend fun load(database: KinuvoDatabase) {}
+    suspend fun authenticate(device: String, token: String?, pairingCode: String?): String?
+    suspend fun authenticate(device: String, token: String?, pairingCode: String?, tailcatPeer: String?): String? =
         authenticate(device, token, pairingCode)
     fun valid(token: String): Boolean = true
     fun management(token: String): Boolean = true
-    fun rotate(token: String): String = error("Token rotation is unavailable")
+    /** What the credential [token] grants. */
+    fun capabilities(token: String): Set<Capability> = if (management(token)) setOf(Capability.Device, Capability.Management) else setOf(Capability.Device)
+    suspend fun rotate(token: String): String = error("Token rotation is unavailable")
     fun toolDevices(): List<ToolDevice>
-    fun setTools(token: String, tools: Set<DeviceToolKind>): String
+    suspend fun setTools(token: String, tools: Set<DeviceToolKind>): String
 
     /** The code other Devices pair with; null when this Server can't pair them. */
     fun pairing(refresh: Boolean, management: Boolean = false): PairingCode? = null
@@ -25,7 +31,7 @@ interface PeerRegistry {
     fun paired(token: String): List<PairedDeviceInfo> = emptyList()
 
     /** Unpairs the Device with [id]; false when there's none. */
-    fun revoke(id: String): Boolean = false
+    suspend fun revoke(id: String): Boolean = false
 
     /** Whether the private tunnel is serving, so [tailcatInvite] can open pairing windows. */
     val tailcatActive: Boolean get() = false
@@ -40,8 +46,8 @@ interface PeerRegistry {
 
     /** Where paired Devices receive Notifications; empty when this Server can't push. */
     val pushable: Boolean get() = false
-    fun setPush(token: String, subscription: PushSubscription?) {}
+    suspend fun setPush(token: String, subscription: PushSubscription?) {}
     fun pushSubscriptions(): List<PushSubscription> = emptyList()
     /** Forgets [endpoint] once its push service says it's gone. */
-    fun dropPush(endpoint: String) {}
+    suspend fun dropPush(endpoint: String) {}
 }

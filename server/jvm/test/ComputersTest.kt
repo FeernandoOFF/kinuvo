@@ -271,7 +271,7 @@ val ComputersTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
         test("reconnecting desktop app stays one computer") {
             with(it) {
-                val auth = DeviceAuth(Path(home.path, "devices.json")) { testNow() }
+                val auth = DeviceAuth { testNow() }
                 repeat(2) {
                     val token = auth.sessionToken()
                     auth.authenticate("Mac", token, null)

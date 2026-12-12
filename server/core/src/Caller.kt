@@ -9,6 +9,7 @@ import kinuvo.protocol.device.PairedDeviceInfo
 import kinuvo.protocol.execution.ExecutionError
 import kinuvo.protocol.execution.RemoteExecutionCall
 import kinuvo.protocol.execution.RemoteExecutionResult
+import kinuvo.protocol.operation.Capability
 import kinuvo.protocol.push.PushSubscription
 import kinuvo.protocol.session.SessionId
 import kinuvo.protocol.surface.UiCatalog
@@ -20,7 +21,9 @@ import kinuvo.server.screens.Screens
 
 /** The connection a request arrived on: its credential, subscriptions and per-connection state. */
 interface Caller {
-    val management: Boolean
+    /** What this connection's credential grants. */
+    val capabilities: Set<Capability>
+    val management: Boolean get() = Capability.Management in capabilities
     val linked: Boolean
     val browser: Boolean
     val deviceId: String?
@@ -39,12 +42,12 @@ interface Caller {
     suspend fun presence(active: Boolean, viewing: SessionId?)
     suspend fun setDeviceTools(tools: Set<DeviceToolKind>)
     context(_: Raise<DeviceError>)
-    fun setPush(subscription: PushSubscription?)
+    suspend fun setPush(subscription: PushSubscription?)
     fun pairedDevices(): List<PairedDeviceInfo>
     context(_: Raise<DeviceError>)
-    fun revokeDevice(id: String, requestId: String)
+    suspend fun revokeDevice(id: String, requestId: String)
     context(_: Raise<DeviceError>)
-    fun rotateToken(): String
+    suspend fun rotateToken(): String
     fun unwatchScreen(id: String)
     context(_: Raise<VoiceError>)
     suspend fun startLiveCall(params: LiveCallParams): LiveCallAnswer

@@ -49,16 +49,23 @@ class DeviceAccess(val device: DeviceRecord, val token: TokenRecord)
 
 /** Everything the ownership tables hold, read at one point; resolution is a pure lookup over it. */
 class OwnershipSnapshot internal constructor(val users: List<UserRecord>, val devices: List<DeviceRecord>, val tokens: List<TokenRecord>) {
-    /** The Device whose active token has [tokenSha256] at [now] (epoch milliseconds); null when it is unknown, revoked or expired. */
-    fun resolve(tokenSha256: String, now: Long): DeviceAccess? {
-        val token = tokens.firstOrNull { it.tokenSha256 == tokenSha256 && it.revokedAt == null && now < it.expiresAt } ?: return null
+    /** The Device whose token has [tokenSha256] unless that token was revoked, expired or not; null when it is unknown or revoked. */
+    fun find(tokenSha256: String): DeviceAccess? {
+        val token = tokens.firstOrNull { it.tokenSha256 == tokenSha256 && it.revokedAt == null } ?: return null
         return device(token.deviceId)?.let { DeviceAccess(it, token) }
     }
+
+    /** The Device whose active token has [tokenSha256] at [now] (epoch milliseconds); null when it is unknown, revoked or expired. */
+    fun resolve(tokenSha256: String, now: Long): DeviceAccess? = find(tokenSha256)?.takeIf { now < it.token.expiresAt }
 
     /** The Device's active token, even once expired; null when revoked or unknown. */
     fun active(deviceId: String): TokenRecord? = tokens.lastOrNull { it.deviceId == deviceId && it.revokedAt == null }
 
     fun device(id: String): DeviceRecord? = devices.firstOrNull { it.id == id }
+
+    companion object {
+        val Empty = OwnershipSnapshot(emptyList(), emptyList(), emptyList())
+    }
 }
 
 @Entity(tableName = "users")
@@ -106,10 +113,10 @@ internal interface UserDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun put(row: UserRow)
 
-    @Query("SELECT * FROM users ORDER BY created_at, id")
+    @Query("SELECT * FROM users ORDER BY created_at, rowid")
     suspend fun all(): List<UserRow>
 
-    @Query("SELECT * FROM users WHERE role = :role ORDER BY created_at, id LIMIT 1")
+    @Query("SELECT * FROM users WHERE role = :role ORDER BY created_at, rowid LIMIT 1")
     suspend fun firstWithRole(role: String): UserRow?
 }
 
@@ -118,7 +125,7 @@ internal interface DeviceDao {
     @Insert
     suspend fun put(row: DeviceRow)
 
-    @Query("SELECT * FROM devices ORDER BY paired_at, id")
+    @Query("SELECT * FROM devices ORDER BY paired_at, rowid")
     suspend fun all(): List<DeviceRow>
 
     @Query("SELECT * FROM devices WHERE id = :id")
@@ -145,7 +152,7 @@ internal interface TokenDao {
     @Insert
     suspend fun put(row: TokenRow)
 
-    @Query("SELECT * FROM tokens ORDER BY created_at, id")
+    @Query("SELECT * FROM tokens ORDER BY created_at, rowid")
     suspend fun all(): List<TokenRow>
 
     @Query("UPDATE tokens SET revoked_at = :at WHERE device_id = :deviceId AND revoked_at IS NULL")
@@ -154,7 +161,7 @@ internal interface TokenDao {
     @Query("DELETE FROM tokens WHERE device_id = :deviceId AND revoked_at IS NOT NULL")
     suspend fun deleteRevoked(deviceId: String)
 
-    @Query("SELECT * FROM tokens WHERE device_id = :deviceId AND revoked_at IS NULL ORDER BY created_at DESC LIMIT 1")
+    @Query("SELECT * FROM tokens WHERE device_id = :deviceId AND revoked_at IS NULL ORDER BY created_at DESC, rowid DESC LIMIT 1")
     suspend fun active(deviceId: String): TokenRow?
 }
 

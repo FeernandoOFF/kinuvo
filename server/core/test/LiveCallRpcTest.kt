@@ -95,10 +95,10 @@ private class LiveCallRpcTestFixture {
     }
 
     fun peers() = object : PeerRegistry {
-        override fun authenticate(device: String, token: String?, pairingCode: String?) = device
+        override suspend fun authenticate(device: String, token: String?, pairingCode: String?) = device
         override fun management(token: String) = false
         override fun toolDevices() = emptyList<ToolDevice>()
-        override fun setTools(token: String, tools: Set<DeviceToolKind>) = "test"
+        override suspend fun setTools(token: String, tools: Set<DeviceToolKind>) = "test"
     }
 
     suspend fun <T> withCall(calls: FakeCalls, enabled: Boolean = true, reply: String = "Known reply", thinkMillis: Long = 0, block: suspend CoroutineScope.(Device, RuntimeFixture, SessionInfo) -> T): T = coroutineScope {

@@ -30,9 +30,9 @@ val DeviceRegistrationOrderTest by testSuite(testConfig = TestConfig.testScope(f
         val readSent = CompletableDeferred<Unit>()
         val peers = object : PeerRegistry {
             private var held = false
-            override fun authenticate(device: String, token: String?, pairingCode: String?) = "token"
+            override suspend fun authenticate(device: String, token: String?, pairingCode: String?) = "token"
             override fun toolDevices() = listOf(device)
-            override fun setTools(token: String, tools: Set<DeviceToolKind>) = device.id
+            override suspend fun setTools(token: String, tools: Set<DeviceToolKind>) = device.id
             // Holds the Connect handler long enough for an early registration to send its read first.
             override fun management(token: String): Boolean {
                 if (!held) { held = true; runBlocking { withTimeoutOrNull(500) { readSent.await() } } }

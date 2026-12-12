@@ -494,10 +494,10 @@ val RunPreparationRuntimeTest by testSuite(testConfig = TestConfig.testScope(fal
                     override suspend fun close() { incoming.close(); outgoing.close() }
                 }
                 val peers = object : PeerRegistry {
-                    override fun authenticate(device: String, token: String?, pairingCode: String?) = "token"
+                    override suspend fun authenticate(device: String, token: String?, pairingCode: String?) = "token"
                     override fun management(token: String) = false
                     override fun toolDevices() = emptyList<ToolDevice>()
-                    override fun setTools(token: String, tools: Set<DeviceToolKind>) = "test"
+                    override suspend fun setTools(token: String, tools: Set<DeviceToolKind>) = "test"
                 }
                 val server = ServerRuntime(harness, peers, serverRoutes(), executionStorage = testExecutionRecovery(), inboxJournal = testInboxJournal())
                 val catalogs = listOf(UiCatalog("test", description = "x".repeat(30_000),

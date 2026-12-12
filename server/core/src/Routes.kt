@@ -20,14 +20,6 @@ interface Routes {
     suspend fun dispatch(call: Call, request: Frame.Request): Frame.Response
 }
 
-/** What this connection's credential grants: an execution link only [Capability.Link], a Device [Capability.Device] and, with management access, [Capability.Management]. */
-val Caller.capabilities: Set<Capability>
-    get() = when {
-        linked -> setOf(Capability.Link)
-        management -> setOf(Capability.Device, Capability.Management)
-        else -> setOf(Capability.Device)
-    }
-
 /** What a route needs: every capability of at least one of [options]. */
 data class Requirement(val options: List<Set<Capability>>) {
     init { require(options.isNotEmpty() && options.none { it.isEmpty() }) { "A route needs at least one capability" } }

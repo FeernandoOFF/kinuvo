@@ -59,18 +59,19 @@ val ServerSecurityTest by testSuite(testConfig = TestConfig.testScope(false)) {
         test("rotation does not expose an invalid credential to concurrent validation") {
             with(it) {
                 val home = temporaryDirectories.create("rotation-security")
-                val auth = DeviceAuth(Path(home.resolve("devices.json").toString())) { testNow() }
+                val auth = DeviceAuth { testNow() }
+                val jvmHarness = JvmAgentRuntime(Path(home.toString()))
+                val database = requireNotNull(jvmHarness.database)
+                auth.load(database)
                 val token = assertNotNull(auth.authenticate("owner", null, auth.currentPairingCode()))
                 val invalidated = CompletableDeferred<String>()
                 val release = java.util.concurrent.CountDownLatch(1)
                 val peers = object : PeerRegistry by auth {
-                    override fun rotate(token: String) = auth.rotate(token).also {
+                    override suspend fun rotate(token: String) = auth.rotate(token).also {
                         invalidated.complete(it)
                         check(release.await(5, java.util.concurrent.TimeUnit.SECONDS))
                     }
                 }
-                val jvmHarness = JvmAgentRuntime(Path(home.toString()))
-                val database = requireNotNull(jvmHarness.database)
                 val runtime = ServerRuntime(jvmHarness, peers, serverRoutes(), security = ConnectionSecurity(validationIntervalMillis = 1),
                     executionStorage = RoomExecutionRecoveryStore(database), inboxJournal = RoomInboxJournal(database))
                 runtime.start()

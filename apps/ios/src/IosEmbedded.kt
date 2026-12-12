@@ -91,7 +91,7 @@ internal class IosEmbeddedServer(private val model: AppleLanguageModel, private 
     private var activity: Job? = null
     private val home = Path(NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, true).first() as String, "Kinuvo")
     private val sources = Sources.system()
-    private val auth = DeviceAuth(Path(home, "server-devices.json")) { sources.clock.now() }
+    private val auth = DeviceAuth { sources.clock.now() }
     private val defaults = NSUserDefaults.standardUserDefaults
     private val tailcat get() = Tailcat.takeIf { it.supported }
     private var tailcatListener: NetworkListener? = null

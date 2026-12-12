@@ -7,34 +7,45 @@ import kinuvo.server.plugin.TailcatTunnel
 import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.device.*
 import kinuvo.protocol.push.*
+import kinuvo.protocol.operation.Capability
 import kinuvo.protocol.session.*
 import kotlinx.serialization.Serializable
-import kinuvo.server.plugin.isFile
-import kinuvo.server.plugin.readText
 import kinuvo.server.plugin.sha256 as digest
-import kinuvo.server.plugin.writeAtomically
+import kinuvo.server.storage.DeviceRecord
+import kinuvo.server.storage.KinuvoDatabase
+import kinuvo.server.storage.NewDevice
+import kinuvo.server.storage.OwnershipSnapshot
+import kinuvo.server.storage.OwnershipStore
 import co.touchlab.stately.concurrency.Lock
 import co.touchlab.stately.concurrency.withLock
-import kotlinx.io.files.Path
-import kotlinx.serialization.json.Json
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock as withMutex
 import kotlin.concurrent.Volatile
 import kotlin.time.Instant
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.days
 
+/** A paired Device with its active token, as the earlier release's devices file stored it and [DeviceAuth.devices] reads it. */
 @Serializable
 data class PairedDevice(val name: String, val tokenSha256: String, val pairedAt: String, val tools: Set<DeviceToolKind> = emptySet(), val lastSeen: String? = null,
-    val id: String, val management: Boolean, val expiresAt: String, val push: PushSubscription? = null, val tailcatPhone: String? = null)
+    val id: String, val management: Boolean, val expiresAt: String, val push: PushSubscription? = null, val tailcatPhone: String? = null) {
+    val capabilities get() = grants(management)
+}
 
-@Serializable
-private data class DevicesFile(val devices: List<PairedDevice> = emptyList())
+internal fun grants(management: Boolean) = if (management) setOf(Capability.Device, Capability.Management) else setOf(Capability.Device)
 
 private val log = KotlinLogging.logger {}
 private const val MIN_INVITE_SECONDS = 10
 
-class DeviceAuth(private val file: Path, private val now: () -> Instant) : PeerRegistry {
+/**
+ * Pairing codes and the Tailcat window live here; Devices and their tokens are the Server database's ownership tables, loaded by [load] and read
+ * from a snapshot that every command refreshes. Session tokens stay in memory.
+ */
+class DeviceAuth(private val now: () -> Instant) : PeerRegistry {
     private val lock = Lock()
-    private val json = Json { prettyPrint = true; ignoreUnknownKeys = true }
+    private val commands = Mutex()
+    private var store: OwnershipStore? = null
+    @Volatile private var snapshot = OwnershipSnapshot.Empty
     private val sessionTokens = mutableSetOf<String>()
     /** The app's own connections to the Server it embeds, which share their Device tools like paired Devices. */
     private val sessionDevices = mutableMapOf<String, ToolDevice>()
@@ -57,38 +68,57 @@ class DeviceAuth(private val file: Path, private val now: () -> Instant) : PeerR
     private var codeManagement = false
     private var attempts = 0
 
-    override fun authenticate(device: String, token: String?, pairingCode: String?) =
+    /** Reads the Devices and tokens from [database]; Devices are unknown until then. */
+    override suspend fun load(database: KinuvoDatabase) = commands.withMutex {
+        store = database.ownership
+        snapshot = database.ownership.snapshot()
+    }
+
+    override suspend fun authenticate(device: String, token: String?, pairingCode: String?) =
         authenticate(device, token, pairingCode, null)
 
-    override fun authenticate(device: String, token: String?, pairingCode: String?, tailcatPeer: String?): String? { lock.withLock {
-        if (token != null && token in sessionTokens) return token.also {
-            // A reconnect with a new session token replaces the app's earlier one rather than adding another Device.
-            sessionDevices.entries.removeAll { (other, own) -> other != it && own.name == device.take(80) }
-            sessionDevices[it] = (sessionDevices[it] ?: ToolDevice(identity(sha256(it)), "", emptySet())).copy(name = device.take(80))
+    override suspend fun authenticate(device: String, token: String?, pairingCode: String?, tailcatPeer: String?): String? {
+        if (token != null) {
+            lock.withLock {
+                if (token in sessionTokens) return token.also {
+                    // A reconnect with a new session token replaces the app's earlier one rather than adding another Device.
+                    sessionDevices.entries.removeAll { (other, own) -> other != it && own.name == device.take(80) }
+                    sessionDevices[it] = (sessionDevices[it] ?: ToolDevice(identity(sha256(it)), "", emptySet())).copy(name = device.take(80))
+                }
+            }
+            return token.takeIf { valid(it) }?.also { seen(it) }
         }
-        if (token != null) return token.takeIf { valid(it) }.also { if (it != null) seen(it) }
-        if (!pairable || pairingCode == null || this.pairingCode.isEmpty() || now() >= codeExpires) return null
-        if (++attempts > 10) { closePairing(); return null }
-        if (!constantTimeEquals(pairingCode.encodeToByteArray(), this.pairingCode.encodeToByteArray())) { if (attempts >= 10) closePairing(); return null }
+        val claim = lock.withLock {
+            if (!pairable || pairingCode == null || this.pairingCode.isEmpty() || now() >= codeExpires) return null
+            if (++attempts > 10) { closePairing(); return null }
+            if (!constantTimeEquals(pairingCode.encodeToByteArray(), this.pairingCode.encodeToByteArray())) { if (attempts >= 10) closePairing(); return null }
+            val phone = tailcatLock.withLock { tunnel?.phoneOf(this.pairingCode)?.takeIf { it == tailcatPeer } }
+            Pairing(codeManagement, phone).also { closePairing() }
+        }
         val newToken = randomToken()
+        val hash = sha256(newToken)
         val time = now()
-        val phone = tailcatLock.withLock { tunnel?.phoneOf(this.pairingCode)?.takeIf { it == tailcatPeer } }
-        save(devices() + PairedDevice(device.take(80), sha256(newToken), time.toString(), lastSeen = time.toString(),
-            id = identity(sha256(newToken)), management = codeManagement, expiresAt = (time + 90.days).toString(), tailcatPhone = phone))
-        closePairing()
+        command { it.pair(time.toEpochMilliseconds(), NewDevice(identity(hash), device.take(80), time.toEpochMilliseconds(), time.toEpochMilliseconds(), emptySet(),
+            (time + 90.days).toEpochMilliseconds(), null, claim.tailcatPhone, tokenId(hash), hash, grants(claim.management))) }
         return newToken
-    } }
+    }
+
+    private class Pairing(val management: Boolean, val tailcatPhone: String?)
 
     override fun valid(token: String): Boolean { lock.withLock {
         if (token in sessionTokens) return true
-        return devices().any { it.tokenSha256 == sha256(token) && unexpired(it) }
+        return snapshot.resolve(sha256(token), now().toEpochMilliseconds()) != null
     } }
 
-    override fun management(token: String) = lock.withLock { token in sessionTokens || device(token)?.management == true }
+    override fun management(token: String) = Capability.Management in capabilities(token)
+
+    override fun capabilities(token: String): Set<Capability> = lock.withLock {
+        if (token in sessionTokens) grants(management = true) else snapshot.find(sha256(token))?.token?.capabilities.orEmpty()
+    }
 
     fun currentPairingCode(): String { lock.withLock {
         if (!pairable) error("Pairing is disabled")
-        if (pairingCode.isEmpty() || now() >= codeExpires) refreshCode(management = devices().isEmpty())
+        if (pairingCode.isEmpty() || now() >= codeExpires) refreshCode(management = snapshot.devices.isEmpty())
         return pairingCode
     } }
 
@@ -97,7 +127,7 @@ class DeviceAuth(private val file: Path, private val now: () -> Instant) : PeerR
             if (!pairable) return null
             if (refresh || pairingCode.isEmpty() || now() >= codeExpires || codeManagement != management) refreshCode(management)
             Triple(PairingCode(pairingCode, codeExpires.toString(), port, addresses(), publicUrl ?: learnedUrl(), codeManagement), codeExpires,
-                devices().mapNotNull { it.tailcatPhone }.toSet())
+                snapshot.devices.mapNotNull { it.tailcatPhone }.toSet())
         }
         return current.copy(tailcatInvite = tailcatInvite(current.code, expires, bound))
     }
@@ -113,7 +143,7 @@ class DeviceAuth(private val file: Path, private val now: () -> Instant) : PeerR
     }
 
     override fun tailcatInvite(code: String, payload: String, ttlSeconds: Int, bound: Set<String>): TailcatInvite? {
-        val phones = lock.withLock { devices().mapNotNull { it.tailcatPhone } }.toSet() + bound
+        val phones = snapshot.devices.mapNotNull { it.tailcatPhone }.toSet() + bound
         return tailcatLock.withLock { tunnel?.invite(code, payload, ttlSeconds, phones) }
     }
 
@@ -141,21 +171,15 @@ class DeviceAuth(private val file: Path, private val now: () -> Instant) : PeerR
         invite.text
     }
 
-    override fun paired(token: String): List<PairedDeviceInfo> { lock.withLock {
-        val current = device(token)?.id
+    override fun paired(token: String): List<PairedDeviceInfo> {
+        val current = snapshot.find(sha256(token))?.device?.id
         return devices().map { PairedDeviceInfo(it.id, it.name, it.pairedAt, it.lastSeen, current = it.id == current,
             tools = it.tools, management = it.management, expiresAt = it.expiresAt, push = it.push != null) }
-    } }
+    }
 
-    override fun revoke(id: String): Boolean {
-        val phone = lock.withLock {
-            val devices = devices()
-            val kept = devices.filterNot { it.id == id }
-            if (kept.size == devices.size) return false
-            save(kept)
-            devices.first { it.id == id }.tailcatPhone
-        }
-        if (phone != null) tailcatRevoke(phone)
+    override suspend fun revoke(id: String): Boolean {
+        val device = command { store -> snapshot.device(id)?.also { store.revoke(id) } } ?: return false
+        device.tailcatPhone?.let(::tailcatRevoke)
         return true
     }
 
@@ -173,67 +197,66 @@ class DeviceAuth(private val file: Path, private val now: () -> Instant) : PeerR
 
     private fun closePairing() { pairingCode = ""; codeExpires = Instant.DISTANT_PAST; attempts = 0 }
 
-    fun cookieMaxAge(token: String): Int? = lock.withLock { device(token)?.takeIf(::unexpired)?.let {
-        (Instant.parse(it.expiresAt) - now()).inWholeSeconds.toInt()
-    } }
-
-    override fun rotate(token: String): String { lock.withLock {
-        check(valid(token)) { "Device access expired" }
-        val device = requireNotNull(device(token)) { "This credential cannot be rotated" }
-        val replacement = randomToken()
-        save(devices().map { if (it.id == device.id) it.copy(tokenSha256 = sha256(replacement), expiresAt = (now() + 90.days).toString()) else it })
-        return replacement
-    } }
-
-    fun devices(): List<PairedDevice> = lock.withLock {
-        if (file.isFile()) json.decodeFromString(DevicesFile.serializer(), file.readText()).devices else emptyList()
+    fun cookieMaxAge(token: String): Int? = snapshot.resolve(sha256(token), now().toEpochMilliseconds())?.let {
+        ((Instant.fromEpochMilliseconds(it.device.expiresAt) - now()).inWholeSeconds).toInt()
     }
 
-    override fun toolDevices(): List<ToolDevice> = lock.withLock { devices().filter(::unexpired).map { ToolDevice(it.id, it.name, it.tools) } + sessionDevices.values.filter { it.tools.isNotEmpty() } }
+    override suspend fun rotate(token: String): String {
+        val replacement = randomToken()
+        val hash = sha256(replacement)
+        command { store ->
+            check(valid(token)) { "Device access expired" }
+            val device = requireNotNull(snapshot.find(sha256(token))?.device) { "This credential cannot be rotated" }
+            val time = now()
+            store.rotate(device.id, time.toEpochMilliseconds(), tokenId(hash), hash, (time + 90.days).toEpochMilliseconds())
+        }
+        return replacement
+    }
 
-    override fun setTools(token: String, tools: Set<DeviceToolKind>): String { lock.withLock {
+    fun devices(): List<PairedDevice> = snapshot.let { snapshot -> snapshot.devices.map { it.paired(snapshot) } }
+
+    override fun toolDevices(): List<ToolDevice> = lock.withLock { snapshot.devices.filter(::unexpired).map { ToolDevice(it.id, it.name, it.tools) } + sessionDevices.values.filter { it.tools.isNotEmpty() } }
+
+    override suspend fun setTools(token: String, tools: Set<DeviceToolKind>): String {
         check(valid(token)) { "Device access expired" }
-        sessionDevices[token]?.let { own -> sessionDevices[token] = own.copy(tools = tools); return own.id }
-        val device = device(token)
+        lock.withLock { sessionDevices[token]?.let { own -> sessionDevices[token] = own.copy(tools = tools); return own.id } }
+        val device = snapshot.find(sha256(token))?.device
         if (device == null) require(tools.isEmpty()) { "Pair this Device before enabling its tools" }
-        else save(devices().map { if (it.id == device.id) it.copy(tools = tools) else it })
+        else if (device.tools != tools) command { it.setTools(device.id, tools) }
         return device?.id ?: identity(sha256(token))
-    } }
+    }
 
     override val pushable = true
 
-    override fun setPush(token: String, subscription: PushSubscription?) { lock.withLock {
+    override suspend fun setPush(token: String, subscription: PushSubscription?) {
         check(valid(token)) { "Device access expired" }
-        val device = device(token) ?: return
+        val device = snapshot.find(sha256(token))?.device ?: return
         subscription?.let { require(it.endpoint.startsWith("https://")) { "Push endpoints must use HTTPS" } }
-        // One Device per endpoint: a reinstall or re-pair takes it over.
-        save(devices().map { when {
-            it.id == device.id -> it.copy(push = subscription)
-            it.push?.endpoint == subscription?.endpoint -> it.copy(push = null)
-            else -> it
-        } })
-    } }
-
-    override fun pushSubscriptions() = lock.withLock { devices().filter(::unexpired).mapNotNull { it.push } }
-
-    override fun dropPush(endpoint: String) { lock.withLock {
-        val devices = devices()
-        if (devices.any { it.push?.endpoint == endpoint }) save(devices.map { if (it.push?.endpoint == endpoint) it.copy(push = null) else it })
-    } }
-
-    private fun device(token: String): PairedDevice? {
-        val hash = sha256(token)
-        return devices().firstOrNull { it.tokenSha256 == hash }
+        command { it.setPush(device.id, subscription) }
     }
-    private fun unexpired(device: PairedDevice) = now() < Instant.parse(device.expiresAt)
-    private fun seen(token: String) {
-        val device = device(token) ?: return
+
+    override fun pushSubscriptions() = snapshot.devices.filter(::unexpired).mapNotNull { it.push }
+
+    override suspend fun dropPush(endpoint: String) {
+        if (snapshot.devices.any { it.push?.endpoint == endpoint }) command { it.dropPush(endpoint) }
+    }
+
+    /** Runs one named store command, then refreshes the snapshot every read serves from; commands run one at a time. */
+    private suspend fun <R> command(block: suspend (OwnershipStore) -> R): R = commands.withMutex {
+        val store = checkNotNull(store) { "Devices are not loaded" }
+        block(store).also { snapshot = store.snapshot() }
+    }
+
+    private fun unexpired(device: DeviceRecord) = now().toEpochMilliseconds() < device.expiresAt
+    private suspend fun seen(token: String) {
+        val device = snapshot.find(sha256(token))?.device ?: return
         val time = now()
-        if (device.lastSeen?.let { time - Instant.parse(it) < 1.minutes } != true)
-            save(devices().map { if (it.id == device.id) it.copy(lastSeen = time.toString()) else it })
+        if (device.lastSeen?.let { time - Instant.fromEpochMilliseconds(it) < 1.minutes } != true) command { it.touch(device.id, time.toEpochMilliseconds()) }
     }
+    private fun DeviceRecord.paired(snapshot: OwnershipSnapshot) = PairedDevice(name, snapshot.active(id)?.tokenSha256.orEmpty(), Instant.fromEpochMilliseconds(pairedAt).toString(), tools,
+        lastSeen?.let { Instant.fromEpochMilliseconds(it).toString() }, id, Capability.Management in snapshot.active(id)?.capabilities.orEmpty(),
+        Instant.fromEpochMilliseconds(expiresAt).toString(), push, tailcatPhone)
     private fun identity(hash: String) = sha256("device:$hash").take(24)
-    private fun save(devices: List<PairedDevice>) = writeAtomically(file, json.encodeToString(DevicesFile.serializer(), DevicesFile(devices)), private = true)
     private fun randomToken() = secureRandomBytes(32).hex()
     private fun sha256(s: String) = digest(s.encodeToByteArray()).hex()
     private fun ByteArray.hex() = joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }

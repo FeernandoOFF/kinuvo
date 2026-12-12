@@ -48,10 +48,10 @@ val VoiceRpcTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 override suspend fun close() { requests.close(); responses.close() }
             }
             val peers = object : PeerRegistry {
-                override fun authenticate(device: String, token: String?, pairingCode: String?) = "token"
+                override suspend fun authenticate(device: String, token: String?, pairingCode: String?) = "token"
                 override fun management(token: String) = false
                 override fun toolDevices() = emptyList<ToolDevice>()
-                override fun setTools(token: String, tools: Set<DeviceToolKind>) = "test"
+                override suspend fun setTools(token: String, tools: Set<DeviceToolKind>) = "test"
             }
             val server = ServerRuntime(RuntimeFixture(voice = voice).runtime(), peers, serverRoutes(), security = ConnectionSecurity(concurrentRequests = 1), executionStorage = testExecutionRecovery(), inboxJournal = testInboxJournal())
             val client = KinuvoClient("local:test", "test", connection = { clientConnection })
@@ -97,10 +97,10 @@ val VoiceRpcTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 override suspend fun close() { requests.close(); responses.close() }
             }
             val peers = object : PeerRegistry {
-                override fun authenticate(device: String, token: String?, pairingCode: String?) = "token"
+                override suspend fun authenticate(device: String, token: String?, pairingCode: String?) = "token"
                 override fun management(token: String) = false
                 override fun toolDevices() = emptyList<ToolDevice>()
-                override fun setTools(token: String, tools: Set<DeviceToolKind>) = "test"
+                override suspend fun setTools(token: String, tools: Set<DeviceToolKind>) = "test"
             }
             val server = ServerRuntime(RuntimeFixture(voice = voice).runtime(), peers, serverRoutes(), executionStorage = testExecutionRecovery(), inboxJournal = testInboxJournal())
             var id = 0

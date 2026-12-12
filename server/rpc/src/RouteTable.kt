@@ -9,7 +9,6 @@ import kinuvo.protocol.operation.Unary
 import kinuvo.server.Call
 import kinuvo.server.Requirement
 import kinuvo.server.Routes
-import kinuvo.server.capabilities
 import kinuvo.server.ServerError
 import kinuvo.server.failure
 import kinuvo.server.refusal

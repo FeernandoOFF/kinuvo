@@ -108,14 +108,14 @@ class EmbeddedServerHost(val runtime: ServerRuntime, val token: String, dispatch
 /** The app's own in-process client, which holds [token]; it is also this Device for Device tools. */
 class EmbeddedPeers(private val token: String) : PeerRegistry {
     private val device = MutableStateFlow(ToolDevice("this-device", "This device", emptySet()))
-    override fun authenticate(device: String, token: String?, pairingCode: String?): String? {
+    override suspend fun authenticate(device: String, token: String?, pairingCode: String?): String? {
         if (token != this.token) return null
         this.device.update { it.copy(name = device) }
         return token
     }
     override fun valid(token: String) = token == this.token
     override fun toolDevices() = listOf(device.value)
-    override fun setTools(token: String, tools: Set<DeviceToolKind>): String {
+    override suspend fun setTools(token: String, tools: Set<DeviceToolKind>): String {
         require(token == this.token) { "Unknown embedded peer" }
         device.update { it.copy(tools = tools) }
         return device.value.id

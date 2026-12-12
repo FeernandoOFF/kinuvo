@@ -1,5 +1,6 @@
 package kinuvo.server.jvm
 
+import kinuvo.testing.server.inMemoryDatabase
 import kinuvo.testing.testNow
 
 import kinuvo.server.jvm.TailcatTestFixture.FakeTunnel
@@ -24,7 +25,6 @@ import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
-import java.nio.file.Files
 import kotlin.test.*
 
 private class TailcatTestFixture {
@@ -52,9 +52,12 @@ private class TailcatTestFixture {
         override fun close() = Unit
     }
 
-    fun withAuth(block: (DeviceAuth) -> Unit) {
-        val dir = Files.createTempDirectory("tailcat-test").toFile()
-        try { block(DeviceAuth(Path(dir.path, "devices.json")) { testNow() }) } finally { dir.deleteRecursively() }
+    suspend fun withAuth(block: suspend (DeviceAuth) -> Unit) {
+        val auth = DeviceAuth { testNow() }
+        inMemoryDatabase(Path("unused")).use { database ->
+            auth.load(database)
+            block(auth)
+        }
     }
 }
 

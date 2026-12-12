@@ -40,7 +40,7 @@ private class Source(val server: TestServer, val directory: java.io.File, val ho
     lateinit var url: String
     val sends = CopyOnWriteArrayList<String?>()
     lateinit var token: String
-    val auth = DeviceAuth(kotlinx.io.files.Path(directory.path, "devices.json")) { testNow() }
+    val auth = DeviceAuth { testNow() }
 
     suspend fun start() {
         val links = RemoteLinks()

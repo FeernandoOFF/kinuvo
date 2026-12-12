@@ -53,7 +53,7 @@ internal class AndroidEmbeddedServer(private val context: Context) : EmbeddedSer
     private val prefs = context.getSharedPreferences("kinuvo-server", Context.MODE_PRIVATE)
     private val home = Path(context.filesDir.path, "Kinuvo")
     private val sources = Sources.system()
-    private val auth = DeviceAuth(Path(home, "server-devices.json")) { sources.clock.now() }
+    private val auth = DeviceAuth { sources.clock.now() }
 
     private val tailcat get() = Tailcat.takeIf { it.supported }
     private var tailcatListener: NetworkListener? = null
