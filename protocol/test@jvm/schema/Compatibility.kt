@@ -14,9 +14,10 @@ data class Break(val path: String, val reason: String) {
 }
 
 /**
- * Compares a catalog with the last release's (ADR 0051). Within one protocol version a change may only add operations and
- * events, optional or nullable fields, enum values where every use tolerates unknowns (an optional or nullable field), and
- * union variants where the union has an unknown fallback. Types are compared by shape, not serial name, since only
+ * Compares a catalog with the last release's (ADR 0051): operations, events and the envelopes around them. Within one protocol
+ * version a change may only add operations and events, optional or nullable fields, enum values where every use tolerates
+ * unknowns (an optional or nullable field, or a [KnownEnumSet][kinuvo.protocol.KnownEnumSet]), and union variants where the
+ * union has an unknown fallback. Types are compared by shape, not serial name, since only
  * discriminator tags are on the wire. A different protocol version resets the baseline.
  */
 object Compatibility {
@@ -33,6 +34,10 @@ object Compatibility {
         released.events.forEach { old ->
             val new = events[old.name] ?: return@forEach run { breaks += Break("event ${old.name}", "event removed") }
             breaks += comparison.event(old, new)
+        }
+        released.envelopes.forEach { (name, old) ->
+            val new = current.envelopes[name] ?: return@forEach run { breaks += Break("envelope $name", "envelope removed") }
+            breaks += Payload(old.within(released), new.within(current)).compare("envelope $name")
         }
         return breaks
     }
@@ -67,7 +72,7 @@ object Compatibility {
 
     private class Payload(val old: PayloadDescriptor, val new: PayloadDescriptor) {
         val breaks = mutableListOf<Break>()
-        /** Definition pairs already compared, and whether at a position that tolerates unknown enum values. */
+        /** Definition pairs already compared, and whether at a field that tolerates unknown enum values. */
         val seen = mutableSetOf<Triple<String, String, Boolean>>()
 
         fun compare(path: String): List<Break> {
@@ -77,8 +82,8 @@ object Compatibility {
 
         fun shape(old: TypeShape, new: TypeShape, path: String, tolerant: Boolean) {
             when {
-                old is TypeShape.Nullable && new is TypeShape.Nullable -> shape(old.of, new.of, path, tolerant = true)
-                old is TypeShape.ListOf && new is TypeShape.ListOf -> shape(old.element, new.element, "$path[]", tolerant = false)
+                old is TypeShape.Nullable && new is TypeShape.Nullable -> shape(old.of, new.of, path, tolerant)
+                old is TypeShape.ListOf && new is TypeShape.ListOf -> shape(old.element, new.element, "$path[]", tolerant = old.dropsUnknown)
                 old is TypeShape.MapOf && new is TypeShape.MapOf -> {
                     shape(old.key, new.key, "$path{key}", tolerant = false)
                     shape(old.value, new.value, "$path{}", tolerant = false)
@@ -118,6 +123,7 @@ object Compatibility {
             old.fields.forEach { field ->
                 val match = fields[field.name] ?: return@forEach run { breaks += Break("$path.${field.name}", "field removed") }
                 if (!field.required && match.required) breaks += Break("$path.${field.name}", "field became required")
+                // Unknown enum values coerce to the default or null only at an object field (coerceInputValues).
                 shape(field.shape, match.shape, "$path.${field.name}", tolerant = !field.required)
             }
             val names = old.fields.map { it.name }.toSet()

@@ -1,5 +1,6 @@
 package kinuvo.protocol.schema
 
+import kinuvo.protocol.Frame
 import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.ProtocolVersion
 import kinuvo.protocol.WireError
@@ -34,13 +35,17 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 
-/** The catalog as descriptors, what the compatibility check compares against the last release's copy. Payloads may share [definitions]. */
+/**
+ * The catalog as descriptors, what the compatibility check compares against the last release's copy: operations, events and
+ * the [envelopes] that carry them, such as the WebSocket frame and the error. Payloads may share [definitions].
+ */
 @Serializable
 data class CatalogSnapshot(
     val protocolVersion: Int,
     val operations: List<OperationDescriptor>,
     val events: List<EventDescriptor>,
     val definitions: Map<String, TypeDefinition> = emptyMap(),
+    val envelopes: Map<String, PayloadDescriptor> = emptyMap(),
 )
 
 /** The committed contract documents under `protocol/schema/`, generated from the catalog. */
@@ -56,6 +61,7 @@ class SchemaDocuments(
     private val slots = this.operations.associate { operation -> operation.name to operation.slots().associate { (slot, serializer) -> slot to payloads.shape(serializer.descriptor) } }
     private val eventShapes = this.events.associate { it.name to payloads.shape(it.payload.descriptor) }
     private val wireError = payloads.shape(WireError.serializer().descriptor)
+    private val envelopes = sortedMapOf("frame" to payloads.shape(Frame.serializer().descriptor), "wireError" to wireError)
     private val definitions = payloads.definitionsByKey.entries.sortedBy { it.key }
 
     /** The catalog's descriptors, their payloads sharing [CatalogSnapshot.definitions]. */
@@ -77,6 +83,7 @@ class SchemaDocuments(
         },
         this.events.map { it.descriptor.copy(payload = PayloadDescriptor(eventShapes.getValue(it.name)), capabilities = it.capabilities.sorted().toSet()) },
         definitions.associate { it.key to it.value },
+        envelopes.mapValues { PayloadDescriptor(it.value) },
     )
 
     /** Relative path to content, for every generated file. */
@@ -118,6 +125,7 @@ class SchemaDocuments(
                 }
             }
         }
+        putJsonObject("envelopes") { envelopes.forEach { (name, shape) -> put(name, JsonSchema.shape(shape, refs)) } }
         putJsonObject("\$defs") { definitions(refs) }
     }
 

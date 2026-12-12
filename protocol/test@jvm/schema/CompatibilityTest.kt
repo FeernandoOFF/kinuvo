@@ -25,6 +25,12 @@ import kotlin.test.assertTrue
 private const val ITEM = "Item"
 private const val STATE = "State"
 private const val SHAPE = "Shape"
+private const val ERROR = "Error"
+
+/** An [ITEM] whose only use of [STATE] is [field], so only that position decides whether a new enum value breaks. */
+private fun stateAt(field: Field) = Fixture(item = listOf(Field("id", Text), field))
+
+private fun Fixture.withState() = copy(states = states + "archived")
 
 /** A small catalog: `items.get` takes an [ITEM] and returns one, and `items.changed` carries one. */
 private data class Fixture(
@@ -37,6 +43,7 @@ private data class Fixture(
     val kind: OperationKind = OperationKind.Query,
     val extraOperation: Boolean = false,
     val event: Boolean = true,
+    val error: List<Field>? = listOf(Field("code", Text), Field("message", Text), Field("data", TypeShape.Json, optional = true)),
     val version: Int = 9,
 ) {
     fun snapshot(): CatalogSnapshot {
@@ -56,6 +63,7 @@ private data class Fixture(
             version,
             listOfNotNull(operation("items.get"), operation("items.list").takeIf { extraOperation }),
             listOfNotNull(EventDescriptor("items.changed", payload, setOf(Capability.Device), 9).takeIf { event }),
+            envelopes = error?.let { mapOf("wireError" to PayloadDescriptor(Ref(ERROR), mapOf(ERROR to TypeDefinition.Object(it)))) }.orEmpty(),
         )
     }
 }
@@ -71,6 +79,10 @@ private val allowed = mapOf(
     "a variant is added to a union with a fallback" to (Fixture(fallback = true) to Fixture(fallback = true, shapes = listOf("dot", "square"))),
     "a capability is dropped" to (released to released.copy(capabilities = emptySet())),
     "an error code is added" to (released to released.copy(codes = released.codes + "conflict")),
+    "the error envelope gains an optional field" to (released to released.copy(error = released.error!! + Field("trace", Text, optional = true))),
+    "an enum value is added at an optional field" to stateAt(Field("state", Ref(STATE), optional = true)).let { it to it.withState() },
+    "an enum value is added at a nullable field" to stateAt(Field("state", Nullable(Ref(STATE)))).let { it to it.withState() },
+    "an enum value is added in a KnownEnumSet" to stateAt(Field("states", TypeShape.ListOf(Ref(STATE), dropsUnknown = true))).let { it to it.withState() },
     "the protocol version changes, resetting the baseline" to (released to released.copy(version = 10, item = emptyList(), event = false)),
 )
 
@@ -90,6 +102,13 @@ private val breaking = mapOf(
     "the kind changes" to (released to released.copy(kind = OperationKind.Command)),
     "a capability is required" to (released to released.copy(capabilities = setOf(Capability.Device, Capability.Management))),
     "an error code is removed" to (released to released.copy(codes = emptySet())),
+    "the error envelope loses a field" to (released to released.copy(error = released.error!!.filter { it.name != "message" })),
+    "the error envelope renames a field" to (released to released.copy(error = released.error!!.map { if (it.name == "message") it.copy(name = "text") else it })),
+    "the error code changes type" to (released to released.copy(error = released.error!!.map { if (it.name == "code") it.copy(shape = Integer) else it })),
+    "an envelope is removed" to (released to released.copy(error = null)),
+    "an enum value is added in a list of nullable values" to stateAt(Field("states", TypeShape.ListOf(Nullable(Ref(STATE))), optional = true)).let { it to it.withState() },
+    "an enum value is added in a nullable list" to stateAt(Field("states", Nullable(TypeShape.ListOf(Ref(STATE))))).let { it to it.withState() },
+    "an enum value is added in a map of nullable values" to stateAt(Field("states", TypeShape.MapOf(Text, Nullable(Ref(STATE))), optional = true)).let { it to it.withState() },
 )
 
 val CompatibilityTest by testSuite {
