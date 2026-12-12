@@ -50,7 +50,7 @@ import kinuvo.server.providers.ModelProvider
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 
-internal class RuntimeFixture(plugins: List<ServerPlugin> = emptyList(), private val providers: List<ModelProvider> = emptyList(), closeNetwork: () -> Unit = {}, voice: VoiceProviders = VoiceProviders(), taskApp: TaskApp? = null, val sources: Sources = fixedSources().copy(dispatchers = Sources.system().dispatchers)) {
+internal class RuntimeFixture(plugins: List<ServerPlugin> = emptyList(), private val providers: List<ModelProvider> = emptyList(), closeNetwork: () -> Unit = {}, voice: VoiceProviders = VoiceProviders(), taskApp: TaskApp? = null, secrets: Secrets = Secrets(), val sources: Sources = fixedSources().copy(dispatchers = Sources.system().dispatchers)) {
     private val clock: () -> Long = { sources.clock.now().toEpochMilliseconds() }
     val agent = Agent(AgentId("test"), "Test", AgentConfig(provider = "test", model = "tools", tools = emptyList()))
     val transcripts = InMemoryStore(clock)
@@ -144,7 +144,7 @@ internal class RuntimeFixture(plugins: List<ServerPlugin> = emptyList(), private
             override fun get(id: String): Attachment = error("Not used")
             override fun download(id: String): AttachmentData = error("Not used")
             override fun bytes(attachment: Attachment): ByteArray = error("Not used")
-        }, settings, Secrets(), object : ReflectionProgress {
+        }, settings, secrets, object : ReflectionProgress {
             override fun get() = progress
             override fun save(progress: Map<SessionId, Int>) { this@RuntimeFixture.progress = progress }
         }, "in-memory-server", resources, providers, {
