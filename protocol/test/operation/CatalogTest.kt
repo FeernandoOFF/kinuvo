@@ -40,6 +40,10 @@ import kinuvo.protocol.agent.AgentOperations
 import kinuvo.protocol.agent.ConfigScope
 import kinuvo.protocol.artifact.ArtifactError
 import kinuvo.protocol.artifact.ArtifactOperations
+import kinuvo.protocol.session.ChatOperations
+import kinuvo.protocol.session.SessionError
+import kinuvo.protocol.session.SessionId
+import kinuvo.protocol.session.SessionOperations
 import kinuvo.protocol.team.TeamError
 import kinuvo.protocol.team.TeamId
 import kinuvo.protocol.team.TeamOperations
@@ -158,6 +162,35 @@ val CatalogTest by testSuite {
         assertTrue(errors.all { it.code in AgentError.descriptor.codes })
         assertEquals("No agent 'x'", AgentError.NotFound(AgentId("x")).message)
         assertTrue(descriptors.values.none { it.sensitive })
+    }
+
+    test("sessions are read and driven by Devices, configured by Management; creating and sending are never resent") {
+        assertEquals(
+            listOf("sessions.list", "session.get", "session.create", "session.update", "session.configure", "session.capabilities", "session.history", "session.subscribe", "session.unsubscribe", "session.respond", "session.setHarnessOption", "reflection.review"),
+            SessionOperations.operations.map { it.name },
+        )
+        assertEquals(listOf("chat.send", "chat.cancelQueued", "chat.stop"), ChatOperations.operations.map { it.name })
+        val operations = SessionOperations.operations + ChatOperations.operations
+        assertTrue(operations.all { it in Catalog.operations })
+        val descriptors = operations.associate { it.name to it.descriptor }
+        val codes = setOf(WireErrorCode.NotFound, WireErrorCode.Conflict, WireErrorCode.InvalidParams, WireErrorCode.Forbidden, WireErrorCode.Unavailable)
+        descriptors.values.forEach { assertEquals(ErrorTypeDescriptor("sessions", codes), it.errors, it.name) }
+        val management = setOf("session.configure", "session.setHarnessOption", "reflection.review")
+        assertEquals(management, descriptors.filterValues { it.capabilities == setOf(Capability.Management) }.keys)
+        assertEquals(descriptors.keys - management, descriptors.filterValues { it.capabilities == setOf(Capability.Device) }.keys)
+        val queries = setOf("sessions.list", "session.get", "session.capabilities", "session.history")
+        assertEquals(queries, descriptors.filterValues { it.kind == OperationKind.Query }.keys)
+        assertEquals(setOf(Retry.Never), descriptors.filterKeys { it in setOf("session.create", "chat.send") }.values.map { it.retry }.toSet())
+        assertEquals(descriptors.keys - queries - setOf("session.create", "chat.send"), descriptors.filterValues { it.retry == Retry.Idempotent }.keys)
+        assertTrue(descriptors.values.none { it.sensitive })
+        val errors = listOf(
+            SessionError.NotFound(SessionId("s")), SessionError.NotOfAgent(SessionId("s"), AgentId("a")), SessionError.Unknown, SessionError.CannotResume, SessionError.NoAgent(AgentId("a")),
+            SessionError.ManagementRequired, SessionError.Invalid("x"), SessionError.Conflict("x"), SessionError.NotReady("x"),
+        )
+        assertEquals(codes, errors.map { it.code }.toSet())
+        assertTrue(errors.all { it.code in SessionError.descriptor.codes })
+        assertEquals("No session 's' for agent 'a'", errors[1].message)
+        assertEquals("No agent 'a'", errors[4].message)
     }
 
     test("screens are Management operations and none of their commands is resent") {

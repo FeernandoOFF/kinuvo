@@ -7,7 +7,6 @@ import de.infix.testBalloon.framework.core.testScope
 import kinuvo.harness.Agent
 import kinuvo.harness.AgentConfig
 import kinuvo.harness.ToolTurn
-import kinuvo.protocol.Api
 import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.agent.*
 import kinuvo.protocol.approval.*
@@ -193,7 +192,7 @@ val AgentManageServerTest by testSuite(testConfig = TestConfig.testScope(false))
                     assertFalse(result.isError, result.output)
                     assertEquals(SessionSettings(approvals = "default", connectionId = "codex"), server.harness.store.session(agent.id, session.id).settings)
                     val client = server.client(token = server.auth.sessionToken()); client.connect()
-                    client.call(Api.ConfigureSession, ConfigureSessionParams(agent.id, session.id, SessionSettings(approvals = "strict")))
+                    client.call(SessionOperations.Configure, ConfigureSessionParams(agent.id, session.id, SessionSettings(approvals = "strict")))
                     assertEquals("codex", server.harness.store.session(agent.id, session.id).settings.connectionId)
                 }
             }

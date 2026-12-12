@@ -36,6 +36,7 @@ import kinuvo.protocol.execution.RemoteExecutionCall
 import kinuvo.server.execution.RemoteLinks
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kinuvo.protocol.secret.BrowseSecretsParams
@@ -105,6 +106,27 @@ import kinuvo.protocol.mcp.McpParams
 import kinuvo.protocol.mcp.McpServerInfo
 import kinuvo.protocol.mcp.McpTestResult
 import kinuvo.protocol.mcp.SaveMcpParams
+import kinuvo.protocol.approval.ApprovalDecision
+import kinuvo.protocol.approval.InteractionAnswer
+import kinuvo.protocol.approval.InteractionId
+import kinuvo.protocol.approval.RespondParams
+import kinuvo.protocol.capability.CapabilitiesParams
+import kinuvo.protocol.reflection.ReviewReflectionParams
+import kinuvo.protocol.session.CancelQueuedParams
+import kinuvo.protocol.session.ChatOperations
+import kinuvo.protocol.session.ConfigureSessionParams
+import kinuvo.protocol.session.HistoryParams
+import kinuvo.protocol.session.SendParams
+import kinuvo.protocol.session.SessionError
+import kinuvo.protocol.session.SessionOperations
+import kinuvo.protocol.session.SessionParams
+import kinuvo.protocol.session.SessionSettings
+import kinuvo.protocol.session.SessionsParams
+import kinuvo.protocol.session.SetHarnessOptionParams
+import kinuvo.protocol.session.StopParams
+import kinuvo.protocol.session.SubscribeParams
+import kinuvo.protocol.session.UnsubscribeParams
+import kinuvo.protocol.session.UpdateSessionParams
 import kinuvo.protocol.session.SessionId
 import kinuvo.protocol.session.ToolCallId
 import kinuvo.protocol.skill.SaveSkillParams
@@ -755,6 +777,51 @@ val WireErrorsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 answers(management = true, link = true) { ask ->
                     assertEquals(WireError(WireErrorCode.Forbidden, "Execution link does not allow this operation"), ask(AgentOperations.List, Unit).error)
                 }
+            }
+        }
+
+        test("session and chat operations send each declared code, and gate by capability") {
+            with(it) {
+                val agent = AgentId("test")
+                val nobody = AgentId("nobody")
+                val session = SessionId("ghost")
+                answers(management = false) { ask ->
+                    assertTrue(ask(SessionOperations.List, SessionsParams(agent)).ok)
+                    assertTrue(ask(SessionOperations.History, HistoryParams(agent, session, 0)).ok)
+                    assertTrue(ask(SessionOperations.Unsubscribe, UnsubscribeParams(session)).ok)
+                    assertTrue(ask(ChatOperations.Stop, StopParams(session)).ok)
+                    assertEquals(WireError(WireErrorCode.NotFound, "No agent 'nobody'"), ask(SessionOperations.Capabilities, CapabilitiesParams(nobody)).error)
+                    assertEquals(WireError(WireErrorCode.NotFound, "No agent 'nobody'"), ask(SessionOperations.Create, AgentRef(nobody)).error)
+                    assertEquals(WireError(WireErrorCode.NotFound, "No session 'ghost'"), ask(SessionOperations.Update, UpdateSessionParams(agent, session, title = "x")).error)
+                    assertEquals(WireError(WireErrorCode.NotFound, "No agent 'nobody'"), ask(ChatOperations.Send, SendParams(nobody, text = "hi")).error)
+                    assertEquals(WireError(WireErrorCode.InvalidParams, "Add a message or attachment"), ask(ChatOperations.Send, SendParams(agent, text = " ")).error)
+                    assertEquals(WireError(WireErrorCode.NotFound, "No session 'ghost' for agent 'test'"), ask(ChatOperations.Send, SendParams(agent, session, "hi")).error)
+                    assertEquals(WireError(WireErrorCode.InvalidParams, "Session does not belong to this Agent"), ask(ChatOperations.CancelQueued, CancelQueuedParams(agent, session, "m")).error)
+                    val approval = RespondParams(session, InteractionId("a"), InteractionAnswer.Approval(ApprovalDecision.AllowOnce))
+                    assertEquals(WireErrorReason.Management, ask(SessionOperations.Respond, approval).error?.reason)
+                    assertEquals(WireError(WireErrorCode.Forbidden, "This action requires management access", buildJsonObject { put("reason", WireErrorReason.Management) }), ask(SessionOperations.Respond, approval).error)
+                    listOf(
+                        ask(SessionOperations.Configure, ConfigureSessionParams(agent, session, SessionSettings())),
+                        ask(SessionOperations.SetHarnessOption, SetHarnessOptionParams(agent, session, "c", "o", "v")),
+                        ask(SessionOperations.ReviewReflection, ReviewReflectionParams(agent, session, "p", true)),
+                    ).forEach { response -> assertEquals(WireErrorReason.Management, response.error?.reason) }
+                }
+                answers(management = true) { ask ->
+                    assertEquals(WireError(WireErrorCode.NotFound, "No agent 'nobody'"), ask(SessionOperations.Configure, ConfigureSessionParams(nobody, session, SessionSettings())).error)
+                    assertEquals(WireError(WireErrorCode.NotFound, "No session 'ghost'"), ask(SessionOperations.Configure, ConfigureSessionParams(agent, session, SessionSettings())).error)
+                    assertEquals(WireError(WireErrorCode.NotFound, "No session 'ghost'"), ask(SessionOperations.SetHarnessOption, SetHarnessOptionParams(agent, session, "c", "o", "v")).error)
+                    assertEquals(WireError(WireErrorCode.NotFound, "No agent 'nobody'"), ask(SessionOperations.ReviewReflection, ReviewReflectionParams(nobody, session, "p", true)).error)
+                    assertEquals(WireErrorCode.Conflict, ask(SessionOperations.ReviewReflection, ReviewReflectionParams(agent, session, "p", true)).error?.code)
+                    assertTrue(ask(SessionOperations.Respond, RespondParams(session, InteractionId("a"), InteractionAnswer.Approval(ApprovalDecision.AllowOnce))).ok)
+                    val created = ask(SessionOperations.Create, AgentRef(agent))
+                    assertTrue(created.ok)
+                    assertTrue(ask(SessionOperations.Subscribe, SubscribeParams(agent, SessionId(created.payload.jsonObject["id"]!!.jsonPrimitive.content))).ok)
+                }
+                answers(management = true, link = true) { ask ->
+                    assertEquals(WireError(WireErrorCode.Forbidden, "Execution link does not allow this operation"), ask(ChatOperations.Send, SendParams(agent, text = "hi")).error)
+                }
+                assertEquals(setOf(Retry.Never), listOf(SessionOperations.Create, ChatOperations.Send).map { it.retry }.toSet())
+                assertTrue(SessionError.Invalid("x").code in SessionError.descriptor.codes)
             }
         }
 

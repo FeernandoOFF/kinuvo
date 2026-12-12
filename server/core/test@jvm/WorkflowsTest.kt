@@ -16,7 +16,6 @@ import kinuvo.client.KinuvoException
 import kinuvo.protocol.model.ProviderModelRef
 import kinuvo.protocol.surface.*
 import kinuvo.protocol.ProtocolJson
-import kinuvo.protocol.Api
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.approval.*
 import kinuvo.protocol.routine.Trigger
@@ -117,7 +116,7 @@ val WorkflowsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         val session = waiting.steps.getValue(StepId("r")).sessionId!!
                         val call = server.harness.store.entries(agent, session).filterIsInstance<SessionEntry.ToolCall>().single()
                         val value = buildJsonObject { put("name", "edited") }
-                        c.call(Api.Send, SendParams(agent, session, "Submit", action = SurfaceAction(call.id, "review", "submit", "root", JsonObject(emptyMap()), value)))
+                        c.call(ChatOperations.Send, SendParams(agent, session, "Submit", action = SurfaceAction(call.id, "review", "submit", "root", JsonObject(emptyMap()), value)))
                         assertEquals(value.toString(), finished(c).steps.getValue(StepId("r")).output)
                         assertTrue(server.prompts.inputs.isEmpty())
                     }
@@ -255,7 +254,7 @@ val WorkflowsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         suspend fun approve(s: StepRun) {
                             // Step state may arrive just before SessionLog publishes the interaction.
                             withTimeout(5000) { while (server.harness.log.pending(s.sessionId!!).isEmpty()) yield() }
-                            assertTrue(c.call(Api.Respond, RespondParams(s.sessionId!!, s.interactionId!!, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))))
+                            assertTrue(c.call(SessionOperations.Respond, RespondParams(s.sessionId!!, s.interactionId!!, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))))
                         }
                         approve(waiting.steps.getValue(StepId("a")))
                         val half = await(c, w.id) { it.steps[StepId("a")]?.status == StepStatus.Done }
@@ -277,7 +276,7 @@ val WorkflowsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         val waiting = await(c, w.id) { it.steps[StepId("approval")]?.status == StepStatus.WaitingApproval }
                         val s = waiting.steps.getValue(StepId("approval"))
                         withTimeout(5000) { while (server.harness.log.pending(s.sessionId!!).isEmpty()) yield() }
-                        assertTrue(c.call(Api.Respond, RespondParams(s.sessionId!!, s.interactionId!!, InteractionAnswer.Approval(ApprovalDecision.Deny()))))
+                        assertTrue(c.call(SessionOperations.Respond, RespondParams(s.sessionId!!, s.interactionId!!, InteractionAnswer.Approval(ApprovalDecision.Deny()))))
                         val failed = await(c, w.id) { it.status != WorkflowRunStatus.Running }
                         assertEquals(WorkflowRunStatus.Failed, failed.status)
                         assertEquals(StepStatus.Skipped, failed.steps[StepId("after")]?.status)
@@ -319,7 +318,7 @@ val WorkflowsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         assertEquals(sid, s.sessionId)
                         withTimeout(5000) { while (server.harness.log.pending(sid!!).isEmpty()) yield() }
                         assertEquals(listOf(s.interactionId), server.harness.log.pending(sid!!).map { it.id })
-                        assertTrue(c.call(Api.Respond, RespondParams(sid, s.interactionId!!, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))))
+                        assertTrue(c.call(SessionOperations.Respond, RespondParams(sid, s.interactionId!!, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))))
                         val done = await(c, w.id) { it.status != WorkflowRunStatus.Running }
                         assertEquals(WorkflowRunStatus.Done, done.status)
                         assertEquals("retained", done.steps[StepId("first")]?.output)
@@ -341,7 +340,7 @@ val WorkflowsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                             val s = await(c, w.id) { it.steps[StepId(step)]?.status == StepStatus.WaitingApproval && it.steps[StepId(step)]?.interactionId != InteractionId("old") }.steps.getValue(StepId(step))
                             withTimeout(5000) { while (server.harness.log.pending(s.sessionId!!).isEmpty()) yield() }
                             assertEquals(listOf(s.interactionId), server.harness.log.pending(s.sessionId!!).map { it.id })
-                            assertTrue(c.call(Api.Respond, RespondParams(s.sessionId!!, s.interactionId!!, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))))
+                            assertTrue(c.call(SessionOperations.Respond, RespondParams(s.sessionId!!, s.interactionId!!, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))))
                             return s
                         }
                         assertEquals(sid, approve("a").sessionId)
@@ -375,7 +374,7 @@ val WorkflowsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         c.run(w.id)
                         suspend fun approve(after: InteractionId?): StepRun {
                             val s = await(c, w.id) { it.steps[StepId("a")]?.let { a -> a.status == StepStatus.WaitingApproval && a.interactionId != after } == true }.steps.getValue(StepId("a"))
-                            assertTrue(c.call(Api.Respond, RespondParams(s.sessionId!!, s.interactionId!!, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))))
+                            assertTrue(c.call(SessionOperations.Respond, RespondParams(s.sessionId!!, s.interactionId!!, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))))
                             return s
                         }
                         val own = approve(null)
@@ -652,7 +651,7 @@ val WorkflowsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                             val s = waiting.steps.getValue(StepId("a"))
                             withTimeout(5000) { while (server.harness.log.pending(s.sessionId!!).isEmpty()) yield() }
                             assertTrue(server.harness.store.sessions(agent).isNotEmpty())
-                            assertTrue(c.call(Api.Respond, RespondParams(s.sessionId!!, s.interactionId!!, InteractionAnswer.Approval(decision))))
+                            assertTrue(c.call(SessionOperations.Respond, RespondParams(s.sessionId!!, s.interactionId!!, InteractionAnswer.Approval(decision))))
                             return await(c, w.id) { it.id == started.id && it.status != WorkflowRunStatus.Running }
                         }
                         val approved = answer(ApprovalDecision.AllowOnce)
@@ -685,7 +684,7 @@ val WorkflowsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         assertEquals(listOf("Yes"), asked.questions[3].default)
                         assertEquals(JsonArray(listOf(buildJsonObject { put("name", "a") })), Json.parseToJsonElement(asked.questions[4].default.single()))
                         val answers = mapOf("title" to listOf("Hello"), "body" to listOf("x"), "count" to listOf("3"), "ok" to listOf("No"), "items" to listOf("""[{"name":"z"}]"""))
-                        assertTrue(c.call(Api.Respond, RespondParams(s.sessionId!!, s.interactionId!!, InteractionAnswer.Questions(answers))))
+                        assertTrue(c.call(SessionOperations.Respond, RespondParams(s.sessionId!!, s.interactionId!!, InteractionAnswer.Questions(answers))))
                         val done = finished(c)
                         assertEquals(WorkflowRunStatus.Done, done.status)
                         val out = Json.parseToJsonElement(done.steps.getValue(StepId("r")).output!!).jsonObject
@@ -712,7 +711,7 @@ val WorkflowsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         val (s, asked) = waitingReview(server, c)
                         assertEquals(listOf(QuestionKind.LongText), asked.questions.map { it.kind })
                         assertEquals(listOf("Draft: Bob"), asked.questions.single().default)
-                        assertTrue(c.call(Api.Respond, RespondParams(s.sessionId!!, s.interactionId!!, InteractionAnswer.Questions(mapOf(asked.questions.single().id to listOf("Draft: Alice"))))))
+                        assertTrue(c.call(SessionOperations.Respond, RespondParams(s.sessionId!!, s.interactionId!!, InteractionAnswer.Questions(mapOf(asked.questions.single().id to listOf("Draft: Alice"))))))
                         assertEquals("Draft: Alice", finished(c).steps.getValue(StepId("r")).output)
                     }
                 }
@@ -727,14 +726,14 @@ val WorkflowsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         val w = c.call(WorkflowOperations.Create, workflow(review("r", """{"a":{"b":1}}"""), turn("after"), edges = listOf(edge("r", "after"))))
                         val first = c.call(WorkflowOperations.Run, RunWorkflowParams(w.id))
                         val (s, _) = waitingReview(server, c, first.id)
-                        assertTrue(c.call(Api.Respond, RespondParams(s.sessionId!!, s.interactionId!!, InteractionAnswer.Questions(null))))
+                        assertTrue(c.call(SessionOperations.Respond, RespondParams(s.sessionId!!, s.interactionId!!, InteractionAnswer.Questions(null))))
                         val declined = finished(c)
                         assertEquals(WorkflowRunStatus.Failed, declined.status)
                         assertEquals("Review declined", declined.steps.getValue(StepId("r")).error)
                         assertEquals(StepStatus.Skipped, declined.steps[StepId("after")]?.status)
                         val second = c.call(WorkflowOperations.Run, RunWorkflowParams(w.id))
                         val (t, _) = waitingReview(server, c, second.id)
-                        assertTrue(c.call(Api.Respond, RespondParams(t.sessionId!!, t.interactionId!!, InteractionAnswer.Questions(mapOf("a" to listOf("{nope"))))))
+                        assertTrue(c.call(SessionOperations.Respond, RespondParams(t.sessionId!!, t.interactionId!!, InteractionAnswer.Questions(mapOf("a" to listOf("{nope"))))))
                         val broken = await(c, w.id) { it.id == second.id && it.status != WorkflowRunStatus.Running }
                         assertEquals(WorkflowRunStatus.Failed, broken.status)
                         assertEquals("Review field 'a' is not valid JSON", broken.steps.getValue(StepId("r")).error)
@@ -754,7 +753,7 @@ val WorkflowsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         val pending = server.harness.log.pending(sid!!).single()
                         assertEquals(s.interactionId, pending.id)
                         assertTrue(pending is PendingInteraction.Questions)
-                        assertTrue(c.call(Api.Respond, RespondParams(sid, s.interactionId!!, InteractionAnswer.Questions(mapOf("name" to listOf("y"))))))
+                        assertTrue(c.call(SessionOperations.Respond, RespondParams(sid, s.interactionId!!, InteractionAnswer.Questions(mapOf("name" to listOf("y"))))))
                         val done = finished(c)
                         assertEquals(WorkflowRunStatus.Done, done.status)
                         assertEquals("""{"name":"y"}""", done.steps.getValue(StepId("r")).output)
@@ -1046,11 +1045,11 @@ val WorkflowsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         c.run(w.id)
                         suspend fun waiting(id: String) = await(c, w.id) { it.steps[StepId(id)]?.status == StepStatus.WaitingApproval }.steps.getValue(StepId(id))
                         val one = waiting("one")
-                        assertTrue(c.call(Api.Respond, RespondParams(one.sessionId!!, one.interactionId!!, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))))
+                        assertTrue(c.call(SessionOperations.Respond, RespondParams(one.sessionId!!, one.interactionId!!, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))))
                         val two = waiting("two")
-                        assertTrue(c.call(Api.Respond, RespondParams(two.sessionId!!, two.interactionId!!, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))))
+                        assertTrue(c.call(SessionOperations.Respond, RespondParams(two.sessionId!!, two.interactionId!!, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))))
                         val r = waiting("r")
-                        assertTrue(c.call(Api.Respond, RespondParams(r.sessionId!!, r.interactionId!!, InteractionAnswer.Questions(mapOf("value" to listOf("edited"))))))
+                        assertTrue(c.call(SessionOperations.Respond, RespondParams(r.sessionId!!, r.interactionId!!, InteractionAnswer.Questions(mapOf("value" to listOf("edited"))))))
                         val done = finished(c)
                         assertEquals(WorkflowRunStatus.Done, done.status)
                         assertEquals(setOf(one.sessionId), setOf(two.sessionId, r.sessionId))
@@ -1063,7 +1062,7 @@ val WorkflowsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         val second = c.run(w.id)
                         val again = await(c, w.id) { it.id == second.id && it.steps[StepId("one")]?.status == StepStatus.WaitingApproval }.steps.getValue(StepId("one"))
                         assertEquals(one.sessionId, again.sessionId)
-                        assertTrue(c.call(Api.Respond, RespondParams(again.sessionId!!, again.interactionId!!, InteractionAnswer.Approval(ApprovalDecision.Deny()))))
+                        assertTrue(c.call(SessionOperations.Respond, RespondParams(again.sessionId!!, again.interactionId!!, InteractionAnswer.Approval(ApprovalDecision.Deny()))))
                         assertEquals(WorkflowRunStatus.Failed, await(c, w.id) { it.id == second.id && it.status != WorkflowRunStatus.Running }.status)
                         withTimeout(5000) { while (notes().last() != "Run failed") delay(20) }
                         assertEquals(listOf("Run started", "Denied: “First?”", "Run failed"), notes().takeLast(3))
@@ -1084,7 +1083,7 @@ val WorkflowsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         val ok = await(c, w.id) { it.steps[StepId("ok")]?.status == StepStatus.WaitingApproval }.steps.getValue(StepId("ok"))
                         withTimeout(5000) { while (server.harness.log.pending(ok.sessionId!!).isEmpty()) yield() }
                         assertEquals("Reply to Bob?", (server.harness.log.pending(ok.sessionId!!).single() as PendingInteraction.Approval).reason)
-                        assertTrue(c.call(Api.Respond, RespondParams(ok.sessionId!!, ok.interactionId!!, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))))
+                        assertTrue(c.call(SessionOperations.Respond, RespondParams(ok.sessionId!!, ok.interactionId!!, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))))
                         val (_, asked) = waitingReview(server, c)
                         assertEquals("Note for Support", asked.title)
                         assertEquals("invalid_params", assertFailsWith<KinuvoException> { c.call(WorkflowOperations.Update, w.copy(steps = listOf(WorkflowStep.Approval(StepId("ok"), "{{steps.zz.output}}")), edges = emptyList())) }.code)

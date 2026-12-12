@@ -172,7 +172,7 @@ class SessionRepository(private val notifications: Notifications, internal val c
                 settleWrites.withLock {
                     if (!serverInbox || pendingSettles[sessionId] !== params) return@withLock
                     val original = inboxInfo[sessionId]
-                    val saved = catching { client.call(Api.UpdateSession, params) }.getOrNull()
+                    val saved = catching { client.call(SessionOperations.Update, params) }.getOrNull()
                     if (saved != null)
                         client.lastConnect?.capabilities?.serverId?.let { runCatching { forgetMigrated("sessions.settled.$it", sessionId) } }
                     if (pendingSettles[sessionId] === params) pendingSettles -= sessionId
@@ -197,13 +197,13 @@ class SessionRepository(private val notifications: Notifications, internal val c
         for (agent in client.call(AgentOperations.List, Unit)) {
             var before: SessionId? = null
             do {
-                val page = client.call(Api.Sessions, SessionsParams(agent.id, before = before))
+                val page = client.call(SessionOperations.List, SessionsParams(agent.id, before = before))
                 for (info in page.sessions + page.favorites) {
                     if (!remaining.remove(info.id)) continue
                     settleWrites.withLock {
                         if (info.id in storedSettled(key)) {
                             val original = inboxInfo[info.id]
-                            val saved = client.call(Api.UpdateSession, UpdateSessionParams(agent.id, info.id, settled = true))
+                            val saved = client.call(SessionOperations.Update, UpdateSessionParams(agent.id, info.id, settled = true))
                             currentCoroutineContext().ensureActive()
                             forgetMigrated(key, info.id)
                             if (inboxInfo[info.id] === original) recordInbox(saved)
@@ -262,7 +262,7 @@ class SessionRepository(private val notifications: Notifications, internal val c
         val known = inboxInfo[id]
         if (known != null && !refresh) recordInbox(known)
         else {
-            val info = catching { client?.call(Api.Session, SessionParams(agentId, id)) }.getOrNull() ?: return
+            val info = catching { client?.call(SessionOperations.Get, SessionParams(agentId, id)) }.getOrNull() ?: return
             if (serverInbox && inboxInfo[id] === known) recordInbox(info)
         }
     }
@@ -275,7 +275,7 @@ class SessionRepository(private val notifications: Notifications, internal val c
         listChanges[agentId] = mutableMapOf()
         try {
             val revision = countRevisions[agentId]
-            val page = client.call(Api.Sessions, SessionsParams(agentId, before = list.nextBefore.takeIf { more }))
+            val page = client.call(SessionOperations.List, SessionsParams(agentId, before = list.nextBefore.takeIf { more }))
             currentCoroutineContext().ensureActive()
             val staleCount = revision != countRevisions[agentId]
             val changes = listChanges.remove(agentId).orEmpty()
@@ -316,7 +316,7 @@ class SessionRepository(private val notifications: Notifications, internal val c
         val older = mutableListOf<SessionChange.Entry>()
         // Pages the chat shows nothing of (discarded runs, records, settings) would leave nothing new to see, so keep going back.
         while (before > 0 && SessionData(data.agentId, entries = older.map { it.entry }).items.all { it is ChatItem.Measurement }) {
-            val page = catching { client.call(Api.History, HistoryParams(data.agentId, sessionId, before = before)) }.getOrNull()
+            val page = catching { client.call(SessionOperations.History, HistoryParams(data.agentId, sessionId, before = before)) }.getOrNull()
             if (page.isNullOrEmpty()) break
             older.addAll(0, page)
             before = page.first().seq
@@ -326,11 +326,11 @@ class SessionRepository(private val notifications: Notifications, internal val c
             else now.copy(firstSeq = older.first().seq, entries = older.map { it.entry } + now.entries, loadingOlder = false))
     }
 
-    suspend fun createSession(agentId: AgentId): SessionInfo = call { it.call(Api.CreateSession, AgentRef(agentId)) }
+    suspend fun createSession(agentId: AgentId): SessionInfo = call { it.call(SessionOperations.Create, AgentRef(agentId)) }
 
     suspend fun send(agentId: AgentId, sessionId: SessionId, text: String, attachments: List<String> = emptyList(), voice: Boolean = false, submissionId: String? = null, action: SurfaceAction? = null, delivery: SendDelivery = SendDelivery.Turn, discovery: Boolean = false) =
         call {
-            it.call(Api.Send, SendParams(agentId, sessionId, text, attachments, voice, submissionId, action, delivery, discovery)).also {
+            it.call(ChatOperations.Send, SendParams(agentId, sessionId, text, attachments, voice, submissionId, action, delivery, discovery)).also {
                 currentCoroutineContext().ensureActive()
                 if (!serverInbox) settle(sessionId, settled = false)
             }
@@ -339,7 +339,7 @@ class SessionRepository(private val notifications: Notifications, internal val c
     suspend fun update(agentId: AgentId, sessionId: SessionId, title: String? = null, favorite: Boolean? = null): SessionInfo =
         call {
             val before = inboxInfo[sessionId]
-            it.call(Api.UpdateSession, UpdateSessionParams(agentId, sessionId, title, favorite)).also { info ->
+            it.call(SessionOperations.Update, UpdateSessionParams(agentId, sessionId, title, favorite)).also { info ->
                 currentCoroutineContext().ensureActive()
                 if (!serverInbox || inboxInfo[sessionId] === before) onChanged(info)
             }
@@ -351,9 +351,9 @@ class SessionRepository(private val notifications: Notifications, internal val c
 
     /** Answers the pending request [requestId]; false when another Device answered first or it is gone. */
     suspend fun respond(sessionId: SessionId, requestId: InteractionId, answer: InteractionAnswer): Boolean =
-        call { it.call(Api.Respond, RespondParams(sessionId, requestId, answer)) }
+        call { it.call(SessionOperations.Respond, RespondParams(sessionId, requestId, answer)) }
 
-    suspend fun stop(sessionId: SessionId) = call { it.call(Api.Stop, StopParams(sessionId)) }
+    suspend fun stop(sessionId: SessionId) = call { it.call(ChatOperations.Stop, StopParams(sessionId)) }
 
     private suspend fun <T> call(block: suspend (KinuvoClient) -> T): T =
         connection.call(block)
@@ -480,7 +480,7 @@ class SessionRepository(private val notifications: Notifications, internal val c
             var page: SessionPage
             do {
                 revision = countRevisions[agentId]
-                page = catching { client.call(Api.Sessions, SessionsParams(agentId, limit = 1)) }.getOrNull() ?: return@launch
+                page = catching { client.call(SessionOperations.List, SessionsParams(agentId, limit = 1)) }.getOrNull() ?: return@launch
                 currentCoroutineContext().ensureActive()
             } while (revision != countRevisions[agentId])
             if (serverInbox) state.update { s ->
@@ -496,7 +496,7 @@ class SessionRepository(private val notifications: Notifications, internal val c
         val client = client ?: return
         if (client.state.value !is ConnectionState.Connected || !pendingSeen.add(info.id)) return
         scope.launch {
-            val saved = catching { client.call(Api.UpdateSession, UpdateSessionParams(info.agentId, info.id, seen = true)) }.getOrNull()
+            val saved = catching { client.call(SessionOperations.Update, UpdateSessionParams(info.agentId, info.id, seen = true)) }.getOrNull()
             pendingSeen -= info.id
             if (serverInbox && saved != null) recordInbox(inboxInfo[info.id]?.takeUnless { it === info } ?: saved)
         }
@@ -514,7 +514,7 @@ class SessionRepository(private val notifications: Notifications, internal val c
         val data = state.value.sessions[sessionId] ?: return
         if (!catchingUp.add(sessionId)) return
         try {
-            client.call(Api.Subscribe, SubscribeParams(data.agentId, sessionId, after = if (data.loaded) data.seen else null, rewrite = data.rewrite))
+            client.call(SessionOperations.Subscribe, SubscribeParams(data.agentId, sessionId, after = if (data.loaded) data.seen else null, rewrite = data.rewrite))
         } catch (e: Exception) {
             if (e is CancellationException) throw e
         } finally {
@@ -534,7 +534,7 @@ class SessionRepository(private val notifications: Notifications, internal val c
         recent -= sessionId
         state.update { it.copy(sessions = it.sessions - sessionId) }
         val client = client ?: return
-        scope.launch { catching { client.call(Api.Unsubscribe, UnsubscribeParams(sessionId)) } }
+        scope.launch { catching { client.call(SessionOperations.Unsubscribe, UnsubscribeParams(sessionId)) } }
     }
 
     private fun clear() {

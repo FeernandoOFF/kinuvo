@@ -1,5 +1,7 @@
 package kinuvo.ui.e2e
 
+import kinuvo.protocol.session.ChatOperations
+import kinuvo.protocol.session.SessionOperations
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -45,7 +47,7 @@ val ToolFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     tap("Stop")
                     gone("Running")
                     screenshot("tool-stopped")
-                    requests(Api.Stop, 1)
+                    requests(ChatOperations.Stop, 1)
                 }
             }
         }
@@ -61,8 +63,8 @@ val ToolFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     tap("read_file")
                     await("Fixture file contents")
                     screenshot("tool-result")
-                    requests(Api.Send, 1)
-                    requests(Api.Subscribe, 1)
+                    requests(ChatOperations.Send, 1)
+                    requests(SessionOperations.Subscribe, 1)
                 }
             }
         }
@@ -78,7 +80,7 @@ val ToolFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     tap("read_file")
                     await(".*Fixture permission denied for locked.txt.*")
                     screenshot("tool-error")
-                    requests(Api.Subscribe, 1)
+                    requests(SessionOperations.Subscribe, 1)
                 }
             }
         }
@@ -96,9 +98,9 @@ val ToolFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     await("Approved action completed")
                     gone("Allow once")
                     screenshot("approved")
-                    requests(Api.Send, 1)
-                    requests(Api.Respond, 1)
-                    assertEquals(ApprovalDecision.AllowOnce, (server.spy.params(Api.Respond).single().answer as InteractionAnswer.Approval).decision)
+                    requests(ChatOperations.Send, 1)
+                    requests(SessionOperations.Respond, 1)
+                    assertEquals(ApprovalDecision.AllowOnce, (server.spy.params(SessionOperations.Respond).single().answer as InteractionAnswer.Approval).decision)
                 }
             }
         }
@@ -119,11 +121,11 @@ val ToolFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     gone("Allow once")
                     screenshot("denied")
                     requests(Api.Connect, 1)
-                    requests(Api.CreateSession, 1)
-                    requests(Api.Send, 1)
-                    requests(Api.Subscribe, 1)
-                    requests(Api.Respond, 1)
-                    assertEquals(ApprovalDecision.Deny("Do not run this command"), (server.spy.params(Api.Respond).single().answer as InteractionAnswer.Approval).decision)
+                    requests(SessionOperations.Create, 1)
+                    requests(ChatOperations.Send, 1)
+                    requests(SessionOperations.Subscribe, 1)
+                    requests(SessionOperations.Respond, 1)
+                    assertEquals(ApprovalDecision.Deny("Do not run this command"), (server.spy.params(SessionOperations.Respond).single().answer as InteractionAnswer.Approval).decision)
                 }
             }
         }

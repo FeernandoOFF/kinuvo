@@ -1,5 +1,7 @@
 package kinuvo.ui.e2e
 
+import kinuvo.protocol.session.ChatOperations
+import kinuvo.protocol.session.SessionOperations
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -9,7 +11,6 @@ import androidx.compose.ui.test.isNotEnabled
 import kinuvo.testing.server.FakeHarness
 import kinuvo.testing.server.FakeModelProvider
 import kinuvo.testing.server.FakeModels
-import kinuvo.protocol.Api
 import kinuvo.protocol.execution.ExecutionCapabilities
 import kinuvo.protocol.model.ModelInfo
 import kinuvo.protocol.approval.Question
@@ -47,7 +48,7 @@ private class ExternalFlowTestFixture {
             openExternalSession()
             tap("Attach")
             check()
-            requestsAtLeast(Api.Capabilities)
+            requestsAtLeast(SessionOperations.Capabilities)
         }
     }
 }
@@ -76,10 +77,10 @@ val ExternalFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     tap("Send")
                     await("External follow-up completed", 20_000)
                     screenshot("continued")
-                    requestsAtLeast(Api.Subscribe)
-                    requestsAtLeast(Api.Capabilities)
-                    requests(Api.Respond, 1)
-                    requests(Api.Send, 1)
+                    requestsAtLeast(SessionOperations.Subscribe)
+                    requestsAtLeast(SessionOperations.Capabilities)
+                    requests(SessionOperations.Respond, 1)
+                    requests(ChatOperations.Send, 1)
                     assertEquals(listOf("Start", "Continue external Session"), harness.sessions.single().prompts.map { it.text })
                 }
             }
@@ -104,8 +105,8 @@ val ExternalFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     tap("Execution ended before this output could be confirmed.")
                     await("Unfinished external draft")
                     screenshot("lost")
-                    requestsAtLeast(Api.Subscribe)
-                    requestsAtLeast(Api.Capabilities)
+                    requestsAtLeast(SessionOperations.Subscribe)
+                    requestsAtLeast(SessionOperations.Capabilities)
                 }
             }
         }
@@ -117,7 +118,7 @@ val ExternalFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     else await(label("Photos").and(isEnabled()))
                     await(label("Files").and(isEnabled()))
                     screenshot("attach-menu")
-                    requestsAtLeast(Api.Capabilities)
+                    requestsAtLeast(SessionOperations.Capabilities)
                 }
                 if (kind == "image model") {
                     appTest("attachment-picker",

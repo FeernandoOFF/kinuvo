@@ -85,10 +85,10 @@ private class ClientCacheTestFixture {
                 Api.Connect.name -> reply(request, Api.Connect, ConnectResult("token", "Home", capabilities = ServerCapabilities("home"), management = false))
                 DeviceOperations.Presence.name -> reply(request, DeviceOperations.Presence, Unit)
                 AgentOperations.List.name -> reply(request, AgentOperations.List, listOf(AgentInfo(AgentId("agent"), "Live", "none")))
-                Api.Sessions.name -> reply(request, Api.Sessions, SessionPage(listOf(SessionInfo(SessionId("session"), AgentId("agent"), "Live chat")), false))
-                Api.Subscribe.name -> {
-                    catchUpAfter.complete(ProtocolJson.decodeFromJsonElement(Api.Subscribe.params, request.params).after)
-                    reply(request, Api.Subscribe, Unit)
+                SessionOperations.List.name -> reply(request, SessionOperations.List, SessionPage(listOf(SessionInfo(SessionId("session"), AgentId("agent"), "Live chat")), false))
+                SessionOperations.Subscribe.name -> {
+                    catchUpAfter.complete(ProtocolJson.decodeFromJsonElement(SessionOperations.Subscribe.params, request.params).after)
+                    reply(request, SessionOperations.Subscribe, Unit)
                 }
                 RoutineOperations.List.name -> reply(request, RoutineOperations.List, emptyList())
                 else -> frames.send(Frame.Response(request.id, false, error = WireError(WireErrorCode.Internal, "Unsupported in test: ${request.method}")))

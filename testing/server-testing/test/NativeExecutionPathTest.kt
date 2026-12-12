@@ -1,5 +1,7 @@
 package kinuvo.testing.server
 
+import kinuvo.protocol.session.ChatOperations
+import kinuvo.protocol.session.SessionOperations
 import de.infix.testBalloon.framework.core.testSuite
 import kinuvo.protocol.routine.RoutineOperations
 import de.infix.testBalloon.framework.core.TestConfig
@@ -70,21 +72,21 @@ val NativeExecutionPathTest by testSuite(testConfig = TestConfig.testScope(false
                         val client = server.client().also { it.connect() }
                         val approvals = client.events(Api.Update).mapNotNull { (it.change as? SessionChange.Item)?.event?.approval }
                         approvals.test {
-                            client.call(Api.Subscribe, SubscribeParams(AgentId("work"), session.id))
-                            client.call(Api.Send, SendParams(AgentId("work"), session.id, "please deploy"))
+                            client.call(SessionOperations.Subscribe, SubscribeParams(AgentId("work"), session.id))
+                            client.call(ChatOperations.Send, SendParams(AgentId("work"), session.id, "please deploy"))
                             val approval = awaitItem()
                             assertEquals("deploy", approval.toolCallName)
-                            assertEquals(SessionStatus.Waiting, client.call(Api.Session, SessionParams(AgentId("work"), session.id)).status)
+                            assertEquals(SessionStatus.Waiting, client.call(SessionOperations.Get, SessionParams(AgentId("work"), session.id)).status)
                             client.entries(session.id).test {
-                                assertTrue(client.call(Api.Respond, RespondParams(session.id, approval.id, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))))
+                                assertTrue(client.call(SessionOperations.Respond, RespondParams(session.id, approval.id, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))))
                                 assertEquals("deployed", awaitEntry<SessionEntry.ToolResult>().output)
                                 assertEquals("Done", awaitEntry<SessionEntry.AssistantMessage>().text)
                                 cancelAndIgnoreRemainingEvents()
                             }
                             cancelAndIgnoreRemainingEvents()
                         }
-                        awaitCondition("the run to end", 5.seconds) { client.call(Api.Session, SessionParams(AgentId("work"), session.id)).status == SessionStatus.Idle }
-                        val transcript = client.call(Api.History, HistoryParams(AgentId("work"), session.id, 100)).map { it.entry }
+                        awaitCondition("the run to end", 5.seconds) { client.call(SessionOperations.Get, SessionParams(AgentId("work"), session.id)).status == SessionStatus.Idle }
+                        val transcript = client.call(SessionOperations.History, HistoryParams(AgentId("work"), session.id, 100)).map { it.entry }
                             .filter { it is SessionEntry.UserMessage || it is SessionEntry.ToolCall || it is SessionEntry.ToolResult || it is SessionEntry.AssistantMessage }
                         assertEquals(listOf("UserMessage", "ToolCall", "ToolResult", "AssistantMessage"), transcript.map { it::class.simpleName })
                         val sent = server.prompts.inputs.single()
@@ -113,7 +115,7 @@ val NativeExecutionPathTest by testSuite(testConfig = TestConfig.testScope(false
                         assertEquals("Two things are new", result.summary)
                         val sent = server.prompts.inputs.single()
                         assertEquals(routine.id, assertIs<RunKind.Routine>(sent.kind).turn.ref.id)
-                        val outcome = client.call(Api.History, HistoryParams(AgentId("work"), result.sessionId!!, 100)).map { it.entry }.filterIsInstance<SessionEntry.Outcome>().single()
+                        val outcome = client.call(SessionOperations.History, HistoryParams(AgentId("work"), result.sessionId!!, 100)).map { it.entry }.filterIsInstance<SessionEntry.Outcome>().single()
                         assertTrue(outcome.report)
                         assertEquals("Two things are new", outcome.summary)
                     }

@@ -2,6 +2,8 @@
 
 package kinuvo.ui.e2e
 
+import kinuvo.protocol.session.ChatOperations
+import kinuvo.protocol.session.SessionOperations
 import kinuvo.protocol.agent.AgentOperations
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
@@ -39,9 +41,9 @@ val ChatFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertTrue(bounds("Hello from Maestro").maxBy { it.right }.bottom <= bounds(REPLY).single().top, "the reply shows below the message")
                     requestsAtLeast(Api.Connect)
                     requestsAtLeast(AgentOperations.List)
-                    requests(Api.CreateSession, 1)
-                    requests(Api.Send, 1)
-                    assertEquals(listOf("Hello from Maestro"), server.spy.params(Api.Send).map(SendParams::text))
+                    requests(SessionOperations.Create, 1)
+                    requests(ChatOperations.Send, 1)
+                    assertEquals(listOf("Hello from Maestro"), server.spy.params(ChatOperations.Send).map(SendParams::text))
                 }
             }
         }
@@ -67,8 +69,8 @@ val ChatFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     gone("Working…")
                     settle(500)
                     screenshot("second-reply")
-                    requests(Api.Send, 2)
-                    assertEquals(listOf("Hey", "Who are you"), server.spy.params(Api.Send).map(SendParams::text))
+                    requests(ChatOperations.Send, 2)
+                    assertEquals(listOf("Hey", "Who are you"), server.spy.params(ChatOperations.Send).map(SendParams::text))
                 }
             }
         }

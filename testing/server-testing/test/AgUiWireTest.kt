@@ -1,5 +1,7 @@
 package kinuvo.testing.server
 
+import kinuvo.protocol.session.ChatOperations
+import kinuvo.protocol.session.SessionOperations
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -77,7 +79,7 @@ private class AgUiWireTestFixture {
 
     suspend fun runUntilApproval(client: KinuvoClient, session: SessionInfo) = coroutineScope {
         val approval = async(start = CoroutineStart.UNDISPATCHED) { client.events(Api.Update).mapNotNull { (it.change as? SessionChange.Item)?.event?.approval }.first() }
-        client.call(Api.Send, SendParams(AgentId("work"), session.id, "please deploy"))
+        client.call(ChatOperations.Send, SendParams(AgentId("work"), session.id, "please deploy"))
         approval.await()
     }
 
@@ -85,7 +87,7 @@ private class AgUiWireTestFixture {
         val snapshot = async(start = CoroutineStart.UNDISPATCHED) {
             client.events(Api.Update).filter { it.sessionId == session.id }.mapNotNull { (it.change as? SessionChange.Snapshot)?.snapshot }.first()
         }
-        client.call(Api.Subscribe, SubscribeParams(AgentId("work"), session.id))
+        client.call(SessionOperations.Subscribe, SubscribeParams(AgentId("work"), session.id))
         snapshot.await()
     }
 }
@@ -105,7 +107,7 @@ val AgUiWireTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         val client = server.client().also { it.connect() }
                         val changes = mutableListOf<SessionChange>()
                         val collector = launch(start = CoroutineStart.UNDISPATCHED) { client.events(Api.Update).filter { it.sessionId == session.id }.collect { synchronized(changes) { changes += it.change } } }
-                        client.call(Api.Subscribe, SubscribeParams(AgentId("work"), session.id))
+                        client.call(SessionOperations.Subscribe, SubscribeParams(AgentId("work"), session.id))
                         val approval = runUntilApproval(client, session)
                         awaitCondition("the run to park", 5.seconds) { synchronized(changes) { changes.any { (it as? SessionChange.Run)?.event is AgUiEvent.RunFinished } } }
 
@@ -114,7 +116,7 @@ val AgUiWireTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         assertTrue(snapshot.run.isEmpty())
                         assertEquals(listOf(approval.id), snapshot.state.pending.map { it.id })
 
-                        assertTrue(client.call(Api.Respond, RespondParams(session.id, approval.id, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))))
+                        assertTrue(client.call(SessionOperations.Respond, RespondParams(session.id, approval.id, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))))
                         awaitCondition("the final wire event", 5.seconds) { synchronized(changes) { changes.any { ((it as? SessionChange.Run)?.event as? AgUiEvent.RunFinished)?.outcome is RunOutcome.Success } } }
                         collector.cancelAndJoin()
                         val run = synchronized(changes) { changes.filterIsInstance<SessionChange.Run>().map { it.event } }
@@ -146,19 +148,19 @@ val AgUiWireTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         val client = server.client().also { it.connect() }
                         val changes = mutableListOf<SessionChange>()
                         val collector = launch(start = CoroutineStart.UNDISPATCHED) { client.events(Api.Update).filter { it.sessionId == session.id }.collect { synchronized(changes) { changes += it.change } } }
-                        client.call(Api.Subscribe, SubscribeParams(AgentId("work"), session.id))
+                        client.call(SessionOperations.Subscribe, SubscribeParams(AgentId("work"), session.id))
                         val approval = coroutineScope {
                             val asked = async(start = CoroutineStart.UNDISPATCHED) { client.events(Api.Update).mapNotNull { (it.change as? SessionChange.Item)?.event?.approval }.first() }
-                            client.call(Api.Send, SendParams(AgentId("work"), session.id, "please script"))
+                            client.call(ChatOperations.Send, SendParams(AgentId("work"), session.id, "please script"))
                             asked.await()
                         }
                         awaitCondition("the run to park", 5.seconds) { synchronized(changes) { changes.any { (it as? SessionChange.Run)?.event is AgUiEvent.RunFinished } } }
-                        assertTrue(client.call(Api.Respond, RespondParams(session.id, approval.id, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))))
+                        assertTrue(client.call(SessionOperations.Respond, RespondParams(session.id, approval.id, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))))
                         fun finished() = synchronized(changes) { changes.filterIsInstance<SessionChange.Run>().map { it.event }.filterIsInstance<AgUiEvent.RunFinished>() }
                         awaitCondition("the run to park on the sign-in", 5.seconds) { finished().size == 2 }
                         val connect = assertIs<RunOutcome.Interrupted>(finished().last().outcome).interrupts.single()
                         assertEquals("kinuvo:connect", connect.reason)
-                        assertTrue(client.call(Api.Respond, RespondParams(session.id, InteractionId(connect.id), InteractionAnswer.Connect(true))))
+                        assertTrue(client.call(SessionOperations.Respond, RespondParams(session.id, InteractionId(connect.id), InteractionAnswer.Connect(true))))
                         awaitCondition("the final wire event", 5.seconds) { synchronized(changes) { changes.any { ((it as? SessionChange.Run)?.event as? AgUiEvent.RunFinished)?.outcome is RunOutcome.Success } } }
                         collector.cancelAndJoin()
                         val run = synchronized(changes) { changes.filterIsInstance<SessionChange.Run>().map { it.event } }
@@ -184,17 +186,17 @@ val AgUiWireTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         val client = server.client().also { it.connect() }
                         val changes = mutableListOf<SessionChange>()
                         val collector = launch(start = CoroutineStart.UNDISPATCHED) { client.events(Api.Update).filter { it.sessionId == session.id }.collect { synchronized(changes) { changes += it.change } } }
-                        client.call(Api.Subscribe, SubscribeParams(AgentId("work"), session.id))
+                        client.call(SessionOperations.Subscribe, SubscribeParams(AgentId("work"), session.id))
                         val approval = runUntilApproval(client, session)
                         awaitCondition("the run to park", 5.seconds) { synchronized(changes) { changes.any { (it as? SessionChange.Run)?.event is AgUiEvent.RunFinished } } }
                         val parkedAt = synchronized(changes) { changes.size }
-                        client.call(Api.Stop, StopParams(session.id))
+                        client.call(ChatOperations.Stop, StopParams(session.id))
                         awaitCondition("Idle", 5.seconds) { synchronized(changes) { changes.drop(parkedAt).any { (it as? SessionChange.Item)?.event == AgentEvent.Idle } } }
                         collector.cancelAndJoin()
                         val after = synchronized(changes) { changes.drop(parkedAt) }
                         assertTrue(after.none { it is SessionChange.Run }, "$after")
                         assertTrue(after.any { ((it as? SessionChange.Item)?.event as? AgentEvent.InteractionResolved)?.id == approval.id }, "$after")
-                        assertEquals(SessionStatus.Idle, client.call(Api.Session, SessionParams(AgentId("work"), session.id)).status)
+                        assertEquals(SessionStatus.Idle, client.call(SessionOperations.Get, SessionParams(AgentId("work"), session.id)).status)
                         conform(synchronized(changes) { changes.filterIsInstance<SessionChange.Run>().map { it.event } })
                     }
                 }
@@ -216,10 +218,10 @@ val AgUiWireTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         val client = server.client().also { it.connect() }
                         val changes = mutableListOf<SessionChange>()
                         val collector = launch(start = CoroutineStart.UNDISPATCHED) { client.events(Api.Update).filter { it.sessionId == session.id }.collect { synchronized(changes) { changes += it.change } } }
-                        client.call(Api.Subscribe, SubscribeParams(AgentId("work"), session.id))
-                        client.call(Api.Send, SendParams(AgentId("work"), session.id, "hold"))
+                        client.call(SessionOperations.Subscribe, SubscribeParams(AgentId("work"), session.id))
+                        client.call(ChatOperations.Send, SendParams(AgentId("work"), session.id, "hold"))
                         withTimeout(5.seconds) { entered.await() }
-                        client.call(Api.Stop, StopParams(session.id))
+                        client.call(ChatOperations.Stop, StopParams(session.id))
                         awaitCondition("the run to end", 5.seconds) { synchronized(changes) { changes.any { (it as? SessionChange.Run)?.event is AgUiEvent.RunFinished } } }
                         collector.cancelAndJoin()
                         val run = synchronized(changes) { changes.filterIsInstance<SessionChange.Run>().map { it.event } }

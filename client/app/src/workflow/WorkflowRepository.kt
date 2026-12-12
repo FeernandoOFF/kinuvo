@@ -1,5 +1,6 @@
 package kinuvo.app.workflow
 
+import kinuvo.protocol.session.SessionOperations
 import kinuvo.app.connection.ServerBound
 import kinuvo.app.connection.ConnectedServer
 import kinuvo.app.connection.catching
@@ -66,13 +67,13 @@ class WorkflowRepository(internal val connection: ConnectedServer) : ServerBound
         saved
     }
     suspend fun models() = connection.config.models()
-    suspend fun tools(agent: AgentId): List<String> = connection.call { it.call(Api.Capabilities, CapabilitiesParams(agent)).tools.map { tool -> tool.id } }
+    suspend fun tools(agent: AgentId): List<String> = connection.call { it.call(SessionOperations.Capabilities, CapabilitiesParams(agent)).tools.map { tool -> tool.id } }
     suspend fun run(id: WorkflowId, input: JsonObject = JsonObject(emptyMap())) = connection.call { it.call(WorkflowOperations.Run, RunWorkflowParams(id, input)) }
     suspend fun retry(id: WorkflowRunId) = connection.call { it.call(WorkflowOperations.RetryRun, id) }
     suspend fun cancel(id: WorkflowRunId) = connection.call { it.call(WorkflowOperations.Cancel, id) }
     suspend fun delete(id: WorkflowId) = connection.call { it.call(WorkflowOperations.Delete, id) }
     suspend fun approve(step: StepRun, allow: Boolean): Boolean = connection.call {
-        it.call(Api.Respond, RespondParams(requireNotNull(step.sessionId), requireNotNull(step.interactionId),
+        it.call(SessionOperations.Respond, RespondParams(requireNotNull(step.sessionId), requireNotNull(step.interactionId),
             InteractionAnswer.Approval(if (allow) ApprovalDecision.AllowOnce else ApprovalDecision.Deny())))
     }
 }

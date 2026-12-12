@@ -117,7 +117,7 @@ private class AgentInspectorTestFixture {
                 ProviderOperations.List.name -> reply(request, ProviderOperations.List, emptyList())
                 SkillOperations.List.name -> reply(request, SkillOperations.List, emptyList())
                 McpOperations.List.name -> reply(request, McpOperations.List, emptyList())
-                Api.Subscribe.name -> reply(request, Api.Subscribe, Unit)
+                SessionOperations.Subscribe.name -> reply(request, SessionOperations.Subscribe, Unit)
                 else -> frames.send(Frame.Response(request.id, false, error = WireError(WireErrorCode.Internal, "Unsupported in test: ${request.method}")))
             }
         }

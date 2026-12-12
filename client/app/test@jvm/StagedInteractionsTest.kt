@@ -95,17 +95,17 @@ private class StagedInteractionsTestFixture {
                 AgentOperations.List.name -> reply(request, AgentOperations.List, listOf(main))
                 ProviderOperations.Models.name -> reply(request, ProviderOperations.Models, ModelsCatalog())
                 ExecutionOperations.Catalog.name -> reply(request, ExecutionOperations.Catalog, kinuvo.protocol.execution.ExecutionCatalog(emptyList(), emptyList()))
-                Api.Session.name -> reply(request, Api.Session, SessionInfo(SessionId("s1"), AgentId("main"), "Connect a service"))
-                Api.Capabilities.name -> reply(request, Api.Capabilities, SessionCapabilities(0, ServerCapabilities("test", features = setOf(ServerFeature.Attachments)), attachments = mapOf("text/plain" to CapabilityState())))
-                Api.Subscribe.name -> {
-                    reply(request, Api.Subscribe, Unit)
+                SessionOperations.Get.name -> reply(request, SessionOperations.Get, SessionInfo(SessionId("s1"), AgentId("main"), "Connect a service"))
+                SessionOperations.Capabilities.name -> reply(request, SessionOperations.Capabilities, SessionCapabilities(0, ServerCapabilities("test", features = setOf(ServerFeature.Attachments)), attachments = mapOf("text/plain" to CapabilityState())))
+                SessionOperations.Subscribe.name -> {
+                    reply(request, SessionOperations.Subscribe, Unit)
                     event(Api.Update, SessionUpdate(AgentId("main"), SessionId("s1"), SessionChange.Snapshot(SessionSnapshot(0, 0, emptyList(), snapshot))))
                 }
-                Api.Respond.name -> {
-                    val params = ProtocolJson.decodeFromJsonElement(Api.Respond.params, request.params)
+                SessionOperations.Respond.name -> {
+                    val params = ProtocolJson.decodeFromJsonElement(SessionOperations.Respond.params, request.params)
                     responded += params.requestId
                     answered.send(Unit)
-                    reply(request, Api.Respond, true)
+                    reply(request, SessionOperations.Respond, true)
                     event(Api.Update, SessionUpdate(AgentId("main"), SessionId("s1"), SessionChange.Item(AgentEvent.InteractionStaged(params.requestId))))
                 }
                 else -> frames.send(Frame.Response(request.id, false, error = WireError(WireErrorCode.Internal, "Unsupported in test: ${request.method}")))

@@ -48,14 +48,14 @@ val AttachmentsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 try { withTimeout(30_000) {
                     client.connect()
                     val a = client.call(AttachmentOperations.Upload, UploadAttachmentParams("note.md", Base64.encode("read me".encodeToByteArray())))
-                    val sent = client.call(Api.Send, SendParams(AgentId("default"), text = "", attachments = listOf(a.id)))
+                    val sent = client.call(ChatOperations.Send, SendParams(AgentId("default"), text = "", attachments = listOf(a.id)))
                     val message = seen.await()
                     assertTrue(message.parts.none { it is MessagePart.Attachment })
                     assertTrue(message.parts.filterIsInstance<MessagePart.Text>().any { "File: note.md\n" in it.text })
                     assertEquals("read me", Base64.decode(client.call(AttachmentOperations.Get, AttachmentRef(a.id)).base64).decodeToString())
-                    assertFails { client.call(Api.Send, SendParams(AgentId("default"), attachments = listOf("../bad"), text = "")) }
-                    assertFails { client.call(Api.Send, SendParams(AgentId("default"), attachments = List(5) { a.id }, text = "")) }
-                    assertFails { client.call(Api.Send, SendParams(AgentId("default"), text = "")) }
+                    assertFails { client.call(ChatOperations.Send, SendParams(AgentId("default"), attachments = listOf("../bad"), text = "")) }
+                    assertFails { client.call(ChatOperations.Send, SendParams(AgentId("default"), attachments = List(5) { a.id }, text = "")) }
+                    assertFails { client.call(ChatOperations.Send, SendParams(AgentId("default"), text = "")) }
                     client.close()
                     server.stop()
                     val restored = JvmAgentRuntime(Path(home.path))

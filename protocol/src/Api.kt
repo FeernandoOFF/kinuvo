@@ -114,23 +114,8 @@ object Api {
 
     val BrowserChanged = EventType("browser.changed", BrowserOwner.serializer())
 
-    val Capabilities = Method("session.capabilities", CapabilitiesParams.serializer(), SessionCapabilities.serializer())
     val CapabilitiesChanged = EventType("capabilities.changed", Unit.serializer())
     val Connect = Method("connect", ConnectParams.serializer(), ConnectResult.serializer())
-    val Sessions = Method("sessions.list", SessionsParams.serializer(), SessionPage.serializer())
-    val Subscribe = Method("session.subscribe", SubscribeParams.serializer(), Unit.serializer())
-    val Unsubscribe = Method("session.unsubscribe", UnsubscribeParams.serializer(), Unit.serializer())
-    val History = Method("session.history", HistoryParams.serializer(), ListSerializer(SessionChange.Entry.serializer()))
-    val Session = Method("session.get", SessionParams.serializer(), SessionInfo.serializer())
-    val CreateSession = Method("session.create", AgentRef.serializer(), SessionInfo.serializer())
-    val ConfigureSession = Method("session.configure", ConfigureSessionParams.serializer(), SessionInfo.serializer())
-    val SetHarnessOption = Method("session.setHarnessOption", SetHarnessOptionParams.serializer(), SessionInfo.serializer())
-    val UpdateSession = Method("session.update", UpdateSessionParams.serializer(), SessionInfo.serializer())
-    val Send = Method("chat.send", SendParams.serializer(), SendResult.serializer())
-    val CancelQueued = Method("chat.cancelQueued", CancelQueuedParams.serializer(), Unit.serializer())
-    val Stop = Method("chat.stop", StopParams.serializer(), Unit.serializer())
-    val ReviewReflection = Method("reflection.review", ReviewReflectionParams.serializer(), Unit.serializer())
-    val Respond = Method("session.respond", RespondParams.serializer(), Boolean.serializer())
 
     val ExecutionCatalogChanged = EventType("execution.catalog.changed", kinuvo.protocol.execution.ExecutionCatalog.serializer())
     val ExecutionChanged = EventType("execution.changed", kinuvo.protocol.execution.ExecutionSnapshot.serializer())
