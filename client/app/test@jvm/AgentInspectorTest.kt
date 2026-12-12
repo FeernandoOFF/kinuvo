@@ -2,6 +2,7 @@
 
 package kinuvo.app
 
+import kinuvo.protocol.provider.ProviderOperations
 import kinuvo.app.AgentInspectorTestFixture.Script
 
 import de.infix.testBalloon.framework.core.testSuite
@@ -109,15 +110,15 @@ private class AgentInspectorTestFixture {
                     details[p.agentId.value] = next
                     reply(request, Api.UpdateAgent, next)
                 }
-                Api.Models.name -> reply(request, Api.Models, ModelsCatalog())
-                Api.Providers.name -> reply(request, Api.Providers, emptyList())
+                ProviderOperations.Models.name -> reply(request, ProviderOperations.Models, ModelsCatalog())
+                ProviderOperations.List.name -> reply(request, ProviderOperations.List, emptyList())
                 Api.Skills.name -> reply(request, Api.Skills, emptyList())
                 Api.McpServers.name -> reply(request, Api.McpServers, emptyList())
                 Api.Subscribe.name -> reply(request, Api.Subscribe, Unit)
                 else -> frames.send(Frame.Response(request.id, false, error = WireError(WireErrorCode.Internal, "Unsupported in test: ${request.method}")))
             }
         }
-        private suspend fun <P, R> reply(request: Frame.Request, method: Method<P, R>, result: R) {
+        private suspend fun <P, R> reply(request: Frame.Request, method: RequestType<P, R>, result: R) {
             frames.send(Frame.Response(request.id, true, ProtocolJson.encodeToJsonElement(method.result, result)))
         }
         override suspend fun close() = Unit
