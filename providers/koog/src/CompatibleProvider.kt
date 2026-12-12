@@ -65,54 +65,20 @@ fun compatibleProviders(keys: ProviderKeys, configs: CustomProviderStore, attach
     return CompatibleEndpoints(keys, configs, attachments, saved)
 }
 
-/**
- * A custom provider's key, kept in `model-key_<id>`: no earlier version wrote that account and `_` can't be in an ID, so it
- * never holds a password manager's token or another provider's key. A key saved before is moved there from the provider's
- * own `custom-<id>` or bare `<id>` account only when that account can have had no other owner: [id] isn't one Kinuvo keeps
- * its own secrets under, doesn't start `custom-` (its bare account is another provider's `custom-<id>`), and no configured
- * provider is `custom-<id>` (whose bare account is this `custom-<id>`). Any other old key is never read; the owner enters it again.
- * `openai`'s bare key is shared with the built-in provider, so it's copied.
- */
-private fun customKey(id: String, options: ModelProviderConfig, keys: ProviderKeys, configured: Set<String>): StoredProviderKey {
+/** A custom provider's key, in `model-key_<id>` and nowhere else: no other account is ever read, so a password manager's token or another provider's key can't be sent to its endpoint. */
+private fun customKey(id: String, options: ModelProviderConfig, keys: ProviderKeys): StoredProviderKey {
     val account = "model-key_$id"
-    val owned = id !in NON_MODEL_ACCOUNTS && !id.startsWith("custom-")
-    val legacy = buildList {
-        if (owned && "custom-$id" !in configured) add("custom-$id" to false)
-        if (owned) add(id to (id == "openai"))
-    }
-    fun sources(of: (String) -> Keychain) = legacy.map { (name, shared) -> of(name) to shared }
     return StoredProviderKey(account, options.name ?: id, options.apiKeyEnv ?: "OPENAI_COMPATIBLE_API_KEY", keys.secrets,
-        MovedKeychain(keys.store(account), sources(keys::store)), MovedKeychain(keys.reference(account), sources(keys::reference)),
-        { keys.storage.loadEnv() })
-}
-
-private val NON_MODEL_ACCOUNTS = setOf("codex", "protonpass", "1password", "bitwarden", "mcp-oauth")
-
-/** [current], filled from the first of [legacy] that has a value; each is emptied once moved unless it's shared (second). */
-private class MovedKeychain(private val current: Keychain, private val legacy: List<Pair<Keychain, Boolean>>) : Keychain {
-    override val name get() = current.name
-    override suspend fun read(): String? {
-        current.read()?.takeIf { it.isNotBlank() }?.let { return it }
-        for ((old, shared) in legacy) {
-            val value = old.read()?.takeIf { it.isNotBlank() } ?: continue
-            if (current.read().isNullOrBlank()) current.write(value)
-            if (!shared) old.delete()
-            return value
-        }
-        return null
-    }
-    override suspend fun write(token: String) = current.write(token)
-    override suspend fun delete() { current.delete(); legacy.forEach { (old, shared) -> if (!shared) old.delete() } }
+        keys.store(account), keys.reference(account), { keys.storage.loadEnv() })
 }
 
 internal class CompatibleProvider(
-    val configId: String,
+    private val configId: String,
     private val options: ModelProviderConfig,
     keys: ProviderKeys,
     private val attachments: ((Attachment) -> ByteArray)?,
     engine: HttpClientEngine = providerEngine(),
-    configured: Set<String> = setOf(configId),
-    private val key: StoredProviderKey = customKey(configId, options, keys, configured),
+    private val key: StoredProviderKey = customKey(configId, options, keys),
 ) : ModelSource, ProviderAdmin, ProviderPlugin {
     override val images: ImageGeneration get() = CompatibleImages(http)
     override val id = CUSTOM_PROVIDERS + configId
@@ -207,7 +173,7 @@ class CompatibleEndpoints internal constructor(private val keys: ProviderKeys, p
     private val lock = Mutex()
     override val providerAdmins: List<ProviderAdmin> get() = installed.value
     val modelSources: List<ModelSource> get() = installed.value
-    private val installed = MutableStateFlow(saved.map { (id, options) -> CompatibleProvider(id, options, keys, attachments, configured = saved.keys) })
+    private val installed = MutableStateFlow(saved.map { (id, options) -> CompatibleProvider(id, options, keys, attachments) })
 
     override suspend fun discover(params: CustomEndpointParams): List<ModelInfo> {
         val http = providerHttpClient(endpoint(params.baseUrl), { params.apiKey.takeIf { it.isNotBlank() } }, false, providerEngine())
@@ -219,7 +185,7 @@ class CompatibleEndpoints internal constructor(private val keys: ProviderKeys, p
         require(configs.customProviders()[params.id] == null) { "That provider ID is already in use." }
         val options = ModelProviderConfig(name = params.id, baseUrl = endpoint(params.baseUrl), apiKeyRequired = params.apiKey.isNotBlank(),
             models = params.model.takeIf { it.isNotBlank() }?.let { listOf(ModelInfo(it)) }.orEmpty())
-        val provider = CompatibleProvider(params.id, options, keys, attachments, configured = installed.value.map { it.configId }.toSet() + params.id)
+        val provider = CompatibleProvider(params.id, options, keys, attachments)
         try {
             if (params.apiKey.isNotBlank()) provider.apiKey?.save(params.apiKey)
             configs.saveCustomProvider(params.id, options)

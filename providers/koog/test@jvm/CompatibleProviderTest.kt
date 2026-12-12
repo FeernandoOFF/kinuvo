@@ -92,7 +92,7 @@ val CompatibleProviderTest by testSuite(testConfig = TestConfig.testScope(false)
             }
         }
 
-        test("model keys live in their own accounts and only move from an account with one possible owner", testConfig = TestConfig.testScope(true)) {
+        test("a custom provider reads and sends only its own key, never an older account or a manager's token", testConfig = TestConfig.testScope(true)) {
             with(it) {
                 with(it.testScope) {
                     val home = temporaryDirectories.create("koog-token").toFile()
@@ -110,43 +110,31 @@ val CompatibleProviderTest by testSuite(testConfig = TestConfig.testScope(false)
                         bearers += request.headers[HttpHeaders.Authorization]
                         respond("""{"data":[{"id":"m"}]}""", headers = headersOf(HttpHeaders.ContentType, "application/json"))
                     }
-                    fun provider(id: String, configured: Set<String> = setOf(id), required: Boolean = false) =
-                        CompatibleProvider(id, ModelProviderConfig(baseUrl = "http://localhost:1/v1", apiKeyRequired = required), keys, null, engine, configured = configured)
-                    suspend fun models(id: String, configured: Set<String> = setOf(id)) = provider(id, configured).also { it.models(); it.close() }
+                    fun provider(id: String) = CompatibleProvider(id, ModelProviderConfig(baseUrl = "http://localhost:1/v1", apiKeyRequired = true), keys, null, engine)
                     try {
-                        account("bitwarden").value = "0.bitwarden-token"
-                        account("custom-bitwarden").value = "0.moved-earlier"
-                        models("bitwarden"); models("custom-bitwarden", setOf("bitwarden", "custom-bitwarden"))
-                        assertEquals(listOf<String?>(null, null), bearers, "a password manager's token is never a bearer")
-                        assertEquals("0.bitwarden-token", account("bitwarden").value)
-                        assertEquals("0.moved-earlier", account("custom-bitwarden").value)
-                        account("bitwarden").value = null
-                        models("bitwarden")
-                        assertNull(account("bitwarden").value, "reading a model key never restores a disconnected token")
-                        val own = provider("bitwarden", required = true)
-                        own.apiKey!!.save("0.valid-model-key")
-                        own.models(); own.close()
-                        assertEquals("Bearer 0.valid-model-key", bearers.last())
-                        assertEquals("0.valid-model-key", account("model-key_bitwarden").value)
-                        assertNull(account("bitwarden").value)
+                        val old = listOf("bitwarden", "1password", "custom-bitwarden", "custom-foo", "foo", "openai", "custom-openai", "bar", "custom-bar")
+                        old.forEach { account(it).value = "old-$it" }
+                        listOf("bitwarden", "1password", "foo", "openai", "bar").forEach { id ->
+                            val p = provider(id)
+                            assertEquals(false, p.apiKey!!.status().configured, id)
+                            p.close()
+                        }
+                        assertTrue(bearers.isEmpty())
+                        old.forEach { assertEquals("old-$it", account(it).value, "left untouched") }
 
-                        bearers.clear()
-                        account("custom-foo").value = "sk-either"
-                        val both = setOf("foo", "custom-foo")
-                        models("foo", both); models("custom-foo", both)
-                        assertEquals(listOf<String?>(null, null), bearers, "an account two providers could own needs the key entered again")
-                        assertEquals("sk-either", account("custom-foo").value)
-
-                        bearers.clear()
-                        models("foo")
-                        assertEquals(listOf<String?>("Bearer sk-either"), bearers)
-                        assertEquals("sk-either", account("model-key_foo").value)
-                        assertNull(account("custom-foo").value)
-                        account("bar").value = "sk-bare"
-                        models("bar")
-                        assertEquals("Bearer sk-bare", bearers.last())
-                        assertNull(account("bar").value)
-                        assertEquals("sk-bare", account("model-key_bar").value)
+                        val foo = provider("foo")
+                        foo.apiKey!!.save("sk-foo")
+                        foo.models(); foo.close()
+                        assertEquals(listOf<String?>("Bearer sk-foo"), bearers)
+                        assertEquals("sk-foo", account("model-key_foo").value)
+                        old.forEach { assertEquals("old-$it", account(it).value) }
+                        val again = provider("foo")
+                        again.models(); again.close()
+                        assertEquals("Bearer sk-foo", bearers.last())
+                        val bar = provider("bar")
+                        assertFailsWith<IllegalStateException> { bar.models() }
+                        bar.close()
+                        assertEquals(2, bearers.size, "an unset key sends nothing, whatever sits in older accounts")
                     } finally { home.deleteRecursively() }
                 }
             }
