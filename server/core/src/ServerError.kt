@@ -38,19 +38,6 @@ fun Throwable.toWireError(): WireError = when (this) {
 
 fun Frame.Request.failure(error: ServerError) = Frame.Response(id, ok = false, error = error.toWireError())
 
-sealed class BrowserError(override val code: String, override val message: String) : ServerError {
-    data object Unavailable : BrowserError(WireErrorCode.Unavailable, "Browser is unavailable on this Server")
-    data object Managed : BrowserError(WireErrorCode.Unavailable, "Browser is managed by this Agent's harness and isn't available in Kinuvo")
-    data object Disabled : BrowserError(WireErrorCode.Unavailable, "Browser is disabled for this Agent")
-    data object UseScreens : BrowserError(WireErrorCode.Unavailable, "Use screens.control and frame-bound screens.input/command")
-}
-
-sealed class ComputerError(override val code: String, override val message: String) : ServerError {
-    data object UseWatch : ComputerError(WireErrorCode.Unavailable, "Use bounded screens.watch")
-    data object UseInput : ComputerError(WireErrorCode.Unavailable, "Use frame-bound screens.input")
-    data object UseControl : ComputerError(WireErrorCode.Unavailable, "Use generation-bound screens.control")
-}
-
 /** Who may make a request; a refusal that needs management access says so in its data. */
 sealed class AccessError(override val code: String, override val message: String, override val data: JsonElement? = null) : ServerError {
     data object ManagementRequired : AccessError(WireErrorCode.Forbidden, MANAGEMENT_REQUIRED, buildJsonObject { put("reason", WireErrorReason.Management) })

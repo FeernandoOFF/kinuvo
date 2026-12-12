@@ -27,7 +27,7 @@ private class RouteCompletenessTestFixture {
         .map { field -> field.isAccessible = true; (field.get(Api) as Method<*, *>).name } + Catalog.operations.map { it.name }
 
     /** Requests the Server sends to a Device, which answers them. */
-    val sentToDevices = setOf(DeviceOperations.Read.name, Api.ComputerAct.name)
+    val sentToDevices = setOf(DeviceOperations.Read.name) + Catalog.operations.filter { it.kind == OperationKind.DeviceCall }.map { it.name }
 }
 
 val RouteCompletenessTest by testSuite(testConfig = TestConfig.testScope(false)) {

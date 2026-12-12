@@ -112,21 +112,9 @@ object Api {
     val ScreenFrame = EventType("screens.frame", kinuvo.protocol.screen.ScreenFrame.serializer())
     val ScreenStatus = EventType("screens.status", ScreenStreamStatus.serializer())
 
-    val BrowserPresentation = Method("browser.presentation", BrowserOwner.serializer(), kinuvo.protocol.browser.BrowserPresentation.serializer())
-    val SaveBrowserPresentation = Method("browser.savePresentation", BrowserPresentationRequest.serializer(), kinuvo.protocol.browser.BrowserPresentation.serializer())
-    val BrowserTabs = Method("browser.tabs", BrowserOwner.serializer(), ListSerializer(BrowserTab.serializer()))
-    val BrowserCommand = Method("browser.command", kinuvo.protocol.browser.BrowserCommand.serializer(), BrowserFrame.serializer().nullable)
     val BrowserChanged = EventType("browser.changed", BrowserOwner.serializer())
 
     val CapabilitiesChanged = EventType("capabilities.changed", Unit.serializer())
-    /** Sent by the Server to a Device that lets Agents control it; answered in the background too. */
-    val ComputerAct = Method("computer.act", ComputerRequest.serializer(), ComputerResult.serializer())
-    val Computers = Method("computers.list", Unit.serializer(), ListSerializer(ComputerInfo.serializer()))
-    /** Starts or stops Live view frames of a Computer for this client. */
-    val WatchComputer = Method("computer.watch", WatchComputerParams.serializer(), Unit.serializer())
-    /** The user's own tap, typing or key on a Computer; it starts a Takeover. */
-    val ComputerInput = Method("computer.input", ComputerInputParams.serializer(), ComputerFrame.serializer())
-    val Takeover = Method("computer.takeover", TakeoverParams.serializer(), ComputerFrame.serializer())
     val Connect = Method("connect", ConnectParams.serializer(), ConnectResult.serializer())
 
     val ExecutionCatalogChanged = EventType("execution.catalog.changed", kinuvo.protocol.execution.ExecutionCatalog.serializer())

@@ -253,10 +253,10 @@ class ServerRuntime(
             val response = CompletableDeferred<Frame.Response>()
             pending[id] = response
             try {
-                check(offer(Frame.Request(id, Api.ComputerAct.name, ProtocolJson.encodeToJsonElement(Api.ComputerAct.params, p)))) { "Device disconnected" }
+                check(offer(Frame.Request(id, ComputerOperations.Act.name, ProtocolJson.encodeToJsonElement(ComputerOperations.Act.params, p)))) { "Device disconnected" }
                 val result = response.await()
                 check(result.ok) { result.error?.message ?: "The Device couldn't do that" }
-                ProtocolJson.decodeFromJsonElement(Api.ComputerAct.result, result.payload)
+                ProtocolJson.decodeFromJsonElement(ComputerOperations.Act.reply, result.payload)
             } finally { pending.remove(id) }
         }
 
