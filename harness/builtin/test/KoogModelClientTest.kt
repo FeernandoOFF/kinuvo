@@ -21,6 +21,7 @@ import kinuvo.harness.ModelRequest
 import kinuvo.harness.ModelUsage
 import kinuvo.harness.ToolSpec
 import kinuvo.harness.builtin.plugin.ModelSource
+import kinuvo.protocol.model.ModelInfo
 import kinuvo.protocol.session.SessionEntry
 import kinuvo.testing.harness.scriptedModel
 import kotlinx.coroutines.CompletableDeferred
@@ -51,7 +52,7 @@ private class FakeProvider(private val frames: () -> Flow<StreamFrame>) : LLMCli
 }
 
 private fun client(provider: FakeProvider, failure: (Throwable) -> Throwable = { it }) =
-    KoogModelClient(scriptedModel { _, _ -> error("Unused") }.copy(executor = koogExecutor(provider), failure = failure))
+    scriptedModel { _, _ -> error("Unused") }.copy(executor = koogExecutor(provider), failure = failure).modelClient()
 
 private val request = ModelRequest("scripted", "Be brief.", listOf(SessionEntry.UserMessage("hi")))
 
@@ -121,6 +122,40 @@ val KoogModelClientTest by testSuite(testConfig = TestConfig.testScope(true)) {
         assertEquals(ModelError.Failed("mapped: bad request"), error("bad request"))
     }
 
+    test("classifies the original failure, not the provider's friendlier message, as the executor's retries do") {
+        fun failing(message: String) = client(FakeProvider { flow { throw IllegalStateException(message) } }) { IllegalStateException("You've hit your usage limit") }
+        suspend fun error(message: String) = (failing(message).stream(request).toList().single() as ModelEvent.Failed).error
+        assertEquals(ModelError.RateLimited("You've hit your usage limit"), error("429 Too Many Requests"))
+        assertTrue(error("Connection refused") is ModelError.Unavailable)
+        assertTrue(error("Connection reset by peer") is ModelError.Unavailable)
+        assertTrue(error("Request timeout has expired") is ModelError.Unavailable)
+        assertTrue(error("503 service unavailable").retryable)
+        assertTrue(error("429 insufficient_quota") is ModelError.Quota)
+        for (message in listOf("429 Too Many Requests", "Connection refused", "Connection reset by peer", "Request timeout has expired"))
+            assertTrue(retryable(message), message)
+    }
+
+    test("nothing follows the finish, not even a later failure") {
+        val provider = FakeProvider { flow { emit(StreamFrame.TextDelta("done")); emit(end("stop")); throw IllegalStateException("socket closed") } }
+        assertEquals(listOf(ModelEvent.TextDelta("done"), ModelEvent.Finished(FinishReason.Stop)), client(provider).stream(request).toList())
+    }
+
+    test("a tool call known by index in one frame and by ID in the next stays one call") {
+        val provider = FakeProvider { flowOf(
+            StreamFrame.ToolCallDelta("c1", "echo", "{\"value\":", 0),
+            StreamFrame.ToolCallDelta("c1", null, "1}", null),
+            StreamFrame.ToolCallDelta(null, "time", "{", 1),
+            StreamFrame.ToolCallDelta("c2", null, "}", 1),
+            StreamFrame.ToolCallComplete("c2", "time", "{}", null),
+            end(null),
+        ) }
+        assertEquals(listOf(
+            ModelEvent.ToolCall("c2", "time", "{}"),
+            ModelEvent.ToolCall("c1", "echo", "{\"value\":1}"),
+            ModelEvent.Finished(FinishReason.ToolCalls),
+        ), client(provider).stream(request).toList())
+    }
+
     test("a stream that ends without a finish fails as incomplete, keeping its output") {
         val events = client(FakeProvider { flowOf(StreamFrame.TextDelta("cut")) }).stream(request).toList()
         assertEquals(ModelEvent.TextDelta("cut"), events.first())
@@ -146,8 +181,10 @@ val KoogModelClientTest by testSuite(testConfig = TestConfig.testScope(true)) {
         val source = object : ModelSource {
             override val id = "fake"
             override fun model(config: AgentConfig) = scriptedModel { _, _ -> error("Unused") }.copy(executor = koogExecutor(provider))
+            override suspend fun models() = listOf(ModelInfo("scripted", tools = true, context = 8_000))
         }
-        assertEquals(listOf(ModelEvent.TextDelta("ok"), ModelEvent.Finished(FinishReason.Stop)),
-            source.client(AgentConfig(provider = "fake", model = "scripted"), null).stream(request).toList())
+        val client = source.client(AgentConfig(provider = "fake", model = "scripted"), null)
+        assertEquals(listOf(ModelEvent.TextDelta("ok"), ModelEvent.Finished(FinishReason.Stop)), client.stream(request).toList())
+        assertEquals(listOf(ModelInfo("scripted", tools = true, context = 8_000)), client.models())
     }
 }

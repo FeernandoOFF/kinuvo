@@ -18,22 +18,18 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.onCompletion
-import kotlinx.coroutines.flow.transform
+import kotlinx.coroutines.flow.transformWhile
 import kotlin.uuid.Uuid
 
 /** [ModelClient] over a provider's Koog executor, the one place Koog meets the port. Retries are the executor's: only before output. */
-class KoogModelClient(
-    private val model: AgentModel,
-    private val list: suspend () -> List<ModelInfo> = { model.executor.models().map { it.info() } },
-) : ModelClient {
+class KoogModelClient(private val model: AgentModel, private val list: suspend () -> List<ModelInfo>) : ModelClient {
     override suspend fun models() = list()
 
     override fun stream(request: ModelRequest): Flow<ModelEvent> = flow {
         val calls = ToolCallAssembly()
         var ended = false
         val frames = flow { emitAll(model.executor.executeStreaming(prompt(request), llModel(request.model), request.tools.map { it.toDescriptor() })) }
-        emitAll(frames.transform { frame ->
-            if (ended) return@transform
+        emitAll(frames.transformWhile { frame ->
             when (frame) {
                 is StreamFrame.TextDelta -> if (frame.text.isNotEmpty()) emit(ModelEvent.TextDelta(frame.text))
                 is StreamFrame.ReasoningDelta -> (frame.summary ?: frame.text)?.let { emit(ModelEvent.ReasoningDelta(it)) }
@@ -50,11 +46,12 @@ class KoogModelClient(
                 }
                 is StreamFrame.TextComplete -> Unit
             }
+            !ended
         }.onCompletion { cause ->
             if (cause == null && !ended) emit(ModelEvent.Failed(ModelError.Incomplete("The model's stream ended without a finish")))
         }.catch { e ->
             if (e is CancellationException) throw e
-            emit(ModelEvent.Failed(modelError(model.failure(e))))
+            if (!ended) emit(ModelEvent.Failed(modelError(e, model.failure(e))))
         })
     }
 
@@ -70,36 +67,43 @@ class KoogModelClient(
     private fun llModel(id: String): LLModel = if (id == model.model.id) model.model else model.model.copy(id = id)
 }
 
-fun AgentModel.modelClient(): ModelClient = KoogModelClient(this)
+/** [list] is the provider's own model list; Koog's discovery isn't implemented by every client. */
+fun AgentModel.modelClient(list: suspend () -> List<ModelInfo> = { listOf(model.info()) }): ModelClient = KoogModelClient(this, list)
 
-/** Tool calls some providers stream only in parts, keyed by index, else by ID. */
+/** Tool calls some providers stream only in parts. A call is known by its index and its ID alike, whichever a frame carries. */
 private class ToolCallAssembly {
-    private class Pending(var id: String?, var name: String?, val arguments: StringBuilder = StringBuilder())
+    private class Pending(var id: String? = null, var name: String? = null, val arguments: StringBuilder = StringBuilder())
 
-    private val pending = linkedMapOf<String, Pending>()
-    private var last: String? = null
+    private val pending = mutableListOf<Pending>()
+    private val keys = mutableMapOf<String, Pending>()
+    private var last: Pending? = null
     var any = false
         private set
 
+    private fun find(index: Int?, id: String?) = index?.let { keys["#$it"] } ?: id?.let { keys["@$it"] }
+
     fun delta(frame: StreamFrame.ToolCallDelta) {
-        val key = frame.index?.let { "#$it" } ?: frame.id ?: last ?: "#0"
-        last = key
-        val call = pending.getOrPut(key) { Pending(frame.id, frame.name) }
-        if (call.id == null) call.id = frame.id
+        val call = find(frame.index, frame.id) ?: last?.takeIf { frame.index == null && frame.id == null } ?: Pending().also { pending += it }
+        frame.index?.let { keys["#$it"] = call }
+        frame.id?.let { keys["@$it"] = call; if (call.id == null) call.id = it }
         if (call.name == null) call.name = frame.name
         frame.content?.let { call.arguments.append(it) }
+        last = call
     }
 
     fun complete(frame: StreamFrame.ToolCallComplete): ModelEvent.ToolCall {
-        val key = frame.index?.let { "#$it" }?.takeIf { it in pending } ?: pending.entries.firstOrNull { it.value.id == frame.id }?.key
-        val assembled = key?.let { pending.remove(it) }
+        val assembled = find(frame.index, frame.id)?.also { call ->
+            pending -= call
+            keys.values.removeAll { it === call }
+            if (last === call) last = null
+        }
         any = true
         return ModelEvent.ToolCall(frame.id ?: assembled?.id ?: Uuid.random().toString(), frame.name, frame.content)
     }
 
-    fun rest(): List<ModelEvent.ToolCall> = pending.values.mapNotNull { call ->
+    fun rest(): List<ModelEvent.ToolCall> = pending.mapNotNull { call ->
         call.name?.let { ModelEvent.ToolCall(call.id ?: Uuid.random().toString(), it, call.arguments.toString().ifEmpty { "{}" }) }
-    }.also { if (it.isNotEmpty()) any = true; pending.clear() }
+    }.also { if (it.isNotEmpty()) any = true; pending.clear(); keys.clear(); last = null }
 }
 
 private fun finishReason(reason: String?, calls: Boolean): FinishReason = when (reason?.lowercase()) {
@@ -110,20 +114,19 @@ private fun finishReason(reason: String?, calls: Boolean): FinishReason = when (
     else -> if (calls) FinishReason.ToolCalls else FinishReason.Other
 }
 
-internal fun modelError(e: Throwable): ModelError {
-    val message = e.message ?: e::class.simpleName ?: "Model request failed"
+/** [original] is classified as the executor's retries see it; [reported]'s message, the provider's friendlier one, is what callers get. */
+internal fun modelError(original: Throwable, reported: Throwable = original): ModelError {
+    val raw = original.message.orEmpty()
+    val message = reported.message ?: original.message ?: original::class.simpleName ?: "Model request failed"
     return when {
-        AUTH.containsMatchIn(message) -> ModelError.Auth(message)
-        QUOTA.containsMatchIn(message) -> ModelError.Quota(message)
-        RATE_LIMIT.containsMatchIn(message) -> ModelError.RateLimited(message)
-        UNAVAILABLE.containsMatchIn(message) -> ModelError.Unavailable(message)
-        else -> ModelError.Failed(message)
+        AUTH_FAILURE.containsMatchIn(raw) -> ModelError.Auth(message)
+        QUOTA_FAILURE.containsMatchIn(raw) -> ModelError.Quota(message)
+        !retryable(raw) -> ModelError.Failed(message)
+        RATE_LIMIT.containsMatchIn(raw) -> ModelError.RateLimited(message)
+        else -> ModelError.Unavailable(message)
     }
 }
 
-private val AUTH = Regex("\\b(401|403)\\b|invalid.{0,10}api.{0,5}key|unauthori[sz]ed", RegexOption.IGNORE_CASE)
-private val QUOTA = Regex("insufficient_quota|quota.{0,30}(exceeded|exhausted)|usage[_ -]limit|billing", RegexOption.IGNORE_CASE)
-private val RATE_LIMIT = Regex("\\b429\\b|rate.?limit", RegexOption.IGNORE_CASE)
-private val UNAVAILABLE = Regex("\\b(500|502|503|504|529)\\b|unavailable|overloaded|\\btimed? ?out\\b", RegexOption.IGNORE_CASE)
+private val RATE_LIMIT = Regex("\\b429\\b|rate.?limit|too many requests", RegexOption.IGNORE_CASE)
 
 private fun LLModel.info() = ModelInfo(id, tools = supports(LLMCapability.Tools), context = contextLength?.toInt())
