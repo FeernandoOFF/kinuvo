@@ -234,7 +234,7 @@ val RunPreparationRuntimeTest by testSuite(testConfig = TestConfig.testScope(fal
                 })
                 val scope = CoroutineScope(coroutineContext + SupervisorJob())
                 val runs = Runs(harness.log, scope, harness.native, harness.sources.ids)
-                val native = NativeExecution(harness, runs, scope, { fixture.agent }, { ServerCapabilities("test") }, { _, _ -> }, { _, _ -> })
+                val native = NativeExecution(harness, runs, scope, { fixture.agent }, { ServerCapabilities("test") }, { _, _ -> }, { _, _ -> }, testInboxJournal())
                 try {
                     val agent = fixture.agent
                     for (source in listOf("remote grant", "ACP gateway", "automated paired client", "Live voice delegation", "interactive chat")) {
@@ -499,7 +499,7 @@ val RunPreparationRuntimeTest by testSuite(testConfig = TestConfig.testScope(fal
                     override fun toolDevices() = emptyList<ToolDevice>()
                     override fun setTools(token: String, tools: Set<DeviceToolKind>) = "test"
                 }
-                val server = ServerRuntime(harness, peers, serverRoutes())
+                val server = ServerRuntime(harness, peers, serverRoutes(), executionStorage = testExecutionRecovery(), inboxJournal = testInboxJournal())
                 val catalogs = listOf(UiCatalog("test", description = "x".repeat(30_000),
                     components = mapOf("Text" to buildJsonObject { put("type", "object") })))
                 val client = KinuvoClient("local:test", "Device", uiCatalogs = catalogs,

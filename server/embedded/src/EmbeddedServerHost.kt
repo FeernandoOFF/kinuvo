@@ -12,7 +12,8 @@ import kinuvo.harness.builtin.NativeExecutionFactory
 import kinuvo.harness.builtin.plugin.ModelSource
 import kinuvo.server.plugin.*
 import kinuvo.server.execution.ExecutionStorage
-import kinuvo.server.execution.FileInboxJournal
+import kinuvo.server.execution.RoomExecutionRecoveryStore
+import kinuvo.server.execution.RoomInboxJournal
 import kinuvo.harness.remote.RemoteExecutionFactory
 import kinuvo.server.execution.remoteLinks
 import kinuvo.server.store.*
@@ -36,6 +37,9 @@ import kinuvo.server.ServerResources
 import kinuvo.server.ServerRuntime
 import kinuvo.server.providers.ModelProvider
 import kinuvo.server.storage.KinuvoDatabase
+import io.github.oshai.kotlinlogging.KotlinLogging
+
+private val log = KotlinLogging.logger("kinuvo.server")
 
 class EmbeddedServerHost(val runtime: ServerRuntime, val token: String, dispatcher: CoroutineDispatcher) {
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
@@ -85,10 +89,12 @@ class EmbeddedServerHost(val runtime: ServerRuntime, val token: String, dispatch
                 val token = sources.ids.next()
                 val auth = peers(EmbeddedPeers(token))
                 val executionStorage = ExecutionStorage(home)
+                val executionRecovery = RoomExecutionRecoveryStore(requireNotNull(harness.database) { "An embedded Server host needs its Room database" })
                 val links = remoteLinks(home)
                 val runtime = ServerRuntime(harness, auth, serverRoutes(), "On this device", foregroundOnly = !continuous,
                     remoteLinks = links, remoteHarness = { RemoteExecutionFactory(links::link, harness.serverId, it, forwarder, links::tunnel) }, executionRegistry = executionStorage.registry,
-                    executionStorage = executionStorage, executionFactory = executionFactory, inboxJournal = FileInboxJournal(home))
+                    executionStorage = executionRecovery, executionFactory = executionFactory, inboxJournal = RoomInboxJournal(requireNotNull(harness.database)))
+                executionStorage.migrate(harness.log, executionRecovery).forEach { log.error { it } }
                 runtime.start(schedule = continuous)
                 return EmbeddedServerHost(runtime, token, sources.dispatchers.default)
             } catch (e: Throwable) {

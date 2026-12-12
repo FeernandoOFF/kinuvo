@@ -186,7 +186,7 @@ val SessionImportTest by testSuite(testConfig = TestConfig.testScope(true)) {
             write(fixture.source("visible"), ordinary.take(2))
             fixture.database().use { database ->
                 fixture.import(database).run()
-                val sessions = RoomSessions(database, fixedSources().copy(clock = clockOf { 1L }), fixture.archive)
+                val sessions = RoomSessions(database, fixedSources().copy(clock = clockOf { 1L }), listOf(fixture.archive::delete))
                 assertTrue(fixture.archive.file(fixture.agent, SessionId("hidden")).exists())
                 sessions.deleteSession(fixture.agent, SessionId("hidden"))
                 sessions.deleteSession(fixture.agent, SessionId("visible"))

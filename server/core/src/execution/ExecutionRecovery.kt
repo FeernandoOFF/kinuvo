@@ -1,8 +1,10 @@
 package kinuvo.server.execution
 
+import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.execution.*
 import kinuvo.protocol.session.*
 import kinuvo.protocol.agent.AgentId
+import kinuvo.server.storage.KinuvoDatabase
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -33,16 +35,20 @@ data class ExecutionRecovery(
     val admission: List<SessionEntry> = emptyList(),
 )
 
-/** Host-supplied atomic persistence; tests need no filesystem or process adapter. */
+/** Host-supplied atomic persistence; tests back it with an in-memory database. */
 interface ExecutionRecoveryStore {
-    fun load(): List<ExecutionRecovery>
-    fun save(record: ExecutionRecovery)
-    fun delete(agentId: AgentId, sessionId: SessionId)
+    suspend fun load(): List<ExecutionRecovery>
+    suspend fun save(record: ExecutionRecovery)
+    suspend fun delete(agentId: AgentId, sessionId: SessionId)
 }
 
-class MemoryExecutionRecovery : ExecutionRecoveryStore {
-    private val records = mutableMapOf<SessionId, ExecutionRecovery>()
-    override fun load() = records.values.toList()
-    override fun save(record: ExecutionRecovery) { records[record.sessionId] = record }
-    override fun delete(agentId: AgentId, sessionId: SessionId) { records.remove(sessionId) }
+/** Execution bindings as rows in [database]'s execution binding table. */
+class RoomExecutionRecoveryStore(private val database: KinuvoDatabase) : ExecutionRecoveryStore {
+    private val json = ProtocolJson
+
+    override suspend fun load(): List<ExecutionRecovery> = database.executionBindings.all().map { json.decodeFromString(ExecutionRecovery.serializer(), it.body) }
+
+    override suspend fun save(record: ExecutionRecovery) = database.executionBindings.put(record.agentId, record.sessionId, json.encodeToString(ExecutionRecovery.serializer(), record))
+
+    override suspend fun delete(agentId: AgentId, sessionId: SessionId) { database.executionBindings.delete(sessionId) }
 }

@@ -13,6 +13,10 @@ import io.ktor.client.statement.bodyAsChannel
 import io.ktor.utils.io.readBuffer
 import kinuvo.harness.ModelPolicy
 import kinuvo.server.artifacts.Artifacts
+import kinuvo.server.execution.ExecutionArchive
+import kinuvo.server.execution.ExecutionImport
+import kinuvo.server.execution.InboxArchive
+import kinuvo.server.execution.InboxImport
 import kinuvo.server.routines.Routines
 import kinuvo.server.storage.KinuvoDatabase
 import kinuvo.server.store.*
@@ -56,10 +60,14 @@ object ServerInstallation {
             checkModelSources(modelSources())
             SystemFileSystem.createDirectories(files.home)
             val kinuvoDatabase = database(Path(files.home, KinuvoDatabase.FILE_NAME)).also { opened = it }
+            val inboxArchive = InboxArchive(files.home)
+            val executionArchive = ExecutionArchive(files.home)
+            InboxImport(files, kinuvoDatabase, inboxArchive, sources).run()
+            ExecutionImport(files, kinuvoDatabase, executionArchive, sources).run()
             val installedStore = store ?: run {
                 val archive = SessionArchive(files.home)
                 SessionImport(files, kinuvoDatabase, archive, sources).run()
-                FileStore(files, RoomSessions(kinuvoDatabase, sources, archive))
+                FileStore(files, RoomSessions(kinuvoDatabase, sources, listOf(archive::delete, inboxArchive::delete, executionArchive::delete)))
             }
             val docs = FileAgentDocs(files)
             val providers = object : AbstractList<ModelProvider>() {

@@ -75,9 +75,9 @@ class ServerRuntime(
     executionRegistry: ExecutionRegistry = ExecutionRegistry(),
     private val executionFactory: ExecutionFactory? = null,
     nativeFactory: ExecutionFactory = harness.native,
-    private val executionStorage: ExecutionRecoveryStore = MemoryExecutionRecovery(),
+    private val executionStorage: ExecutionRecoveryStore,
     /** Where each Session's queued messages and pending wakes are journalled, to survive a restart. */
-    inboxJournal: InboxJournal = MemoryInboxJournal(),
+    inboxJournal: InboxJournal,
     val remoteLinks: RemoteLinks = RemoteLinks(),
     remoteHarness: RemoteHarnessFactory? = null,
     private val prepareAttachment: (UploadAttachmentParams) -> UploadAttachmentParams = { it },
@@ -146,7 +146,6 @@ class ServerRuntime(
         check(!started) { "Server already started" }
         started = true
         try {
-            (executionStorage as? ExecutionStorage)?.migrate(harness.log)?.forEach { log.error { it } }
             assembly.workflows.recover()
             external.reload()
             external.recover()

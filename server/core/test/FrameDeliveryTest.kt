@@ -30,7 +30,7 @@ val FrameDeliveryTest by testSuite(testConfig = TestConfig.testScope(false)) {
             override fun setTools(token: String, tools: Set<DeviceToolKind>) = "viewer"
         }
         val harness = RuntimeFixture(sources = Sources.system()).runtime()
-        val runtime = ServerRuntime(harness, auth, serverRoutes(), security = ConnectionSecurity(messagesPerMinute = 2, screenAcksPerMinute = 3))
+        val runtime = ServerRuntime(harness, auth, serverRoutes(), security = ConnectionSecurity(messagesPerMinute = 2, screenAcksPerMinute = 3), executionStorage = testExecutionRecovery(), inboxJournal = testInboxJournal())
         harness.computers.connect("source") { ComputerResult(DeviceToolStatus.Ready,
             screen = ComputerScreen("capture", 10, 10, screenshot = "image")) }
         val connection = object : FrameConnection {
@@ -81,7 +81,7 @@ val FrameDeliveryTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 override fun toolDevices() = emptyList<ToolDevice>()
                 override fun setTools(token: String, tools: Set<DeviceToolKind>) = "device"
             }
-            val runtime = ServerRuntime(RuntimeFixture().runtime(), auth, serverRoutes())
+            val runtime = ServerRuntime(RuntimeFixture().runtime(), auth, serverRoutes(), executionStorage = testExecutionRecovery(), inboxJournal = testInboxJournal())
             val connection = object : FrameConnection {
                 override val incoming = requests.receiveAsFlow()
                 override suspend fun send(frame: Frame) { response.complete(frame as Frame.Response) }
@@ -107,7 +107,7 @@ val FrameDeliveryTest by testSuite(testConfig = TestConfig.testScope(false)) {
             override fun toolDevices() = emptyList<ToolDevice>()
             override fun setTools(token: String, tools: Set<DeviceToolKind>) = "device"
         }
-        val runtime = ServerRuntime(RuntimeFixture().runtime(), auth, serverRoutes())
+        val runtime = ServerRuntime(RuntimeFixture().runtime(), auth, serverRoutes(), executionStorage = testExecutionRecovery(), inboxJournal = testInboxJournal())
         val connection = object : FrameConnection {
             override val incoming = requests.receiveAsFlow()
             override suspend fun send(frame: Frame) { if (frame is Frame.Response) response.complete(frame) }
@@ -131,7 +131,7 @@ val FrameDeliveryTest by testSuite(testConfig = TestConfig.testScope(false)) {
             override fun toolDevices() = emptyList<ToolDevice>()
             override fun setTools(token: String, tools: Set<DeviceToolKind>) = "device"
         }
-        val runtime = ServerRuntime(RuntimeFixture().runtime(), auth, serverRoutes())
+        val runtime = ServerRuntime(RuntimeFixture().runtime(), auth, serverRoutes(), executionStorage = testExecutionRecovery(), inboxJournal = testInboxJournal())
         val connection = object : FrameConnection {
             override val incoming = requests.receiveAsFlow()
             override suspend fun send(frame: Frame) { error("Socket write failed") }

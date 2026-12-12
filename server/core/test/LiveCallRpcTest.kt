@@ -106,7 +106,7 @@ private class LiveCallRpcTestFixture {
         fixture.settings.liveVoiceEnabled = enabled
         val harness = fixture.runtime(scriptedModel { _, _ -> flow { delay(thinkMillis); emit(StreamFrame.TextDelta(reply)); emit(StreamFrame.End()) } })
         val session = harness.newSession(fixture.agent)
-        val server = ServerRuntime(harness, peers(), serverRoutes())
+        val server = ServerRuntime(harness, peers(), serverRoutes(), executionStorage = testExecutionRecovery(), inboxJournal = testInboxJournal())
         val device = Device()
         server.start()
         val serving = launch { server.serve(device.connection) }
@@ -191,7 +191,7 @@ val LiveCallRpcTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val calls = FakeCalls()
                     val fixture = RuntimeFixture(voice = VoiceProviders(liveCalls = calls))
                     fixture.settings.liveVoiceEnabled = true
-                    val server = ServerRuntime(fixture.runtime(), peers(), serverRoutes(), executionRegistry = registry, executionFactory = factory)
+                    val server = ServerRuntime(fixture.runtime(), peers(), serverRoutes(), executionRegistry = registry, executionFactory = factory, executionStorage = testExecutionRecovery(), inboxJournal = testInboxJournal())
                     val device = Device()
                     server.start()
                     val serving = launch { server.serve(device.connection) }
@@ -270,7 +270,7 @@ val LiveCallRpcTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val calls = FakeCalls()
                     val fixture = RuntimeFixture(voice = VoiceProviders(liveCalls = calls))
                     fixture.settings.liveVoiceEnabled = true
-                    val server = ServerRuntime(fixture.runtime(), peers(), serverRoutes(), executionRegistry = registry, executionFactory = factory)
+                    val server = ServerRuntime(fixture.runtime(), peers(), serverRoutes(), executionRegistry = registry, executionFactory = factory, executionStorage = testExecutionRecovery(), inboxJournal = testInboxJournal())
                     val device = Device()
                     server.start()
                     val serving = launch { server.serve(device.connection) }

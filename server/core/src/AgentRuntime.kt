@@ -78,6 +78,7 @@ open class AgentRuntime(
     var subAgents: SubAgents? = null
     var teams: Teams? = null
     val sources = dependencies.sources
+    val database = dependencies.database
     val log = SessionLog(dependencies.store, clock = dependencies.clock)
     val store: Store = log
     val docs = dependencies.docs

@@ -18,6 +18,8 @@ import kinuvo.server.DeviceAuth
 import kinuvo.server.NetworkListener
 import kinuvo.server.ServerRuntime
 import kinuvo.server.execution.RemoteLinks
+import kinuvo.server.execution.RoomExecutionRecoveryStore
+import kinuvo.server.execution.RoomInboxJournal
 import kinuvo.server.rpc.serverRoutes
 import kinuvo.server.Call
 import kinuvo.server.Routes
@@ -57,7 +59,8 @@ private class Source(val server: TestServer, val directory: java.io.File, val ho
                 return table.dispatch(call, request)
             }
         }
-        runtime = ServerRuntime(server.harness, auth, routes, "source", remoteLinks = links)
+        val database = requireNotNull(server.harness.database)
+        runtime = ServerRuntime(server.harness, auth, routes, "source", remoteLinks = links, executionStorage = RoomExecutionRecoveryStore(database), inboxJournal = RoomInboxJournal(database))
         listener = NetworkListener(runtime, auth)
         runtime.start(schedule = false)
         url = "ws://127.0.0.1:${listener.start("127.0.0.1", emptyList())}/ws"

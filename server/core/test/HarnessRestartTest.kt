@@ -41,7 +41,7 @@ val HarnessRestartTest by testSuite(testConfig = TestConfig.testScope(false)) {
         }
         repeat(2) {
             val registry = ExecutionRegistry(catalog)
-            val server = ServerRuntime(RuntimeFixture().runtime(), peers, serverRoutes(), executionRegistry = registry, executionFactory = factory)
+            val server = ServerRuntime(RuntimeFixture().runtime(), peers, serverRoutes(), executionRegistry = registry, executionFactory = factory, executionStorage = testExecutionRecovery(), inboxJournal = testInboxJournal())
             try {
                 server.start()
                 if (!release.isCompleted) assertTrue(registry.catalog().connections.all { it.readiness.reasonCode == "checking" })

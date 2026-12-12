@@ -152,7 +152,7 @@ val RuntimeDependenciesTest by testSuite(testConfig = TestConfig.testScope(false
                         override suspend fun send(frame: Frame) { responses.send(frame) }
                         override suspend fun close() { requests.close(); responses.close() }
                     }
-                    val server = ServerRuntime(fixture.runtime(), peers, serverRoutes())
+                    val server = ServerRuntime(fixture.runtime(), peers, serverRoutes(), executionStorage = testExecutionRecovery(), inboxJournal = testInboxJournal())
                     server.start()
                     val serving = launch { server.serve(connection) }
                     try {
@@ -190,7 +190,7 @@ val RuntimeDependenciesTest by testSuite(testConfig = TestConfig.testScope(false
                         override fun toolDevices() = emptyList<ToolDevice>()
                         override fun setTools(token: String, tools: Set<DeviceToolKind>) = "test"
                     }
-                    val server = ServerRuntime(fixture.runtime(), peers, serverRoutes())
+                    val server = ServerRuntime(fixture.runtime(), peers, serverRoutes(), executionStorage = testExecutionRecovery(), inboxJournal = testInboxJournal())
                     server.start()
                     collecting.await()
                     server.close()
@@ -217,7 +217,7 @@ val RuntimeDependenciesTest by testSuite(testConfig = TestConfig.testScope(false
                         override fun authenticate(device: String, token: String?, pairingCode: String?): String? = null
                         override fun toolDevices() = emptyList<ToolDevice>()
                         override fun setTools(token: String, tools: Set<DeviceToolKind>) = "test"
-                    }, serverRoutes())
+                    }, serverRoutes(), executionStorage = testExecutionRecovery(), inboxJournal = testInboxJournal())
                     assertFailsWith<IllegalStateException> { server.start() }
                     server.close()
                     assertEquals(2, closes)

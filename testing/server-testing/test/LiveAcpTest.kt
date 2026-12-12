@@ -20,7 +20,6 @@ import kinuvo.protocol.execution.ExecutionRef
 import kinuvo.protocol.execution.HarnessConnection
 import kinuvo.protocol.execution.HarnessOptionCategory
 import kinuvo.protocol.session.*
-import kinuvo.server.execution.MemoryExecutionRecovery
 import kinuvo.testing.harness.TemporaryDirectories
 import kinuvo.testing.harness.awaitCondition
 import kinuvo.testing.harness.awaitValue
@@ -61,8 +60,8 @@ val LiveAcpTest by testSuite(testConfig = TestConfig.onlyIfEnv("KINUVO_LIVE_ACP"
         val agent = AgentId("live-${harness.id}")
 
         /** Starts a Server on [home] with the adapter installed and [agent] registered on it, as each start forgets them. */
-        suspend fun start(home: Path, recovery: MemoryExecutionRecovery, workspace: String): Live {
-            val server = TestServer.start(home = home, recovery = recovery, executionFactory = { AcpExecutionFactory(Sources.system()) })
+        suspend fun start(home: Path, workspace: String): Live {
+            val server = TestServer.start(home = home, executionFactory = { AcpExecutionFactory(Sources.system()) })
             try {
                 return withContext(Dispatchers.Default) {
                     val client = server.client().also { it.connect() }
@@ -76,12 +75,11 @@ val LiveAcpTest by testSuite(testConfig = TestConfig.onlyIfEnv("KINUVO_LIVE_ACP"
         suspend fun live(body: suspend (Live, SessionId, suspend () -> Live) -> Unit) = TemporaryDirectories().use { directories ->
             val home = Path(directories.create("kinuvo-live-acp").toString())
             val workspace = directories.create("kinuvo-live-workspace").toString()
-            val recovery = MemoryExecutionRecovery()
-            val live = start(home, recovery, workspace)
+            val live = start(home, workspace)
             val session = try {
                 withContext(Dispatchers.Default) { live.client.call(SessionOperations.Create, AgentRef(agent)).id }
             } catch (e: Throwable) { live.close(); throw e }
-            withContext(Dispatchers.Default) { body(live, session) { start(home, recovery, workspace) } }
+            withContext(Dispatchers.Default) { body(live, session) { start(home, workspace) } }
         }
 
         test("discovers its options", testConfig = TestConfig.testScope(false)) {

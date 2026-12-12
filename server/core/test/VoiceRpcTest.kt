@@ -53,7 +53,7 @@ val VoiceRpcTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 override fun toolDevices() = emptyList<ToolDevice>()
                 override fun setTools(token: String, tools: Set<DeviceToolKind>) = "test"
             }
-            val server = ServerRuntime(RuntimeFixture(voice = voice).runtime(), peers, serverRoutes(), security = ConnectionSecurity(concurrentRequests = 1))
+            val server = ServerRuntime(RuntimeFixture(voice = voice).runtime(), peers, serverRoutes(), security = ConnectionSecurity(concurrentRequests = 1), executionStorage = testExecutionRecovery(), inboxJournal = testInboxJournal())
             val client = KinuvoClient("local:test", "test", connection = { clientConnection })
             server.start()
             val serving = launch { server.serve(serverConnection) }
@@ -102,7 +102,7 @@ val VoiceRpcTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 override fun toolDevices() = emptyList<ToolDevice>()
                 override fun setTools(token: String, tools: Set<DeviceToolKind>) = "test"
             }
-            val server = ServerRuntime(RuntimeFixture(voice = voice).runtime(), peers, serverRoutes())
+            val server = ServerRuntime(RuntimeFixture(voice = voice).runtime(), peers, serverRoutes(), executionStorage = testExecutionRecovery(), inboxJournal = testInboxJournal())
             var id = 0
             suspend fun <P, R> call(method: RequestType<P, R>, params: P): Frame.Response {
                 val requestId = (++id).toString()
