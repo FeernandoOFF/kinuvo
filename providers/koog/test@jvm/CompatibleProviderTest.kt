@@ -228,6 +228,13 @@ val CompatibleProviderTest by testSuite(testConfig = TestConfig.testScope(false)
                         assertFalse(bitwarden.availability("m").actionable)
                         runCatching { bitwarden.models() }; bitwarden.close()
                         assertTrue(bearers.none { it == "Bearer shared-env" }, "an earlier version's bare reference still counts: $bearers")
+
+                        bearers.clear()
+                        File(home, "credentials").resolve("bitwarden-reference").delete()
+                        File(home, "credentials").resolve("bitwarden-key").writeText("sk-old")
+                        val noKeychain = CompatibleProvider("bitwarden", ModelProviderConfig(baseUrl = "http://localhost:1/v1", apiKeyRequired = true), ProviderKeys(files, Secrets()), null, engine)
+                        runCatching { noKeychain.models() }; noKeychain.close()
+                        assertTrue(bearers.none { it == "Bearer shared-env" }, "an earlier version's key file on a host without a keychain still counts: $bearers")
                     } finally { home.deleteRecursively() }
                 }
             }

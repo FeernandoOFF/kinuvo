@@ -60,7 +60,9 @@ class ProviderKeys(
     val secrets: SecretResolver,
     private val system: (account: String) -> Keychain? = { null },
 ) {
-    fun store(account: String): Keychain = system(account) ?: PrivateFile(Path(storage.home, "credentials", "$account-key"))
+    fun store(account: String): Keychain = system(account) ?: file(account)
+    /** Where [store] keeps [account]'s key on a host without an OS keychain. */
+    fun file(account: String): Keychain = PrivateFile(Path(storage.home, "credentials", "$account-key"))
     fun reference(account: String): Keychain = PrivateFile(Path(storage.home, "credentials", "$account-reference"))
 
     fun key(id: String, name: String, environmentKey: String, env: () -> Map<String, String> = { storage.loadEnv() }) =
