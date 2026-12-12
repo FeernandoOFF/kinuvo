@@ -10,8 +10,6 @@ import kinuvo.protocol.operation.OperationError
 import kinuvo.protocol.operation.View
 import kinuvo.protocol.runtime.Outcome
 import kinuvo.protocol.runtime.ViewUpdate
-import kotlin.concurrent.atomics.AtomicBoolean
-import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -19,13 +17,14 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.serialization.json.JsonElement
 
 /**
- * Where a view's state comes from. [subscribe] registers before [snapshot] is read, so no change between them is lost; a change
- * the snapshot already holds arrives again as a delta, so deltas must be idempotent. [subscribe] returns its registration.
+ * Where a view's state comes from: [watch] calls back after any change that may touch it, [snapshot] reads the current state and [diff]
+ * turns one snapshot into the next as a delta (null when nothing changed). Every delta is the difference between two snapshots read
+ * after the change, so a change that the first snapshot already holds, or that several callbacks report, adds nothing.
  */
-class ViewSource<S, D>(val subscribe: (onChange: (D) -> Unit) -> AutoCloseable, val snapshot: suspend () -> S)
+class ViewSource<S, D>(val watch: (onChange: () -> Unit) -> AutoCloseable, val snapshot: suspend () -> S, val diff: (S, S) -> D?)
 
 /** Opens [view] with [params]: params that don't decode are `invalid_params`, and an [E] the handler raises is sent by its code. */
-suspend fun <P, S, D, E : OperationError> openView(view: View<P, S, D, E>, params: JsonElement, capacity: Int = VIEW_BACKLOG,
+suspend fun <P, S, D, E : OperationError> openView(view: View<P, S, D, E>, params: JsonElement,
     block: suspend context(Raise<E>) (P) -> ViewSource<S, D>): Outcome<Flow<ViewUpdate>> {
     val decoded = try {
         ProtocolJson.decodeFromJsonElement(view.params, params)
@@ -36,35 +35,27 @@ suspend fun <P, S, D, E : OperationError> openView(view: View<P, S, D, E>, param
     }
     return when (val source = either { block(decoded) }) {
         is Either.Left -> Outcome.Failed(source.value.toWireError())
-        is Either.Right -> Outcome.Ok(source.value.updates(view, capacity))
+        is Either.Right -> Outcome.Ok(source.value.updates(view))
     }
 }
 
-/**
- * The view's revisions: a snapshot at 0, then one delta per change, each naming the revision it applies to. When more than
- * [capacity] changes wait for the collector, they are dropped and the view resets with a fresh snapshot.
- */
-@OptIn(ExperimentalAtomicApi::class)
-private fun <S, D> ViewSource<S, D>.updates(view: View<*, S, D, *>, capacity: Int): Flow<ViewUpdate> = flow {
-    val pending = Channel<D>(capacity)
-    val lost = AtomicBoolean(false)
-    val registration = subscribe { if (pending.trySend(it).isFailure) lost.store(true) }
+/** The view's revisions: a snapshot at 0, then a delta for each change, naming the revision it applies to. Changes that arrive while one is read coalesce. */
+private fun <S, D> ViewSource<S, D>.updates(view: View<*, S, D, *>): Flow<ViewUpdate> = flow {
+    val changed = Channel<Unit>(Channel.CONFLATED)
+    val registration = watch { changed.trySend(Unit) }
     try {
         var revision = 0L
-        emit(ViewUpdate.Snapshot(revision, ProtocolJson.encodeToJsonElement(view.snapshot, snapshot())))
+        var current = snapshot()
+        emit(ViewUpdate.Snapshot(revision, ProtocolJson.encodeToJsonElement(view.snapshot, current)))
         while (true) {
-            val change = pending.receive()
-            if (lost.exchange(false)) {
-                while (pending.tryReceive().isSuccess) Unit
-                emit(ViewUpdate.Snapshot(++revision, ProtocolJson.encodeToJsonElement(view.snapshot, snapshot())))
-            } else {
-                emit(ViewUpdate.Delta(revision, ++revision, ProtocolJson.encodeToJsonElement(view.delta, change)))
-            }
+            changed.receive()
+            val next = snapshot()
+            val delta = diff(current, next) ?: continue
+            current = next
+            emit(ViewUpdate.Delta(revision, ++revision, ProtocolJson.encodeToJsonElement(view.delta, delta)))
         }
     } finally {
         registration.close()
-        pending.close()
+        changed.close()
     }
 }
-
-const val VIEW_BACKLOG = 64

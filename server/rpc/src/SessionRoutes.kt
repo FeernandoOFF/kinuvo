@@ -3,6 +3,7 @@ package kinuvo.server.rpc
 import kinuvo.protocol.Api
 import kinuvo.protocol.session.ChatOperations
 import kinuvo.protocol.session.SessionOperations
+import kinuvo.protocol.session.SessionPage
 import kinuvo.protocol.session.AttachmentOperations
 import kinuvo.protocol.session.forLegacyClient
 import kinuvo.server.MAX_PAGE
@@ -28,8 +29,12 @@ internal fun RouteBuilder.sessionRoutes() {
         bind(ReviewReflection) { refusing { server.reflection.respond(forAgent { server.admin.agent(it.agentId) }, it.sessionId, it.proposalId, it.approve, it.note) } }
         bind(Respond) { refusing { server.execution.respond(it, caller.management, caller.deviceId) } }
         bind(Sessions) { params ->
-            ViewSource({ onChange -> server.log.onChange { if (it.agentId == params.agentId && it.inChats) onChange(it) } },
-                { server.log.page(params.agentId, null, params.limit.coerceIn(1, MAX_PAGE)) })
+            ViewSource({ onChange ->
+                val changes = server.log.onChange { if (it.agentId == params.agentId) onChange() }
+                val deletions = server.log.onDeleted { agent, _ -> if (agent == params.agentId) onChange() }
+                AutoCloseable { changes.close(); deletions.close() }
+            },
+                { server.log.page(params.agentId, null, params.limit.coerceIn(1, MAX_PAGE)) }, SessionPage::diff)
         }
     }
     with(ChatOperations) {
