@@ -130,7 +130,7 @@ val RemoteServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     destination.call(ExecutionOperations.SaveConnection, HarnessConnection("remote", "Source", ExecutionConnection.Remote("source")))
                     assertEquals(listOf("exposed"), destination.call(ExecutionOperations.DiscoverRemote, ExecutionRef("source")).agents.map { it.id.value })
                     val scoped = KinuvoClient("ws://127.0.0.1:$sourcePort/ws", "linked", token = token).also { clients.add(it); it.connect() }
-                    assertFails { scoped.call(Api.Agents, Unit) }
+                    assertFails { scoped.call(AgentOperations.List, Unit) }
                     assertFails { scoped.call(ExecutionOperations.CallRemote, RemoteExecutionCall(AgentId("private"), action = "create")) }
                     destination.call(ExecutionOperations.SaveAgent, AgentRegistration(AgentId("alias"), "Local alias", "remote", remoteAgentId = "exposed"))
                     val id = destination.call(Api.CreateSession, AgentRef(AgentId("alias"))).id

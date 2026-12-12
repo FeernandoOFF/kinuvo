@@ -13,10 +13,10 @@ import kinuvo.server.AgentRuntime
 import arrow.core.getOrElse
 import arrow.core.raise.Raise
 import arrow.core.raise.context.either
+import arrow.core.raise.context.ensure
 import arrow.core.raise.context.raise
 import kinuvo.protocol.WireErrorCode
 import kinuvo.server.AccessError
-import kinuvo.server.AgentError
 import kinuvo.server.ServerError
 import kinuvo.server.ServerException
 import kinuvo.server.SessionError
@@ -247,16 +247,16 @@ class ExecutionService internal constructor(
     suspend fun updateAgent(p: UpdateAgentParams): AgentDetails = management.withLock {
         if (external.registrationOrArchived(p.agentId) == null) return@withLock admin.update(p)
         if (registry.registration(p.agentId) == null) raise(AgentError.NotFound(p.agentId))
-        require(registry.configured(p.agentId).connection is ExecutionConnection.Acp) { "Agent settings belong to the remote Server" }
-        require(p == UpdateAgentParams(p.agentId, identity = p.identity, soul = p.soul)) { "Only Identity and Soul are editable for ACP Agents" }
+        ensure(registry.configured(p.agentId).connection is ExecutionConnection.Acp) { AgentError.Invalid("Agent settings belong to the remote Server") }
+        ensure(p == UpdateAgentParams(p.agentId, identity = p.identity, soul = p.soul)) { AgentError.Invalid("Only Identity and Soul are editable for ACP Agents") }
         p.identity?.let { harness.docs.write(p.agentId, AgentDoc.Identity, it) }
         p.soul?.let { harness.docs.write(p.agentId, AgentDoc.Soul, it) }
         agentDetails(p.agentId)
     }
 
-    context(_: Raise<ExecutionError>, _: Raise<AgentError>)
+    context(_: Raise<AgentError>)
     suspend fun createAgent(p: CreateAgentParams): AgentInfo {
-        if (registry.catalog().agents.any { it.id == p.agentId }) raise(ExecutionError.ReservedAgentId)
+        if (registry.catalog().agents.any { it.id == p.agentId }) raise(AgentError.ReservedId)
         return admin.create(p)
     }
 

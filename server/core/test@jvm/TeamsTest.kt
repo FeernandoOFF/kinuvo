@@ -1,5 +1,6 @@
 package kinuvo.server
 
+import kinuvo.protocol.agent.AgentOperations
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -166,7 +167,7 @@ val TeamsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val client = server.client(token = server.auth.sessionToken()); client.connect()
                     val creating = async { runCatching { client.call(TeamOperations.Create, TeamSpec("Work", listOf(b, a))) } }
                     while (external.opened.isEmpty()) yield()
-                    client.call(Api.DeleteAgent, AgentRef(a))
+                    client.call(AgentOperations.Delete, AgentRef(a))
                     gate.complete(Unit)
                     val error = assertIs<KinuvoException.NotFound>(creating.await().exceptionOrNull())
                     assertEquals("No agent 'first'", error.message)

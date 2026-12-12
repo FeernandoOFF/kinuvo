@@ -40,13 +40,6 @@ fun Throwable.toWireError(): WireError = when (this) {
 
 fun Frame.Request.failure(error: ServerError) = Frame.Response(id, ok = false, error = error.toWireError())
 
-sealed class AgentError(override val code: String, override val message: String) : ServerError {
-    data class NotFound(val id: AgentId) : AgentError(WireErrorCode.NotFound, "No agent '$id'")
-    data object ShellInUse : AgentError(WireErrorCode.Conflict, "Stop the agent's runs before changing where its shell runs")
-    data object OnlyAgent : AgentError(WireErrorCode.Conflict, "Can't delete the only Agent")
-    data class Running(val id: AgentId) : AgentError(WireErrorCode.Conflict, "Agent '$id' has an active run; stop it first")
-}
-
 sealed class SessionError(override val code: String, override val message: String) : ServerError {
     data class NotFound(val id: SessionId) : SessionError(WireErrorCode.NotFound, "No session '$id'")
     data class NotOfAgent(val id: SessionId, val agentId: AgentId) : SessionError(WireErrorCode.NotFound, "No session '$id' for agent '$agentId'")

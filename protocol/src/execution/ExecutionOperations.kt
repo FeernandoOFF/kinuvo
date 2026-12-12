@@ -17,7 +17,6 @@ sealed class ExecutionError(override val code: String, override val message: Str
     data object ConnectionInUse : ExecutionError(WireErrorCode.Conflict, "Connection has live Sessions")
     data object AgentInUse : ExecutionError(WireErrorCode.Conflict, "Agent has live Sessions")
     data object NativeAgentId : ExecutionError(WireErrorCode.Conflict, "Agent ID belongs to a native Agent")
-    data object ReservedAgentId : ExecutionError(WireErrorCode.Conflict, "Agent ID is reserved by an external registration")
     data object TunnelOff : ExecutionError(WireErrorCode.Unavailable, "Turn on Tailcat sharing to invite another Server")
     data object TunnelUnsupported : ExecutionError(WireErrorCode.Unavailable, "This Server cannot link through Tailcat")
     data object AlreadyLinked : ExecutionError(WireErrorCode.Conflict, "Another Server is already linked through this link code; make the link code again to replace it")
