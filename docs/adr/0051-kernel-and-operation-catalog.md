@@ -89,7 +89,7 @@ One declaration gives a typed SDK call, a route, a schema and an access rule. Er
 ## Migration
 
 1. **First family.** Add the DSL, descriptors and declared errors, and move one feature family and its callers through the existing route table.
-2. **Remaining families.** Move the rest one family per PR, with their callers: client, CLI, `harness/remote`, `acp-agent`, MCP. Delete `Method`/`EventType` after the last.
+2. **Remaining families** (done). Every operation, the handshake and every Server-sent event is declared in a family with its capabilities, and `Method`, `EventType` and `Api` are gone.
 3. **Injected sources.** Inject time, zone, ids, random and dispatchers, with the rule turned on per module.
 4. **Schemas.** Add schema generation and the compatibility check.
 5. **Kernel.** Rename `server/core` to `server/kernel`, fold the route registry into bindings, and add `server/host`, `protocol/runtime` and `testing/architecture`.
