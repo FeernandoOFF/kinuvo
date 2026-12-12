@@ -62,9 +62,9 @@ val ServerSpeechTest by testSuite(testConfig = TestConfig.testScope(false)) {
                             if (r.method == drop) return
                             val payload = when (r.method) {
                                 "connect" -> ProtocolJson.encodeToJsonElement(ConnectResult("token", "Server", capabilities = ServerCapabilities("server"), management = true))
-                                Api.VoiceSetup.name -> ProtocolJson.encodeToJsonElement(setup)
-                                Api.Transcribe.name -> JsonPrimitive("Server words")
-                                Api.Synthesize.name -> ProtocolJson.encodeToJsonElement(SpeechAudio("AQI="))
+                                VoiceOperations.Setup.name -> ProtocolJson.encodeToJsonElement(setup)
+                                VoiceOperations.Transcribe.name -> JsonPrimitive("Server words")
+                                VoiceOperations.Synthesize.name -> ProtocolJson.encodeToJsonElement(SpeechAudio("AQI="))
                                 else -> buildJsonObject {}
                             }
                             frames.send(Frame.Response(r.id, true, payload))
@@ -103,22 +103,22 @@ val ServerSpeechTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         assertEquals(0, device.local)
                         val staleCapture = device.recorded
                         speech.stop()
-                        val before = calls.count { it == Api.Transcribe.name }
+                        val before = calls.count { it == VoiceOperations.Transcribe.name }
                         staleCapture(byteArrayOf(1, 0))
                         runCurrent()
-                        assertEquals(before, calls.count { it == Api.Transcribe.name })
+                        assertEquals(before, calls.count { it == VoiceOperations.Transcribe.name })
                         setup = VoiceSetup()
                         val refreshed = CompletableDeferred<Unit>()
                         speech.authorize { assertNull(it); refreshed.complete(Unit) }
                         refreshed.await()
                         speech.listen(false, {}, {}, {})
                         assertEquals(2, device.local)
-                        assertEquals(2, calls.count { it == Api.VoiceSetup.name })
+                        assertEquals(2, calls.count { it == VoiceOperations.Setup.name })
                         speech.stop()
                         setup = VoiceSetup(transcriber = true, synthesizer = true)
                         speech.authorize { assertNull(it) }
                         runCurrent()
-                        drop = Api.Transcribe.name
+                        drop = VoiceOperations.Transcribe.name
                         var failure: String? = null
                         speech.listen(false, {}, { error("Timed-out transcription completed") }, { failure = it })
                         device.recorded(byteArrayOf(1, 0))
@@ -126,10 +126,10 @@ val ServerSpeechTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         advanceTimeBy(135_001)
                         runCurrent()
                         assertTrue(failure.orEmpty().contains("Server transcription timed out"))
-                        assertTrue(Api.CancelVoice.name in calls)
+                        assertTrue(VoiceOperations.Cancel.name in calls)
                         assertEquals(2, device.local, "Server timeouts must not fall back to Device speech")
                         speech.stop()
-                        drop = Api.Synthesize.name
+                        drop = VoiceOperations.Synthesize.name
                         speech.authorize { assertNull(it) }
                         runCurrent()
                         failure = null
@@ -152,7 +152,7 @@ val ServerSpeechTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         assertTrue(failure.orEmpty().contains("Voice playback timed out"))
                         assertTrue(device.playbackStops > stops)
                         speech.stop()
-                        drop = Api.VoiceSetup.name
+                        drop = VoiceOperations.Setup.name
                         var authorizationFailure: String? = null
                         speech.authorize { authorizationFailure = it }
                         runCurrent()

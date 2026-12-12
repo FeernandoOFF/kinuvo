@@ -73,17 +73,6 @@ sealed class DeviceError(override val code: String, override val message: String
     data object CannotPair : DeviceError(WireErrorCode.Unavailable, "This Server can't pair Devices; pair with one started by `kinuvo serve` or the desktop app")
 }
 
-sealed class VoiceError(override val code: String, override val message: String) : ServerError {
-    data object NoDownloads : VoiceError(WireErrorCode.Unavailable, "Downloaded voice models are unavailable on this Server")
-    data object NoTranscription : VoiceError(WireErrorCode.Unavailable, "Server transcription is not configured")
-    data object NoSynthesis : VoiceError(WireErrorCode.Unavailable, "Server synthesis is not configured")
-    data object NoLiveVoice : VoiceError(WireErrorCode.Unavailable, "Live voice is unavailable or disabled on this Server")
-    data object RequestActive : VoiceError(WireErrorCode.Conflict, "Voice request is already active")
-    data object CallActive : VoiceError(WireErrorCode.Conflict, "A live voice call is already active on this connection")
-    /** The provider refused or couldn't start a call; [reason] is worded for the user. */
-    data class CallFailed(val reason: String) : VoiceError(WireErrorCode.Unavailable, reason)
-}
-
 sealed class ProviderError(override val code: String, override val message: String) : ServerError {
     data object NoCustomEndpoints : ProviderError(WireErrorCode.Unavailable, "Custom providers are unavailable on this Server")
 }
