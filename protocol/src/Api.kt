@@ -199,14 +199,6 @@ object Api {
     val Stop = Method("chat.stop", StopParams.serializer(), Unit.serializer())
     val ReviewReflection = Method("reflection.review", ReviewReflectionParams.serializer(), Unit.serializer())
     val Respond = Method("session.respond", RespondParams.serializer(), Boolean.serializer())
-    /** The Server's password managers for Secret references. */
-    val SecretProviders = Method("secrets.status", Unit.serializer(), ListSerializer(SecretProviderStatus.serializer()))
-    val ConnectSecrets = Method("secrets.connect", ConnectSecretsParams.serializer(), SecretProviderStatus.serializer())
-    val DisconnectSecrets = Method("secrets.disconnect", SecretProviderRef.serializer(), SecretProviderStatus.serializer())
-    /** Vault, item or field names for picking a reference; never values. */
-    val BrowseSecrets = Method("secrets.browse", BrowseSecretsParams.serializer(), ListSerializer(SecretEntry.serializer()))
-    /** Forgets cached secret values, so the next use reads them again. */
-    val RefreshSecrets = Method("secrets.refresh", Unit.serializer(), Unit.serializer())
     val Presence = Method("client.presence", PresenceParams.serializer(), Unit.serializer())
     val Service = Method("service.settings", ServiceRef.serializer(), ServiceSetup.serializer())
     val SaveService = Method("service.save", SaveServiceParams.serializer(), ServiceSetup.serializer())

@@ -3,6 +3,7 @@ package kinuvo.server.plugin
 import kinuvo.protocol.secret.REFERENCE
 import kinuvo.protocol.secret.SecretEntry
 import kinuvo.protocol.secret.SecretProviderStatus
+import kinuvo.protocol.secret.SecretRefusal
 
 /** A password manager that config can point into with Secret references, e.g. Proton Pass for `${pass://Vault/Item/field}`. */
 interface SecretProvider {
@@ -18,6 +19,9 @@ interface SecretProvider {
     /** Names under [path], without values: vaults at the root, then items, then fields. */
     suspend fun browse(path: List<String>): List<SecretEntry>
 }
+
+/** A provider that can't do what was asked for a [refusal] the caller can act on; its message is the refusal's fixed text, with no cause. */
+class SecretProviderRefused(val refusal: SecretRefusal) : IllegalStateException(refusal.text)
 
 /** Expands `${VAR}`s and Secret references in config; plugins get the Server's resolver and never see how it caches. */
 interface SecretResolver {

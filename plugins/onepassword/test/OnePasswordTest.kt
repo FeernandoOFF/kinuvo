@@ -8,7 +8,9 @@ import de.infix.testBalloon.framework.core.testScope
 
 import kinuvo.testing.harness.TemporaryDirectories
 import kinuvo.server.plugin.Keychain
+import kinuvo.server.plugin.SecretProviderRefused
 import kinuvo.protocol.secret.SecretEntry
+import kinuvo.protocol.secret.SecretRefusal
 import java.io.File
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -31,6 +33,8 @@ private class OnePasswordTestFixture {
             #!/bin/bash
             echo "${'$'}@" >> "${'$'}OP_CONFIG_DIR/../args"
             [ "${'$'}1" = --version ] && { echo 2.30.0; exit 0; }
+            [ "${'$'}OP_SERVICE_ACCOUNT_TOKEN" = ops_offline ] && { echo "[ERROR] dial tcp: lookup my.1password.com: no such host (token ${'$'}OP_SERVICE_ACCOUNT_TOKEN)" >&2; exit 1; }
+            [ "${'$'}OP_SERVICE_ACCOUNT_TOKEN" = ops_denied ] && { echo "[ERROR] 403 Forbidden: unauthorized" >&2; exit 1; }
             [ "${'$'}OP_SERVICE_ACCOUNT_TOKEN" = ops_good ] || { echo "[ERROR] invalid service account token" >&2; exit 1; }
             case "${'$'}1 ${'$'}2" in
               "read --no-newline")
@@ -80,8 +84,10 @@ val OnePasswordTest by testSuite(testConfig = TestConfig.testScope(false)) {
             with(it) {
                 with(it.testScope) {
                     val op = op()
-                    assertFailsWith<IllegalArgumentException> { op.connect("not a token") }
-                    assertFailsWith<IllegalStateException> { op.connect("ops_bad") }
+                    assertEquals(SecretRefusal.InvalidToken, assertFailsWith<SecretProviderRefused> { op.connect("not a token") }.refusal)
+                    val rejected = assertFailsWith<SecretProviderRefused> { op.connect("ops_bad") }
+                    assertEquals(SecretRefusal.TokenRejected, rejected.refusal)
+                    assertEquals(SecretRefusal.TokenRejected.text, rejected.message)
                     assertNull(keychain.token)
                     op.connect(" ops_good ")
                     assertEquals("ops_good", keychain.token)
@@ -92,13 +98,51 @@ val OnePasswordTest by testSuite(testConfig = TestConfig.testScope(false)) {
             }
         }
 
+        test("only a confirmed refusal blames the token, and no failure echoes CLI output", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    val op = op()
+                    val offline = assertFailsWith<SecretProviderRefused> { op.connect("ops_offline") }
+                    assertEquals(SecretRefusal.CheckFailed, offline.refusal)
+                    assertEquals(SecretRefusal.CheckFailed.text, offline.message)
+                    assertNull(offline.cause)
+                    assertNull(keychain.token)
+                    assertEquals(SecretRefusal.CheckFailed, assertFailsWith<SecretProviderRefused> { op.connect("ops_denied") }.refusal)
+                    keychain.token = "ops_offline"
+                    val status = op.status()
+                    assertEquals(SecretRefusal.CheckFailed.text, status.detail)
+                    assertTrue(status.connected)
+                    keychain.token = "ops_bad"
+                    assertEquals(SecretRefusal.CheckFailed.text, op.status().detail)
+                }
+            }
+        }
+
+        test("a token with control characters is refused before any process starts", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    val op = op()
+                    listOf("ops_a\u0000b", "ops_a\u0001b").forEach { token ->
+                        assertEquals(SecretRefusal.InvalidToken, assertFailsWith<SecretProviderRefused> { op.connect(token) }.refusal)
+                    }
+                    assertNull(keychain.token)
+                    assertFalse(File(dir, "args").exists())
+                    keychain.token = "ops_a\u0000b"
+                    assertEquals(SecretRefusal.InvalidToken.text, op.status().detail)
+                    assertFalse(File(dir, "args").exists())
+                }
+            }
+        }
+
         test("falls back to the environment without a keychain", testConfig = TestConfig.testScope(true)) {
             with(it) {
                 with(it.testScope) {
                     val op = op(env = mapOf("OP_SERVICE_ACCOUNT_TOKEN" to "ops_good"), keychain = null)
                     assertEquals("hunter2", op.resolve("op://Kinuvo/GitHub/password", "r"))
                     assertTrue(File(dir, ".env").path in op.status().tokenStorage)
-                    assertTrue(File(dir, ".env").path in assertFailsWith<IllegalStateException> { op.disconnect() }.message!!)
+                    val held = assertFailsWith<SecretProviderRefused> { op.disconnect() }
+                    assertEquals(SecretRefusal.HeldInEnv, held.refusal)
+                    assertEquals(SecretRefusal.NoKeychain, assertFailsWith<SecretProviderRefused> { op(keychain = null).connect("ops_good") }.refusal)
                 }
             }
         }
@@ -123,6 +167,10 @@ val OnePasswordTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val status = op(cli = File(dir, "absent").path).status()
                     assertFalse(status.installed)
                     assertTrue("1password-cli" in status.detail)
+                    val missing = op(cli = File(dir, "absent").path)
+                    assertEquals(SecretRefusal.CliMissing, assertFailsWith<SecretProviderRefused> { missing.connect("ops_good") }.refusal)
+                    keychain.token = "ops_good"
+                    assertEquals(SecretRefusal.CliMissing, assertFailsWith<SecretProviderRefused> { missing.browse(emptyList()) }.refusal)
                 }
             }
         }

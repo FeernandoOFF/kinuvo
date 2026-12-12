@@ -40,18 +40,18 @@ object ProviderOperations : OperationFamily<ProviderError>(ProviderError, since 
     val Models = query("models.list", ModelsParams.serializer(), ModelsCatalog.serializer(), Device)
     val List = query("providers.list", Unit.serializer(), ListSerializer(ProviderInfo.serializer()), Management)
     /** Carries the endpoint's API key. */
-    val DiscoverEndpoint = query("providers.discoverEndpoint", CustomEndpointParams.serializer(), ListSerializer(ModelInfo.serializer()), Management)
+    val DiscoverEndpoint = query("providers.discoverEndpoint", CustomEndpointParams.serializer(), ListSerializer(ModelInfo.serializer()), Management, sensitive = true)
     /** Carries the endpoint's API key. Never resent: the id is taken once the first landed, so a resend is refused. */
-    val SaveEndpoint = command("providers.saveEndpoint", CustomEndpointParams.serializer(), ProviderRef.serializer(), Retry.Never, Management)
+    val SaveEndpoint = command("providers.saveEndpoint", CustomEndpointParams.serializer(), ProviderRef.serializer(), Retry.Never, Management, sensitive = true)
     /** Starts signing in; the Server finishes it in the background and sends `providers.changed`. Never resent: it restarts a sign-in already under way. */
     val SignIn = command("providers.signIn", ProviderSignInParams.serializer(), String.serializer(), Retry.Never, Management)
     val SignInCancel = command("providers.signInCancel", ProviderRef.serializer(), Unit.serializer(), Retry.Idempotent, Management)
     /** Carries the sign-in's callback URL, a single-use code. Never resent: once the first landed, the code is spent. */
-    val SignInComplete = command("providers.signInComplete", ProviderSignInCompleteParams.serializer(), Unit.serializer(), Retry.Never, Management)
+    val SignInComplete = command("providers.signInComplete", ProviderSignInCompleteParams.serializer(), Unit.serializer(), Retry.Never, Management, sensitive = true)
     /** Starts a device-code sign-in. Never resent: it replaces the sign-in under way with a new code. */
     val Login = command("providers.login", ProviderRef.serializer(), DeviceCode.serializer(), Retry.Never, Management)
     /** Carries the API key, a secret. An empty value removes the saved key. */
-    val ApiKey = command("providers.apiKey", SetProviderApiKeyParams.serializer(), Unit.serializer(), Retry.Idempotent, Management)
+    val ApiKey = command("providers.apiKey", SetProviderApiKeyParams.serializer(), Unit.serializer(), Retry.Idempotent, Management, sensitive = true)
     val Logout = command("providers.logout", ProviderRef.serializer(), Unit.serializer(), Retry.Idempotent, Management)
     /** Starts downloading a model to the Server; progress and the result follow in `providers.changed`. Never resent: a second one is refused while the first runs, and would start again once it finished. */
     val Download = command("providers.download", ProviderModelRef.serializer(), Unit.serializer(), Retry.Never, Management)

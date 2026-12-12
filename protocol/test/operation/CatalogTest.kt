@@ -12,6 +12,9 @@ import kinuvo.protocol.knowledge.KnowledgeError
 import kinuvo.protocol.knowledge.KnowledgeOperations
 import kinuvo.protocol.knowledge.KnowledgeChange
 import kinuvo.protocol.knowledge.NoteRef
+import kinuvo.protocol.secret.SecretError
+import kinuvo.protocol.secret.SecretOperations
+import kinuvo.protocol.secret.SecretRefusal
 import kinuvo.protocol.provider.ProviderError
 import kinuvo.protocol.provider.ProviderOperations
 import kinuvo.protocol.screen.ScreenError
@@ -87,6 +90,26 @@ val CatalogTest by testSuite {
         assertTrue(listOf(WorkflowError.NotFound("x"), WorkflowError.Conflict("x"), WorkflowError.Invalid("x")).all { it.code in WorkflowError.descriptor.codes })
     }
 
+    test("secrets are Management operations; connecting and disconnecting are never resent") {
+        assertEquals(listOf("secrets.status", "secrets.connect", "secrets.disconnect", "secrets.browse", "secrets.refresh"), SecretOperations.operations.map { it.name })
+        assertTrue(SecretOperations.operations.all { it in Catalog.operations })
+        val descriptors = SecretOperations.operations.associate { it.name to it.descriptor }
+        descriptors.values.forEach {
+            assertEquals(setOf(Capability.Management), it.capabilities, it.name)
+            assertEquals(ErrorTypeDescriptor("secrets", setOf(WireErrorCode.NotFound, WireErrorCode.Unavailable, WireErrorCode.InvalidParams)), it.errors, it.name)
+        }
+        assertEquals(setOf("secrets.status", "secrets.browse"), descriptors.filterValues { it.kind == OperationKind.Query }.keys)
+        assertEquals(
+            mapOf("secrets.connect" to Retry.Never, "secrets.disconnect" to Retry.Never, "secrets.refresh" to Retry.Idempotent),
+            descriptors.filterValues { it.kind == OperationKind.Command }.mapValues { it.value.retry },
+        )
+        val errors = listOf(SecretError.UnknownProvider("x"), SecretError.Unavailable(SecretRefusal.CliMissing), SecretError.TokenRejected)
+        assertEquals(setOf(WireErrorCode.NotFound, WireErrorCode.Unavailable, WireErrorCode.InvalidParams), errors.map { it.code }.toSet())
+        assertTrue(errors.all { it.code in SecretError.descriptor.codes })
+        assertEquals(setOf("secrets.connect"), descriptors.filterValues { it.sensitive }.keys)
+        assertTrue(SecretRefusal.entries.none { it.text.isBlank() })
+    }
+
     test("screens are Management operations and none of their commands is resent") {
         assertEquals(
             listOf("screens.open", "screens.list", "screens.watch", "screens.unwatch", "screens.ack", "screens.control", "screens.input", "screens.command"),
@@ -128,6 +151,7 @@ val CatalogTest by testSuite {
                 "providers.removeModel" to Retry.Idempotent, "models.saveImage" to Retry.Idempotent),
             descriptors.filterValues { it.kind == OperationKind.Command }.mapValues { it.value.retry },
         )
+        assertEquals(setOf("providers.discoverEndpoint", "providers.saveEndpoint", "providers.signInComplete", "providers.apiKey"), descriptors.filterValues { it.sensitive }.keys)
         val errors = listOf(ProviderError.NoProvider("x"), ProviderError.NoCustomEndpoints, ProviderError.Invalid("x"), ProviderError.Conflict("x"), ProviderError.Failed("x"))
         assertEquals(setOf(WireErrorCode.NotFound, WireErrorCode.Unavailable, WireErrorCode.InvalidParams, WireErrorCode.Conflict), errors.map { it.code }.toSet())
         assertTrue(errors.all { it.code in ProviderError.descriptor.codes })

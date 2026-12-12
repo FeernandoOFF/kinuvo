@@ -17,6 +17,7 @@ fun serverRoutes(): Routes = routes {
     boardRoutes()
     routineRoutes()
     workflowRoutes()
+    secretRoutes()
     mcpRoutes()
     settingsRoutes()
     providerRoutes()
