@@ -166,11 +166,11 @@ class ConfigRepository(internal val connection: ConnectedServer) : ServerBound {
     suspend fun cancelModelDownload(provider: String) = call { it.call(Api.CancelProviderDownload, ProviderRef(provider)) }
     suspend fun removeModel(provider: String, model: String) = call { it.call(Api.RemoveProviderModel, ProviderModelRef(provider, model)) }
 
-    suspend fun secretProviders() = call { it.call(Api.SecretProviders, Unit) }
-    suspend fun connectSecrets(scheme: String, token: String) = call { it.call(Api.ConnectSecrets, ConnectSecretsParams(scheme, token)) }
-    suspend fun disconnectSecrets(scheme: String) = call { it.call(Api.DisconnectSecrets, SecretProviderRef(scheme)) }
-    suspend fun browseSecrets(scheme: String, path: List<String>) = call { it.call(Api.BrowseSecrets, BrowseSecretsParams(scheme, path)) }
-    suspend fun refreshSecrets() = call { it.call(Api.RefreshSecrets, Unit) }
+    suspend fun secretProviders() = call { it.call(SecretOperations.Status, Unit) }
+    suspend fun connectSecrets(scheme: String, token: String) = call { it.call(SecretOperations.Connect, ConnectSecretsParams(scheme, token)) }
+    suspend fun disconnectSecrets(scheme: String) = call { it.call(SecretOperations.Disconnect, SecretProviderRef(scheme)) }
+    suspend fun browseSecrets(scheme: String, path: List<String>) = call { it.call(SecretOperations.Browse, BrowseSecretsParams(scheme, path)) }
+    suspend fun refreshSecrets() = call { it.call(SecretOperations.Refresh, Unit) }
 
     private suspend fun loadSkills(agentId: AgentId) {
         catching { call { it.call(Api.Skills, AgentRef(agentId)) } }.onSuccess { s -> edit(agentId) { it.copy(skills = s) } }

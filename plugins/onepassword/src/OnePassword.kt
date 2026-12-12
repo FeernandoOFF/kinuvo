@@ -31,12 +31,13 @@ class OnePassword internal constructor(home: File, env: () -> Map<String, String
     override val tokenVariable = "OP_SERVICE_ACCOUNT_TOKEN"
     override val install = "brew install 1password-cli"
     override val tokenHelp = "Add a service account token from 1Password → Developer → Service accounts"
+    override val rejections = listOf("invalid service account token")
     private val configDir = File(home, "1password")
 
     override suspend fun resolve(uri: String, reason: String) = op(token(), "read", "--no-newline", "op://" + secretPath(uri).joinToString("/"))
 
     override fun parse(pasted: String) = pasted.trim().also {
-        require(it.startsWith("ops_") && it.none(Char::isWhitespace)) { "Paste the service account token; it starts with ops_" }
+        if (!it.startsWith("ops_") || it.any(Char::isWhitespace)) invalidToken()
     }
 
     override suspend fun verify(token: String) { op(token, "vault", "list", "--format", "json") }

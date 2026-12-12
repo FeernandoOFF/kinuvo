@@ -3,6 +3,7 @@ package kinuvo.server.plugin
 import kotlinx.coroutines.CancellationException
 import kinuvo.protocol.secret.SecretEntry
 import kinuvo.protocol.secret.SecretProviderStatus
+import kinuvo.protocol.secret.SecretRefusal
 import java.io.File
 import java.io.IOException
 
@@ -23,6 +24,8 @@ abstract class CliSecretProvider(
     protected abstract val install: String
     /** Where to create a token, shown until one is added. */
     protected abstract val tokenHelp: String
+    /** Lowercase fragments of what the CLI prints when it refuses a token itself, as opposed to failing to reach its service. */
+    protected abstract val rejections: List<String>
     /** How many names a reference has, e.g. vault, item and field. */
     protected open val levels = 3
 
@@ -32,8 +35,9 @@ abstract class CliSecretProvider(
     protected abstract fun found(entries: List<SecretEntry>): String
     /** The token in what the user pasted. */
     protected open fun parse(pasted: String): String = pasted.trim().also {
-        require(it.isNotEmpty() && it.none(Char::isWhitespace)) { "Paste the access token" }
+        if (it.isEmpty() || it.any(Char::isWhitespace)) invalidToken()
     }
+    protected fun invalidToken(): Nothing = throw SecretProviderRefused(SecretRefusal.InvalidToken)
     protected open suspend fun signOut() {}
 
     private val envFile = File(home, ".env")
@@ -41,43 +45,71 @@ abstract class CliSecretProvider(
 
     override suspend fun status(): SecretProviderStatus {
         val status = SecretProviderStatus(scheme, name, tokenStorage = keychain?.name ?: "$tokenVariable in $envFile", levels = levels)
-        if (!installed()) return status.copy(detail = "Install $tool on the Server: $install")
+        val present = try {
+            installed()
+        } catch (e: SecretProviderRefused) {
+            return status.copy(installed = true, detail = e.refusal.text)
+        }
+        if (!present) return status.copy(detail = "Install $tool on the Server: $install")
         if (stored() == null) return status.copy(installed = true, detail = tokenHelp)
         return runCatching { browse(emptyList()) }.onFailure { if (it is CancellationException) throw it }.fold(
             { status.copy(installed = true, connected = true, detail = "Signed in; ${found(it)}") },
-            { status.copy(installed = true, connected = true, detail = it.message.orEmpty()) },
+            { status.copy(installed = true, connected = true, detail = ((it as? SecretProviderRefused)?.refusal ?: SecretRefusal.CheckFailed).text) },
         )
     }
 
     override suspend fun connect(token: String) {
         val parsed = parse(token)
-        val keychain = checkNotNull(keychain) { "This Server has no keychain; set $tokenVariable in $envFile instead" }
-        check(installed()) { "Install $tool on the Server first: $install" }
-        verify(parsed)
+        if (parsed.any { it.isISOControl() }) invalidToken()
+        val keychain = keychain ?: refuse(SecretRefusal.NoKeychain)
+        if (!installed()) refuse(SecretRefusal.CliMissing)
+        try {
+            verify(parsed)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: SecretProviderRefused) {
+            throw e
+        } catch (e: Exception) {
+            val stderr = (e as? ProcessFailed)?.message.orEmpty().lowercase()
+            refuse(if (rejections.any { it in stderr }) SecretRefusal.TokenRejected else SecretRefusal.CheckFailed)
+        }
         keychain.write(parsed)
     }
 
     override suspend fun disconnect() {
         keychain?.delete()
-        check(env()[tokenVariable].isNullOrBlank()) { "Remove $tokenVariable from $envFile to disconnect" }
+        if (!env()[tokenVariable].isNullOrBlank()) refuse(SecretRefusal.HeldInEnv)
         signOut()
     }
 
     protected suspend fun stored() = keychain?.read() ?: env()[tokenVariable]?.takeIf { it.isNotBlank() }
 
-    protected suspend fun token() = stored() ?: error("$name isn't connected; connect it with an access token")
+    protected suspend fun token() = stored() ?: refuse(SecretRefusal.NotConnected)
 
     /** [cli] with [args] and [env] added to its environment; fails when it isn't installed. */
     protected suspend fun exec(args: List<String>, env: Map<String, String> = emptyMap()): ProcessOutput = try {
+        if (env[tokenVariable]?.any { it.isISOControl() } == true) invalidToken()
         runProcess(listOf(cli) + args, env)
-    } catch (e: IOException) {
-        throw IllegalStateException("Install $tool on the Server: $install", e)
+    } catch (_: IOException) {
+        refuse(SecretRefusal.CliMissing)
     }
 
-    private suspend fun installed() = try {
-        runProcess(listOf(cli, "--version")).ok
+    private fun refuse(refusal: SecretRefusal): Nothing = throw SecretProviderRefused(refusal)
+
+    /** Runs `[cli] --version`. */
+    protected open suspend fun probe(): ProcessOutput = runProcess(listOf(cli, "--version"))
+
+    /** Whether [cli] exists; one that is there but fails or times out is a refused check, not a missing CLI. */
+    private suspend fun installed(): Boolean = try {
+        probe().ok || refuse(SecretRefusal.CheckFailed)
     } catch (_: IOException) {
         false
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: SecretProviderRefused) {
+        throw e
+    } catch (_: Exception) {
+        refuse(SecretRefusal.CheckFailed)
     }
 
     companion object {

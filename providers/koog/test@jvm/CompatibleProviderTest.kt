@@ -29,6 +29,7 @@ import kinuvo.protocol.model.CustomEndpointParams
 import kinuvo.protocol.model.ModelInfo
 import kinuvo.protocol.session.SessionEntry
 import kinuvo.protocol.session.ToolCallId
+import java.io.File
 import kotlinx.io.files.Path
 import kotlinx.serialization.json.*
 import kotlin.test.*
@@ -64,7 +65,7 @@ val CompatibleProviderTest by testSuite(testConfig = TestConfig.testScope(false)
                         }
                     }
                     val key = StoredProviderKey("test", "Test", "TEST_KEY", Secrets(), PrivateFile(Path(home.path, "key")), PrivateFile(Path(home.path, "ref")), { mapOf("TEST_KEY" to token) })
-                    val provider = CompatibleProvider("local", ModelProviderConfig(baseUrl = "http://localhost:1234/custom/v1"), keys(files), null, engine, key)
+                    val provider = CompatibleProvider("local", ModelProviderConfig(baseUrl = "http://localhost:1234/custom/v1"), keys(files), null, engine, key = key)
                     try {
                         assertEquals(listOf("another-model", "vendor/local-model"), provider.models().map { it.id })
                         assertEquals(listOf("image", "text"), provider.models().first { it.id == "vendor/local-model" }.output)
@@ -88,6 +89,186 @@ val CompatibleProviderTest by testSuite(testConfig = TestConfig.testScope(false)
                         assertParallelToolMessages(assertNotNull(sent))
                         assertTrue(sent?.get("tools")?.jsonArray.orEmpty().isEmpty())
                     } finally { provider.close(); home.deleteRecursively() }
+                }
+            }
+        }
+
+        test("a custom provider reads and sends only its own key, never an older account or a manager's token", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    val home = temporaryDirectories.create("koog-token").toFile()
+                    val files = AgentFiles(Path(home.path))
+                    class Memory(override val name: String, var value: String? = null) : kinuvo.server.plugin.Keychain {
+                        override suspend fun read() = value
+                        override suspend fun write(token: String) { value = token }
+                        override suspend fun delete() { value = null }
+                    }
+                    val accounts = mutableMapOf<String, Memory>()
+                    fun account(name: String) = accounts.getOrPut(name) { Memory(name) }
+                    val keys = ProviderKeys(files, Secrets()) { name -> account(name) }
+                    val bearers = mutableListOf<String?>()
+                    val engine = MockEngine { request ->
+                        bearers += request.headers[HttpHeaders.Authorization]
+                        respond("""{"data":[{"id":"m"}]}""", headers = headersOf(HttpHeaders.ContentType, "application/json"))
+                    }
+                    fun provider(id: String) = CompatibleProvider(id, ModelProviderConfig(baseUrl = "http://localhost:1/v1", apiKeyRequired = true), keys, null, engine)
+                    try {
+                        val old = listOf("bitwarden", "1password", "custom-bitwarden", "custom-foo", "foo", "openai", "custom-openai", "bar", "custom-bar")
+                        old.forEach { account(it).value = "old-$it" }
+                        listOf("bitwarden", "1password", "foo", "openai", "bar").forEach { id ->
+                            val p = provider(id)
+                            assertEquals(false, p.apiKey!!.status().configured, id)
+                            p.close()
+                        }
+                        assertTrue(bearers.isEmpty())
+                        old.forEach { assertEquals("old-$it", account(it).value, "left untouched") }
+
+                        val foo = provider("foo")
+                        foo.apiKey!!.save("sk-foo")
+                        foo.models(); foo.close()
+                        assertEquals(listOf<String?>("Bearer sk-foo"), bearers)
+                        assertEquals("sk-foo", account("model-key_foo").value)
+                        old.forEach { assertEquals("old-$it", account(it).value) }
+                        val again = provider("foo")
+                        again.models(); again.close()
+                        assertEquals("Bearer sk-foo", bearers.last())
+                        val bar = provider("bar")
+                        assertFailsWith<IllegalStateException> { bar.models() }
+                        bar.close()
+                        assertEquals(2, bearers.size, "an unset key sends nothing, whatever sits in older accounts")
+                    } finally { home.deleteRecursively() }
+                }
+            }
+        }
+
+        test("an upgraded provider needs its key entered again instead of falling back to the shared environment key", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    val home = temporaryDirectories.create("koog-reentry").toFile()
+                    File(home, ".env").writeText("OPENAI_COMPATIBLE_API_KEY=shared-env\nOWN_KEY=own-env\n")
+                    val files = AgentFiles(Path(home.path))
+                    class Memory(override val name: String, var value: String? = null) : kinuvo.server.plugin.Keychain {
+                        override suspend fun read() = value
+                        override suspend fun write(token: String) { value = token }
+                        override suspend fun delete() { value = null }
+                    }
+                    val accounts = mutableMapOf<String, Memory>()
+                    val keys = ProviderKeys(files, Secrets()) { name -> accounts.getOrPut(name) { Memory(name) } }
+                    val bearers = mutableListOf<String?>()
+                    val engine = MockEngine { request ->
+                        bearers += request.headers[HttpHeaders.Authorization]
+                        respond("""{"data":[{"id":"m"}]}""", headers = headersOf(HttpHeaders.ContentType, "application/json"))
+                    }
+                    fun provider(id: String, env: String? = null) = CompatibleProvider(id, ModelProviderConfig(baseUrl = "http://localhost:1/v1", apiKeyRequired = true, apiKeyEnv = env), keys, null, engine)
+                    try {
+                        accounts.getOrPut("custom-foo") { Memory("custom-foo") }.value = "old-key"
+                        val foo = provider("foo")
+                        assertFailsWith<IllegalStateException> { foo.models() }
+                        assertTrue(bearers.isEmpty(), "the shared environment key isn't sent")
+                        val availability = foo.availability("m")
+                        assertTrue("again in Settings → Model providers" in availability.toString())
+                        assertEquals(false, foo.apiKey!!.status().configured)
+                        assertEquals("old-key", accounts.getValue("custom-foo").value, "the old key is left alone")
+
+                        foo.apiKey!!.save("sk-new")
+                        foo.models()
+                        assertEquals(listOf<String?>("Bearer sk-new"), bearers)
+                        assertEquals(true, foo.apiKey!!.status().configured)
+                        foo.close()
+
+                        bearers.clear()
+                        accounts.getOrPut("bar") { Memory("bar") }.value = "old-bar"
+                        val bar = provider("bar", env = "OWN_KEY")
+                        bar.models(); bar.close()
+                        assertEquals(listOf<String?>("Bearer own-env"), bearers, "a variable the owner chose for this provider still applies")
+                    } finally { home.deleteRecursively() }
+                }
+            }
+        }
+
+        test("removing the saved key mid-request never falls back to the shared key, and another part's bare account isn't an old key", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    val home = temporaryDirectories.create("koog-race").toFile()
+                    File(home, ".env").writeText("OPENAI_COMPATIBLE_API_KEY=shared-env\n")
+                    val files = AgentFiles(Path(home.path))
+                    class Memory(override val name: String, var value: String? = null, var vanishesAfterFirstRead: Boolean = false) : kinuvo.server.plugin.Keychain {
+                        override suspend fun read() = value.also { if (vanishesAfterFirstRead) value = null }
+                        override suspend fun write(token: String) { value = token }
+                        override suspend fun delete() { value = null }
+                    }
+                    val accounts = mutableMapOf<String, Memory>()
+                    fun account(name: String) = accounts.getOrPut(name) { Memory(name) }
+                    val keys = ProviderKeys(files, Secrets()) { name -> account(name) }
+                    val bearers = mutableListOf<String?>()
+                    val engine = MockEngine { request ->
+                        bearers += request.headers[HttpHeaders.Authorization]
+                        respond("""{"data":[{"id":"m"}]}""", headers = headersOf(HttpHeaders.ContentType, "application/json"))
+                    }
+                    fun provider(id: String) = CompatibleProvider(id, ModelProviderConfig(baseUrl = "http://localhost:1/v1", apiKeyRequired = true), keys, null, engine)
+                    try {
+                        account("custom-foo").value = "old-key"
+                        account("model-key_foo").apply { value = "sk-own"; vanishesAfterFirstRead = true }
+                        val foo = provider("foo")
+                        runCatching { foo.models() }
+                        assertTrue(bearers.none { it == "Bearer shared-env" }, "a key removed between reads never lets the shared key in: $bearers")
+                        foo.close()
+
+                        bearers.clear()
+                        account("protonpass").value = "pat-token"
+                        val proton = provider("protonpass")
+                        assertFalse(proton.availability("m").actionable, "a bare account may hold an earlier version's key")
+                        runCatching { proton.models() }
+                        assertTrue(bearers.none { it == "Bearer shared-env" }, "$bearers")
+                        proton.apiKey!!.save("sk-proton"); proton.models(); proton.close()
+                        assertEquals("Bearer sk-proton", bearers.last())
+
+                        bearers.clear()
+                        File(home, "credentials").apply { mkdirs() }.resolve("custom-bar-key").writeText("sk-old")
+                        val bar = provider("bar")
+                        runCatching { bar.models() }; bar.close()
+                        assertTrue(bearers.none { it == "Bearer shared-env" }, "a prefixed key file counts even with a keychain: $bearers")
+
+                        bearers.clear()
+                        account("baz").value = "sk-old"
+                        val named = CompatibleProvider("baz", ModelProviderConfig(baseUrl = "http://localhost:1/v1", apiKeyRequired = true, apiKeyEnv = "OPENAI_COMPATIBLE_API_KEY"), keys, null, engine)
+                        runCatching { named.models() }; named.close()
+                        assertTrue(bearers.none { it == "Bearer shared-env" }, "naming the shared variable doesn't skip the guard: $bearers")
+
+                        bearers.clear()
+                        account("bitwarden").value = "0.token"
+                        File(home, "credentials").apply { mkdirs() }.resolve("bitwarden-reference").writeText("\${OLD_BITWARDEN_ENDPOINT_KEY}")
+                        val bitwarden = provider("bitwarden")
+                        assertFalse(bitwarden.availability("m").actionable)
+                        runCatching { bitwarden.models() }; bitwarden.close()
+                        assertTrue(bearers.none { it == "Bearer shared-env" }, "an earlier version's bare reference still counts: $bearers")
+
+                        bearers.clear()
+                        File(home, "credentials").resolve("bitwarden-reference").delete()
+                        File(home, "credentials").resolve("bitwarden-key").writeText("sk-old")
+                        val noKeychain = CompatibleProvider("bitwarden", ModelProviderConfig(baseUrl = "http://localhost:1/v1", apiKeyRequired = true), ProviderKeys(files, Secrets()), null, engine)
+                        runCatching { noKeychain.models() }; noKeychain.close()
+                        assertTrue(bearers.none { it == "Bearer shared-env" }, "an earlier version's key file on a host without a keychain still counts: $bearers")
+                    } finally { home.deleteRecursively() }
+                }
+            }
+        }
+
+        test("providers are built from the config that was validated", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    val home = temporaryDirectories.create("koog-snapshot").toFile()
+                    val files = AgentFiles(Path(home.path))
+                    val options = ModelProviderConfig(baseUrl = "http://localhost:1/v1", apiKeyRequired = false)
+                    var reads = 0
+                    val store = object : kinuvo.server.plugin.CustomProviderStore {
+                        override fun customProviders() = if (reads++ == 0) mapOf("ok" to options) else mapOf("Bad ID" to options)
+                        override fun saveCustomProvider(id: String, options: ModelProviderConfig) {}
+                    }
+                    val providers = compatibleProviders(keys(files), store)
+                    try {
+                        assertEquals(listOf("custom/ok"), providers.modelSources.map { it.id })
+                    } finally { providers.close(); home.deleteRecursively() }
                 }
             }
         }
