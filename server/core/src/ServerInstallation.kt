@@ -58,7 +58,11 @@ object ServerInstallation {
             checkModelSources(modelSources())
             SystemFileSystem.createDirectories(files.home)
             val kinuvoDatabase = database(Path(files.home, KinuvoDatabase.FILE_NAME)).also { opened = it }
-            val installedStore = store ?: FileStore(files, RoomSessions(kinuvoDatabase, clock))
+            val installedStore = store ?: run {
+                val archive = SessionArchive(files.home)
+                SessionImport(files, kinuvoDatabase, archive, clock).run()
+                FileStore(files, RoomSessions(kinuvoDatabase, clock, archive = archive))
+            }
             val docs = FileAgentDocs(files)
             val providers = object : AbstractList<ModelProvider>() {
                 private fun current() = (modelProviders + pairModelProviders(plugins, modelSources())).distinctBy { it.id }
