@@ -2,6 +2,7 @@
 
 package kinuvo.app
 
+import kinuvo.protocol.device.DeviceOperations
 import kinuvo.protocol.mcp.McpOperations
 import kinuvo.protocol.skill.SkillOperations
 import kinuvo.protocol.provider.ProviderOperations
@@ -97,7 +98,7 @@ private class AgentInspectorTestFixture {
             val request = frame as Frame.Request
             when (request.method) {
                 Api.Connect.name -> reply(request, Api.Connect, ConnectResult("token", "inspector", capabilities = ServerCapabilities("test"), management = true))
-                Api.Presence.name -> reply(request, Api.Presence, Unit)
+                DeviceOperations.Presence.name -> reply(request, DeviceOperations.Presence, Unit)
                 AgentOperations.List.name -> reply(request, AgentOperations.List, details.values.map { it.info })
                 AgentOperations.Get.name -> reply(request, AgentOperations.Get, details.getValue(ProtocolJson.decodeFromJsonElement(AgentOperations.Get.params, request.params).agentId.value))
                 AgentOperations.Update.name -> {

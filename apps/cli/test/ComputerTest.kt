@@ -55,7 +55,7 @@ val ComputerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val port = server.start("0.0.0.0", 0, schedule = false)
                     val desktop = CliComputer(server, "0.0.0.0", port, DesktopComputer { driver })
                     val bootstrap = KinuvoClient("ws://127.0.0.1:$port/ws", "Bootstrap", server.auth.sessionToken())
-                    val code = try { bootstrap.connect(); bootstrap.call(Api.Pairing, PairingParams(refresh = true, management = true)).code } finally { bootstrap.close() }
+                    val code = try { bootstrap.connect(); bootstrap.call(DeviceOperations.Pairing, PairingParams(refresh = true, management = true)).code } finally { bootstrap.close() }
                     val observer = KinuvoClient("ws://127.0.0.1:$port/ws", "Observer", pairingCode = code)
                     try {
                         observer.connect()

@@ -120,18 +120,8 @@ object Api {
     val UploadAttachment = Method("attachments.upload", UploadAttachmentParams.serializer(), kinuvo.protocol.session.Attachment.serializer())
     val SurfaceImage = Method("surfaces.image", SurfaceImageParams.serializer(), SurfaceImageResult.serializer())
     val Attachment = Method("attachments.get", AttachmentRef.serializer(), AttachmentData.serializer())
-    val DeviceTools = Method("device.tools", DeviceToolsParams.serializer(), Unit.serializer())
-    /** Sets where the Server pushes this Device's Notifications. */
-    val SubscribePush = Method("device.push", PushParams.serializer(), Unit.serializer())
-    val DeviceRead = Method("device.read", DeviceToolRequest.serializer(), DeviceToolResult.serializer())
     val Connect = Method("connect", ConnectParams.serializer(), ConnectResult.serializer())
     val SurfaceCatalogs = Method("surfaces.catalogs", SurfaceCatalogsParams.serializer(), Unit.serializer())
-    val RotateToken = Method("device.rotateToken", Unit.serializer(), String.serializer())
-    /** Opens pairing for another Device; requires management access. */
-    val Pairing = Method("pairing.code", PairingParams.serializer(), PairingCode.serializer())
-    val PairedDevices = Method("devices.list", Unit.serializer(), ListSerializer(PairedDeviceInfo.serializer()))
-    /** Unpairs a Device, closing its connections; a Device may revoke itself. */
-    val RevokeDevice = Method("devices.revoke", DeviceRef.serializer(), Unit.serializer())
     val Sessions = Method("sessions.list", SessionsParams.serializer(), SessionPage.serializer())
     val Subscribe = Method("session.subscribe", SubscribeParams.serializer(), Unit.serializer())
     val Unsubscribe = Method("session.unsubscribe", UnsubscribeParams.serializer(), Unit.serializer())
@@ -146,10 +136,6 @@ object Api {
     val Stop = Method("chat.stop", StopParams.serializer(), Unit.serializer())
     val ReviewReflection = Method("reflection.review", ReviewReflectionParams.serializer(), Unit.serializer())
     val Respond = Method("session.respond", RespondParams.serializer(), Boolean.serializer())
-    val Presence = Method("client.presence", PresenceParams.serializer(), Unit.serializer())
-    val Service = Method("service.settings", ServiceRef.serializer(), ServiceSetup.serializer())
-    val SaveService = Method("service.save", SaveServiceParams.serializer(), ServiceSetup.serializer())
-    val TestService = Method("service.test", TestServiceParams.serializer(), ServiceTestResult.serializer())
 
     val ProbeHarnessConnection = Method("execution.connection.check", HarnessConnection.serializer(), ExecutionProbe.serializer())
     val ExecutionCatalogChanged = EventType("execution.catalog.changed", kinuvo.protocol.execution.ExecutionCatalog.serializer())

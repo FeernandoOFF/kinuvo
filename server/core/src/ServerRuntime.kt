@@ -1,6 +1,7 @@
 package kinuvo.server
 
 import arrow.core.raise.Raise
+import arrow.core.raise.context.ensure
 import arrow.core.raise.context.raise
 import kinuvo.server.devices.*
 import kinuvo.server.tools.AgentManagement
@@ -240,10 +241,10 @@ class ServerRuntime(
             val response = CompletableDeferred<Frame.Response>()
             pending[id] = response
             try {
-                check(offer(Frame.Request(id, Api.DeviceRead.name, ProtocolJson.encodeToJsonElement(Api.DeviceRead.params, p)))) { "Device disconnected" }
+                check(offer(Frame.Request(id, DeviceOperations.Read.name, ProtocolJson.encodeToJsonElement(DeviceOperations.Read.params, p)))) { "Device disconnected" }
                 val result = response.await()
                 check(result.ok) { "Device read failed" }
-                ProtocolJson.decodeFromJsonElement(Api.DeviceRead.result, result.payload)
+                ProtocolJson.decodeFromJsonElement(DeviceOperations.Read.reply, result.payload)
             } finally { pending.remove(id) }
         }
 
@@ -312,7 +313,9 @@ class ServerRuntime(
             broadcast(Api.DevicesChanged, Unit)
         }
 
+        context(_: Raise<DeviceError>)
         override fun setPush(subscription: PushSubscription?) {
+            ensure(subscription == null || subscription.endpoint.startsWith("https://")) { DeviceError.Invalid("Push endpoints must use HTTPS") }
             authenticated { auth.setPush(it, subscription) }
             broadcast(Api.DevicesChanged, Unit)
         }
@@ -322,9 +325,9 @@ class ServerRuntime(
             return authenticated(auth::paired).map { it.copy(connected = it.id in connected) }
         }
 
-        context(_: Raise<AccessError>, _: Raise<DeviceError>)
+        context(_: Raise<DeviceError>)
         override fun revokeDevice(id: String, requestId: String) {
-            if (!authenticated(auth::management) && deviceId != id) raise(AccessError.ManagementRequired)
+            if (!authenticated(auth::management) && deviceId != id) raise(DeviceError.ManagementRequired)
             if (deviceId == id) closeAfterResponse = requestId
             if (!auth.revoke(id)) raise(DeviceError.NotFound(id))
             clients.block { it.filter { c -> c.deviceId == id && c !== this } }.forEach { it.disconnect() }

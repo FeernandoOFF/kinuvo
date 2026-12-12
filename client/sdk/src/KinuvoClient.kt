@@ -126,7 +126,7 @@ class KinuvoClient(
             connect()
             return
         }
-        token = call(Api.RotateToken, Unit).also(onToken)
+        token = call(DeviceOperations.RotateToken, Unit).also(onToken)
         lastConnect = lastConnect?.copy(token = requireNotNull(token))
     }
 
@@ -216,7 +216,7 @@ class KinuvoClient(
 
     suspend fun <P, R> call(method: RequestType<P, R>, params: P): R = dispatchRequest(method, params)
 
-    suspend fun updateDeviceTools() = call(Api.DeviceTools, DeviceToolsParams(deviceTools()))
+    suspend fun updateDeviceTools() = call(DeviceOperations.Tools, DeviceToolsParams(deviceTools()))
 
     /** Whether the app is in the foreground; while it isn't, the Server notifies instead of counting this client as watching. */
     fun setActive(active: Boolean) {
@@ -236,7 +236,7 @@ class KinuvoClient(
         scope.launch { Either.catch { sendPresence() } }
     }
 
-    private suspend fun sendPresence() = presence.withLock { dispatchRequest(Api.Presence, PresenceParams(foreground.value, viewing.value)) }
+    private suspend fun sendPresence() = presence.withLock { dispatchRequest(DeviceOperations.Presence, PresenceParams(foreground.value, viewing.value)) }
 
     /** Sends an event the Server takes without replying, e.g. live call audio. */
     suspend fun <T> emit(type: EventType<T>, payload: T) {
@@ -309,13 +309,13 @@ class KinuvoClient(
                     is Frame.Request -> launch {
                         val response = try {
                             when (f.method) {
-                                Api.DeviceRead.name -> {
-                                    val p = ProtocolJson.decodeFromJsonElement(Api.DeviceRead.params, f.params)
+                                DeviceOperations.Read.name -> {
+                                    val p = ProtocolJson.decodeFromJsonElement(DeviceOperations.Read.params, f.params)
                                     // The Server registers this Device before it answers Connect, so a waiting read can arrive first.
                                     if (session === ws) withTimeoutOrNull(CONNECT_ANSWER_WAIT_MILLIS) { _state.first { it !is ConnectionState.Connecting } }
                                     val result = if (foreground.value && _state.value is ConnectionState.Connected && session === ws) deviceRead(p)
                                         else DeviceToolResult(DeviceToolStatus.Unavailable, message = "Open Kinuvo on this Device")
-                                    Frame.Response(f.id, true, ProtocolJson.encodeToJsonElement(Api.DeviceRead.result, result))
+                                    Frame.Response(f.id, true, ProtocolJson.encodeToJsonElement(DeviceOperations.Read.reply, result))
                                 }
                                 ComputerOperations.Act.name -> {
                                     val result = computer(ProtocolJson.decodeFromJsonElement(ComputerOperations.Act.params, f.params))

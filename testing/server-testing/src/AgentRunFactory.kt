@@ -7,7 +7,7 @@ import kinuvo.server.Approvals
 import kinuvo.harness.Agent
 import kinuvo.server.Broker
 import kinuvo.server.routines.RoutineRun
-import kinuvo.server.store.Store
+import kinuvo.harness.SessionStorage
 import kinuvo.server.plugin.Tool
 import kinuvo.harness.ToolReports
 import kinuvo.harness.ToolSpec
@@ -23,7 +23,7 @@ import kinuvo.sources.Sources
 /** An [AgentRun] over a [ToolService] built from [tools] and the run's policy, for tests that exercise the whole path. */
 fun AgentRun(
     agent: Agent,
-    store: Store,
+    store: SessionStorage,
     model: AgentModel,
     tools: List<Tool>,
     warnings: List<String> = emptyList(),

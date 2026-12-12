@@ -1,5 +1,6 @@
 package kinuvo.client
 
+import kinuvo.protocol.device.DeviceOperations
 import kinuvo.protocol.agent.AgentOperations
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
@@ -52,7 +53,7 @@ val SurfaceCatalogsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     responses.send(Frame.Response(registration.id, true, ProtocolJson.parseToJsonElement("{}")))
                     repeat(2) {
                         val request = requests.receive()
-                        assertTrue(request.method in setOf(Api.Presence.name, AgentOperations.List.name))
+                        assertTrue(request.method in setOf(DeviceOperations.Presence.name, AgentOperations.List.name))
                         responses.send(Frame.Response(request.id, true, ProtocolJson.parseToJsonElement(if (request.method == AgentOperations.List.name) "[]" else "{}")))
                     }
                     call.await()

@@ -3,6 +3,7 @@ package kinuvo.server
 import kinuvo.protocol.agent.AgentError
 import arrow.core.raise.Raise
 import kinuvo.protocol.EventStream
+import kinuvo.protocol.device.DeviceError
 import kinuvo.protocol.device.DeviceToolKind
 import kinuvo.protocol.device.PairedDeviceInfo
 import kinuvo.protocol.execution.RemoteExecutionCall
@@ -36,9 +37,10 @@ interface Caller {
     fun setSurfaceCatalogs(catalogs: List<UiCatalog>)
     suspend fun presence(active: Boolean, viewing: SessionId?)
     suspend fun setDeviceTools(tools: Set<DeviceToolKind>)
+    context(_: Raise<DeviceError>)
     fun setPush(subscription: PushSubscription?)
     fun pairedDevices(): List<PairedDeviceInfo>
-    context(_: Raise<AccessError>, _: Raise<DeviceError>)
+    context(_: Raise<DeviceError>)
     fun revokeDevice(id: String, requestId: String)
     context(_: Raise<DeviceError>)
     fun rotateToken(): String
