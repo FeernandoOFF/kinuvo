@@ -13,7 +13,6 @@ import kinuvo.server.plugin.Tool
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -137,11 +136,11 @@ class Secrets(val providers: List<SecretProvider> = emptyList(), private val ttl
     } catch (e: CancellationException) {
         throw e
     } catch (e: SecretProviderRefused) {
-        raise(if (e.refusal == SecretRefusal.TokenRejected) SecretError.TokenRejected else SecretError.Unavailable(e.refusal))
-    } catch (e: SerializationException) {
-        throw SecretProviderFailed(provider, e)
-    } catch (e: IllegalArgumentException) {
-        throw e
+        raise(when (e.refusal) {
+            SecretRefusal.TokenRejected -> SecretError.TokenRejected
+            SecretRefusal.InvalidToken -> SecretError.InvalidToken
+            else -> SecretError.Unavailable(e.refusal)
+        })
     } catch (e: Exception) {
         throw SecretProviderFailed(provider, e)
     }

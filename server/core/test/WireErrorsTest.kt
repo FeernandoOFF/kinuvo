@@ -58,10 +58,12 @@ private class StoredSecretProvider : SecretProvider {
     override val name = "Stored"
     var stored: String? = null
     var statusFails = false
+    var failure: Exception? = null
     override suspend fun resolve(uri: String, reason: String) = error("Not used")
     override suspend fun status() = if (statusFails) throw leakyFailure() else SecretProviderStatus(scheme, name, connected = stored != null)
     override suspend fun connect(token: String) {
-        require(token.isNotBlank()) { "Paste the access token" }
+        if (token.isBlank()) throw SecretProviderRefused(SecretRefusal.InvalidToken)
+        failure?.let { throw it }
         when (token) {
             "no-cli" -> throw SecretProviderRefused(SecretRefusal.CliMissing)
             "rejected" -> throw SecretProviderRefused(SecretRefusal.TokenRejected)
@@ -179,7 +181,7 @@ val WireErrorsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertEquals(unknown, ask(SecretOperations.Connect, ConnectSecretsParams("nope", "tok")).error)
                     assertEquals(unknown, ask(SecretOperations.Disconnect, SecretProviderRef("nope")).error)
                     assertEquals(unknown, ask(SecretOperations.Browse, BrowseSecretsParams("nope")).error)
-                    assertEquals(WireError(WireErrorCode.InvalidParams, "Paste the access token"), ask(SecretOperations.Connect, ConnectSecretsParams("pass", " ")).error)
+                    assertEquals(WireError(WireErrorCode.InvalidParams, SecretRefusal.InvalidToken.text), ask(SecretOperations.Connect, ConnectSecretsParams("pass", " ")).error)
                     assertEquals(WireError(WireErrorCode.Unavailable, SecretRefusal.NotConnected.text), ask(SecretOperations.Browse, BrowseSecretsParams("pass")).error)
                     val noCli = assertNotNull(ask(SecretOperations.Connect, ConnectSecretsParams("pass", "no-cli")).error)
                     assertEquals(WireErrorCode.Unavailable, noCli.code)
@@ -230,6 +232,27 @@ val WireErrorsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertTrue(SecretRefusal.CheckFailed.text in status.toString())
                     assertFalse(SENTINEL in ask(SecretOperations.Disconnect, SecretProviderRef("pass")).toString())
                     assertTrue(SecretRefusal.CheckFailed.text in ask(SecretOperations.Disconnect, SecretProviderRef("pass")).toString())
+                }
+            }
+        }
+
+        test("a provider's IllegalArgumentException is sanitized on every secrets route") {
+            with(it) {
+                val provider = StoredSecretProvider().apply { failure = leakyFailure(argument = true) }
+                val secrets = Secrets(listOf(provider))
+                val logged = mutableListOf<Throwable>()
+                val connect = Frame.Request("c", SecretOperations.Connect.name, ProtocolJson.encodeToJsonElement(ConnectSecretsParams.serializer(), ConnectSecretsParams("pass", SENTINEL)))
+                val direct = respond(connect, SecretOperations.Connect, logFailure = { e, _ -> logged += e }) { secrets.connect("pass", SENTINEL) }
+                assertEquals(WireErrorCode.Internal, direct.error?.code)
+                assertFalse(SENTINEL in direct.toString())
+                logged.single().assertNoSentinel()
+                assertTrue(logged.single().suppressedExceptions.isEmpty())
+                provider.statusFails = true
+                answers(management = true, fixture = RuntimeFixture(secrets = secrets)) { ask ->
+                    val response = ask(SecretOperations.Connect, ConnectSecretsParams("pass", SENTINEL))
+                    assertEquals(WireErrorCode.Internal, response.error?.code)
+                    assertFalse(SENTINEL in response.toString())
+                    assertFalse(SENTINEL in ask(SecretOperations.Status, Unit).toString())
                 }
             }
         }

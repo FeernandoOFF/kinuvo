@@ -83,7 +83,7 @@ val OnePasswordTest by testSuite(testConfig = TestConfig.testScope(false)) {
             with(it) {
                 with(it.testScope) {
                     val op = op()
-                    assertFailsWith<IllegalArgumentException> { op.connect("not a token") }
+                    assertEquals(SecretRefusal.InvalidToken, assertFailsWith<SecretProviderRefused> { op.connect("not a token") }.refusal)
                     val rejected = assertFailsWith<SecretProviderRefused> { op.connect("ops_bad") }
                     assertEquals(SecretRefusal.TokenRejected, rejected.refusal)
                     assertEquals(SecretRefusal.TokenRejected.text, rejected.message)
@@ -112,6 +112,22 @@ val OnePasswordTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertTrue(status.connected)
                     keychain.token = "ops_bad"
                     assertEquals(SecretRefusal.CheckFailed.text, op.status().detail)
+                }
+            }
+        }
+
+        test("a token with control characters is refused before any process starts", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    val op = op()
+                    listOf("ops_a\u0000b", "ops_a\u0001b").forEach { token ->
+                        assertEquals(SecretRefusal.InvalidToken, assertFailsWith<SecretProviderRefused> { op.connect(token) }.refusal)
+                    }
+                    assertNull(keychain.token)
+                    assertFalse(File(dir, "args").exists())
+                    keychain.token = "ops_a\u0000b"
+                    assertEquals(SecretRefusal.InvalidToken.text, op.status().detail)
+                    assertFalse(File(dir, "args").exists())
                 }
             }
         }

@@ -35,8 +35,9 @@ abstract class CliSecretProvider(
     protected abstract fun found(entries: List<SecretEntry>): String
     /** The token in what the user pasted. */
     protected open fun parse(pasted: String): String = pasted.trim().also {
-        require(it.isNotEmpty() && it.none(Char::isWhitespace)) { "Paste the access token" }
+        if (it.isEmpty() || it.any(Char::isWhitespace)) invalidToken()
     }
+    protected fun invalidToken(): Nothing = throw SecretProviderRefused(SecretRefusal.InvalidToken)
     protected open suspend fun signOut() {}
 
     private val envFile = File(home, ".env")
@@ -54,12 +55,17 @@ abstract class CliSecretProvider(
 
     override suspend fun connect(token: String) {
         val parsed = parse(token)
+        if (parsed.any { it.isISOControl() }) invalidToken()
         val keychain = keychain ?: refuse(SecretRefusal.NoKeychain)
         if (!installed()) refuse(SecretRefusal.CliMissing)
         try {
             verify(parsed)
-        } catch (e: ProcessFailed) {
-            val stderr = e.message.orEmpty().lowercase()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: SecretProviderRefused) {
+            throw e
+        } catch (e: Exception) {
+            val stderr = (e as? ProcessFailed)?.message.orEmpty().lowercase()
             refuse(if (rejections.any { it in stderr }) SecretRefusal.TokenRejected else SecretRefusal.CheckFailed)
         }
         keychain.write(parsed)
@@ -77,6 +83,7 @@ abstract class CliSecretProvider(
 
     /** [cli] with [args] and [env] added to its environment; fails when it isn't installed. */
     protected suspend fun exec(args: List<String>, env: Map<String, String> = emptyMap()): ProcessOutput = try {
+        if (env[tokenVariable]?.any { it.isISOControl() } == true) invalidToken()
         runProcess(listOf(cli) + args, env)
     } catch (_: IOException) {
         refuse(SecretRefusal.CliMissing)

@@ -33,7 +33,7 @@ class ProtonPass internal constructor(home: File, env: () -> Map<String, String>
     override val tokenVariable = "PROTON_PASS_PERSONAL_ACCESS_TOKEN"
     override val install = "brew install protonpass/tap/pass-cli"
     override val tokenHelp = "Add an AI agent access token from Proton Pass → Settings → Access tokens"
-    override val rejections = listOf("invalid token", "unauthorized")
+    override val rejections = listOf("invalid token")
     private val sessionDir = File(home, "protonpass")
     private val lock = Mutex()
 
@@ -41,7 +41,7 @@ class ProtonPass internal constructor(home: File, env: () -> Map<String, String>
 
     /** Takes the token itself, or the AI agent instructions Proton Pass gives with it. */
     override fun parse(pasted: String) = (Regex("""$tokenVariable="([^"]+)"""").find(pasted)?.groupValues?.get(1) ?: pasted).trim().also {
-        require(it.isNotEmpty() && it.none(Char::isWhitespace)) { "Paste the access token, or the AI agent instructions that include it" }
+        if (it.isEmpty() || it.any(Char::isWhitespace)) invalidToken()
     }
 
     /** Signs in and keeps the token in one step, so a read signing in again meanwhile can't use the old token. */
