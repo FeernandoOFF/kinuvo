@@ -90,14 +90,14 @@ val LiveServerTest by testSuite(testConfig = TestConfig.onlyIfEnv("KINUVO_LIVE_S
                     val client = KinuvoClient(fixture.url, "live-server-test", pairingCode = fixture.pairingCode, allowCleartext = true, onToken = { savedToken = it })
                     try {
                         client.connect()
-                        val session = client.call(Api.CreateSession, AgentRef(agent)).id
-                        client.call(Api.Subscribe, SubscribeParams(agent, session))
+                        val session = client.call(SessionOperations.Create, AgentRef(agent)).id
+                        client.call(SessionOperations.Subscribe, SubscribeParams(agent, session))
                         val updates = mutableListOf<SessionUpdate>()
                         coroutineScope {
                             val collecting = launch { client.events(Api.Update).collect { updates += it } }
-                            client.call(Api.Send, SendParams(agent, session, "Hello"))
+                            client.call(ChatOperations.Send, SendParams(agent, session, "Hello"))
                             val ended = awaitValue("the run to end", 1.minutes) {
-                                client.call(Api.History, HistoryParams(agent, session, Int.MAX_VALUE, 1_000))
+                                client.call(SessionOperations.History, HistoryParams(agent, session, Int.MAX_VALUE, 1_000))
                                     .map { it.entry }.filterIsInstance<SessionEntry.RunEnded>().firstOrNull()
                             }
                             assertEquals(RunEndOutcome.Completed, ended.outcome)
@@ -105,12 +105,12 @@ val LiveServerTest by testSuite(testConfig = TestConfig.onlyIfEnv("KINUVO_LIVE_S
                         }
                         assertTrue(updates.isNotEmpty(), "expected at least one session.update push while the run streamed")
 
-                        val history = client.call(Api.History, HistoryParams(agent, session, Int.MAX_VALUE, 1_000)).map { it.entry }
+                        val history = client.call(SessionOperations.History, HistoryParams(agent, session, Int.MAX_VALUE, 1_000)).map { it.entry }
                         val reply = history.filterIsInstance<SessionEntry.AssistantMessage>().single().text
                         // The fixture Server's scripted model (testing/fixture-server/src/Main.kt) replies with this.
                         assertEquals("Hello from the fixture Server", reply)
 
-                        val listed = client.call(Api.Sessions, SessionsParams(agent))
+                        val listed = client.call(SessionOperations.List, SessionsParams(agent))
                         assertTrue(listed.sessions.any { it.id == session })
                         session
                     } finally { client.close() }
@@ -122,9 +122,9 @@ val LiveServerTest by testSuite(testConfig = TestConfig.onlyIfEnv("KINUVO_LIVE_S
                     val client = KinuvoClient(fixture.url, "live-server-test", token = checkNotNull(savedToken), allowCleartext = true)
                     try {
                         client.connect()
-                        val history = client.call(Api.History, HistoryParams(agent, session, Int.MAX_VALUE, 1_000)).map { it.entry }
+                        val history = client.call(SessionOperations.History, HistoryParams(agent, session, Int.MAX_VALUE, 1_000)).map { it.entry }
                         assertTrue(history.filterIsInstance<SessionEntry.AssistantMessage>().isNotEmpty(), "message history should survive a restart")
-                        val listed = client.call(Api.Sessions, SessionsParams(agent))
+                        val listed = client.call(SessionOperations.List, SessionsParams(agent))
                         assertTrue(listed.sessions.any { it.id == session }, "Session should survive a restart")
                     } finally { client.close() }
                 }

@@ -76,9 +76,9 @@ private class EmbeddedServerHostTestFixture {
     suspend fun run(client: KinuvoClient, id: String, text: String): List<SessionChange> {
         lateinit var changes: List<SessionChange>
         turbineScope {
-            client.call(Api.Subscribe, SubscribeParams(AgentId("default"), SessionId(id)))
+            client.call(SessionOperations.Subscribe, SubscribeParams(AgentId("default"), SessionId(id)))
             val updates = client.events(Api.Update).filter { it.sessionId.value == id }.map { it.change }.testIn(this, 10.seconds)
-            client.call(Api.Send, SendParams(AgentId("default"), SessionId(id), text))
+            client.call(ChatOperations.Send, SendParams(AgentId("default"), SessionId(id), text))
             changes = buildList { do { add(updates.awaitItem()) } while (((last() as? SessionChange.Run)?.event as? AgUiEvent.RunFinished)?.outcome != RunOutcome.Success()) }
             updates.cancel()
         }
@@ -159,7 +159,7 @@ val EmbeddedServerHostTest by testSuite(testConfig = TestConfig.testScope(false)
                 withTimeout(10_000) {
                     var server = EmbeddedServerHost.create(home, listOf(provider), modelSources = { listOf(provider) })
                     var client = client(server)
-                    val id = client.call(Api.CreateSession, AgentRef(AgentId("default"))).id
+                    val id = client.call(SessionOperations.Create, AgentRef(AgentId("default"))).id
                     run(client, id.value, "remember tea")
                     assertEquals("- Prefers tea\n", FileAgentDocs(AgentFiles(home)).read(AgentId("default"), AgentDoc.UserNotes))
                     client.close()
@@ -171,7 +171,7 @@ val EmbeddedServerHostTest by testSuite(testConfig = TestConfig.testScope(false)
                     server = EmbeddedServerHost.create(home, listOf(provider), modelSources = { listOf(provider) })
                     client = client(server)
                     try {
-                        assertTrue(client.call(Api.Sessions, SessionsParams(AgentId("default"))).sessions.isEmpty())
+                        assertTrue(client.call(SessionOperations.List, SessionsParams(AgentId("default"))).sessions.isEmpty())
                         assertEquals("", FileAgentDocs(AgentFiles(home)).read(AgentId("default"), AgentDoc.UserNotes))
                         assertEquals(listOf(AgentId("default")), server.runtime.harness.store.agents().map { it.id })
                     } finally { client.close(); server.close() }
@@ -186,7 +186,7 @@ val EmbeddedServerHostTest by testSuite(testConfig = TestConfig.testScope(false)
                     var client = client(server)
                     try {
                         assertEquals("test", client.call(AgentOperations.Get, AgentRef(AgentId("default"))).settings.provider)
-                        val id = client.call(Api.CreateSession, AgentRef(AgentId("default"))).id
+                        val id = client.call(SessionOperations.Create, AgentRef(AgentId("default"))).id
                         val updates = run(client, id.value, "remember tea")
                         val entries = updates.filterIsInstance<SessionChange.Entry>().map { it.entry }
                         assertTrue(entries.any { it is SessionEntry.ToolResult && !it.isError })
@@ -196,13 +196,13 @@ val EmbeddedServerHostTest by testSuite(testConfig = TestConfig.testScope(false)
                         server.close()
                         server = EmbeddedServerHost.create(home, listOf(provider), modelSources = { listOf(provider) })
                         client = client(server)
-                        assertTrue(client.call(Api.Sessions, SessionsParams(AgentId("default"))).sessions.any { it.id == id })
-                        val second = client.call(Api.CreateSession, AgentRef(AgentId("default"))).id
+                        assertTrue(client.call(SessionOperations.List, SessionsParams(AgentId("default"))).sessions.any { it.id == id })
+                        val second = client.call(SessionOperations.Create, AgentRef(AgentId("default"))).id
                         run(client, second.value, "what do I prefer?")
                         assertTrue(seen.last().filterIsInstance<Message.System>().last().textContent().contains("Prefers tea"))
                         assertFalse(seen.last().filterIsInstance<Message.User>().any { it.textContent() == "remember tea" })
-                        assertFailsWith<IllegalStateException> { client.call(Api.Send, SendParams(AgentId("default"), SessionId("missing"), "hello")) }
-                        assertFailsWith<IllegalStateException> { client.call(Api.ConfigureSession, ConfigureSessionParams(AgentId("default"), second, SessionSettings(provider = "cloud", model = "x"))) }
+                        assertFailsWith<IllegalStateException> { client.call(ChatOperations.Send, SendParams(AgentId("default"), SessionId("missing"), "hello")) }
+                        assertFailsWith<IllegalStateException> { client.call(SessionOperations.Configure, ConfigureSessionParams(AgentId("default"), second, SessionSettings(provider = "cloud", model = "x"))) }
                     } finally { client.close(); server.close() }
                 }
             }
@@ -214,26 +214,26 @@ val EmbeddedServerHostTest by testSuite(testConfig = TestConfig.testScope(false)
                     val server = EmbeddedServerHost.create(home, listOf(provider), modelSources = { listOf(provider) })
                     var client = client(server)
                     try {
-                        val id = client.call(Api.CreateSession, AgentRef(AgentId("default"))).id
-                        client.call(Api.ConfigureSession, ConfigureSessionParams(AgentId("default"), id, SessionSettings(approvals = "strict")))
-                        client.call(Api.Subscribe, SubscribeParams(AgentId("default"), id))
+                        val id = client.call(SessionOperations.Create, AgentRef(AgentId("default"))).id
+                        client.call(SessionOperations.Configure, ConfigureSessionParams(AgentId("default"), id, SessionSettings(approvals = "strict")))
+                        client.call(SessionOperations.Subscribe, SubscribeParams(AgentId("default"), id))
                         val request = async(start = CoroutineStart.UNDISPATCHED) {
                             client.events(Api.Update).mapNotNull { (it.change as? SessionChange.Item)?.event?.approval }.first()
                         }
-                        client.call(Api.Send, SendParams(AgentId("default"), id, "remember tea"))
+                        client.call(ChatOperations.Send, SendParams(AgentId("default"), id, "remember tea"))
                         val approval = request.await()
                         assertEquals("", FileAgentDocs(AgentFiles(home)).read(AgentId("default"), AgentDoc.UserNotes))
-                        val queued = client.call(Api.Send, SendParams(AgentId("default"), id, "again"))
-                        client.call(Api.CancelQueued, CancelQueuedParams(AgentId("default"), id, queued.runId.value))
+                        val queued = client.call(ChatOperations.Send, SendParams(AgentId("default"), id, "again"))
+                        client.call(ChatOperations.CancelQueued, CancelQueuedParams(AgentId("default"), id, queued.runId.value))
                         client.close()
                         client = client(server)
-                        assertEquals(SessionStatus.Waiting, client.call(Api.Session, SessionParams(AgentId("default"), id)).status)
-                        assertTrue(client.call(Api.Respond, RespondParams(id, approval.id, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))))
+                        assertEquals(SessionStatus.Waiting, client.call(SessionOperations.Get, SessionParams(AgentId("default"), id)).status)
+                        assertTrue(client.call(SessionOperations.Respond, RespondParams(id, approval.id, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))))
                         // An approved run doesn't wait on anyone, so leaving the app lets it finish.
                         client.call(DeviceOperations.Presence, PresenceParams(false))
-                        awaitCondition("the run to finish") { client.call(Api.Session, SessionParams(AgentId("default"), id)).status == SessionStatus.Idle }
+                        awaitCondition("the run to finish") { client.call(SessionOperations.Get, SessionParams(AgentId("default"), id)).status == SessionStatus.Idle }
                         assertTrue(server.runtime.runActivity.value.steps > 0)
-                        assertFalse(client.call(Api.Respond, RespondParams(id, approval.id, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))))
+                        assertFalse(client.call(SessionOperations.Respond, RespondParams(id, approval.id, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))))
                     } finally { client.close(); server.close() }
                 }
             }
@@ -245,16 +245,16 @@ val EmbeddedServerHostTest by testSuite(testConfig = TestConfig.testScope(false)
                     val server = EmbeddedServerHost.create(home, listOf(provider), modelSources = { listOf(provider) })
                     val client = client(server)
                     try {
-                        val id = client.call(Api.CreateSession, AgentRef(AgentId("default"))).id
-                        client.call(Api.ConfigureSession, ConfigureSessionParams(AgentId("default"), id, SessionSettings(approvals = "strict")))
-                        client.call(Api.Subscribe, SubscribeParams(AgentId("default"), id))
+                        val id = client.call(SessionOperations.Create, AgentRef(AgentId("default"))).id
+                        client.call(SessionOperations.Configure, ConfigureSessionParams(AgentId("default"), id, SessionSettings(approvals = "strict")))
+                        client.call(SessionOperations.Subscribe, SubscribeParams(AgentId("default"), id))
                         val waiting = async(start = CoroutineStart.UNDISPATCHED) {
                             client.events(Api.Update).mapNotNull { (it.change as? SessionChange.Item)?.event?.approval }.first()
                         }
-                        client.call(Api.Send, SendParams(AgentId("default"), id, "remember tea"))
+                        client.call(ChatOperations.Send, SendParams(AgentId("default"), id, "remember tea"))
                         waiting.await()
                         client.call(DeviceOperations.Presence, PresenceParams(false))
-                        assertEquals(SessionStatus.Idle, client.call(Api.Session, SessionParams(AgentId("default"), id)).status)
+                        assertEquals(SessionStatus.Idle, client.call(SessionOperations.Get, SessionParams(AgentId("default"), id)).status)
                         assertEquals("", FileAgentDocs(AgentFiles(home)).read(AgentId("default"), AgentDoc.UserNotes))
                     } finally { client.close(); server.close() }
                 }
@@ -267,7 +267,7 @@ val EmbeddedServerHostTest by testSuite(testConfig = TestConfig.testScope(false)
                     val server = EmbeddedServerHost.create(home, listOf(provider), modelSources = { listOf(provider) })
                     val client = client(server)
                     try {
-                        run(client, client.call(Api.CreateSession, AgentRef(AgentId("default"))).id.value, "hi")
+                        run(client, client.call(SessionOperations.Create, AgentRef(AgentId("default"))).id.value, "hi")
                         assertTrue(ToolNames.MEMORY in offered.last())
                         for (local in listOf(ToolNames.ACTIVATE_SKILL, "read_skill_file", ToolNames.SCHEDULE, ToolNames.ARTIFACT))
                             assertFalse(local in offered.last())
@@ -288,7 +288,7 @@ val EmbeddedServerHostTest by testSuite(testConfig = TestConfig.testScope(false)
                         assertFalse(offered.offers(Integration.Exec) || offered.offers(Integration.Secrets) || offered.offers(Integration.Mcp))
                         assertTrue(offered.offers(Integration.Tasks, "local") && offered.offers(Integration.Knowledge, "markdown"))
                         assertTrue(offered.offers(Integration.Tools, "memory") && !offered.offers(Integration.Tools, "run_code"))
-                        val capabilities = client.call(Api.Capabilities, CapabilitiesParams(AgentId("default")))
+                        val capabilities = client.call(SessionOperations.Capabilities, CapabilitiesParams(AgentId("default")))
                         assertTrue(capabilities.chat.actionable)
                         assertFalse(capabilities.input("image").actionable)
                         assertFalse(capabilities.input("file").actionable)

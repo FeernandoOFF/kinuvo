@@ -1,5 +1,7 @@
 package kinuvo.testing.server
 
+import kinuvo.protocol.session.ChatOperations
+import kinuvo.protocol.session.SessionOperations
 import kinuvo.protocol.execution.ExecutionOperations
 import kinuvo.protocol.agent.AgentOperations
 import kinuvo.protocol.provider.ProviderOperations
@@ -85,11 +87,11 @@ val TestServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                             val connected = client.connect()
                             assertEquals("Test Server", connected.serverName)
                             assertEquals(listOf("E2E Agent"), client.call(AgentOperations.List, Unit).map { it.name })
-                            val sessions = client.call(Api.Sessions, SessionsParams(AgentId("e2e"))).sessions
+                            val sessions = client.call(SessionOperations.List, SessionsParams(AgentId("e2e"))).sessions
                             assertEquals(listOf("Planning"), sessions.map { it.title })
-                            assertEquals(1, server.spy.count(Api.Sessions))
+                            assertEquals(1, server.spy.count(SessionOperations.List))
                             assertEquals(1, server.spy.count(Api.Connect))
-                            assertEquals(0, server.spy.count(Api.CreateSession))
+                            assertEquals(0, server.spy.count(SessionOperations.Create))
                         }
                     }
                 }
@@ -103,15 +105,15 @@ val TestServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     server.use {
                         withContext(Dispatchers.Default) {
                             val client = server.client().also { it.connect() }
-                            val session = client.call(Api.CreateSession, AgentRef(AgentId("default")))
+                            val session = client.call(SessionOperations.Create, AgentRef(AgentId("default")))
                             client.entries(session.id).test {
-                                client.call(Api.Subscribe, SubscribeParams(AgentId("default"), session.id))
-                                client.call(Api.Send, SendParams(AgentId("default"), session.id, "Hello there"))
+                                client.call(SessionOperations.Subscribe, SubscribeParams(AgentId("default"), session.id))
+                                client.call(ChatOperations.Send, SendParams(AgentId("default"), session.id, "Hello there"))
                                 assertEquals("Hello there", awaitEntry<SessionEntry.UserMessage>().text)
                                 assertEquals("Hello from the script", awaitEntry<SessionEntry.AssistantMessage>().text)
                                 cancelAndIgnoreRemainingEvents()
                             }
-                            assertEquals(1, server.spy.count(Api.Send))
+                            assertEquals(1, server.spy.count(ChatOperations.Send))
                             assertEquals(listOf(Api.Connect.name), server.spy.methods.take(1))
                         }
                     }
@@ -131,10 +133,10 @@ val TestServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     server.use {
                         withContext(Dispatchers.Default) {
                             val client = server.client().also { it.connect() }
-                            val session = client.call(Api.CreateSession, AgentRef(AgentId("default")))
+                            val session = client.call(SessionOperations.Create, AgentRef(AgentId("default")))
                             client.entries(session.id).test {
-                                client.call(Api.Subscribe, SubscribeParams(AgentId("default"), session.id))
-                                client.call(Api.Send, SendParams(AgentId("default"), session.id, "please remember tea"))
+                                client.call(SessionOperations.Subscribe, SubscribeParams(AgentId("default"), session.id))
+                                client.call(ChatOperations.Send, SendParams(AgentId("default"), session.id, "please remember tea"))
                                 assertEquals("memory", awaitEntry<SessionEntry.ToolCall>().name)
                                 assertEquals("memory", awaitEntry<SessionEntry.ToolResult>().name)
                                 assertEquals("Remembered", awaitEntry<SessionEntry.AssistantMessage>().text)
@@ -215,15 +217,15 @@ val TestServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     server.use {
                         withContext(Dispatchers.Default) {
                             val client = server.client().also { it.connect() }
-                            val session = client.call(Api.CreateSession, AgentRef(AgentId("default")))
+                            val session = client.call(SessionOperations.Create, AgentRef(AgentId("default")))
                             val approvals = client.events(Api.Update).mapNotNull { ((it.change as? SessionChange.Item)?.event?.approval) }
                             approvals.test {
-                                client.call(Api.Subscribe, SubscribeParams(AgentId("default"), session.id))
-                                client.call(Api.Send, SendParams(AgentId("default"), session.id, "please run it"))
+                                client.call(SessionOperations.Subscribe, SubscribeParams(AgentId("default"), session.id))
+                                client.call(ChatOperations.Send, SendParams(AgentId("default"), session.id, "please run it"))
                                 val request = awaitItem()
                                 assertEquals("Runs a test command", request.reason)
                                 client.entries(session.id).test {
-                                    assertTrue(client.call(Api.Respond, RespondParams(session.id, request.id, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))))
+                                    assertTrue(client.call(SessionOperations.Respond, RespondParams(session.id, request.id, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))))
                                     assertEquals("test", awaitEntry<SessionEntry.ToolResult>().output)
                                     assertEquals("Done", awaitEntry<SessionEntry.AssistantMessage>().text)
                                     cancelAndIgnoreRemainingEvents()
@@ -271,13 +273,13 @@ val TestServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                             val pending = awaitValue("a pending request", 5.seconds) { client.call(ExecutionOperations.Snapshot, ExecutionRef(session.id.value)).pending.takeIf { it.isNotEmpty() } }.single()
                             assertIs<PendingInteraction.Questions>(pending)
                             assertEquals(ExecutionPhase.RequiresAction, client.call(ExecutionOperations.Snapshot, ExecutionRef(session.id.value)).phase)
-                            assertTrue(client.call(Api.Respond, RespondParams(session.id, pending.id, InteractionAnswer.Questions(emptyMap()))))
+                            assertTrue(client.call(SessionOperations.Respond, RespondParams(session.id, pending.id, InteractionAnswer.Questions(emptyMap()))))
                             awaitCondition("the run to go idle", 5.seconds) { client.call(ExecutionOperations.Snapshot, ExecutionRef(session.id.value)).phase == ExecutionPhase.Idle }
-                            val entries = client.call(Api.History, HistoryParams(AgentId("ext"), session.id, 100)).map { it.entry }
+                            val entries = client.call(SessionOperations.History, HistoryParams(AgentId("ext"), session.id, 100)).map { it.entry }
                             assertEquals(listOf("Working on Start", "Limit accepted"), entries.filterIsInstance<SessionEntry.AssistantMessage>().map { it.text })
-                            assertEquals("External run", client.call(Api.Session, SessionParams(AgentId("ext"), session.id)).title)
-                            assertEquals(1, server.spy.count(Api.Respond))
-                            assertEquals(0, server.spy.count(Api.Send))
+                            assertEquals("External run", client.call(SessionOperations.Get, SessionParams(AgentId("ext"), session.id)).title)
+                            assertEquals(1, server.spy.count(SessionOperations.Respond))
+                            assertEquals(0, server.spy.count(ChatOperations.Send))
                         }
                     }
                 }
@@ -297,12 +299,12 @@ val TestServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     server.use {
                         withContext(Dispatchers.Default) {
                             val client = server.client().also { it.connect() }
-                            val session = client.call(Api.Sessions, SessionsParams(AgentId("ext"))).sessions.single()
+                            val session = client.call(SessionOperations.List, SessionsParams(AgentId("ext"))).sessions.single()
                             assertEquals("Lost run", session.title)
                             assertEquals(ExecutionPhase.Lost, client.call(ExecutionOperations.Snapshot, ExecutionRef(session.id.value)).phase)
-                            val notice = client.call(Api.History, HistoryParams(AgentId("ext"), session.id, 100)).map { it.entry }.filterIsInstance<SessionEntry.Notice>().single()
+                            val notice = client.call(SessionOperations.History, HistoryParams(AgentId("ext"), session.id, 100)).map { it.entry }.filterIsInstance<SessionEntry.Notice>().single()
                             assertEquals("Half an answer", (notice.draft.single() as SessionEntry.AssistantMessage).text)
-                            val ended = client.call(Api.History, HistoryParams(AgentId("ext"), session.id, 100)).map { it.entry }.filterIsInstance<SessionEntry.RunEnded>().single()
+                            val ended = client.call(SessionOperations.History, HistoryParams(AgentId("ext"), session.id, 100)).map { it.entry }.filterIsInstance<SessionEntry.RunEnded>().single()
                             assertEquals(listOf<Any?>("cut", RunEndOutcome.Failed("interrupted"), "fake-lost"), listOf(ended.runId, ended.outcome, ended.nativeRef))
                         }
                     }

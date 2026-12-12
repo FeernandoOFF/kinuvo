@@ -19,7 +19,6 @@ import kinuvo.protocol.WireErrorCode
 import kinuvo.server.AccessError
 import kinuvo.server.ServerError
 import kinuvo.server.ServerException
-import kinuvo.server.SessionError
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -128,13 +127,13 @@ class ExecutionService internal constructor(
     }
 
     /** Deciding any Approval takes management access, however the answer is shaped. */
-    context(_: Raise<AccessError>)
+    context(_: Raise<SessionError>)
     suspend fun respond(answer: RespondParams, management: Boolean, deviceId: String? = null): Boolean {
         if (!management) {
             val pending = if (external.owns(answer.sessionId)) external.snapshot(answer.sessionId).pending else harness.log.pending(answer.sessionId)
             val approving = answer.answer is InteractionAnswer.Approval ||
                 pending.any { p -> p.id == answer.requestId && (p is PendingInteraction.Approval || p is PendingInteraction.HarnessApproval) }
-            if (approving) raise(AccessError.ManagementRequired)
+            if (approving) raise(SessionError.ManagementRequired)
         }
         return dispatch.answer(answer.copy(answeredBy = deviceId))
     }

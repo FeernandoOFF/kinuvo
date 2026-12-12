@@ -9,10 +9,8 @@ import kinuvo.protocol.ProtocolVersion
 import kinuvo.protocol.WireError
 import kinuvo.protocol.WireErrorCode
 import kinuvo.protocol.WireErrorReason
-import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.connection.ProtocolRange
 import kinuvo.protocol.operation.OperationError
-import kinuvo.protocol.session.SessionId
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -39,13 +37,6 @@ fun Throwable.toWireError(): WireError = when (this) {
 }
 
 fun Frame.Request.failure(error: ServerError) = Frame.Response(id, ok = false, error = error.toWireError())
-
-sealed class SessionError(override val code: String, override val message: String) : ServerError {
-    data class NotFound(val id: SessionId) : SessionError(WireErrorCode.NotFound, "No session '$id'")
-    data class NotOfAgent(val id: SessionId, val agentId: AgentId) : SessionError(WireErrorCode.NotFound, "No session '$id' for agent '$agentId'")
-    data object Unknown : SessionError(WireErrorCode.NotFound, "Unknown Session")
-    data object CannotResume : SessionError(WireErrorCode.Conflict, "This Session cannot resume")
-}
 
 sealed class BrowserError(override val code: String, override val message: String) : ServerError {
     data object Unavailable : BrowserError(WireErrorCode.Unavailable, "Browser is unavailable on this Server")

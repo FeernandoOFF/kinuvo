@@ -1,5 +1,7 @@
 package kinuvo.ui.e2e
 
+import kinuvo.protocol.session.ChatOperations
+import kinuvo.protocol.session.SessionOperations
 import kinuvo.protocol.device.DeviceOperations
 import kinuvo.protocol.agent.AgentOperations
 import kinuvo.protocol.screen.ScreenOperations
@@ -54,10 +56,10 @@ val SessionFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
             assertScreenshot("favorites")
             tap("Trip plans")
             await(REPLY)
-            requests(Api.CreateSession, 1)
-            requests(Api.Send, 1)
-            requests(Api.UpdateSession, 2)
-            assertEquals(listOf(true to null, null to "Trip plans"), server.spy.params(Api.UpdateSession).map { it.favorite to it.title })
+            requests(SessionOperations.Create, 1)
+            requests(ChatOperations.Send, 1)
+            requests(SessionOperations.Update, 2)
+            assertEquals(listOf(true to null, null to "Trip plans"), server.spy.params(SessionOperations.Update).map { it.favorite to it.title })
         }
     }
 
@@ -72,7 +74,7 @@ val SessionFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
             await("Plan mobile tests")
             val laptop = server.client("Laptop").also { it.connect() }
             val session = server.harness.store.sessions(AgentId("e2e")).single()
-            laptop.call(Api.Send, SendParams(AgentId("e2e"), session.id, "From the laptop"))
+            laptop.call(ChatOperations.Send, SendParams(AgentId("e2e"), session.id, "From the laptop"))
             returnToChat()
             await("Hello from Maestro")
             await("Reply received while on Board")
@@ -84,11 +86,11 @@ val SessionFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
             await("Hello from Maestro")
             await(REPLY)
             await("Reply received while on Board")
-            requests(Api.CreateSession, 1)
+            requests(SessionOperations.Create, 1)
             requestsAtLeast(TaskOperations.List)
             until("the app to be active again") { server.spy.params(DeviceOperations.Presence).last().active }
             assertTrue(server.spy.params(DeviceOperations.Presence).count { it.active } >= 2)
-            assertEquals(1, server.spy.params(Api.Send).count { it.text == "Hello from Maestro" })
+            assertEquals(1, server.spy.params(ChatOperations.Send).count { it.text == "Hello from Maestro" })
         }
     }
 

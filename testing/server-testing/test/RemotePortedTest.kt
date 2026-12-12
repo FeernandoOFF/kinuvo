@@ -95,7 +95,7 @@ private class Receiving(val scope: CoroutineScope, laneSink: HarnessSink? = null
 }
 
 private suspend fun Source.finished(session: SessionId, runs: Int) = withTimeout(10_000) {
-    while (manager.call(Api.History, HistoryParams(AgentId("src"), session, 100)).count { it.entry is SessionEntry.RunEnded } < runs) delay(20)
+    while (manager.call(SessionOperations.History, HistoryParams(AgentId("src"), session, 100)).count { it.entry is SessionEntry.RunEnded } < runs) delay(20)
 }
 
 private suspend fun source(script: kinuvo.testing.harness.ModelScript.() -> Unit = {}): Source {
@@ -136,7 +136,7 @@ val RemotePortedTest by testSuite(testConfig = TestConfig.testScope(false)) {
         val session = src.open(receiving)
         try {
             val sessionId = SessionId(receiving.binding.state.snapshot().externalSessionId!!)
-            src.manager.call(Api.Send, SendParams(AgentId("src"), sessionId, "hello"))
+            src.manager.call(ChatOperations.Send, SendParams(AgentId("src"), sessionId, "hello"))
             receiving.until { events -> events.any { it is HarnessEvent.TurnTerminal } }
             val lane = receiving.lane()
             assertEquals(HarnessEvent.TurnStarted(null), lane.first())
@@ -357,7 +357,7 @@ val RemotePortedTest by testSuite(testConfig = TestConfig.testScope(false)) {
             val pause = CompletableDeferred<Unit>()
             src.snapshots.pause = pause
             delay(400)
-            src.manager.call(Api.Send, SendParams(AgentId("src"), sessionId, "hello"))
+            src.manager.call(ChatOperations.Send, SendParams(AgentId("src"), sessionId, "hello"))
             src.finished(sessionId, 1)
             pause.complete(Unit)
             receiving.until { events -> events.any { it is HarnessEvent.TurnTerminal } }

@@ -1,5 +1,7 @@
 package kinuvo.ui.e2e
 
+import kinuvo.protocol.session.ChatOperations
+import kinuvo.protocol.session.SessionOperations
 import kinuvo.protocol.execution.ExecutionOperations
 import kinuvo.protocol.agent.AgentOperations
 import kinuvo.protocol.skill.SkillOperations
@@ -215,8 +217,8 @@ val SettingsFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     await(REPLY)
 
                     requests(Api.Connect, 1)
-                    requests(Api.CreateSession, 1)
-                    requests(Api.Send, 1)
+                    requests(SessionOperations.Create, 1)
+                    requests(ChatOperations.Send, 1)
                     requests(AgentOperations.Update, 1)
                     assertEquals("Renamed", server.spy.params(AgentOperations.Update).single().name)
                     assertEquals("Renamed", server.harness.store.agents().single().name)

@@ -118,11 +118,11 @@ val BrowserServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val pairedToken = client.connect().token
                     assertTrue(ServerFeature.Browser in client.lastConnect!!.capabilities.features)
                     val agent = client.call(AgentOperations.List, Unit).first()
-                    val session = client.call(Api.CreateSession, AgentRef(agent.id))
+                    val session = client.call(SessionOperations.Create, AgentRef(agent.id))
                     val owner = BrowserOwner(agent.id)
                     val opened = client.call(ScreenOperations.Open, ScreenOpen(owner))
                     val ref = opened.ref
-                    client.call(Api.CreateSession, AgentRef(agent.id))
+                    client.call(SessionOperations.Create, AgentRef(agent.id))
                     assertEquals(listOf(ref.id), client.call(Api.BrowserTabs, BrowserOwner(agent.id)).map { it.id })
                     val initial = client.call(ScreenOperations.List, owner).single { it.ref == ref }
                     assertNotNull(initial.control.holder)

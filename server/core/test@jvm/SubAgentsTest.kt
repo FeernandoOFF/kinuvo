@@ -121,7 +121,7 @@ private class SubAgentsTestFixture {
             assertEquals(3, attempts.get())
             if (rejections == 2) {
                 val client = server.client().also { it.connect() }
-                client.call(Api.Send, SendParams(parent.agentId, parent.id, "continue"))
+                client.call(ChatOperations.Send, SendParams(parent.agentId, parent.id, "continue"))
                 untilReady {
                     external.sessions.single().prompts.any { child.sessionId.value in it.text } &&
                         parentState.snapshot().phase == ExecutionPhase.Idle
@@ -191,7 +191,7 @@ val SubAgentsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertNull(children.list(agent.id, parent.id).getValue(hidden.sessionId).result)
                     val client = server.client(token = server.auth.sessionToken()); client.connect()
                     val question = server.harness.log.pending(parent.id).single()
-                    assertTrue(client.call(Api.Respond, RespondParams(parent.id, question.id, InteractionAnswer.Questions(mapOf("ok" to listOf("yes"))))))
+                    assertTrue(client.call(SessionOperations.Respond, RespondParams(parent.id, question.id, InteractionAnswer.Questions(mapOf("ok" to listOf("yes"))))))
                     untilReady { reports(server, agent, parent).isNotEmpty() }
                     val report = reports(server, agent, parent).single()
                     assertEquals(setOf(regular.sessionId, hidden.sessionId), report.children.map { it.sessionId }.toSet())
@@ -223,7 +223,7 @@ val SubAgentsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val waiting = async(start = CoroutineStart.UNDISPATCHED) { tools.getValue("agents_wait").execute(ids, "wait") }
                     val client = server.client(token = server.auth.sessionToken()); client.connect()
                     val question = server.harness.log.pending(parent.id).single()
-                    assertTrue(client.call(Api.Respond, RespondParams(parent.id, question.id, InteractionAnswer.Questions(mapOf("ok" to listOf("yes"))))))
+                    assertTrue(client.call(SessionOperations.Respond, RespondParams(parent.id, question.id, InteractionAnswer.Questions(mapOf("ok" to listOf("yes"))))))
                     val result = ProtocolJson.parseToJsonElement(waiting.await()).jsonObject
                     assertFalse(result.getValue("timed_out").jsonPrimitive.boolean)
                     assertNull(result["next"])
@@ -249,17 +249,17 @@ val SubAgentsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val parent = server.startSession(agent.id, "hold")
                     val client = server.client(token = server.auth.sessionToken()); client.connect()
                     untilReady { server.harness.log.pending(parent.id).isNotEmpty() }
-                    client.call(Api.Send, SendParams(agent.id, parent.id, "queued", delivery = SendDelivery.Queue))
+                    client.call(ChatOperations.Send, SendParams(agent.id, parent.id, "queued", delivery = SendDelivery.Queue))
                     val children = server.harness.subAgents!!
                     val child = value { children.spawn(agent.id, parent.id, ToolCallId("child"), agent.id, "child") }
                     untilReady { children.list(agent.id, parent.id)[child.sessionId]?.status == SubAgentStatus.Completed }
-                    client.call(Api.Stop, StopParams(parent.id))
+                    client.call(ChatOperations.Stop, StopParams(parent.id))
                     untilReady { server.harness.log.pending(parent.id).isEmpty() }
                     delay(100)
                     assertTrue(reports(server, agent, parent).isEmpty())
                     assertEquals(listOf("hold"), server.harness.store.entries(agent.id, parent.id)
                         .filterIsInstance<SessionEntry.UserMessage>().map { it.text })
-                    client.call(Api.Send, SendParams(agent.id, parent.id, "resume"))
+                    client.call(ChatOperations.Send, SendParams(agent.id, parent.id, "resume"))
                     untilReady { reports(server, agent, parent).isNotEmpty() }
                     assertEquals(child.sessionId, reports(server, agent, parent).single().children.single().sessionId)
                     untilReady { server.harness.store.entries(agent.id, parent.id).filterIsInstance<SessionEntry.UserMessage>().size == 3 }
@@ -395,11 +395,11 @@ val SubAgentsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val child = value { children.spawn(agent.id, parent.id, ToolCallId("child"), agent.id, "hold") }
                     untilReady { server.harness.log.pending(parent.id).isNotEmpty() }
                     val client = server.client(token = server.auth.sessionToken()); client.connect()
-                    client.call(Api.Stop, StopParams(parent.id))
+                    client.call(ChatOperations.Stop, StopParams(parent.id))
                     untilReady { children.list(agent.id, parent.id).getValue(child.sessionId).status == SubAgentStatus.Cancelled }
 
                     server.runtime.runActivity.first { it.runs == 0 }
-                    client.call(Api.Send, SendParams(agent.id, child.sessionId, "restart"))
+                    client.call(ChatOperations.Send, SendParams(agent.id, child.sessionId, "restart"))
                     untilReady { children.list(agent.id, parent.id).getValue(child.sessionId).result == "restarted" }
                     value { children.spawn(agent.id, child.sessionId, ToolCallId("grandchild"), agent.id, "grandchild") }
                     val childInfo = server.harness.store.session(agent.id, child.sessionId)
@@ -448,7 +448,7 @@ val SubAgentsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val parent = server.startSession(agent.id, "start work")
                     withTimeout(5_000) { started.await() }
                     val client = server.client().also { it.connect() }
-                    client.call(Api.Stop, StopParams(parent.id))
+                    client.call(ChatOperations.Stop, StopParams(parent.id))
                     release.complete(Unit)
                     untilReady {
                         server.harness.store.entries(agent.id, parent.id).filterIsInstance<SessionEntry.ToolReport>()
@@ -680,7 +680,7 @@ val SubAgentsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         holdSnapshot.complete(Unit)
                         withTimeout(5_000) { snapshotHeld.await() }
                         try {
-                            withTimeout(1_000) { client.call(Api.Stop, StopParams(child.sessionId)) }
+                            withTimeout(1_000) { client.call(ChatOperations.Stop, StopParams(child.sessionId)) }
                         } finally {
                             releaseSnapshot.complete(Unit)
                         }
@@ -866,7 +866,7 @@ val SubAgentsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertContains(result.getValue("next").jsonPrimitive.content, "Completion wakes this Session")
                     val client = server.client(token = server.auth.sessionToken()); client.connect()
                     val question = server.harness.log.pending(parent.id).single()
-                    assertTrue(client.call(Api.Respond, RespondParams(parent.id, question.id, InteractionAnswer.Questions(mapOf("ok" to listOf("yes"))))))
+                    assertTrue(client.call(SessionOperations.Respond, RespondParams(parent.id, question.id, InteractionAnswer.Questions(mapOf("ok" to listOf("yes"))))))
                     val finished = value { children.wait(agent.id, parent.id, listOf(child.sessionId), 5) }.single()
                     assertEquals(child.callId, finished.callId)
                     assertEquals("steered answer", finished.result)
@@ -925,7 +925,7 @@ val SubAgentsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                             error("unreachable")
                         }
                         val client = server.client(token = server.auth.sessionToken()); client.connect()
-                        assertTrue(client.call(Api.Respond, RespondParams(parent.id, interaction.id, InteractionAnswer.Questions(mapOf("ok" to listOf("yes"))))))
+                        assertTrue(client.call(SessionOperations.Respond, RespondParams(parent.id, interaction.id, InteractionAnswer.Questions(mapOf("ok" to listOf("yes"))))))
                         val results = value { children.wait(agent.id, parent.id, listOf(first.sessionId, second.sessionId), 5) }.associateBy { it.sessionId }
                         assertEquals("first answer", results[first.sessionId]?.result)
                         assertEquals("second answer", results[second.sessionId]?.result)
@@ -961,7 +961,7 @@ val SubAgentsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     }
                     value { children.send(agent.id, parent.id, child.sessionId, ToolCallId("send"), "follow") }
                     val client = server.client(token = server.auth.sessionToken()); client.connect()
-                    assertTrue(client.call(Api.Respond, RespondParams(parent.id, pending.id, InteractionAnswer.Approval(ApprovalDecision.Deny()))))
+                    assertTrue(client.call(SessionOperations.Respond, RespondParams(parent.id, pending.id, InteractionAnswer.Approval(ApprovalDecision.Deny()))))
                     withTimeout(5000) { while (children.list(agent.id, parent.id)[child.sessionId]?.result != "follow done") yield() }
                     assertTrue(server.harness.log.pending(parent.id).isEmpty())
                 }
@@ -1027,7 +1027,7 @@ val SubAgentsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val client = server.client(token = server.auth.sessionToken())
                     assertTrue(client.connect().management)
                     val catchUpParams = SubscribeParams(cloud.id, parent.id)
-                    viewer.call(Api.Subscribe, catchUpParams)
+                    viewer.call(SessionOperations.Subscribe, catchUpParams)
                     val liveApproval = async(start = CoroutineStart.UNDISPATCHED) {
                         viewer.events(Api.Update).mapNotNull {
                             ((it.change as? SessionChange.Item)?.event as? AgentEvent.InteractionRequested)
@@ -1040,7 +1040,7 @@ val SubAgentsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                                 (it.change as? SessionChange.Snapshot)?.snapshot?.state?.pending?.filterIsInstance<PendingInteraction.Approval>()?.singleOrNull()
                             }.first()
                         }
-                        viewer.call(Api.Subscribe, catchUpParams)
+                        viewer.call(SessionOperations.Subscribe, catchUpParams)
                         withTimeout(5_000) { pending.await() }
                     }
                     val delivery = async { waitTool.execute(buildJsonObject {
@@ -1063,7 +1063,7 @@ val SubAgentsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertEquals(SubAgentError.Delivering, either {
                         children.send(cloud.id, parent.id, child.sessionId, ToolCallId("pending"), "again")
                     }.leftOrNull())
-                    assertTrue(client.call(Api.Respond, RespondParams(parent.id, approval.id, InteractionAnswer.Approval(ApprovalDecision.Deny()))))
+                    assertTrue(client.call(SessionOperations.Respond, RespondParams(parent.id, approval.id, InteractionAnswer.Approval(ApprovalDecision.Deny()))))
                     assertTrue(delivery.await().contains("withheld"))
                     assertTrue(waitTool.execute(buildJsonObject {
                         putJsonArray("session_ids") { add(child.sessionId.value) }
@@ -1111,7 +1111,7 @@ val SubAgentsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     }, "delivery") }
                     untilReady { server.harness.log.pending(parent.id).any { it is PendingInteraction.Approval } }
                     val approval = server.harness.log.pending(parent.id).filterIsInstance<PendingInteraction.Approval>().single()
-                    assertTrue(client.call(Api.Respond, RespondParams(parent.id, approval.id, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))))
+                    assertTrue(client.call(SessionOperations.Respond, RespondParams(parent.id, approval.id, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))))
                     assertContains(delivery.await(), "first answer")
                     assertTrue(server.harness.store.sessions(agent.id).none { it.id == child.sessionId })
                     assertTrue(children.list(agent.id, parent.id).getValue(child.sessionId).delivered)
@@ -1141,21 +1141,21 @@ val SubAgentsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val grandchild = value { children.spawn(agent.id, first.sessionId, ToolCallId("two"), agent.id, "hold") }
                     assertEquals(SubAgentError.Depth, either { children.spawn(agent.id, grandchild.sessionId, ToolCallId("three"), agent.id, "hold") }.leftOrNull())
                     val client = server.client(token = server.auth.sessionToken()); client.connect()
-                    client.call(Api.Stop, StopParams(first.sessionId))
+                    client.call(ChatOperations.Stop, StopParams(first.sessionId))
                     assertEquals(SubAgentStatus.Cancelled, value { children.wait(agent.id, parent.id, listOf(first.sessionId), 5) }.single().status)
                     assertEquals(SubAgentStatus.Cancelled, value { children.wait(agent.id, first.sessionId, listOf(grandchild.sessionId), 5) }.single().status)
                     assertEquals(SubAgentError.Stopped, either {
                         children.send(agent.id, parent.id, first.sessionId, ToolCallId("steer"), "adjust", steer = true)
                     }.leftOrNull())
                     server.runtime.runActivity.first { it.runs == 0 }
-                    client.call(Api.Send, SendParams(agent.id, first.sessionId, "restart"))
+                    client.call(ChatOperations.Send, SendParams(agent.id, first.sessionId, "restart"))
                     untilReady { children.list(agent.id, parent.id)[first.sessionId]?.status == SubAgentStatus.Completed }
                     val next = value { children.spawn(agent.id, parent.id, ToolCallId("next"), agent.id, "hold") }
                     try { children.consume(parent.id); repeat(64) { children.consume(next.sessionId) }; fail("Budget should cancel the tree") } catch (_: CancellationException) { }
                     assertEquals(SubAgentStatus.Cancelled, value { children.wait(agent.id, parent.id, listOf(next.sessionId), 5) }.single().status)
                     val activeParent = server.startSession(agent.id, "hold")
                     val activeChild = value { children.spawn(agent.id, activeParent.id, ToolCallId("active"), agent.id, "hold") }
-                    client.call(Api.Stop, StopParams(activeParent.id))
+                    client.call(ChatOperations.Stop, StopParams(activeParent.id))
                     assertEquals(SubAgentStatus.Cancelled, value { children.wait(agent.id, activeParent.id, listOf(activeChild.sessionId), 5) }.single().status)
                 }
             }

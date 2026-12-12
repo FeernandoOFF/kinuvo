@@ -47,8 +47,8 @@ private class NotificationActionsTestFixture {
             when (request.method) {
                 Api.Connect.name -> respond(request, Api.Connect, ConnectResult("saved-token", "Home", capabilities = ServerCapabilities(serverId), management = true))
                 DeviceOperations.Presence.name -> respond(request, DeviceOperations.Presence, Unit)
-                Api.Send.name -> respond(request, Api.Send, SendResult(SessionId("session"), RunId("run"), "hello"))
-                Api.Respond.name -> respond(request, Api.Respond, accept)
+                ChatOperations.Send.name -> respond(request, ChatOperations.Send, SendResult(SessionId("session"), RunId("run"), "hello"))
+                SessionOperations.Respond.name -> respond(request, SessionOperations.Respond, accept)
                 else -> error("Unexpected method")
             }
         }
@@ -70,8 +70,8 @@ val NotificationActionsTest by testSuite(testConfig = TestConfig.testScope(false
                     val params = ProtocolJson.decodeFromJsonElement(Api.Connect.params, connect.params)
                     assertEquals("saved-token", params.token)
                     assertFalse(params.registerDeviceTools)
-                    val send = wire.requests.single { it.method == Api.Send.name }
-                    assertEquals(SendParams(AgentId("agent"), SessionId("session"), "hello"), ProtocolJson.decodeFromJsonElement(Api.Send.params, send.params))
+                    val send = wire.requests.single { it.method == ChatOperations.Send.name }
+                    assertEquals(SendParams(AgentId("agent"), SessionId("session"), "hello"), ProtocolJson.decodeFromJsonElement(ChatOperations.Send.params, send.params))
                     assertNull(servers.current)
                     assertFalse(ProtocolJson.decodeFromJsonElement(DeviceOperations.Presence.params, wire.requests.first { it.method == DeviceOperations.Presence.name }.params).active)
                 }
@@ -96,7 +96,7 @@ val NotificationActionsTest by testSuite(testConfig = TestConfig.testScope(false
                     remember()
                     assertTrue(actions.perform(approval, NotificationAction.Allow))
                     assertTrue(actions.perform(approval, NotificationAction.Deny))
-                    val params = wire.requests.filter { it.method == Api.Respond.name }.map { ProtocolJson.decodeFromJsonElement(Api.Respond.params, it.params) }
+                    val params = wire.requests.filter { it.method == SessionOperations.Respond.name }.map { ProtocolJson.decodeFromJsonElement(SessionOperations.Respond.params, it.params) }
                     val request = InteractionId("approval")
                     assertEquals(listOf(
                         RespondParams(SessionId("session"), request, InteractionAnswer.Approval(ApprovalDecision.AllowOnce)),
@@ -131,7 +131,7 @@ val NotificationActionsTest by testSuite(testConfig = TestConfig.testScope(false
                     assertFalse(actions.perform(approval, NotificationAction.Deny))
                     wire.serverId = "other"
                     assertFalse(actions.perform(reply, NotificationAction.Reply("hello")))
-                    assertFalse(wire.requests.any { it.method == Api.Send.name })
+                    assertFalse(wire.requests.any { it.method == ChatOperations.Send.name })
                     assertEquals("Couldn't reach Home, open Kinuvo", actions.failure("server"))
                 }
             }

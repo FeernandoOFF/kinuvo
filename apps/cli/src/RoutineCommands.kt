@@ -109,7 +109,7 @@ private class RoutineRuns : ServerCommand("runs", "List the Sessions a Routine r
     private val id by argument("ID")
 
     override suspend fun run() {
-        val page = session.call { client.call(Api.Sessions, SessionsParams(agentId(), limit = 20, routineId = id)) }
+        val page = session.call { client.call(SessionOperations.List, SessionsParams(agentId(), limit = 20, routineId = id)) }
         echo(table(listOf("SESSION", "STATUS"), page.sessions.map { listOf(it.id.value, it.status.name.lowercase()) }))
     }
 }
