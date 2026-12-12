@@ -8,6 +8,7 @@ import kinuvo.server.knowledge.Knowledge
 import kinuvo.server.routines.Routines
 import kinuvo.server.skills.SkillRepository
 import kinuvo.server.store.*
+import kinuvo.server.storage.KinuvoDatabase
 import kinuvo.server.tasks.Tasks
 import kinuvo.server.plugin.Tool
 import kinuvo.server.plugin.WebSearch
@@ -56,6 +57,8 @@ class RuntimeDependencies(
     val traces: Path? = null,
     var voice: VoiceProviders = VoiceProviders(),
     val clock: () -> Long = { Clock.System.now().toEpochMilliseconds() },
+    /** Operational state; [ServerInstallation] opens it and [resources] close it. */
+    val database: KinuvoDatabase? = null,
 ) {
     val plugins get() = resources.plugins
     val mcp = plugins.firstNotNullOfOrNull { it.mcp } ?: McpManagement.Unavailable

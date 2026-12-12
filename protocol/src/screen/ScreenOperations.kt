@@ -24,7 +24,7 @@ sealed class ScreenError(override val code: String, override val message: String
     data object BrowserDisabled : ScreenError(WireErrorCode.Unavailable, "Browser is disabled for this Agent")
     data object BrowserManaged : ScreenError(WireErrorCode.Unavailable, "Browser is managed by this Agent's harness and isn't available in Kinuvo")
 
-    companion object : ErrorType<ScreenError>("screens", WireErrorCode.NotFound, WireErrorCode.Conflict, WireErrorCode.Unavailable)
+    companion object : ErrorType<ScreenError>(ScreenError::class, "screens", WireErrorCode.NotFound, WireErrorCode.Conflict, WireErrorCode.Unavailable)
 }
 
 object ScreenOperations : OperationFamily<ScreenError>(ScreenError, since = 9) {

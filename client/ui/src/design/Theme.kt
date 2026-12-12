@@ -76,6 +76,9 @@ private val LocalAccent = compositionLocalOf<Color?> { null }
 /** Overrides the platform's interaction mode, e.g. so JVM UI tests render the phone layout. */
 internal val LocalForcedInteractionMode = compositionLocalOf<InteractionMode?> { null }
 
+/** Overrides [isSystemInDarkTheme], e.g. so JVM UI tests render a known theme regardless of the host's own appearance. */
+internal val LocalForcedDarkTheme = compositionLocalOf<Boolean?> { null }
+
 /**
  * Whether sheets blur the screen behind them. Off on desktop, where blur layers would hide the native web views drawn
  * below Compose, and in JVM UI tests, since software rendering redraws it every frame.
@@ -198,7 +201,8 @@ internal fun interactionMode(platform: Platform, hasPointer: Boolean): Interacti
 /** Kinuvo design system root: Composables UI tokens with the Kinuvo palette, following the system dark mode. [accent] overrides the palette's. */
 @Composable
 fun KinuvoTheme(dark: Boolean = isSystemInDarkTheme(), accent: Color? = null, content: @Composable () -> Unit) {
-    CompositionLocalProvider(LocalColorScheme provides if (dark) ColorScheme.Dark else ColorScheme.Light, LocalAccent provides accent) {
+    val resolvedDark = LocalForcedDarkTheme.current ?: dark
+    CompositionLocalProvider(LocalColorScheme provides if (resolvedDark) ColorScheme.Dark else ColorScheme.Light, LocalAccent provides accent) {
         KinuvoThemeComposable(content)
     }
 }

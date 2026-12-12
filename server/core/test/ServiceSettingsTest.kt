@@ -49,7 +49,7 @@ private class ServiceSettingsTestFixture {
      fun cleanup() = deleteTree(files.home)
 
     suspend fun settings(block: suspend (ServerSettings) -> Unit) {
-        val installation = ServerInstallation.assemble(files, plugins = listOf(plugin))
+        val installation = ServerInstallation.assemble(files, plugins = listOf(plugin), database = inMemoryDatabase)
         try { block(installation.settings) } finally { installation.resources.close() }
     }
 }
@@ -171,7 +171,7 @@ val ServiceSettingsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val duplicate = object : ServerPlugin {
                         override val definition = kinuvo.protocol.plugin.PluginDefinition("test.servicesettingstest.2", "Test")
                         override val notifications = listOf(provider("same"), provider("same")) }
-                    assertFailsWith<IllegalArgumentException> { ServerInstallation.assemble(files, plugins = listOf(duplicate)) }
+                    assertFailsWith<IllegalArgumentException> { ServerInstallation.assemble(files, plugins = listOf(duplicate), database = inMemoryDatabase) }
                 }
             }
         }

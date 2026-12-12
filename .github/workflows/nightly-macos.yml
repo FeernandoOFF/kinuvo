@@ -1,0 +1,32 @@
+name: Nightly macOS
+
+# macOS runners are sometimes never assigned, so these jobs run nightly and aren't required on pull requests.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 4 * * *'
+
+permissions:
+  contents: read
+
+jobs:
+  ios-compile:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/cache@v4
+        with:
+          path: ~/.konan
+          key: konan-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml') }}
+          restore-keys: konan-${{ runner.os }}-
+      - uses: ./.github/actions/setup-gradle
+      - run: ./gradlew :server:embedded:compileKotlinIosSimulatorArm64 :client:ui:compileKotlinIosSimulatorArm64 --console=plain
+
+  voice-worker:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/setup-gradle
+      - run: ./gradlew :buildLocalVoice --console=plain
+      - run: python3 scripts/test-voice-worker.py
