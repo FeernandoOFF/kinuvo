@@ -67,27 +67,28 @@ fun compatibleProviders(keys: ProviderKeys, configs: CustomProviderStore, attach
 
 private fun keyAccount(id: String) = "model-key_$id"
 
-/** Keychain accounts of other parts of Kinuvo, whose bare names are no provider's old key. They write no key or reference files. */
-private val NON_MODEL_ACCOUNTS = setOf("codex", "protonpass", "1password", "bitwarden", "mcp-oauth")
+private const val SHARED_KEY = "OPENAI_COMPATIBLE_API_KEY"
 
-/** Where an earlier version may have saved [id]'s key; only whether they are blank is ever checked. */
-private fun oldKeys(id: String, keys: ProviderKeys) = listOfNotNull(
-    keys.store("custom-$id"), keys.reference("custom-$id"),
-    keys.store(id).takeIf { id !in NON_MODEL_ACCOUNTS }, keys.file(id), keys.reference(id),
-)
+/**
+ * Everywhere an earlier version may have saved [id]'s key: the keychain account, key file and reference file, bare and
+ * `custom-` prefixed. A bare account may instead hold a password manager's token; either way only whether it is blank is checked.
+ */
+private fun oldKeys(id: String, keys: ProviderKeys) = listOf(id, "custom-$id").flatMap { listOf(keys.store(it), keys.file(it), keys.reference(it)) }
 
 private suspend fun hasOldKey(id: String, keys: ProviderKeys) = oldKeys(id, keys).any { !it.read().isNullOrBlank() }
+
+private fun ModelProviderConfig.keyEnv() = apiKeyEnv ?: SHARED_KEY
 
 /**
  * A custom provider's key, in `model-key_<id>` and nowhere else: no other account is ever read, so a password manager's
  * token or another provider's key can't be sent to its endpoint. An earlier version's key was used ahead of the shared
- * `OPENAI_COMPATIBLE_API_KEY` and isn't reused, so while one is present and none is saved the shared variable mustn't take
- * its place unnoticed. A provider with its own `apiKeyEnv` keeps it: the owner chose that variable for this provider.
+ * [SHARED_KEY] and isn't reused, so while anything is stored where it could have been and no key is saved, the shared
+ * variable mustn't take its place unnoticed. A provider naming another variable keeps it: the owner chose it for this provider.
  */
 private fun customKey(id: String, options: ModelProviderConfig, keys: ProviderKeys): StoredProviderKey =
-    StoredProviderKey(keyAccount(id), options.name ?: id, options.apiKeyEnv ?: "OPENAI_COMPATIBLE_API_KEY", keys.secrets,
+    StoredProviderKey(keyAccount(id), options.name ?: id, options.keyEnv(), keys.secrets,
         keys.store(keyAccount(id)), keys.reference(keyAccount(id)), { keys.storage.loadEnv() },
-        allowEnvFallback = { !options.apiKeyRequired || options.apiKeyEnv != null || !hasOldKey(id, keys) })
+        allowEnvFallback = { !options.apiKeyRequired || options.keyEnv() != SHARED_KEY || !hasOldKey(id, keys) })
 
 internal class CompatibleProvider(
     private val configId: String,
@@ -109,8 +110,8 @@ internal class CompatibleProvider(
 
     override suspend fun availability(model: String) = when {
         !options.apiKeyRequired || key.status().configured -> CapabilityState()
-        options.apiKeyEnv == null && hasOldKey(configId, keys) -> CapabilityState.unavailable("Enter this provider's API key again in Settings → Model providers", "needs_api_key")
-        else -> CapabilityState.unavailable("Set an API key in Settings → Model providers, or ${options.apiKeyEnv ?: "OPENAI_COMPATIBLE_API_KEY"} on the Server", "needs_api_key")
+        options.keyEnv() == SHARED_KEY && hasOldKey(configId, keys) -> CapabilityState.unavailable("Enter this provider's API key again in Settings → Model providers", "needs_api_key")
+        else -> CapabilityState.unavailable("Set an API key in Settings → Model providers, or ${options.keyEnv()} on the Server", "needs_api_key")
     }
 
     override suspend fun models(): List<ModelInfo> {

@@ -217,9 +217,23 @@ val CompatibleProviderTest by testSuite(testConfig = TestConfig.testScope(false)
                         bearers.clear()
                         account("protonpass").value = "pat-token"
                         val proton = provider("protonpass")
-                        assertTrue(proton.availability("m").actionable)
-                        proton.models(); proton.close()
-                        assertEquals(listOf<String?>("Bearer shared-env"), bearers)
+                        assertFalse(proton.availability("m").actionable, "a bare account may hold an earlier version's key")
+                        runCatching { proton.models() }
+                        assertTrue(bearers.none { it == "Bearer shared-env" }, "$bearers")
+                        proton.apiKey!!.save("sk-proton"); proton.models(); proton.close()
+                        assertEquals("Bearer sk-proton", bearers.last())
+
+                        bearers.clear()
+                        File(home, "credentials").apply { mkdirs() }.resolve("custom-bar-key").writeText("sk-old")
+                        val bar = provider("bar")
+                        runCatching { bar.models() }; bar.close()
+                        assertTrue(bearers.none { it == "Bearer shared-env" }, "a prefixed key file counts even with a keychain: $bearers")
+
+                        bearers.clear()
+                        account("baz").value = "sk-old"
+                        val named = CompatibleProvider("baz", ModelProviderConfig(baseUrl = "http://localhost:1/v1", apiKeyRequired = true, apiKeyEnv = "OPENAI_COMPATIBLE_API_KEY"), keys, null, engine)
+                        runCatching { named.models() }; named.close()
+                        assertTrue(bearers.none { it == "Bearer shared-env" }, "naming the shared variable doesn't skip the guard: $bearers")
 
                         bearers.clear()
                         account("bitwarden").value = "0.token"
