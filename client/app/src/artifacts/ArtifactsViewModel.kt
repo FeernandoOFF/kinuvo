@@ -84,7 +84,7 @@ class ArtifactsViewModel(route: Route.Artifacts, private val owner: ConnectedSer
         viewModelScope.launch {
             for (position in outgoing) {
                 val id = watched ?: continue
-                try { client.call(Api.SetArtifactState, ArtifactStateSet(id, position.toState())) } catch (e: CancellationException) { throw e } catch (_: Exception) {}
+                try { client.call(ArtifactOperations.SetState, ArtifactStateSet(id, position.toState())) } catch (e: CancellationException) { throw e } catch (_: Exception) {}
                 delay(SEND_GAP)
             }
         }
@@ -109,7 +109,7 @@ class ArtifactsViewModel(route: Route.Artifacts, private val owner: ConnectedSer
     private fun watch(id: String) {
         viewModelScope.launch {
             try {
-                val latest = deckPosition(client.call(Api.WatchArtifactState, ArtifactRef(id)).state)
+                val latest = deckPosition(client.call(ArtifactOperations.WatchState, ArtifactRef(id)).state)
                 if (watched != id) return@launch
                 remote = latest
                 latest?.let { pageCommands.tryEmit(deckApply(it)) }
@@ -122,7 +122,7 @@ class ArtifactsViewModel(route: Route.Artifacts, private val owner: ConnectedSer
     fun filter(agent: AgentId?) = state.update { it.copy(agent = agent) }
 
     fun delete(id: String) {
-        viewModelScope.launch { attempt { client.call(Api.DeleteArtifact, ArtifactRef(id)) } }
+        viewModelScope.launch { attempt { client.call(ArtifactOperations.Delete, ArtifactRef(id)) } }
     }
 
     fun edit() = state.update { s -> s.open?.let { s.copy(draft = ArtifactDraft(it.content, it.info.updated), errors = emptyList()) } ?: s }
@@ -144,7 +144,7 @@ class ArtifactsViewModel(route: Route.Artifacts, private val owner: ConnectedSer
         state.update { it.copy(saving = true) }
         viewModelScope.launch {
             attempt {
-                val info = client.call(Api.SaveArtifact, ArtifactSave(id, draft.text))
+                val info = client.call(ArtifactOperations.Save, ArtifactSave(id, draft.text))
                 state.update { it.copy(open = ArtifactData(info, draft.text), draft = null, errors = emptyList()) }
             }
             state.update { it.copy(saving = false) }
@@ -160,7 +160,7 @@ class ArtifactsViewModel(route: Route.Artifacts, private val owner: ConnectedSer
                 val failed = state.value.errors.size
                 attempt {
                     // Finishes even if the screen closes, so the last edit is never dropped.
-                    val info = withContext(NonCancellable) { client.call(Api.SaveArtifact, ArtifactSave(id, json)) }
+                    val info = withContext(NonCancellable) { client.call(ArtifactOperations.Save, ArtifactSave(id, json)) }
                     state.update { if (it.open?.info?.id == id) it.copy(open = ArtifactData(info, json), errors = emptyList()) else it }
                 }
                 if (state.value.errors.size > failed) load()
@@ -172,10 +172,10 @@ class ArtifactsViewModel(route: Route.Artifacts, private val owner: ConnectedSer
         loading?.cancel()
         loading = viewModelScope.launch {
             attempt {
-                val all = client.call(Api.Artifacts, Unit)
+                val all = client.call(ArtifactOperations.List, Unit)
                 val id = state.value.route.artifact
-                val open = id?.takeIf { all.any { a -> a.id == it } }?.let { client.call(Api.Artifact, ArtifactRef(it)) }
-                val files = open?.takeIf { it.info.bundle }?.let { client.call(Api.ArtifactFileList, ArtifactRef(it.info.id)) }
+                val open = id?.takeIf { all.any { a -> a.id == it } }?.let { client.call(ArtifactOperations.Get, ArtifactRef(it)) }
+                val files = open?.takeIf { it.info.bundle }?.let { client.call(ArtifactOperations.Files, ArtifactRef(it.info.id)) }
                 state.update { it.copy(all = all, open = open, files = files, missing = id != null && open == null, draft = it.draft.takeIf { _ -> open?.info?.id == it.open?.info?.id }, deck = it.deck.takeIf { open != null }) }
             }
         }
@@ -187,7 +187,7 @@ class ArtifactsViewModel(route: Route.Artifacts, private val owner: ConnectedSer
         var offset = 0L
         try {
             do {
-                val chunk = client.call(Api.ArtifactFileRead, ArtifactFileRef(id, path, offset))
+                val chunk = client.call(ArtifactOperations.ReadFile, ArtifactFileRef(id, path, offset))
                 val bytes = Base64.decode(chunk.data)
                 parts += bytes
                 offset += bytes.size

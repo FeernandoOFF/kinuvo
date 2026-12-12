@@ -8,6 +8,8 @@ import kinuvo.protocol.knowledge.KnowledgeError
 import kinuvo.protocol.knowledge.KnowledgeOperations
 import kinuvo.protocol.knowledge.KnowledgeChange
 import kinuvo.protocol.knowledge.NoteRef
+import kinuvo.protocol.artifact.ArtifactError
+import kinuvo.protocol.artifact.ArtifactOperations
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.team.TeamError
 import kinuvo.protocol.team.TeamId
@@ -75,6 +77,32 @@ val CatalogTest by testSuite {
         assertEquals(setOf(WireErrorCode.NotFound, WireErrorCode.Conflict, WireErrorCode.InvalidParams),
             listOf(WorkflowError.NotFound("x"), WorkflowError.Conflict("x"), WorkflowError.Invalid("x")).map { it.code }.toSet())
         assertTrue(listOf(WorkflowError.NotFound("x"), WorkflowError.Conflict("x"), WorkflowError.Invalid("x")).all { it.code in WorkflowError.descriptor.codes })
+    }
+
+    test("artifacts split Device reads and state from Management edits, and declare their retry semantics") {
+        assertEquals(
+            listOf("artifacts.list", "artifact.get", "artifact.files", "artifact.file", "artifact.save", "artifact.delete", "artifact.state.watch", "artifact.state.unwatch", "artifact.state.set"),
+            ArtifactOperations.operations.map { it.name },
+        )
+        assertTrue(ArtifactOperations.operations.all { it in Catalog.operations })
+        val descriptors = ArtifactOperations.operations.associate { it.name to it.descriptor }
+        descriptors.values.forEach {
+            assertEquals(ErrorTypeDescriptor("artifacts", setOf(WireErrorCode.NotFound, WireErrorCode.Conflict, WireErrorCode.InvalidParams)), it.errors, it.name)
+        }
+        assertEquals(setOf("artifact.save", "artifact.delete"), descriptors.filterValues { Capability.Management in it.capabilities }.keys)
+        assertEquals(setOf(Capability.Management), descriptors.getValue("artifact.save").capabilities)
+        assertEquals(
+            (descriptors.keys - setOf("artifact.save", "artifact.delete")),
+            descriptors.filterValues { it.capabilities == setOf(Capability.Device) }.keys,
+        )
+        assertEquals(setOf("artifacts.list", "artifact.get", "artifact.files", "artifact.file"), descriptors.filterValues { it.kind == OperationKind.Query }.keys)
+        assertEquals(
+            listOf("artifact.save", "artifact.delete", "artifact.state.watch", "artifact.state.unwatch", "artifact.state.set").associateWith { Retry.Never },
+            descriptors.filterValues { it.kind == OperationKind.Command }.mapValues { it.value.retry },
+        )
+        val errors = listOf(ArtifactError.NotFound("x"), ArtifactError.FileNotFound("x", "y"), ArtifactError.NotWatching("x"), ArtifactError.Invalid("x"))
+        assertEquals(setOf(WireErrorCode.NotFound, WireErrorCode.Conflict, WireErrorCode.InvalidParams), errors.map { it.code }.toSet())
+        assertTrue(errors.all { it.code in ArtifactError.descriptor.codes })
     }
 
     test("teams are Device operations that declare their errors and retry semantics") {

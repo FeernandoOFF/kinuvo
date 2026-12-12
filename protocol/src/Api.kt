@@ -224,20 +224,6 @@ object Api {
     val Stop = Method("chat.stop", StopParams.serializer(), Unit.serializer())
     val ReviewReflection = Method("reflection.review", ReviewReflectionParams.serializer(), Unit.serializer())
     val Respond = Method("session.respond", RespondParams.serializer(), Boolean.serializer())
-    /** Every Artifact, newest first. */
-    val Artifacts = Method("artifacts.list", Unit.serializer(), ListSerializer(ArtifactInfo.serializer()))
-    val Artifact = Method("artifact.get", ArtifactRef.serializer(), ArtifactData.serializer())
-    /** The files of an Artifact kept as a folder; one `index.html` for any other. */
-    val ArtifactFileList = Method("artifact.files", ArtifactRef.serializer(), ArtifactFiles.serializer())
-    /** Up to a chunk of one file of an Artifact; ask again from the next offset for the rest. */
-    val ArtifactFileRead = Method("artifact.file", ArtifactFileRef.serializer(), ArtifactFileChunk.serializer())
-    val SaveArtifact = Method("artifact.save", ArtifactSave.serializer(), ArtifactInfo.serializer())
-    val DeleteArtifact = Method("artifact.delete", ArtifactRef.serializer(), Unit.serializer())
-    /** Starts sending this connection the state of an Artifact page, and returns the latest. */
-    val WatchArtifactState = Method("artifact.state.watch", ArtifactRef.serializer(), ArtifactState.serializer())
-    val UnwatchArtifactState = Method("artifact.state.unwatch", ArtifactRef.serializer(), Unit.serializer())
-    /** Sets the state of a watched Artifact page; every other watching connection gets [ArtifactStateChanged]. */
-    val SetArtifactState = Method("artifact.state.set", ArtifactStateSet.serializer(), Unit.serializer())
     val Routines = Method("routines.list", AgentRef.serializer(), ListSerializer(Routine.serializer()))
     val CreateRoutine = Method("routine.create", CreateRoutineParams.serializer(), Routine.serializer())
     val UpdateRoutine = Method("routine.update", UpdateRoutineParams.serializer(), Routine.serializer())
