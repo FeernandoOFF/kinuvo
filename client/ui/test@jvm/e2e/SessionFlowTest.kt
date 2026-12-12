@@ -1,6 +1,7 @@
 package kinuvo.ui.e2e
 
 import de.infix.testBalloon.framework.core.testSuite
+import kinuvo.protocol.board.TaskOperations
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
 
@@ -81,7 +82,7 @@ val SessionFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
             await(REPLY)
             await("Reply received while on Board")
             requests(Api.CreateSession, 1)
-            requestsAtLeast(Api.Tasks)
+            requestsAtLeast(TaskOperations.List)
             until("the app to be active again") { server.spy.params(Api.Presence).last().active }
             assertTrue(server.spy.params(Api.Presence).count { it.active } >= 2)
             assertEquals(1, server.spy.params(Api.Send).count { it.text == "Hello from Maestro" })

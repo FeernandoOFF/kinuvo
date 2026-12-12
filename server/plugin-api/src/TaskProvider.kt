@@ -17,6 +17,9 @@ data class ProviderTask(
     val done: Boolean = false,
 )
 
+/** The task app refused access, e.g. the user hasn't allowed it; [message] says what to change and is shown to them. */
+class TaskAccessDenied(message: String) : IllegalStateException(message)
+
 /** Fields to change; null leaves a field as it is, and [clearDue] removes the due date. */
 data class TaskChange(
     val title: String? = null,

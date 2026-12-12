@@ -26,8 +26,10 @@ interface ServerSettings {
     /** What Settings can set up on this Server, for its capabilities. */
     val integrations: Map<Integration, Set<String>> get() = emptyMap()
     fun tasksSetup(): TasksSetup
+    context(_: Raise<TaskError>)
     suspend fun saveTasksSettings(s: TasksSettings, secretUpdates: Map<String, SecretUpdate> = emptyMap()): TasksSetup
     /** Every list of [ref]'s provider, with its draft settings when given. */
+    context(_: Raise<TaskError>)
     suspend fun taskProviderLists(ref: TaskProviderRef): List<TaskListInfo>
     fun knowledgeSetup(): KnowledgeSetup
     context(_: Raise<KnowledgeError>)

@@ -14,6 +14,8 @@ import kinuvo.protocol.approval.approval
 import kinuvo.protocol.approval.ApprovalDecision
 import kinuvo.protocol.routine.RoutineApprovals
 import kinuvo.protocol.routine.RoutineRan
+import kinuvo.protocol.routine.RoutineSpec
+import kinuvo.server.routines.with
 import kinuvo.protocol.routine.RunStatus
 import kinuvo.protocol.session.SessionEntry
 import kinuvo.protocol.session.withWrittenAt
@@ -309,6 +311,40 @@ val SchedulerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 assertEquals(RunStatus.Ok, routine(r.id).lastStatus)
                 assertEquals(false, routine(r.id).runRequested)
                 assertNull(routine(r.id).nextRunAt)
+            }
+        }
+
+        test("replaying a run request after the scheduler took it runs the routine again") {
+            with(it) {
+                val r = harness.routines.create(agent, "Brief", "Summarize", Trigger.Every(60))
+                harness.routines.update(agent, r.id) { it.copy(runRequested = true) }
+                tickAndWait()
+                val first = routine(r.id).lastSessionId
+                assertEquals(false, routine(r.id).runRequested)
+
+                harness.routines.update(agent, r.id) { it.copy(runRequested = true) }
+                tickAndWait()
+                assertEquals(2, ran.size)
+                assertTrue(routine(r.id).lastSessionId != first)
+            }
+        }
+
+        test("replaying an update re-enables a spent one-shot without a next run") {
+            with(it) {
+                val r = harness.routines.create(agent, "Call", "Remind me to call", Trigger.Once(now + 60_000)) { it.copy(enabled = false) }
+                val enable = RoutineSpec(enabled = true)
+                harness.routines.update(agent, r.id) { it.with(enable) }
+                assertEquals(now + 60_000, routine(r.id).nextRunAt)
+                now += 60_000
+                tickAndWait()
+                assertEquals(false, routine(r.id).enabled)
+                assertEquals(1, ran.size)
+
+                harness.routines.update(agent, r.id) { it.with(enable) }
+                assertEquals(true, routine(r.id).enabled)
+                assertNull(routine(r.id).nextRunAt)
+                tickAndWait()
+                assertEquals(1, ran.size)
             }
         }
 

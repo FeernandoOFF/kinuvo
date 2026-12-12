@@ -4,6 +4,7 @@ import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
 
+import kinuvo.server.plugin.TaskAccessDenied
 import kinuvo.server.plugin.TaskChange
 import kotlinx.datetime.LocalDate
 import kotlinx.serialization.json.jsonPrimitive
@@ -66,7 +67,7 @@ val AppleRemindersTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 with(it.testScope) {
                     reminders.authorize()
                     system.access = "denied"
-                    assertEquals("Enable Kinuvo in System Settings.", assertFailsWith<IllegalStateException> { reminders.authorize() }.message)
+                    assertEquals("Enable Kinuvo in System Settings.", assertFailsWith<TaskAccessDenied> { reminders.authorize() }.message)
                     assertEquals("denied", assertFailsWith<AppleException> { reminders.lists() }.code)
                 }
             }

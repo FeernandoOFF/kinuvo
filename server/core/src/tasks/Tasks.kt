@@ -1,7 +1,12 @@
 package kinuvo.server.tasks
 
 import arrow.core.Either
+import arrow.core.raise.Raise
+import arrow.core.raise.context.ensure
+import arrow.core.raise.context.raise
+import kinuvo.protocol.board.TaskError
 import kinuvo.server.plugin.ProviderTask
+import kinuvo.server.plugin.TaskAccessDenied
 import kinuvo.server.plugin.TaskApp
 import kinuvo.server.plugin.TaskChange
 import kinuvo.server.plugin.TaskProvider
@@ -79,18 +84,20 @@ class Tasks(
         return lists(p, config()).flatMap { list -> p.tasks(list.id, includeDone).filter { it.title.isNotBlank() }.map { info(p, it, list, states[key(p, it.id)], agents) } }
     }
 
-    suspend fun get(id: String): TaskInfo = get(provider(), id)
+    context(_: Raise<TaskError>)
+    suspend fun get(id: String): TaskInfo = find(provider(), id) ?: raise(TaskError.NoTask(id))
 
     /** Tasks an Agent should start now: to do, assigned, and due within the start window (or undated). */
     suspend fun ready(): List<TaskInfo> = all().filter(::isReady)
 
+    context(_: Raise<TaskError>)
     suspend fun create(title: String, list: String? = null, notes: String = "", due: LocalDate? = null, assignee: AgentId? = null): TaskInfo = lock.withLock {
-        require(title.isNotBlank()) { "title is required" }
+        ensure(title.isNotBlank()) { TaskError.Invalid("title is required") }
         assignee?.let { checkAgent(it) }
         val p = provider()
         val lists = lists(p, config())
-        val target = (list ?: config().defaultList)?.let { l -> lists.firstOrNull { it.id == l || it.name.equals(l, true) } ?: error("No list '$l'; lists: ${lists.joinToString { it.name }}") }
-            ?: lists.firstOrNull() ?: error("No task lists; add one in your task app or in Settings")
+        val target = (list ?: config().defaultList)?.let { l -> lists.firstOrNull { it.id == l || it.name.equals(l, true) } ?: raise(TaskError.NoList(l, lists.map { it.name })) }
+            ?: lists.firstOrNull() ?: raise(TaskError.NoLists)
         val task = p.create(target.id, title.trim(), notes, due)
         if (assignee != null) board.update { it + (key(p, task.id) to TaskState(assignee = assignee)) }
         changed(p, task.id)
@@ -100,9 +107,10 @@ class Tasks(
      * Changes a Task. [assignee] "" leaves it with nobody; [due] "" removes the date. Setting [TaskStatus.Done] completes
      * it in the provider, and any other status reopens it.
      */
+    context(_: Raise<TaskError>)
     suspend fun update(id: String, title: String? = null, status: TaskStatus? = null, assignee: AgentId? = null, due: String? = null): TaskInfo = lock.withLock {
         val p = provider()
-        val old = get(p, id)
+        val old = find(p, id) ?: raise(TaskError.NoTask(id))
         assignee?.let { checkAgent(it) }
         val change = TaskChange(
             title = title?.trim()?.takeIf { it.isNotEmpty() },
@@ -167,22 +175,34 @@ class Tasks(
      * Every list of the provider [id], shown on the Board or not, with [options] (null: the saved ones), e.g. to check
      * settings before they're saved.
      */
+    context(_: Raise<TaskError>)
     suspend fun providerLists(id: String, options: Map<String, String>? = null): List<TaskListInfo> =
         provider(id, options).lists().map { TaskListInfo(it.id, it.name) }
 
+    context(_: Raise<TaskError>)
     suspend fun authorize(id: String): List<TaskListInfo> {
-        provider(id).authorize()
+        try { provider(id).authorize() } catch (e: TaskAccessDenied) { raise(TaskError.AccessDenied(e.message.orEmpty())) }
         return providerLists(id)
     }
 
-    private fun provider(): Connected = provider(config().provider)
-
-    private fun provider(id: String, options: Map<String, String>? = null): Connected {
+    /** The configured provider; one the Server doesn't have is a broken config, not a caller's mistake. */
+    private fun provider(): Connected {
+        val id = config().provider
         val p = available.firstOrNull { it.id == id } ?: error("No task provider '$id'; available: ${available.joinToString { it.id }}")
-        val o = options ?: config().takeIf { it.provider == id }?.options.orEmpty()
+        val o = config().options
         p.checkOptions(o)
-        return Connected(id, p.configured(p.effectiveOptions(o), host(p, o)))
+        return connect(p, o)
     }
+
+    context(_: Raise<TaskError>)
+    private fun provider(id: String, options: Map<String, String>? = null): Connected {
+        val p = available.firstOrNull { it.id == id } ?: raise(TaskError.NoProvider(id, available.map { it.id }))
+        val o = options ?: config().takeIf { it.provider == id }?.options.orEmpty()
+        try { p.checkOptions(o) } catch (e: IllegalArgumentException) { raise(TaskError.Invalid(e.message ?: "Invalid $id settings")) }
+        return connect(p, o)
+    }
+
+    private fun connect(p: TaskProvider, options: Map<String, String>) = Connected(p.id, p.configured(p.effectiveOptions(options), host(p, options)))
 
     /** A provider's task app, with the [id] the Board keys its Tasks by. */
     private class Connected(val id: String, app: TaskApp) : TaskApp by app
@@ -191,8 +211,10 @@ class Tasks(
         p.lists().filter { config.lists.isEmpty() || it.name in config.lists || it.id in config.lists }
             .map { TaskListInfo(it.id, it.name, (config.lists[it.name] ?: config.lists[it.id])?.ifBlank { null }?.let(::AgentId)) }
 
-    private suspend fun get(p: Connected, id: String): TaskInfo {
-        val task = p.task(id) ?: error("No task '$id'")
+    private suspend fun get(p: Connected, id: String): TaskInfo = find(p, id) ?: error("No task '$id'")
+
+    private suspend fun find(p: Connected, id: String): TaskInfo? {
+        val task = p.task(id) ?: return null
         val list = lists(p, config()).firstOrNull { it.id == task.listId } ?: TaskListInfo(task.listId, task.listId)
         return info(p, task, list, board.get()[key(p, id)], agentIds())
     }
@@ -200,7 +222,8 @@ class Tasks(
     private fun isReady(t: TaskInfo) = t.status == TaskStatus.Todo && t.assignee != null &&
         (t.due?.let { LocalDate.parse(it).minus(config().startBeforeDays, DateTimeUnit.DAY) <= today() } ?: true)
 
-    private suspend fun checkAgent(id: AgentId) = require(id.value.isEmpty() || id.value in agentIds()) { "No agent '$id'" }
+    context(_: Raise<TaskError>)
+    private suspend fun checkAgent(id: AgentId) = ensure(id.value.isEmpty() || id.value in agentIds()) { TaskError.NoAgent(id.value) }
 
     private suspend fun changed(p: Connected, id: String): TaskInfo = get(p, id).also { t -> listeners.load().forEach { it(t) } }
 
