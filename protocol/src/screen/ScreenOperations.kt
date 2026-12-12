@@ -22,9 +22,11 @@ sealed class ScreenError(override val code: String, override val message: String
     data class Conflict(val reason: String) : ScreenError(WireErrorCode.Conflict, reason)
     data object BrowserUnavailable : ScreenError(WireErrorCode.Unavailable, "Browser is unavailable on this Server")
     data object BrowserDisabled : ScreenError(WireErrorCode.Unavailable, "Browser is disabled for this Agent")
+    /** Malformed params, such as an unknown source or a bad input batch; [reason] is worded for the user. */
+    data class Invalid(val reason: String) : ScreenError(WireErrorCode.InvalidParams, reason)
     data object BrowserManaged : ScreenError(WireErrorCode.Unavailable, "Browser is managed by this Agent's harness and isn't available in Kinuvo")
 
-    companion object : ErrorType<ScreenError>(ScreenError::class, "screens", WireErrorCode.NotFound, WireErrorCode.Conflict, WireErrorCode.Unavailable)
+    companion object : ErrorType<ScreenError>(ScreenError::class, "screens", WireErrorCode.NotFound, WireErrorCode.Conflict, WireErrorCode.Unavailable, WireErrorCode.InvalidParams)
 }
 
 object ScreenOperations : OperationFamily<ScreenError>(ScreenError, since = 9) {

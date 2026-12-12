@@ -85,15 +85,15 @@ val CatalogTest by testSuite {
         val descriptors = ScreenOperations.operations.associate { it.name to it.descriptor }
         descriptors.values.forEach {
             assertEquals(setOf(Capability.Management), it.capabilities, it.name)
-            assertEquals(ErrorTypeDescriptor("screens", setOf(WireErrorCode.NotFound, WireErrorCode.Conflict, WireErrorCode.Unavailable)), it.errors, it.name)
+            assertEquals(ErrorTypeDescriptor("screens", setOf(WireErrorCode.NotFound, WireErrorCode.Conflict, WireErrorCode.Unavailable, WireErrorCode.InvalidParams)), it.errors, it.name)
         }
         assertEquals(setOf("screens.list"), descriptors.filterValues { it.kind == OperationKind.Query }.keys)
         assertEquals(
             (descriptors.keys - "screens.list").associateWith { Retry.Never },
             descriptors.filterValues { it.kind == OperationKind.Command }.mapValues { it.value.retry },
         )
-        val errors = listOf(ScreenError.NoComputer("x"), ScreenError.NoAgent(AgentId("x")), ScreenError.NoSubscription, ScreenError.Conflict("x"), ScreenError.BrowserUnavailable, ScreenError.BrowserDisabled, ScreenError.BrowserManaged, ScreenError.NoTab("x"))
-        assertEquals(setOf(WireErrorCode.NotFound, WireErrorCode.Conflict, WireErrorCode.Unavailable), errors.map { it.code }.toSet())
+        val errors = listOf(ScreenError.NoComputer("x"), ScreenError.NoAgent(AgentId("x")), ScreenError.NoSubscription, ScreenError.Conflict("x"), ScreenError.BrowserUnavailable, ScreenError.BrowserDisabled, ScreenError.BrowserManaged, ScreenError.NoTab("x"), ScreenError.Invalid("x"))
+        assertEquals(setOf(WireErrorCode.NotFound, WireErrorCode.Conflict, WireErrorCode.Unavailable, WireErrorCode.InvalidParams), errors.map { it.code }.toSet())
         assertTrue(errors.all { it.code in ScreenError.descriptor.codes })
     }
 

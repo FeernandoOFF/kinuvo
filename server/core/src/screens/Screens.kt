@@ -54,12 +54,12 @@ class Screens internal constructor(
     context(_: Raise<ScreenError>)
     private suspend fun source(ref: ScreenRef): ScreenSource = when (ref.source) {
         "computer" -> {
-            require(ref.owner == null)
+            if (ref.owner != null) raise(ScreenError.Invalid("A Computer screen has no owner"))
             if (computers.all().none { it.id == ref.id }) raise(ScreenError.NoComputer(ref.id))
             computers.screen(ref.id)
         }
-        "browser" -> { val owner = requireNotNull(ref.owner); validate(owner); service().screen(owner, ref.id) }
-        else -> throw IllegalArgumentException("Unknown Screen source '${ref.source}'")
+        "browser" -> { val owner = ref.owner ?: raise(ScreenError.Invalid("A Browser screen needs its owner")); validate(owner); service().screen(owner, ref.id) }
+        else -> raise(ScreenError.Invalid("Unknown Screen source '${ref.source}'"))
     }
 
     context(_: Raise<ScreenError>)
@@ -148,11 +148,11 @@ class Screens internal constructor(
         val ref = watch.ref
         val inputs = source(ref).capabilities.inputs
         p.input.actions.forEach { action ->
-            require(action.kind.action in inputs) { "Unsupported Screen input" }
+            if (action.kind.action !in inputs) raise(ScreenError.Invalid("Unsupported Screen input"))
             if (ref.source == "browser") when (action.kind) {
-                ScreenActionKind.Tap -> require(action.x != null && action.y != null) { "A tap needs a position" }
-                ScreenActionKind.Type -> require((action.text?.length ?: 0) <= BrowserTextLimit) { "Not performed: text is too long" }
-                ScreenActionKind.Key -> require(isBrowserKey(action.key)) { "Unsupported key" }
+                ScreenActionKind.Tap -> if (action.x == null || action.y == null) raise(ScreenError.Invalid("A tap needs a position"))
+                ScreenActionKind.Type -> if ((action.text?.length ?: 0) > BrowserTextLimit) raise(ScreenError.Invalid("Not performed: text is too long"))
+                ScreenActionKind.Key -> if (!isBrowserKey(action.key)) raise(ScreenError.Invalid("Unsupported key"))
                 else -> {}
             }
         }
@@ -195,14 +195,14 @@ class Screens internal constructor(
 
     context(_: Raise<ScreenError>)
     suspend fun command(holder: String, p: ScreenCommand): Unit = guarded {
-        require(p.screen.source == "browser")
+        if (p.screen.source != "browser") raise(ScreenError.Invalid("Commands are for Browser screens"))
         // Closing a tab needs no takeover, unless another Device holds it; the Agent sees it gone on its next step.
         if (p.action == ScreenCommandKind.Close) {
             gate(p.screen).state.value.holder?.let { if (it != holder) raise(ScreenError.Conflict("Another Device controls this tab")) }
             service().userCommand(BrowserCommand(requireNotNull(p.screen.owner), BrowserAction.Close, p.screen.id))
             return@guarded
         }
-        if (p.action == ScreenCommandKind.Resize) require(source(p.screen).capabilities.resize) { "Viewport resizing is unavailable" }
+        if (p.action == ScreenCommandKind.Resize && !source(p.screen).capabilities.resize) raise(ScreenError.Invalid("Viewport resizing is unavailable"))
         val gate = gate(p.screen)
         val browser = service()
         conflicting { gate.input(holder, p.generation) {

@@ -167,9 +167,9 @@ val ScreensReplayTest by testSuite(testConfig = TestConfig.testScope(true)) {
                 val ready = ready()
                 val tap = ScreenAction(ScreenActionKind.Tap, 1, 1)
                 val long = ScreenAction(ScreenActionKind.Type, text = "a".repeat(BrowserTextLimit + 1))
-                assertFailsWith<IllegalArgumentException> { raised { screens.input("phone", ready.input(0, tap, long)) } }
-                assertFailsWith<IllegalArgumentException> { raised { screens.input("phone", ready.input(0, tap, ScreenAction(ScreenActionKind.Key, key = "F13"))) } }
-                assertFailsWith<IllegalArgumentException> { raised { screens.input("phone", ready.input(0, ScreenAction(ScreenActionKind.Tap))) } }
+                assertIs<ScreenError.Invalid>(raised { screens.input("phone", ready.input(0, tap, long)) }.leftOrNull())
+                assertIs<ScreenError.Invalid>(raised { screens.input("phone", ready.input(0, tap, ScreenAction(ScreenActionKind.Key, key = "F13"))) }.leftOrNull())
+                assertIs<ScreenError.Invalid>(raised { screens.input("phone", ready.input(0, ScreenAction(ScreenActionKind.Tap))) }.leftOrNull())
                 assertTrue(browser.commands.none { c -> c.action != BrowserAction.Open })
             }
         }
