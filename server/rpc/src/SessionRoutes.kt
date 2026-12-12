@@ -1,6 +1,7 @@
 package kinuvo.server.rpc
 
 import kinuvo.protocol.Api
+import kinuvo.protocol.session.AttachmentOperations
 import kinuvo.protocol.session.forLegacyClient
 import kinuvo.server.MAX_PAGE
 
@@ -21,8 +22,8 @@ internal fun RouteBuilder.sessionRoutes() {
     device(Api.Send, ordered = true) { server.dispatch.send(it, caller.surfaceCatalogs) }
     device(Api.CancelQueued, ordered = true) { server.dispatch.cancelQueued(it) }
     device(Api.Stop, ordered = true) { server.dispatch.stop(it.sessionId) }
-    device(Api.UploadAttachment) { server.uploadAttachment(it) }
-    device(Api.Attachment) { server.downloadAttachment(it) }
+    bind(AttachmentOperations.Upload) { server.uploadAttachment(it) }
+    bind(AttachmentOperations.Get) { server.downloadAttachment(it) }
     handle(Api.ReviewReflection) { server.reflection.respond(server.admin.agent(it.agentId), it.sessionId, it.proposalId, it.approve, it.note) }
     device(Api.Respond) { server.execution.respond(it, caller.management, caller.deviceId) }
 }

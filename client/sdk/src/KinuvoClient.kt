@@ -13,6 +13,7 @@ import kinuvo.protocol.connection.*
 import kinuvo.protocol.device.*
 import kinuvo.protocol.session.SessionId
 import kinuvo.protocol.surface.*
+import kinuvo.protocol.surface.SurfaceOperations
 import kinuvo.protocol.voice.*
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlin.concurrent.Volatile
@@ -162,7 +163,7 @@ class KinuvoClient(
                     }
                     val result = dispatchRequest(Api.Connect, prepared)
                     token = result.token.also(onToken)
-                    if (uiCatalogs.isNotEmpty()) exchange(Api.SurfaceCatalogs, SurfaceCatalogsParams(uiCatalogs))
+                    if (uiCatalogs.isNotEmpty()) exchange(SurfaceOperations.Catalogs, SurfaceCatalogsParams(uiCatalogs))
                     lastConnect = result
                     connected.complete(Unit)
                     _state.value = ConnectionState.Connected(result.serverName)

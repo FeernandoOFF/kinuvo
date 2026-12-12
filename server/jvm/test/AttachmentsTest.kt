@@ -14,6 +14,7 @@ import kinuvo.client.KinuvoClient
 import kinuvo.protocol.*
 import kinuvo.protocol.session.*
 import kinuvo.protocol.agent.AgentId
+import kinuvo.server.store.FileAttachments
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.io.files.Path
@@ -46,12 +47,12 @@ val AttachmentsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val client = KinuvoClient("ws://127.0.0.1:$port/ws", "test", pairingCode = server.auth.currentPairingCode())
                 try { withTimeout(30_000) {
                     client.connect()
-                    val a = client.call(Api.UploadAttachment, UploadAttachmentParams("note.md", Base64.encode("read me".encodeToByteArray())))
+                    val a = client.call(AttachmentOperations.Upload, UploadAttachmentParams("note.md", Base64.encode("read me".encodeToByteArray())))
                     val sent = client.call(Api.Send, SendParams(AgentId("default"), text = "", attachments = listOf(a.id)))
                     val message = seen.await()
                     assertTrue(message.parts.none { it is MessagePart.Attachment })
                     assertTrue(message.parts.filterIsInstance<MessagePart.Text>().any { "File: note.md\n" in it.text })
-                    assertEquals("read me", Base64.decode(client.call(Api.Attachment, AttachmentRef(a.id)).base64).decodeToString())
+                    assertEquals("read me", Base64.decode(client.call(AttachmentOperations.Get, AttachmentRef(a.id)).base64).decodeToString())
                     assertFails { client.call(Api.Send, SendParams(AgentId("default"), attachments = listOf("../bad"), text = "")) }
                     assertFails { client.call(Api.Send, SendParams(AgentId("default"), attachments = List(5) { a.id }, text = "")) }
                     assertFails { client.call(Api.Send, SendParams(AgentId("default"), text = "")) }
@@ -88,6 +89,16 @@ val AttachmentsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 assertEquals(2048, image.width)
                 assertEquals(1024, image.height)
                 assertFails { prepareAttachment(UploadAttachmentParams("fake.png", Base64.encode("bad".encodeToByteArray()))) }
+            }
+        }
+
+        test("unreadable images and text are refused as invalid files") {
+            with(it) {
+                val damaged = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 0, 16) + ByteArray(64) { 0x41 }
+                assertEquals("Couldn't read image", assertFailsWith<IllegalArgumentException> { prepareAttachment(UploadAttachmentParams("photo.jpg", Base64.encode(damaged))) }.message)
+                val files = FileAttachments(Path(temporaryDirectories.create("attachments").toString()))
+                val latin1 = byteArrayOf(0x63, 0x61, 0x66, 0xE9.toByte())
+                assertEquals("This file isn't plain text", assertFailsWith<IllegalArgumentException> { files.upload(UploadAttachmentParams("note.txt", Base64.encode(latin1))) }.message)
             }
         }
     }

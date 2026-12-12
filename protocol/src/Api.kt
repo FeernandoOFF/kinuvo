@@ -24,7 +24,6 @@ import kinuvo.protocol.service.*
 import kinuvo.protocol.session.*
 import kinuvo.protocol.surface.*
 import kinuvo.protocol.usage.*
-import kinuvo.protocol.surface.SurfaceImage as SurfaceImageResult
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -117,11 +116,7 @@ object Api {
 
     val Capabilities = Method("session.capabilities", CapabilitiesParams.serializer(), SessionCapabilities.serializer())
     val CapabilitiesChanged = EventType("capabilities.changed", Unit.serializer())
-    val UploadAttachment = Method("attachments.upload", UploadAttachmentParams.serializer(), kinuvo.protocol.session.Attachment.serializer())
-    val SurfaceImage = Method("surfaces.image", SurfaceImageParams.serializer(), SurfaceImageResult.serializer())
-    val Attachment = Method("attachments.get", AttachmentRef.serializer(), AttachmentData.serializer())
     val Connect = Method("connect", ConnectParams.serializer(), ConnectResult.serializer())
-    val SurfaceCatalogs = Method("surfaces.catalogs", SurfaceCatalogsParams.serializer(), Unit.serializer())
     val Sessions = Method("sessions.list", SessionsParams.serializer(), SessionPage.serializer())
     val Subscribe = Method("session.subscribe", SubscribeParams.serializer(), Unit.serializer())
     val Unsubscribe = Method("session.unsubscribe", UnsubscribeParams.serializer(), Unit.serializer())

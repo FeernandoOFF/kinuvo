@@ -570,7 +570,7 @@ class SessionViewModel(
             } finally { state.update { it.copy(resuming = false) } }
         }
         val uploaded = pending.map { draft ->
-            (draft.uploaded ?: client.call(Api.UploadAttachment, draft.upload).also { a ->
+            (draft.uploaded ?: client.call(AttachmentOperations.Upload, draft.upload).also { a ->
                 uploads[draft.id] = a
                 state.update { it.copy(downloads = it.downloads + (a.id to AttachmentData(a, draft.upload.base64))) }
             })
@@ -610,7 +610,7 @@ class SessionViewModel(
         if (id in state.value.downloads || !loadingAttachments.add(id)) return
         viewModelScope.launch {
             try { attempt {
-                val data = client.call(Api.Attachment, AttachmentRef(id))
+                val data = client.call(AttachmentOperations.Get, AttachmentRef(id))
                 state.update { it.copy(downloads = (it.downloads + (id to data)).entries.toList().takeLast(8).associate { e -> e.toPair() }) }
             } } finally { loadingAttachments -= id }
         }
@@ -627,7 +627,7 @@ class SessionViewModel(
     }
 
     fun saveAttachment(id: String, save: (AttachmentData) -> Unit) {
-        viewModelScope.launch { attempt { save(state.value.downloads[id] ?: client.call(Api.Attachment, AttachmentRef(id))) } }
+        viewModelScope.launch { attempt { save(state.value.downloads[id] ?: client.call(AttachmentOperations.Get, AttachmentRef(id))) } }
     }
 
     fun loadOlder() {
