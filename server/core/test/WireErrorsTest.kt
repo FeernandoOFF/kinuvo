@@ -105,6 +105,11 @@ import kinuvo.server.plugin.TaskChange
 import kinuvo.server.plugin.TaskList
 import kinuvo.protocol.artifact.ArtifactFileRef
 import kinuvo.protocol.artifact.ArtifactOperations
+import kinuvo.protocol.session.AttachmentOperations
+import kinuvo.protocol.session.AttachmentRef
+import kinuvo.protocol.session.UploadAttachmentParams
+import kinuvo.protocol.surface.SurfaceImageParams
+import kinuvo.protocol.surface.SurfaceOperations
 import kinuvo.protocol.voice.LiveCallParams
 import kinuvo.protocol.voice.SynthesizeParams
 import kinuvo.protocol.voice.TranscribeParams
@@ -611,6 +616,17 @@ val WireErrorsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertEquals(WireError(WireErrorCode.Conflict, "A download is already active"), ask(VoiceOperations.Download, "whisper-tiny").error)
                     assertEquals(WireError(WireErrorCode.InvalidParams, "Download this model first"), ask(VoiceOperations.Select, VoiceSelection(VoiceModelKind.Transcription, "whisper-tiny")).error)
                     assertEquals(WireError(WireErrorCode.InvalidParams, "Unsupported language"), ask(VoiceOperations.Language, "xx").error)
+                }
+            }
+        }
+
+        test("declared attachment and surface errors reach the client with their code and message") {
+            with(it) {
+                answers(management = false) { ask ->
+                    assertEquals(WireError(WireErrorCode.InvalidParams, "Unsupported file type: note.xyz"), ask(AttachmentOperations.Upload, UploadAttachmentParams("note.xyz", "AA==")).error)
+                    assertEquals(WireError(WireErrorCode.NotFound, "Attachment is no longer available"), ask(AttachmentOperations.Get, AttachmentRef("00000000-0000-0000-0000-000000000000")).error)
+                    assertEquals(WireError(WireErrorCode.NotFound, "Attachment is no longer available"), ask(AttachmentOperations.Get, AttachmentRef("nope")).error)
+                    assertEquals(WireError(WireErrorCode.InvalidParams, "Use an HTTP(S) image URL without credentials"), ask(SurfaceOperations.Image, SurfaceImageParams("https://user:pw@example.com/a.png")).error)
                 }
             }
         }

@@ -140,7 +140,7 @@ internal class RuntimeFixture(plugins: List<ServerPlugin> = emptyList(), private
     var fetch: (WebSearch?) -> Tool = { error("Web fetch must be injected") }
     val dependencies = RuntimeDependencies(store, docs, skills, trust, routines, artifacts, knowledge, tasks,
         object : Attachments {
-            override fun upload(params: UploadAttachmentParams): Attachment = error("Not used")
+            override fun upload(params: UploadAttachmentParams): Attachment { requireNotNull(attachmentMimeType(params.name)) { "Unsupported file type: ${params.name}" }; error("Not used") }
             override fun get(id: String): Attachment = error("Not used")
             override fun download(id: String): AttachmentData = error("Not used")
             override fun bytes(attachment: Attachment): ByteArray = error("Not used")

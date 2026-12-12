@@ -42,8 +42,8 @@ val SurfaceCatalogsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     responses.send(Frame.Response(connect.id, true, ProtocolJson.encodeToJsonElement(Api.Connect.result,
                         ConnectResult("token", "Test", capabilities = ServerCapabilities("s"), management = false))))
                     val registration = requests.receive()
-                    assertEquals(Api.SurfaceCatalogs.name, registration.method)
-                    assertEquals(catalogs, ProtocolJson.decodeFromJsonElement(Api.SurfaceCatalogs.params, registration.params).catalogs)
+                    assertEquals(SurfaceOperations.Catalogs.name, registration.method)
+                    assertEquals(catalogs, ProtocolJson.decodeFromJsonElement(SurfaceOperations.Catalogs.params, registration.params).catalogs)
                     assertIs<ConnectionState.Connecting>(client.state.value)
                     val call = async { client.call(Api.Agents, Unit) }
                     yield()

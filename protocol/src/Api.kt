@@ -24,7 +24,6 @@ import kinuvo.protocol.service.*
 import kinuvo.protocol.session.*
 import kinuvo.protocol.surface.*
 import kinuvo.protocol.usage.*
-import kinuvo.protocol.surface.SurfaceImage as SurfaceImageResult
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -121,9 +120,6 @@ object Api {
 
     val Capabilities = Method("session.capabilities", CapabilitiesParams.serializer(), SessionCapabilities.serializer())
     val CapabilitiesChanged = EventType("capabilities.changed", Unit.serializer())
-    val UploadAttachment = Method("attachments.upload", UploadAttachmentParams.serializer(), kinuvo.protocol.session.Attachment.serializer())
-    val SurfaceImage = Method("surfaces.image", SurfaceImageParams.serializer(), SurfaceImageResult.serializer())
-    val Attachment = Method("attachments.get", AttachmentRef.serializer(), AttachmentData.serializer())
     val DeviceTools = Method("device.tools", DeviceToolsParams.serializer(), Unit.serializer())
     /** Sets where the Server pushes this Device's Notifications. */
     val SubscribePush = Method("device.push", PushParams.serializer(), Unit.serializer())
@@ -137,7 +133,6 @@ object Api {
     val ComputerInput = Method("computer.input", ComputerInputParams.serializer(), ComputerFrame.serializer())
     val Takeover = Method("computer.takeover", TakeoverParams.serializer(), ComputerFrame.serializer())
     val Connect = Method("connect", ConnectParams.serializer(), ConnectResult.serializer())
-    val SurfaceCatalogs = Method("surfaces.catalogs", SurfaceCatalogsParams.serializer(), Unit.serializer())
     val RotateToken = Method("device.rotateToken", Unit.serializer(), String.serializer())
     /** Opens pairing for another Device; requires management access. */
     val Pairing = Method("pairing.code", PairingParams.serializer(), PairingCode.serializer())
