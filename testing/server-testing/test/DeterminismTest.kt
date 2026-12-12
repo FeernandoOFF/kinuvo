@@ -16,9 +16,10 @@ private val MODULE_ROOTS = listOf("apps", "client", "gateways", "harness", "libs
 // Production code may reach the real clock or a real dispatcher only here, as the default value
 // wired at the composition root; everywhere else receives time and dispatch through DI.
 private val PRODUCTION_ALLOW_LIST = setOf(
-    "server/core/src/RuntimeDependencies.kt",
-    "server/core/src/ServerInstallation.kt",
-    "server/embedded/src/EmbeddedServerHost.kt",
+    "libs/sources/src/SystemSources.kt",
+    "libs/sources/src@ios/SystemIo.kt",
+    "libs/sources/src@jvmAndAndroid/SystemIo.kt",
+    "libs/sources/src@web/SystemIo.kt",
 )
 
 private val PRODUCTION_TOKENS = listOf("Clock.System", "Dispatchers.Default", "Dispatchers.IO", "Dispatchers.Main", "Dispatchers.Unconfined")

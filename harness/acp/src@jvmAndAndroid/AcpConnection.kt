@@ -34,6 +34,7 @@ class AcpConnection private constructor(
     private val protocol: Protocol,
     val client: Client,
     private val initialized: JsonObject?,
+    private val io: CoroutineDispatcher,
 ) {
     /** Whether the agent serves `session/options` (its `session.options` capability, which the SDK doesn't model yet). */
     val servesOptions: Boolean get() = initialized.offersSessionOptions()
@@ -99,13 +100,13 @@ class AcpConnection private constructor(
     fun cancel(session: ClientSession) = protocol.sendNotificationRaw(AcpMethod.AgentMethods.V2.SessionCancel,
         ProtocolJson.encodeToJsonElement(CancelSessionNotification.serializer(), CancelSessionNotification(session.sessionId)))
 
-    suspend fun close() = cleanup(process, protocol)
+    suspend fun close() = cleanup(process, protocol, io)
 
     companion object {
-        private suspend fun cleanup(process: Process, protocol: Protocol?) = withContext(NonCancellable) {
+        private suspend fun cleanup(process: Process, protocol: Protocol?, io: CoroutineDispatcher) = withContext(NonCancellable) {
             try { withTimeoutOrNull(2_000) { protocol?.close() } }
             finally {
-                withContext(Dispatchers.IO) {
+                withContext(io) {
                     process.destroy()
                     if (!process.waitFor(2, TimeUnit.SECONDS)) {
                         process.destroyForcibly()
@@ -122,31 +123,32 @@ class AcpConnection private constructor(
             onLost: suspend () -> Unit,
             cwd: String? = null,
             launcher: AcpLauncher = DefaultAcpLauncher,
+            io: CoroutineDispatcher,
         ): AcpConnection {
             require(config.command.isNotEmpty())
             var process: Process? = null
             var protocol: Protocol? = null
             try {
                 // Establish ownership before returning to a cancellable caller context.
-                withContext(NonCancellable + Dispatchers.IO) {
+                withContext(NonCancellable + io) {
                     process = launcher.start(config.command, cwd, config.environment)
                 }
                 currentCoroutineContext().ensureActive()
                 val owned = requireNotNull(process)
                 var initialized: JsonObject? = null
-                val transport = FirstResult(StdioTransport(parentScope = scope, ioDispatcher = Dispatchers.IO, input = owned.inputStream.asSource().buffered(), output = owned.outputStream.asSink().buffered())) { initialized = it as? JsonObject }
+                val transport = FirstResult(StdioTransport(parentScope = scope, ioDispatcher = io, input = owned.inputStream.asSource().buffered(), output = owned.outputStream.asSink().buffered())) { initialized = it as? JsonObject }
                 val activeProtocol = Protocol(scope, transport)
                 protocol = activeProtocol
                 val client = Client(activeProtocol, elicitation)
                 activeProtocol.start()
                 client.initialize(ClientInfo(PROTOCOL_VERSION_V2, Implementation("kinuvo", "0.1")))
                 scope.launch {
-                    withContext(Dispatchers.IO) { owned.waitFor() }
+                    withContext(io) { owned.waitFor() }
                     onLost()
                 }
-                return AcpConnection(owned, activeProtocol, client, initialized)
+                return AcpConnection(owned, activeProtocol, client, initialized, io)
             } catch (e: Throwable) {
-                process?.let { cleanup(it, protocol) }
+                process?.let { cleanup(it, protocol, io) }
                 throw e
             }
         }

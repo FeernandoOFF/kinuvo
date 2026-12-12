@@ -1,5 +1,7 @@
 package kinuvo.providers.apple
 
+import kinuvo.sources.system
+import kinuvo.sources.Sources
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -24,7 +26,7 @@ val FmLanguageModelTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
     test("unaccepted license offers setup without invoking the model") {
         val calls = mutableListOf<List<String>>()
-        val native = FmLanguageModel { args ->
+        val native = FmLanguageModel(Sources.system().dispatchers.io) { args ->
             calls += args
             FmResult(0, "Not agreed. Run 'sudo fm license' to review and agree.")
         }
@@ -46,7 +48,7 @@ val FmLanguageModelTest by testSuite(testConfig = TestConfig.testScope(false)) {
     test("readiness is rechecked after setup") {
         var licensed = false
         var ready = false
-        val native = FmLanguageModel { args -> when (args.first()) {
+        val native = FmLanguageModel(Sources.system().dispatchers.io) { args -> when (args.first()) {
             "license" -> FmResult(if (licensed) 0 else 69, if (licensed) "Agreed." else "Not agreed.")
             else -> FmResult(if (ready) 0 else 1, "", "model not ready")
         } }
@@ -65,7 +67,7 @@ val FmLanguageModelTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
     test("text is passed as an argument and returned as a reply") {
         var response: List<String>? = null
-        val native = FmLanguageModel { args ->
+        val native = FmLanguageModel(Sources.system().dispatchers.io) { args ->
             if (args.first() == "respond") { response = args; FmResult(0, "Hello!\n") }
             else FmResult(0, "Agreed.")
         }
@@ -83,7 +85,7 @@ val FmLanguageModelTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
     test("tool requests use the cli schema and reach the harness") {
         var schemaRequested = false
-        val native = FmLanguageModel { args -> when (args.first()) {
+        val native = FmLanguageModel(Sources.system().dispatchers.io) { args -> when (args.first()) {
             "schema" -> { schemaRequested = true; FmResult(0, "{\"type\":\"object\"}") }
             "respond" -> {
                 assertEquals("{\"type\":\"object\"}", args[args.indexOf("--schema") + 1])
@@ -118,7 +120,7 @@ val FmLanguageModelTest by testSuite(testConfig = TestConfig.testScope(false)) {
     }
 
     test("subprocess captures both streams and nonzero status") {
-        val result = fmCommand(listOf("-c", "printf output; printf error >&2; exit 7"), "/bin/sh")
+        val result = fmCommand(Sources.system().dispatchers.io, listOf("-c", "printf output; printf error >&2; exit 7"), "/bin/sh")
         assertEquals(FmResult(7, "output", "error"), result)
     }
 
@@ -126,13 +128,13 @@ val FmLanguageModelTest by testSuite(testConfig = TestConfig.testScope(false)) {
         val started = File.createTempFile("kinuvo-fm-", ".pid")
         started.delete()
         try {
-            val job = async { fmCommand(listOf("-c", "echo $$ > '${started.path}'; exec sleep 30"), "/bin/sh") }
+            val job = async { fmCommand(Sources.system().dispatchers.io, listOf("-c", "echo $$ > '${started.path}'; exec sleep 30"), "/bin/sh") }
             withTimeout(5000) { while (!started.exists() || started.readText().isBlank()) delay(20) }
             val process = ProcessHandle.of(started.readText().trim().toLong()).get()
             job.cancelAndJoin()
             withTimeout(5000) { while (process.isAlive) delay(20) }
             assertFailsWith<IllegalStateException> {
-                fmCommand(listOf("-c", "exec sleep 30"), "/bin/sh", timeoutSeconds = 0)
+                fmCommand(Sources.system().dispatchers.io, listOf("-c", "exec sleep 30"), "/bin/sh", timeoutSeconds = 0)
             }
             Unit
         } finally { started.delete() }

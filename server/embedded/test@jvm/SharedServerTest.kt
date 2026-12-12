@@ -1,6 +1,8 @@
 package kinuvo.server.embedded
 
 import kinuvo.protocol.agent.AgentOperations
+import kinuvo.testing.testNow
+
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -46,7 +48,7 @@ val SharedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
         test("other devices pair over the network while the app keeps its own connection") {
             with(it) {
                 withTimeout(10_000) {
-                    val auth = DeviceAuth(Path(home, "server-devices.json"))
+                    val auth = DeviceAuth(Path(home, "server-devices.json")) { testNow() }
                     val server = EmbeddedServerHost.create(home, listOf(provider), continuous = true, peers = { SharedPeers(it, auth) }, modelSources = { listOf(provider) })
                     val listener = NetworkListener(server.runtime, auth)
                     val port = listener.start("127.0.0.1", listOf(0))

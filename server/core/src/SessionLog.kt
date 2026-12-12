@@ -13,7 +13,6 @@ import kinuvo.protocol.session.SessionChange
 import kinuvo.protocol.session.SessionEntry
 import kinuvo.protocol.session.currentChild
 import kinuvo.protocol.session.withWrittenAt
-import kotlin.time.Clock
 import kinuvo.protocol.session.SessionParent
 import kinuvo.protocol.session.SessionSettings
 import kinuvo.protocol.session.SessionInfo
@@ -58,7 +57,7 @@ class SessionLog(
     private val store: Store,
     /** How many bytes of history, and of the active run, a Snapshot carries; the rest follows as Entry and Run frames, so no frame nears the client's limit. */
     private val snapshotEntryBytes: Int = 4 * 1024 * 1024,
-    private val clock: () -> Long = { Clock.System.now().toEpochMilliseconds() },
+    private val clock: () -> Long,
 ) : Store by store {
     /** Receives one client's updates; returns false when it can't keep up, which unsubscribes it everywhere. */
     fun interface Subscriber {

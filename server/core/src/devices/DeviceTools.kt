@@ -1,6 +1,7 @@
 package kinuvo.server.devices
 
 import kinuvo.server.plugin.toolSpec
+import kinuvo.sources.clockOf
 import kinuvo.server.plugin.ParameterType
 import kinuvo.server.plugin.ToolParameter
 import kinuvo.harness.Agent
@@ -30,12 +31,12 @@ import kotlinx.coroutines.selects.select
 import kotlinx.datetime.*
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.*
-import kotlin.time.Clock
 
 class DeviceTools(
     private val log: SessionLog,
     private val questions: () -> Broker<Map<String, List<String>>?>,
     private val zone: () -> TimeZone,
+    private val clock: () -> Long,
 ) : ServerPlugin {
     override val definition = PluginDefinition("kinuvo.devices", "Device tools")
     internal val lock = Lock()
@@ -139,7 +140,7 @@ class DeviceTools(
                 if (response != null && response.status != DeviceToolStatus.Unavailable) {
                     if (paired().none { it.id == device.id && request.kind in it.tools }) return DeviceToolResult(DeviceToolStatus.Denied, message = "Device tool was disabled during the read")
                     require(ProtocolJson.encodeToString(DeviceToolResult.serializer(), response).length <= 128_000) { "Device result is too large; choose a smaller range" }
-                    return response.copy(deviceId = device.id, deviceName = device.name, readAt = Clock.System.now().toString())
+                    return response.copy(deviceId = device.id, deviceName = device.name, readAt = clockOf(clock).now().toString())
                 }
                 connections.update { current -> if (current[device.id] === connection) current + (device.id to connection.copy(failed = true)) else current }
             }

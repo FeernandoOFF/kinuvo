@@ -2,7 +2,7 @@ package kinuvo.server
 
 import kinuvo.protocol.agent.AgentError
 import arrow.core.raise.Raise
-import kinuvo.protocol.EventType
+import kinuvo.protocol.EventStream
 import kinuvo.protocol.device.DeviceToolKind
 import kinuvo.protocol.device.PairedDeviceInfo
 import kinuvo.protocol.execution.RemoteExecutionCall
@@ -13,6 +13,7 @@ import kinuvo.protocol.surface.UiCatalog
 import kinuvo.protocol.voice.LiveCallAnswer
 import kinuvo.protocol.voice.LiveCallParams
 import kinuvo.protocol.voice.LivePeerParams
+import kinuvo.protocol.voice.VoiceError
 import kinuvo.server.screens.Screens
 
 /** The connection a request arrived on: its credential, subscriptions and per-connection state. */
@@ -30,7 +31,7 @@ interface Caller {
     val surfaceCatalogs: List<UiCatalog>
 
     /** Sends this connection an event; false when it can no longer take one. */
-    fun <T> offer(type: EventType<T>, payload: T): Boolean
+    fun <T> offer(type: EventStream<T>, payload: T): Boolean
     fun requireDevice(): String
     fun setSurfaceCatalogs(catalogs: List<UiCatalog>)
     suspend fun presence(active: Boolean, viewing: SessionId?)
@@ -42,7 +43,7 @@ interface Caller {
     context(_: Raise<DeviceError>)
     fun rotateToken(): String
     fun unwatchScreen(id: String)
-    context(_: Raise<VoiceError>, _: Raise<AgentError>)
+    context(_: Raise<VoiceError>)
     suspend fun startLiveCall(params: LiveCallParams): LiveCallAnswer
     suspend fun liveCallPeer(params: LivePeerParams)
     suspend fun pauseLiveCall(callId: String)

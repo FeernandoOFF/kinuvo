@@ -1,5 +1,7 @@
 package kinuvo.providers.codex
 
+import kinuvo.sources.system
+import kinuvo.sources.Sources
 import kinuvo.providers.codex.CodexLiveCallsTestFixture.Requests
 import kinuvo.providers.codex.CodexLiveCallsTestFixture.FakeSideband
 
@@ -42,7 +44,7 @@ import kotlin.time.Clock
 import kotlin.time.Duration.Companion.hours
 
 private class CodexLiveCallsTestFixture {
-    val auth = CodexAuth(store = object : Keychain {
+    val auth = CodexAuth(Sources.system(), store = object : Keychain {
         val payload = Base64.getUrlEncoder().withoutPadding().encodeToString("""{"exp":${(Clock.System.now() + 1.hours).epochSeconds}}""".toByteArray())
         var token: String? = """{"auth_mode":"chatgpt","tokens":{"id_token":"id","access_token":"h.$payload.s","refresh_token":"r","account_id":"acct"}}"""
         override val name = "test"
@@ -165,7 +167,7 @@ val CodexLiveCallsTest by testSuite(testConfig = TestConfig.testScope(false)) {
         test("signed out owners are not available", testConfig = TestConfig.testScope(true)) {
             with(it) {
                 with(it.testScope) {
-                    val signedOut = CodexAuth(store = object : Keychain {
+                    val signedOut = CodexAuth(Sources.system(), store = object : Keychain {
                         override val name = "empty"
                         override suspend fun read(): String? = null
                         override suspend fun write(token: String) {}
@@ -184,11 +186,11 @@ val CodexLiveCallsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertEquals(true, codex.available())
                     assertNull(codex.unavailable())
 
-                    val browser = CodexLiveCalls(CodexAuth(store = keychain("""{"siwc":{"selected":true,"access_token":"siwc-access","refresh_token":"r","expires_at":4102444800,"scope":"chatgpt.tokens.use.direct"}}""")), HttpClient(MockEngine { respond("") }))
+                    val browser = CodexLiveCalls(CodexAuth(Sources.system(), store = keychain("""{"siwc":{"selected":true,"access_token":"siwc-access","refresh_token":"r","expires_at":4102444800,"scope":"chatgpt.tokens.use.direct"}}""")), HttpClient(MockEngine { respond("") }))
                     assertEquals(false, browser.available())
                     assertEquals(LiveCallUnavailable(DEVICE_CODE_REASON, "codex"), browser.unavailable())
 
-                    val signedOut = CodexLiveCalls(CodexAuth(store = keychain(null)), HttpClient(MockEngine { respond("") }))
+                    val signedOut = CodexLiveCalls(CodexAuth(Sources.system(), store = keychain(null)), HttpClient(MockEngine { respond("") }))
                     assertEquals(false, signedOut.available())
                     assertNull(signedOut.unavailable())
                 }

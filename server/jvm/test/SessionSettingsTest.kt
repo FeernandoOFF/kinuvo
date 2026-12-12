@@ -1,5 +1,7 @@
 package kinuvo.server.jvm
 
+import kinuvo.sources.system
+import kinuvo.sources.Sources
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -37,6 +39,8 @@ import kinuvo.server.Runs
 import kinuvo.server.providers.ModelProvider
 import kinuvo.server.providers.ModelProviders
 
+private val systemSources = Sources.system()
+
 private class SessionSettingsTestFixture {
     val temporaryDirectories = TemporaryDirectories()
 
@@ -63,7 +67,7 @@ val SessionSettingsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
                 var harness = JvmAgentRuntime(Path(home.path), providers = ModelProviders.of(plugins), plugins = plugins)
                 try {
-                    val admin = Admin(harness, Runs(harness.log, scope, harness.native)) {}
+                    val admin = Admin(harness, Runs(harness.log, scope, harness.native, harness.sources.ids)) {}
                     either { admin.update(UpdateAgentParams(AgentId("default"), provider = "first", model = "shared-id")) }.getOrElse { fail(it.message) }
                     val agent = harness.store.agents().single()
                     val session = harness.newSession(agent).id
@@ -89,10 +93,10 @@ val SessionSettingsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             with(it) {
                 val used = mutableListOf<String>()
                 val seen = mutableListOf<List<Message>>()
-                val harness = JvmAgentRuntime(Path(home.path), providers = ModelProviders.of(CodexProvider(CodexAuth(PrivateFile(Path(home.path, "none.json"))))), modelFactory = { config ->
+                val harness = JvmAgentRuntime(Path(home.path), providers = ModelProviders.of(CodexProvider(CodexAuth(systemSources, PrivateFile(Path(home.path, "none.json"))))), modelFactory = { config ->
                     used += "${config.model}/${config.reasoning}/${config.approvals}"
                     scriptedModel { prompt, _ -> seen += prompt.messages; flowOf(StreamFrame.TextDelta("ok"), StreamFrame.End()) }
-                }, plugins = emptyList())
+                }, plugins = emptyList(), sources = systemSources)
                 val agent = harness.store.agents().single()
                 val session = harness.newSession(agent).id
 

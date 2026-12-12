@@ -26,7 +26,6 @@ import kinuvo.protocol.session.*
 import kinuvo.protocol.skill.*
 import kinuvo.protocol.surface.*
 import kinuvo.protocol.usage.*
-import kinuvo.protocol.voice.*
 import kinuvo.protocol.surface.SurfaceImage as SurfaceImageResult
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
@@ -76,7 +75,13 @@ interface RequestType<P, R> {
 
 class Method<P, R>(override val name: String, override val params: KSerializer<P>, override val result: KSerializer<R>) : RequestType<P, R>
 
-class EventType<T>(val name: String, val payload: KSerializer<T>)
+/** An event a peer sends: a legacy [EventType] or a catalog [kinuvo.protocol.operation.Event]. */
+interface EventStream<T> {
+    val name: String
+    val payload: KSerializer<T>
+}
+
+class EventType<T>(override val name: String, override val payload: KSerializer<T>) : EventStream<T>
 
 /**
  * The wire protocol a Server and Device speak. Each side speaks [Minimum] through [Current]; a connection uses the newest
@@ -116,25 +121,6 @@ object Api {
     val BrowserCommand = Method("browser.command", kinuvo.protocol.browser.BrowserCommand.serializer(), BrowserFrame.serializer().nullable)
     val BrowserChanged = EventType("browser.changed", BrowserOwner.serializer())
 
-    val VoiceModels = Method("voice.models", Unit.serializer(), VoiceModelsState.serializer())
-    val VoiceDownload = Method("voice.download", String.serializer(), Unit.serializer())
-    val VoiceCancelDownload = Method("voice.cancelDownload", Unit.serializer(), Unit.serializer())
-    val VoiceRemove = Method("voice.remove", String.serializer(), Unit.serializer())
-    val VoiceSelect = Method("voice.select", VoiceSelection.serializer(), Unit.serializer())
-    val VoiceLanguage = Method("voice.language", String.serializer(), Unit.serializer())
-    val VoiceSetup = Method("voice.setup", Unit.serializer(), kinuvo.protocol.voice.VoiceSetup.serializer())
-    val Transcribe = Method("voice.transcribe", TranscribeParams.serializer(), String.serializer())
-    val Synthesize = Method("voice.synthesize", SynthesizeParams.serializer(), SpeechAudio.serializer())
-    val CancelVoice = Method("voice.cancel", CancelVoiceParams.serializer(), Unit.serializer())
-    val LiveVoiceSettings = Method("voice.live.settings", Unit.serializer(), kinuvo.protocol.voice.LiveVoiceSettings.serializer())
-    val SaveLiveVoice = Method("voice.live.save", Boolean.serializer(), kinuvo.protocol.voice.LiveVoiceSettings.serializer())
-    /** Starts a live call the Device holds; the Server answers its WebRTC offer and then sends [LiveCallUpdate]s. */
-    val LiveCallStart = Method("voice.call.start", LiveCallParams.serializer(), LiveCallAnswer.serializer())
-    val LiveCallPeer = Method("voice.call.peer", LivePeerParams.serializer(), Unit.serializer())
-    val LiveCallPause = Method("voice.call.pause", LiveCallRef.serializer(), Unit.serializer())
-    val LiveCallResume = Method("voice.call.resume", LiveCallRef.serializer(), Unit.serializer())
-    val LiveCallEnd = Method("voice.call.end", LiveCallRef.serializer(), Unit.serializer())
-    val LiveCallUpdate = EventType("voice.call.update", kinuvo.protocol.voice.LiveCallUpdate.serializer())
     val Capabilities = Method("session.capabilities", CapabilitiesParams.serializer(), SessionCapabilities.serializer())
     val CapabilitiesChanged = EventType("capabilities.changed", Unit.serializer())
     val Models = Method("models.list", ModelsParams.serializer(), ModelsCatalog.serializer())

@@ -1,5 +1,6 @@
 package kinuvo.plugins.exec
 
+import kinuvo.sources.Sources
 import kinuvo.harness.Agent
 import kinuvo.harness.ExecModes
 import kinuvo.server.plugin.ServerPlugin
@@ -29,6 +30,7 @@ import kotlinx.coroutines.NonCancellable
 /** Shell, file and process tools on each Agent's exec backend, started on first use. */
 class ExecPlugin(
     private val files: PluginStorage,
+    private val sources: Sources,
     private val secrets: SecretResolver = SecretResolver.None,
     private val host: (suspend (workspace: List<String>) -> ExecBackend)? = null,
 ) : ServerPlugin {
@@ -41,7 +43,7 @@ class ExecPlugin(
     override suspend fun prepare(run: RunContext, activate: Boolean): PluginTools {
         val agent = run.agent
         if (agent.config.exec == "none") return PluginTools()
-        val preview = object : ExecBackend(agent.config.workspace.ifEmpty { listOf("/") }) {
+        val preview = object : ExecBackend(agent.config.workspace.ifEmpty { listOf("/") }, sources.dispatchers.io) {
             override val label = agent.config.ssh?.host ?: agent.config.exec
             override suspend fun execScript(script: String, cwd: String, stdin: String?, timeout: Duration, maxChars: Int): ExecResult =
                 error("Inspection cannot execute commands")
@@ -70,7 +72,7 @@ class ExecPlugin(
 
     override val execCheck = ExecCheck { agent, command ->
         val backend = try {
-            ExecBackends.create(agent, files, secrets, check = true, host = host) ?: return@ExecCheck ExecTestResult(error = "Choose where the shell runs")
+            ExecBackends.create(agent, files, sources.dispatchers.io, secrets, check = true, host = host) ?: return@ExecCheck ExecTestResult(error = "Choose where the shell runs")
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { return@ExecCheck ExecTestResult(error = e.message) }
         try {
@@ -109,6 +111,6 @@ class ExecPlugin(
     }
 
     private suspend fun backend(agent: Agent): ExecBackend? = lock.withLock {
-        backends.getOrPut(agent.id) { ExecBackends.create(agent, files, secrets, host = host) }
+        backends.getOrPut(agent.id) { ExecBackends.create(agent, files, sources.dispatchers.io, secrets, host = host) }
     }
 }

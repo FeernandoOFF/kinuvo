@@ -11,6 +11,7 @@ import kinuvo.server.plugin.BrowserService
 import kinuvo.server.plugin.ScreenGate
 import kinuvo.server.plugin.ScreenSource
 import kinuvo.server.screens.*
+import kinuvo.testing.testClock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -60,7 +61,8 @@ private class Replays(context: CoroutineContext, val frames: Channel<ScreenFrame
     private val budget = ScreenBudget()
     private val connections = mutableListOf<Screens>()
     val browser = FakeBrowser()
-    private val computers = Computers(SessionLog(RuntimeFixture().store)) { Broker() }
+    private val fixture = RuntimeFixture()
+    private val computers = Computers(SessionLog(fixture.store, clock = testClock), { Broker() }, testClock, fixture.sources.dispatchers.default)
     fun connect() = Screens(computers, { browser }, {}, scope, { "phone" }, budget, { frames.trySend(it) }, {}).also { connections += it }
     val screens = connect()
     suspend fun close() { connections.forEach { it.close("phone") }; job.cancelAndJoin() }

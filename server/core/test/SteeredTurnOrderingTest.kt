@@ -41,7 +41,7 @@ val SteeredTurnOrderingTest by testSuite(testConfig = TestConfig.testScope(false
             }
             val runtime = fixture.runtime(model)
             val scope = CoroutineScope(coroutineContext + SupervisorJob(coroutineContext.job))
-            val runs = Runs(runtime.log, scope, runtime.native)
+            val runs = Runs(runtime.log, scope, runtime.native, runtime.sources.ids)
             val native = NativeExecution(runtime, runs, scope, { fixture.agent }, { ServerCapabilities("test") }, { _, _ -> }, { _, _ -> })
             val session = runtime.newSession(fixture.agent).id
 

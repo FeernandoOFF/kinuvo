@@ -1,5 +1,7 @@
 package kinuvo.plugins.voice
 
+import kinuvo.sources.system
+import kinuvo.sources.Sources
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import kinuvo.testing.onlyIfEnv
@@ -28,7 +30,7 @@ val ModelStoreTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     override fun get(key: String): String? = null
                     override fun set(key: String, value: String?) {}
                 }
-                val repository = ModelStore(root, prefs)
+                val repository = ModelStore(root, prefs, Sources.system().dispatchers.io)
                 val model = repository.models.first()
                 val folder = root.resolve(model.id).apply { mkdirs() }
                 try {
@@ -57,7 +59,7 @@ val ModelStoreTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val repository = ModelStore(root, object : VoicePreferences {
                     override fun get(key: String): String? = null
                     override fun set(key: String, value: String?) {}
-                })
+                }, Sources.system().dispatchers.io)
                 val model = repository.models.single { it.id == "supertonic-3" }
                 val folder = root.resolve(model.id).apply { mkdirs() }
                 val payload = repository.directory(model).apply { mkdirs() }
@@ -97,7 +99,7 @@ val ModelStoreTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     override fun get(key: String) = values[key]
                     override fun set(key: String, value: String?) { if (value == null) values.remove(key) else values[key] = value }
                 }
-                val repository = ModelStore(root, prefs)
+                val repository = ModelStore(root, prefs, Sources.system().dispatchers.io)
                 try {
                     val tiny = repository.models.first { it.id == "whisper-tiny" }
                     val began = CompletableDeferred<Unit>()

@@ -16,7 +16,7 @@ import kinuvo.server.plugin.VoiceProviders
 import kinuvo.protocol.model.*
 import kinuvo.protocol.session.*
 import kinuvo.protocol.usage.*
-import kotlin.time.Clock
+import kinuvo.sources.Sources
 import kotlinx.io.files.Path
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -56,10 +56,11 @@ class RuntimeDependencies(
     /** Where the built-in harness records traces; null when tracing is off. */
     val traces: Path? = null,
     var voice: VoiceProviders = VoiceProviders(),
-    val clock: () -> Long = { Clock.System.now().toEpochMilliseconds() },
+    val sources: Sources,
     /** Operational state; [ServerInstallation] opens it and [resources] close it. */
     val database: KinuvoDatabase? = null,
 ) {
+    val clock: () -> Long = { sources.clock.now().toEpochMilliseconds() }
     val plugins get() = resources.plugins
     val mcp = plugins.firstNotNullOfOrNull { it.mcp } ?: McpManagement.Unavailable
     val execCheck = plugins.firstNotNullOfOrNull { it.execCheck }

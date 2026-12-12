@@ -74,6 +74,17 @@ import kinuvo.server.plugin.TaskChange
 import kinuvo.server.plugin.TaskList
 import kinuvo.protocol.artifact.ArtifactFileRef
 import kinuvo.protocol.artifact.ArtifactOperations
+import kinuvo.protocol.session.SessionId
+import kinuvo.protocol.voice.LiveCallParams
+import kinuvo.protocol.voice.SynthesizeParams
+import kinuvo.protocol.voice.TranscribeParams
+import kinuvo.protocol.voice.VoiceModel
+import kinuvo.protocol.voice.VoiceModelKind
+import kinuvo.protocol.voice.VoiceModelsState
+import kinuvo.protocol.voice.VoiceOperations
+import kinuvo.protocol.voice.VoiceSelection
+import kinuvo.server.plugin.ServerVoice
+import kinuvo.server.plugin.VoiceProviders
 import kinuvo.protocol.artifact.ArtifactRef
 import kinuvo.protocol.artifact.ArtifactSave
 import kinuvo.protocol.artifact.ArtifactStateSet
@@ -156,6 +167,21 @@ private class BrowserOfTest : BrowserService {
 private fun browserPlugin(browser: BrowserService) = object : ServerPlugin {
     override val definition = PluginDefinition("test.wireerrorstest.browser", "Test")
     override val browser = browser
+}
+
+private class VoiceOfTest : ServerVoice {
+    override val providers = VoiceProviders()
+    override fun state() = VoiceModelsState(models = listOf(VoiceModel("whisper-tiny", "Whisper", VoiceModelKind.Transcription, "MIT", "test", "en", emptyList())))
+    override fun download(id: String) = check(false) { "A download is already active" }
+    override fun cancelDownload() {}
+    override suspend fun remove(id: String) {}
+    override suspend fun select(selection: VoiceSelection) = require(false) { "Download this model first" }
+    override fun language(language: String) = require(false) { "Unsupported language" }
+}
+
+private fun voicePlugin(voice: ServerVoice) = object : ServerPlugin {
+    override val definition = PluginDefinition("test.wireerrorstest.voice", "Test")
+    override val voice = voice
 }
 
 private class WireErrorsTestFixture {
@@ -464,6 +490,25 @@ val WireErrorsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 }
                 answers(management = true, link = true) { ask ->
                     assertEquals(WireError(WireErrorCode.Forbidden, "Execution link does not allow this operation"), ask(AgentOperations.List, Unit).error)
+                }
+            }
+        }
+
+        test("declared voice errors reach the client with their code and message") {
+            with(it) {
+                answers(management = true) { ask ->
+                    assertEquals(WireError(WireErrorCode.Unavailable, "Downloaded voice models are unavailable on this Server"), ask(VoiceOperations.Download, "whisper-tiny").error)
+                    assertEquals(WireError(WireErrorCode.Unavailable, "Downloaded voice models are unavailable on this Server"), ask(VoiceOperations.Language, "en").error)
+                    assertEquals(WireError(WireErrorCode.Unavailable, "Server transcription is not configured"), ask(VoiceOperations.Transcribe, TranscribeParams("AA==")).error)
+                    assertEquals(WireError(WireErrorCode.Unavailable, "Server synthesis is not configured"), ask(VoiceOperations.Synthesize, SynthesizeParams("Hi")).error)
+                    assertEquals(WireError(WireErrorCode.Unavailable, "Live voice is unavailable or disabled on this Server"), ask(VoiceOperations.CallStart, LiveCallParams(AgentId("test"), SessionId("s"), "offer")).error)
+                }
+                answers(management = true, fixture = RuntimeFixture(plugins = listOf(voicePlugin(VoiceOfTest())))) { ask ->
+                    assertEquals(WireError(WireErrorCode.NotFound, "No voice model 'nope'"), ask(VoiceOperations.Download, "nope").error)
+                    assertEquals(WireError(WireErrorCode.NotFound, "No voice model 'nope'"), ask(VoiceOperations.Remove, "nope").error)
+                    assertEquals(WireError(WireErrorCode.Conflict, "A download is already active"), ask(VoiceOperations.Download, "whisper-tiny").error)
+                    assertEquals(WireError(WireErrorCode.InvalidParams, "Download this model first"), ask(VoiceOperations.Select, VoiceSelection(VoiceModelKind.Transcription, "whisper-tiny")).error)
+                    assertEquals(WireError(WireErrorCode.InvalidParams, "Unsupported language"), ask(VoiceOperations.Language, "xx").error)
                 }
             }
         }

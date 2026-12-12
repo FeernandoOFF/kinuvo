@@ -18,8 +18,8 @@ class ServerVoiceViewModel(private val server: ConnectedServer) : ViewModel() {
     init { viewModelScope.launch { while (isActive) { refresh(); delay(500) } } }
     private suspend fun refresh() {
         try {
-            val s = server.call { it.call(Api.VoiceModels, Unit) }
-            val live = catching { server.call { it.call(Api.LiveVoiceSettings, Unit) } }.getOrDefault(LiveVoiceSettings())
+            val s = server.call { it.call(VoiceOperations.Models, Unit) }
+            val live = catching { server.call { it.call(VoiceOperations.LiveSettings, Unit) } }.getOrDefault(LiveVoiceSettings())
             state.value = LocalVoiceState(s.models, s.installed, s.transcription, s.synthesis, s.language, s.downloading, s.downloaded, error = (if (s.supported) s.error else null) ?: actionError, downloadsSupported = s.supported, live = live, deviceCode = state.value.deviceCode.takeIf { live.unavailable != null })
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { state.update { it.copy(error = userMessage(e.message) ?: "Server voice unavailable") } }
@@ -30,14 +30,14 @@ class ServerVoiceViewModel(private val server: ConnectedServer) : ViewModel() {
         catch (e: Exception) { actionError = userMessage(e.message) ?: "Voice action failed"; state.update { it.copy(error = actionError) } }
     } }
     fun retry() = action {}
-    fun download(id: String) = action { server.call { it.call(Api.VoiceDownload, id) } }
-    fun cancel() = action { server.call { it.call(Api.VoiceCancelDownload, Unit) } }
-    fun remove(id: String) = action { server.call { it.call(Api.VoiceRemove, id) } }
-    fun select(kind: VoiceModelKind, id: String?) = action { server.call { it.call(Api.VoiceSelect, VoiceSelection(kind, id)) } }
-    fun language(value: String) = action { server.call { it.call(Api.VoiceLanguage, value) } }
+    fun download(id: String) = action { server.call { it.call(VoiceOperations.Download, id) } }
+    fun cancel() = action { server.call { it.call(VoiceOperations.CancelDownload, Unit) } }
+    fun remove(id: String) = action { server.call { it.call(VoiceOperations.Remove, id) } }
+    fun select(kind: VoiceModelKind, id: String?) = action { server.call { it.call(VoiceOperations.Select, VoiceSelection(kind, id)) } }
+    fun language(value: String) = action { server.call { it.call(VoiceOperations.Language, value) } }
     fun signIn(provider: String) = action {
         val code = server.call { it.call(Api.LoginProvider, ProviderRef(provider)) }
         state.update { it.copy(deviceCode = code) }
     }
-    fun live(enabled: Boolean) = action { server.call { it.call(Api.SaveLiveVoice, enabled) } }
+    fun live(enabled: Boolean) = action { server.call { it.call(VoiceOperations.SaveLive, enabled) } }
 }

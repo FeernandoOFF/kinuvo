@@ -1,5 +1,11 @@
 package kinuvo.server
 
+import kinuvo.sources.Sources
+import kinuvo.sources.clockOf
+import kinuvo.sources.system
+
+
+
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -56,11 +62,11 @@ private class SchedulerTestFixture {
         else flow { during(); emit(StreamFrame.TextDelta(reply)); emit(StreamFrame.End()) }
     }
     var now = 1_790_000_000_000L
-    val harness = runBlocking { testRuntime(ServerInstallation.assemble(AgentFiles(home), clock = { now }, database = inMemoryDatabase), modelFactory = { model }, routineApprovalWait = 200.milliseconds) }.apply { timeZone = TimeZone.UTC }
+    val harness = runBlocking { testRuntime(ServerInstallation.assemble(AgentFiles(home), sources = Sources.system().copy(clock = clockOf { now }), database = inMemoryDatabase), modelFactory = { model }, routineApprovalWait = 200.milliseconds) }.apply { timeZone = TimeZone.UTC }
     val agent = runBlocking { harness.store.agents().single() }
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val ran = mutableListOf<RoutineRan>()
-    val runs = Runs(harness.log, scope, harness.native)
+    val runs = Runs(harness.log, scope, harness.native, harness.sources.ids)
     val scheduler = Scheduler(harness, runs, scope, onRan = { ran += it }, clock = { now })
 
     fun tearDown() = runBlocking { scope.coroutineContext[kotlinx.coroutines.Job]?.cancelAndJoin(); harness.close(); kinuvo.server.plugin.deleteTree(home) }

@@ -1,5 +1,7 @@
 package kinuvo.server.embedded
 
+import kinuvo.sources.system
+import kinuvo.sources.Sources
 import kinuvo.plugins.browser.BrowserPlugin
 import kinuvo.providers.codex.CodexAuth
 import kinuvo.server.plugin.ServerPlugin
@@ -15,12 +17,12 @@ import java.security.KeyStore
 import kotlinx.io.files.Path
 
 /** What an Android phone's Server runs with; [extra] are plugins the app builds from its own objects, e.g. its WebView browser. */
-fun embeddedPlugins(home: Path, extra: List<ServerPlugin> = emptyList()): EmbeddedPlugins {
+fun embeddedPlugins(home: Path, sources: Sources, extra: List<ServerPlugin> = emptyList()): EmbeddedPlugins {
     val files = AgentFiles(home)
     val keys = embeddedKeys(files)
     val attachments = FileAttachments(Path(home, "attachments"))::bytes
-    val providers = sharedProviders(files, keys, CodexAuth(PrivateFile(Path(home, "codex-auth.json"))), attachments) + ModelProviders.of(LiteRtProvider(File(home.toString())))
-    return EmbeddedPlugins(providers.plugins + sharedPlugins(files, SealedFileKeychain(Path(home, "mcp-oauth.enc"), KeystoreSealer("kinuvo-mcp-oauth"), "Android Keystore")) + extra, providers.sources)
+    val providers = sharedProviders(files, keys, CodexAuth(sources, PrivateFile(Path(home, "codex-auth.json"))), attachments) + ModelProviders.of(LiteRtProvider(File(home.toString()), sources.dispatchers.io))
+    return EmbeddedPlugins(providers.plugins + sharedPlugins(files, sources, SealedFileKeychain(Path(home, "mcp-oauth.enc"), KeystoreSealer("kinuvo-mcp-oauth"), "Android Keystore")) + extra, providers.sources)
 }
 
 /** The browser plugin over the app's WebView when this device supports it; call on the main thread. */

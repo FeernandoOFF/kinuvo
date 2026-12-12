@@ -1,6 +1,8 @@
 package kinuvo.server.knowledge
 
 import kinuvo.server.ServerException
+import kinuvo.testing.testClock
+
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -161,7 +163,7 @@ val KnowledgeTest by testSuite(testConfig = TestConfig.testScope(false)) {
                             listOf(NoteProperty("other", "email"), NoteProperty("email", "Address"), NoteProperty("one", "Status"), NoteProperty("two", "Status")),
                         )
                     }
-                    val k = Knowledge({ native }, FileKnowledgeChangeLog(home.files.knowledgeChanges))
+                    val k = Knowledge({ native }, FileKnowledgeChangeLog(home.files.knowledgeChanges), clock = testClock)
                     val ana = k.create("Human", "Ana", mapOf("email" to "a@x.com"))
                     assertEquals("profile", ana.type)
                     assertEquals(mapOf("email" to "a@x.com"), ana.properties)
@@ -191,7 +193,7 @@ val KnowledgeTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         override suspend fun read(ref: String): Note? = source.read(ref).also { selected = other }
                     }
                     selected = switching
-                    val k = Knowledge({ selected }, FileKnowledgeChangeLog(home.files.knowledgeChanges))
+                    val k = Knowledge({ selected }, FileKnowledgeChangeLog(home.files.knowledgeChanges), clock = testClock)
                     k.update(ana.ref, body = listOf(BodyEdit.Append("Hello")))
                     assertEquals("Hello", source.read(ana.ref)!!.body)
                     assertNull(other.read(ana.ref))
@@ -215,7 +217,7 @@ val KnowledgeTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val failing = object : KnowledgeChangeLog by log {
                         override suspend fun add(change: KnowledgeChange) { error("Disk full") }
                     }
-                    assertFailsWith<IllegalStateException> { Knowledge({ source }, failing).create("person", "Ana") }
+                    assertFailsWith<IllegalStateException> { Knowledge({ source }, failing, clock = testClock).create("person", "Ana") }
                     assertNull(source.read("People/Ana"))
                     knowledge.onChange { error("Observer failed") }
                     knowledge.create("person", "Ana")
@@ -265,7 +267,7 @@ val KnowledgeTest by testSuite(testConfig = TestConfig.testScope(false)) {
                             log.markUndone(id)
                         }
                     }
-                    val k = Knowledge({ source }, flaky)
+                    val k = Knowledge({ source }, flaky, clock = testClock)
                     k.create("person", "Ana")
                     k.update("Ana", body = listOf(BodyEdit.Append("Hello")))
                     val change = k.changes().first()

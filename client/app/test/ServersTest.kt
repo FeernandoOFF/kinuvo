@@ -15,7 +15,6 @@ import kotlin.test.assertFailsWith
 import kinuvo.client.TailcatForward
 import kinuvo.client.TailcatForwarder
 import kinuvo.client.TailcatPairing
-import kotlinx.coroutines.runBlocking
 import kinuvo.protocol.device.Links
 import kinuvo.protocol.device.PairingCode
 import kinuvo.protocol.agent.AgentId

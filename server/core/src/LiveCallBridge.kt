@@ -1,6 +1,8 @@
 package kinuvo.server
 
+import arrow.core.getOrElse
 import arrow.core.raise.Raise
+import arrow.core.raise.context.either
 import arrow.core.raise.context.raise
 import kinuvo.harness.*
 import kinuvo.protocol.agent.*
@@ -29,25 +31,27 @@ internal class LiveCallBridge(
     private val keepAwake: () -> AutoCloseable,
 ) {
     /** The provider creates the call from the Device's offer, and the session runs once the Device attaches. */
-    context(_: Raise<VoiceError>, _: Raise<AgentError>)
+    context(_: Raise<VoiceError>)
     suspend fun start(p: LiveCallParams, scope: CoroutineScope, emit: (LiveCallUpdate) -> Boolean, attach: (LiveCallSession) -> Unit): LiveCallAnswer {
         val provider = voice.providers.liveCalls ?: raise(VoiceError.NoLiveVoice)
-        require(p.offerSdp.isNotBlank() && p.offerSdp.length <= MAX_SDP_CHARS) { "Invalid call offer" }
+        if (p.offerSdp.isBlank() || p.offerSdp.length > MAX_SDP_CHARS) raise(VoiceError.Invalid("Invalid call offer"))
         val (registration, context) = prepare(p.agentId, p.sessionId)
         val started = try { withTimeout(START_TIMEOUT_MILLIS) { provider.start(context, p.offerSdp) } }
         catch (e: LiveCallException) { raise(VoiceError.CallFailed(e.message ?: "Couldn't start the call.")) }
         catch (e: TimeoutCancellationException) { raise(VoiceError.CallFailed("Couldn't start the call. Check the Server's connection.")) }
         val session = LiveCallSession(started.call, scope, emit, askAgent(p.agentId, p.sessionId, registration),
-            record = { entry -> harness.store.append(p.agentId, p.sessionId, entry) }, keepAwake = keepAwake)
+            record = { entry -> harness.store.append(p.agentId, p.sessionId, entry) }, keepAwake = keepAwake,
+            wallClock = { harness.sources.clock.now().toEpochMilliseconds() })
         attach(session)
         session.start()
         return LiveCallAnswer(session.id, started.answerSdp)
     }
 
-    context(_: Raise<AgentError>)
+    context(_: Raise<VoiceError>)
     private suspend fun prepare(agentId: AgentId, sessionId: SessionId): Pair<AgentRegistration?, VoiceContext> {
         val registration = executions.registration(agentId)
-        val name = registration?.let { execution.externalInfo(it).name } ?: admin.agent(agentId).name
+        val name = either<AgentError, String> { registration?.let { execution.externalInfo(it).name } ?: admin.agent(agentId).name }
+            .getOrElse { raise(if (it is AgentError.NotFound) VoiceError.NoAgent(it.id) else error("Unexpected $it")) }
         dispatch.snapshot(agentId, sessionId)
         return registration to voiceContext(name, harness.store.entries(agentId, sessionId))
     }

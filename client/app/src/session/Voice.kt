@@ -2,6 +2,7 @@ package kinuvo.app.session
 
 import kinuvo.protocol.agent.AgentOperations
 import kinuvo.app.connection.*
+import kinuvo.protocol.voice.VoiceOperations
 import kinuvo.app.agent.*
 
 import androidx.lifecycle.ViewModel
@@ -132,7 +133,7 @@ class VoiceViewModel(device: SpeechEngine, session: SessionViewModel, server: Co
             }
         },
         viewModelScope,
-    ) { server?.call { it.call(Api.VoiceSetup, Unit) } ?: VoiceSetup() }
+    ) { server?.call { it.call(VoiceOperations.Setup, Unit) } ?: VoiceSetup() }
 
     private fun joined(session: SessionViewModel, server: ConnectedServer?, calls: LiveCalls?, create: (AgentId, SessionId) -> VoiceChat, direct: () -> VoiceChat): VoiceChat {
         if (calls == null) return direct()

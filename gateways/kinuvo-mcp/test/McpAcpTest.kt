@@ -1,6 +1,8 @@
 package kinuvo.gateways.mcp
 
 import kinuvo.protocol.agent.AgentOperations
+import kinuvo.sources.system
+import kinuvo.sources.Sources
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -134,7 +136,7 @@ val McpAcpTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     }
                 }))
             }),
-            executionFactory = { harness -> McpExecutionFactory(AcpExecutionFactory(autoApprove = { registration, session, kind ->
+            executionFactory = { harness -> McpExecutionFactory(AcpExecutionFactory(Sources.system(), autoApprove = { registration, session, kind ->
                 harness.composer.autoApproveHarness(registration.serverToolAgent(), session, kind)
             }), harness, access, { listener.url }) },
         )

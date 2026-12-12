@@ -1,5 +1,7 @@
 package kinuvo.server.jvm
 
+import kinuvo.sources.Sources
+import kinuvo.sources.system
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import kinuvo.testing.onlyIfEnv
@@ -49,25 +51,25 @@ val ServerVoiceTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 var paired: KinuvoClient? = null
                 try {
                     owner.connect()
-                    owner.call(Api.VoiceDownload, "whisper-tiny")
-                    awaitCondition("the download to start", 60.seconds, 50.milliseconds) { owner.call(Api.VoiceModels, Unit).downloaded >= 65536 }
-                    owner.call(Api.VoiceCancelDownload, Unit)
-                    awaitCondition("the download to cancel", 15.seconds, 50.milliseconds) { owner.call(Api.VoiceModels, Unit).downloading == null }
+                    owner.call(VoiceOperations.Download, "whisper-tiny")
+                    awaitCondition("the download to start", 60.seconds, 50.milliseconds) { owner.call(VoiceOperations.Models, Unit).downloaded >= 65536 }
+                    owner.call(VoiceOperations.CancelDownload, Unit)
+                    awaitCondition("the download to cancel", 15.seconds, 50.milliseconds) { owner.call(VoiceOperations.Models, Unit).downloading == null }
                     assertFalse(home.resolve("server-voice/models/whisper-tiny.part").exists())
                     for (id in listOf("whisper-tiny", "supertonic-3")) {
-                        owner.call(Api.VoiceDownload, id)
+                        owner.call(VoiceOperations.Download, id)
                         awaitCondition("$id to install", 300.seconds, 200.milliseconds) {
-                            val state = owner.call(Api.VoiceModels, Unit)
+                            val state = owner.call(VoiceOperations.Models, Unit)
                             assertNull(state.error)
                             (state.downloading == null).also { if (it) assertTrue(id in state.installed) }
                         }
                     }
-                    owner.call(Api.VoiceSelect, VoiceSelection(VoiceModelKind.Transcription, "whisper-tiny"))
-                    owner.call(Api.VoiceSelect, VoiceSelection(VoiceModelKind.Synthesis, "supertonic-3"))
+                    owner.call(VoiceOperations.Select, VoiceSelection(VoiceModelKind.Transcription, "whisper-tiny"))
+                    owner.call(VoiceOperations.Select, VoiceSelection(VoiceModelKind.Synthesis, "supertonic-3"))
                     val code = owner.call(Api.Pairing, PairingParams())
                     paired = KinuvoClient("ws://127.0.0.1:$port/ws", "paired", pairingCode = code.code)
                     assertTrue(paired.connect().capabilities.voice.transcriber)
-                    val clip = paired.call(Api.Synthesize, SynthesizeParams("Hello world. This is a test of the voice system."))
+                    val clip = paired.call(VoiceOperations.Synthesize, SynthesizeParams("Hello world. This is a test of the voice system."))
                     val wav = kotlin.io.encoding.Base64.decode(clip.base64)
                     assertEquals("RIFF", wav.copyOfRange(0, 4).decodeToString())
                     val buffer = java.nio.ByteBuffer.wrap(wav).order(java.nio.ByteOrder.LITTLE_ENDIAN)
@@ -78,10 +80,10 @@ val ServerVoiceTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val recording = java.nio.ByteBuffer.allocate(44 + pcm.capacity()).order(java.nio.ByteOrder.LITTLE_ENDIAN)
                         .put("RIFF".toByteArray()).putInt(36 + pcm.capacity()).put("WAVEfmt ".toByteArray()).putInt(16).putShort(1).putShort(1)
                         .putInt(16000).putInt(32000).putShort(2).putShort(16).put("data".toByteArray()).putInt(pcm.capacity()).put(pcm.array())
-                    val text = paired.call(Api.Transcribe, TranscribeParams(kotlin.io.encoding.Base64.encode(recording.array())))
+                    val text = paired.call(VoiceOperations.Transcribe, TranscribeParams(kotlin.io.encoding.Base64.encode(recording.array())))
                     assertTrue("hello" in text.lowercase() && "world" in text.lowercase(), text)
-                    owner.call(Api.VoiceRemove, "whisper-tiny")
-                    assertFalse(paired.call(Api.VoiceSetup, Unit).transcriber)
+                    owner.call(VoiceOperations.Remove, "whisper-tiny")
+                    assertFalse(paired.call(VoiceOperations.Setup, Unit).transcriber)
                 } finally { paired?.close(); owner.close(); server?.stop(); process?.destroy(); process?.waitFor(); home.deleteRecursively() }
             }
         }
@@ -89,7 +91,7 @@ val ServerVoiceTest by testSuite(testConfig = TestConfig.testScope(false)) {
         test("server owns settings and ordinary devices only get inference") {
             with(it) {
                 val home = temporaryDirectories.create("server-voice-test").toFile()
-                val codexAuth = CodexAuth(PrivateFile(Path(home.path, "codex-auth.json")))
+                val codexAuth = CodexAuth(Sources.system(), PrivateFile(Path(home.path, "codex-auth.json")))
                 val server = JvmServerHost(JvmAgentRuntime(Path(home.path), providers = ModelProviders.of(CodexProvider(codexAuth))))
                 val port = server.start("127.0.0.1", 0, schedule = false)
                 val address = "ws://127.0.0.1:$port/ws"
@@ -98,23 +100,23 @@ val ServerVoiceTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 var ordinary: KinuvoClient? = null
                 try {
                     owner.connect(); second.connect()
-                    owner.call(Api.VoiceLanguage, "fr")
-                    assertEquals("fr", second.call(Api.VoiceModels, Unit).language)
-                    assertEquals(setOf("whisper-tiny", "whisper-base", "supertonic-3"), owner.call(Api.VoiceModels, Unit).models.map { it.id }.toSet())
-                    assertFails { owner.call(Api.VoiceSelect, VoiceSelection(VoiceModelKind.Transcription, "whisper-tiny")) }
+                    owner.call(VoiceOperations.Language, "fr")
+                    assertEquals("fr", second.call(VoiceOperations.Models, Unit).language)
+                    assertEquals(setOf("whisper-tiny", "whisper-base", "supertonic-3"), owner.call(VoiceOperations.Models, Unit).models.map { it.id }.toSet())
+                    assertFails { owner.call(VoiceOperations.Select, VoiceSelection(VoiceModelKind.Transcription, "whisper-tiny")) }
                     val pairing = owner.call(Api.Pairing, PairingParams())
                     ordinary = KinuvoClient(address, "ordinary", pairingCode = pairing.code)
                     ordinary.connect()
-                    assertEquals(VoiceSetup(), ordinary.call(Api.VoiceSetup, Unit))
-                    assertFails { ordinary.call(Api.VoiceModels, Unit) }
-                    assertFails { ordinary.call(Api.VoiceLanguage, "en") }
-                    assertFails { ordinary.call(Api.VoiceDownload, "whisper-tiny") }
-                    assertFails { ordinary.call(Api.VoiceCancelDownload, Unit) }
-                    assertFails { ordinary.call(Api.VoiceRemove, "whisper-tiny") }
-                    assertFails { ordinary.call(Api.VoiceSelect, VoiceSelection(VoiceModelKind.Transcription)) }
-                    assertFails { ordinary.call(Api.Transcribe, TranscribeParams("")) }
+                    assertEquals(VoiceSetup(), ordinary.call(VoiceOperations.Setup, Unit))
+                    assertFails { ordinary.call(VoiceOperations.Models, Unit) }
+                    assertFails { ordinary.call(VoiceOperations.Language, "en") }
+                    assertFails { ordinary.call(VoiceOperations.Download, "whisper-tiny") }
+                    assertFails { ordinary.call(VoiceOperations.CancelDownload, Unit) }
+                    assertFails { ordinary.call(VoiceOperations.Remove, "whisper-tiny") }
+                    assertFails { ordinary.call(VoiceOperations.Select, VoiceSelection(VoiceModelKind.Transcription)) }
+                    assertFails { ordinary.call(VoiceOperations.Transcribe, TranscribeParams("")) }
                 } finally { ordinary?.close(); second.close(); owner.close(); server.stop() }
-                val restarted = DownloadedVoice(home)
+                val restarted = DownloadedVoice(home, Sources.system())
                 try { assertEquals("fr", restarted.state().language) } finally { restarted.close(); home.deleteRecursively() }
             }
         }

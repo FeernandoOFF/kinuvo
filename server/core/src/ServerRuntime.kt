@@ -83,13 +83,13 @@ class ServerRuntime(
     /** Held while a live voice call runs, so the host keeps serving it in real time. */
     private val keepAwake: () -> AutoCloseable = { AutoCloseable {} },
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default).also { harness.interactions.scope = it }
+    private val scope = CoroutineScope(SupervisorJob() + harness.sources.dispatchers.default).also { harness.interactions.scope = it }
     val executions = executionRegistry
     private val hub = object : ServerHub {
         override val capabilities: ServerCapabilities get() = this@ServerRuntime.capabilities
         override val scheduling: Boolean get() = this@ServerRuntime.scheduling
         override val sequence: Long get() = seq.load()
-        override fun <T> broadcast(type: EventType<T>, payload: T) = this@ServerRuntime.broadcast(type, payload)
+        override fun <T> broadcast(type: EventStream<T>, payload: T) = this@ServerRuntime.broadcast(type, payload)
         override fun changedCapabilities() = this@ServerRuntime.changedCapabilities()
         override suspend fun notifyVoice(sessionId: SessionId, text: String) {
             clients.block { it.toList() }.filter { it.voiceSessionId == sessionId }.forEach { it.liveCall?.notify(text) }
@@ -290,7 +290,7 @@ class ServerRuntime(
             pending.block { map -> map.values.toList().also { map.clear() } }.forEach { it.completeExceptionally(IllegalStateException("Device disconnected")) }
         }
 
-        override fun <T> offer(type: EventType<T>, payload: T): Boolean = offer(frame(type, payload))
+        override fun <T> offer(type: EventStream<T>, payload: T): Boolean = offer(frame(type, payload))
 
         override fun requireDevice() = requireNotNull(deviceId)
 
@@ -342,10 +342,10 @@ class ServerRuntime(
 
         override fun unwatchScreen(id: String) = screenFrames.remove(id)
 
-        context(_: Raise<VoiceError>, _: Raise<AgentError>)
+        context(_: Raise<VoiceError>)
         override suspend fun startLiveCall(params: LiveCallParams): LiveCallAnswer {
             if (liveCall?.active == true) raise(VoiceError.CallActive)
-            return voiceCalls.start(params, callScope, { offer(frame(Api.LiveCallUpdate, it)) }) { voiceSessionId = params.sessionId; liveCall = it }
+            return voiceCalls.start(params, callScope, { offer(frame(VoiceOperations.CallUpdate, it)) }) { voiceSessionId = params.sessionId; liveCall = it }
         }
 
         override suspend fun liveCallPeer(params: LivePeerParams) { call(params.callId)?.peer(params.state) }
@@ -508,11 +508,11 @@ class ServerRuntime(
                     }
                     return@collect
                 }
-                if (request.method == Api.CancelVoice.name) {
-                    client.outbox.send(respond(request, Api.CancelVoice) { voiceRequests[it.requestId]?.cancelAndJoin() })
+                if (request.method == VoiceOperations.Cancel.name) {
+                    client.outbox.send(respond(request, VoiceOperations.Cancel) { voiceRequests[it.requestId]?.cancelAndJoin() })
                     return@collect
                 }
-                val voice = request.method == Api.Transcribe.name || request.method == Api.Synthesize.name
+                val voice = request.method == VoiceOperations.Transcribe.name || request.method == VoiceOperations.Synthesize.name
                 if (voice && request.id in voiceRequests) {
                     client.outbox.send(request.failure(VoiceError.RequestActive))
                     return@collect
@@ -544,17 +544,17 @@ class ServerRuntime(
 
     private suspend fun handle(r: Frame.Request, client: Client) = routes.dispatch(Call(services, client, r.id), r)
 
-    private fun <T> broadcast(type: EventType<T>, payload: T) {
+    private fun <T> broadcast(type: EventStream<T>, payload: T) {
         val text = frame(type, payload)
         val managementOnly = type.name in setOf(Api.ExecutionCatalogChanged.name, Api.ScreensChanged.name, Api.BrowserChanged.name, Api.ComputersChanged.name)
         clients.block { it.toList() }.filter { !managementOnly || it.authenticated(auth::management) }.forEach { it.offer(text) }
     }
 
-    private fun <T> frame(type: EventType<T>, payload: T): Frame.Event = Frame.Event(type.name, ProtocolJson.encodeToJsonElement(type.payload, payload), seq.incrementAndFetch())
+    private fun <T> frame(type: EventStream<T>, payload: T): Frame.Event = Frame.Event(type.name, ProtocolJson.encodeToJsonElement(type.payload, payload), seq.incrementAndFetch())
 
     companion object {
         /** Methods the runtime answers itself, before any route: the handshake and cancelling a voice request on this connection. */
-        val handledMethods = setOf(Api.Connect.name, Api.CancelVoice.name)
+        val handledMethods = setOf(Api.Connect.name, VoiceOperations.Cancel.name)
 
         private const val OUTBOX_SIZE = 1024
         // Five seconds of 40 ms packets, leaving most of the outbox to other events.

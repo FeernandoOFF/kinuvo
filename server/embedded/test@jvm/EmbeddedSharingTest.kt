@@ -1,5 +1,7 @@
 package kinuvo.server.embedded
 
+import kinuvo.testing.fixedSources
+
 import kinuvo.server.embedded.EmbeddedSharingTestFixture.Fixture
 
 import de.infix.testBalloon.framework.core.testSuite
@@ -44,7 +46,7 @@ private class EmbeddedSharingTestFixture {
             { if (it) tailcatSaved else lanSaved },
             { tailcat, value -> if (tailcat) tailcatSaved = value else lanSaved = value },
             { lanActive = it }, { events += "listen"; 1234 }, { events += "stop" },
-            { value, allowed -> published = value; pairable = allowed })
+            { value, allowed -> published = value; pairable = allowed }, fixedSources().dispatchers.io)
     }
 }
 

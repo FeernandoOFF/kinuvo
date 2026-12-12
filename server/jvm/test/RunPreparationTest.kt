@@ -2,6 +2,8 @@ package kinuvo.server.jvm
 
 import kinuvo.testing.server.inMemoryDatabase
 
+import kinuvo.sources.system
+import kinuvo.sources.Sources
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -73,7 +75,7 @@ private class RunPreparationTestFixture {
     }
     val provider = ProviderFixture()
     suspend fun harness(plugins: List<ServerPlugin> = emptyList(), providers: List<ModelProvider> = listOf(provider)) =
-        AgentRuntime(ServerInstallation.assemble(AgentFiles(Path(home.path)), plugins = plugins, modelProviders = providers, database = inMemoryDatabase), { NativeExecutionFactory(it, { providers.filterIsInstance<ModelSource>() }) })
+        AgentRuntime(ServerInstallation.assemble(AgentFiles(Path(home.path)), plugins = plugins, modelProviders = providers, sources = Sources.system(), database = inMemoryDatabase), { NativeExecutionFactory(it, { providers.filterIsInstance<ModelSource>() }) })
     suspend fun agent(harness: AgentRuntime, tools: List<String> = emptyList()) = harness.store.agents().single().let {
         it.copy(config = it.config.copy(provider = "test", model = "tools", tools = tools))
     }
@@ -109,7 +111,7 @@ val RunPreparationTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
         test("built in plugin tools are reported and disabled groups are absent") {
             with(it) {
-                val harness = harness(listOf(ExecutorPlugin()))
+                val harness = harness(listOf(ExecutorPlugin(Sources.system())))
                 try {
                     val agent = agent(harness, listOf("knowledge", "tasks", "run_code"))
                     val session = harness.newSession(agent)
@@ -124,7 +126,7 @@ val RunPreparationTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
         test("exec inspection reports all tools without starting backend") {
             with(it) {
-                val harness = harness(listOf(ExecPlugin(AgentFiles(Path(home.path)))))
+                val harness = harness(listOf(ExecPlugin(AgentFiles(Path(home.path)), Sources.system())))
                 try {
                     val agent = agent(harness).let { it.copy(config = it.config.copy(exec = "ssh", workspace = listOf("/workspace"))) }
                     val tools = inspect(harness, agent).tools
@@ -162,7 +164,7 @@ val RunPreparationTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": result}), flush=True)
                 """.trimIndent())
                 home.resolve("mcp.json").writeText("""{"mcpServers":{"local":{"command":"/usr/bin/python3","args":["${script.path}"],"excludeTools":["hidden"]}}}""")
-                val harness = harness(listOf(McpPlugin(AgentFiles(Path(home.path)))))
+                val harness = harness(listOf(McpPlugin(AgentFiles(Path(home.path)), Sources.system())))
                 try {
                     val agent = agent(harness)
                     val session = harness.newSession(agent)
@@ -189,7 +191,7 @@ val RunPreparationTest by testSuite(testConfig = TestConfig.testScope(false)) {
             with(it) {
                 val marker = home.resolve("attempts")
                 home.resolve("mcp.json").writeText("""{"mcpServers":{"broken":{"command":"/bin/sh","args":["-c","echo started >> ${marker.path}; exit 3"]}}}""")
-                val harness = harness(listOf(McpPlugin(AgentFiles(Path(home.path)))))
+                val harness = harness(listOf(McpPlugin(AgentFiles(Path(home.path)), Sources.system())))
                 try {
                     val agent = agent(harness)
                     val session = harness.newSession(agent)
@@ -218,7 +220,7 @@ val RunPreparationTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     override suspend fun browse(path: List<String>) = emptyList<SecretEntry>()
                     override suspend fun resolve(uri: String, reason: String): String { secretReads++; error("Must not resolve") }
                 }))
-                val plugin = McpPlugin(AgentFiles(Path(home.path)), secrets)
+                val plugin = McpPlugin(AgentFiles(Path(home.path)), Sources.system(), secrets)
                 val harness = harness(listOf(plugin))
                 try {
                     val agent = agent(harness)
@@ -237,7 +239,7 @@ val RunPreparationTest by testSuite(testConfig = TestConfig.testScope(false)) {
         test("offers what its plugins can set up") {
             with(it) {
                 val files = AgentFiles(Path(home.path))
-                val harness = harness(listOf(ExecPlugin(files), McpPlugin(files), ExecutorPlugin()))
+                val harness = harness(listOf(ExecPlugin(files, Sources.system()), McpPlugin(files, Sources.system()), ExecutorPlugin(Sources.system())))
                 assertTrue(harness.integrations[Integration.Tools].orEmpty().containsAll(listOf("run_code", "memory", "computer")))
                 assertFalse("run_code" in harness(emptyList()).integrations[Integration.Tools].orEmpty())
                 assertEquals(setOf("host", "container", "ssh"), harness.integrations[Integration.Exec])

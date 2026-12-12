@@ -9,7 +9,7 @@ import kinuvo.server.plugin.takeWhole
 import kinuvo.protocol.session.SessionEntry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
@@ -33,7 +33,7 @@ private class Request(val name: String, val args: String, val reply: Completable
  * Runs JavaScript in its own QuickJS runtime with no host access. Tool calls run one at a time on the caller's
  * coroutine, so they emit their events and wait on Approvals like the model's own calls.
  */
-suspend fun runScript(code: String, tools: List<String>, limits: Limits = Limits(), input: JsonElement? = null, call: suspend (String, String) -> SessionEntry.ToolResult): ScriptResult {
+suspend fun runScript(code: String, tools: List<String>, dispatcher: CoroutineDispatcher, limits: Limits = Limits(), input: JsonElement? = null, call: suspend (String, String) -> SessionEntry.ToolResult): ScriptResult {
     require(limits.output in 1..100_000 && limits.calls in 0..1000 && limits.memory > 0 && limits.timeout > Duration.ZERO)
     if (code.length > MAX_TOOL_RESULT) return ScriptResult(null, "", "Script source is too large.")
     val logs = CappedText(limits.output)
@@ -43,7 +43,7 @@ suspend fun runScript(code: String, tools: List<String>, limits: Limits = Limits
     var finished = false
     var calls = 0
     val requests = Channel<Request>(Channel.UNLIMITED)
-    val js = QuickJs.create(Dispatchers.Default.limitedParallelism(1))
+    val js = QuickJs.create(dispatcher.limitedParallelism(1))
     try {
         js.memoryLimit = limits.memory
         js.maxStackSize = 256L * 1024 // quickjs-kt never applies its default; QuickJS's own 1 MiB overflows Linux x64 thread stacks

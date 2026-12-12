@@ -1,5 +1,7 @@
 package kinuvo.plugins.exec
 
+import kinuvo.sources.system
+import kinuvo.sources.Sources
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -37,7 +39,7 @@ val ContainerBackendTest by testSuite(testConfig = TestConfig.testScope(false)) 
                 val ws = temporaryDirectories.create("harness-cws").toFile().canonicalFile
                 File(ws, "host.txt").writeText("from host")
                 val id = "test-${System.nanoTime()}"
-                val backend = ContainerBackend(AgentId(id), listOf(ws), "docker.io/library/debian:stable-slim", network = false, env = mapOf("GREETING" to "hola"))
+                val backend = ContainerBackend(AgentId(id), listOf(ws), "docker.io/library/debian:stable-slim", network = false, env = mapOf("GREETING" to "hola"), io = Sources.system().dispatchers.io)
                 runBlocking {
                     try {
                         val root = backend.roots.single()
@@ -48,7 +50,7 @@ val ContainerBackendTest by testSuite(testConfig = TestConfig.testScope(false)) 
                         val net = backend.run("getent hosts example.com || echo no-network", null, 30.seconds).output
                         assertTrue("no-network" in net, net)
                     } finally {
-                        runProcess(listOf(ContainerBackend.detectRuntime(), "rm", "-f", "kinuvo-$id"), timeout = 60.seconds)
+                        runProcess(Sources.system().dispatchers.io, listOf(ContainerBackend.detectRuntime(), "rm", "-f", "kinuvo-$id"), timeout = 60.seconds)
                     }
                 }
             }

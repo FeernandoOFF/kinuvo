@@ -1,5 +1,7 @@
 package kinuvo.server
 
+import kinuvo.sources.Sources
+import kinuvo.sources.system
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -40,7 +42,7 @@ val ProviderIdTest by testSuite(testConfig = TestConfig.testScope(false)) {
             with(it) {
                 val files = AgentFiles(Path(SystemTemporaryDirectory, "kinuvo-test-${Random.nextLong().toULong().toString(16)}"))
                 try {
-                    val store = FileStore(files)
+                    val store = FileStore(files, Sources.system())
                     val agent = store.agents().single().let { store.saveConfig(it, it.config.copy(provider = "openai")) }
                     val providers = listOf(provider("openai"), provider("custom/openai"))
                     claimShadowedProviders(files, store, providers)

@@ -1,5 +1,6 @@
 package kinuvo.cli
 
+import kinuvo.sources.system
 import com.github.ajalt.clikt.core.CliktError
 import kinuvo.client.KinuvoClient
 import java.io.File
@@ -10,7 +11,7 @@ import kinuvo.protocol.device.DeviceToolKind
 import kotlinx.coroutines.withTimeout
 
 /** Offers the CLI's desktop as a Device through the same protocol as the desktop app. */
-internal class CliComputer(server: JvmServerHost, host: String, port: Int, private val desktop: DesktopComputer = DesktopComputer(File(kinuvoHome().toString()))) : AutoCloseable {
+internal class CliComputer(server: JvmServerHost, host: String, port: Int, private val desktop: DesktopComputer = DesktopComputer(File(kinuvoHome().toString()), server.harness.sources.dispatchers.io)) : AutoCloseable {
     init {
         System.setProperty("java.awt.headless", "true")
         if (!desktop.ready) throw CliktError("Computer use needs an installed cua-driver or a supported desktop platform for automatic download.")

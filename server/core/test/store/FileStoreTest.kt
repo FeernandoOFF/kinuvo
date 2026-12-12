@@ -9,6 +9,9 @@ import kinuvo.server.plugin.exists
 import kinuvo.server.plugin.readText
 import kinuvo.server.plugin.writeAtomically
 import kinuvo.server.TestHome
+import kinuvo.sources.Sources
+import kinuvo.sources.clockOf
+import kinuvo.sources.system
 import kinuvo.harness.builtin.activeHistory
 import kinuvo.protocol.session.SessionEntry
 import kinuvo.protocol.session.withWrittenAt
@@ -28,7 +31,7 @@ import kotlin.random.Random
 
 private class FileStoreTestFixture {
     suspend fun assertMatchesFreshStore(home: TestHome, store: FileStore, ids: List<SessionId>) {
-        val fresh = FileStore(home.files)
+        val fresh = FileStore(home.files, Sources.system())
         assertEquals(fresh.sessions(home.agent.id), store.sessions(home.agent.id))
         ids.forEach {
             assertEquals(fresh.session(home.agent.id, it), store.session(home.agent.id, it))
@@ -44,7 +47,7 @@ val FileStoreTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 with(it.testScope) {
                     val home = TestHome()
                     var now = 100L
-                    val store = FileStore(home.files, { now })
+                    val store = FileStore(home.files, Sources.system().copy(clock = clockOf { now }))
                     val session = store.createSession(home.agent.id, "instructions")
                     val reply = SessionEntry.AssistantMessage("reply", "reply")
                     now = 200L
@@ -53,7 +56,7 @@ val FileStoreTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertEquals(emptyList(), store.appendAll(home.agent.id, session.id, listOf(reply.copy(writtenAt = 999L))))
                     val file = Path(home.files.sessions(home.agent.id), "${session.id}.jsonl")
                     file.appendText("""{"type":"assistant","text":"legacy"}""" + "\n")
-                    val reloaded = FileStore(home.files).entries(home.agent.id, session.id)
+                    val reloaded = FileStore(home.files, Sources.system()).entries(home.agent.id, session.id)
                     assertEquals(listOf(100L, 200L, null), reloaded.map { it.writtenAt })
                 }
             }
@@ -176,13 +179,12 @@ val FileStoreTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 with(it.testScope) {
                     val home = TestHome()
                     val other = home.store.createAgent("other")
-                    val clock = { 1_700_000_000_000L }
                     val suffixes = ArrayDeque(listOf(0x1234, 0x1234, 0x5678, 0x5678, 0x9abc))
                     val random = object : Random() {
                         override fun nextBits(bitCount: Int) = 0
                         override fun nextInt(from: Int, until: Int) = suffixes.removeFirst()
                     }
-                    val store = FileStore(home.files, clock, random)
+                    val store = FileStore(home.files, Sources.system().copy(clock = clockOf { 1_700_000_000_000L }, random = random))
                     val first = store.createSession(other.id, "instructions")
                     val second = store.createSession(home.agent.id, "instructions")
                     val third = store.createSession(home.agent.id, "instructions")
@@ -387,7 +389,7 @@ val FileStoreTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertEquals(1, store.entryCount(agent, id))
                     store.append(agent, id, SessionEntry.UserMessage("next"))
                     store.append(agent, id, SessionEntry.UserMessage("last"))
-                    assertEquals(listOf("no newline", "next", "last"), FileStore(home.files).entries(agent, id).map { (it as SessionEntry.UserMessage).text })
+                    assertEquals(listOf("no newline", "next", "last"), FileStore(home.files, Sources.system()).entries(agent, id).map { (it as SessionEntry.UserMessage).text })
                     assertEquals(3, store.entryCount(agent, id))
                 }
             }
@@ -412,7 +414,7 @@ val FileStoreTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     repeat(3) { store.sessions(home.agent.id) }
                     assertEquals(before, store.transcriptReads)
                     assertEquals(52, store.entryCount(home.agent.id, id))
-                    assertFalse(FileStore(home.files).entries(home.agent.id, id).isEmpty())
+                    assertFalse(FileStore(home.files, Sources.system()).entries(home.agent.id, id).isEmpty())
                 }
             }
         }

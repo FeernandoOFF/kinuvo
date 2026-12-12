@@ -102,9 +102,9 @@ class McpFiles(private val file: Path, private val scope: ConfigScope) {
 }
 
 /** Connects to [server] with its values expanded by [expand], signed in through [auth], and lists the tools it allows. */
-suspend fun testMcp(server: McpServerInfo, expand: suspend (String) -> String, auth: McpAuth? = null, signInScope: String? = null): McpTestResult {
+suspend fun testMcp(server: McpServerInfo, expand: suspend (String) -> String, now: () -> Long, auth: McpAuth? = null, signInScope: String? = null): McpTestResult {
     val connection = try {
-        McpServer(McpConfig.parse(server.name, McpFiles.entry(server), signInScope, expand), auth)
+        McpServer(McpConfig.parse(server.name, McpFiles.entry(server), signInScope, expand), now, auth)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {

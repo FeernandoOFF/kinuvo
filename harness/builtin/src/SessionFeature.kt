@@ -1,5 +1,6 @@
 package kinuvo.harness.builtin
 
+import kinuvo.sources.Sources
 import kinuvo.harness.modelText
 import kinuvo.harness.Agent
 import ai.koog.agents.core.agent.config.AIAgentConfig
@@ -64,6 +65,7 @@ internal class RunSession(
     private val model: AgentModel,
     provider: ToolProvider,
     private val kind: RequestKind,
+    sources: Sources,
     private val contextTokens: Int?,
     private val latestTurnOnly: Boolean,
     val profile: ModelProfile,
@@ -82,7 +84,7 @@ internal class RunSession(
         private set
     val response = StreamResponse { identities[it] }
     val calls get() = response.calls
-    val requests = ModelRequests(agent.config, { if (compressing) RequestKind.Compaction else kind }) {
+    val requests = ModelRequests(agent.config, { if (compressing) RequestKind.Compaction else kind }, sources) {
         append(SessionEntry.Measurement(it))
     }
     private var responseSaved = true
