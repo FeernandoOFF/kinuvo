@@ -80,7 +80,14 @@ enum class SessionStatus { Idle, Running, Waiting }
 
 /** One page of an Agent's Sessions, newest first. The first page includes the [settledCount] of settled non-favorite chats and, for chat listings, all [favorites]. */
 @Serializable
-data class SessionPage(val sessions: List<SessionInfo>, val hasMore: Boolean, val favorites: List<SessionInfo> = emptyList(), val settledCount: Int = 0)
+data class SessionPage(val sessions: List<SessionInfo>, val hasMore: Boolean, val favorites: List<SessionInfo> = emptyList(), val settledCount: Int = 0) {
+    /** This page after [change], a [SessionOperations.Sessions] delta: an existing Session is replaced, a new one comes first. */
+    fun with(change: SessionInfo): SessionPage {
+        val index = sessions.indexOfFirst { it.id == change.id }
+        return copy(sessions = if (index < 0) listOf(change) + sessions else sessions.toMutableList().also { it[index] = change },
+            favorites = favorites.map { if (it.id == change.id) change else it })
+    }
+}
 
 @Serializable
 data class VoiceTurn(val user: Boolean, val text: String)

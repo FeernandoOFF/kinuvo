@@ -51,6 +51,9 @@ data class StopParams(val sessionId: SessionId)
 data class SessionsParams(val agentId: AgentId, val before: SessionId? = null, val limit: Int = 30, val routineId: String? = null)
 
 @Serializable
+data class SessionListParams(val agentId: AgentId, val limit: Int = 30)
+
+@Serializable
 data class SessionParams(val agentId: AgentId, val sessionId: SessionId)
 
 /**

@@ -56,6 +56,8 @@ object SessionOperations : OperationFamily<SessionError>(SessionError, since = 9
     val SetHarnessOption = command("session.setHarnessOption", SetHarnessOptionParams.serializer(), SessionInfo.serializer(), Retry.Idempotent, Management)
     /** A resend of the same decision is already reviewed, so it changes nothing. */
     val ReviewReflection = command("reflection.review", ReviewReflectionParams.serializer(), Unit.serializer(), Retry.Idempotent, Management)
+    /** An Agent's chats: the first page, then each Session as it is created or changes; apply deltas with [SessionPage.with]. */
+    val Sessions = view("sessions.view", SessionListParams.serializer(), SessionPage.serializer(), SessionInfo.serializer(), Device)
 }
 
 object ChatOperations : OperationFamily<SessionError>(SessionError, since = 9) {
