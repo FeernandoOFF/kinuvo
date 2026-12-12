@@ -4,6 +4,10 @@ import de.infix.testBalloon.framework.core.testSuite
 import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.ProtocolVersion
 import kinuvo.protocol.WireErrorCode
+import kinuvo.protocol.board.TaskError
+import kinuvo.protocol.board.TaskOperations
+import kinuvo.protocol.routine.RoutineError
+import kinuvo.protocol.routine.RoutineOperations
 import kinuvo.protocol.knowledge.KnowledgeError
 import kinuvo.protocol.knowledge.KnowledgeOperations
 import kinuvo.protocol.knowledge.KnowledgeChange
@@ -77,6 +81,40 @@ val CatalogTest by testSuite {
         assertEquals(setOf(WireErrorCode.NotFound, WireErrorCode.Conflict, WireErrorCode.InvalidParams),
             listOf(WorkflowError.NotFound("x"), WorkflowError.Conflict("x"), WorkflowError.Invalid("x")).map { it.code }.toSet())
         assertTrue(listOf(WorkflowError.NotFound("x"), WorkflowError.Conflict("x"), WorkflowError.Invalid("x")).all { it.code in WorkflowError.descriptor.codes })
+    }
+
+    test("tasks and routines are declared in order, Device reads apart from management") {
+        assertEquals(
+            listOf("tasks.lists", "tasks.list", "task.create", "task.update", "tasks.settings", "tasks.saveSettings", "tasks.providerLists", "tasks.authorize"),
+            TaskOperations.operations.map { it.name },
+        )
+        assertEquals(listOf("routines.list", "routine.create", "routine.update", "routine.run", "routine.remove"), RoutineOperations.operations.map { it.name })
+        assertTrue((TaskOperations.operations + RoutineOperations.operations).all { it in Catalog.operations })
+        val device = TaskOperations.operations.filter { Capability.Management !in it.capabilities }
+        assertEquals(listOf("tasks.lists", "tasks.list", "task.create", "task.update"), device.map { it.name })
+        assertTrue(device.all { it.capabilities == setOf(Capability.Device) })
+        assertTrue(RoutineOperations.operations.all { it.capabilities == setOf(Capability.Management) })
+    }
+
+    test("tasks and routines mark every command that a resend would repeat") {
+        fun retries(family: OperationFamily<*>) = family.operations.map { it.descriptor }.filter { it.kind == OperationKind.Command }.associate { it.name to it.retry }
+        assertEquals(
+            mapOf("task.create" to Retry.Never, "task.update" to Retry.Never, "tasks.saveSettings" to Retry.Idempotent, "tasks.authorize" to Retry.Never),
+            retries(TaskOperations),
+        )
+        assertEquals(
+            mapOf("routine.create" to Retry.Never, "routine.update" to Retry.Never, "routine.run" to Retry.Never, "routine.remove" to Retry.Idempotent),
+            retries(RoutineOperations),
+        )
+    }
+
+    test("task and routine errors carry the codes their type declares") {
+        val tasks = listOf(TaskError.NoTask("t"), TaskError.NoList("l", listOf("a", "b")), TaskError.NoProvider("p", listOf("local")), TaskError.NoAgent("a"), TaskError.AccessDenied("allow it"), TaskError.NoLists, TaskError.Invalid("why"))
+        assertEquals(TaskError.descriptor.codes, tasks.map { it.code }.toSet())
+        assertEquals("No list 'l'; lists: a, b", tasks[1].message)
+        val routines = listOf(RoutineError.NotFound("r"), RoutineError.NoAgent(kinuvo.protocol.agent.AgentId("a")), RoutineError.NoSession("s"), RoutineError.NoScheduler, RoutineError.Invalid("why"))
+        assertEquals(RoutineError.descriptor.codes, routines.map { it.code }.toSet())
+        assertEquals("No agent 'a'", routines[1].message)
     }
 
     test("artifacts split Device reads and state from Management edits, and declare their retry semantics") {
