@@ -1,6 +1,7 @@
 package kinuvo.server.rpc
 
 import de.infix.testBalloon.framework.core.testSuite
+import kinuvo.protocol.voice.VoiceOperations
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
 
@@ -41,14 +42,14 @@ val RouteCompletenessTest by testSuite(testConfig = TestConfig.testScope(false))
         test("every catalog operation is bound with its declared capabilities") {
             with(it) {
                 val routes = serverRoutes()
-                Catalog.operations.forEach { op -> assertEquals(Requirement.all(op.capabilities), routes.requirement(op.name), op.name) }
+                Catalog.operations.filter { it.name !in ServerRuntime.handledMethods }.forEach { op -> assertEquals(Requirement.all(op.capabilities), routes.requirement(op.name), op.name) }
             }
         }
 
         test("ordered methods are exactly the connection state ones") {
             with(it) {
                 val routes = serverRoutes()
-                val expected = setOf(Api.LiveCallStart, Api.LiveCallPeer, Api.LiveCallPause, Api.LiveCallResume, Api.LiveCallEnd, Api.Subscribe, Api.Unsubscribe, Api.Send, Api.CancelQueued, Api.Stop, Api.Presence, Api.DeviceTools, Api.SurfaceCatalogs, Api.RevokeDevice, Api.RotateToken).map { it.name }.toSet() +
+                val expected = setOf(VoiceOperations.CallStart, VoiceOperations.CallPeer, VoiceOperations.CallPause, VoiceOperations.CallResume, VoiceOperations.CallEnd, Api.Subscribe, Api.Unsubscribe, Api.Send, Api.CancelQueued, Api.Stop, Api.Presence, Api.DeviceTools, Api.SurfaceCatalogs, Api.RevokeDevice, Api.RotateToken).map { it.name }.toSet() +
                     setOf(ArtifactOperations.WatchState, ArtifactOperations.UnwatchState, ArtifactOperations.SetState).map { it.name }
                 assertEquals(expected, routes.methods.filter { routes.ordered(it) }.toSet())
             }

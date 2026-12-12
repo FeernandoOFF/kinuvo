@@ -43,7 +43,7 @@ class ServerSpeech(private val device: SpeechEngine, private val server: Connect
         val epoch = generation
         speech = server.scope.launch {
             try {
-                setup = bounded(15_000, "Loading Server voice settings") { server.call { it.call(Api.VoiceSetup, Unit) } }
+                setup = bounded(15_000, "Loading Server voice settings") { server.call { it.call(VoiceOperations.Setup, Unit) } }
                 if (setup.synthesizer && audio == null) error("This Device cannot play Server voice audio")
                 if (current(epoch)) completion(null)
             } catch (e: CancellationException) { throw e }
@@ -57,7 +57,7 @@ class ServerSpeech(private val device: SpeechEngine, private val server: Connect
         recognition?.cancel()
         recognition = server.scope.launch {
             try {
-                setup = bounded(15_000, "Loading Server voice settings") { server.call { it.call(Api.VoiceSetup, Unit) } }
+                setup = bounded(15_000, "Loading Server voice settings") { server.call { it.call(VoiceOperations.Setup, Unit) } }
                 if (!current(epoch)) return@launch
                 if (setup.synthesizer && audio == null) error("This Device cannot play Server voice audio")
                 if (setup.transcriber) {
@@ -85,7 +85,7 @@ class ServerSpeech(private val device: SpeechEngine, private val server: Connect
                     require(pcm.size <= 960000)
                     val encoded = withContext(audioDispatcher) { Base64.encode(wav(pcm)) }
                     val text = bounded(135_000, "Server transcription") {
-                        server.call { client -> withContext(audioDispatcher) { client.call(Api.Transcribe, TranscribeParams(encoded)) } }
+                        server.call { client -> withContext(audioDispatcher) { client.call(VoiceOperations.Transcribe, TranscribeParams(encoded)) } }
                     }
                     if (listening()) final(text)
                 } catch (e: CancellationException) { throw e }
@@ -110,7 +110,7 @@ class ServerSpeech(private val device: SpeechEngine, private val server: Connect
             try {
                 for (chunk in speechChunks(text)) {
                     val clip = bounded(135_000, "Server synthesis") {
-                        server.call { client -> withContext(audioDispatcher) { client.call(Api.Synthesize, SynthesizeParams(chunk)) } }
+                        server.call { client -> withContext(audioDispatcher) { client.call(VoiceOperations.Synthesize, SynthesizeParams(chunk)) } }
                     }
                     if (!current(epoch) || spokenEpoch != speakingGeneration) return@launch
                     require(clip.base64.length <= 11_184_812)

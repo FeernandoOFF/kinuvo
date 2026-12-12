@@ -1,6 +1,7 @@
 package kinuvo.app.session
 
 import kinuvo.protocol.voice.LivePeerState
+import kinuvo.protocol.voice.VoiceOperations
 import kotlinx.coroutines.flow.StateFlow
 
 /** Microphone and speaker loudness in 0..1. */
@@ -14,7 +15,7 @@ class LiveCallException(message: String, cause: Throwable? = null) : Exception(m
 
 /**
  * The Device's end of a call it holds: one WebRTC connection carrying one audio track each way, with the platform's
- * echo cancellation, noise suppression and gain control. The Server brokers it over [kinuvo.protocol.Api.LiveCallStart]
+ * echo cancellation, noise suppression and gain control. The Server brokers it over [kinuvo.protocol.voice.VoiceOperations.CallStart]
  * and only SDP crosses to it. One peer serves one call; [close] releases the microphone and speaker.
  */
 interface LiveCallPeer {
