@@ -1,5 +1,6 @@
 package kinuvo.server.rpc
 
+import arrow.core.raise.Raise
 import arrow.core.raise.context.raise
 import kinuvo.protocol.Api
 import kinuvo.protocol.artifact.ArtifactError
@@ -11,7 +12,7 @@ internal fun RouteBuilder.artifactRoutes() = with(ArtifactOperations) {
     bind(Get) { server.artifacts.get(it.id) }
     bind(Files) { server.artifacts.files(it.id) }
     bind(ReadFile) { server.artifacts.readFile(it.id, it.path, it.offset, it.length) }
-    bind(Save) { server.artifacts.replace(it.id, it.content) }
+    bind(Save) { invalidAsDeclared { server.artifacts.replace(it.id, it.content) } }
     bind(Delete) { server.artifacts.delete(it.id) }
     // Ordered, so a presenter's quick taps reach the other Devices in the order they were made.
     bind(WatchState, ordered = true) {
@@ -21,6 +22,11 @@ internal fun RouteBuilder.artifactRoutes() = with(ArtifactOperations) {
     bind(UnwatchState, ordered = true) { server.artifacts.states.unwatch(it.id, caller) }
     bind(SetState, ordered = true) {
         if (!server.artifacts.states.watching(it.id, caller)) raise(ArtifactError.NotWatching(it.id))
-        server.artifacts.states.set(it.id, caller, it.state)
+        invalidAsDeclared { server.artifacts.states.set(it.id, caller, it.state) }
     }
 }
+
+/** Artifacts and their states check size limits and designs with `require`, whose messages are written for the user. */
+context(_: Raise<ArtifactError>)
+private inline fun <T> invalidAsDeclared(block: () -> T): T =
+    try { block() } catch (e: IllegalArgumentException) { raise(ArtifactError.Invalid(e.message ?: "Invalid artifact")) }

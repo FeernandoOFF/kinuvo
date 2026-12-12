@@ -83,7 +83,7 @@ val CatalogTest by testSuite {
         assertTrue(ArtifactOperations.operations.all { it in Catalog.operations })
         val descriptors = ArtifactOperations.operations.associate { it.name to it.descriptor }
         descriptors.values.forEach {
-            assertEquals(ErrorTypeDescriptor("artifacts", setOf(WireErrorCode.NotFound, WireErrorCode.Conflict)), it.errors, it.name)
+            assertEquals(ErrorTypeDescriptor("artifacts", setOf(WireErrorCode.NotFound, WireErrorCode.Conflict, WireErrorCode.InvalidParams)), it.errors, it.name)
         }
         assertEquals(setOf("artifact.save", "artifact.delete"), descriptors.filterValues { Capability.Management in it.capabilities }.keys)
         assertEquals(setOf(Capability.Management), descriptors.getValue("artifact.save").capabilities)
@@ -96,8 +96,8 @@ val CatalogTest by testSuite {
             listOf("artifact.save", "artifact.delete", "artifact.state.watch", "artifact.state.unwatch", "artifact.state.set").associateWith { Retry.Never },
             descriptors.filterValues { it.kind == OperationKind.Command }.mapValues { it.value.retry },
         )
-        val errors = listOf(ArtifactError.NotFound("x"), ArtifactError.FileNotFound("x", "y"), ArtifactError.NotWatching("x"))
-        assertEquals(setOf(WireErrorCode.NotFound, WireErrorCode.Conflict), errors.map { it.code }.toSet())
+        val errors = listOf(ArtifactError.NotFound("x"), ArtifactError.FileNotFound("x", "y"), ArtifactError.NotWatching("x"), ArtifactError.Invalid("x"))
+        assertEquals(setOf(WireErrorCode.NotFound, WireErrorCode.Conflict, WireErrorCode.InvalidParams), errors.map { it.code }.toSet())
         assertTrue(errors.all { it.code in ArtifactError.descriptor.codes })
     }
 

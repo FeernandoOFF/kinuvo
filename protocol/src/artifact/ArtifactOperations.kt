@@ -16,8 +16,9 @@ sealed class ArtifactError(override val code: String, override val message: Stri
     data class FileNotFound(val id: String, val path: String) : ArtifactError(WireErrorCode.NotFound, "No file '$path' in '$id'")
     /** The connection hasn't watched the Artifact's state. */
     data class NotWatching(val id: String) : ArtifactError(WireErrorCode.Conflict, "Watch the artifact's state before setting it")
+    data class Invalid(val reason: String) : ArtifactError(WireErrorCode.InvalidParams, reason)
 
-    companion object : ErrorType<ArtifactError>(ArtifactError::class, "artifacts", WireErrorCode.NotFound, WireErrorCode.Conflict)
+    companion object : ErrorType<ArtifactError>(ArtifactError::class, "artifacts", WireErrorCode.NotFound, WireErrorCode.Conflict, WireErrorCode.InvalidParams)
 }
 
 object ArtifactOperations : OperationFamily<ArtifactError>(ArtifactError, since = 9) {
