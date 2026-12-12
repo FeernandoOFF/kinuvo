@@ -102,7 +102,7 @@ val ExternalServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val connection = HarnessConnection("mock", "Mock", ExecutionConnection.Acp(listOf("/usr/bin/env", "python3", script.path)))
                     first.call(Api.SaveHarnessConnection, connection)
                     first.call(Api.RegisterExternalAgent, AgentRegistration(AgentId("external"), "External", "mock", cwd = dir.path))
-                    assertEquals(ExecutionKind.Acp, first.call(Api.Agents, Unit).first { it.id.value == "external" }.executionKind)
+                    assertEquals(ExecutionKind.Acp, first.call(AgentOperations.List, Unit).first { it.id.value == "external" }.executionKind)
                     assertTrue(first.call(Api.ProbeHarnessConnection, connection).readiness.online)
                     val id = first.call(Api.CreateSession, AgentRef(AgentId("external"))).id
                     val owner = BrowserOwner(AgentId("external"))

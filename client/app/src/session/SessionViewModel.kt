@@ -430,7 +430,7 @@ class SessionViewModel(
     private suspend fun resolve() = attempt {
         if (!state.value.resolving) return@attempt
         val requested = route
-        val agents = client.call(Api.Agents, Unit)
+        val agents = client.call(AgentOperations.List, Unit)
         val requestedAgent = agents.firstOrNull { it.id == requested.agentId }
         val agent = requestedAgent ?: agents.firstOrNull()
         val session = when {

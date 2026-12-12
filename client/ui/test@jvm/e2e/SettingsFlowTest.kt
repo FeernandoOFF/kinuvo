@@ -1,5 +1,6 @@
 package kinuvo.ui.e2e
 
+import kinuvo.protocol.agent.AgentOperations
 import kinuvo.protocol.skill.SkillOperations
 import kinuvo.protocol.provider.ProviderOperations
 import de.infix.testBalloon.framework.core.testSuite
@@ -215,12 +216,12 @@ val SettingsFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     requests(Api.Connect, 1)
                     requests(Api.CreateSession, 1)
                     requests(Api.Send, 1)
-                    requests(Api.UpdateAgent, 1)
-                    assertEquals("Renamed", server.spy.params(Api.UpdateAgent).single().name)
+                    requests(AgentOperations.Update, 1)
+                    assertEquals("Renamed", server.spy.params(AgentOperations.Update).single().name)
                     assertEquals("Renamed", server.harness.store.agents().single().name)
                     requests(SkillOperations.Save, 1)
                     assertTrue(server.spy.params(SkillOperations.Save).single().content.contains("Saved instructions"))
-                    requestsAtLeast(Api.ServerRules)
+                    requestsAtLeast(AgentOperations.ServerRules)
                     requestsAtLeast(ProviderOperations.List)
                     requestsAtLeast(Api.ExecutionCatalog)
                     requestsAtLeast(ProviderOperations.DiscoverEndpoint)

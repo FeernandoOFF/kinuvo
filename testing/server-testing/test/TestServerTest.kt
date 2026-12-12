@@ -1,5 +1,6 @@
 package kinuvo.testing.server
 
+import kinuvo.protocol.agent.AgentOperations
 import kinuvo.protocol.provider.ProviderOperations
 import kinuvo.protocol.screen.ScreenOperations
 import de.infix.testBalloon.framework.core.testSuite
@@ -82,7 +83,7 @@ val TestServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                             val client = server.client()
                             val connected = client.connect()
                             assertEquals("Test Server", connected.serverName)
-                            assertEquals(listOf("E2E Agent"), client.call(Api.Agents, Unit).map { it.name })
+                            assertEquals(listOf("E2E Agent"), client.call(AgentOperations.List, Unit).map { it.name })
                             val sessions = client.call(Api.Sessions, SessionsParams(AgentId("e2e"))).sessions
                             assertEquals(listOf("Planning"), sessions.map { it.title })
                             assertEquals(1, server.spy.count(Api.Sessions))
@@ -243,8 +244,8 @@ val TestServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                             val url = server.listen()
                             val client = KinuvoClient(url, "socket-phone", pairingCode = server.pairingCode)
                             client.connect()
-                            assertEquals(listOf("default"), client.call(Api.Agents, Unit).map { it.id.value })
-                            assertEquals(0, server.spy.count(Api.Agents))
+                            assertEquals(listOf("default"), client.call(AgentOperations.List, Unit).map { it.id.value })
+                            assertEquals(0, server.spy.count(AgentOperations.List))
                             client.close()
                         }
                     }

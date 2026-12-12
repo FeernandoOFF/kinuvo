@@ -23,7 +23,9 @@ import kinuvo.protocol.provider.ProviderError
 import kinuvo.protocol.provider.ProviderOperations
 import kinuvo.protocol.screen.ScreenError
 import kinuvo.protocol.screen.ScreenOperations
+import kinuvo.protocol.agent.AgentError
 import kinuvo.protocol.agent.AgentId
+import kinuvo.protocol.agent.AgentOperations
 import kinuvo.protocol.agent.ConfigScope
 import kinuvo.protocol.artifact.ArtifactError
 import kinuvo.protocol.artifact.ArtifactOperations
@@ -119,6 +121,30 @@ val CatalogTest by testSuite {
         assertTrue(errors.all { it.code in SecretError.descriptor.codes })
         assertEquals(setOf("secrets.connect"), descriptors.filterValues { it.sensitive }.keys)
         assertTrue(SecretRefusal.entries.none { it.text.isBlank() })
+    }
+
+    test("agents are read by Devices and managed by Management; creating, deleting and testing are never resent") {
+        assertEquals(
+            listOf("agents.list", "agent.get", "agent.create", "agent.update", "agent.delete", "exec.test", "rules.server", "rules.saveServer"),
+            AgentOperations.operations.map { it.name },
+        )
+        assertTrue(AgentOperations.operations.all { it in Catalog.operations })
+        val descriptors = AgentOperations.operations.associate { it.name to it.descriptor }
+        descriptors.values.forEach {
+            assertEquals(ErrorTypeDescriptor("agents", setOf(WireErrorCode.NotFound, WireErrorCode.Conflict, WireErrorCode.InvalidParams)), it.errors, it.name)
+        }
+        assertEquals(setOf("agents.list", "agent.get"), descriptors.filterValues { it.capabilities == setOf(Capability.Device) }.keys)
+        assertEquals(descriptors.keys - setOf("agents.list", "agent.get"), descriptors.filterValues { it.capabilities == setOf(Capability.Management) }.keys)
+        assertEquals(setOf("agents.list", "agent.get", "rules.server"), descriptors.filterValues { it.kind == OperationKind.Query }.keys)
+        assertEquals(
+            mapOf("agent.create" to Retry.Never, "agent.update" to Retry.Idempotent, "agent.delete" to Retry.Never, "exec.test" to Retry.Never, "rules.saveServer" to Retry.Idempotent),
+            descriptors.filterValues { it.kind == OperationKind.Command }.mapValues { it.value.retry },
+        )
+        val errors = listOf(AgentError.NotFound(AgentId("x")), AgentError.ShellInUse, AgentError.OnlyAgent, AgentError.Running(AgentId("x")), AgentError.ReservedId, AgentError.Conflict("x"), AgentError.Invalid("x"))
+        assertEquals(setOf(WireErrorCode.NotFound, WireErrorCode.Conflict, WireErrorCode.InvalidParams), errors.map { it.code }.toSet())
+        assertTrue(errors.all { it.code in AgentError.descriptor.codes })
+        assertEquals("No agent 'x'", AgentError.NotFound(AgentId("x")).message)
+        assertTrue(descriptors.values.none { it.sensitive })
     }
 
     test("screens are Management operations and none of their commands is resent") {
