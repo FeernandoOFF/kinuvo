@@ -68,7 +68,7 @@ val CliSecretProviderTest by testSuite(testConfig = TestConfig.testScope(false))
                     assertEquals(SecretRefusal.CheckFailed, assertFailsWith<SecretProviderRefused> { provider(timeout).connect("tok") }.refusal)
                     val status = provider(timeout).status()
                     assertEquals(SecretRefusal.CheckFailed.text, status.detail)
-                    assertEquals(false, status.installed)
+                    assertEquals(true, status.installed)
                     assertNull(wrote)
                 }
             }
@@ -79,7 +79,10 @@ val CliSecretProviderTest by testSuite(testConfig = TestConfig.testScope(false))
                 with(it.testScope) {
                     cli.writeText("#!/bin/bash\necho 'broken install' >&2\nexit 3\n")
                     assertEquals(SecretRefusal.CheckFailed, assertFailsWith<SecretProviderRefused> { provider().connect("tok") }.refusal)
-                    assertEquals(SecretRefusal.CheckFailed.text, provider().status().detail)
+                    provider().status().let {
+                        assertEquals(SecretRefusal.CheckFailed.text, it.detail)
+                        assertEquals(true, it.installed, "the token form stays available")
+                    }
                     cli.delete()
                     assertEquals(SecretRefusal.CliMissing, assertFailsWith<SecretProviderRefused> { provider().connect("tok") }.refusal)
                     assertEquals(false, provider().status().installed)

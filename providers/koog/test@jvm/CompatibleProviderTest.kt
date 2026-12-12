@@ -64,7 +64,7 @@ val CompatibleProviderTest by testSuite(testConfig = TestConfig.testScope(false)
                         }
                     }
                     val key = StoredProviderKey("test", "Test", "TEST_KEY", Secrets(), PrivateFile(Path(home.path, "key")), PrivateFile(Path(home.path, "ref")), { mapOf("TEST_KEY" to token) })
-                    val provider = CompatibleProvider("local", ModelProviderConfig(baseUrl = "http://localhost:1234/custom/v1"), keys(files), null, engine, key)
+                    val provider = CompatibleProvider("local", ModelProviderConfig(baseUrl = "http://localhost:1234/custom/v1"), keys(files), null, engine, key = key)
                     try {
                         assertEquals(listOf("another-model", "vendor/local-model"), provider.models().map { it.id })
                         assertEquals(listOf("image", "text"), provider.models().first { it.id == "vendor/local-model" }.output)
@@ -92,7 +92,7 @@ val CompatibleProviderTest by testSuite(testConfig = TestConfig.testScope(false)
             }
         }
 
-        test("model keys never share an account with a password manager's token or another provider's key", testConfig = TestConfig.testScope(true)) {
+        test("model keys live in their own accounts and only move from an account with one possible owner", testConfig = TestConfig.testScope(true)) {
             with(it) {
                 with(it.testScope) {
                     val home = temporaryDirectories.create("koog-token").toFile()
@@ -110,40 +110,63 @@ val CompatibleProviderTest by testSuite(testConfig = TestConfig.testScope(false)
                         bearers += request.headers[HttpHeaders.Authorization]
                         respond("""{"data":[{"id":"m"}]}""", headers = headersOf(HttpHeaders.ContentType, "application/json"))
                     }
-                    fun provider(id: String, required: Boolean = false) = CompatibleProvider(id, ModelProviderConfig(baseUrl = "http://localhost:1/v1", apiKeyRequired = required), keys, null, engine)
-                    suspend fun models(id: String) = provider(id).also { it.models(); it.close() }
+                    fun provider(id: String, configured: Set<String> = setOf(id), required: Boolean = false) =
+                        CompatibleProvider(id, ModelProviderConfig(baseUrl = "http://localhost:1/v1", apiKeyRequired = required), keys, null, engine, configured = configured)
+                    suspend fun models(id: String, configured: Set<String> = setOf(id)) = provider(id, configured).also { it.models(); it.close() }
                     try {
                         account("bitwarden").value = "0.bitwarden-token"
-                        account("1password").value = "ops_onepassword-token"
-                        models("bitwarden"); models("1password")
-                        assertEquals(listOf<String?>(null, null), bearers)
-                        assertEquals("0.bitwarden-token", account("bitwarden").value)
-                        assertEquals("ops_onepassword-token", account("1password").value)
-
-                        bearers.clear()
                         account("custom-bitwarden").value = "0.moved-earlier"
-                        models("custom-bitwarden")
-                        models("bitwarden")
-                        assertEquals(listOf<String?>(null, null), bearers, "a token in another provider's account is never a bearer")
-                        assertEquals("0.moved-earlier", account("custom-bitwarden").value)
+                        models("bitwarden"); models("custom-bitwarden", setOf("bitwarden", "custom-bitwarden"))
+                        assertEquals(listOf<String?>(null, null), bearers, "a password manager's token is never a bearer")
                         assertEquals("0.bitwarden-token", account("bitwarden").value)
-
-                        bearers.clear()
+                        assertEquals("0.moved-earlier", account("custom-bitwarden").value)
                         account("bitwarden").value = null
                         models("bitwarden")
                         assertNull(account("bitwarden").value, "reading a model key never restores a disconnected token")
-                        assertEquals("0.moved-earlier", account("custom-bitwarden").value)
-                        assertEquals(listOf<String?>(null), bearers)
-
-                        bearers.clear()
-                        account("bitwarden").value = "0.new-token"
                         val own = provider("bitwarden", required = true)
                         own.apiKey!!.save("0.valid-model-key")
                         own.models(); own.close()
-                        assertEquals(listOf<String?>("Bearer 0.valid-model-key"), bearers)
-                        assertEquals("0.new-token", account("bitwarden").value)
-                        assertEquals("0.moved-earlier", account("custom-bitwarden").value)
+                        assertEquals("Bearer 0.valid-model-key", bearers.last())
+                        assertEquals("0.valid-model-key", account("model-key_bitwarden").value)
+                        assertNull(account("bitwarden").value)
+
+                        bearers.clear()
+                        account("custom-foo").value = "sk-either"
+                        val both = setOf("foo", "custom-foo")
+                        models("foo", both); models("custom-foo", both)
+                        assertEquals(listOf<String?>(null, null), bearers, "an account two providers could own needs the key entered again")
+                        assertEquals("sk-either", account("custom-foo").value)
+
+                        bearers.clear()
+                        models("foo")
+                        assertEquals(listOf<String?>("Bearer sk-either"), bearers)
+                        assertEquals("sk-either", account("model-key_foo").value)
+                        assertNull(account("custom-foo").value)
+                        account("bar").value = "sk-bare"
+                        models("bar")
+                        assertEquals("Bearer sk-bare", bearers.last())
+                        assertNull(account("bar").value)
+                        assertEquals("sk-bare", account("model-key_bar").value)
                     } finally { home.deleteRecursively() }
+                }
+            }
+        }
+
+        test("providers are built from the config that was validated", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    val home = temporaryDirectories.create("koog-snapshot").toFile()
+                    val files = AgentFiles(Path(home.path))
+                    val options = ModelProviderConfig(baseUrl = "http://localhost:1/v1", apiKeyRequired = false)
+                    var reads = 0
+                    val store = object : kinuvo.server.plugin.CustomProviderStore {
+                        override fun customProviders() = if (reads++ == 0) mapOf("ok" to options) else mapOf("Bad ID" to options)
+                        override fun saveCustomProvider(id: String, options: ModelProviderConfig) {}
+                    }
+                    val providers = compatibleProviders(keys(files), store)
+                    try {
+                        assertEquals(listOf("custom/ok"), providers.modelSources.map { it.id })
+                    } finally { providers.close(); home.deleteRecursively() }
                 }
             }
         }

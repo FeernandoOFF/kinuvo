@@ -48,7 +48,7 @@ abstract class CliSecretProvider(
         val present = try {
             installed()
         } catch (e: SecretProviderRefused) {
-            return status.copy(detail = e.refusal.text)
+            return status.copy(installed = true, detail = e.refusal.text)
         }
         if (!present) return status.copy(detail = "Install $tool on the Server: $install")
         if (stored() == null) return status.copy(installed = true, detail = tokenHelp)
