@@ -1,5 +1,6 @@
 package kinuvo.server
 
+import kinuvo.protocol.agent.AgentError
 import arrow.core.raise.Raise
 import kinuvo.protocol.EventType
 import kinuvo.protocol.device.DeviceToolKind

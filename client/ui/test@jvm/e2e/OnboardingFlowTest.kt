@@ -1,5 +1,6 @@
 package kinuvo.ui.e2e
 
+import kinuvo.protocol.agent.AgentOperations
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -16,7 +17,7 @@ val OnboardingFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
             tap("Set up on this device")
             await(error)
             gone("Starting…")
-            requestsAtLeast(Api.Agents, 2)
+            requestsAtLeast(AgentOperations.List, 2)
             assertScreenshot("retry")
         }
     }

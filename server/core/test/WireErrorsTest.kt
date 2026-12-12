@@ -1,5 +1,7 @@
 package kinuvo.server
 
+import kinuvo.protocol.agent.AgentError
+import kinuvo.protocol.agent.AgentOperations
 import kotlinx.serialization.SerializationException
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
@@ -8,6 +10,11 @@ import de.infix.testBalloon.framework.core.testScope
 import kinuvo.protocol.*
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.agent.AgentRef
+import kinuvo.protocol.agent.CreateAgentParams
+import kinuvo.protocol.agent.TestExecParams
+import kinuvo.protocol.agent.UpdateAgentParams
+import kinuvo.protocol.approval.TrustRules
+import kinuvo.protocol.tool.ToolNames
 import kinuvo.protocol.connection.*
 import kinuvo.protocol.device.*
 import kinuvo.protocol.execution.ExposureGrant
@@ -192,7 +199,7 @@ val WireErrorsTest by testSuite(testConfig = TestConfig.testScope(false)) {
         test("management refusals say why") {
             with(it) {
                 answers(management = false) { ask ->
-                    val refused = ask(Api.ServerRules, Unit).error
+                    val refused = ask(AgentOperations.ServerRules, Unit).error
                     assertEquals(WireErrorCode.Forbidden, refused?.code)
                     assertEquals(WireErrorReason.Management, refused?.reason)
                 }
@@ -202,7 +209,7 @@ val WireErrorsTest by testSuite(testConfig = TestConfig.testScope(false)) {
         test("raised feature errors keep their code and message") {
             with(it) {
                 answers(management = true) { ask ->
-                    val missing = ask(Api.Agent, AgentRef(AgentId("nobody"))).error
+                    val missing = ask(AgentOperations.Get, AgentRef(AgentId("nobody"))).error
                     assertEquals(WireError(WireErrorCode.NotFound, "No agent 'nobody'"), missing)
                     assertNull(missing?.reason)
                     assertEquals(WireError(WireErrorCode.NotFound, "Unknown method nope"), ask(Method("nope", Unit.serializer(), Unit.serializer()), Unit).error)
@@ -422,6 +429,42 @@ val WireErrorsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 assertEquals(Retry.Never, SecretOperations.Connect.retry)
                 assertEquals(Retry.Never, SecretOperations.Disconnect.retry)
                 assertEquals(Retry.Idempotent, SecretOperations.Refresh.retry)
+            }
+        }
+
+        test("agent operations send each declared code, and gate by capability") {
+            with(it) {
+                val agent = AgentId("test")
+                answers(management = false) { ask ->
+                    assertTrue(ask(AgentOperations.List, Unit).ok)
+                    assertTrue(ask(AgentOperations.Get, AgentRef(agent)).ok)
+                    assertEquals(WireError(WireErrorCode.NotFound, "No agent 'nobody'"), ask(AgentOperations.Get, AgentRef(AgentId("nobody"))).error)
+                    listOf(
+                        ask(AgentOperations.Create, CreateAgentParams(AgentId("work"))),
+                        ask(AgentOperations.Update, UpdateAgentParams(agent, name = "x")),
+                        ask(AgentOperations.Delete, AgentRef(agent)),
+                        ask(AgentOperations.TestExec, TestExecParams(agent, "none", emptyList())),
+                        ask(AgentOperations.ServerRules, Unit),
+                        ask(AgentOperations.SaveServerRules, TrustRules()),
+                    ).forEach { response -> assertEquals(WireErrorReason.Management, response.error?.reason) }
+                }
+                answers(management = true) { ask ->
+                    assertEquals(WireError(WireErrorCode.Conflict, "Agent 'test' already exists"), ask(AgentOperations.Create, CreateAgentParams(agent)).error)
+                    assertEquals(WireError(WireErrorCode.NotFound, "No agent 'nobody'"), ask(AgentOperations.Create, CreateAgentParams(AgentId("work"), cloneFrom = AgentId("nobody"))).error)
+                    assertEquals(WireError(WireErrorCode.NotFound, "No agent 'nobody'"), ask(AgentOperations.Update, UpdateAgentParams(AgentId("nobody"), name = "x")).error)
+                    assertEquals(WireError(WireErrorCode.NotFound, "No agent 'nobody'"), ask(AgentOperations.Delete, AgentRef(AgentId("nobody"))).error)
+                    assertEquals(WireError(WireErrorCode.NotFound, "No agent 'nobody'"), ask(AgentOperations.TestExec, TestExecParams(AgentId("nobody"), "none", emptyList())).error)
+                    assertEquals(WireError(WireErrorCode.Conflict, "Can't delete the only Agent"), ask(AgentOperations.Delete, AgentRef(agent)).error)
+                    assertEquals(WireError(WireErrorCode.InvalidParams, "No model provider 'nope'"), ask(AgentOperations.Update, UpdateAgentParams(agent, provider = "nope", model = "m")).error)
+                    assertEquals(WireErrorCode.InvalidParams, ask(AgentOperations.Update, UpdateAgentParams(agent, approvals = "reckless")).error?.code)
+                    assertTrue(ask(AgentOperations.Update, UpdateAgentParams(agent, approvals = "reckless")).error?.message.orEmpty().startsWith("approvals must be one of"))
+                    assertEquals(WireError(WireErrorCode.InvalidParams, "tools must be among ${ToolNames.OPTIONAL.joinToString()}"), ask(AgentOperations.Update, UpdateAgentParams(agent, tools = listOf("teleport"))).error)
+                    assertTrue(ask(AgentOperations.ServerRules, Unit).ok)
+                    assertTrue(ask(AgentOperations.SaveServerRules, TrustRules()).ok)
+                }
+                answers(management = true, link = true) { ask ->
+                    assertEquals(WireError(WireErrorCode.Forbidden, "Execution link does not allow this operation"), ask(AgentOperations.List, Unit).error)
+                }
             }
         }
 

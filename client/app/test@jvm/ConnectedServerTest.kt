@@ -132,7 +132,7 @@ private class ConnectedServerTestFixture {
                     presences.send(ProtocolJson.decodeFromJsonElement(Api.Presence.params, request.params))
                     reply(request, Api.Presence, Unit)
                 }
-                Api.Agents.name -> reply(request, Api.Agents, listOf(AgentInfo(AgentId("agent"), name, "none")))
+                AgentOperations.List.name -> reply(request, AgentOperations.List, listOf(AgentInfo(AgentId("agent"), name, "none")))
                 Api.Models.name -> { reply(request, Api.Models, ModelsCatalog()); modelsLoaded.send(Unit) }
                 Api.Capabilities.name -> if (capabilities != null) reply(request, Api.Capabilities, capabilities)
                     else frames.send(Frame.Response(request.id, false, error = WireError(WireErrorCode.Internal, "Unsupported in test: ${request.method}")))
@@ -159,8 +159,8 @@ private class ConnectedServerTestFixture {
                 }
                 Api.Send.name -> reply(request, Api.Send, SendResult(SessionId("new"), RunId("run"), "message"))
                 Api.CreateSession.name -> reply(request, Api.CreateSession, SessionInfo(SessionId("new"), AgentId("agent"), name))
-                Api.Agent.name -> reply(request, Api.Agent, details())
-                Api.UpdateAgent.name -> reply(request, Api.UpdateAgent, details())
+                AgentOperations.Get.name -> reply(request, AgentOperations.Get, details())
+                AgentOperations.Update.name -> reply(request, AgentOperations.Update, details())
                 Api.SaveSkill.name -> reply(request, Api.SaveSkill, SkillInfo("skill", "", scope = ConfigScope.Agent))
                 Api.Skills.name -> reply(request, Api.Skills, emptyList())
                 Api.McpServers.name -> reply(request, Api.McpServers, emptyList())
@@ -608,12 +608,12 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
         test("pending config mutations cannot edit or request followups on the new server") {
             with(it) {
                 withOwner { owner, _, _ ->
-                    for (method in listOf(Api.UpdateAgent.name, Api.SaveSkill.name)) {
+                    for (method in listOf(AgentOperations.Update.name, Api.SaveSkill.name)) {
                         val a = Script("A")
                         connect(owner, a)
                         a.hold(method)
                         val mutation = CoroutineScope(currentCoroutineContext()).async {
-                            if (method == Api.UpdateAgent.name) owner.config.updateAgent(UpdateAgentParams(AgentId("agent"), name = "changed"))
+                            if (method == AgentOperations.Update.name) owner.config.updateAgent(UpdateAgentParams(AgentId("agent"), name = "changed"))
                             else owner.config.saveSkill(SaveSkillParams(AgentId("agent"), "skill", "body", ConfigScope.Agent))
                         }
                         a.blocked.receive()
@@ -734,7 +734,7 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val vm = SettingsViewModel(owner.routines, owner.config, AppSchemeBrowser {}, Route.Settings(AgentId("agent")))
                     store().put("settings", vm)
                     vm.loadModels().join()
-                    first.ignore(Api.SaveServerRules.name)
+                    first.ignore(AgentOperations.SaveServerRules.name)
                     val saving = vm.saveServerRules(TrustRules())
                     first.blocked.receive()
                     first.disconnect()
@@ -746,7 +746,7 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
                     vm.saveServerRules(TrustRules()).join()
                     val errors = vm.state.value.errors
-                    assertEquals(listOf("Unsupported in test: ${Api.SaveServerRules.name}"), errors)
+                    assertEquals(listOf("Unsupported in test: ${AgentOperations.SaveServerRules.name}"), errors)
                     second.disconnect()
                     third.modelsLoaded.receive()
                     vm.loadModels().join()

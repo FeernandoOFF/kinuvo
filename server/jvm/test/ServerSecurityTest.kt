@@ -1,5 +1,6 @@
 package kinuvo.server.jvm
 
+import kinuvo.protocol.agent.AgentOperations
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -89,7 +90,7 @@ val ServerSecurityTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     withTimeout(5_000) { rotated.await() }
                     assertEquals(replacement, client.lastConnect?.token)
                     assertFalse(auth.valid(token))
-                    assertTrue(client.call(Api.Agents, Unit).isNotEmpty())
+                    assertTrue(client.call(AgentOperations.List, Unit).isNotEmpty())
                 } finally { release.countDown(); client.close(); serving.cancelAndJoin(); runtime.close() }
             }
         }
@@ -137,7 +138,7 @@ val ServerSecurityTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val code = owner.call(Api.Pairing, PairingParams())
                     ordinary = KinuvoClient("ws://127.0.0.1:$port/ws", "ordinary", pairingCode = code.code)
                     assertFalse(ordinary.connect().management)
-                    assertTrue(ordinary.call(Api.Agents, Unit).isNotEmpty())
+                    assertTrue(ordinary.call(AgentOperations.List, Unit).isNotEmpty())
                     assertFails { ordinary.call(Api.Pairing, PairingParams(management = true)) }
                     assertFails { ordinary.call(Api.Respond, RespondParams(SessionId("missing"), InteractionId("missing"), InteractionAnswer.Approval(ApprovalDecision.AllowOnce))) }
                     assertFails { ordinary.call(Api.LoginProvider, ProviderRef("codex")) }
@@ -233,9 +234,9 @@ val ServerSecurityTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     socket.send(WsFrame.Text(ProtocolJson.encodeToString(Frame.serializer(), Frame.Request("auth", Api.Connect.name,
                         ProtocolJson.encodeToJsonElement(ConnectParams.serializer(), ConnectParams("owner", token = server.auth.sessionToken()))))))
                     assertTrue((ProtocolJson.decodeFromString(Frame.serializer(), (socket.incoming.receive() as WsFrame.Text).readText()) as Frame.Response).ok)
-                    socket.send(WsFrame.Text(ProtocolJson.encodeToString(Frame.serializer(), Frame.Request("one", Api.Agents.name))))
+                    socket.send(WsFrame.Text(ProtocolJson.encodeToString(Frame.serializer(), Frame.Request("one", AgentOperations.List.name))))
                     socket.incoming.receive()
-                    socket.send(WsFrame.Text(ProtocolJson.encodeToString(Frame.serializer(), Frame.Request("two", Api.Agents.name))))
+                    socket.send(WsFrame.Text(ProtocolJson.encodeToString(Frame.serializer(), Frame.Request("two", AgentOperations.List.name))))
                     socket.awaitClosed()
                     Unit
                 } finally { http.close(); server.stop() }
@@ -343,7 +344,7 @@ val ServerSecurityTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertEquals(HttpStatusCode.Unauthorized, replay.status)
                     server.auth.revoke(id)
                     assertFalse(server.auth.valid(replacement))
-                    reconnected.sendUnlessClosed(WsFrame.Text(ProtocolJson.encodeToString(Frame.serializer(), Frame.Request("revoked", Api.Agents.name))))
+                    reconnected.sendUnlessClosed(WsFrame.Text(ProtocolJson.encodeToString(Frame.serializer(), Frame.Request("revoked", AgentOperations.List.name))))
                     reconnected.awaitClosed()
                     Unit
                 } finally { http.close(); server.stop() }

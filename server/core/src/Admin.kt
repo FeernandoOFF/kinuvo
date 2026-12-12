@@ -1,6 +1,7 @@
 package kinuvo.server
 
 import arrow.core.raise.Raise
+import arrow.core.raise.context.ensure
 import arrow.core.raise.context.raise
 
 import kinuvo.harness.Agent
@@ -36,7 +37,9 @@ class Admin(private val harness: AgentRuntime, private val runs: Runs, private v
 
     context(_: Raise<AgentError>)
     suspend fun create(p: CreateAgentParams): AgentInfo = lock.withLock {
-        val agent = store.createAgent(p.agentId.value, p.cloneFrom?.let { agent(it) })
+        ensure(store.agents().none { it.id == p.agentId }) { AgentError.Conflict("Agent '${p.agentId}' already exists") }
+        val source = p.cloneFrom?.let { agent(it) }
+        val agent = invalid { store.createAgent(p.agentId.value, source) }
         runs.reopen(agent.id)
         p.name?.let { name -> docs.update(agent.id, AgentDoc.Identity) { titled(it, name) } }
         onAgentsChanged(agents())
@@ -48,11 +51,14 @@ class Admin(private val harness: AgentRuntime, private val runs: Runs, private v
         val agent = agent(p.agentId)
         val before = agent.info()
         val old = agent.config
-        p.provider?.let { harness.requireModelProvider(it); require(!p.model.isNullOrBlank() || harness.providerId(it) == harness.providerId(old.provider)) { "Choose a model with its provider" } }
-        p.approvals?.let { require(it in Tolerance.ids) { "approvals must be one of ${Tolerance.ids.joinToString()}" } }
+        p.provider?.let {
+            invalid { harness.requireModelProvider(it) }
+            ensure(!p.model.isNullOrBlank() || harness.providerId(it) == harness.providerId(old.provider)) { AgentError.Invalid("Choose a model with its provider") }
+        }
+        p.approvals?.let { ensure(it in Tolerance.ids) { AgentError.Invalid("approvals must be one of ${Tolerance.ids.joinToString()}") } }
         // A tool this Server no longer has may linger in the config; it doesn't block changes and is dropped on save.
-        p.tools?.let { tools -> require(tools.all { it in TOOLS || it in old.tools }) { "tools must be among ${TOOLS.joinToString()}" } }
-        p.exec?.takeIf { it != old.exec }?.let(::requireExec)
+        p.tools?.let { tools -> ensure(tools.all { it in TOOLS || it in old.tools }) { AgentError.Invalid("tools must be among ${TOOLS.joinToString()}") } }
+        p.exec?.takeIf { it != old.exec }?.let { invalid { requireExec(it) } }
         val config = old.copy(
             avatar = p.avatar ?: old.avatar,
             provider = harness.providerId(p.provider ?: old.provider),
@@ -150,6 +156,11 @@ class Admin(private val harness: AgentRuntime, private val runs: Runs, private v
         val scope = p.scope ?: skills(agent).firstOrNull { it.name == p.name }?.scope ?: raise(SkillError.NotFound(p.name))
         if (!harness.skills.delete(agent, scope, p.name)) raise(SkillError.NotInScope(p.name, scope.name.lowercase()))
     }
+
+    /** Runs [block], whose `require` failures are the caller's: a setting or ID the Server can't accept. */
+    context(_: Raise<AgentError>)
+    private inline fun <T> invalid(block: () -> T): T =
+        try { block() } catch (e: IllegalArgumentException) { raise(AgentError.Invalid(e.message ?: "Invalid request")) }
 
     private fun requireExec(mode: String) = require(mode == ExecModes.NONE || harness.integrations[Integration.Exec].orEmpty().contains(mode)) {
         "This Server can't run a shell on '$mode'"

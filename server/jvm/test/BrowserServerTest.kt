@@ -115,7 +115,7 @@ val BrowserServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     client = KinuvoClient(address, "Paired Browser proof", pairingCode = pairingCode)
                     val pairedToken = client.connect().token
                     assertTrue(ServerFeature.Browser in client.lastConnect!!.capabilities.features)
-                    val agent = client.call(Api.Agents, Unit).first()
+                    val agent = client.call(AgentOperations.List, Unit).first()
                     val session = client.call(Api.CreateSession, AgentRef(agent.id))
                     val owner = BrowserOwner(agent.id)
                     val opened = client.call(ScreenOperations.Open, ScreenOpen(owner))
@@ -160,7 +160,7 @@ val BrowserServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertEquals(1, client.call(ScreenOperations.Input, input).applied)
                     assertFailsWith<IllegalStateException> { client.call(ScreenOperations.Input, input) }
                     // Responses use the durable lane even while a viewer stops drawing.
-                    repeat(20) { assertTrue(client.call(Api.Agents, Unit).isNotEmpty()) }
+                    repeat(20) { assertTrue(client.call(AgentOperations.List, Unit).isNotEmpty()) }
                     watching.cancelAndJoin()
                     client.close()
                     client = KinuvoClient(address, "Browser proof reconnect", token = pairedToken)

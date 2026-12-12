@@ -177,17 +177,8 @@ object Api {
     val PairedDevices = Method("devices.list", Unit.serializer(), ListSerializer(PairedDeviceInfo.serializer()))
     /** Unpairs a Device, closing its connections; a Device may revoke itself. */
     val RevokeDevice = Method("devices.revoke", DeviceRef.serializer(), Unit.serializer())
-    val Agents = Method("agents.list", Unit.serializer(), ListSerializer(AgentInfo.serializer()))
-    val Agent = Method("agent.get", AgentRef.serializer(), AgentDetails.serializer())
-    val CreateAgent = Method("agent.create", CreateAgentParams.serializer(), AgentInfo.serializer())
-    val UpdateAgent = Method("agent.update", UpdateAgentParams.serializer(), AgentDetails.serializer())
-    val TestExec = Method("exec.test", TestExecParams.serializer(), ExecTestResult.serializer())
-    /** Trust and Deny rules every Agent follows; a Server Deny rule wins over an Agent's Trust rule. */
     val ImageModel = Method("models.image", Unit.serializer(), ProviderModelRef.serializer().nullable)
     val SaveImageModel = Method("models.saveImage", ProviderModelRef.serializer().nullable, ProviderModelRef.serializer().nullable)
-    val ServerRules = Method("rules.server", Unit.serializer(), TrustRules.serializer())
-    val SaveServerRules = Method("rules.saveServer", TrustRules.serializer(), TrustRules.serializer())
-    val DeleteAgent = Method("agent.delete", AgentRef.serializer(), Unit.serializer())
     val Sessions = Method("sessions.list", SessionsParams.serializer(), SessionPage.serializer())
     /** Every Skill the Agent can see, including shadowed ones (not [SkillInfo.active]). */
     val Skills = Method("skills.list", AgentRef.serializer(), ListSerializer(SkillInfo.serializer()))

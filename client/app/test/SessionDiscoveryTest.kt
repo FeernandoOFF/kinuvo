@@ -39,7 +39,7 @@ val SessionDiscoveryTest by testSuite(testConfig = TestConfig.testScope(false)) 
                     if (frame !is Frame.Request) return
                     val payload = when (frame.method) {
                         Api.Connect.name -> ProtocolJson.encodeToJsonElement(ConnectResult("token", "Server", capabilities = ServerCapabilities("server"), management = true))
-                        Api.Agents.name -> ProtocolJson.encodeToJsonElement(Api.Agents.result, listOf(AgentInfo(agent, "Agent", "model")))
+                        AgentOperations.List.name -> ProtocolJson.encodeToJsonElement(AgentOperations.List.result, listOf(AgentInfo(agent, "Agent", "model")))
                         Api.CreateSession.name, Api.Session.name -> ProtocolJson.encodeToJsonElement(SessionInfo(session, agent, "Chat"))
                         Api.Send.name -> {
                             sent += ProtocolJson.decodeFromJsonElement(Api.Send.params, frame.params)

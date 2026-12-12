@@ -1,5 +1,6 @@
 package kinuvo.server
 
+import kinuvo.protocol.agent.AgentError
 import kinuvo.harness.Agent
 import kinuvo.harness.AgentDoc
 import kinuvo.server.plugin.PluginTools

@@ -1,5 +1,6 @@
 package kinuvo.client
 
+import kinuvo.protocol.agent.AgentOperations
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -35,7 +36,7 @@ val RequestLimitTest by testSuite(testConfig = TestConfig.testScope(false)) {
         try {
             withTimeout(5_000) {
                 client.connect()
-                val calls = List(20) { async { client.call(Api.Agents, Unit) } }
+                val calls = List(20) { async { client.call(AgentOperations.List, Unit) } }
                 while (calls.any { !it.isCompleted }) {
                     delay(10)
                     val answer = synchronized(held) { held.toList().also { held.clear(); open -= it.size } }
