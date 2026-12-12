@@ -6,10 +6,8 @@ import kinuvo.sources.Sources
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
-
 import kinuvo.testing.harness.TemporaryDirectories
 import kinuvo.testing.harness.*
-
 import ai.koog.prompt.streaming.StreamFrame
 import kinuvo.client.KinuvoClient
 import kinuvo.providers.codex.CodexAuth
@@ -122,7 +120,7 @@ val NotificationsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val sessionId = phone.call(SessionOperations.Create, AgentRef(AgentId("default"))).id
                     phone.call(SessionOperations.Subscribe, SubscribeParams(AgentId("default"), sessionId))
                     suspend fun turn() = coroutineScope {
-                        val idle = async(start = CoroutineStart.UNDISPATCHED) { phone.events(Api.SessionChanged).filter { it.id == sessionId && it.status == SessionStatus.Idle }.first() }
+                        val idle = async(start = CoroutineStart.UNDISPATCHED) { phone.events(SessionOperations.SessionChanged).filter { it.id == sessionId && it.status == SessionStatus.Idle }.first() }
                         phone.call(ChatOperations.Send, SendParams(AgentId("default"), sessionId, "hi"))
                         withTimeout(10_000) { idle.await() }
                     }

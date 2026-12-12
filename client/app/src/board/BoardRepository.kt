@@ -2,7 +2,6 @@ package kinuvo.app.board
 
 import kinuvo.client.userMessage
 import kinuvo.app.connection.*
-
 import kinuvo.client.KinuvoClient
 import kinuvo.protocol.*
 import kinuvo.protocol.board.*
@@ -27,7 +26,7 @@ class BoardRepository(private val notifications: Notifications, internal val con
         attached?.cancel()
         attached = scope.launch {
             launch {
-                client.events(Api.TaskChanged).collect { task ->
+                client.events(TaskOperations.TaskChanged).collect { task ->
                     val old = state.value.tasks?.firstOrNull { it.id == task.id }
                     if (task.status == TaskStatus.Waiting && old?.status != TaskStatus.Waiting) notifications.post(Notice.TaskWaiting(task))
                     state.update { b -> b.copy(tasks = b.tasks?.let { all -> if (old == null) all + task else all.map { if (it.id == task.id) task else it } }) }

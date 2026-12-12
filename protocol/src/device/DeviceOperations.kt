@@ -44,4 +44,6 @@ object DeviceOperations : OperationFamily<DeviceError>(DeviceError, since = 9) {
     val Presence = command("client.presence", PresenceParams.serializer(), Unit.serializer(), Retry.Idempotent)
     /** Sent by the Server to a Device offering tools; the Device answers in the background too. */
     val Read = deviceCall("device.read", DeviceToolRequest.serializer(), DeviceToolResult.serializer(), Device)
+    /** A Device paired, was revoked, connected, disconnected or changed its tools. */
+    val DevicesChanged = event("devices.changed", Unit.serializer(), Device)
 }

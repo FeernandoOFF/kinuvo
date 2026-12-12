@@ -3,7 +3,6 @@ package kinuvo.app.artifacts
 import kinuvo.client.userMessage
 import kinuvo.app.connection.*
 import kinuvo.app.navigation.*
-
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kinuvo.client.ConnectionState
@@ -74,9 +73,9 @@ class ArtifactsViewModel(route: Route.Artifacts, private val owner: ConnectedSer
     init {
         owner.bind(viewModelScope, client)
         viewModelScope.launch { client.state.collect { if (it is ConnectionState.Connected) { load(); watched?.let(::watch) } } }
-        viewModelScope.launch { client.events(Api.ArtifactChanged).collect { load() } }
+        viewModelScope.launch { client.events(ArtifactOperations.ArtifactChanged).collect { load() } }
         viewModelScope.launch {
-            client.events(Api.ArtifactStateChanged).collect { change ->
+            client.events(ArtifactOperations.ArtifactStateChanged).collect { change ->
                 if (change.id != watched) return@collect
                 deckPosition(change.state)?.let { remote = it; pageCommands.tryEmit(deckApply(it)) }
             }

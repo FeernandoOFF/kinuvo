@@ -5,7 +5,6 @@ import kinuvo.sources.Sources
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
-
 import kinuvo.testing.harness.TemporaryDirectories
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -145,7 +144,7 @@ val BrowserServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertFailsWith<IllegalStateException> { ordinary.call(ScreenOperations.Control, ScreenControlRequest(ref, initial.control.generation, false)) }
                     val images = kotlinx.coroutines.channels.Channel<ScreenFrame>(kotlinx.coroutines.channels.Channel.UNLIMITED)
                     val viewingClient = client
-                    val watching = launch(start = CoroutineStart.UNDISPATCHED) { viewingClient.events(Api.ScreenFrame).collect { images.send(it) } }
+                    val watching = launch(start = CoroutineStart.UNDISPATCHED) { viewingClient.events(ScreenOperations.ScreenFrame).collect { images.send(it) } }
                     val subscription = client.call(ScreenOperations.Watch, ScreenWatch(ref))
                     val image = withTimeout(15_000) { images.receive() }
                     assertEquals(subscription.epoch, image.epoch)

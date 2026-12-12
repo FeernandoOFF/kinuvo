@@ -3,8 +3,6 @@ package kinuvo.testing.server
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
-
-import kinuvo.protocol.Api
 import kinuvo.protocol.artifact.ArtifactOperations
 import kinuvo.protocol.artifact.ArtifactRef
 import kinuvo.protocol.artifact.ArtifactState
@@ -38,8 +36,8 @@ val ArtifactStateTest by testSuite(testConfig = TestConfig.testScope(false)) {
                             val scope = CoroutineScope(Dispatchers.Default)
                             val onDesktop = mutableListOf<ArtifactState>()
                             val onPhone = mutableListOf<ArtifactState>()
-                            desktop.events(Api.ArtifactStateChanged).onEach { onDesktop += it }.launchIn(scope)
-                            phone.events(Api.ArtifactStateChanged).onEach { onPhone += it }.launchIn(scope)
+                            desktop.events(ArtifactOperations.ArtifactStateChanged).onEach { onDesktop += it }.launchIn(scope)
+                            phone.events(ArtifactOperations.ArtifactStateChanged).onEach { onPhone += it }.launchIn(scope)
 
                             assertEquals(ArtifactState(deck.id), desktop.call(ArtifactOperations.WatchState, ArtifactRef(deck.id)))
                             assertFailsWith<Exception> { phone.call(ArtifactOperations.SetState, ArtifactStateSet(deck.id, slide(9))) }

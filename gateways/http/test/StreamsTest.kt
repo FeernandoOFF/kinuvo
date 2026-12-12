@@ -1,5 +1,6 @@
 package kinuvo.gateways.http
 
+import kinuvo.protocol.screen.ScreenOperations
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
 import de.infix.testBalloon.framework.core.testSuite
@@ -7,7 +8,6 @@ import io.ktor.utils.io.ByteChannel
 import io.ktor.utils.io.readRemaining
 import io.ktor.utils.io.readUTF8Line
 import io.ktor.utils.io.ByteWriteChannel
-import kinuvo.protocol.Api
 import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.WireError
 import kinuvo.protocol.WireErrorCode
@@ -317,7 +317,7 @@ val StreamsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             val streams = streams(runtime)
             val first = assertNotNull(streams.attach(credential, emptyList(), null))
             streams.detach(first)
-            fun frame(subscription: String) = ServerEvent(Api.ScreenFrame.name, JsonObject(mapOf("subscription" to JsonPrimitive(subscription))))
+            fun frame(subscription: String) = ServerEvent(ScreenOperations.ScreenFrame.name, JsonObject(mapOf("subscription" to JsonPrimitive(subscription))))
             listOf(frame("s1"), frame("s2"), ServerEvent("session.update", JsonPrimitive(1)), frame("s1")).forEach(runtime::publish)
             runCurrent()
             val resumed = assertNotNull(streams.attach(credential, emptyList(), StreamPosition("stream", 0)))
@@ -332,12 +332,12 @@ val StreamsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             streams.detach(assertNotNull(streams.attach(credential, emptyList(), null)))
             fun subscription(id: String) = JsonObject(mapOf("subscription" to JsonPrimitive(id), "image" to JsonPrimitive("x".repeat(LARGE))))
             repeat(100) { cycle ->
-                runtime.publish(ServerEvent(Api.ScreenFrame.name, subscription("s$cycle")))
-                runtime.publish(ServerEvent(Api.ScreenStatus.name, JsonObject(mapOf("subscription" to JsonPrimitive("s$cycle")))))
+                runtime.publish(ServerEvent(ScreenOperations.ScreenFrame.name, subscription("s$cycle")))
+                runtime.publish(ServerEvent(ScreenOperations.ScreenStatus.name, JsonObject(mapOf("subscription" to JsonPrimitive("s$cycle")))))
             }
             runCurrent()
             val resumed = assertNotNull(streams.attach(credential, emptyList(), StreamPosition("stream", 0)))
-            assertTrue(resumed.replay.none { it.data.contains("\"${Api.ScreenFrame.name}\"") }, "no ended subscription's frame is retained")
+            assertTrue(resumed.replay.none { it.data.contains("\"${ScreenOperations.ScreenFrame.name}\"") }, "no ended subscription's frame is retained")
             assertEquals(100, resumed.replay.size)
         }
     }
@@ -347,7 +347,7 @@ val StreamsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             val runtime = ScriptedRuntime()
             val streams = streams(runtime, StreamLimits(heartbeat = 1.days, screenBytes = 3L * LARGE))
             streams.detach(assertNotNull(streams.attach(credential, emptyList(), null)))
-            fun frame(id: String) = ServerEvent(Api.ScreenFrame.name, JsonObject(mapOf("subscription" to JsonPrimitive(id), "image" to JsonPrimitive("x".repeat(LARGE)))))
+            fun frame(id: String) = ServerEvent(ScreenOperations.ScreenFrame.name, JsonObject(mapOf("subscription" to JsonPrimitive(id), "image" to JsonPrimitive("x".repeat(LARGE)))))
             runtime.publish(ServerEvent("session.update", JsonPrimitive(1)))
             (1..4).forEach { runtime.publish(frame("s$it")) }
             runCurrent()
@@ -366,7 +366,7 @@ val StreamsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             val streams = streams(runtime, StreamLimits(heartbeat = 1.days, screenBytes = 180))
             val connection = assertNotNull(streams.attach(credential, emptyList(), null))
             val status = JsonObject(mapOf("subscription" to JsonPrimitive("s1"), "message" to JsonPrimitive("é".repeat(60))))
-            runtime.publish(ServerEvent(Api.ScreenStatus.name, status))
+            runtime.publish(ServerEvent(ScreenOperations.ScreenStatus.name, status))
             runCurrent()
             val sent = connection.live.receive()
             assertEquals(1L, sent.sequence)

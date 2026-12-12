@@ -3,7 +3,6 @@ package kinuvo.testing.server
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
-
 import kotlin.time.Duration.Companion.seconds
 import kinuvo.testing.harness.awaitValue
 import kinuvo.testing.harness.awaitCondition
@@ -14,7 +13,6 @@ import io.ktor.websocket.Frame as WebSocketFrame
 import io.ktor.websocket.close
 import io.ktor.websocket.readText
 import kinuvo.client.KinuvoClient
-import kinuvo.protocol.Api
 import kinuvo.protocol.Frame
 import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.agent.AgentId
@@ -26,6 +24,7 @@ import kinuvo.protocol.approval.QuestionKind
 import kinuvo.protocol.approval.RespondParams
 import kinuvo.protocol.approval.Risk
 import kinuvo.protocol.connection.ConnectParams
+import kinuvo.protocol.connection.ConnectionOperations
 import kinuvo.protocol.execution.*
 import kinuvo.protocol.session.*
 import kotlinx.coroutines.CompletableDeferred
@@ -172,7 +171,7 @@ val SessionLogPathTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     }
                 }
                 val connect = ConnectParams("legacy", pairingCode = server.pairingCode)
-                assertTrue(request("1", Api.Connect.name, ProtocolJson.encodeToJsonElement(ConnectParams.serializer(), connect)).ok)
+                assertTrue(request("1", ConnectionOperations.Connect.name, ProtocolJson.encodeToJsonElement(ConnectParams.serializer(), connect)).ok)
                 val page = request("2", SessionOperations.History.name, ProtocolJson.encodeToJsonElement(HistoryParams.serializer(), HistoryParams(agent, session.id, 100)))
                 val old = ProtocolJson.decodeFromJsonElement(ListSerializer(SessionChange.Entry.serializer()), page.payload).map { it.entry }
                 assertEquals(current.size, old.size)

@@ -1,9 +1,7 @@
 package kinuvo.app.session
 
 import kinuvo.protocol.surface.SurfaceAction
-
 import kinuvo.app.connection.*
-
 import kinuvo.client.ConnectionState
 import kinuvo.client.KinuvoClient
 import kinuvo.client.WatchedView
@@ -135,8 +133,8 @@ class SessionRepository(private val notifications: Notifications, internal val c
         attached?.cancel()
         client.lastConnect?.capabilities?.let(::configureInbox)
         attached = scope.launch {
-            launch { client.events(Api.Update).collect(::onUpdate) }
-            launch { client.events(Api.SessionChanged).collect(::onChanged) }
+            launch { client.events(SessionOperations.Updates).collect(::onUpdate) }
+            launch { client.events(SessionOperations.SessionChanged).collect(::onChanged) }
             launch {
                 client.foreground.collect { inboxInfo[viewing]?.let(::recordInbox) }
             }

@@ -6,11 +6,9 @@ import kinuvo.protocol.session.SessionOperations
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
-
 import kinuvo.server.plugin.ServerPlugin
 import kinuvo.testing.server.FakeTool
 import kinuvo.testing.server.FakeTools
-import kinuvo.protocol.Api
 import kinuvo.protocol.approval.ApprovalDecision
 import kinuvo.protocol.approval.InteractionAnswer
 import kinuvo.protocol.approval.Risk

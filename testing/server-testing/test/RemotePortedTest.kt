@@ -2,19 +2,17 @@ package kinuvo.testing.server
 
 import kinuvo.gateways.http.HttpGateway
 import kinuvo.gateways.http.httpGateway
-
 import kinuvo.testing.testNow
-
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
 import de.infix.testBalloon.framework.core.testSuite
 import kinuvo.client.KinuvoClient
 import kinuvo.harness.*
 import kinuvo.harness.remote.RemoteExecutionFactory
-import kinuvo.protocol.Api
 import kinuvo.protocol.Frame
 import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.agent.AgentId
+import kinuvo.protocol.device.DeviceOperations
 import kinuvo.protocol.execution.*
 import kinuvo.protocol.session.*
 import kinuvo.server.gatewayCredential
@@ -293,7 +291,7 @@ val RemotePortedTest by testSuite(testConfig = TestConfig.testScope(false)) {
         val receiving = Receiving(scope)
         val changes = AtomicInteger()
         val release = CountDownLatch(1)
-        val watcher = CoroutineScope(Dispatchers.Default).launch(start = CoroutineStart.UNDISPATCHED) { src.manager.events(Api.DevicesChanged).collect { changes.incrementAndGet() } }
+        val watcher = CoroutineScope(Dispatchers.Default).launch(start = CoroutineStart.UNDISPATCHED) { src.manager.events(DeviceOperations.DevicesChanged).collect { changes.incrementAndGet() } }
         try {
             executor.execute { release.await() }
             src.open(receiving)

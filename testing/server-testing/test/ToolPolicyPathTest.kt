@@ -6,12 +6,10 @@ import kinuvo.protocol.mcp.McpOperations
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
-
 import app.cash.turbine.ReceiveTurbine
 import app.cash.turbine.test
 import kinuvo.testing.harness.awaitCondition
 import kinuvo.client.KinuvoClient
-import kinuvo.protocol.Api
 import kinuvo.protocol.approval.ApprovalDecision
 import kinuvo.protocol.session.SubscribeParams
 import kinuvo.protocol.approval.DenyRules
@@ -53,7 +51,7 @@ private class ToolPolicyPathTestFixture {
     val appCall = "app-call"
 
     fun KinuvoClient.entries(sessionId: SessionId) =
-        events(Api.Update).filter { it.sessionId == sessionId }.mapNotNull { (it.change as? SessionChange.Entry)?.entry }
+        events(SessionOperations.Updates).filter { it.sessionId == sessionId }.mapNotNull { (it.change as? SessionChange.Entry)?.entry }
 
     suspend inline fun <reified E : SessionEntry> ReceiveTurbine<SessionEntry>.awaitEntry(): E {
         while (true) (awaitItem() as? E)?.let { return it }
@@ -82,7 +80,7 @@ val ToolPolicyPathTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     server.use {
                         withContext(Dispatchers.Default) {
                             val client = server.client().also { it.connect() }
-                            val approvals = client.events(Api.Update).mapNotNull { (it.change as? SessionChange.Item)?.event?.approval }
+                            val approvals = client.events(SessionOperations.Updates).mapNotNull { (it.change as? SessionChange.Item)?.event?.approval }
                             approvals.test {
                                 client.call(SessionOperations.Subscribe, SubscribeParams(AgentId("work"), session.id))
                                 client.call(ChatOperations.Send, SendParams(AgentId("work"), session.id, "please deploy"))
@@ -133,7 +131,7 @@ val ToolPolicyPathTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         withContext(Dispatchers.Default) {
                             server.harness.trustRules.update(AgentId("work")) { it.copy(deny = DenyRules(tools = listOf("deploy"))) }
                             val client = server.client().also { it.connect() }
-                            val approvals = client.events(Api.Update).mapNotNull { (it.change as? SessionChange.Item)?.event?.approval }
+                            val approvals = client.events(SessionOperations.Updates).mapNotNull { (it.change as? SessionChange.Item)?.event?.approval }
                             approvals.test {
                                 client.call(SessionOperations.Subscribe, SubscribeParams(AgentId("work"), session.id))
                                 client.entries(session.id).test {

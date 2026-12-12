@@ -4,7 +4,6 @@ import kinuvo.protocol.agent.AgentOperations
 import kinuvo.app.connection.*
 import kinuvo.protocol.voice.VoiceOperations
 import kinuvo.app.agent.*
-
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CoroutineScope
@@ -18,7 +17,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kinuvo.protocol.Api
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.session.SessionId
 import kinuvo.protocol.voice.VoiceSetup

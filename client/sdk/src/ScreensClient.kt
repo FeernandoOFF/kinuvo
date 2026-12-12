@@ -40,7 +40,7 @@ class ScreensClient(private val client: KinuvoClient) {
         throw IllegalStateException("Screen request timed out; observe before sending input again", e)
     }
 
-    val changes get() = client.events(Api.ScreensChanged)
-    val frames get() = client.events(Api.ScreenFrame)
-    val status get() = client.events(Api.ScreenStatus)
+    val changes get() = client.events(ScreenOperations.ScreensChanged)
+    val frames get() = client.events(ScreenOperations.ScreenFrame)
+    val status get() = client.events(ScreenOperations.ScreenStatus)
 }

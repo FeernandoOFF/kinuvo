@@ -2,15 +2,15 @@
 
 package kinuvo.app
 
+import kinuvo.protocol.operation.Event
+
 import kinuvo.protocol.device.DeviceOperations
 import kinuvo.protocol.mcp.McpOperations
 import kinuvo.protocol.provider.ProviderOperations
 import kinuvo.app.ConnectedServerTestFixture.Script
-
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
-
 import kinuvo.app.connection.*
 import kinuvo.app.device.*
 import kinuvo.app.session.*
@@ -18,7 +18,6 @@ import kinuvo.app.agent.*
 import kinuvo.app.settings.*
 import kinuvo.app.board.*
 import kinuvo.app.navigation.*
-
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewModelScope
 import kinuvo.client.KinuvoClient
@@ -135,7 +134,7 @@ private class ConnectedServerTestFixture {
 
         private suspend fun respond(request: ScriptRequest) {
             when (request.method) {
-                Api.Connect.name -> reply(request, Api.Connect, ConnectResult("token", name, capabilities = ServerCapabilities(serverId, serverFeatures), management = true))
+                ConnectionOperations.Connect.name -> reply(request, ConnectionOperations.Connect, ConnectResult("token", name, capabilities = ServerCapabilities(serverId, serverFeatures), management = true))
                 DeviceOperations.Presence.name -> {
                     presences.send(ProtocolJson.decodeFromJsonElement(DeviceOperations.Presence.params, request.params))
                     reply(request, DeviceOperations.Presence, Unit)
@@ -161,7 +160,7 @@ private class ConnectedServerTestFixture {
                 SessionOperations.Update.name -> {
                     val params = ProtocolJson.decodeFromJsonElement(SessionOperations.Update.params, request.params)
                     sessionInfo = sessionInfo.copy(settled = params.settled ?: sessionInfo.settled, unread = sessionInfo.unread && params.seen != true)
-                    if (broadcastSessionUpdates) event(Api.SessionChanged, sessionInfo)
+                    if (broadcastSessionUpdates) event(SessionOperations.SessionChanged, sessionInfo)
                     reply(request, SessionOperations.Update, sessionInfo)
                     inboxUpdates.send(params)
                 }
@@ -178,7 +177,7 @@ private class ConnectedServerTestFixture {
                     after = params.after
                     val snapshot = if (params.after == null) SessionSnapshot(20, 21, listOf(SessionEntry.UserMessage(name)), LiveState())
                         else SessionSnapshot(params.after!!, params.after!!, emptyList(), LiveState())
-                    event(Api.Update, SessionUpdate(AgentId("agent"), SessionId("session"), SessionChange.Snapshot(snapshot)))
+                    event(SessionOperations.Updates, SessionUpdate(AgentId("agent"), SessionId("session"), SessionChange.Snapshot(snapshot)))
                     reply(request, SessionOperations.Subscribe, Unit)
                     caughtUp.complete(Unit)
                 }
@@ -190,7 +189,7 @@ private class ConnectedServerTestFixture {
         private suspend fun <P, R> reply(request: ScriptRequest, method: RequestType<P, R>, result: R) {
             request.complete(Outcome.Ok(ProtocolJson.encodeToJsonElement(method.result, result)))
         }
-        suspend fun <T> event(type: EventType<T>, payload: T) {
+        suspend fun <T> event(type: Event<T>, payload: T) {
             frames.send(ServerEvent(type.name, ProtocolJson.encodeToJsonElement(type.payload, payload)))
         }
         override suspend fun close() { closed.complete(true) }
@@ -227,18 +226,18 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     sessions.loadSessions(agent).join()
                     val info = sessions.state.value.lists.getValue(agent).sessions.single()
                     assertEquals(1, sessions.state.value.lists.getValue(agent).settledCount)
-                    script.event(Api.SessionChanged, info.copy(status = SessionStatus.Running))
+                    script.event(SessionOperations.SessionChanged, info.copy(status = SessionStatus.Running))
                     sessions.state.first { it.lists[agent]?.sessions?.single()?.status == SessionStatus.Running }
                     assertTrue(sessions.state.value.settled.isEmpty())
                     assertEquals(0, sessions.state.value.lists.getValue(agent).settledCount)
 
                     sessions.settle(session, settled = true)
-                    script.event(Api.SessionChanged, info.copy(status = SessionStatus.Waiting))
+                    script.event(SessionOperations.SessionChanged, info.copy(status = SessionStatus.Waiting))
                     sessions.state.first { it.lists[agent]?.sessions?.single()?.status == SessionStatus.Waiting }
                     assertTrue(sessions.state.value.settled.isEmpty())
 
                     sessions.settle(session, settled = true)
-                    script.event(Api.SessionChanged, info)
+                    script.event(SessionOperations.SessionChanged, info)
                     assertTrue(sessions.state.first { session in it.finished }.settled.isEmpty())
 
                     sessions.settle(session, settled = true)
@@ -276,7 +275,7 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
                     requireNotNull(owner.client).setActive(false)
                     script.sessionInfo = script.sessionInfo.copy(settled = false, unread = true)
-                    script.event(Api.SessionChanged, script.sessionInfo)
+                    script.event(SessionOperations.SessionChanged, script.sessionInfo)
                     sessions.state.first { id in it.finished && id !in it.settled && it.lists[agent]?.settledCount == 1 }
                     assertTrue(script.inboxUpdates.tryReceive().isFailure)
                     requireNotNull(owner.client).setActive(true)
@@ -323,7 +322,7 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
                     val favorite = settled.copy(favorite = true)
                     second.olderSession = favorite
-                    second.event(Api.SessionChanged, favorite)
+                    second.event(SessionOperations.SessionChanged, favorite)
                     sessions.state.first { it.lists[agent]?.settledCount == 0 }
                     assertTrue(older.id in sessions.state.value.settled)
                 }
@@ -430,7 +429,7 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val history = List(2000) { SessionEntry.AssistantMessage("history $it", "m$it") }
                     repeat(20) { token ->
                         val entries = history + SessionEntry.AssistantMessage("token $token", "stream")
-                        script.event(Api.Update, SessionUpdate(AgentId("agent"), SessionId("session"), SessionChange.Snapshot(SessionSnapshot(0, entries.size, entries, LiveState(running = token < 19)))))
+                        script.event(SessionOperations.Updates, SessionUpdate(AgentId("agent"), SessionId("session"), SessionChange.Snapshot(SessionSnapshot(0, entries.size, entries, LiveState(running = token < 19)))))
                         owner.sessions.state.first { it.sessions[SessionId("session")]?.entries == entries }
                     }
                     observer.cancelAndJoin()
@@ -463,7 +462,7 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         AgUiEvent.RunFinished(session.value, "run", outcome),
                     ).mapIndexed { index, event -> SessionChange.Run(event, "run", index) }
                     val live = LiveState(running = true, pending = listOf(approval))
-                    script.event(Api.Update, SessionUpdate(AgentId("agent"), session, SessionChange.Snapshot(SessionSnapshot(0, entries.size, entries, live, run))))
+                    script.event(SessionOperations.Updates, SessionUpdate(AgentId("agent"), session, SessionChange.Snapshot(SessionSnapshot(0, entries.size, entries, live, run))))
                     val data = owner.sessions.state.first { it.sessions[session]?.run?.outcome == outcome }.sessions.getValue(session)
                     assertFalse(data.run.running)
                     assertTrue(data.run.messages.isEmpty())
@@ -492,9 +491,9 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         AgUiEvent.RunStarted(session.value, "run"), AgUiEvent.TextMessageStart("m1"), AgUiEvent.TextMessageContent("m1", "first"),
                         AgUiEvent.TextMessageStart("m2"), AgUiEvent.TextMessageContent("m2", "second"), AgUiEvent.TextMessageStart("m3"), AgUiEvent.TextMessageContent("m3", "live"),
                     ).mapIndexed { index, event -> SessionChange.Run(event, "run", index) }
-                    script.event(Api.Update, update(SessionChange.Snapshot(SessionSnapshot(0, 3, listOf(first), LiveState(running = true), run.take(3)))))
-                    script.event(Api.Update, update(SessionChange.Continued(1, entries = listOf(second, SessionEntry.UserMessage("third")))))
-                    script.event(Api.Update, update(SessionChange.Continued(run = run.drop(3))))
+                    script.event(SessionOperations.Updates, update(SessionChange.Snapshot(SessionSnapshot(0, 3, listOf(first), LiveState(running = true), run.take(3)))))
+                    script.event(SessionOperations.Updates, update(SessionChange.Continued(1, entries = listOf(second, SessionEntry.UserMessage("third")))))
+                    script.event(SessionOperations.Updates, update(SessionChange.Continued(run = run.drop(3))))
                     val data = owner.sessions.state.first { it.sessions[session]?.run?.messages?.any { m -> m.id == "m3" } == true }.sessions.getValue(session)
                     assertEquals(listOf("first", "second", "third"), data.entries.map { (it as? SessionEntry.AssistantMessage)?.text ?: (it as SessionEntry.UserMessage).text })
                     assertEquals(listOf("m3"), data.run.messages.map { it.id })
@@ -722,7 +721,7 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         val store = store()
                         val app = AppViewModel(servers, Device("test"), owner, access)
                         store.put("app", app)
-                        if (!preparing) a.hold(Api.Connect.name, error = true)
+                        if (!preparing) a.hold(ConnectionOperations.Connect.name, error = true)
                         app.use(Server.Embedded)
                         if (preparing) entered.await() else a.blocked.receive()
                         app.use(Server.Embedded)
@@ -835,8 +834,8 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     owner.close()
                     a.release.complete(Unit)
                     load.join()
-                    a.event(Api.TaskChanged, TaskInfo("task", "list", "List", "late", status = TaskStatus.Waiting))
-                    a.event(Api.SessionChanged, SessionInfo(SessionId("session"), AgentId("agent"), "late", SessionStatus.Waiting))
+                    a.event(TaskOperations.TaskChanged, TaskInfo("task", "list", "List", "late", status = TaskStatus.Waiting))
+                    a.event(SessionOperations.SessionChanged, SessionInfo(SessionId("session"), AgentId("agent"), "late", SessionStatus.Waiting))
                     yield()
                     assertEquals(BoardData(), owner.board.state.value)
                     assertEquals(RepositoryState(), owner.sessions.state.value)
@@ -868,7 +867,7 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     destination.close()
                     destinationJob.join()
                     val count = states.size
-                    script.event(Api.TaskChanged, TaskInfo("task", "list", "List", "changed", status = TaskStatus.Waiting))
+                    script.event(TaskOperations.TaskChanged, TaskInfo("task", "list", "List", "changed", status = TaskStatus.Waiting))
                     owner.board.state.first { it.tasks?.firstOrNull { task -> task.id == "task" }?.status == TaskStatus.Waiting }
                     assertEquals(count, states.size)
                     val cached = owner.board.state.value
@@ -886,7 +885,7 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertEquals(owner.board.state.value, recreated.state.board)
                     val task = TaskInfo("task", "list", "List", "after refresh", status = TaskStatus.Waiting)
                     val updated = refreshed.copy(tasks = listOf(task))
-                    script.event(Api.TaskChanged, task)
+                    script.event(TaskOperations.TaskChanged, task)
                     owner.board.state.first { it == updated }
                     recreated.viewModel.state.first { it.board == updated }
                     assertEquals(owner.board.state.value, recreated.state.board)

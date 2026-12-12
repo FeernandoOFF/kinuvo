@@ -1,7 +1,6 @@
 package kinuvo.app.routine
 
 import kinuvo.app.connection.*
-
 import kinuvo.client.KinuvoClient
 import kinuvo.protocol.*
 import kinuvo.protocol.agent.*
@@ -32,8 +31,8 @@ class RoutineRepository(private val notifications: Notifications, internal val c
     override fun attach(client: KinuvoClient) {
         attached?.cancel()
         attached = scope.launch {
-            launch { client.events(Api.RoutinesChanged).collect { c -> state.update { it + (c.agentId to c.routines) } } }
-            launch { client.events(Api.RoutineRan).collect { notifications.post(Notice.RoutineRan(it.agentId, it.routine, it.sessionId, it.error)) } }
+            launch { client.events(RoutineOperations.RoutinesChanged).collect { c -> state.update { it + (c.agentId to c.routines) } } }
+            launch { client.events(RoutineOperations.RoutineRan).collect { notifications.post(Notice.RoutineRan(it.agentId, it.routine, it.sessionId, it.error)) } }
             client.refreshes { requested.toList().forEach(::load) }
         }
     }

@@ -6,7 +6,6 @@ import kinuvo.protocol.device.DeviceOperations
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
-
 import androidx.lifecycle.ViewModelStore
 import kinuvo.app.artifacts.*
 import kinuvo.app.connection.*
@@ -105,8 +104,8 @@ val ArtifactDeckSyncTest by testSuite(testConfig = TestConfig.testScope(false)) 
                         assertEquals("deck", sets.last().id)
 
                         commands.clear()
-                        frames.send(ServerEvent(Api.ArtifactStateChanged.name, ProtocolJson.encodeToJsonElement(ArtifactState("deck", DeckPosition(8).toState()))))
-                        frames.send(ServerEvent(Api.ArtifactStateChanged.name, ProtocolJson.encodeToJsonElement(ArtifactState("other", DeckPosition(1).toState()))))
+                        frames.send(ServerEvent(ArtifactOperations.ArtifactStateChanged.name, ProtocolJson.encodeToJsonElement(ArtifactState("deck", DeckPosition(8).toState()))))
+                        frames.send(ServerEvent(ArtifactOperations.ArtifactStateChanged.name, ProtocolJson.encodeToJsonElement(ArtifactState("other", DeckPosition(1).toState()))))
                         runCurrent()
                         assertEquals(listOf(deckApply(DeckPosition(8))), commands)
 

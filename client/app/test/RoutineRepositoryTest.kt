@@ -6,7 +6,6 @@ import kinuvo.protocol.device.DeviceOperations
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
-
 import kinuvo.app.connection.*
 import kinuvo.app.device.*
 import kinuvo.client.KinuvoClient
@@ -33,7 +32,7 @@ val RoutineRepositoryTest by testSuite(testConfig = TestConfig.testScope(false))
             var drop = false
             val transport = object : ScriptRuntime(frames) {
                 override suspend fun handle(request: ScriptRequest) {
-                    if (request.method == Api.Connect.name) {
+                    if (request.method == ConnectionOperations.Connect.name) {
                         request.complete(Outcome.Ok(ProtocolJson.encodeToJsonElement(ConnectResult("token", "Server", capabilities = ServerCapabilities("server"), management = true))))
                     } else if (request.method == DeviceOperations.Presence.name) {
                         request.complete(Outcome.Ok(buildJsonObject {}))

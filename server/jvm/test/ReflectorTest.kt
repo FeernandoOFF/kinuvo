@@ -2,25 +2,21 @@ package kinuvo.server.jvm
 
 import arrow.core.left
 import kinuvo.protocol.knowledge.KnowledgeError
-
 import kinuvo.sources.system
 import kinuvo.sources.Sources
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
-
 import kinuvo.testing.harness.TemporaryDirectories
 import kinuvo.server.reflection.*
 import kinuvo.testing.harness.*
 import ai.koog.prompt.message.Message
-
 import ai.koog.prompt.streaming.StreamFrame
 import kinuvo.providers.codex.CodexAuth
 import kinuvo.server.plugin.PrivateFile
 import kinuvo.providers.codex.CodexProvider
 import kinuvo.server.store.knowledgeConfig
 import kinuvo.client.KinuvoClient
-import kinuvo.protocol.Api
 import kinuvo.protocol.knowledge.KnowledgeChangeRef
 import kinuvo.protocol.knowledge.KnowledgeChangesParams
 import kinuvo.protocol.session.SessionEntry

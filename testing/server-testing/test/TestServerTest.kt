@@ -11,7 +11,6 @@ import de.infix.testBalloon.framework.core.testSuite
 import kinuvo.protocol.board.TaskOperations
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
-
 import kotlin.time.Duration.Companion.seconds
 import kinuvo.testing.harness.awaitValue
 import kinuvo.testing.harness.awaitCondition
@@ -22,7 +21,6 @@ import kinuvo.client.KinuvoClient
 import kinuvo.protocol.agent.AgentRef
 import kinuvo.protocol.session.AgentEvent
 import kinuvo.protocol.session.RunEndOutcome
-import kinuvo.protocol.Api
 import kinuvo.protocol.approval.ApprovalDecision
 import kinuvo.protocol.approval.InteractionAnswer
 import kinuvo.protocol.approval.PendingInteraction
@@ -65,7 +63,7 @@ import kotlin.test.assertTrue
 
 private class TestServerTestFixture {
     fun KinuvoClient.entries(sessionId: SessionId) =
-        events(Api.Update).filter { it.sessionId == sessionId }.mapNotNull { (it.change as? SessionChange.Entry)?.entry }
+        events(SessionOperations.Updates).filter { it.sessionId == sessionId }.mapNotNull { (it.change as? SessionChange.Entry)?.entry }
 
     suspend inline fun <reified E : SessionEntry> ReceiveTurbine<SessionEntry>.awaitEntry(): E {
         while (true) (awaitItem() as? E)?.let { return it }
@@ -219,7 +217,7 @@ val TestServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         withContext(Dispatchers.Default) {
                             val client = server.client().also { it.connect() }
                             val session = client.call(SessionOperations.Create, AgentRef(AgentId("default")))
-                            val approvals = client.events(Api.Update).mapNotNull { ((it.change as? SessionChange.Item)?.event?.approval) }
+                            val approvals = client.events(SessionOperations.Updates).mapNotNull { ((it.change as? SessionChange.Item)?.event?.approval) }
                             approvals.test {
                                 client.call(SessionOperations.Subscribe, SubscribeParams(AgentId("default"), session.id))
                                 client.call(ChatOperations.Send, SendParams(AgentId("default"), session.id, "please run it"))

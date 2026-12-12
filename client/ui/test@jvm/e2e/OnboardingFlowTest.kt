@@ -5,7 +5,6 @@ import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
 
-import kinuvo.protocol.Api
 
 val OnboardingFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
     test("empty agents show an error and allow retry") {

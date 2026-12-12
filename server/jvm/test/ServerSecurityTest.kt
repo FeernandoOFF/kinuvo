@@ -3,11 +3,9 @@ package kinuvo.server.jvm
 import kinuvo.protocol.agent.AgentOperations
 import kinuvo.protocol.provider.ProviderOperations
 import kinuvo.testing.testNow
-
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
-
 import kinuvo.testing.harness.TemporaryDirectories
 import kinuvo.server.rpc.serverRoutes
 import kinuvo.server.devices.*
@@ -189,7 +187,7 @@ val ServerSecurityTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val idle = http.webSocketSession("ws://127.0.0.1:$port/ws")
                     idle.awaitClosed()
                     val rejected = http.webSocketSession("ws://127.0.0.1:$port/ws")
-                    rejected.send(WsFrame.Text(ProtocolJson.encodeToString(Frame.serializer(), Frame.Request("auth", Api.Connect.name,
+                    rejected.send(WsFrame.Text(ProtocolJson.encodeToString(Frame.serializer(), Frame.Request("auth", ConnectionOperations.Connect.name,
                         ProtocolJson.encodeToJsonElement(ConnectParams.serializer(), ConnectParams("attacker", pairingCode = "wrong"))))))
                     val response = ProtocolJson.decodeFromString(Frame.serializer(), (rejected.incoming.receive() as WsFrame.Text).readText()) as Frame.Response
                     assertFalse(response.ok)
@@ -208,7 +206,7 @@ val ServerSecurityTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val code = server.auth.currentPairingCode()
                     val socket = http.webSocketSession("ws://127.0.0.1:$port/ws")
                     for ((id, secret) in listOf("bad" to "wrong", "retry" to code)) {
-                        socket.sendUnlessClosed(WsFrame.Text(ProtocolJson.encodeToString(Frame.serializer(), Frame.Request(id, Api.Connect.name,
+                        socket.sendUnlessClosed(WsFrame.Text(ProtocolJson.encodeToString(Frame.serializer(), Frame.Request(id, ConnectionOperations.Connect.name,
                             ProtocolJson.encodeToJsonElement(ConnectParams.serializer(), ConnectParams("attacker", pairingCode = secret))))))
                     }
                     socket.awaitClosed()
@@ -230,7 +228,7 @@ val ServerSecurityTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val http = HttpClient { install(WebSockets) }
                 try {
                     val socket = http.webSocketSession("ws://127.0.0.1:$port/ws")
-                    socket.send(WsFrame.Text(ProtocolJson.encodeToString(Frame.serializer(), Frame.Request("auth", Api.Connect.name,
+                    socket.send(WsFrame.Text(ProtocolJson.encodeToString(Frame.serializer(), Frame.Request("auth", ConnectionOperations.Connect.name,
                         ProtocolJson.encodeToJsonElement(ConnectParams.serializer(), ConnectParams("owner", token = server.auth.sessionToken()))))))
                     assertTrue((ProtocolJson.decodeFromString(Frame.serializer(), (socket.incoming.receive() as WsFrame.Text).readText()) as Frame.Response).ok)
                     socket.send(WsFrame.Text(ProtocolJson.encodeToString(Frame.serializer(), Frame.Request("one", AgentOperations.List.name))))
@@ -255,7 +253,7 @@ val ServerSecurityTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         header("X-Forwarded-Host", "kinuvo.example.com"); header(BrowserAuth.ClientHeader, BrowserAuth.ClientVersion)
                     header(HttpHeaders.Cookie, cookie.substringBefore(';'))
                 }.also { socket ->
-                    socket.send(WsFrame.Text(ProtocolJson.encodeToString(Frame.serializer(), Frame.Request("auth", Api.Connect.name,
+                    socket.send(WsFrame.Text(ProtocolJson.encodeToString(Frame.serializer(), Frame.Request("auth", ConnectionOperations.Connect.name,
                         ProtocolJson.encodeToJsonElement(ConnectParams.serializer(), ConnectParams("browser"))))))
                     val response = ProtocolJson.decodeFromString(Frame.serializer(), (socket.incoming.receive() as WsFrame.Text).readText()) as Frame.Response
                     assertTrue(response.ok)

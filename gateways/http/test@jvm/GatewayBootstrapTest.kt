@@ -2,6 +2,9 @@
 
 package kinuvo.gateways.http
 
+import kinuvo.protocol.screen.ScreenOperations
+import kinuvo.protocol.execution.ExecutionOperations
+import kinuvo.protocol.device.DeviceOperations
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
 import de.infix.testBalloon.framework.core.testSuite
@@ -12,7 +15,6 @@ import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
-import kinuvo.protocol.Api
 import kinuvo.protocol.agent.AgentRef
 import kinuvo.protocol.session.SessionOperations
 import kinuvo.protocol.session.SessionListParams
@@ -89,7 +91,7 @@ val GatewayBootstrapTest by testSuite(testConfig = TestConfig.testScope(false)) 
             }
         }) {
             val token = if (linked) server.runtime.remoteLinks.grant(ExposureGrant("friend", setOf(Default))) else server.pairDevice()
-            val stream = stream(token, Api.SessionChanged.name)
+            val stream = stream(token, SessionOperations.SessionChanged.name)
             val id = within { opening.await() }
             try {
                 if (linked) server.runtime.remoteLinks.revoke("friend") else server.auth.revoke(requireNotNull(server.auth.deviceOf(token)))
@@ -108,7 +110,7 @@ val GatewayBootstrapTest by testSuite(testConfig = TestConfig.testScope(false)) 
         gateway {
             val manager = server.pairDevice("manager")
             val token = server.runtime.remoteLinks.grant(ExposureGrant("friend", setOf(Default)))
-            val families = listOf(Api.SessionChanged.name, Api.DevicesChanged.name, Api.ExecutionCatalogChanged.name, Api.ScreensChanged.name)
+            val families = listOf(SessionOperations.SessionChanged.name, DeviceOperations.DevicesChanged.name, ExecutionOperations.ExecutionCatalogChanged.name, ScreenOperations.ScreensChanged.name)
             val grant = RawStream(scope, http, url, token, families, views = listOf(ViewRequest("chats", SessionOperations.Sessions.name,
                 ProtocolJson.encodeToJsonElement(SessionListParams.serializer(), SessionListParams(Default)))))
             val opened = grant.opened()
@@ -119,7 +121,7 @@ val GatewayBootstrapTest by testSuite(testConfig = TestConfig.testScope(false)) 
             val session = transport(manager).call(SessionOperations.Create, AgentRef(Default))
             assertEquals(WireErrorCode.Forbidden, post(SessionOperations.Subscribe, SubscribeParams(Default, session.id), token, opened.stream).let { it?.code })
             // A Device receives the same family the linked stream asked for.
-            within { while (owner.event().name != Api.SessionChanged.name) Unit }
+            within { while (owner.event().name != SessionOperations.SessionChanged.name) Unit }
             server.runtime.remoteLinks.revoke("friend")
             within {
                 var closed = false
@@ -247,7 +249,7 @@ val GatewayBootstrapTest by testSuite(testConfig = TestConfig.testScope(false)) 
         gateway {
             val grant = ExposureGrant("friend", setOf(Default))
             val token = server.runtime.remoteLinks.grant(grant)
-            val stream = stream(token, Api.SessionChanged.name)
+            val stream = stream(token, SessionOperations.SessionChanged.name)
             stream.opened()
             val replacement = server.runtime.remoteLinks.grant(grant)
             assertEquals(WireErrorCode.Unauthenticated, ProtocolJson.decodeFromString(WireError.serializer(), stream.next(StreamEvents.Closed).data).code)

@@ -38,4 +38,6 @@ object AgentOperations : OperationFamily<AgentError>(AgentError, since = 9) {
     /** Trust and Deny rules every Agent follows; a Server Deny rule wins over an Agent's Trust rule. */
     val ServerRules = query("rules.server", Unit.serializer(), TrustRules.serializer(), Management)
     val SaveServerRules = command("rules.saveServer", TrustRules.serializer(), TrustRules.serializer(), Retry.Idempotent, Management)
+    /** Every Agent, after one was created, renamed or deleted. */
+    val AgentsChanged = event("agents.changed", ListSerializer(AgentInfo.serializer()), Device)
 }

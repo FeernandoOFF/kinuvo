@@ -7,10 +7,8 @@ import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.disable
 import de.infix.testBalloon.framework.core.testScope
-
 import kinuvo.client.KinuvoClient
 import kinuvo.harness.acp.AcpExecutionFactory
-import kinuvo.protocol.Api
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.agent.AgentRef
 import kinuvo.protocol.approval.InteractionAnswer
@@ -490,7 +488,7 @@ val HarnessContractTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val frames = mutableListOf<SessionChange>()
                 coroutineScope {
                     val watching = launch(start = CoroutineStart.UNDISPATCHED) {
-                        other.events(Api.Update).filter { it.sessionId == session }.collect { synchronized(frames) { frames += it.change } }
+                        other.events(SessionOperations.Updates).filter { it.sessionId == session }.collect { synchronized(frames) { frames += it.change } }
                     }
                     other.call(SessionOperations.Subscribe, SubscribeParams(agent, session, after = from))
                     val snapshot = awaitValue("the snapshot", 5.seconds) { synchronized(frames) { frames.filterIsInstance<SessionChange.Snapshot>().firstOrNull() } }.snapshot

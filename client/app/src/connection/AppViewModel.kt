@@ -6,7 +6,6 @@ import kinuvo.app.session.*
 import kinuvo.app.agent.*
 import kinuvo.app.routine.*
 import kinuvo.app.navigation.*
-
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kinuvo.client.ConnectionState
@@ -19,6 +18,7 @@ import kinuvo.protocol.capability.*
 import kinuvo.protocol.connection.ConnectionDescription
 import kinuvo.protocol.operation.Operation
 import kinuvo.protocol.device.*
+import kinuvo.protocol.provider.ProviderOperations
 import kinuvo.protocol.routine.*
 import kinuvo.protocol.session.*
 import kinuvo.protocol.surface.*
@@ -497,9 +497,9 @@ class AppViewModel(
         if (!owner.activate(client)) return
         if (state.value.onboarding && (server is Server.Remote || client.lastConnect?.management == false)) finishOnboarding()
         watching = owner.scope.launch {
-            launch { client.events(Api.Usage).collect { u -> state.update { it.copy(usage = u) } } }
-            launch { client.events(Api.AgentsChanged).collect(::setAgents) }
-            launch { client.events(Api.DevicesChanged).collect { state.update { it.copy(pairing = null) } } }
+            launch { client.events(ProviderOperations.Usage).collect { u -> state.update { it.copy(usage = u) } } }
+            launch { client.events(AgentOperations.AgentsChanged).collect(::setAgents) }
+            launch { client.events(DeviceOperations.DevicesChanged).collect { state.update { it.copy(pairing = null) } } }
             launch { save(cacheFor(server)) }
             launch { client.refreshes { refreshAgents() } }
             launch { client.catalog.filterNotNull().collect { c -> state.update { it.copy(catalog = c) } } }

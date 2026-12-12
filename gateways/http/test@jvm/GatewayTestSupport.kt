@@ -22,7 +22,6 @@ import io.ktor.server.routing.routing
 import kinuvo.client.HttpTransport
 import kinuvo.client.KinuvoException
 import kinuvo.client.StreamEnd
-import kinuvo.protocol.Api
 import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.RequestType
 import kinuvo.protocol.WireError

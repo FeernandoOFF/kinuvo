@@ -15,7 +15,6 @@ import io.ktor.client.statement.HttpResponse
 import io.ktor.http.HttpStatusCode
 import kinuvo.protocol.agent.AgentRef
 import kinuvo.protocol.session.SessionOperations
-import kinuvo.protocol.Api
 import kinuvo.protocol.plugin.PluginDefinition
 import kinuvo.protocol.runtime.ServerEvent
 import kinuvo.protocol.screen.ScreenFrame
@@ -85,7 +84,7 @@ val GatewayScreensTest by testSuite(testConfig = TestConfig.testScope(false)) {
         val call = RetainedCall()
         gateway(StreamLimits(heartbeat = 100.milliseconds), start = { TestServer.start(plugins = listOf(call)) }) {
             val token = server.pairDevice("viewer")
-            val observing = stream(server.pairDevice("observer"), Api.DevicesChanged.name)
+            val observing = stream(server.pairDevice("observer"), DeviceOperations.DevicesChanged.name)
             observing.opened()
             val source = server.client("source", deviceTools = { setOf(DeviceToolKind.Computer) },
                 computer = { ComputerResult(DeviceToolStatus.Ready, screen = ComputerScreen("capture", 10, 10, screenshot = "image")) })
@@ -100,7 +99,7 @@ val GatewayScreensTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val watch = a.call(ScreenOperations.Watch, ScreenWatch(ref))
                 val frame = within {
                     var event: ServerEvent
-                    do { event = events.receive() } while (event.name != Api.ScreenFrame.name)
+                    do { event = events.receive() } while (event.name != ScreenOperations.ScreenFrame.name)
                     ProtocolJson.decodeFromJsonElement(ScreenFrame.serializer(), event.payload)
                 }
                 assertEquals(watch.id, frame.subscription)
@@ -119,7 +118,7 @@ val GatewayScreensTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 a.call(ScreenOperations.Ack, ScreenFrameAck(frame.subscription, frame.epoch, frame.sequence))
                 val retainedFrame = within {
                     var event: ServerEvent
-                    do { event = events.receive() } while (event.name != Api.ScreenFrame.name)
+                    do { event = events.receive() } while (event.name != ScreenOperations.ScreenFrame.name)
                     ProtocolJson.decodeFromJsonElement(ScreenFrame.serializer(), event.payload)
                 }
                 assertEquals(watch.id, retainedFrame.subscription, "the original watch still delivers frames")
@@ -164,7 +163,7 @@ val GatewayScreensTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 setBody(ProtocolJson.encodeToString(type.params, params))
             }
 
-            val observer = stream(server.pairDevice("observer"), Api.DevicesChanged.name)
+            val observer = stream(server.pairDevice("observer"), DeviceOperations.DevicesChanged.name)
             observer.opened()
             val first = stream(token)
             val a = first.opened().stream

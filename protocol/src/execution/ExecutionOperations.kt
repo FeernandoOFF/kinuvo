@@ -62,4 +62,5 @@ object ExecutionOperations : OperationFamily<ExecutionError>(ExecutionError, sin
     val JoinRemote = command("execution.remote.join", JoinRemoteLink.serializer(), Unit.serializer(), Retry.Never, Management, sensitive = true)
     /** What a linked Server asks of the Agents this one exposes, over its execution link. Never resent: `create` makes another Session and `send` another message. */
     val CallRemote = command("execution.remote.call", RemoteExecutionCall.serializer(), RemoteExecutionResult.serializer(), Retry.Never, Link)
+    val ExecutionCatalogChanged = event("execution.catalog.changed", ExecutionCatalog.serializer(), Management)
 }
