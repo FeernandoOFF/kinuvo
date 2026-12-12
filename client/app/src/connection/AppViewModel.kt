@@ -558,7 +558,7 @@ class AppViewModel(
 
     private suspend fun refreshAgents() {
         if (connected == null) return
-        catching { owner.call { it.call(Api.Agents, Unit) } }.onSuccess(::setAgents)
+        catching { owner.call { it.call(AgentOperations.List, Unit) } }.onSuccess(::setAgents)
     }
 
     /** Loads every Agent's first page of Sessions too, so the rail can mark the ones with news. */

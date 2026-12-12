@@ -2,6 +2,7 @@
 
 package kinuvo.ui.e2e
 
+import kinuvo.protocol.agent.AgentOperations
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -37,7 +38,7 @@ val ChatFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     // The title and the drawer's Session row name it too; the bubble is the one against the right edge.
                     assertTrue(bounds("Hello from Maestro").maxBy { it.right }.bottom <= bounds(REPLY).single().top, "the reply shows below the message")
                     requestsAtLeast(Api.Connect)
-                    requestsAtLeast(Api.Agents)
+                    requestsAtLeast(AgentOperations.List)
                     requests(Api.CreateSession, 1)
                     requests(Api.Send, 1)
                     assertEquals(listOf("Hello from Maestro"), server.spy.params(Api.Send).map(SendParams::text))

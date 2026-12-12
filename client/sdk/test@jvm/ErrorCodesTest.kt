@@ -1,6 +1,7 @@
 package kinuvo.client
 
 import kinuvo.protocol.device.DeviceOperations
+import kinuvo.protocol.agent.AgentOperations
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -45,7 +46,7 @@ private class ErrorCodesTestFixture {
         try {
             withTimeout(5_000) {
                 client.connect()
-                assertFailsWith<KinuvoException> { client.call(Api.Agents, Unit) }
+                assertFailsWith<KinuvoException> { client.call(AgentOperations.List, Unit) }
             }
         } finally { client.close() }
     }
@@ -95,7 +96,7 @@ val ErrorCodesTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 try {
                     withTimeout(5_000) {
                         client.connect()
-                        assertEquals(KinuvoError.NotFound("No agent 'x'"), client.request(Api.Agents, Unit).leftOrNull())
+                        assertEquals(KinuvoError.NotFound("No agent 'x'"), client.request(AgentOperations.List, Unit).leftOrNull())
                     }
                 } finally { client.close() }
                 val note = client(WireError(WireErrorCode.NotFound, "No note 'x'"))
@@ -109,14 +110,14 @@ val ErrorCodesTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 try {
                     withTimeout(5_000) {
                         management.connect()
-                        val error = assertIs<KinuvoError.Forbidden>(management.request(Api.Agents, Unit).leftOrNull())
+                        val error = assertIs<KinuvoError.Forbidden>(management.request(AgentOperations.List, Unit).leftOrNull())
                         assertTrue(error.management)
                         assertEquals(ManagementAccessMessage, error.message)
                     }
                 } finally { management.close() }
                 val closed = client(null)
                 closed.close()
-                assertIs<KinuvoError.Disconnected>(closed.request(Api.Agents, Unit).leftOrNull())
+                assertIs<KinuvoError.Disconnected>(closed.request(AgentOperations.List, Unit).leftOrNull())
             }
         }
 

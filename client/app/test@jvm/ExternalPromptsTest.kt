@@ -3,6 +3,7 @@
 package kinuvo.app
 
 import kinuvo.protocol.device.DeviceOperations
+import kinuvo.protocol.provider.ProviderOperations
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -83,8 +84,8 @@ private class ExternalPromptsTestFixture {
             when (request.method) {
                 Api.Connect.name -> reply(request, Api.Connect, ConnectResult("token", "test", capabilities = ServerCapabilities("test"), management = true))
                 DeviceOperations.Presence.name -> reply(request, DeviceOperations.Presence, Unit)
-                Api.Agents.name -> reply(request, Api.Agents, listOf(wren))
-                Api.Models.name -> reply(request, Api.Models, ModelsCatalog())
+                AgentOperations.List.name -> reply(request, AgentOperations.List, listOf(wren))
+                ProviderOperations.Models.name -> reply(request, ProviderOperations.Models, ModelsCatalog())
                 Api.ExecutionCatalog.name -> reply(request, Api.ExecutionCatalog, ExecutionCatalog(emptyList(), listOf(AgentRegistration(AgentId("wren"), "Wren", "codex"))))
                 Api.ExecutionSnapshot.name -> { snapshotReads++; error("Snapshot path must not be used") }
                 Api.UploadAttachment.name -> reply(request, Api.UploadAttachment, Attachment("file", "note.txt", "text/plain", 2))

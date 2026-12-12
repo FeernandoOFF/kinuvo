@@ -197,8 +197,8 @@ abstract class OperationFamily<E : OperationError>(private val errors: ErrorType
     val operations: List<Operation<*, E>> get() = declared
     val events: List<Event<*>> get() = declaredEvents
 
-    protected fun <P, R> query(name: String, params: KSerializer<P>, result: KSerializer<R>, vararg requires: Capability, since: Int = this.since, deprecated: Deprecation? = null) =
-        add(Unary(name, OperationKind.Query, params, result, errors, requires.toSet(), since, deprecated, retry = null))
+    protected fun <P, R> query(name: String, params: KSerializer<P>, result: KSerializer<R>, vararg requires: Capability, since: Int = this.since, deprecated: Deprecation? = null, sensitive: Boolean = false) =
+        add(Unary(name, OperationKind.Query, params, result, errors, requires.toSet(), since, deprecated, retry = null, sensitive = sensitive))
 
     protected fun <P, R> command(name: String, params: KSerializer<P>, result: KSerializer<R>, retry: Retry, vararg requires: Capability, since: Int = this.since, deprecated: Deprecation? = null, sensitive: Boolean = false) =
         add(Unary(name, OperationKind.Command, params, result, errors, requires.toSet(), since, deprecated, retry, sensitive))

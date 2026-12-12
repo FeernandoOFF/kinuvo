@@ -1,6 +1,7 @@
 package kinuvo.client
 
 import kinuvo.protocol.device.DeviceOperations
+import kinuvo.protocol.agent.AgentOperations
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -46,14 +47,14 @@ val SurfaceCatalogsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertEquals(Api.SurfaceCatalogs.name, registration.method)
                     assertEquals(catalogs, ProtocolJson.decodeFromJsonElement(Api.SurfaceCatalogs.params, registration.params).catalogs)
                     assertIs<ConnectionState.Connecting>(client.state.value)
-                    val call = async { client.call(Api.Agents, Unit) }
+                    val call = async { client.call(AgentOperations.List, Unit) }
                     yield()
                     assertTrue(requests.tryReceive().isFailure)
                     responses.send(Frame.Response(registration.id, true, ProtocolJson.parseToJsonElement("{}")))
                     repeat(2) {
                         val request = requests.receive()
-                        assertTrue(request.method in setOf(DeviceOperations.Presence.name, Api.Agents.name))
-                        responses.send(Frame.Response(request.id, true, ProtocolJson.parseToJsonElement(if (request.method == Api.Agents.name) "[]" else "{}")))
+                        assertTrue(request.method in setOf(DeviceOperations.Presence.name, AgentOperations.List.name))
+                        responses.send(Frame.Response(request.id, true, ProtocolJson.parseToJsonElement(if (request.method == AgentOperations.List.name) "[]" else "{}")))
                     }
                     call.await()
                     if (attempt == 0) { connecting.await(); responses.close() }

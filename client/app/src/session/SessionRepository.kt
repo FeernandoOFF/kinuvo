@@ -194,7 +194,7 @@ class SessionRepository(private val notifications: Notifications, internal val c
     private suspend fun migrateSettled(client: KinuvoClient, key: String) {
         val remaining = storedSettled(key).toMutableSet()
         if (remaining.isEmpty()) return
-        for (agent in client.call(Api.Agents, Unit)) {
+        for (agent in client.call(AgentOperations.List, Unit)) {
             var before: SessionId? = null
             do {
                 val page = client.call(Api.Sessions, SessionsParams(agent.id, before = before))
@@ -303,7 +303,7 @@ class SessionRepository(private val notifications: Notifications, internal val c
     }
 
     fun loadSkills(agentId: AgentId) = scope.launch {
-        val skills = catching { client?.call(Api.Skills, AgentRef(agentId)) }.getOrNull() ?: return@launch
+        val skills = catching { client?.call(SkillOperations.List, AgentRef(agentId)) }.getOrNull() ?: return@launch
         state.update { it.copy(skills = it.skills + (agentId to skills)) }
     }
 

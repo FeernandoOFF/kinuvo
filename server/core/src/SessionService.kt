@@ -1,5 +1,6 @@
 package kinuvo.server
 
+import kinuvo.protocol.agent.AgentError
 import arrow.core.raise.Raise
 import arrow.core.raise.context.raise
 

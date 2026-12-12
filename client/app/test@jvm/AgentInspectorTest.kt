@@ -3,6 +3,9 @@
 package kinuvo.app
 
 import kinuvo.protocol.device.DeviceOperations
+import kinuvo.protocol.mcp.McpOperations
+import kinuvo.protocol.skill.SkillOperations
+import kinuvo.protocol.provider.ProviderOperations
 import kinuvo.app.AgentInspectorTestFixture.Script
 
 import de.infix.testBalloon.framework.core.testSuite
@@ -96,10 +99,10 @@ private class AgentInspectorTestFixture {
             when (request.method) {
                 Api.Connect.name -> reply(request, Api.Connect, ConnectResult("token", "inspector", capabilities = ServerCapabilities("test"), management = true))
                 DeviceOperations.Presence.name -> reply(request, DeviceOperations.Presence, Unit)
-                Api.Agents.name -> reply(request, Api.Agents, details.values.map { it.info })
-                Api.Agent.name -> reply(request, Api.Agent, details.getValue(ProtocolJson.decodeFromJsonElement(Api.Agent.params, request.params).agentId.value))
-                Api.UpdateAgent.name -> {
-                    val p = ProtocolJson.decodeFromJsonElement(Api.UpdateAgent.params, request.params)
+                AgentOperations.List.name -> reply(request, AgentOperations.List, details.values.map { it.info })
+                AgentOperations.Get.name -> reply(request, AgentOperations.Get, details.getValue(ProtocolJson.decodeFromJsonElement(AgentOperations.Get.params, request.params).agentId.value))
+                AgentOperations.Update.name -> {
+                    val p = ProtocolJson.decodeFromJsonElement(AgentOperations.Update.params, request.params)
                     updates.send(p)
                     val old = details.getValue(p.agentId.value)
                     val next = old.copy(
@@ -108,12 +111,12 @@ private class AgentInspectorTestFixture {
                         identity = p.identity ?: old.identity, soul = p.soul ?: old.soul,
                     )
                     details[p.agentId.value] = next
-                    reply(request, Api.UpdateAgent, next)
+                    reply(request, AgentOperations.Update, next)
                 }
-                Api.Models.name -> reply(request, Api.Models, ModelsCatalog())
-                Api.Providers.name -> reply(request, Api.Providers, emptyList())
-                Api.Skills.name -> reply(request, Api.Skills, emptyList())
-                Api.McpServers.name -> reply(request, Api.McpServers, emptyList())
+                ProviderOperations.Models.name -> reply(request, ProviderOperations.Models, ModelsCatalog())
+                ProviderOperations.List.name -> reply(request, ProviderOperations.List, emptyList())
+                SkillOperations.List.name -> reply(request, SkillOperations.List, emptyList())
+                McpOperations.List.name -> reply(request, McpOperations.List, emptyList())
                 Api.Subscribe.name -> reply(request, Api.Subscribe, Unit)
                 else -> frames.send(Frame.Response(request.id, false, error = WireError(WireErrorCode.Internal, "Unsupported in test: ${request.method}")))
             }

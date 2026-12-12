@@ -84,7 +84,7 @@ private class ClientCacheTestFixture {
             when (request.method) {
                 Api.Connect.name -> reply(request, Api.Connect, ConnectResult("token", "Home", capabilities = ServerCapabilities("home"), management = false))
                 DeviceOperations.Presence.name -> reply(request, DeviceOperations.Presence, Unit)
-                Api.Agents.name -> reply(request, Api.Agents, listOf(AgentInfo(AgentId("agent"), "Live", "none")))
+                AgentOperations.List.name -> reply(request, AgentOperations.List, listOf(AgentInfo(AgentId("agent"), "Live", "none")))
                 Api.Sessions.name -> reply(request, Api.Sessions, SessionPage(listOf(SessionInfo(SessionId("session"), AgentId("agent"), "Live chat")), false))
                 Api.Subscribe.name -> {
                     catchUpAfter.complete(ProtocolJson.decodeFromJsonElement(Api.Subscribe.params, request.params).after)

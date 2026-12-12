@@ -20,6 +20,7 @@ import kinuvo.testing.harness.*
 import ai.koog.prompt.streaming.StreamFrame
 import kinuvo.client.AuthException
 import kinuvo.client.KinuvoClient
+import kinuvo.client.KinuvoException
 import kinuvo.protocol.session.AgentEvent
 import kinuvo.protocol.approval.ApprovalDecision
 import kinuvo.server.store.AgentFiles
@@ -286,37 +287,39 @@ val ServerClientTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         client.connect()
 
                         val agentsChanged = async(start = CoroutineStart.UNDISPATCHED) { client.events(Api.AgentsChanged).first() }
-                        assertEquals(AgentInfo(AgentId("work"), "Work", "none"), client.call(Api.CreateAgent, CreateAgentParams(AgentId("work"), name = "Work", cloneFrom = AgentId("default"))))
+                        assertEquals(AgentInfo(AgentId("work"), "Work", "none"), client.call(AgentOperations.Create, CreateAgentParams(AgentId("work"), name = "Work", cloneFrom = AgentId("default"))))
                         assertEquals(listOf("default", "work"), agentsChanged.await().map { it.id.value })
-                        val details = client.call(Api.UpdateAgent, UpdateAgentParams(AgentId("work"), model = "gpt-x", tools = listOf("memory"), soul = "Be brief.", avatar = "Lilac Cloud", userNotes = "Name: Alex\nOccupation: Designer"))
+                        val details = client.call(AgentOperations.Update, UpdateAgentParams(AgentId("work"), model = "gpt-x", tools = listOf("memory"), soul = "Be brief.", avatar = "Lilac Cloud", userNotes = "Name: Alex\nOccupation: Designer"))
                         assertEquals(AgentSettings("gpt-x", "medium", "default", "none", tools = listOf("memory")), details.settings)
-                        assertEquals("Be brief.", client.call(Api.Agent, AgentRef(AgentId("work"))).soul)
-                        assertEquals("Lilac Cloud", client.call(Api.Agents, Unit).first { it.id.value == "work" }.avatar)
-                        assertEquals("Name: Alex\nOccupation: Designer", client.call(Api.Agent, AgentRef(AgentId("work"))).userNotes)
-                        assertTrue(client.call(Api.Agent, AgentRef(AgentId("work"))).identity.startsWith("# Work"))
-                        assertFailsWith<IllegalStateException> { client.call(Api.UpdateAgent, UpdateAgentParams(AgentId("work"), exec = "moon")) }
+                        assertEquals("Be brief.", client.call(AgentOperations.Get, AgentRef(AgentId("work"))).soul)
+                        assertEquals("Lilac Cloud", client.call(AgentOperations.List, Unit).first { it.id.value == "work" }.avatar)
+                        assertEquals("Name: Alex\nOccupation: Designer", client.call(AgentOperations.Get, AgentRef(AgentId("work"))).userNotes)
+                        assertTrue(client.call(AgentOperations.Get, AgentRef(AgentId("work"))).identity.startsWith("# Work"))
+                        assertEquals("This Server can't run a shell on 'moon'", assertFailsWith<KinuvoException.InvalidParams> { client.call(AgentOperations.Update, UpdateAgentParams(AgentId("work"), exec = "moon")) }.message)
+                        assertFailsWith<KinuvoException.InvalidParams> { client.call(AgentOperations.Create, CreateAgentParams(AgentId("Not Valid"))) }
+                        assertEquals("Agent 'work' already exists", assertFailsWith<KinuvoException.Conflict> { client.call(AgentOperations.Create, CreateAgentParams(AgentId("work"))) }.message)
                         val renamed = async(start = CoroutineStart.UNDISPATCHED) { client.events(Api.AgentsChanged).first() }
-                        client.call(Api.UpdateAgent, UpdateAgentParams(AgentId("work"), name = "Office"))
+                        client.call(AgentOperations.Update, UpdateAgentParams(AgentId("work"), name = "Office"))
                         assertEquals("Office", renamed.await().first { it.id.value == "work" }.name)
 
                         val skill = "---\nname: notes\ndescription: Take notes\n---\nWrite them down."
-                        client.call(Api.SaveSkill, SaveSkillParams(AgentId("work"), "notes", skill, ConfigScope.Shared))
-                        client.call(Api.SaveSkill, SaveSkillParams(AgentId("work"), "notes", skill, files = mapOf("ref/a.md" to "A")))
-                        val skills = client.call(Api.Skills, AgentRef(AgentId("work"))).filter { it.name == "notes" }
+                        client.call(SkillOperations.Save, SaveSkillParams(AgentId("work"), "notes", skill, ConfigScope.Shared))
+                        client.call(SkillOperations.Save, SaveSkillParams(AgentId("work"), "notes", skill, files = mapOf("ref/a.md" to "A")))
+                        val skills = client.call(SkillOperations.List, AgentRef(AgentId("work"))).filter { it.name == "notes" }
                         assertEquals(listOf(ConfigScope.Agent to true, ConfigScope.Shared to false), skills.map { it.scope to it.active })
-                        assertEquals(listOf("ref/a.md"), client.call(Api.Skill, SkillParams(AgentId("work"), "notes")).files)
-                        assertFailsWith<IllegalStateException> { client.call(Api.SaveSkill, SaveSkillParams(AgentId("work"), "notes", skill, files = mapOf("../x" to ""))) }
-                        client.call(Api.DeleteSkill, SkillParams(AgentId("work"), "notes"))
-                        assertEquals(ConfigScope.Shared, client.call(Api.Skill, SkillParams(AgentId("work"), "notes")).info.scope)
+                        assertEquals(listOf("ref/a.md"), client.call(SkillOperations.Get, SkillParams(AgentId("work"), "notes")).files)
+                        assertFailsWith<IllegalStateException> { client.call(SkillOperations.Save, SaveSkillParams(AgentId("work"), "notes", skill, files = mapOf("../x" to ""))) }
+                        client.call(SkillOperations.Delete, SkillParams(AgentId("work"), "notes"))
+                        assertEquals(ConfigScope.Shared, client.call(SkillOperations.Get, SkillParams(AgentId("work"), "notes")).info.scope)
 
-                        client.call(Api.SaveMcp, SaveMcpParams(AgentId("work"), McpServerInfo("docs", ConfigScope.Shared, url = "http://127.0.0.1:1/mcp")))
-                        client.call(Api.SaveMcp, SaveMcpParams(AgentId("work"), McpServerInfo("docs", command = "definitely-not-a-command", args = listOf("--x"), env = mapOf("K" to "\${K}"))))
-                        val mcp = client.call(Api.McpServers, AgentRef(AgentId("work")))
+                        client.call(McpOperations.Save, SaveMcpParams(AgentId("work"), McpServerInfo("docs", ConfigScope.Shared, url = "http://127.0.0.1:1/mcp")))
+                        client.call(McpOperations.Save, SaveMcpParams(AgentId("work"), McpServerInfo("docs", command = "definitely-not-a-command", args = listOf("--x"), env = mapOf("K" to "\${K}"))))
+                        val mcp = client.call(McpOperations.List, AgentRef(AgentId("work")))
                         assertEquals(listOf(ConfigScope.Agent to true, ConfigScope.Shared to false), mcp.map { it.scope to it.active })
                         assertEquals(mapOf("K" to "\${K}"), mcp.first().env)
-                        assertTrue(client.call(Api.TestMcp, McpParams(AgentId("work"), "docs")).error != null)
-                        client.call(Api.RemoveMcp, McpParams(AgentId("work"), "docs"))
-                        assertEquals(listOf(ConfigScope.Shared to true), client.call(Api.McpServers, AgentRef(AgentId("work"))).map { it.scope to it.active })
+                        assertTrue(client.call(McpOperations.Test, McpParams(AgentId("work"), "docs")).error != null)
+                        client.call(McpOperations.Remove, McpParams(AgentId("work"), "docs"))
+                        assertEquals(listOf(ConfigScope.Shared to true), client.call(McpOperations.List, AgentRef(AgentId("work"))).map { it.scope to it.active })
 
                         val routine = client.call(RoutineOperations.Create, CreateRoutineParams(AgentId("work"), RoutineSpec(name = "Brief", prompt = "Summarize", cron = "0 9 * * *", activeHours = "08:00-20:00")))
                         assertEquals(Trigger.Cron("0 9 * * *"), routine.trigger)
@@ -329,9 +332,9 @@ val ServerClientTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         // Without the Scheduler nothing would pick a "run now" up.
                         assertFailsWith<IllegalStateException> { client.call(RoutineOperations.Run, RoutineParams(AgentId("work"), routine.id)) }
 
-                        client.call(Api.DeleteAgent, AgentRef(AgentId("work")))
-                        assertEquals(listOf("default"), client.call(Api.Agents, Unit).map { it.id.value })
-                        assertFailsWith<IllegalStateException> { client.call(Api.DeleteAgent, AgentRef(AgentId("default"))) }
+                        client.call(AgentOperations.Delete, AgentRef(AgentId("work")))
+                        assertEquals(listOf("default"), client.call(AgentOperations.List, Unit).map { it.id.value })
+                        assertEquals("Can't delete the only Agent", assertFailsWith<KinuvoException.Conflict> { client.call(AgentOperations.Delete, AgentRef(AgentId("default"))) }.message)
                         client.close()
                     }
                 } finally {
@@ -354,7 +357,7 @@ val ServerClientTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         client.connect()
                         assertEquals("test-phone", server.auth.devices().single().name)
 
-                        val agents = client.call(Api.Agents, Unit)
+                        val agents = client.call(AgentOperations.List, Unit)
                         assertEquals(listOf("default"), agents.map { it.id.value })
 
                         val sessionId = client.newSession()
@@ -473,7 +476,7 @@ val ServerClientTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         val client = KinuvoClient("ws://127.0.0.1:$port/ws", "phone", token = server.auth.sessionToken()).also { it.connect() }
                         assertEquals(
                             listOf(SkillInfo("hidden", "model only", userInvocable = false, scope = ConfigScope.Shared), SkillInfo("review", "Reviews code", scope = ConfigScope.Shared)),
-                            client.call(Api.Skills, AgentRef(AgentId("default"))).take(2),
+                            client.call(SkillOperations.List, AgentRef(AgentId("default"))).take(2),
                         )
                         client.close()
                     }

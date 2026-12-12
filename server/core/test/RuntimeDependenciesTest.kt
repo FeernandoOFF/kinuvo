@@ -2,6 +2,7 @@
 
 package kinuvo.server
 
+import kinuvo.protocol.provider.ProviderOperations
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -157,7 +158,7 @@ val RuntimeDependenciesTest by testSuite(testConfig = TestConfig.testScope(false
                     try {
                         requests.send(Frame.Request("connect", Api.Connect.name, ProtocolJson.encodeToJsonElement(ConnectParams.serializer(), ConnectParams("test"))))
                         assertTrue(assertIs<Frame.Response>(responses.receive()).ok)
-                        requests.send(Frame.Request("models", Api.Models.name, ProtocolJson.encodeToJsonElement(ModelsParams.serializer(), ModelsParams())))
+                        requests.send(Frame.Request("models", ProviderOperations.Models.name, ProtocolJson.encodeToJsonElement(ModelsParams.serializer(), ModelsParams())))
                         entered.await()
                         server.close()
                         serving.join()

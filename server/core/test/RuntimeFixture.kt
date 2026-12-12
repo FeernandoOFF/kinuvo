@@ -70,14 +70,17 @@ internal class RuntimeFixture(plugins: List<ServerPlugin> = emptyList(), private
         override suspend fun content(skill: Skill): String = error("No Skills")
         override suspend fun resources(skill: Skill, limit: Int) = emptyList<String>()
         override suspend fun readFile(skill: Skill, path: String): String = error("No Skills")
-        override suspend fun save(agent: Agent, scope: ConfigScope, name: String, content: String, files: Map<String, String>) = error("No Skills")
+        override suspend fun save(agent: Agent, scope: ConfigScope, name: String, content: String, files: Map<String, String>) { require(name != "bad") { "Invalid skill name 'bad'" }; error("No Skills") }
         override suspend fun exists(agent: Agent, scope: ConfigScope, name: String) = false
         override suspend fun delete(agent: Agent, scope: ConfigScope, name: String) = false
     }
     var rules = TrustRules()
+    var serverRules = TrustRules()
     val trust = object : TrustRulesRepository {
         override suspend fun get(agentId: AgentId) = rules
         override suspend fun update(agentId: AgentId, transform: (TrustRules) -> TrustRules) { rules = transform(rules) }
+        override suspend fun server() = serverRules
+        override suspend fun updateServer(transform: (TrustRules) -> TrustRules) { serverRules = transform(serverRules) }
     }
     var reflectionConfig = kinuvo.server.store.ReflectionConfig()
     var push = true

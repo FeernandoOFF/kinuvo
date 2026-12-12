@@ -1,5 +1,6 @@
 package kinuvo.server.embedded
 
+import kinuvo.protocol.agent.AgentOperations
 import kinuvo.testing.testNow
 
 import de.infix.testBalloon.framework.core.testSuite
@@ -58,7 +59,7 @@ val SharedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         assertTrue(app.lastConnect!!.management)
                         val code = app.call(DeviceOperations.Pairing, PairingParams()).code
                         remote = KinuvoClient("ws://127.0.0.1:$port/ws", "Laptop", pairingCode = code).also { it.connect() }
-                        assertEquals("default", remote.call(Api.Agents, Unit).single().id.value)
+                        assertEquals("default", remote.call(AgentOperations.List, Unit).single().id.value)
                         assertEquals(listOf("Laptop"), app.call(DeviceOperations.Paired, Unit).map { it.name })
                         assertEquals(listOf("Pixel"), server.runtime.harness.computers.list().map { it.name })
                         auth.pairable = false
