@@ -156,10 +156,6 @@ val SecretsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val reference = "\${pass://Kinuvo/GitHub/token}"
                     val failure = assertFailsWith<IllegalStateException> { secrets.resolve("pass://Kinuvo/GitHub/token", "r") }
                     failure.assertNoSentinel()
-                    val argument = Secrets(listOf(object : SecretProvider by provider {
-                        override suspend fun resolve(uri: String, reason: String): String = throw leakyFailure(argument = true)
-                    }))
-                    assertFailsWith<IllegalStateException> { argument.resolve("pass://Kinuvo/GitHub/token", "r") }.assertNoSentinel()
                     val keys = object : kinuvo.server.plugin.Keychain {
                         override val name = "Memory"
                         override suspend fun read(): String? = null

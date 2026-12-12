@@ -39,7 +39,7 @@ private class ProtonPassTestFixture {
             need() { [ -f "${'$'}S" ] || { echo "Error: Unauthorized" >&2; exit 1; }; }
             case "${'$'}1 ${'$'}2" in
               "--version "*) echo "Proton Pass CLI 2.3.3" ;;
-              "login "*) [ "${'$'}PROTON_PASS_PERSONAL_ACCESS_TOKEN" = offline ] && { echo "Error: connection refused (token ${'$'}PROTON_PASS_PERSONAL_ACCESS_TOKEN)" >&2; exit 1; }; [ "${'$'}PROTON_PASS_PERSONAL_ACCESS_TOKEN" = good ] || { echo "Error: Invalid token" >&2; exit 1; }; mkdir -p "${'$'}PROTON_PASS_SESSION_DIR"; touch "${'$'}S" ;;
+              "login "*) [ "${'$'}PROTON_PASS_PERSONAL_ACCESS_TOKEN" = denied ] && { echo "Error: Unauthorized" >&2; exit 1; }; [ "${'$'}PROTON_PASS_PERSONAL_ACCESS_TOKEN" = offline ] && { echo "Error: connection refused (token ${'$'}PROTON_PASS_PERSONAL_ACCESS_TOKEN)" >&2; exit 1; }; [ "${'$'}PROTON_PASS_PERSONAL_ACCESS_TOKEN" = good ] || { echo "Error: Invalid token" >&2; exit 1; }; mkdir -p "${'$'}PROTON_PASS_SESSION_DIR"; touch "${'$'}S" ;;
               "logout "*) rm -f "${'$'}S" ;;
               "info "*) need; echo "- Agent: kinuvo" ;;
               "vault list") need; echo '{"vaults":[{"name":"Kinuvo","vault_id":"v","share_id":"s"}]}' ;;
@@ -122,6 +122,7 @@ val ProtonPassTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertEquals(SecretRefusal.CheckFailed.text, offline.message)
                     assertNull(offline.cause)
                     assertNull(keychain.token)
+                    assertEquals(SecretRefusal.CheckFailed, assertFailsWith<SecretProviderRefused> { pass.connect("denied") }.refusal)
                     keychain.token = "offline"
                     assertEquals(SecretRefusal.CheckFailed.text, pass.status().detail)
                 }

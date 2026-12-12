@@ -34,6 +34,7 @@ private class OnePasswordTestFixture {
             echo "${'$'}@" >> "${'$'}OP_CONFIG_DIR/../args"
             [ "${'$'}1" = --version ] && { echo 2.30.0; exit 0; }
             [ "${'$'}OP_SERVICE_ACCOUNT_TOKEN" = ops_offline ] && { echo "[ERROR] dial tcp: lookup my.1password.com: no such host (token ${'$'}OP_SERVICE_ACCOUNT_TOKEN)" >&2; exit 1; }
+            [ "${'$'}OP_SERVICE_ACCOUNT_TOKEN" = ops_denied ] && { echo "[ERROR] 403 Forbidden: unauthorized" >&2; exit 1; }
             [ "${'$'}OP_SERVICE_ACCOUNT_TOKEN" = ops_good ] || { echo "[ERROR] invalid service account token" >&2; exit 1; }
             case "${'$'}1 ${'$'}2" in
               "read --no-newline")
@@ -106,6 +107,7 @@ val OnePasswordTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertEquals(SecretRefusal.CheckFailed.text, offline.message)
                     assertNull(offline.cause)
                     assertNull(keychain.token)
+                    assertEquals(SecretRefusal.CheckFailed, assertFailsWith<SecretProviderRefused> { op.connect("ops_denied") }.refusal)
                     keychain.token = "ops_offline"
                     val status = op.status()
                     assertEquals(SecretRefusal.CheckFailed.text, status.detail)

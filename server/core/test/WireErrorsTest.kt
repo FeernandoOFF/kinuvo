@@ -60,7 +60,7 @@ private class StoredSecretProvider : SecretProvider {
     var statusFails = false
     var failure: Exception? = null
     override suspend fun resolve(uri: String, reason: String) = error("Not used")
-    override suspend fun status() = if (statusFails) throw leakyFailure() else SecretProviderStatus(scheme, name, connected = stored != null)
+    override suspend fun status() = if (statusFails) throw leakyFailure(argument = true) else SecretProviderStatus(scheme, name, connected = stored != null)
     override suspend fun connect(token: String) {
         if (token.isBlank()) throw SecretProviderRefused(SecretRefusal.InvalidToken)
         failure?.let { throw it }

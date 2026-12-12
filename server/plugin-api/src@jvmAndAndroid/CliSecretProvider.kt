@@ -45,7 +45,12 @@ abstract class CliSecretProvider(
 
     override suspend fun status(): SecretProviderStatus {
         val status = SecretProviderStatus(scheme, name, tokenStorage = keychain?.name ?: "$tokenVariable in $envFile", levels = levels)
-        if (!installed()) return status.copy(detail = "Install $tool on the Server: $install")
+        val present = try {
+            installed()
+        } catch (e: SecretProviderRefused) {
+            return status.copy(detail = e.refusal.text)
+        }
+        if (!present) return status.copy(detail = "Install $tool on the Server: $install")
         if (stored() == null) return status.copy(installed = true, detail = tokenHelp)
         return runCatching { browse(emptyList()) }.onFailure { if (it is CancellationException) throw it }.fold(
             { status.copy(installed = true, connected = true, detail = "Signed in; ${found(it)}") },
@@ -91,10 +96,18 @@ abstract class CliSecretProvider(
 
     private fun refuse(refusal: SecretRefusal): Nothing = throw SecretProviderRefused(refusal)
 
-    private suspend fun installed() = try {
-        runProcess(listOf(cli, "--version")).ok
+    /** Runs `[cli] --version`. */
+    protected open suspend fun probe(): ProcessOutput = runProcess(listOf(cli, "--version"))
+
+    /** Whether [cli] runs; a probe that fails or times out is a refused check, not an internal error. */
+    private suspend fun installed(): Boolean = try {
+        probe().ok
     } catch (_: IOException) {
         false
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        refuse(SecretRefusal.CheckFailed)
     }
 
     companion object {

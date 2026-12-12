@@ -25,13 +25,14 @@ private class CliSecretProviderTestFixture {
         override suspend fun delete() { wrote = null }
     }
 
-    fun provider(verification: () -> Unit) = object : CliSecretProvider(dir, cli.path, keychain, { emptyMap() }) {
+    fun provider(probing: (() -> Unit)? = null, verification: () -> Unit = {}) = object : CliSecretProvider(dir, cli.path, keychain, { emptyMap() }) {
         override val scheme = "t"
         override val name = "Tool"
         override val tokenVariable = "TOOL_TOKEN"
         override val install = "install it"
         override val tokenHelp = "help"
         override val rejections = listOf("bad token")
+        override suspend fun probe() = probing?.invoke().let { super.probe() }
         override suspend fun resolve(uri: String, reason: String) = ""
         override suspend fun verify(token: String) = verification()
         override fun found(entries: List<SecretEntry>) = ""
@@ -50,13 +51,25 @@ val CliSecretProviderTest by testSuite(testConfig = TestConfig.testScope(false))
                         { throw ProcessFailed("dial tcp: no such host") },
                     )
                     failures.forEach { failure ->
-                        val refused = assertFailsWith<SecretProviderRefused> { provider(failure).connect("tok") }
+                        val refused = assertFailsWith<SecretProviderRefused> { provider(verification = failure).connect("tok") }
                         assertEquals(SecretRefusal.CheckFailed, refused.refusal)
                         assertNull(refused.cause)
                     }
                     assertNull(wrote)
                     assertEquals(SecretRefusal.TokenRejected, assertFailsWith<SecretProviderRefused> { provider { throw ProcessFailed("Error: Bad Token") }.connect("tok") }.refusal)
-                    assertEquals(SecretRefusal.CheckFailed, assertFailsWith<SecretProviderRefused> { provider { throw ProcessFailed("Unauthorized") }.connect("tok") }.refusal)
+                }
+            }
+        }
+
+        test("a --version probe that times out is a failed check, for connect and status", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    val timeout = { error("tool didn't finish within 60 seconds") }
+                    assertEquals(SecretRefusal.CheckFailed, assertFailsWith<SecretProviderRefused> { provider(timeout).connect("tok") }.refusal)
+                    val status = provider(timeout).status()
+                    assertEquals(SecretRefusal.CheckFailed.text, status.detail)
+                    assertEquals(false, status.installed)
+                    assertNull(wrote)
                 }
             }
         }

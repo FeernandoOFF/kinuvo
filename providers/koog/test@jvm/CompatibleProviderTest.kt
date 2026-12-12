@@ -92,6 +92,52 @@ val CompatibleProviderTest by testSuite(testConfig = TestConfig.testScope(false)
             }
         }
 
+        test("a password manager's token is never moved into a custom provider or sent as its bearer", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    val home = temporaryDirectories.create("koog-token").toFile()
+                    val files = AgentFiles(Path(home.path))
+                    class Memory(override val name: String, var value: String? = null) : kinuvo.server.plugin.Keychain {
+                        override suspend fun read() = value
+                        override suspend fun write(token: String) { value = token }
+                        override suspend fun delete() { value = null }
+                    }
+                    val accounts = mutableMapOf<String, Memory>()
+                    val keys = ProviderKeys(files, Secrets()) { account -> accounts.getOrPut(account) { Memory(account) } }
+                    val bearers = mutableListOf<String?>()
+                    val engine = MockEngine { request ->
+                        bearers += request.headers[HttpHeaders.Authorization]
+                        respond("""{"data":[{"id":"m"}]}""", headers = headersOf(HttpHeaders.ContentType, "application/json"))
+                    }
+                    suspend fun models(id: String) = CompatibleProvider(id, ModelProviderConfig(baseUrl = "http://localhost:1/v1", apiKeyRequired = false), keys, null, engine).also { it.models(); it.close() }
+                    try {
+                        accounts.getOrPut("bitwarden") { Memory("bitwarden") }.value = "0.bitwarden-token"
+                        accounts.getOrPut("1password") { Memory("1password") }.value = "ops_onepassword-token"
+                        models("bitwarden"); models("1password")
+                        assertEquals(listOf<String?>(null, null), bearers)
+                        assertEquals("0.bitwarden-token", accounts.getValue("bitwarden").value)
+                        assertEquals("ops_onepassword-token", accounts.getValue("1password").value)
+                        assertNull(accounts["custom-bitwarden"]?.value)
+                        assertNull(accounts["custom-1password"]?.value)
+
+                        bearers.clear()
+                        accounts.getValue("bitwarden").value = null
+                        accounts.getOrPut("custom-bitwarden") { Memory("custom-bitwarden") }.value = "0.moved-earlier"
+                        models("bitwarden")
+                        assertEquals(listOf<String?>(null), bearers)
+                        assertEquals("0.moved-earlier", accounts.getValue("bitwarden").value)
+                        assertNull(accounts.getValue("custom-bitwarden").value)
+
+                        bearers.clear()
+                        accounts.getValue("custom-bitwarden").value = "sk-own-key"
+                        models("bitwarden")
+                        assertEquals(listOf<String?>("Bearer sk-own-key"), bearers)
+                        assertEquals("0.moved-earlier", accounts.getValue("bitwarden").value)
+                    } finally { home.deleteRecursively() }
+                }
+            }
+        }
+
         test("compatible endpoint streams without authentication", testConfig = TestConfig.testScope(true)) {
             with(it) {
                 with(it.testScope) {
