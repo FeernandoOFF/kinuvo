@@ -1,7 +1,7 @@
 package kinuvo.plugins.exec
 
+import kotlinx.coroutines.CoroutineDispatcher
 import kinuvo.server.plugin.InstructionSection
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -27,8 +27,18 @@ data class BackgroundStatus(val running: Boolean, val exit: String?, val output:
 abstract class ExecBackend(
     /** Workspace folders as paths on the backend (e.g. `/workspace/app` inside a container). */
     val roots: List<String>,
+    private val io: CoroutineDispatcher,
 ) {
     abstract val label: String
+
+    protected suspend fun runProcess(
+        argv: List<String>,
+        dir: File? = null,
+        stdin: String? = null,
+        timeout: Duration,
+        env: Map<String, String> = emptyMap(),
+        maxChars: Int = 30_000,
+    ): ExecResult = runProcess(io, argv, dir, stdin, timeout, env, maxChars)
 
     /** Where the shell and file tools run, as described to the model. */
     val instructions get() = InstructionSection(
@@ -175,13 +185,14 @@ abstract class ExecBackend(
 
 /** Runs [argv], feeding [stdin], killing it after [timeout]; keeps the head and tail of long output. */
 internal suspend fun runProcess(
+    io: CoroutineDispatcher,
     argv: List<String>,
     dir: File? = null,
     stdin: String? = null,
     timeout: Duration,
     env: Map<String, String> = emptyMap(),
     maxChars: Int = 30_000,
-): ExecResult = withContext(Dispatchers.IO) {
+): ExecResult = withContext(io) {
     val process = ProcessBuilder(argv).redirectErrorStream(true).apply {
         dir?.let(::directory)
         environment().putAll(env)

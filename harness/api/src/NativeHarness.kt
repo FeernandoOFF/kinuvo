@@ -1,5 +1,6 @@
 package kinuvo.harness
 
+import kinuvo.sources.Sources
 import kinuvo.protocol.session.MessageInput
 import kinuvo.protocol.session.AgentEvent
 import kinuvo.protocol.execution.AgentRegistration
@@ -63,6 +64,9 @@ class NativeReflection(val agent: Agent, val model: ModelSelection, val traces: 
 
 /** What the built-in harness asks the Server that hosts it for when it runs a prompt: the Server composes tools, instructions and models. */
 interface NativeHarnessHost {
+    /** The clock and ids the built-in harness stamps what it records with. */
+    val sources: Sources
+
     /** The turn for a chat or Routine run of [sessionId]. */
     suspend fun run(agentId: AgentId, sessionId: SessionId, input: ExecutionInput): NativeRun
 

@@ -1,5 +1,6 @@
 package kinuvo.plugins.mcp
 
+import kinuvo.testing.testNowSeconds
 import kinuvo.plugins.mcp.McpServerTestFixture.Companion.PING_SERVER
 
 import kinuvo.plugins.mcp.McpServerTestFixture.HangingServer
@@ -67,7 +68,7 @@ val McpServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val cfg = File(temporaryDirectories.create("mcp").toFile(), "mcp.json").apply {
                     writeText("""{"mcpServers": {"bad": {"command": "sh", "args": ["-c", "echo boom-details >&2; exit 3"]}}}""")
                 }
-                val manager = McpManager(listOf(Path(cfg.path)))
+                val manager = McpManager(listOf(Path(cfg.path)), testNowSeconds)
                 val (tools, warnings) = manager.tools()
                 manager.close()
                 assertTrue(tools.isEmpty())
@@ -82,8 +83,8 @@ val McpServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val cfg = McpServerConfig.Http("slow", "http://127.0.0.1:${hung.port}/mcp")
                 try {
                     // Warms up client class loading, which on a loaded runner outlasts the timeout and isn't what is under test.
-                    McpServer(cfg, connectTimeoutMillis = 200, backoffSeconds = 30).also { runCatching { it.listTools() }; it.close() }
-                    val server = McpServer(cfg, connectTimeoutMillis = 200, backoffSeconds = 30)
+                    McpServer(cfg, testNowSeconds, connectTimeoutMillis = 200, backoffSeconds = 30).also { runCatching { it.listTools() }; it.close() }
+                    val server = McpServer(cfg, testNowSeconds, connectTimeoutMillis = 200, backoffSeconds = 30)
                     try {
                         val first = assertFailsWith<IllegalStateException> { server.listTools() }
                         assertTrue("didn't respond within 200ms" in first.message.orEmpty(), "the connect timeout must end the attempt: ${first.message}")
@@ -109,7 +110,7 @@ val McpServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val cfg = File(dir, "mcp.json").apply {
                     writeText("""{"mcpServers": {"ok": {"command": "python3", "args": ["${script.path}", "${initCount.path}"]}}}""")
                 }
-                val manager = McpManager(listOf(Path(cfg.path)))
+                val manager = McpManager(listOf(Path(cfg.path)), testNowSeconds)
                 try {
                     val (first, firstWarnings) = manager.tools()
                     assertEquals(emptyList(), firstWarnings)

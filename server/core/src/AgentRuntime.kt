@@ -22,7 +22,6 @@ import kinuvo.server.knowledge.ReflectionRevision
 import kinuvo.server.tasks.TasksPlugin
 import kinuvo.server.plugin.VoiceProviders
 import kotlinx.datetime.todayIn
-import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.CoroutineScope
@@ -78,6 +77,7 @@ open class AgentRuntime(
     var agentManagement: AgentManagement? = null
     var subAgents: SubAgents? = null
     var teams: Teams? = null
+    val sources = dependencies.sources
     val log = SessionLog(dependencies.store, clock = dependencies.clock)
     val store: Store = log
     val docs = dependencies.docs
@@ -100,10 +100,10 @@ open class AgentRuntime(
     val mcp: McpManagement = dependencies.mcp
     val execCheck = dependencies.execCheck
     val attachmentStager = dependencies.attachmentStager
-    val devices = DeviceTools(log, { questions }, { timeZone })
-    val computers = Computers(log) { questions }
+    val devices = DeviceTools(log, { questions }, { timeZone }, { sources.clock.now().toEpochMilliseconds() })
+    val computers = Computers(log, { questions }, { sources.clock.now().toEpochMilliseconds() }, sources.dispatchers.default)
     internal val plugins = (listOf(KnowledgePlugin(knowledge), TasksPlugin(tasks), devices, computers) + external).also { it.checkPluginInstances() }
-    private val reflection = Reflection(knowledge, docs, skills, { trustRules.effective(it.id).deny }) { Clock.System.todayIn(timeZone) }
+    private val reflection = Reflection(knowledge, docs, skills, { trustRules.effective(it.id).deny }) { sources.clock.todayIn(timeZone) }
     internal val providers get() = dependencies.modelProviders.associateBy { it.id }
     suspend fun modelCatalog(refresh: Boolean = false) = dependencies.modelCatalog(refresh)
     val modelProviders get() = dependencies.modelProviders
@@ -179,7 +179,7 @@ open class AgentRuntime(
     /** `/name rest` activates a user-invocable Skill; returns null when [text] isn't a Skill command. */
     suspend fun slashActivation(agent: Agent, text: String) = skills.slashActivation(agent, text)
 
-    val interactions = InteractionSets(log)
+    val interactions = InteractionSets(log, sources.dispatchers.default)
     val approvals = ApprovalBroker(interactions::settle)
     internal val sessionTrust = SessionTrust()
     /** Pending `ask_user` forms; null answers mean skipped. */

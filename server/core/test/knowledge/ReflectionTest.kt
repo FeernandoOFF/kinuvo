@@ -1,5 +1,9 @@
 package kinuvo.server.knowledge
 
+import kinuvo.testing.testClock
+
+import kinuvo.testing.testToday
+
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -36,8 +40,8 @@ import kotlin.test.assertTrue
 
 private class ReflectionTestFixture {
     val home = TestHome()
-    val knowledge = Knowledge({ MarkdownKnowledgeSource(Path(home.files.home, "vault")) }, FileKnowledgeChangeLog(home.files.knowledgeChanges))
-    val reflection = Reflection(knowledge, home.docs)
+    val knowledge = Knowledge({ MarkdownKnowledgeSource(Path(home.files.home, "vault")) }, FileKnowledgeChangeLog(home.files.knowledgeChanges), clock = testClock)
+    val reflection = Reflection(knowledge, home.docs) { testToday() }
 }
 
 val ReflectionTest by testSuite(testConfig = TestConfig.testScope(false)) {
@@ -100,7 +104,7 @@ val ReflectionTest by testSuite(testConfig = TestConfig.testScope(false)) {
                             }
                         }
                     }
-                    val result = Reflection(knowledge, home.docs, home.skills).reflect(home.agent, model, SessionId("s1"), listOf(
+                    val result = Reflection(knowledge, home.docs, home.skills) { testToday() }.reflect(home.agent, model, SessionId("s1"), listOf(
                         SessionEntry.UserMessage("I moved to Dublin. I prefer concise answers with one example. Ana is my sister and leads Harbour. Clearing the cache fixed the SDK change."),
                     ))
                     assertEquals(null, result.error)
@@ -127,7 +131,7 @@ val ReflectionTest by testSuite(testConfig = TestConfig.testScope(false)) {
                             flowOf(StreamFrame.End())
                         }
                     }
-                    val result = Reflection(knowledge, home.docs, home.skills).reflect(home.agent, model, SessionId("s1"), listOf(SessionEntry.UserMessage("Review")))
+                    val result = Reflection(knowledge, home.docs, home.skills) { testToday() }.reflect(home.agent, model, SessionId("s1"), listOf(SessionEntry.UserMessage("Review")))
                     assertTrue("Memory stopped at the iteration limit" in result.error.orEmpty())
                     assertTrue(memoryRequests > 10)
                     assertEquals(2, later.size)
@@ -191,7 +195,7 @@ val ReflectionTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         assertFalse(tools.any { it.name == memory })
                         flowOf(StreamFrame.TextDelta("Nothing to save."), StreamFrame.End())
                     }
-                    Reflection(knowledge, home.docs, denied = { kinuvo.protocol.approval.DenyRules(tools = listOf("memory")) })
+                    Reflection(knowledge, home.docs, denied = { kinuvo.protocol.approval.DenyRules(tools = listOf("memory")) }) { testToday() }
                         .reflect(home.agent, model, SessionId("s1"), listOf(SessionEntry.UserMessage("Remember I like tea.")))
                     assertEquals("", home.docs.read(home.agent.id, AgentDoc.Memory))
                 }
@@ -315,7 +319,7 @@ val ReflectionTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         if (history.toolResults.none { it.id == "learn" }) flowOf(StreamFrame.ToolCallComplete("learn", "skill_manage", args.toString()), StreamFrame.End())
                         else flowOf(StreamFrame.End())
                     }
-                    val result = Reflection(knowledge, home.docs, home.skills).reflect(agent, model, SessionId("s1"), listOf(
+                    val result = Reflection(knowledge, home.docs, home.skills) { testToday() }.reflect(agent, model, SessionId("s1"), listOf(
                         SessionEntry.UserMessage("Check this release"),
                         SessionEntry.ToolCall(ToolCallId("retry"), "shell", "{}"), SessionEntry.ToolResult(ToolCallId("retry"), "shell", "wrong flag", isError = true),
                         SessionEntry.ToolCall(ToolCallId("check-1"), "shell", "{}"), SessionEntry.ToolResult(ToolCallId("check-1"), "shell", "passed"),
@@ -377,7 +381,7 @@ val ReflectionTest by testSuite(testConfig = TestConfig.testScope(false)) {
                             flowOf(StreamFrame.End())
                         }
                         val agent = home.agent.copy(config = home.agent.config.copy(tools = enabled.map { features[it] }))
-                        val result = Reflection(knowledge, home.docs, home.skills).reflect(agent, model, SessionId("s1"), listOf(SessionEntry.UserMessage("Review this"), SessionEntry.AssistantMessage("Do that"), SessionEntry.UserMessage("Yes")))
+                        val result = Reflection(knowledge, home.docs, home.skills) { testToday() }.reflect(agent, model, SessionId("s1"), listOf(SessionEntry.UserMessage("Review this"), SessionEntry.AssistantMessage("Do that"), SessionEntry.UserMessage("Yes")))
                         assertEquals(null, result.error)
                         assertEquals(enabled, seen)
                         assertEquals(enabled.size, result.measurements.size)

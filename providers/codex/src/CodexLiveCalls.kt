@@ -49,7 +49,6 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlin.concurrent.Volatile
-import kotlin.uuid.Uuid
 
 private val log = KotlinLogging.logger("codex.live")
 
@@ -78,13 +77,13 @@ class CodexLiveCalls(
     override suspend fun unavailable() = LiveCallUnavailable(DEVICE_CODE_REASON, providerId).takeIf { auth.signInKind() == ChatGptSignInKind.Browser }
 
     override suspend fun start(context: VoiceContext, offerSdp: String): LiveCallStart {
-        val session = Uuid.random().toString()
+        val session = auth.sources.ids.next()
         val response = post(createBody(context, offerSdp), session)
         log.info { "Call created: ${response.status}" }
         if (!response.status.isSuccess()) {
             val detail = response.bodyAsText()
             log.warn { "Realtime call failed (${response.status}): ${detail.take(500)}" }
-            throw LiveCallException(callFailure(response.status.value, detail))
+            throw LiveCallException(callFailure(response.status.value, detail, auth.sources.clock.now()))
         }
         val id = callId(response.headers[HttpHeaders.Location]) ?: run {
             log.warn { "Realtime call has no Location header" }

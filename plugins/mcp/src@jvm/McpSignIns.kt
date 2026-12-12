@@ -2,7 +2,7 @@ package kinuvo.plugins.mcp
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kinuvo.server.plugin.Keychain
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -23,7 +23,7 @@ private val log = KotlinLogging.logger("kinuvo.mcp.signins")
  * MCP sign-ins, one file per server under [dir], encrypted with a key kept in the OS keychain (whose entries are too
  * small for tokens). Without a keychain they are plain JSON readable only by the user.
  */
-class McpSignIns(private val dir: File, private val keychain: Keychain?) : McpSignInStore {
+class McpSignIns(private val dir: File, private val keychain: Keychain?, private val io: CoroutineDispatcher) : McpSignInStore {
     private val mutex = Mutex()
     private var key: SecretKeySpec? = null
     private var keyless = false
@@ -42,7 +42,7 @@ class McpSignIns(private val dir: File, private val keychain: Keychain?) : McpSi
     override suspend fun put(id: String, signIn: McpSignIn): Unit = mutex.withLock {
         val text = json.encodeToString(McpSignIn.serializer(), signIn)
         val k = key()
-        withContext(Dispatchers.IO) {
+        withContext(io) {
             if (k != null) write(file(id, ENCRYPTED), encrypt(k, text), mustBePrivate = false) else write(file(id, PLAIN), text, mustBePrivate = true)
             file(id, if (k != null) PLAIN else ENCRYPTED).delete()
         }
@@ -54,7 +54,7 @@ class McpSignIns(private val dir: File, private val keychain: Keychain?) : McpSi
     }
 
     override suspend fun removeAll(prefix: String): Unit = mutex.withLock {
-        withContext(Dispatchers.IO) { File(dir, prefix.split('/').also(::checkSignInId).joinToString(File.separator)).deleteRecursively() }
+        withContext(io) { File(dir, prefix.split('/').also(::checkSignInId).joinToString(File.separator)).deleteRecursively() }
     }
 
     /** The keychain's key, created on first use; null (and a warning, once) when there's no keychain to keep it in. */

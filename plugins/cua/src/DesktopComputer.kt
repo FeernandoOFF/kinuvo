@@ -1,5 +1,6 @@
 package kinuvo.plugins.cua
 
+import kotlinx.coroutines.CoroutineDispatcher
 import io.modelcontextprotocol.kotlin.sdk.client.Client
 import io.modelcontextprotocol.kotlin.sdk.client.StdioClientTransport
 import io.modelcontextprotocol.kotlin.sdk.types.Implementation
@@ -40,7 +41,7 @@ interface Driver {
  * pixels, which cua-driver maps back to the screen.
  */
 class DesktopComputer(private val source: CuaDriverDownload? = null, private val connect: (() -> Driver)? = findDriver()?.let { path -> { McpDriver(path) } }) {
-    constructor(home: File, discover: () -> String? = ::findDriver) : this(CuaDriverDownload(home, discover), null)
+    constructor(home: File, io: CoroutineDispatcher, discover: () -> String? = ::findDriver) : this(CuaDriverDownload(home, io, discover), null)
 
     val platform = currentPlatform.displayName
     private var actions = ComputerActionKind.basic

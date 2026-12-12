@@ -1,5 +1,6 @@
 package kinuvo.plugins.mcp
 
+import kinuvo.testing.testNowSeconds
 import kinuvo.plugins.mcp.McpAppTestFixture.Companion.SERVER
 
 import de.infix.testBalloon.framework.core.testSuite
@@ -73,7 +74,7 @@ val McpAppTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val cfg = File(dir, "mcp.json").apply {
                     writeText("""{"mcpServers": {"weather": {"command": "python3", "args": ["${script.path}", "${File(dir, "init.json").path}"]}}}""")
                 }
-                val manager = McpManager(listOf(Path(cfg.path)))
+                val manager = McpManager(listOf(Path(cfg.path)), testNowSeconds)
                 try {
                     val (tools, warnings) = manager.tools()
                     assertEquals(emptyList(), warnings)

@@ -27,7 +27,7 @@ import kinuvo.server.NetworkListener
 import kinuvo.server.NetworkSecurity
 import kinuvo.server.ServerRuntime
 
-class JvmServerHost(val harness: JvmAgentRuntime, val auth: DeviceAuth = DeviceAuth(Path(harness.files.home, "server-devices.json")), private val name: String = machineName(), val network: NetworkSecurity = NetworkSecurity(), security: ConnectionSecurity = ConnectionSecurity(), private val tailcat: TailcatServing? = null, forwarder: TailcatForwarder = UnsupportedTailcatForwarder) {
+class JvmServerHost(val harness: JvmAgentRuntime, val auth: DeviceAuth = DeviceAuth(Path(harness.files.home, "server-devices.json")) { harness.sources.clock.now() }, private val name: String = machineName(), val network: NetworkSecurity = NetworkSecurity(), security: ConnectionSecurity = ConnectionSecurity(), private val tailcat: TailcatServing? = null, forwarder: TailcatForwarder = UnsupportedTailcatForwarder) {
     private val mcpAccess = McpAccess()
     private val mcpListener = McpListener(mcpAccess)
     private val executionStorage = ExecutionStorage(harness.files.home)
@@ -35,7 +35,7 @@ class JvmServerHost(val harness: JvmAgentRuntime, val auth: DeviceAuth = DeviceA
     private val links = remoteLinks(harness.files.home)
     val runtime: ServerRuntime = ServerRuntime(harness, auth, serverRoutes(), name,
         remoteLinks = links, remoteHarness = { RemoteExecutionFactory(links::link, harness.serverId, it, forwarder, links::tunnel) }, security = security, prepareAttachment = ::prepareAttachment, keepAwake = activity::hold,
-        executionRegistry = executionStorage.registry, executionFactory = McpExecutionFactory(AcpExecutionFactory(persistAttachment = ::persistExecutionAttachment, autoApprove = { registration, session, kind ->
+        executionRegistry = executionStorage.registry, executionFactory = McpExecutionFactory(AcpExecutionFactory(harness.sources, persistAttachment = ::persistExecutionAttachment, autoApprove = { registration, session, kind ->
             harness.composer.autoApproveHarness(registration.serverToolAgent(), session, kind)
         }), harness, mcpAccess, { mcpListener.url }), executionStorage = executionStorage, inboxJournal = FileInboxJournal(harness.files.home))
     private suspend fun persistExecutionAttachment(state: ExecutionState, data: AttachmentData) = runtime.persistExecutionAttachment(state, data)
@@ -52,7 +52,7 @@ class JvmServerHost(val harness: JvmAgentRuntime, val auth: DeviceAuth = DeviceA
     suspend fun shareTailcat(enabled: Boolean) = tailcatLock.withLock { setTailcat(enabled) }
 
     private suspend fun setTailcat(enabled: Boolean) {
-        withContext(Dispatchers.IO + NonCancellable) {
+        withContext(harness.sources.dispatchers.io + NonCancellable) {
             if (enabled && tailcatTunnel == null) {
                 val port = tailcatPort ?: startTailcatListener().also { tailcatPort = it }
                 val tunnel = tailcatApi().serve(tailcatState(), port, name)
@@ -68,7 +68,7 @@ class JvmServerHost(val harness: JvmAgentRuntime, val auth: DeviceAuth = DeviceA
     suspend fun resetTailcat() = tailcatLock.withLock {
         val enabled = tailcatEnabled
         setTailcat(false)
-        withContext(Dispatchers.IO) { tailcatApi().reset(tailcatState()) }
+        withContext(harness.sources.dispatchers.io) { tailcatApi().reset(tailcatState()) }
         if (enabled) setTailcat(true)
     }
 

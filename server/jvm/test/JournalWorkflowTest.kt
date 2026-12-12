@@ -1,5 +1,7 @@
 package kinuvo.server.jvm
 
+import kinuvo.testing.testClock
+
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -72,7 +74,7 @@ val JournalWorkflowTest by testSuite(testConfig = TestConfig.testScope(false)) {
                             DeviceToolResult(DeviceToolStatus.Ready, buildJsonObject { put("workouts", JsonArray(listOf(buildJsonObject { put("type", "Running"); put("durationMinutes", 35) }))) })
                         }
                         harness.timeZone = kotlinx.datetime.TimeZone.of("Europe/Dublin")
-                        harness.composer.runner(agent, session.id, RoutineRun(routine)).run(session.id, routine.prompt).collect { event ->
+                        harness.composer.runner(agent, session.id, RoutineRun(routine, testClock)).run(session.id, routine.prompt).collect { event ->
                             event.questions?.let { harness.questions.respond(it.id, mapOf("reflection" to listOf("Rested"))) }
                             assertFalse(event is AgentEvent.RunError, event.toString())
                         }

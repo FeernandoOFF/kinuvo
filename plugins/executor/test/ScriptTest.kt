@@ -1,5 +1,7 @@
 package kinuvo.plugins.executor
 
+import kinuvo.sources.system
+import kinuvo.sources.Sources
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -24,7 +26,7 @@ import kotlin.time.Duration.Companion.seconds
 
 private class ScriptTestFixture {
     fun run(code: String, limits: Limits = Limits(), tools: List<String> = listOf("echo", "fail"), log: MutableList<String> = mutableListOf(), input: JsonElement? = null) = runBlocking {
-        runScript(code, tools, limits, input) { name, args ->
+        runScript(code, tools, Sources.system().dispatchers.default, limits, input) { name, args ->
             log += "$name $args"
             if (name == "fail") SessionEntry.ToolResult(ToolCallId(""), name, "The user denied this call.", isError = true)
             else SessionEntry.ToolResult(ToolCallId(""), name, args)
@@ -160,7 +162,7 @@ val ScriptTest by testSuite(testConfig = TestConfig.testScope(false)) {
             with(it) {
                 val started = CompletableDeferred<Unit>()
                 val job = async {
-                    runScript("await tools.echo({}); while (true) {}", listOf("echo"), Limits(timeout = 30.seconds)) { name, _ ->
+                    runScript("await tools.echo({}); while (true) {}", listOf("echo"), Sources.system().dispatchers.default, Limits(timeout = 30.seconds)) { name, _ ->
                         started.complete(Unit)
                         SessionEntry.ToolResult(ToolCallId(""), name, "ok")
                     }
@@ -174,7 +176,7 @@ val ScriptTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
         test("tool wait does not consume execution budget") {
             with(it) {
-                val result = runScript("return await tools.echo({})", listOf("echo"), Limits(timeout = 2.seconds)) { name, _ ->
+                val result = runScript("return await tools.echo({})", listOf("echo"), Sources.system().dispatchers.default, Limits(timeout = 2.seconds)) { name, _ ->
                     delay(2200)
                     SessionEntry.ToolResult(ToolCallId(""), name, "waited")
                 }

@@ -1,5 +1,7 @@
 package kinuvo.server.jvm
 
+import kinuvo.sources.Sources
+import kinuvo.sources.system
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import kinuvo.testing.onlyIfEnv
@@ -89,7 +91,7 @@ val ServerVoiceTest by testSuite(testConfig = TestConfig.testScope(false)) {
         test("server owns settings and ordinary devices only get inference") {
             with(it) {
                 val home = temporaryDirectories.create("server-voice-test").toFile()
-                val codexAuth = CodexAuth(PrivateFile(Path(home.path, "codex-auth.json")))
+                val codexAuth = CodexAuth(Sources.system(), PrivateFile(Path(home.path, "codex-auth.json")))
                 val server = JvmServerHost(JvmAgentRuntime(Path(home.path), providers = ModelProviders.of(CodexProvider(codexAuth))))
                 val port = server.start("127.0.0.1", 0, schedule = false)
                 val address = "ws://127.0.0.1:$port/ws"
@@ -114,7 +116,7 @@ val ServerVoiceTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertFails { ordinary.call(VoiceOperations.Select, VoiceSelection(VoiceModelKind.Transcription)) }
                     assertFails { ordinary.call(VoiceOperations.Transcribe, TranscribeParams("")) }
                 } finally { ordinary?.close(); second.close(); owner.close(); server.stop() }
-                val restarted = DownloadedVoice(home)
+                val restarted = DownloadedVoice(home, Sources.system())
                 try { assertEquals("fr", restarted.state().language) } finally { restarted.close(); home.deleteRecursively() }
             }
         }

@@ -1,5 +1,7 @@
 package kinuvo.server.jvm
 
+import kinuvo.sources.Sources
+import kinuvo.sources.system
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -29,6 +31,8 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kinuvo.server.SessionLog
 import kinuvo.server.providers.ModelProviders
+
+private val systemSources = Sources.system()
 
 private class ReflectionActivityTestFixture {
     val temporaryDirectories = TemporaryDirectories()
@@ -73,7 +77,7 @@ val ReflectionActivityTest by testSuite(testConfig = TestConfig.testScope(false)
                         else -> flowOf(StreamFrame.End())
                     })
                 } }
-                harness = JvmAgentRuntime(home = Path(home.path), providers = ModelProviders.of(CodexProvider(CodexAuth(PrivateFile(Path(home.path, "none.json"))))), modelFactory = { model }, plugins = emptyList())
+                harness = JvmAgentRuntime(home = Path(home.path), providers = ModelProviders.of(CodexProvider(CodexAuth(systemSources, PrivateFile(Path(home.path, "none.json"))))), modelFactory = { model }, plugins = emptyList(), sources = systemSources)
                 harness.saveKnowledge(KnowledgeSettings(conventions = mapOf("markdown" to "People go in person notes")))
                 val agent = harness.store.agents().single()
                 sessionId = harness.newSession(agent).id
@@ -94,10 +98,10 @@ val ReflectionActivityTest by testSuite(testConfig = TestConfig.testScope(false)
                 review.respond(agent, sessionId, proposal.id, true)
                 assertEquals("Ana", harness.knowledge.find("Ana")?.title)
                 assertEquals(1, harness.knowledge.changes().size)
-                assertEquals(1, FileStore(harness.files).entries(agent.id, sessionId).filterIsInstance<SessionEntry.ReflectionReview>().size)
+                assertEquals(1, FileStore(harness.files, Sources.system()).entries(agent.id, sessionId).filterIsInstance<SessionEntry.ReflectionReview>().size)
                 assertTrue(updates.any { (it.change as? SessionChange.Item)?.event == AgentEvent.ReflectionStarted(saved.id) })
                 assertTrue(updates.any { (it.change as? SessionChange.Entry)?.entry == saved })
-                assertEquals(saved, FileStore(harness.files).entries(agent.id, sessionId).filterIsInstance<SessionEntry.Reflection>().single())
+                assertEquals(saved, FileStore(harness.files, Sources.system()).entries(agent.id, sessionId).filterIsInstance<SessionEntry.Reflection>().single())
 
                 outcome = "empty"
                 harness.store.append(agent.id, sessionId, SessionEntry.UserMessage("Thanks"))

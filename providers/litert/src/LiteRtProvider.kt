@@ -1,5 +1,6 @@
 package kinuvo.providers.litert
 
+import kotlinx.coroutines.CoroutineDispatcher
 import kinuvo.harness.AgentConfig
 import kinuvo.server.plugin.ModelDownloads
 import kinuvo.harness.builtin.plugin.*
@@ -21,14 +22,14 @@ import kinuvo.harness.ModelProfile
 internal object LiteRt : LLMProvider("local", "On this device")
 
 /** Open models the Server downloads into [home] and runs on its own machine with LiteRT-LM. */
-class LiteRtProvider(home: File) : ModelSource, ProviderAdmin, ProviderPlugin {
+class LiteRtProvider(home: File, io: CoroutineDispatcher) : ModelSource, ProviderAdmin, ProviderPlugin {
     override val definition = PluginDefinition("kinuvo.litert", "On this device")
     override val id = "local"
     override val name = "On this device"
     override val providerAdmins get() = listOf(this)
-    private val files = ModelFiles(File(home, "local-models"))
-    private val native = nativeEngine(home)
-    private val engines = Engines(files, File(home, "cache/litert"), native)
+    private val files = ModelFiles(File(home, "local-models"), io)
+    private val native = nativeEngine(home, io)
+    private val engines = Engines(files, File(home, "cache/litert"), native, io)
     private val executor = koogExecutor(LiteRtLLMClient(engines))
     private val memory = deviceMemory()
     private val unsupported = unsupportedReason()
@@ -55,7 +56,7 @@ class LiteRtProvider(home: File) : ModelSource, ProviderAdmin, ProviderPlugin {
         return AgentModel(executor, (info ?: local.info()).llModel(LiteRt), instructionsInPrompt = false)
     }
 
-    private val downloadScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val downloadScope = CoroutineScope(SupervisorJob() + io)
 
     override val downloads = object : ModelDownloads {
         private var job: Job? = null

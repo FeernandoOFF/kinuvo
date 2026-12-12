@@ -1,5 +1,7 @@
 package kinuvo.server
 
+import kinuvo.testing.fixedSources
+
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -22,7 +24,7 @@ val SurfaceImagesTest by testSuite(testConfig = TestConfig.testScope(false)) {
     test("rejects literal and dns local targets before connecting", testConfig = TestConfig.testScope(true)) {
         with(testScope) {
             listOf("http://127.0.0.1/image.png", "http://[::1]/image.png", "http://localhost/image.png").forEach {
-                val failure = assertFails { fetchSurfaceImage(it) }
+                val failure = assertFails { fetchSurfaceImage(it, fixedSources().dispatchers.io) }
                 assertTrue(failure.message.orEmpty().contains("public"), failure.toString())
             }
         }

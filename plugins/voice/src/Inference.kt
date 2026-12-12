@@ -15,7 +15,7 @@ import java.nio.file.Files
 import java.util.jar.JarFile
 
 @OptIn(InternalCoroutinesApi::class)
-class Inference(private val executable: File) {
+class Inference(private val executable: File, private val ioDispatcher: CoroutineDispatcher) {
     val unavailableReason: String? get() {
         val os = currentPlatform
         val arch = currentArch
@@ -32,7 +32,7 @@ class Inference(private val executable: File) {
     private val slots = Semaphore(1)
     suspend fun run(operation: String, directory: File, language: String, variant: String, input: ByteArray, libraries: File? = null): ByteArray {
         check(supported) { unavailableReason ?: "Voice inference unavailable" }
-        return slots.withPermit { withTimeout(120_000) { withContext(Dispatchers.IO) {
+        return slots.withPermit { withTimeout(120_000) { withContext(ioDispatcher) {
             val args = mutableListOf(executable.path)
             libraries?.let { args += it.absolutePath }
             args += listOf(operation, directory.path, language)
@@ -42,7 +42,7 @@ class Inference(private val executable: File) {
             val cancellation = job.invokeOnCompletion(onCancelling = true, invokeImmediately = true) { if (it != null) process.destroyForcibly() }
             try {
                 coroutineScope {
-                    val writer = launch(Dispatchers.IO) { io(job) { process.outputStream.use { it.write(input) } } }
+                    val writer = launch(ioDispatcher) { io(job) { process.outputStream.use { it.write(input) } } }
                     val output = io(job) { process.inputStream.use { stream ->
                         val bytes = stream.readNBytes(8 * 1024 * 1024 + 1)
                         check(bytes.size <= 8 * 1024 * 1024) { "Voice output too large" }; bytes

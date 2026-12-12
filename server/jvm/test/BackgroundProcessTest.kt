@@ -1,5 +1,7 @@
 package kinuvo.plugins.exec
 
+import kinuvo.sources.system
+import kinuvo.sources.Sources
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -30,7 +32,7 @@ private class BackgroundProcessTestFixture {
     fun deleteTemporaryDirectories() = temporaryDirectories.close()
 
     val root = temporaryDirectories.create("bg").toFile()
-    val backend = HostBackend(listOf(root))
+    val backend = HostBackend(listOf(root), Sources.system().dispatchers.io)
     val tools = execTools(backend).associateBy { it.descriptor.name }
     suspend fun call(tool: String, vararg pairs: Pair<String, Any>) = tools.getValue(tool).execute(buildJsonObject {
         pairs.forEach { (k, v) -> when (v) { is Boolean -> put(k, v); else -> put(k, v.toString()) } }

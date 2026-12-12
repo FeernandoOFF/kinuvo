@@ -1,5 +1,6 @@
 package kinuvo.harness.builtin
 
+import kinuvo.sources.Sources
 import kinuvo.protocol.session.MessageInput
 import kinuvo.harness.Agent
 import kinuvo.harness.AgentRunner
@@ -40,6 +41,7 @@ class AgentRun(
     private val model: AgentModel,
     private val tools: ToolProvider,
     private val gate: ToolGate,
+    private val sources: Sources,
     private val warnings: List<String> = emptyList(),
     private val context: String = "",
     private val contextTokens: Int? = null,
@@ -64,7 +66,7 @@ class AgentRun(
         admitted: Boolean,
     ): Flow<AgentEvent> = channelFlow {
         send(AgentEvent.RunStarted(runId))
-        val session = RunSession(agent, store, sessionId, runId, model, tools, requestKind, contextTokens, profile.history.latestTurnOnly, profile, { send(it) }, voice = voice, steering = steering)
+        val session = RunSession(agent, store, sessionId, runId, model, tools, requestKind, sources, contextTokens, profile.history.latestTurnOnly, profile, { send(it) }, voice = voice, steering = steering)
         var stopped = "Cancelled by user"
         var cancelled = false
         val turn = ToolTurn(

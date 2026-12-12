@@ -1,5 +1,7 @@
 package kinuvo.desktop
 
+import kinuvo.sources.system
+import kinuvo.sources.Sources
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -88,7 +90,7 @@ private object HarnessEmbeddedServer : EmbeddedServer {
     private var token: String? = null
 
     private suspend fun started(): JvmServerHost = mutex.withLock {
-        server ?: JvmServerHost(JvmAgentRuntime(), tailcat = Tailcat, forwarder = Tailcat).also { s ->
+        server ?: JvmServerHost(JvmAgentRuntime(sources = desktopSources), tailcat = Tailcat, forwarder = Tailcat).also { s ->
             port = s.start("0.0.0.0", System.getenv("KINUVO_EMBEDDED_PORT")?.toInt()?.let(::listOf) ?: JvmServerHost.EMBEDDED_PORTS)
             s.advertise()
             Runtime.getRuntime().addShutdownHook(Thread { s.stop() })
@@ -120,8 +122,10 @@ private object HarnessEmbeddedServer : EmbeddedServer {
 
 }
 
+private val desktopSources = Sources.system()
+
 /** This computer's screen for computer use, offered under This Device's tools like a phone's. */
-private class CuaComputerDriver(private val desktop: DesktopComputer = DesktopComputer(File(kinuvoHome().toString()))) : ComputerDriver {
+private class CuaComputerDriver(private val desktop: DesktopComputer) : ComputerDriver {
     override val ready get() = desktop.ready
     override val requirement = "Needs cua-driver (github.com/trycua/cua) with Accessibility and Screen Recording: run `cua-driver permissions grant`."
     override suspend fun perform(request: ComputerRequest) = desktop.perform(request)
@@ -136,7 +140,7 @@ fun main(args: Array<String>) {
     Diagnostics(kinuvoHome(), jvmAppInfo(currentPlatform.displayName)).install("desktop")
     startKinuvo(module {
         single<EmbeddedServer> { HarnessEmbeddedServer }
-        single<ComputerDriver> { CuaComputerDriver() }
+        single<ComputerDriver> { CuaComputerDriver(DesktopComputer(File(kinuvoHome().toString()), desktopSources.dispatchers.io)) }
         single<TailcatForwarder> { Tailcat }
         single<AppUpdates> { desktopUpdates(CoroutineScope(SupervisorJob() + Dispatchers.Default)) }
     })

@@ -1,5 +1,7 @@
 package kinuvo.testing.server
 
+import kinuvo.testing.testNow
+
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
 import de.infix.testBalloon.framework.core.testSuite
@@ -36,7 +38,7 @@ private class Source(val server: TestServer, val directory: java.io.File, val ho
     lateinit var url: String
     val sends = CopyOnWriteArrayList<String?>()
     lateinit var token: String
-    val auth = DeviceAuth(kotlinx.io.files.Path(directory.path, "devices.json"))
+    val auth = DeviceAuth(kotlinx.io.files.Path(directory.path, "devices.json")) { testNow() }
 
     suspend fun start() {
         val links = RemoteLinks()

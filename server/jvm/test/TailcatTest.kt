@@ -1,5 +1,7 @@
 package kinuvo.server.jvm
 
+import kinuvo.testing.testNow
+
 import kinuvo.server.jvm.TailcatTestFixture.FakeTunnel
 
 import de.infix.testBalloon.framework.core.testSuite
@@ -52,7 +54,7 @@ private class TailcatTestFixture {
 
     fun withAuth(block: (DeviceAuth) -> Unit) {
         val dir = Files.createTempDirectory("tailcat-test").toFile()
-        try { block(DeviceAuth(Path(dir.path, "devices.json"))) } finally { dir.deleteRecursively() }
+        try { block(DeviceAuth(Path(dir.path, "devices.json")) { testNow() }) } finally { dir.deleteRecursively() }
     }
 }
 

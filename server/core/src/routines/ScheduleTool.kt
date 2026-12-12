@@ -25,7 +25,6 @@ import kotlinx.datetime.TimeZone
 import kotlinx.datetime.format.DayOfWeekNames
 import kotlinx.datetime.format.char
 import kotlinx.datetime.toLocalDateTime
-import kotlin.time.Clock
 import kotlin.time.Instant
 
 /**
@@ -38,7 +37,7 @@ class ScheduleTool(
     private val defaultZone: () -> TimeZone,
     private val sessionId: SessionId? = null,
     private val routine: Routine? = null,
-    private val clock: () -> Long = { Clock.System.now().toEpochMilliseconds() },
+    private val clock: () -> Long,
 ) : CoreTool {
     override fun assess(args: JsonObject): Assessment {
         val risk = when ((args["action"] as? JsonPrimitive)?.content) {

@@ -1,5 +1,9 @@
 package kinuvo.server.routines
 
+import kinuvo.testing.testClock
+
+import kotlin.random.Random
+
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -33,7 +37,7 @@ private class RoutinesTestFixture {
     val agent = home.agent
     val now = 1_790_000_000_000L
     val zone = TimeZone.of("Europe/Dublin")
-    val routines = Routines(home.routineRepository, home.docs, defaultZone = { zone }, clock = { now })
+    val routines = Routines(home.routineRepository, home.docs, defaultZone = { zone }, clock = { now }, random = Random(0))
     val changes = mutableListOf<AgentId>().also { list -> routines.onChange { agent, _ -> list += agent.id } }
 
     fun args(vararg pairs: Pair<String, String>) = JsonObject(pairs.associate { it.first to JsonPrimitive(it.second) })
@@ -122,7 +126,7 @@ val RoutinesTest by testSuite(testConfig = TestConfig.testScope(false)) {
         test("scheduling requires approval before increasing authority", testConfig = TestConfig.testScope(true)) {
             with(it) {
                 with(it.testScope) {
-                    val tool = PluginTools(listOf(ScheduleTool(agent, routines, { zone })))
+                    val tool = PluginTools(listOf(ScheduleTool(agent, routines, { zone }, clock = testClock)))
                         .ownedBy(PluginInstanceId("kinuvo.core")).tools.single()
                     for (tolerance in Tolerance.entries) {
                         val policy = ApprovalPolicy(agent, home.trustRules, tolerance)
@@ -166,7 +170,7 @@ val RoutinesTest by testSuite(testConfig = TestConfig.testScope(false)) {
         test("instances sharing a repository dont lose changes", testConfig = TestConfig.testScope(true)) {
             with(it) {
                 with(it.testScope) {
-                    val other = Routines(home.routineRepository, home.docs, defaultZone = { zone }, clock = { now })
+                    val other = Routines(home.routineRepository, home.docs, defaultZone = { zone }, clock = { now }, random = Random(0))
                     routines.create(agent, "A", "p", Trigger.Every(60))
                     other.create(agent, "B", "p", Trigger.Every(60))
                     assertEquals(setOf("Heartbeat", "A", "B"), routines.list(agent).map { it.name }.toSet())

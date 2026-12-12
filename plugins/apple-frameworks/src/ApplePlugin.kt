@@ -1,5 +1,6 @@
 package kinuvo.plugins.apple
 
+import kotlinx.coroutines.CoroutineDispatcher
 import kinuvo.protocol.capability.Integration
 import kinuvo.protocol.device.Platform
 import kinuvo.protocol.device.currentPlatform
@@ -15,9 +16,9 @@ import kinuvo.server.plugin.TaskProvider
  * tools an Agent turns on per framework under its `tools`. Each framework is a section of [Apple]'s boundary, so another
  * (Contacts, Location) is a new section.
  */
-class ApplePlugin(system: AppleSystem, platform: Platform = currentPlatform) : ServerPlugin {
+class ApplePlugin(system: AppleSystem, io: CoroutineDispatcher, platform: Platform = currentPlatform) : ServerPlugin {
     /** For clients to read each framework's permission and ask for it. */
-    val apple = Apple(system)
+    val apple = Apple(system, io)
     // The Apple model provider already is `kinuvo.apple/default`.
     override val definition = PluginDefinition("kinuvo.apple", "Apple")
     override val instanceId = "frameworks"
