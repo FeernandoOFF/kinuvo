@@ -1,10 +1,10 @@
 package kinuvo.server.rpc
 
-import kinuvo.protocol.Api
+import kinuvo.protocol.skill.SkillOperations
 
-internal fun RouteBuilder.skillRoutes() {
-    device(Api.Skills) { server.admin.skills(server.admin.agent(it.agentId)) }
-    device(Api.Skill) { server.admin.skill(server.admin.agent(it.agentId), it.name, it.scope) }
-    handle(Api.SaveSkill) { server.admin.saveSkill(it) }
-    handle(Api.DeleteSkill) { server.admin.deleteSkill(it) }
+internal fun RouteBuilder.skillRoutes() = with(SkillOperations) {
+    bind(List) { server.admin.skills(it.agentId) }
+    bind(Get) { server.admin.skill(it.agentId, it.name, it.scope) }
+    bind(Save) { server.admin.saveSkill(it) }
+    bind(Delete) { server.admin.deleteSkill(it) }
 }

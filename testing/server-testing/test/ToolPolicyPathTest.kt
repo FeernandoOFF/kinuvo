@@ -1,5 +1,6 @@
 package kinuvo.testing.server
 
+import kinuvo.protocol.mcp.McpOperations
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -94,7 +95,7 @@ val ToolPolicyPathTest by testSuite(testConfig = TestConfig.testScope(false)) {
                                 }
                                 awaitCondition("the run to end", 5.seconds) { client.call(Api.Session, SessionParams(AgentId("work"), session.id)).status == SessionStatus.Idle }
 
-                                val app = async { client.call(Api.AppCallTool, appRequest(session)) }
+                                val app = async { client.call(McpOperations.AppCallTool, appRequest(session)) }
                                 val fromApp = awaitItem()
                                 assertEquals("Pushes to production", fromApp.reason)
                                 assertEquals(chat.identity, fromApp.identity)
@@ -140,7 +141,7 @@ val ToolPolicyPathTest by testSuite(testConfig = TestConfig.testScope(false)) {
                                     assertEquals("Blocked", awaitEntry<SessionEntry.AssistantMessage>().text)
                                     cancelAndIgnoreRemainingEvents()
                                 }
-                                val result = client.call(Api.AppCallTool, appRequest(session))
+                                val result = client.call(McpOperations.AppCallTool, appRequest(session))
                                 assertTrue(result.getValue("isError").jsonPrimitive.boolean)
                                 assertTrue("Deny rule" in result.text(), result.text())
                                 expectNoEvents()

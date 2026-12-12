@@ -1,6 +1,9 @@
 package kinuvo.server
 
+import arrow.core.raise.Raise
+import arrow.core.raise.context.raise
 import kinuvo.protocol.approval.InteractionId
+import kinuvo.protocol.mcp.McpError
 import kinuvo.harness.Agent
 import kinuvo.server.devices.*
 import kinuvo.server.screens.*
@@ -20,6 +23,7 @@ import kinuvo.protocol.mcp.McpAppRequest
 import kinuvo.protocol.mcp.McpAppResource
 import kinuvo.protocol.mcp.McpAppToolRequest
 import kinuvo.server.plugin.McpApps
+import kinuvo.server.plugin.McpConflict
 import kinuvo.server.plugin.ToolRun
 import kinuvo.harness.with
 import kotlinx.serialization.json.*
@@ -40,15 +44,18 @@ class AppCalls internal constructor(
 ) {
     private val store get() = log
     /** The MCP App that [request]'s stored tool result shows; clients never name the app themselves. */
+    context(_: Raise<McpError>)
     private suspend fun app(request: McpAppRequest): Pair<McpApps, McpAppRef> {
         val ref = store.entries(request.agentId, request.sessionId).filterIsInstance<SessionEntry.ToolResult>()
-            .lastOrNull { it.id == request.callId }?.app ?: error("No MCP App for this call")
-        return (apps() ?: error("MCP Apps are unavailable")) to ref
+            .lastOrNull { it.id == request.callId }?.app ?: raise(McpError.NoApp)
+        return (apps() ?: raise(McpError.AppsUnavailable)) to ref
     }
 
+    context(_: Raise<McpError>)
     suspend fun appResource(request: McpAppRequest): McpAppResource = app(request).let { (apps, ref) -> apps.resource(request.agentId, ref) }
 
     /** Runs a tool of the app's own MCP server for the app, through the tool service: the Session's Approvals, asked in its Session. */
+    context(_: Raise<McpError>)
     suspend fun appCallTool(agent: Agent, request: McpAppToolRequest): JsonObject {
         val (apps, ref) = app(request.app)
         val sessionId = request.app.sessionId
@@ -77,7 +84,7 @@ class AppCalls internal constructor(
                 is AgentEvent.InteractionRequested -> {
                     lock.lock()
                     try {
-                        check(log.status(sessionId) == SessionStatus.Idle) { "The Agent is busy; try '$name' again when it finishes" }
+                        if (log.status(sessionId) != SessionStatus.Idle) throw McpConflict("The Agent is busy; try '$name' again when it finishes")
                         log.publish(agent.id, sessionId, event)
                         pending = event.interaction.id
                     } catch (e: Throwable) {

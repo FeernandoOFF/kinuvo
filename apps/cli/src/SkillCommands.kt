@@ -20,7 +20,7 @@ internal class SkillCommands : Group(
 
 private class ListSkills : ServerCommand("list", "List the Skills the Agent can use.") {
     override suspend fun run() {
-        val skills = session.call { client.call(Api.Skills, AgentRef(agentId())) }
+        val skills = session.call { client.call(SkillOperations.List, AgentRef(agentId())) }
         echo(table(listOf("NAME", "SCOPE", "INVOKED BY", "DESCRIPTION"), skills.map { s ->
             val by = listOfNotNull("agent".takeIf { s.modelInvocable }, "/${s.name}".takeIf { s.userInvocable }).joinToString(", ")
             listOf(s.name, s.scope.name.lowercase() + if (s.active) "" else " (shadowed)", by, s.description.take(70))
@@ -33,7 +33,7 @@ private class ShowSkill : ServerCommand("show", "Print a Skill's SKILL.md and li
     private val shared by option("--shared", help = "The shared Skill rather than the one the Agent uses").flag()
 
     override suspend fun run() {
-        val s = session.call { client.call(Api.Skill, SkillParams(agentId(), name, ConfigScope.Shared.takeIf { shared })) }
+        val s = session.call { client.call(SkillOperations.Get, SkillParams(agentId(), name, ConfigScope.Shared.takeIf { shared })) }
         echo(s.content.trimEnd())
         if (s.files.isNotEmpty()) echo("\nFiles:\n" + s.files.joinToString("\n") { "  $it" })
     }
@@ -47,7 +47,7 @@ private class CreateSkill : ServerCommand("create", "Write a new Skill from a de
 
     override suspend fun run() {
         val content = "---\nname: $name\ndescription: $description\n---\n\n${textOrStdin(body).trim()}\n"
-        session.call { client.call(Api.SaveSkill, SaveSkillParams(agentId(), name, content, scope(shared))) }
+        session.call { client.call(SkillOperations.Save, SaveSkillParams(agentId(), name, content, scope(shared))) }
         echo("Saved skill '$name'.")
     }
 }
@@ -63,7 +63,7 @@ private class InstallSkill : ServerCommand("install", "Copy a Skill from a folde
         val name = Regex("""(?m)^name:\s*["']?([^"'\n]+?)["']?\s*$""").find(content.substringBefore("\n---", ""))?.groupValues?.get(1)
             ?: throw CliktError("SKILL.md has no name in its frontmatter")
         val files = textFiles(dir).filterKeys { it != "SKILL.md" }
-        session.call { client.call(Api.SaveSkill, SaveSkillParams(agentId(), name, content, scope(shared), files)) }
+        session.call { client.call(SkillOperations.Save, SaveSkillParams(agentId(), name, content, scope(shared), files)) }
         echo("Installed skill '$name'" + if (files.isEmpty()) "." else " with ${files.size} file(s).")
     }
 
@@ -82,7 +82,7 @@ private class RemoveSkill : ServerCommand("remove", "Delete a Skill (Hermes: uni
     private val shared by option("--shared", help = "Delete the shared one").flag()
 
     override suspend fun run() {
-        session.call { client.call(Api.DeleteSkill, SkillParams(agentId(), name, ConfigScope.Shared.takeIf { shared })) }
+        session.call { client.call(SkillOperations.Delete, SkillParams(agentId(), name, ConfigScope.Shared.takeIf { shared })) }
         echo("Removed skill '$name'.")
     }
 }

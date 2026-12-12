@@ -2,6 +2,8 @@
 
 package kinuvo.app
 
+import kinuvo.protocol.mcp.McpOperations
+import kinuvo.protocol.skill.SkillOperations
 import kinuvo.protocol.provider.ProviderOperations
 import kinuvo.app.AgentDefaultsTestFixture.Script
 
@@ -110,8 +112,8 @@ private class AgentDefaultsTestFixture {
                 Api.Capabilities.name -> reply(request, Api.Capabilities, SessionCapabilities(revision, ServerCapabilities("test"), queue = deliverySupported, steer = deliverySupported))
                 ProviderOperations.Models.name -> reply(request, ProviderOperations.Models, ModelsCatalog())
                 ProviderOperations.List.name -> reply(request, ProviderOperations.List, emptyList())
-                Api.Skills.name -> reply(request, Api.Skills, emptyList())
-                Api.McpServers.name -> reply(request, Api.McpServers, emptyList())
+                SkillOperations.List.name -> reply(request, SkillOperations.List, emptyList())
+                McpOperations.List.name -> reply(request, McpOperations.List, emptyList())
                 Api.CreateSession.name -> { sessionSettings = SessionSettings(); reply(request, Api.CreateSession, SessionInfo(SessionId("new"), AgentId("agent"), "New")) }
                 Api.ConfigureSession.name -> {
                     sessionSettings = ProtocolJson.decodeFromJsonElement(Api.ConfigureSession.params, request.params).settings
