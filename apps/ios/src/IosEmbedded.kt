@@ -1,5 +1,7 @@
 package dev.kinuvo.ios.embedded
 
+import kinuvo.sources.Sources
+import kinuvo.sources.system
 import kinuvo.app.connection.EmbeddedServer
 import kinuvo.protocol.capability.ServerFeature
 import kinuvo.app.connection.Endpoint
@@ -88,7 +90,8 @@ internal class IosEmbeddedServer(private val model: AppleLanguageModel, private 
     private var server: EmbeddedServerHost? = null
     private var activity: Job? = null
     private val home = Path(NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, true).first() as String, "Kinuvo")
-    private val auth = DeviceAuth(Path(home, "server-devices.json"))
+    private val sources = Sources.system()
+    private val auth = DeviceAuth(Path(home, "server-devices.json")) { sources.clock.now() }
     private val defaults = NSUserDefaults.standardUserDefaults
     private val tailcat get() = Tailcat.takeIf { it.supported }
     private var tailcatListener: NetworkListener? = null
@@ -105,6 +108,7 @@ internal class IosEmbeddedServer(private val model: AppleLanguageModel, private 
         },
         { tailcatListener?.stop(); tailcatListener = null },
         { tunnel, pairable -> auth.tailcat(tunnel); auth.pairable = pairable },
+        sources.dispatchers.io,
     )
     private val tailcatSharing = object : ServerSharing {
         override val enabled get() = sharingHost.enabled
@@ -146,9 +150,9 @@ internal class IosEmbeddedServer(private val model: AppleLanguageModel, private 
                 val knowledge = files.knowledgeConfig()
                 knowledge.path?.let(moved::get)?.let { files.saveKnowledgeConfig(knowledge.copy(path = it)) }
             }
-            val embedded = embeddedPlugins(home, ModelProviders.of(AppleProvider(model)), listOf(ApplePlugin(apple)))
+            val embedded = embeddedPlugins(home, sources, ModelProviders.of(AppleProvider(model)), listOf(ApplePlugin(apple, sources.dispatchers.io)))
             EmbeddedServerHost.create(home, plugins = embedded.plugins, modelSources = embedded.modelSources,
-                features = setOf(ServerFeature.Attachments, ServerFeature.DeviceTools, ServerFeature.Computer), peers = { SharedPeers(it, auth) }, forwarder = Tailcat).also { host ->
+                features = setOf(ServerFeature.Attachments, ServerFeature.DeviceTools, ServerFeature.Computer), peers = { SharedPeers(it, auth) }, forwarder = Tailcat, sources = sources).also { host ->
                 server = host
                 localHost = host
                 activity = MainScope().launch { host.runtime.runActivity.collect { backgroundRuns?.update(it.runs, it.steps) } }

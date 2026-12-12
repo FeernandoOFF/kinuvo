@@ -2,6 +2,8 @@
 
 package kinuvo.harness.acp
 
+import kinuvo.sources.system
+import kinuvo.sources.Sources
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -65,7 +67,7 @@ val AcpCoordinatorTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val config = HarnessConnection("mock", "Mock", ExecutionConnection.Acp(listOf("/usr/bin/env", "python3", script.toString())))
                 var session: ExecutionSession? = null
                 try {
-                    session = withTimeout(10_000) { AcpExecutionFactory().open(config, AgentRegistration(AgentId("external"), "External", "mock", cwd = dir.toString()), state, broker, scope) }
+                    session = withTimeout(10_000) { AcpExecutionFactory(Sources.system()).open(config, AgentRegistration(AgentId("external"), "External", "mock", cwd = dir.toString()), state, broker, scope) }
                     withTimeout(10_000) { while (state.live().entries.isEmpty() || state.snapshot().pending.size != 2) delay(10) }
                     assertEquals("before response", (state.live().entries.single() as SessionEntry.AssistantMessage).text)
                     assertTrue(synchronized(events) { events.none { it is AgentEvent.RunFinished } })
@@ -119,7 +121,7 @@ val AcpCoordinatorTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val config = HarnessConnection("mock", "Mock", ExecutionConnection.Acp(listOf("/usr/bin/env", "python3", script.toString(), trace.toString())))
                 var session: ExecutionSession? = null
                 try {
-                    session = withTimeout(10_000) { AcpExecutionFactory().open(config, AgentRegistration(AgentId("external"), "External", "mock", cwd = dir.toString()), state, ExecutionBroker(state), scope) }
+                    session = withTimeout(10_000) { AcpExecutionFactory(Sources.system()).open(config, AgentRegistration(AgentId("external"), "External", "mock", cwd = dir.toString()), state, ExecutionBroker(state), scope) }
                     withTimeout(10_000) {
                         session.prompt(ExecutionInput("loose", options = mapOf("mode" to "bypass")))
                         assertFailsWith<ExecutionRejected> { session.prompt(ExecutionInput("strict")) }
@@ -149,10 +151,10 @@ val AcpCoordinatorTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 """.trimIndent())
                 try {
                     val config = HarnessConnection("mock", "Mock", ExecutionConnection.Acp(listOf("/usr/bin/env", "python3", script.toString())))
-                    val options = assertNotNull(AcpExecutionFactory().discover(config, dir.toString()))
+                    val options = assertNotNull(AcpExecutionFactory(Sources.system()).discover(config, dir.toString()))
                     assertEquals(listOf("ask"), options.single().values.map { it.id })
                     assertTrue(options.single().legacyMode)
-                    assertNull(AcpExecutionFactory().discover(HarnessConnection("r", "R", ExecutionConnection.Remote("x")), dir.toString()))
+                    assertNull(AcpExecutionFactory(Sources.system()).discover(HarnessConnection("r", "R", ExecutionConnection.Remote("x")), dir.toString()))
                 } finally { Files.deleteIfExists(script); Files.deleteIfExists(dir) }
             }
         }
@@ -172,7 +174,7 @@ val AcpCoordinatorTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 """.trimIndent())
                 try {
                     val config = HarnessConnection("mock", "Mock", ExecutionConnection.Acp(listOf("/usr/bin/env", "python3", script.toString())))
-                    val option = assertNotNull(AcpExecutionFactory().discover(config, dir.toString())).single()
+                    val option = assertNotNull(AcpExecutionFactory(Sources.system()).discover(config, dir.toString())).single()
                     assertEquals("model" to "m", option.id to option.current)
                 } finally { Files.deleteIfExists(script); Files.deleteIfExists(dir) }
             }

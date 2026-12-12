@@ -12,6 +12,7 @@ import kinuvo.server.plugin.readTextOrNull
 import kinuvo.server.plugin.writeAtomically
 import kinuvo.server.storage.ImportedSession
 import kinuvo.server.storage.KinuvoDatabase
+import kinuvo.sources.Sources
 import kotlinx.coroutines.CancellationException
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
@@ -37,7 +38,7 @@ class SessionImportFailed(val store: String, reason: String, cause: Throwable? =
  * it has no import receipt, in one transaction with the receipt, so a failed import retries. Once the receipt exists each
  * source is archived by copy, verified and deleted, which resumes after a crash.
  */
-internal class SessionImport(private val files: AgentFiles, private val database: KinuvoDatabase, private val archive: SessionArchive, private val clock: () -> Long) {
+internal class SessionImport(private val files: AgentFiles, private val database: KinuvoDatabase, private val archive: SessionArchive, private val kinuvoSources: Sources) {
     private class Source(val agentId: AgentId, val sessionId: SessionId, val file: Path)
 
     private val json = Json { ignoreUnknownKeys = true; serializersModule = SessionEntryModule }
@@ -46,7 +47,7 @@ internal class SessionImport(private val files: AgentFiles, private val database
         val sources = sources()
         if (!database.sessions.imported(STORE)) {
             try {
-                database.sessions.import(STORE, clock(), sources.asSequence().map { ImportedSession(it.agentId, it.sessionId, entries(it)) })
+                database.sessions.import(STORE, kinuvoSources.clock.now().toEpochMilliseconds(), sources.asSequence().map { ImportedSession(it.agentId, it.sessionId, entries(it)) })
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

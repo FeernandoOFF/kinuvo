@@ -5,7 +5,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
-import kotlin.time.Clock
 import kotlin.time.Instant
 
 internal fun JsonObject.string(key: String) = get(key)?.jsonPrimitive?.content.orEmpty()
@@ -37,7 +36,7 @@ private fun errorOf(body: String) = runCatching { Json.parseToJsonElement(body).
 internal fun accessRejected(body: String) = errorOf(body)?.string("type") == ACCESS_REJECTED
 
 /** What a Device sees when creating the call fails with [status] and [body]. */
-internal fun callFailure(status: Int, body: String, now: Instant = Clock.System.now()): String {
+internal fun callFailure(status: Int, body: String, now: Instant): String {
     val error = errorOf(body)
     return when (status) {
         401, 403 -> if (accessRejected(body)) NEEDS_DEVICE_CODE else SIGN_IN

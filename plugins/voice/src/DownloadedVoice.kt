@@ -1,5 +1,6 @@
 package kinuvo.plugins.voice
 
+import kinuvo.sources.Sources
 import kinuvo.server.plugin.Audio
 import kinuvo.server.plugin.AudioFormat
 import kinuvo.server.plugin.ServerVoice
@@ -20,11 +21,11 @@ import kotlinx.io.files.Path
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
-class DownloadedVoice(home: File, private val inference: Inference = Inference(Inference.bundled())) : ServerVoice, ServerPlugin {
+class DownloadedVoice(home: File, sources: Sources, private val inference: Inference = Inference(Inference.bundled(), sources.dispatchers.io)) : ServerVoice, ServerPlugin {
     override val definition = PluginDefinition("kinuvo.voice", "Downloaded voice")
     override val voice get() = this
-    private val engine = voiceEngine(home)
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val engine = voiceEngine(home, sources.dispatchers.io)
+    private val scope = CoroutineScope(SupervisorJob() + sources.dispatchers.io)
     private val settings = File(home, "server-voice/settings.json")
     private var values = if (settings.exists()) ProtocolJson.decodeFromString<Map<String, String>>(settings.readText()) else emptyMap()
     private val store = ModelStore(File(home, "server-voice/models"), object : VoicePreferences {
@@ -34,7 +35,7 @@ class DownloadedVoice(home: File, private val inference: Inference = Inference(I
             writeAtomically(Path(settings.path), ProtocolJson.encodeToString(next))
             values = next
         }
-    })
+    }, sources.dispatchers.io)
     private val management = Mutex()
     @Volatile private var job: Job? = null
     @Volatile private var downloading: String? = null

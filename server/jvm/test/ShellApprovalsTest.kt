@@ -1,5 +1,8 @@
 package kinuvo.plugins.exec
 
+import kinuvo.testing.fixedSources
+import kinuvo.sources.Sources
+import kinuvo.sources.system
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -31,10 +34,10 @@ val ShellApprovalsTest by testSuite(testConfig = TestConfig.testScope(false)) {
         test("always allow saves command keys") {
             with(it) {
                 val files = AgentFiles(Path(temporaryDirectories.create("harness-test").toFile().path))
-                val store = FileStore(files, RoomSessions(inMemoryDatabase(files.home), { 0L }))
+                val store = FileStore(files, RoomSessions(inMemoryDatabase(files.home), fixedSources()))
                 val base = store.agents().single()
                 val policy = ApprovalPolicy(base, FileTrustRules(files))
-                val shell = kinuvo.server.plugin.PluginTools(listOf(ShellTool(HostBackend(listOf(File(files.agent(base.id).toString()))))))
+                val shell = kinuvo.server.plugin.PluginTools(listOf(ShellTool(HostBackend(listOf(File(files.agent(base.id).toString())), Sources.system().dispatchers.io))))
                     .ownedBy(kinuvo.protocol.plugin.PluginInstanceId("kinuvo.exec")).tools.single()
                 val args = """{"command":"./gradlew test --tests core"}"""
 

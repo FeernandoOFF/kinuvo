@@ -1,6 +1,7 @@
 package kinuvo.protocol.operation
 
 import kotlin.reflect.KClass
+import kinuvo.protocol.EventStream
 import kinuvo.protocol.RequestType
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
@@ -76,6 +77,7 @@ data class OperationDescriptor(
     val payloads: Payloads,
     val deprecated: Deprecation? = null,
     val retry: Retry? = null,
+    val sensitive: Boolean = false,
 ) {
     init {
         val expected = when (kind) {
@@ -116,9 +118,11 @@ class Unary<P, R, E : OperationError> internal constructor(
     override val since: Int,
     override val deprecated: Deprecation?,
     val retry: Retry?,
+    /** Its params hold a credential, so a payload that doesn't decode is reported without echoing it. */
+    val sensitive: Boolean = false,
 ) : Operation<P, E>, RequestType<P, R> {
     override val descriptor by lazy {
-        OperationDescriptor(name, kind, capabilities, errors.descriptor, since, Payloads.Unary(params.descriptor.toPayload(), result.descriptor.toPayload()), deprecated, retry)
+        OperationDescriptor(name, kind, capabilities, errors.descriptor, since, Payloads.Unary(params.descriptor.toPayload(), result.descriptor.toPayload()), deprecated, retry, sensitive)
     }
 
     override fun toString() = name
@@ -180,7 +184,7 @@ class DeviceCall<P, R, E : OperationError> internal constructor(
 }
 
 /** An event the Server sends to callers holding [capabilities]. */
-class Event<T> internal constructor(val name: String, val payload: KSerializer<T>, val capabilities: Set<Capability>, val since: Int, val deprecated: Deprecation?) {
+class Event<T> internal constructor(override val name: String, override val payload: KSerializer<T>, val capabilities: Set<Capability>, val since: Int, val deprecated: Deprecation?) : EventStream<T> {
     val descriptor by lazy { EventDescriptor(name, payload.descriptor.toPayload(), capabilities, since, deprecated) }
 
     override fun toString() = name
@@ -196,8 +200,8 @@ abstract class OperationFamily<E : OperationError>(private val errors: ErrorType
     protected fun <P, R> query(name: String, params: KSerializer<P>, result: KSerializer<R>, vararg requires: Capability, since: Int = this.since, deprecated: Deprecation? = null) =
         add(Unary(name, OperationKind.Query, params, result, errors, requires.toSet(), since, deprecated, retry = null))
 
-    protected fun <P, R> command(name: String, params: KSerializer<P>, result: KSerializer<R>, retry: Retry, vararg requires: Capability, since: Int = this.since, deprecated: Deprecation? = null) =
-        add(Unary(name, OperationKind.Command, params, result, errors, requires.toSet(), since, deprecated, retry))
+    protected fun <P, R> command(name: String, params: KSerializer<P>, result: KSerializer<R>, retry: Retry, vararg requires: Capability, since: Int = this.since, deprecated: Deprecation? = null, sensitive: Boolean = false) =
+        add(Unary(name, OperationKind.Command, params, result, errors, requires.toSet(), since, deprecated, retry, sensitive))
 
     protected fun <P, S, D> view(name: String, params: KSerializer<P>, snapshot: KSerializer<S>, delta: KSerializer<D>, vararg requires: Capability, since: Int = this.since, deprecated: Deprecation? = null) =
         add(View(name, params, snapshot, delta, errors, requires.toSet(), since, deprecated))

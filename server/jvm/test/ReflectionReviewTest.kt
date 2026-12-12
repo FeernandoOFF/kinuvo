@@ -1,5 +1,7 @@
 package kinuvo.server.jvm
 
+import kinuvo.sources.Sources
+import kinuvo.sources.system
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -29,14 +31,16 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 import kinuvo.server.providers.ModelProviders
 
+private val systemSources = Sources.system()
+
 private class ReflectionReviewTestFixture {
     val temporaryDirectories = TemporaryDirectories()
 
     fun deleteTemporaryDirectories() = temporaryDirectories.close()
 
     val home = temporaryDirectories.create("reflection-review").toFile()
-    fun harness(model: kinuvo.harness.builtin.AgentModel = scriptedModel { _, _ -> emptyFlow() }) = JvmAgentRuntime(home = Path(home.path), providers = ModelProviders.of(CodexProvider(CodexAuth(PrivateFile(Path(home.path, "none.json"))))),
-        modelFactory = { model }, plugins = emptyList())
+    fun harness(model: kinuvo.harness.builtin.AgentModel = scriptedModel { _, _ -> emptyFlow() }) = JvmAgentRuntime(home = Path(home.path), providers = ModelProviders.of(CodexProvider(CodexAuth(systemSources, PrivateFile(Path(home.path, "none.json"))))),
+        modelFactory = { model }, plugins = emptyList(), sources = systemSources)
 }
 
 val ReflectionReviewTest by testSuite(testConfig = TestConfig.testScope(false)) {

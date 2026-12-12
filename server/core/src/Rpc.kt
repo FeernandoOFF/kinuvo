@@ -43,11 +43,12 @@ suspend fun <P, R, E : ServerError> respond(
     r: Frame.Request,
     operation: Unary<P, R, E>,
     traceId: () -> String = { Uuid.random().toString() },
+    logFailure: (Throwable, String) -> Unit = { e, message -> log.error(e) { message } },
     block: suspend context(Raise<E>) (P) -> R,
 ): Frame.Response {
     fun internal(e: Exception): Frame.Response {
         val id = traceId()
-        log.error(e) { "${operation.name} failed (trace $id)" }
+        logFailure(e, "${operation.name} failed (trace $id)")
         return Frame.Response(r.id, ok = false, error = WireError(WireErrorCode.Internal, "The Server failed (trace $id)", buildJsonObject { put("traceId", id) }))
     }
     val params = try {
@@ -55,7 +56,7 @@ suspend fun <P, R, E : ServerError> respond(
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        return Frame.Response(r.id, ok = false, error = WireError(WireErrorCode.InvalidParams, e.message ?: "Invalid params for ${operation.name}"))
+        return Frame.Response(r.id, ok = false, error = WireError(WireErrorCode.InvalidParams, e.message.takeUnless { operation.sensitive } ?: "Invalid params for ${operation.name}"))
     }
     val outcome: Either<E, R> = try {
         either { block(params) }

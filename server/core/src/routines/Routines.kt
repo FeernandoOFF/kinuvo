@@ -15,7 +15,6 @@ import kotlinx.datetime.TimeZone
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.random.Random
-import kotlin.time.Clock
 
 /** Each Agent's stored Routines, Heartbeat included (its prompt lives in [AgentDoc.Heartbeat], not here). */
 interface RoutineRepository {
@@ -32,8 +31,9 @@ interface RoutineRepository {
 class Routines(
     private val repository: RoutineRepository,
     private val docs: AgentDocs,
-    private val defaultZone: () -> TimeZone = TimeZone::currentSystemDefault,
-    private val clock: () -> Long = { Clock.System.now().toEpochMilliseconds() },
+    private val defaultZone: () -> TimeZone,
+    private val clock: () -> Long,
+    private val random: Random,
 ) {
     private val lock = Mutex()
     private val listeners = AtomicReference(emptyList<(Agent, List<Routine>) -> Unit>())
@@ -56,7 +56,7 @@ class Routines(
         val now = clock()
         val routine = configure(
             Routine(
-                id = Random.nextInt(0x10000000, Int.MAX_VALUE).toString(16),
+                id = random.nextInt(0x10000000, Int.MAX_VALUE).toString(16),
                 agentId = agent.id,
                 name = name,
                 prompt = prompt,

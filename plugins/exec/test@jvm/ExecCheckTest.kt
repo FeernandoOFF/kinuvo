@@ -1,5 +1,7 @@
 package kinuvo.plugins.exec
 
+import kinuvo.sources.system
+import kinuvo.sources.Sources
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -22,7 +24,7 @@ private class ExecCheckTestFixture {
     fun deleteTemporaryDirectories() = temporaryDirectories.close()
 
     val files = TestStorage(Path(temporaryDirectories.create("harness-test").toFile().path))
-    val check = assertNotNull(ExecPlugin(files).execCheck)
+    val check = assertNotNull(ExecPlugin(files, Sources.system()).execCheck)
     val root = temporaryDirectories.create("ws").toFile().canonicalFile
 }
 

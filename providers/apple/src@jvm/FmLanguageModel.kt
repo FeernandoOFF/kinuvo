@@ -1,5 +1,6 @@
 package kinuvo.providers.apple
 
+import kotlinx.coroutines.CoroutineDispatcher
 import kinuvo.protocol.device.Platform
 import kinuvo.protocol.device.currentPlatform
 import kinuvo.protocol.capability.CapabilityState
@@ -14,15 +15,16 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /** Only Apple's system CLI is used, including in launchd hosts with a minimal PATH. */
-fun fmProvider(): AppleProvider? = if (currentPlatform == Platform.MacOS && File("/usr/bin/fm").canExecute())
-    FmLanguageModel().let { AppleProvider(it, Dispatchers.IO, it::estimateTokens) } else null
+fun fmProvider(io: CoroutineDispatcher): AppleProvider? = if (currentPlatform == Platform.MacOS && File("/usr/bin/fm").canExecute())
+    FmLanguageModel(io).let { AppleProvider(it, io, it::estimateTokens) } else null
 
 internal data class FmResult(val status: Int, val output: String, val error: String = "")
 
 internal class FmLanguageModel(
-    private val execute: suspend (List<String>) -> FmResult = { fmCommand(it, timeoutSeconds = if (it.first() == "respond") 120 else 10) },
+    io: CoroutineDispatcher,
+    private val execute: suspend (List<String>) -> FmResult = { fmCommand(io, it, timeoutSeconds = if (it.first() == "respond") 120 else 10) },
 ) : AppleLanguageModel {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(SupervisorJob() + io)
     private val requests = ConcurrentHashMap<String, Job>()
 
     override fun contextSize(model: String, completion: (Int) -> Unit) = completion(if (model == SYSTEM) 4096 else 0)
@@ -143,7 +145,7 @@ internal fun fmSchemaCommand(tools: List<AppleTool>): List<String> {
 
 private fun FmResult.details() = (error.ifBlank { output }).trim().replace(Regex("\u001B\\[[;\\d]*m"), "").take(1500)
 
-internal suspend fun fmCommand(arguments: List<String>, executable: String = "/usr/bin/fm", timeoutSeconds: Long = 120): FmResult = withContext(Dispatchers.IO) {
+internal suspend fun fmCommand(io: CoroutineDispatcher, arguments: List<String>, executable: String = "/usr/bin/fm", timeoutSeconds: Long = 120): FmResult = withContext(io) {
     coroutineScope {
         val process = ProcessBuilder(listOf(executable) + arguments).start()
         process.outputStream.close()

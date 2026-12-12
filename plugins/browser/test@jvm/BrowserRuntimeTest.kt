@@ -1,5 +1,7 @@
 package kinuvo.plugins.browser
 
+import kinuvo.sources.system
+import kinuvo.sources.Sources
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -53,7 +55,7 @@ val BrowserRuntimeTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 server.start()
                 val owner = BrowserOwner(AgentId("stream-agent"))
                 val url = "http://127.0.0.1:${server.address.port}"
-                var runtime = BrowserRuntime(home)
+                var runtime = BrowserRuntime(home, Sources.system().dispatchers.io)
                 try {
                     val first = assertNotNull(runtime.command(BrowserCommand(owner, BrowserAction.Open, text = url)))
                     val closed = assertNotNull(runtime.command(BrowserCommand(owner, BrowserAction.Open, text = url)))
@@ -90,7 +92,7 @@ val BrowserRuntimeTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     runtime.close()
                     val records = File(home, "kdriver-tabs.json")
                     records.writeText(records.readText().replace("\"agentId\":\"stream-agent\"", "\"agentId\":\"stream-agent\",\"sessionId\":\"legacy-session\""))
-                    runtime = BrowserRuntime(home)
+                    runtime = BrowserRuntime(home, Sources.system().dispatchers.io)
                     val restored = runtime.tabs(owner)
                     assertEquals(listOf(first.tab.id), restored.map { it.id })
                     assertTrue(restored.single().takeover)
@@ -101,7 +103,7 @@ val BrowserRuntimeTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     runtime.command(BrowserCommand(owner, BrowserAction.Capture, first.tab.id))
                     runtime.command(BrowserCommand(owner, BrowserAction.Close, first.tab.id))
                     runtime.close()
-                    runtime = BrowserRuntime(home)
+                    runtime = BrowserRuntime(home, Sources.system().dispatchers.io)
                     assertTrue(runtime.tabs(owner).isEmpty())
                     println("Continuous streaming and held recovery proof: ${home.absolutePath}")
                 } finally { runtime.close(); server.stop(0) }
@@ -111,7 +113,7 @@ val BrowserRuntimeTest by testSuite(testConfig = TestConfig.testScope(false)) {
         test("chrome ownership references takeover persistence and lifecycle") {
             with(it) {
                 val home = temporaryDirectories.create("kinuvo-browser-proof-").toFile()
-                val runtime = BrowserRuntime(home)
+                val runtime = BrowserRuntime(home, Sources.system().dispatchers.io)
                 val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
                 server.createContext("/") { exchange ->
                     val checking = exchange.requestURI.path == "/check"

@@ -7,6 +7,8 @@ import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.session.SessionEntry
 import kinuvo.protocol.session.SessionId
 import kinuvo.server.TestHome
+import kinuvo.sources.clockOf
+import kinuvo.testing.fixedSources
 import kinuvo.server.inMemoryDatabase
 import kinuvo.server.plugin.exists
 import kinuvo.server.plugin.readText
@@ -39,7 +41,7 @@ private class Fixture(val home: TestHome = TestHome()) {
     val archive = SessionArchive(home.files.home)
     fun source(id: String, agent: AgentId = this.agent) = Path(home.files.sessions(agent), "$id.jsonl")
     suspend fun database(): KinuvoDatabase = inMemoryDatabase(home.files.home)
-    fun import(database: KinuvoDatabase) = SessionImport(home.files, database, archive) { 500L }
+    fun import(database: KinuvoDatabase) = SessionImport(home.files, database, archive, fixedSources().copy(clock = clockOf { 500L }))
 }
 
 val SessionImportTest by testSuite(testConfig = TestConfig.testScope(true)) {
@@ -65,7 +67,7 @@ val SessionImportTest by testSuite(testConfig = TestConfig.testScope(true)) {
                 assertTrue(database.sessions.imported("sessions"))
                 assertFalse(file.exists())
                 assertEquals(original, fixture.archive.file(fixture.agent, id).readText())
-                val again = RoomSessions(database, { 1L }).sessions(fixture.agent)
+                val again = RoomSessions(database, fixedSources().copy(clock = clockOf { 1L })).sessions(fixture.agent)
                 assertEquals(listOf(id), again.map { it.id })
             }
         }
@@ -184,7 +186,7 @@ val SessionImportTest by testSuite(testConfig = TestConfig.testScope(true)) {
             write(fixture.source("visible"), ordinary.take(2))
             fixture.database().use { database ->
                 fixture.import(database).run()
-                val sessions = RoomSessions(database, { 1L }, archive = fixture.archive)
+                val sessions = RoomSessions(database, fixedSources().copy(clock = clockOf { 1L }), fixture.archive)
                 assertTrue(fixture.archive.file(fixture.agent, SessionId("hidden")).exists())
                 sessions.deleteSession(fixture.agent, SessionId("hidden"))
                 sessions.deleteSession(fixture.agent, SessionId("visible"))

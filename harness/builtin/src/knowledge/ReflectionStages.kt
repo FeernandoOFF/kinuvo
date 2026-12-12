@@ -24,13 +24,13 @@ import kinuvo.protocol.session.SessionId
 import kinuvo.protocol.session.RunId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
-import kotlin.uuid.Uuid
+import kinuvo.sources.Sources
 
 /** Runs each of [turn]'s stages as its own Koog run with the Reflection strategy; the Server owns what each stage may call. */
-suspend fun runReflection(turn: ReflectionTurn, agent: Agent, model: AgentModel, sessionId: SessionId, tracing: AgentTracing?) {
+suspend fun runReflection(turn: ReflectionTurn, agent: Agent, model: AgentModel, sessionId: SessionId, tracing: AgentTracing?, sources: Sources) {
     for (stage in turn.stages) {
-        val runId = Uuid.random().toString()
-        val run = ReflectionStageRun(turn, agent, model)
+        val runId = sources.ids.next()
+        val run = ReflectionStageRun(turn, agent, model, sources)
         val koog = AIAgent(
             id = agent.id.value,
             promptExecutor = model.executor,
@@ -52,10 +52,10 @@ suspend fun runReflection(turn: ReflectionTurn, agent: Agent, model: AgentModel,
     }
 }
 
-internal class ReflectionStageRun(private val turn: ReflectionTurn, agent: Agent, model: AgentModel) {
+internal class ReflectionStageRun(private val turn: ReflectionTurn, agent: Agent, model: AgentModel, sources: Sources) {
     val messages = SessionMessages(model)
     val response = StreamResponse()
-    val requests = ModelRequests(agent.config, { RequestKind.Reflection }) { turn.measured(it) }
+    val requests = ModelRequests(agent.config, { RequestKind.Reflection }, sources) { turn.measured(it) }
     private var provider: ToolProvider? = null
     lateinit var calls: ToolCalls
         private set

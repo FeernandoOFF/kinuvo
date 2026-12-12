@@ -1,5 +1,6 @@
 package kinuvo.server.jvm
 
+import kinuvo.testing.testNowSeconds
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import kinuvo.testing.onlyIfEnv
@@ -33,7 +34,7 @@ val McpLiveTest by testSuite(testConfig = TestConfig.testScope(false)) {
         test("lists and calls stdio server tools", testConfig = TestConfig.onlyIfEnv("KINUVO_LIVE")) {
             with(it) {
                 val file = Files.createTempFile("mcp", ".json").toFile().apply { writeText(config) }
-                val manager = McpManager(listOf(Path(file.path)))
+                val manager = McpManager(listOf(Path(file.path)), testNowSeconds)
                 runBlocking {
                     try {
                         val (tools, warnings) = manager.tools()

@@ -1,12 +1,13 @@
 package kinuvo.app.session
 
 import kinuvo.app.connection.ConnectedServer
+import kinuvo.protocol.voice.VoiceOperations
 import kinuvo.app.connection.catching
 import kinuvo.client.ConnectionState
 import kinuvo.client.KinuvoClient
 import kinuvo.client.userMessage
 import kinuvo.protocol.Api
-import kinuvo.protocol.Method
+import kinuvo.protocol.RequestType
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.session.SessionId
 import kinuvo.protocol.voice.LiveCallParams
@@ -105,8 +106,8 @@ class LiveCallVoiceChat(
                 error("The connection to the Server dropped.")
             }
             val updates = Channel<LiveCallUpdate>(Channel.UNLIMITED)
-            launch(start = CoroutineStart.UNDISPATCHED) { client.events(Api.LiveCallUpdate).collect { updates.send(it) } }
-            val answer = client.call(Api.LiveCallStart, LiveCallParams(agentId, sessionId, local.createOffer()))
+            launch(start = CoroutineStart.UNDISPATCHED) { client.events(VoiceOperations.CallUpdate).collect { updates.send(it) } }
+            val answer = client.call(VoiceOperations.CallStart, LiveCallParams(agentId, sessionId, local.createOffer()))
             callId = answer.callId
             local.accept(answer.answerSdp)
             val epoch = generation
@@ -116,7 +117,7 @@ class LiveCallVoiceChat(
             audio.setInputMuted(state.value.paused)
             launch {
                 local.state.collect { peerState ->
-                    catching { client.call(Api.LiveCallPeer, LivePeerParams(answer.callId, peerState)) }
+                    catching { client.call(VoiceOperations.CallPeer, LivePeerParams(answer.callId, peerState)) }
                     if (peerState == LivePeerState.Failed) error("The call's connection failed. Check your network and try again.")
                 }
             }
@@ -168,7 +169,7 @@ class LiveCallVoiceChat(
         if (local != null) {
             if (id != null && client?.state?.value is ConnectionState.Connected) {
                 server.scope.launch {
-                    try { withTimeoutOrNull(END_TIMEOUT_MILLIS) { catching { client.call(Api.LiveCallEnd, LiveCallRef(id)) } } }
+                    try { withTimeoutOrNull(END_TIMEOUT_MILLIS) { catching { client.call(VoiceOperations.CallEnd, LiveCallRef(id)) } } }
                     finally { local.close() }
                 }
             } else local.close()
@@ -194,7 +195,7 @@ class LiveCallVoiceChat(
         state.update { it.copy(paused = muted, holding = false, inputLevel = 0f) }
         peer?.setMuted(muted)
         if (!fromSystem) { audio.setInputMuted(muted); cue(if (muted) VoiceCue.Muted else VoiceCue.Unmuted) }
-        control(if (muted) Api.LiveCallPause else Api.LiveCallResume)
+        control(if (muted) VoiceOperations.CallPause else VoiceOperations.CallResume)
     }
 
     /** The model hears turns itself, so holding only unmutes a paused call until [letGo]. */
@@ -203,7 +204,7 @@ class LiveCallVoiceChat(
         val muted = state.value.paused
         state.update { it.copy(holding = true, paused = false) }
         heldFromMute = muted
-        if (muted) { peer?.setMuted(false); audio.setInputMuted(false); control(Api.LiveCallResume) }
+        if (muted) { peer?.setMuted(false); audio.setInputMuted(false); control(VoiceOperations.CallResume) }
     }
 
     override fun letGo() {
@@ -211,7 +212,7 @@ class LiveCallVoiceChat(
         val muted = heldFromMute
         heldFromMute = false
         state.update { it.copy(holding = false, paused = muted) }
-        if (muted) { peer?.setMuted(true); audio.setInputMuted(true); control(Api.LiveCallPause) }
+        if (muted) { peer?.setMuted(true); audio.setInputMuted(true); control(VoiceOperations.CallPause) }
     }
 
     override fun attention() = cue(VoiceCue.Attention)
@@ -231,7 +232,7 @@ class LiveCallVoiceChat(
         if (!ready) {
             ready = true
             cue(VoiceCue.Ready)
-            if (state.value.paused) control(Api.LiveCallPause)
+            if (state.value.paused) control(VoiceOperations.CallPause)
         }
         state.update { if (it.phase == VoicePhase.Starting) it.copy(phase = VoicePhase.Listening) else it }
     }
@@ -246,7 +247,7 @@ class LiveCallVoiceChat(
         if (ownsAudio) audio.stopCue()
     }
 
-    private fun control(method: Method<LiveCallRef, Unit>) {
+    private fun control(method: RequestType<LiveCallRef, Unit>) {
         val id = callId ?: return
         val client = connection ?: return
         server.scope.launch { catching { client.call(method, LiveCallRef(id)) } }

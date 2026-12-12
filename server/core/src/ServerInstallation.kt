@@ -19,10 +19,7 @@ import kinuvo.server.store.*
 import kinuvo.server.tools.WebFetchTool
 import kinuvo.server.voice.OpenAICompatibleVoice
 import kinuvo.protocol.session.*
-import kotlin.time.Clock
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.IO
-import kotlin.uuid.Uuid
+import kinuvo.sources.Sources
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import kotlinx.io.readByteArray
@@ -44,10 +41,11 @@ object ServerInstallation {
         modelSources: () -> List<ModelPolicy> = { emptyList() },
         secrets: Secrets = Secrets(),
         userHome: Path = files.home,
-        clock: () -> Long = { Clock.System.now().toEpochMilliseconds() },
+        sources: Sources,
         /** Opens the database file in the Server home; the runtime owns and closes it. */
-        database: suspend (Path) -> KinuvoDatabase = { KinuvoDatabase.open(it.toString(), Dispatchers.IO) },
+        database: suspend (Path) -> KinuvoDatabase = { KinuvoDatabase.open(it.toString(), sources.dispatchers.io) },
     ): RuntimeDependencies {
+        val clock = { sources.clock.now().toEpochMilliseconds() }
         var opened: KinuvoDatabase? = null
         var http: HttpClient? = null
         var hosts: PluginHosts? = null
@@ -60,8 +58,8 @@ object ServerInstallation {
             val kinuvoDatabase = database(Path(files.home, KinuvoDatabase.FILE_NAME)).also { opened = it }
             val installedStore = store ?: run {
                 val archive = SessionArchive(files.home)
-                SessionImport(files, kinuvoDatabase, archive, clock).run()
-                FileStore(files, RoomSessions(kinuvoDatabase, clock, archive = archive))
+                SessionImport(files, kinuvoDatabase, archive, sources).run()
+                FileStore(files, RoomSessions(kinuvoDatabase, sources, archive))
             }
             val docs = FileAgentDocs(files)
             val providers = object : AbstractList<ModelProvider>() {
@@ -80,14 +78,14 @@ object ServerInstallation {
             val voiceProviders = OpenAICompatibleVoice(client) { value ->
                 secrets.expand(value, files.loadEnv(), "Kinuvo: voice provider")
             }.also { voice = it }.providers(files.config().voice).let { VoiceProviders(it.transcriber, it.processor, it.synthesizer, plugins.firstNotNullOfOrNull { plugin -> plugin.liveCalls }) }
-            val settings = FileServerSettings(files, userHome, installedStore, plugins, secrets, pluginHosts, clock)
+            val settings = FileServerSettings(files, userHome, installedStore, plugins, secrets, pluginHosts, sources)
             val catalog = ModelCatalog(Path(files.home, "cache", "models.json"), providers, {
                 val response = client.get("https://models.dev/api.json")
                 check(response.status.value == 200) { "Models.dev request failed" }
                 val bytes = response.bodyAsChannel().readBuffer(10 * 1024 * 1024L + 1).readByteArray()
                 require(bytes.size <= 10 * 1024 * 1024) { "Model catalog is too large" }
                 Json.parseToJsonElement(bytes.decodeToString()).jsonObject
-            }, clock)
+            }, clock, sources.dispatchers.io)
             val attachmentFiles = FileAttachments(Path(files.home, "attachments"))
             val progress = object : ReflectionProgress {
                 private val serializer = MapSerializer(SessionId.serializer(), Int.serializer())
@@ -95,17 +93,17 @@ object ServerInstallation {
                 override fun save(progress: Map<SessionId, Int>) = writeAtomically(files.reflections, Json.encodeToString(serializer, progress))
             }
             val serverId = Path(files.home, "server-id").let { file ->
-                file.readTextOrNull()?.trim()?.takeIf { it.isNotEmpty() } ?: Uuid.random().toString().also { writeAtomically(file, it) }
+                file.readTextOrNull()?.trim()?.takeIf { it.isNotEmpty() } ?: sources.ids.next().also { writeAtomically(file, it) }
             }
             return RuntimeDependencies(installedStore, docs, FileSkillRepository(files, userHome), FileTrustRules(files),
-                Routines(FileRoutineRepository(files), docs, defaultZone = { settings.timeZone }, clock = clock),
-                Artifacts(FileArtifacts(files.artifacts), clock), settings.knowledge, settings.tasks,
+                Routines(FileRoutineRepository(files), docs, defaultZone = { settings.timeZone }, clock = clock, random = sources.random),
+                Artifacts(FileArtifacts(files.artifacts), sources.random, clock), settings.knowledge, settings.tasks,
                 object : Attachments {
                     override fun upload(params: UploadAttachmentParams) = attachmentFiles.upload(params)
                     override fun get(id: String) = attachmentFiles.get(id)
                     override fun download(id: String) = attachmentFiles.download(id)
                     override fun bytes(attachment: Attachment) = attachmentFiles.bytes(attachment)
-                }, settings, secrets, progress, serverId, resources, providers, { catalog.list(it) }, { WebFetchTool(client, reader = it) }, files.traces.takeIf { files.config().tracing }, voiceProviders, clock, kinuvoDatabase)
+                }, settings, secrets, progress, serverId, resources, providers, { catalog.list(it) }, { WebFetchTool(client, reader = it) }, files.traces.takeIf { files.config().tracing }, voiceProviders, sources, kinuvoDatabase)
         } catch (e: Throwable) {
             try { resources.close() } catch (cleanup: Throwable) { e.addSuppressed(cleanup) }
             throw e

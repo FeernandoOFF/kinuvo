@@ -1,5 +1,7 @@
 package kinuvo.plugins.executor
 
+import kotlinx.coroutines.CoroutineDispatcher
+import kinuvo.sources.Sources
 import kinuvo.server.plugin.toolSpec
 import kinuvo.server.plugin.ParameterType
 import kinuvo.server.plugin.ToolParameter
@@ -16,15 +18,15 @@ import kinuvo.protocol.capability.Integration
 import kinuvo.protocol.plugin.PluginDefinition
 
 /** Contributes [RunCodeTool] to Agents with the `run_code` tool group. */
-class ExecutorPlugin(private val limits: Limits = Limits()) : ServerPlugin {
+class ExecutorPlugin(private val sources: Sources, private val limits: Limits = Limits()) : ServerPlugin {
     override val definition = PluginDefinition("kinuvo.executor", "Scripts")
     override val integrations = mapOf(Integration.Tools to setOf(ToolNames.RUN_CODE))
     override suspend fun prepare(run: RunContext, activate: Boolean) =
-        if (ToolNames.RUN_CODE in run.agent.config.tools) PluginTools(listOf(RunCodeTool(limits))) else PluginTools()
+        if (ToolNames.RUN_CODE in run.agent.config.tools) PluginTools(listOf(RunCodeTool(sources.dispatchers.default, limits))) else PluginTools()
 }
 
 /** Runs a Script; its own Risk is Low since every tool it calls goes through its own Approval. */
-class RunCodeTool(private val limits: Limits = Limits()) : CoreTool {
+class RunCodeTool(private val dispatcher: CoroutineDispatcher, private val limits: Limits = Limits()) : CoreTool {
     override val descriptor = toolSpec(
         ToolNames.RUN_CODE,
         "Run a JavaScript Script to chain, loop over or filter many tool calls in one step. The code is the body of an async " +
@@ -46,7 +48,7 @@ class RunCodeTool(private val limits: Limits = Limits()) : CoreTool {
 
     override suspend fun execute(args: JsonObject, callId: String, run: ToolRun): String {
         val calls = mutableListOf<String>()
-        val result = runScript(args.requireString("code"), run.tools.map { it.name }, limits, args["input"]) { name, json ->
+        val result = runScript(args.requireString("code"), run.tools.map { it.name }, dispatcher, limits, args["input"]) { name, json ->
             run.call(name, json).also { r ->
                 calls += "- ${r.name}(${capped(json, 120)}) → " +
                     if (r.isError) "error: ${capped(r.output, 200)}" else "ok, ${r.output.length} characters"

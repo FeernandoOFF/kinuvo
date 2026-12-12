@@ -1,5 +1,7 @@
 package kinuvo.testing.server
 
+import kinuvo.sources.Sources
+import kinuvo.sources.system
 import kinuvo.server.rpc.serverRoutes
 import kinuvo.client.KinuvoClient
 import kinuvo.harness.ExecutionFactory
@@ -162,7 +164,7 @@ class TestServer private constructor(
          * Starts a Server on a fresh temporary home (or [home]), seeded by [scenario] before it serves. [script] sets up the
          * model's answers, [plugins] adds what a test needs beyond the built-in tools, Tasks and Knowledge, and [harnesses]
          * are the external harnesses the Server can run Agents on, once [scenario] registers them. With [schedule] the Server also
-         * runs Routines and Tasks; [prompts] records what the built-in harness is asked to run. [modelDelayMillis] delays
+         * runs Routines and Tasks; [prompts] records what the built-in harness is asked to run. [sources] replaces the real clock, ids and dispatchers (a virtual-time bundle makes timers deterministic); [modelDelayMillis] delays
          * every streamed frame, to widen a run's live window for tests of events while a run is still in progress.
          */
         suspend fun start(
@@ -175,6 +177,7 @@ class TestServer private constructor(
             scenario: suspend Scenario.() -> Unit = {},
             modelDelayMillis: Long = 0,
             recovery: ExecutionRecoveryStore = MemoryExecutionRecovery(),
+            sources: Sources = Sources.system(),
         ): TestServer {
             val temporary = TemporaryDirectories()
             val directory = home ?: Path(temporary.create("kinuvo-test-server").toString())
@@ -182,7 +185,7 @@ class TestServer private constructor(
             files.saveKnowledgeConfig(files.knowledgeConfig().copy(reflection = false))
             val modelScript = ModelScript().apply(script)
             var database: KinuvoDatabase? = null
-            val dependencies = ServerInstallation.assemble(files, plugins = plugins, modelSources = { plugins.filterIsInstance<FakeModels>().flatMap { it.modelSources } }, userHome = directory,
+            val dependencies = ServerInstallation.assemble(files, plugins = plugins, modelSources = { plugins.filterIsInstance<FakeModels>().flatMap { it.modelSources } }, userHome = directory, sources = sources,
                 database = { path -> (if (home == null) memoryDatabase() else restartable.getOrPut(path.toString()) { memoryDatabase() }).also { database = it }.retained() })
             val prompts = PromptLog()
             val models = { plugins.filterIsInstance<FakeModels>().flatMap { it.modelSources } }
@@ -191,12 +194,12 @@ class TestServer private constructor(
             val registry = ExecutionRegistry()
             try {
                 Scenario(harness, directory, registry, recovery).scenario()
-                val auth = DeviceAuth(Path(directory, "server-devices.json"))
+                val auth = DeviceAuth(Path(directory, "server-devices.json")) { dependencies.sources.clock.now() }
                 val links = RemoteLinks()
                 val runtime = ServerRuntime(harness, auth, serverRoutes(), "Test Server", remoteLinks = links, remoteHarness = { RemoteExecutionFactory(links::link, harness.serverId, it) }, executionRegistry = registry, executionStorage = recovery, inboxJournal = FileInboxJournal(directory),
                     executionFactory = executionFactory?.invoke(harness) ?: harnesses.takeIf { it.isNotEmpty() }?.let(::FakeHarnesses))
                 runtime.start(schedule = schedule)
-                withContext(Dispatchers.Default) {
+                withContext(sources.dispatchers.default) {
                     withTimeout(5_000) { while (registry.catalog().connections.any { it.readiness.reasonCode == "checking" }) delay(10) }
                 }
                 return TestServer(directory, harness, runtime, auth, modelScript, harnesses, prompts, temporary = temporary, database = database.takeIf { home == null })

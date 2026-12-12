@@ -11,25 +11,25 @@ import kinuvo.protocol.session.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.json.*
-import kotlin.uuid.Uuid
+import kinuvo.sources.Sources
 import java.io.IOException
 
-class AcpExecutionFactory(private val probeTimeoutMillis: Long = 15_000, private val launcher: AcpLauncher = DefaultAcpLauncher,
+class AcpExecutionFactory(private val sources: Sources, private val probeTimeoutMillis: Long = 15_000, private val launcher: AcpLauncher = DefaultAcpLauncher,
     private val persistAttachment: suspend (ExecutionState, AttachmentData) -> Attachment = { _, _ -> error("Output attachment persistence is unavailable") },
     private val autoApprove: suspend (AgentRegistration, SessionId, RunKind) -> Boolean = { _, _, _ -> false },
 ) : ExecutionFactory {
     override fun locate(binary: String) = locateOnPath(binary)
 
-    override suspend fun install(argv: List<String>, timeoutMillis: Long) = runInstall(argv, timeoutMillis)
+    override suspend fun install(argv: List<String>, timeoutMillis: Long) = runInstall(argv, timeoutMillis, sources.dispatchers.io)
 
     override suspend fun discover(config: HarnessConnection, cwd: String): List<HarnessConfigOption>? {
         val acp = config.connection as? ExecutionConnection.Acp ?: return null
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val scope = CoroutineScope(SupervisorJob() + sources.dispatchers.default)
         return try {
             withTimeoutOrNull(probeTimeoutMillis * 2) {
                 val connection = AcpConnection.open(scope, acp, object : ElicitationHandler {
                     override suspend fun createElicitation(request: CreateElicitationRequest) = CreateElicitationResponse(ElicitationAction.Decline)
-                }, {}, cwd = cwd, launcher = launcher)
+                }, {}, cwd = cwd, launcher = launcher, io = sources.dispatchers.io)
                 try { harnessOptions(if (connection.servesOptions) connection.sessionOptions(cwd) else connection.setupResult(cwd)) }
                 finally { connection.close() }
             }
@@ -40,12 +40,12 @@ class AcpExecutionFactory(private val probeTimeoutMillis: Long = 15_000, private
 
     override suspend fun probe(config: HarnessConnection): ExecutionProbe {
         val acp = config.connection as? ExecutionConnection.Acp ?: return ExecutionProbe(ExecutionReadiness(true, false, "Remote adapter unavailable", "unsupported"))
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val scope = CoroutineScope(SupervisorJob() + sources.dispatchers.default)
         return try {
             withTimeoutOrNull(probeTimeoutMillis) {
                 val connection = AcpConnection.open(scope, acp, object : ElicitationHandler {
                     override suspend fun createElicitation(request: CreateElicitationRequest) = CreateElicitationResponse(ElicitationAction.Decline)
-                }, {}, launcher = launcher)
+                }, {}, launcher = launcher, io = sources.dispatchers.io)
                 try {
                     val info = connection.client.agentInfo.await()
                     val auth = if (info.capabilities.auth?.status == true) connection.client.authStatus().authenticated else null
@@ -66,15 +66,15 @@ class AcpExecutionFactory(private val probeTimeoutMillis: Long = 15_000, private
         val reducer = AcpReducer(state) { persistAttachment(state, it) }
         val connection = AcpConnection.open(scope, acp, object : ElicitationHandler {
             override suspend fun createElicitation(request: CreateElicitationRequest): CreateElicitationResponse {
-                val prompt = decodePrompt(Uuid.random().toString(), AcpRequestKind.Question, ProtocolJson.encodeToJsonElement(CreateElicitationRequest.serializer(), request))
+                val prompt = decodePrompt(sources.ids.next(), AcpRequestKind.Question, ProtocolJson.encodeToJsonElement(CreateElicitationRequest.serializer(), request))
                 val answer = requests.ask(prompt)
                 return ProtocolJson.decodeFromJsonElement(CreateElicitationResponse.serializer(), prompt.encodeAnswer(answer))
             }
-        }, { reducer.lost(broker::lost) }, cwd = registration.cwd, launcher = launcher)
+        }, { reducer.lost(broker::lost) }, cwd = registration.cwd, launcher = launcher, io = sources.dispatchers.io)
         try {
             val operations = object : ClientSessionOperations {
                 override suspend fun requestPermission(request: RequestPermissionRequest): RequestPermissionResponse {
-                    val prompt = decodePrompt(Uuid.random().toString(), AcpRequestKind.Approval,
+                    val prompt = decodePrompt(sources.ids.next(), AcpRequestKind.Approval,
                         ProtocolJson.encodeToJsonElement(RequestPermissionRequest.serializer(), request), request.options.map {
                             ExternalApprovalOption(it.optionId.toString(), it.name, ProtocolJson.encodeToJsonElement(PermissionOptionKind.serializer(), it.kind).jsonPrimitive.content)
                         })
@@ -125,15 +125,15 @@ class AcpExecutionFactory(private val probeTimeoutMillis: Long = 15_000, private
         val reducer = AcpReducer(state, lane) { persistAttachment(state, it) }
         val connection = try { AcpConnection.open(scope, acp, object : ElicitationHandler {
             override suspend fun createElicitation(request: CreateElicitationRequest): CreateElicitationResponse {
-                val prompt = decodePrompt(Uuid.random().toString(), AcpRequestKind.Question, ProtocolJson.encodeToJsonElement(CreateElicitationRequest.serializer(), request))
+                val prompt = decodePrompt(sources.ids.next(), AcpRequestKind.Question, ProtocolJson.encodeToJsonElement(CreateElicitationRequest.serializer(), request))
                 val answer = requests.ask(prompt)
                 return ProtocolJson.decodeFromJsonElement(CreateElicitationResponse.serializer(), prompt.encodeAnswer(answer))
             }
-        }, { reducer.lost(broker::lost) }, cwd = registration.cwd, launcher = launcher) } catch (e: Throwable) { lane.close(); throw e }
+        }, { reducer.lost(broker::lost) }, cwd = registration.cwd, launcher = launcher, io = sources.dispatchers.io) } catch (e: Throwable) { lane.close(); throw e }
         try {
             val operations = object : ClientSessionOperations {
                 override suspend fun requestPermission(request: RequestPermissionRequest): RequestPermissionResponse {
-                    val prompt = decodePrompt(Uuid.random().toString(), AcpRequestKind.Approval,
+                    val prompt = decodePrompt(sources.ids.next(), AcpRequestKind.Approval,
                         ProtocolJson.encodeToJsonElement(RequestPermissionRequest.serializer(), request), request.options.map {
                             ExternalApprovalOption(it.optionId.toString(), it.name, ProtocolJson.encodeToJsonElement(PermissionOptionKind.serializer(), it.kind).jsonPrimitive.content)
                         })

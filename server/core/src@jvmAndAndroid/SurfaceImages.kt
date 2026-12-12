@@ -6,7 +6,7 @@ import java.io.InputStream
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.TimeUnit
 import kinuvo.protocol.surface.SurfaceImage
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 import okhttp3.Dns
 import okhttp3.HttpUrl
@@ -46,7 +46,7 @@ private val imageHttp = OkHttpClient.Builder()
     .connectTimeout(5, TimeUnit.SECONDS).readTimeout(5, TimeUnit.SECONDS).callTimeout(10, TimeUnit.SECONDS)
     .build()
 
-internal actual suspend fun fetchSurfaceImage(url: String): SurfaceImage = withContext(Dispatchers.IO) {
+internal actual suspend fun fetchSurfaceImage(url: String, io: CoroutineDispatcher): SurfaceImage = withContext(io) {
     var next = imageUrl(url)
     val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15)
     repeat(6) {

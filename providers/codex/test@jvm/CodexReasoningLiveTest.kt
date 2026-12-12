@@ -1,5 +1,7 @@
 package kinuvo.providers.codex
 
+import kinuvo.sources.system
+import kinuvo.sources.Sources
 import kinuvo.testing.onlyIfEnv
 
 import de.infix.testBalloon.framework.core.testSuite
@@ -16,7 +18,7 @@ import kotlin.test.assertTrue
 val CodexReasoningLiveTest by testSuite(testConfig = TestConfig.testScope(false).onlyIfEnv("KINUVO_LIVE")) {
     test("replays reasoning across turns") {
 
-        val model = openAIModel(AgentConfig(reasoning = "medium"), codexLLMClient(CodexAuth()))
+        val model = openAIModel(AgentConfig(reasoning = "medium"), codexLLMClient(CodexAuth(Sources.system())))
         val history = mutableListOf<SessionEntry>(SessionEntry.UserMessage("How many primes are between 100 and 150? Answer with the number only."))
         runBlocking {
             val text = StringBuilder()

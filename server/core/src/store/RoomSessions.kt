@@ -9,22 +9,21 @@ import kinuvo.protocol.session.SessionOrder
 import kinuvo.protocol.session.withWrittenAt
 import kinuvo.server.storage.KinuvoDatabase
 import kinuvo.server.storage.SessionProjection
+import kinuvo.sources.Sources
 import kotlinx.datetime.LocalDateTime
-import kotlinx.datetime.TimeZone
 import kotlinx.datetime.format.char
 import kotlinx.datetime.toInstant
 import kotlinx.datetime.toLocalDateTime
-import kotlin.random.Random
 import kotlin.time.Instant
 
 /** Sessions in the Server's database: the log, its tombstones and summaries. Deleting a hidden Session also deletes its [archive]d copy. */
 class RoomSessions(
     private val database: KinuvoDatabase,
-    private val clock: () -> Long,
-    private val random: Random = Random,
+    private val sources: Sources,
     private val archive: SessionArchive? = null,
 ) : Sessions {
     private val log get() = database.sessions
+    private fun clock() = sources.clock.now().toEpochMilliseconds()
 
     override suspend fun sessions(agentId: AgentId): List<SessionInfo> {
         validateOwnerId(agentId)
@@ -41,9 +40,9 @@ class RoomSessions(
 
     override suspend fun createSession(agentId: AgentId, instructions: String, routine: RoutineRef?): SessionInfo {
         validateOwnerId(agentId)
-        val now = Instant.fromEpochMilliseconds(clock()).toLocalDateTime(TimeZone.currentSystemDefault())
+        val now = Instant.fromEpochMilliseconds(clock()).toLocalDateTime(sources.timeZone())
         val prefix = ID_FORMAT.format(now) + "-"
-        val id = SessionId(generateSequence { prefix + random.nextInt(0x1000, 0xffff).toString(16) }.map(::SessionId).first { log.summary(it) == null }.value)
+        val id = SessionId(generateSequence { prefix + sources.random.nextInt(0x1000, 0xffff).toString(16) }.map(::SessionId).first { log.summary(it) == null }.value)
         log.append(agentId, id, listOf(SessionEntry.Started(instructions, routine, writtenAt = clock())))
         return SessionInfo(id, agentId, routine?.name ?: NEW_TITLE, routine = routine, createdAt = createdAt(id))
     }
@@ -98,7 +97,7 @@ class RoomSessions(
     private fun createdAt(sessionId: SessionId): Long? {
         if (!NATIVE_SESSION_ID.matches(sessionId.value)) return null
         return runCatching {
-            LocalDateTime.parse(sessionId.value.take(15), ID_FORMAT).toInstant(TimeZone.currentSystemDefault()).toEpochMilliseconds()
+            LocalDateTime.parse(sessionId.value.take(15), ID_FORMAT).toInstant(sources.timeZone()).toEpochMilliseconds()
         }.getOrNull()
     }
 

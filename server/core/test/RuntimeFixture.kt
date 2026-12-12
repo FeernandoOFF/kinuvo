@@ -2,6 +2,13 @@ package kinuvo.server
 
 import arrow.core.raise.Raise
 import kinuvo.protocol.board.TaskError
+import kinuvo.sources.Sources
+import kinuvo.sources.system
+import kinuvo.testing.fixedSources
+import kotlin.random.Random
+
+import kinuvo.testing.testClock
+
 import kinuvo.harness.Agent
 import kinuvo.harness.AgentConfig
 import kinuvo.harness.AgentDoc
@@ -37,13 +44,15 @@ import kinuvo.protocol.session.*
 import kinuvo.protocol.settings.*
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toLocalDateTime
 import kinuvo.server.providers.ModelProvider
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 
-internal class RuntimeFixture(plugins: List<ServerPlugin> = emptyList(), private val providers: List<ModelProvider> = emptyList(), closeNetwork: () -> Unit = {}, voice: VoiceProviders = VoiceProviders(), taskApp: TaskApp? = null) {
+internal class RuntimeFixture(plugins: List<ServerPlugin> = emptyList(), private val providers: List<ModelProvider> = emptyList(), closeNetwork: () -> Unit = {}, voice: VoiceProviders = VoiceProviders(), taskApp: TaskApp? = null, secrets: Secrets = Secrets(), val sources: Sources = fixedSources().copy(dispatchers = Sources.system().dispatchers)) {
+    private val clock: () -> Long = { sources.clock.now().toEpochMilliseconds() }
     val agent = Agent(AgentId("test"), "Test", AgentConfig(provider = "test", model = "tools", tools = emptyList()))
-    val transcripts: Store = TestHome().store
+    val transcripts: Store = TestHome(sources).store
     val store = object : Store by transcripts {
         override suspend fun agents() = listOf(agent)
         override suspend fun session(agentId: AgentId, sessionId: SessionId) = transcripts.session(agentId, sessionId).copy(settings = transcripts.entries(agentId, sessionId).filterIsInstance<SessionEntry.Settings>().lastOrNull()?.settings ?: SessionSettings())
@@ -73,7 +82,7 @@ internal class RuntimeFixture(plugins: List<ServerPlugin> = emptyList(), private
     var providerTest = ServiceTestResult(error = "Pick a provider first")
     val settings = object : ServerSettings {
         override var liveVoiceEnabled = false
-        override var timeZone: TimeZone = TimeZone.UTC
+        override var timeZone: TimeZone = sources.timeZone()
         override val reflectionModel get() = reflectionConfig
         override val reflectionEnabled = true
         override val reflectionPrompt = DEFAULT_REFLECTION_PROMPT
@@ -102,7 +111,7 @@ internal class RuntimeFixture(plugins: List<ServerPlugin> = emptyList(), private
             routineStorageFailure?.let { throw it }
             return transform(savedRoutines).also { savedRoutines = it }
         }
-    }, docs, defaultZone = { settings.timeZone }, clock = { 1000L })
+    }, docs, defaultZone = { settings.timeZone }, clock = clock, random = sources.random)
     val artifactData = mutableMapOf<String, ArtifactData>()
     val artifacts = Artifacts(object : ArtifactRepository {
         override suspend fun list() = artifactData.values.map { it.info }
@@ -113,17 +122,17 @@ internal class RuntimeFixture(plugins: List<ServerPlugin> = emptyList(), private
         override suspend fun readFile(id: String, path: String, offset: Long, length: Int): ByteArray? = null
         override suspend fun writeFile(id: String, path: String, bytes: ByteArray) = error("Not used")
         override suspend fun deleteFile(id: String, path: String) = false
-    }, clock = { 1000L })
+    }, sources.random, clock)
     val knowledge = Knowledge({ error("No Knowledge source") }, object : KnowledgeChangeLog {
         override suspend fun add(change: KnowledgeChange) = error("Not used")
         override suspend fun list(limit: Int) = emptyList<KnowledgeChange>()
         override suspend fun get(id: String): KnowledgeChange? = null
         override suspend fun markUndone(id: String) = error("Not used")
-    })
+    }, clock = clock)
     val tasks = Tasks(listOfNotNull(taskApp?.let { TaskProvider.of("local", "Local", it) }), object : BoardRepository {
         override suspend fun get() = emptyMap<String, TaskState>()
         override suspend fun update(transform: (Map<String, TaskState>) -> Map<String, TaskState>) = error("Not used")
-    }, { TasksConfig() }, { setOf(agent.id.value) }, { LocalDate(2026, 10, 12) })
+    }, { TasksConfig() }, { setOf(agent.id.value) }, { sources.clock.now().toLocalDateTime(sources.timeZone()).date })
     var progress = emptyMap<SessionId, Int>()
     var catalogReads = 0
     val resources = ServerResources(plugins, closeNetwork)
@@ -134,13 +143,13 @@ internal class RuntimeFixture(plugins: List<ServerPlugin> = emptyList(), private
             override fun get(id: String): Attachment = error("Not used")
             override fun download(id: String): AttachmentData = error("Not used")
             override fun bytes(attachment: Attachment): ByteArray = error("Not used")
-        }, settings, Secrets(), object : ReflectionProgress {
+        }, settings, secrets, object : ReflectionProgress {
             override fun get() = progress
             override fun save(progress: Map<SessionId, Int>) { this@RuntimeFixture.progress = progress }
         }, "in-memory-server", resources, providers, {
             catalogReads++
             ModelsCatalog(providers.map { ProviderModels(it.id, it.name, it.models(), false) })
-        }, { fetch(it) }, voice = voice)
+        }, { fetch(it) }, voice = voice, sources = sources)
     fun runtime(model: AgentModel? = null, features: Set<ServerFeature> = BUILT_IN_FEATURES) =
         testRuntime(dependencies, { providers.filterIsInstance<ModelSource>() }, model?.let { { _: AgentConfig -> it } }, builtInFeatures = features)
 }
@@ -156,6 +165,6 @@ internal fun testRuntime(
 /** [Reflection.turn] run on the built-in harness's Reflection graph with [model]. */
 internal suspend fun Reflection.reflect(agent: Agent, model: AgentModel, sessionId: SessionId, entries: List<SessionEntry>, prompt: String = DEFAULT_REFLECTION_PROMPT, review: ReflectionRevision? = null, tracing: AgentTracing? = null): ReflectionResult {
     val run = turn(agent, sessionId, entries, prompt, review)
-    runReflection(run, agent, model, sessionId, tracing)
+    runReflection(run, agent, model, sessionId, tracing, fixedSources())
     return run.finish()
 }

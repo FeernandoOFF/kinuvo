@@ -1,5 +1,7 @@
 package kinuvo.server.knowledge
 
+import kinuvo.testing.testClock
+
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -33,7 +35,7 @@ val KnowledgeConfinementTest by testSuite(testConfig = TestConfig.testScope(fals
                     Files.createDirectories(Paths.get(root.toString()))
                     Files.createSymbolicLink(Paths.get(root.toString(), "Projects"), outside)
                     val source = MarkdownKnowledgeSource(root)
-                    val knowledge = Knowledge({ source }, FileKnowledgeChangeLog(home.files.knowledgeChanges))
+                    val knowledge = Knowledge({ source }, FileKnowledgeChangeLog(home.files.knowledgeChanges), clock = testClock)
                     assertFailsWith<IllegalArgumentException> { knowledge.create("project", "Outside") }
                     assertFalse(Files.exists(outside.resolve("Outside.md")))
                 }

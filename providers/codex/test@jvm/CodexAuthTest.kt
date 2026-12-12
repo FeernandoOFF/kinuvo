@@ -1,5 +1,7 @@
 package kinuvo.providers.codex
 
+import kinuvo.sources.system
+import kinuvo.sources.Sources
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -40,7 +42,7 @@ private class CodexAuthTestFixture {
         """{"auth_mode":"chatgpt","OPENAI_API_KEY":null,"tokens":{"id_token":"old-id","access_token":"$access","refresh_token":"old-refresh","account_id":"acct"},"last_refresh":"x"}"""
     )
 
-    fun auth(status: HttpStatusCode = HttpStatusCode.OK, newAccess: String = jwt(1.hours)) = CodexAuth(
+    fun auth(status: HttpStatusCode = HttpStatusCode.OK, newAccess: String = jwt(1.hours)) = CodexAuth(Sources.system(), 
         store = PrivateFile(Path(file.path)),
         http = HttpClient(MockEngine { req ->
             requests += Json.parseToJsonElement(String(req.body.toByteArray())).jsonObject
@@ -119,7 +121,7 @@ val CodexAuthTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 with(it.testScope) {
                     file.writeText("""{"ext_agent_host_id":"host","siwc":{"selected":true,"client_id":"oaiapp_saved","subject":"person","refresh_token":"secret-refresh","access_token":"secret-access"}}""")
                     val id = "h." + Base64.getUrlEncoder().withoutPadding().encodeToString("""{"https://api.openai.com/auth":{"chatgpt_account_id":"fallback"}}""".toByteArray()) + ".s"
-                    val auth = CodexAuth(store = PrivateFile(Path(file.path)), issuer = "https://auth.test",
+                    val auth = CodexAuth(Sources.system(), store = PrivateFile(Path(file.path)), issuer = "https://auth.test",
                         http = HttpClient(MockEngine { req ->
                             when (req.url.encodedPath) {
                                 "/api/accounts/deviceauth/usercode" -> respond("""{"device_auth_id":"dev","user_code":"code"}""")
@@ -143,7 +145,7 @@ val CodexAuthTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     writeAuth(jwt(1.hours))
                     val browser = File(temporaryDirectories.create("home").toFile(), "chatgpt-auth.json")
                     browser.writeText("""{"siwc":{"selected":true,"client_id":"oaiapp_x","subject":"s","access_token":"a","expires_at":${(Clock.System.now() + 1.hours).epochSeconds},"scope":"chatgpt.tokens.use.direct"}}""")
-                    val auth = CodexAuth(store = PrivateFile(Path(file.path)), http = HttpClient(MockEngine { respond("", HttpStatusCode.NotFound) }),
+                    val auth = CodexAuth(Sources.system(), store = PrivateFile(Path(file.path)), http = HttpClient(MockEngine { respond("", HttpStatusCode.NotFound) }),
                         browserStore = PrivateFile(Path(browser.path)))
 
                     auth.logout()
@@ -164,7 +166,7 @@ val CodexAuthTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val idToken = "h." + Base64.getUrlEncoder().withoutPadding().encodeToString(claims.toByteArray()) + ".s"
                     var polls = 0
                     val seen = mutableListOf<String>()
-                    val auth = CodexAuth(
+                    val auth = CodexAuth(Sources.system(), 
                         store = PrivateFile(Path(file.path)),
                         issuer = "https://auth.test",
                         http = HttpClient(MockEngine { req ->

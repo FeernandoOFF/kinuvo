@@ -30,9 +30,6 @@ import kinuvo.protocol.agent.AgentId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
 import kotlinx.datetime.LocalDate
-import kotlinx.datetime.TimeZone
-import kotlinx.datetime.todayIn
-import kotlin.time.Clock
 import kotlin.uuid.Uuid
 
 class Reflection(
@@ -40,7 +37,7 @@ class Reflection(
     private val docs: AgentDocs,
     private val skills: SkillRepository? = null,
     private val denied: suspend (Agent) -> DenyRules = { DenyRules() },
-    private val today: () -> LocalDate = { Clock.System.todayIn(TimeZone.currentSystemDefault()) },
+    private val today: () -> LocalDate,
 ) {
     /** The staged Reflection of [entries], for a harness to run stage by stage. */
     suspend fun turn(agent: Agent, sessionId: SessionId, entries: List<SessionEntry>, prompt: String = DEFAULT_REFLECTION_PROMPT, review: ReflectionRevision? = null): ReflectionRun =

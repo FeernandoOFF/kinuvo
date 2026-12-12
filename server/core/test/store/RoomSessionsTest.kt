@@ -13,6 +13,8 @@ import kinuvo.protocol.session.ToolCallId
 import kinuvo.protocol.session.taskPrompt
 import kinuvo.protocol.session.withWrittenAt
 import kinuvo.server.TestHome
+import kinuvo.sources.clockOf
+import kinuvo.testing.fixedSources
 import kinuvo.server.plugin.exists
 import kinuvo.server.inMemoryDatabase
 import kinuvo.server.storage.SessionCommitConflict
@@ -29,7 +31,7 @@ val RoomSessionsTest by testSuite(testConfig = TestConfig.testScope(true)) {
     test("write times survive reload and replay") {
         with(testScope) {
             var now = 100L
-            val sessions = RoomSessions(inMemoryDatabase(Path("unused")), { now })
+            val sessions = RoomSessions(inMemoryDatabase(Path("unused")), fixedSources().copy(clock = clockOf { now }))
             val agent = AgentId("main")
             val session = sessions.createSession(agent, "instructions")
             val reply = SessionEntry.AssistantMessage("reply", "reply")
@@ -120,7 +122,7 @@ val RoomSessionsTest by testSuite(testConfig = TestConfig.testScope(true)) {
                 override fun nextBits(bitCount: Int) = 0
                 override fun nextInt(from: Int, until: Int) = suffixes.removeFirst()
             }
-            val store = RoomSessions(inMemoryDatabase(Path("unused")), { 1_700_000_000_000L }, random)
+            val store = RoomSessions(inMemoryDatabase(Path("unused")), fixedSources().copy(random = random, clock = clockOf { 1_700_000_000_000L }))
             val first = store.createSession(other.id, "instructions")
             val second = store.createSession(home.agent.id, "instructions")
             val third = store.createSession(home.agent.id, "instructions")

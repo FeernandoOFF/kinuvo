@@ -94,7 +94,7 @@ private class QueuedDeliveryTestFixture {
                     override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
                 }
             }
-            val runs = Runs(runtime.log, scope, factory, observers)
+            val runs = Runs(runtime.log, scope, factory, runtime.sources.ids, observers)
             val session = runtime.newSession(fixture.agent).id
             entries = { runtime.store.entries(fixture.agent.id, it) }
             log = runtime.log

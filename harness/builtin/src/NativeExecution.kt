@@ -41,7 +41,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.io.files.Path
-import kotlin.uuid.Uuid
 
 /** Runs prompts with Kinuvo's own agent loop, choosing the Koog strategy by [RunKind]. [models] are the sources a host registered; [modelFactory] replaces them, e.g. in tests. */
 class NativeExecutionFactory(
@@ -58,7 +57,7 @@ class NativeExecutionFactory(
         NativeExecutionSession(this, host, registration.id, binding.state, binding.events)
 
     override fun runner(run: NativeRun): AgentRunner =
-        AgentRun(run.agent, run.store, model(run.model), run.tools, run.gate, run.warnings, run.context, run.contextTokens, tracing = tracing(run.traces), routine = run.routine, profile = run.profile)
+        AgentRun(run.agent, run.store, model(run.model), run.tools, run.gate, host.sources, run.warnings, run.context, run.contextTokens, tracing = tracing(run.traces), routine = run.routine, profile = run.profile)
 
     internal fun model(selection: ModelSelection): AgentModel = modelFactory?.invoke(selection.config)
         ?: (models().firstOrNull { it.id == selection.config.provider } ?: error("No model provider '${selection.config.provider}'")).model(selection.config, selection.info)
@@ -129,7 +128,7 @@ private class NativeExecutionSession(private val factory: NativeExecutionFactory
     /** The turn as a ported session runs it: only the turn's own start and end are published uninterruptibly, so a stop can't split a delivery from what the lane is told. */
     private suspend fun runPorted(input: ExecutionInput) {
         val sink = state.boundSink()
-        val runId = input.runId ?: RunId(Uuid.random().toString())
+        val runId = input.runId ?: RunId(host.sources.ids.next())
         var sinkDone = false
         var outcome: RunEndOutcome? = null
         var terminalSent = false
@@ -197,11 +196,11 @@ private class NativeExecutionSession(private val factory: NativeExecutionFactory
             is RunKind.Reflection -> {
                 val reflection = host.reflection(agentId, sessionId)
                 val (agent, model) = factory.resolve(reflection)
-                runReflection(kind.turn, agent, model, sessionId, factory.tracing(reflection.traces))
+                runReflection(kind.turn, agent, model, sessionId, factory.tracing(reflection.traces), host.sources)
             }
             is RunKind.Chat, is RunKind.Routine -> {
                 val sink = state.boundSink()
-                val runId = input.runId ?: RunId(Uuid.random().toString())
+                val runId = input.runId ?: RunId(host.sources.ids.next())
                 // Started before composing, which loads tools and can take a while, so clients show the run right away.
                 sink.publish(AgentEvent.RunStarted(runId))
                 val run = try { factory.runner(host.run(agentId, sessionId, input)) }

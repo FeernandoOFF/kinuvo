@@ -1,12 +1,13 @@
 package kinuvo.plugins.mcp
 
+import kotlinx.coroutines.CoroutineDispatcher
 import io.modelcontextprotocol.kotlin.sdk.shared.Transport
 import kinuvo.server.plugin.Keychain
 import kinuvo.server.plugin.PluginStorage
 
 internal expect fun secureRandomBytes(count: Int): ByteArray
 
-internal expect fun defaultSignIns(files: PluginStorage, keychain: Keychain?): McpSignInStore
+internal expect fun defaultSignIns(files: PluginStorage, keychain: Keychain?, io: CoroutineDispatcher): McpSignInStore
 
 /** A local MCP server process, spoken to over its stdin and stdout. */
 internal interface StdioProcess {

@@ -21,7 +21,7 @@ import kinuvo.protocol.model.ProviderAccount
 import kotlinx.serialization.json.*
 import kinuvo.server.plugin.Keychain
 import kotlin.io.encoding.Base64
-import kotlin.time.Clock
+import kinuvo.sources.Sources
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
@@ -36,6 +36,7 @@ data class CodexTokens(val accessToken: String, val accountId: String, val usesC
 
 /** ChatGPT OAuth tokens, kept like the Codex CLI's auth.json in [store]; refreshes and writes them back in place. */
 class CodexAuth(
+    internal val sources: Sources,
     private val store: Keychain = defaultCodexStore(),
     private val http: HttpClient = HttpClient(),
     private val issuer: String = ISSUER,
@@ -43,7 +44,7 @@ class CodexAuth(
     private val browserStore: Keychain = store,
 ) : ProviderAuth {
     private val mutex = Mutex()
-    private val signIn = ChatGptSignIn(browserStore, http, issuer)
+    private val signIn = ChatGptSignIn(browserStore, http, issuer, sources)
     override val browserSignIn = true
     override suspend fun signIn(redirectUri: String, anotherAccount: Boolean, requestConsent: Boolean) = mutex.withLock { signIn.begin(redirectUri, anotherAccount, requestConsent) }
     override suspend fun cancelSignIn() = mutex.withLock { signIn.cancel() }
@@ -54,7 +55,7 @@ class CodexAuth(
     suspend fun tokens(forceRefresh: Boolean = false): CodexTokens = mutex.withLock {
         signIn.credentials()?.takeIf { it["selected"] == JsonPrimitive(true) }?.let { saved ->
             check("access_token" in saved) { "ChatGPT sign-in needs renewal. Continue with ChatGPT again." }
-            val current = if (forceRefresh || saved.getValue("expires_at").jsonPrimitive.long - Clock.System.now().epochSeconds < 300) signIn.refresh(saved) else saved
+            val current = if (forceRefresh || saved.getValue("expires_at").jsonPrimitive.long - sources.clock.now().epochSeconds < 300) signIn.refresh(saved) else saved
             check(planAllowed(current)) { "ChatGPT plan usage is disabled. Enable it in Settings by signing in again." }
             return@withLock CodexTokens(current.getValue("access_token").jsonPrimitive.content, "", true)
         }
@@ -96,7 +97,7 @@ class CodexAuth(
         val deviceAuthId = device.getValue("device_auth_id").jsonPrimitive.content
         val userCode = (device["user_code"] ?: device.getValue("usercode")).jsonPrimitive.content
         val interval = (device["interval"]?.jsonPrimitive?.content?.trim()?.toLongOrNull() ?: 5).coerceAtLeast(1).seconds
-        show(DeviceCode("$issuer/codex/device", userCode, (Clock.System.now() + 15.minutes).toEpochMilliseconds()))
+        show(DeviceCode("$issuer/codex/device", userCode, (sources.clock.now() + 15.minutes).toEpochMilliseconds()))
 
         val deadline = TimeSource.Monotonic.markNow() + 15.minutes
         var poll = postJson("$api/token", buildJsonObject { put("device_auth_id", deviceAuthId); put("user_code", userCode) })
@@ -136,7 +137,7 @@ class CodexAuth(
                 put("auth_mode", "chatgpt")
                 put("OPENAI_API_KEY", JsonNull)
                 put("tokens", JsonObject(tokens.filterKeys { it in TOKEN_KEYS } + ("account_id" to JsonPrimitive(accountId))))
-                put("last_refresh", Clock.System.now().toString())
+                put("last_refresh", sources.clock.now().toString())
             })
         }
     }
@@ -165,7 +166,7 @@ class CodexAuth(
         check(res.status.isSuccess()) { "Codex token refresh failed (${res.status}). Run `kinuvo login` or `codex login`." }
         val fresh = Json.parseToJsonElement(res.bodyAsText()).jsonObject
         val tokens = JsonObject(root.tokens + fresh.filterKeys { it in TOKEN_KEYS })
-        val updated = JsonObject(root + mapOf("tokens" to tokens, "last_refresh" to JsonPrimitive(Clock.System.now().toString())))
+        val updated = JsonObject(root + mapOf("tokens" to tokens, "last_refresh" to JsonPrimitive(sources.clock.now().toString())))
         write(updated)
         return updated
     }
@@ -177,7 +178,7 @@ class CodexAuth(
 
     private fun isExpiring(jwt: String): Boolean {
         val exp = claims(jwt)?.get("exp")?.jsonPrimitive?.long ?: return true
-        return Instant.fromEpochSeconds(exp) - Clock.System.now() < 5.minutes
+        return Instant.fromEpochSeconds(exp) - sources.clock.now() < 5.minutes
     }
 
     private val JsonObject.tokens get() = getValue("tokens").jsonObject

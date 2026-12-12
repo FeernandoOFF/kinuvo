@@ -13,13 +13,14 @@ import kinuvo.server.store.FileStore
 import kinuvo.server.store.FileTrustRules
 import kinuvo.server.store.RoomSessions
 import kinuvo.server.store.Sessions
+import kinuvo.sources.Sources
+import kinuvo.sources.system
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemTemporaryDirectory
 import kotlin.random.Random
-import kotlin.time.Clock
 
 /** Sessions in an in-memory database that opens on the dispatcher of the first coroutine to use it, i.e. the test scheduler. */
 internal class LazySessions(private val open: suspend () -> Sessions) : Sessions {
@@ -40,12 +41,12 @@ internal class LazySessions(private val open: suspend () -> Sessions) : Sessions
 }
 
 /** A Store over [files] with Sessions in an in-memory database. */
-internal fun fileStoreOverMemory(files: AgentFiles, clock: () -> Long = { 0L }) = FileStore(files, LazySessions { RoomSessions(inMemoryDatabase(files.home), clock) })
+internal fun fileStoreOverMemory(files: AgentFiles, sources: Sources = Sources.system()) = FileStore(files, LazySessions { RoomSessions(inMemoryDatabase(files.home), sources) })
 
 /** A fresh Kinuvo home in a temp folder with file-backed repositories and in-memory Sessions. */
-class TestHome(private val clock: () -> Long = { Clock.System.now().toEpochMilliseconds() }) {
+class TestHome(sources: Sources = Sources.system()) {
     val files = AgentFiles(Path(SystemTemporaryDirectory, "kinuvo-test-${Random.nextLong().toULong().toString(16)}"))
-    private val sessions: Sessions = LazySessions { RoomSessions(inMemoryDatabase(files.home), clock) }
+    private val sessions: Sessions = LazySessions { RoomSessions(inMemoryDatabase(files.home), sources) }
     val store = FileStore(files, sessions)
     val docs = FileAgentDocs(files)
     val trustRules = FileTrustRules(files)

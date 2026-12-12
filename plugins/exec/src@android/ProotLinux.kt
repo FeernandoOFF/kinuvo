@@ -1,10 +1,11 @@
 package kinuvo.plugins.exec
 
+import kinuvo.sources.Sources
+import kotlinx.coroutines.CoroutineDispatcher
 import android.content.Context
 import android.os.Build
 import android.system.Os
 import kinuvo.server.plugin.PluginStorage
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.Mutex
@@ -28,7 +29,7 @@ private val DEBIAN = mapOf(
 )
 
 /** A Debian rootfs run through proot, whose binaries ship as native libraries so Android lets them execute. */
-class ProotLinux(private val nativeLibDir: File, home: File, internal val tmp: File) {
+class ProotLinux(private val nativeLibDir: File, home: File, internal val tmp: File, private val io: CoroutineDispatcher) {
     private val linux = File(home, "linux")
     val rootfs = File(linux, "rootfs")
     private val ready = File(rootfs, ".kinuvo-ready")
@@ -41,7 +42,7 @@ class ProotLinux(private val nativeLibDir: File, home: File, internal val tmp: F
         val abi = Build.SUPPORTED_ABIS.first()
         val (source, sha256) = DEBIAN[abi] ?: error("Linux environment is not available on $abi")
         if (ready.exists() && ready.readText() == sha256) return@withLock
-        withContext(Dispatchers.IO) {
+        withContext(io) {
             rootfs.toPath().deleteRecursively()
             rootfs.mkdirs()
             val (branch, commit) = source
@@ -86,7 +87,7 @@ class ProotLinux(private val nativeLibDir: File, home: File, internal val tmp: F
     fun guest(path: String) = File(rootfs, path.removePrefix("/"))
 }
 
-class ProotBackend(private val linux: ProotLinux, workspace: List<String>) : ExecBackend(workspace) {
+class ProotBackend(private val linux: ProotLinux, workspace: List<String>, private val io: CoroutineDispatcher) : ExecBackend(workspace, io) {
     override val label = "this phone's Linux environment (Debian via proot)"
 
     init { workspace.forEach { linux.guest(it).mkdirs() } }
@@ -97,7 +98,7 @@ class ProotBackend(private val linux: ProotLinux, workspace: List<String>) : Exe
     private val detached = mutableListOf<Process>()
 
     /** proot kills its processes when the script exits, so a background job gets its own proot that lives as long as the job. */
-    override suspend fun spawnDetached(script: String, cwd: String): ExecResult = withContext(Dispatchers.IO) {
+    override suspend fun spawnDetached(script: String, cwd: String): ExecResult = withContext(io) {
         val env = linux.environment()
         val out = File.createTempFile("kinuvo-bg", ".out", linux.tmp)
         val process = ProcessBuilder(linux.command(listOf("bash", "-lc", script), cwd, killOnExit = false))
@@ -122,13 +123,13 @@ class ProotBackend(private val linux: ProotLinux, workspace: List<String>) : Exe
 }
 
 /** The phone's Linux environment, or null when this build does not ship proot. */
-fun prootLinux(context: Context): ProotLinux? =
-    ProotLinux(File(context.applicationInfo.nativeLibraryDir), File(context.filesDir, "Kinuvo"), File(context.cacheDir, "proot")).takeIf { it.available }
+fun prootLinux(context: Context, io: CoroutineDispatcher): ProotLinux? =
+    ProotLinux(File(context.applicationInfo.nativeLibraryDir), File(context.filesDir, "Kinuvo"), File(context.cacheDir, "proot"), io).takeIf { it.available }
 
 /** Exec on the phone's own Linux environment. */
-fun prootExecPlugin(linux: ProotLinux, files: PluginStorage): ExecPlugin = ExecPlugin(files, host = { workspace ->
+fun prootExecPlugin(linux: ProotLinux, files: PluginStorage, sources: Sources): ExecPlugin = ExecPlugin(files, sources, host = { workspace ->
     linux.ensure()
-    ProotBackend(linux, workspace.ifEmpty { listOf("/root") })
+    ProotBackend(linux, workspace.ifEmpty { listOf("/root") }, sources.dispatchers.io)
 })
 
 private fun extractTarGz(input: InputStream, dest: File) {

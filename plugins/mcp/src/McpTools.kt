@@ -78,6 +78,7 @@ class McpTool(
  */
 class McpManager(
     private val configFiles: List<Path>,
+    private val now: () -> Long,
     private val expand: (suspend (server: String, value: String) -> String)? = null,
     private val auth: McpAuth? = null,
     private val signInScopes: List<String> = emptyList(),
@@ -109,7 +110,7 @@ class McpManager(
         val (configs, errors) = configs()
         val warnings = errors.toMutableList()
         val old = servers
-        servers = configs.associate { cfg -> cfg.name to (old[cfg.name]?.takeIf { it.config == cfg && it.authGeneration == generation(cfg) } ?: McpServer(cfg, auth)) }
+        servers = configs.associate { cfg -> cfg.name to (old[cfg.name]?.takeIf { it.config == cfg && it.authGeneration == generation(cfg) } ?: McpServer(cfg, now, auth)) }
         if (old.values.any { it !in servers.values }) apps.clear()
         (old.values - servers.values.toSet()).forEach { runCatching { it.close() } }
         // Each server connects independently in parallel, so one slow or failing server never delays the others.

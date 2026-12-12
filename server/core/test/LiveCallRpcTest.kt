@@ -77,17 +77,17 @@ private class LiveCallRpcTestFixture {
             override suspend fun send(frame: Frame) {
                 when {
                     frame is Frame.Response -> responses.send(frame)
-                    frame is Frame.Event && frame.event == Api.LiveCallUpdate.name -> updates.send(ProtocolJson.decodeFromJsonElement(Api.LiveCallUpdate.payload, frame.payload))
+                    frame is Frame.Event && frame.event == VoiceOperations.CallUpdate.name -> updates.send(ProtocolJson.decodeFromJsonElement(VoiceOperations.CallUpdate.payload, frame.payload))
                 }
             }
             override suspend fun close() { requests.close(); responses.close(); updates.close() }
         }
-        suspend fun <P, R> response(method: Method<P, R>, params: P): Frame.Response {
+        suspend fun <P, R> response(method: RequestType<P, R>, params: P): Frame.Response {
             val requestId = (++id).toString()
             requests.send(Frame.Request(requestId, method.name, ProtocolJson.encodeToJsonElement(method.params, params)))
             return responses.receive().also { assertEquals(requestId, it.id) }
         }
-        suspend fun <P, R> call(method: Method<P, R>, params: P): R {
+        suspend fun <P, R> call(method: RequestType<P, R>, params: P): R {
             val response = response(method, params)
             assertTrue(response.ok, response.toString())
             return ProtocolJson.decodeFromJsonElement(method.result, response.payload)
@@ -124,13 +124,13 @@ val LiveCallRpcTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 with(it.testScope) {
                     val calls = FakeCalls()
                     withCall(calls) { device, fixture, session ->
-                        assertTrue(device.call(Api.VoiceSetup, Unit).liveCalls)
-                        val answer = device.call(Api.LiveCallStart, LiveCallParams(fixture.agent.id, session.id, "device-offer"))
+                        assertTrue(device.call(VoiceOperations.Setup, Unit).liveCalls)
+                        val answer = device.call(VoiceOperations.CallStart, LiveCallParams(fixture.agent.id, session.id, "device-offer"))
                         assertEquals("the-answer", answer.answerSdp)
                         assertEquals(listOf("device-offer"), calls.offers)
                         assertTrue(calls.contexts.single().instructions.contains("Test"))
 
-                        device.call(Api.LiveCallPeer, LivePeerParams(answer.callId, LivePeerState.Connecting))
+                        device.call(VoiceOperations.CallPeer, LivePeerParams(answer.callId, LivePeerState.Connecting))
                         assertEquals("run", calls.call.sent.receive())
                         calls.call.events.send(LiveCallEvent.Ready)
                         assertEquals(LiveCallUpdate.Phase(answer.callId, LiveCallPhase.Listening), device.updates.receive())
@@ -143,14 +143,14 @@ val LiveCallRpcTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
                         calls.call.events.send(LiveCallEvent.Transcript("t2", "Known reply", user = false))
                         device.updates.receive()
-                        device.call(Api.LiveCallPause, LiveCallRef(answer.callId))
+                        device.call(VoiceOperations.CallPause, LiveCallRef(answer.callId))
                         assertEquals("pause", calls.call.sent.receive())
                         assertEquals(LiveCallUpdate.Phase(answer.callId, LiveCallPhase.Paused), device.updates.receive())
-                        device.call(Api.LiveCallResume, LiveCallRef(answer.callId))
+                        device.call(VoiceOperations.CallResume, LiveCallRef(answer.callId))
                         assertEquals("resume", calls.call.sent.receive())
                         assertEquals(LiveCallUpdate.Phase(answer.callId, LiveCallPhase.Listening), device.updates.receive())
 
-                        device.call(Api.LiveCallEnd, LiveCallRef(answer.callId))
+                        device.call(VoiceOperations.CallEnd, LiveCallRef(answer.callId))
                         assertEquals("end", calls.call.sent.receive())
                         assertEquals(LiveCallUpdate.Ended(answer.callId), device.updates.receive())
 
@@ -198,15 +198,15 @@ val LiveCallRpcTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     try {
                         device.call(Api.Connect, ConnectParams("test"))
                         val session = device.call(Api.CreateSession, AgentRef(AgentId("external")))
-                        val answer = device.call(Api.LiveCallStart, LiveCallParams(AgentId("external"), session.id, "offer"))
-                        device.call(Api.LiveCallPeer, LivePeerParams(answer.callId, LivePeerState.Connecting))
+                        val answer = device.call(VoiceOperations.CallStart, LiveCallParams(AgentId("external"), session.id, "offer"))
+                        device.call(VoiceOperations.CallPeer, LivePeerParams(answer.callId, LivePeerState.Connecting))
                         assertEquals("run", calls.call.sent.receive())
                         calls.call.events.send(LiveCallEvent.Delegation("d1", "task"))
                         assertEquals(LiveCallUpdate.Phase(answer.callId, LiveCallPhase.Thinking), device.updates.receive())
                         assertEquals("reply d1: external reply", calls.call.sent.receive())
                         calls.call.events.send(LiveCallEvent.Transcript("t1", "external reply", user = false))
                         device.updates.receive()
-                        device.call(Api.LiveCallEnd, LiveCallRef(answer.callId))
+                        device.call(VoiceOperations.CallEnd, LiveCallRef(answer.callId))
                         assertEquals("end", calls.call.sent.receive())
                         assertEquals(LiveCallUpdate.Ended(answer.callId), device.updates.receive())
                         val entries = fixture.transcripts.entries(AgentId("external"), session.id)
@@ -222,15 +222,15 @@ val LiveCallRpcTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 with(it.testScope) {
                     val calls = FakeCalls()
                     withCall(calls, reply = "Built it", thinkMillis = 400) { device, fixture, session ->
-                        val answer = device.call(Api.LiveCallStart, LiveCallParams(fixture.agent.id, session.id, "offer"))
-                        device.call(Api.LiveCallPeer, LivePeerParams(answer.callId, LivePeerState.Connecting))
+                        val answer = device.call(VoiceOperations.CallStart, LiveCallParams(fixture.agent.id, session.id, "offer"))
+                        device.call(VoiceOperations.CallPeer, LivePeerParams(answer.callId, LivePeerState.Connecting))
                         assertEquals("run", calls.call.sent.receive())
                         calls.call.events.send(LiveCallEvent.Delegation("d1", "build it"))
                         assertEquals(LiveCallUpdate.Phase(answer.callId, LiveCallPhase.Thinking), device.updates.receive())
                         withContext(Dispatchers.Default.limitedParallelism(1)) {
                             while (fixture.transcripts.entries(fixture.agent.id, session.id).none { it is SessionEntry.UserMessage }) delay(10)
                         }
-                        device.call(Api.LiveCallEnd, LiveCallRef(answer.callId))
+                        device.call(VoiceOperations.CallEnd, LiveCallRef(answer.callId))
                         assertEquals("end", calls.call.sent.receive())
                         assertEquals(LiveCallUpdate.Ended(answer.callId), device.updates.receive())
                         withContext(Dispatchers.Default.limitedParallelism(1)) { delay(1_000) }
@@ -277,13 +277,13 @@ val LiveCallRpcTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     try {
                         device.call(Api.Connect, ConnectParams("test"))
                         val session = device.call(Api.CreateSession, AgentRef(AgentId("external")))
-                        val answer = device.call(Api.LiveCallStart, LiveCallParams(AgentId("external"), session.id, "offer"))
-                        device.call(Api.LiveCallPeer, LivePeerParams(answer.callId, LivePeerState.Connecting))
+                        val answer = device.call(VoiceOperations.CallStart, LiveCallParams(AgentId("external"), session.id, "offer"))
+                        device.call(VoiceOperations.CallPeer, LivePeerParams(answer.callId, LivePeerState.Connecting))
                         assertEquals("run", calls.call.sent.receive())
                         calls.call.events.send(LiveCallEvent.Delegation("d1", "build the artifact"))
                         assertEquals(LiveCallUpdate.Phase(answer.callId, LiveCallPhase.Thinking), device.updates.receive())
                         prompted.await()
-                        device.call(Api.LiveCallEnd, LiveCallRef(answer.callId))
+                        device.call(VoiceOperations.CallEnd, LiveCallRef(answer.callId))
                         assertEquals("end", calls.call.sent.receive())
                         assertEquals(LiveCallUpdate.Ended(answer.callId), device.updates.receive())
                         withContext(Dispatchers.Default.limitedParallelism(1)) { delay(800) }
@@ -302,7 +302,7 @@ val LiveCallRpcTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     withCall(FakeCalls()) { device, _, _ ->
                         val start = device.response(Method("voice.live.start", Unit.serializer(), Unit.serializer()), Unit)
                         assertFalse(start.ok)
-                        assertTrue(device.call(Api.VoiceSetup, Unit).liveCalls)
+                        assertTrue(device.call(VoiceOperations.Setup, Unit).liveCalls)
                     }
                 }
             }
@@ -313,11 +313,11 @@ val LiveCallRpcTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 with(it.testScope) {
                     val calls = FakeCalls(needs = LiveCallUnavailable("Needs a device code.", "codex"))
                     withCall(calls) { device, _, _ ->
-                        assertEquals(LiveVoiceSettings(available = false, enabled = true, LiveUnavailable("Needs a device code.", "codex")), device.call(Api.LiveVoiceSettings, Unit))
-                        assertFalse(device.call(Api.VoiceSetup, Unit).liveCalls)
+                        assertEquals(LiveVoiceSettings(available = false, enabled = true, LiveUnavailable("Needs a device code.", "codex")), device.call(VoiceOperations.LiveSettings, Unit))
+                        assertFalse(device.call(VoiceOperations.Setup, Unit).liveCalls)
                         calls.needs = null
-                        assertEquals(LiveVoiceSettings(available = true, enabled = true), device.call(Api.LiveVoiceSettings, Unit))
-                        assertTrue(device.call(Api.VoiceSetup, Unit).liveCalls)
+                        assertEquals(LiveVoiceSettings(available = true, enabled = true), device.call(VoiceOperations.LiveSettings, Unit))
+                        assertTrue(device.call(VoiceOperations.Setup, Unit).liveCalls)
                     }
                 }
             }
@@ -329,11 +329,11 @@ val LiveCallRpcTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val calls = FakeCalls(LiveCallException("ChatGPT's usage limit is reached."))
                     withCall(calls) { device, fixture, session ->
                         val params = LiveCallParams(fixture.agent.id, session.id, "offer")
-                        val failed = device.response(Api.LiveCallStart, params)
+                        val failed = device.response(VoiceOperations.CallStart, params)
                         assertFalse(failed.ok)
                         assertTrue(failed.toString().contains("ChatGPT's usage limit is reached."))
                         calls.failure = null
-                        assertEquals("the-answer", device.call(Api.LiveCallStart, params).answerSdp)
+                        assertEquals("the-answer", device.call(VoiceOperations.CallStart, params).answerSdp)
                     }
                 }
             }
@@ -343,11 +343,11 @@ val LiveCallRpcTest by testSuite(testConfig = TestConfig.testScope(false)) {
             with(it) {
                 with(it.testScope) {
                     withCall(FakeCalls(), enabled = false) { device, fixture, session ->
-                        assertFalse(device.call(Api.VoiceSetup, Unit).liveCalls)
-                        assertFalse(device.response(Api.LiveCallStart, LiveCallParams(fixture.agent.id, session.id, "offer")).ok)
+                        assertFalse(device.call(VoiceOperations.Setup, Unit).liveCalls)
+                        assertFalse(device.response(VoiceOperations.CallStart, LiveCallParams(fixture.agent.id, session.id, "offer")).ok)
                     }
                     withCall(FakeCalls()) { device, fixture, session ->
-                        assertFalse(device.response(Api.LiveCallStart, LiveCallParams(fixture.agent.id, session.id, " ")).ok)
+                        assertFalse(device.response(VoiceOperations.CallStart, LiveCallParams(fixture.agent.id, session.id, " ")).ok)
                     }
                 }
             }
@@ -359,14 +359,14 @@ val LiveCallRpcTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val calls = FakeCalls()
                     withCall(calls) { device, fixture, session ->
                         val params = LiveCallParams(fixture.agent.id, session.id, "offer")
-                        val answer = device.call(Api.LiveCallStart, params)
-                        assertFalse(device.response(Api.LiveCallStart, params).ok)
-                        device.call(Api.LiveCallPeer, LivePeerParams(answer.callId, LivePeerState.Connecting))
+                        val answer = device.call(VoiceOperations.CallStart, params)
+                        assertFalse(device.response(VoiceOperations.CallStart, params).ok)
+                        device.call(VoiceOperations.CallPeer, LivePeerParams(answer.callId, LivePeerState.Connecting))
                         assertEquals("run", calls.call.sent.receive())
-                        device.call(Api.LiveCallPeer, LivePeerParams(answer.callId, LivePeerState.Failed))
+                        device.call(VoiceOperations.CallPeer, LivePeerParams(answer.callId, LivePeerState.Failed))
                         assertEquals("end", calls.call.sent.receive())
                         assertEquals(LiveCallUpdate.Ended(answer.callId, "The call connection failed."), device.updates.receive())
-                        assertEquals("the-answer", device.call(Api.LiveCallStart, params).answerSdp)
+                        assertEquals("the-answer", device.call(VoiceOperations.CallStart, params).answerSdp)
                     }
                 }
             }
@@ -377,11 +377,11 @@ val LiveCallRpcTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 with(it.testScope) {
                     val calls = FakeCalls()
                     withCall(calls) { device, fixture, session ->
-                        val answer = device.call(Api.LiveCallStart, LiveCallParams(fixture.agent.id, session.id, "offer"))
-                        device.call(Api.LiveCallPeer, LivePeerParams(answer.callId, LivePeerState.Connected))
+                        val answer = device.call(VoiceOperations.CallStart, LiveCallParams(fixture.agent.id, session.id, "offer"))
+                        device.call(VoiceOperations.CallPeer, LivePeerParams(answer.callId, LivePeerState.Connected))
                         assertEquals("run", calls.call.sent.receive())
-                        device.call(Api.LiveCallPause, LiveCallRef("unknown"))
-                        device.call(Api.LiveCallEnd, LiveCallRef("unknown"))
+                        device.call(VoiceOperations.CallPause, LiveCallRef("unknown"))
+                        device.call(VoiceOperations.CallEnd, LiveCallRef("unknown"))
                         assertTrue(calls.call.sent.tryReceive().isFailure)
                     }
                 }

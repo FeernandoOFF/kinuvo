@@ -1,5 +1,8 @@
 package kinuvo.providers.codex
 
+import kinuvo.testing.fixedSources
+import kinuvo.testing.testClock
+
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -37,7 +40,7 @@ import kotlin.test.*
 
 private class CodexMeasurementsTestFixture {
     suspend fun AgentModel.measure(): Pair<List<AgentEvent>, RequestMetrics> {
-        val store = RoomSessions(inMemoryDatabase(Path(".")), { 0L })
+        val store = RoomSessions(inMemoryDatabase(Path(".")), fixedSources())
         val agent = Agent(AgentId("test"), "Test", AgentConfig())
         val session = store.createSession(agent.id, "Help the user")
         val events = AgentRun(agent, store, this, emptyList()).run(session.id, "Hi").toList()

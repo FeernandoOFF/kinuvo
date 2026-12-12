@@ -1,5 +1,7 @@
 package kinuvo.server
 
+import kinuvo.testing.testNow
+
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -28,7 +30,7 @@ private class DevicePushTestFixture {
 
     fun deleteTemporaryDirectories() = temporaryDirectories.close()
 
-    val auth = DeviceAuth(Path(temporaryDirectories.create("device-push").resolve("devices.json").toString()))
+    val auth = DeviceAuth(Path(temporaryDirectories.create("device-push").resolve("devices.json").toString())) { testNow() }
     val keys = WebPush.newKeyPair()
     val secret = WebPush.newAuthSecret()
 

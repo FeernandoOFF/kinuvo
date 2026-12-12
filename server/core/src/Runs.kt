@@ -38,7 +38,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlin.time.TimeSource
-import kotlin.uuid.Uuid
+import kinuvo.sources.IdSource
 
 private val logger = KotlinLogging.logger("kinuvo.runs")
 
@@ -46,7 +46,7 @@ private val logger = KotlinLogging.logger("kinuvo.runs")
 data class RunActivity(val runs: Int = 0, val steps: Long = 0)
 
 /** The active runs, at most one per Session. They belong to the server: they outlive the client that started them. */
-class Runs(private val log: SessionLog, private val scope: CoroutineScope, private val factory: ExecutionFactory, private val observers: RunObservers = RunObservers()) {
+class Runs(private val log: SessionLog, private val scope: CoroutineScope, private val factory: ExecutionFactory, private val ids: IdSource, private val observers: RunObservers = RunObservers()) {
     class Run(val id: RunId, val job: Job)
 
     enum class Kind { User, Child, Routine, Workflow, Report, Wake, Task }
@@ -158,7 +158,7 @@ class Runs(private val log: SessionLog, private val scope: CoroutineScope, priva
                 if (!active.block { reservation.cancelled }) throw e
             }
             val session = opened
-            val runId = input.runId ?: RunId(Uuid.random().toString())
+            val runId = input.runId ?: RunId(ids.next())
             val admitted = session != null && withContext(NonCancellable) {
                 if (active.block { reservation.cancelled }) return@withContext false
                 val model = log.storedSettings(agent.id, sessionId).model ?: agent.config.model

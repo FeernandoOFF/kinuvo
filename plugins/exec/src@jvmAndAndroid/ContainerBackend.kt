@@ -1,5 +1,6 @@
 package kinuvo.plugins.exec
 
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
@@ -18,10 +19,11 @@ class ContainerBackend(
     private val image: String,
     private val network: Boolean,
     private val env: Map<String, String>,
+    io: CoroutineDispatcher,
     private val runtime: String = detectRuntime(),
     /** Agent IDs can't contain `_`, so a name with one never clashes with an Agent's container. */
     private val name: String = "kinuvo-$agentId",
-) : ExecBackend(mountPoints(workspace)) {
+) : ExecBackend(mountPoints(workspace), io) {
     private val spec = listOf(image, network.toString()) + workspace.map { it.canonicalPath }
     private val specLabel = spec.joinToString("|").hashCode().toUInt().toString(16)
     private val mutex = Mutex()

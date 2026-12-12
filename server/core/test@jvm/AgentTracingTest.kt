@@ -1,5 +1,9 @@
 package kinuvo.server
 
+import kinuvo.testing.testClock
+
+import kinuvo.testing.testToday
+
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -138,10 +142,10 @@ val AgentTracingTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
         test("reflection uses the source session identity") {
             with(it) {
-                val knowledge = Knowledge({ MarkdownKnowledgeSource(Path(home.files.home, "vault")) }, FileKnowledgeChangeLog(home.files.knowledgeChanges))
+                val knowledge = Knowledge({ MarkdownKnowledgeSource(Path(home.files.home, "vault")) }, FileKnowledgeChangeLog(home.files.knowledgeChanges), clock = testClock)
                 localTracing(home.files.traces).use { tracing ->
                     val model = scriptedModel { _, _ -> flowOf(StreamFrame.TextDelta("private-reflection-secret"), StreamFrame.End()) }
-                    val result = Reflection(knowledge, home.docs).reflect(home.agent, model, SessionId("source-session"),
+                    val result = Reflection(knowledge, home.docs) { testToday() }.reflect(home.agent, model, SessionId("source-session"),
                         listOf(SessionEntry.UserMessage("private-memory-secret")), tracing = tracing)
                     assertNull(result.error)
                     assertTrue(spans().any { it["name"]?.jsonPrimitive?.content == "chat scripted" })
