@@ -3,6 +3,7 @@ package kinuvo.server.rpc
 import kinuvo.protocol.Api
 import kinuvo.protocol.session.ChatOperations
 import kinuvo.protocol.session.SessionOperations
+import kinuvo.protocol.session.AttachmentOperations
 import kinuvo.protocol.session.forLegacyClient
 import kinuvo.server.MAX_PAGE
 import kinuvo.server.forAgent
@@ -31,6 +32,6 @@ internal fun RouteBuilder.sessionRoutes() {
         bind(CancelQueued, ordered = true) { refusing { server.dispatch.cancelQueued(it) } }
         bind(Stop, ordered = true) { server.dispatch.stop(it.sessionId) }
     }
-    device(Api.UploadAttachment) { server.uploadAttachment(it) }
-    device(Api.Attachment) { server.downloadAttachment(it) }
+    bind(AttachmentOperations.Upload) { server.uploadAttachment(it) }
+    bind(AttachmentOperations.Get) { server.downloadAttachment(it) }
 }

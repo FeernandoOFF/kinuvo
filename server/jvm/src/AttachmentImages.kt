@@ -10,6 +10,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import javax.imageio.IIOException
 import javax.imageio.ImageIO
 import kotlin.io.encoding.Base64
 import kinuvo.protocol.session.MAX_ATTACHMENT_BYTES
@@ -19,6 +20,10 @@ internal fun prepareAttachment(p: UploadAttachmentParams): UploadAttachmentParam
     if (!mime.startsWith("image/") || mime == "image/webp") return p
     require(p.base64.length <= (MAX_ATTACHMENT_BYTES + 2) / 3 * 4) { "Files must be 10 MB or smaller" }
     val bytes = Base64.decode(p.base64)
+    return try { scaled(p, bytes) } catch (e: IIOException) { throw IllegalArgumentException("Couldn't read image", e) }
+}
+
+private fun scaled(p: UploadAttachmentParams, bytes: ByteArray): UploadAttachmentParams {
     return ImageIO.createImageInputStream(ByteArrayInputStream(bytes)).use { source ->
         val reader = ImageIO.getImageReaders(source).asSequence().firstOrNull() ?: error("Couldn't read image")
         try {

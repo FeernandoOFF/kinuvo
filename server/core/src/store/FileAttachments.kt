@@ -21,7 +21,7 @@ class FileAttachments(private val dir: Path) {
         val bytes = Base64.decode(p.base64)
         require(bytes.isNotEmpty() && bytes.size <= MAX_ATTACHMENT_BYTES) { "Files must be between 1 byte and 10 MB" }
         if (attachmentInput(mime) == "text") {
-            bytes.decodeToString(throwOnInvalidSequence = true)
+            try { bytes.decodeToString(throwOnInvalidSequence = true) } catch (_: CharacterCodingException) { throw IllegalArgumentException("This file isn't plain text") }
             require(0.toByte() !in bytes) { "This file isn't plain text" }
         }
         if (mime == "video/mp4") require(bytes.size >= 12 && bytes.copyOfRange(4, 8).decodeToString() == "ftyp") { "This file isn't an MP4 video" }

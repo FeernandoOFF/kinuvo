@@ -61,7 +61,7 @@ val ExternalServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     }
                     assertEquals("image/png", attachment.mimeType)
                     assertEquals("Harness-output.png", attachment.name)
-                    assertEquals(image, connected.call(Api.Attachment, AttachmentRef(attachment.id)).base64)
+                    assertEquals(image, connected.call(AttachmentOperations.Get, AttachmentRef(attachment.id)).base64)
                     connected.close(); server.stop()
                     val restored = JvmAgentRuntime(home = Path(dir.path))
                     assertEquals(attachment, restored.store.entries(AgentId("media"), id).filterIsInstance<SessionEntry.ToolResult>().single().attachments.single())
