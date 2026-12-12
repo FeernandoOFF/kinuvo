@@ -1,5 +1,6 @@
 package kinuvo.server
 
+import kinuvo.protocol.agent.AgentError
 import arrow.core.Either
 import arrow.core.getOrElse
 import arrow.core.raise.Raise

@@ -1,5 +1,6 @@
 package kinuvo.gateways.mcp
 
+import kinuvo.protocol.agent.AgentOperations
 import kinuvo.sources.system
 import kinuvo.sources.Sources
 import de.infix.testBalloon.framework.core.testSuite
@@ -144,8 +145,8 @@ val McpAcpTest by testSuite(testConfig = TestConfig.testScope(false)) {
             client.call(Api.SaveHarnessConnection, HarnessConnection("acp", "ACP", ExecutionConnection.Acp(listOf("/usr/bin/env", "python3", script.toString()))))
             val agent = AgentId("external")
             client.call(Api.RegisterExternalAgent, AgentRegistration(agent, "External", "acp", cwd = directory.toString()))
-            client.call(Api.UpdateAgent, UpdateAgentParams(agent, identity = "IDENTITY_SENTINEL", soul = "SOUL_SENTINEL"))
-            val details = client.call(Api.Agent, AgentRef(agent))
+            client.call(AgentOperations.Update, UpdateAgentParams(agent, identity = "IDENTITY_SENTINEL", soul = "SOUL_SENTINEL"))
+            val details = client.call(AgentOperations.Get, AgentRef(agent))
             assertEquals("IDENTITY_SENTINEL", details.identity)
             assertEquals("SOUL_SENTINEL", details.soul)
             server.harness.docs.write(agent, AgentDoc.Memory, "MEMORY_SENTINEL")
@@ -154,9 +155,9 @@ val McpAcpTest by testSuite(testConfig = TestConfig.testScope(false)) {
             val tools = client.call(Api.Capabilities, CapabilitiesParams(agent, session.id)).tools
             val deploy = tools.single { it.id == "deploy" }
             assertEquals(Support.Supported, deploy.state.support)
-            client.call(Api.SaveServerRules, TrustRules(deny = DenyRules(tools = listOf(requireNotNull(deploy.identity).key))))
+            client.call(AgentOperations.SaveServerRules, TrustRules(deny = DenyRules(tools = listOf(requireNotNull(deploy.identity).key))))
             assertEquals(Authorization.Denied, client.call(Api.Capabilities, CapabilitiesParams(agent, session.id)).tools.single { it.id == "deploy" }.state.authorization)
-            client.call(Api.SaveServerRules, TrustRules())
+            client.call(AgentOperations.SaveServerRules, TrustRules())
             client.call(Api.Subscribe, SubscribeParams(agent, session.id))
             suspend fun phase(expected: ExecutionPhase) = withTimeout(10000) {
                 while (client.call(Api.ExecutionSnapshot, ExecutionRef(session.id.value)).phase != expected) delay(10)

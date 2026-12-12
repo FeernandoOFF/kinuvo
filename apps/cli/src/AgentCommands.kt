@@ -1,5 +1,6 @@
 package kinuvo.cli
 
+import kinuvo.protocol.agent.AgentOperations
 import com.github.ajalt.clikt.core.CliktError
 import com.github.ajalt.clikt.parameters.arguments.argument
 import com.github.ajalt.clikt.parameters.types.choice
@@ -18,7 +19,7 @@ internal class AgentCommands : Group(
 
 private class ListAgents : ServerCommand("list", "List the Agents.") {
     override suspend fun run() {
-        val agents = session.call { client.call(Api.Agents, Unit) }
+        val agents = session.call { client.call(AgentOperations.List, Unit) }
         echo(table(listOf("ID", "NAME", "EXEC"), agents.map { listOf(it.id.value, it.name, it.exec) }))
     }
 }
@@ -27,7 +28,7 @@ private class ShowAgent : ServerCommand("show", "Show an Agent's settings, Ident
     private val id by argument("ID")
 
     override suspend fun run() {
-        val a = session.call { client.call(Api.Agent, AgentRef(AgentId(id))) }
+        val a = session.call { client.call(AgentOperations.Get, AgentRef(AgentId(id))) }
         val s = a.settings
         echo(table(listOf("ID", a.info.id.value), listOf(
             listOf("name", a.info.name),
@@ -48,7 +49,7 @@ private class CreateAgent : ServerCommand("create", "Create an Agent from the de
     private val clone by option("--clone", metavar = "FROM", help = "Copy this Agent's settings, Identity, Soul, Skills and MCP servers")
 
     override suspend fun run() {
-        val agent = session.call { client.call(Api.CreateAgent, CreateAgentParams(AgentId(id), name, clone?.let(::AgentId))) }
+        val agent = session.call { client.call(AgentOperations.Create, CreateAgentParams(AgentId(id), name, clone?.let(::AgentId))) }
         echo("Created agent '${agent.id}' (${agent.name}).")
     }
 }
@@ -73,7 +74,7 @@ private class SetAgent : ServerCommand("set", "Change one setting: name, model, 
             "identity" -> p.copy(identity = v)
             else -> p.copy(soul = v)
         }
-        session.call { client.call(Api.UpdateAgent, params) }
+        session.call { client.call(AgentOperations.Update, params) }
         echo("Updated $key of '$id'.")
     }
 }
@@ -84,7 +85,7 @@ private class DeleteAgent : ServerCommand("delete", "Delete an Agent with all it
 
     override suspend fun run() {
         if (!yes && !confirm("Delete agent '$id' and all its data?")) throw CliktError("Cancelled")
-        session.call { client.call(Api.DeleteAgent, AgentRef(AgentId(id))) }
+        session.call { client.call(AgentOperations.Delete, AgentRef(AgentId(id))) }
         echo("Deleted agent '$id'.")
     }
 }

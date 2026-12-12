@@ -1,5 +1,6 @@
 package kinuvo.app.session
 
+import kinuvo.protocol.agent.AgentOperations
 import kinuvo.app.connection.*
 import kinuvo.protocol.voice.VoiceOperations
 import kinuvo.app.agent.*
@@ -138,7 +139,7 @@ class VoiceViewModel(device: SpeechEngine, session: SessionViewModel, server: Co
         if (calls == null) return direct()
         val route = session.state.value.route
         return calls.attach(route.agentId, route.sessionId, viewModelScope, session::liveSession, name = { id ->
-            catching { requireNotNull(server).call { it.call(Api.Agents, Unit) }.firstOrNull { it.id == id }?.name }.getOrNull() ?: id.value
+            catching { requireNotNull(server).call { it.call(AgentOperations.List, Unit) }.firstOrNull { it.id == id }?.name }.getOrNull() ?: id.value
         }, create)
     }
 

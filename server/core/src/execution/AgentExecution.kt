@@ -1,5 +1,6 @@
 package kinuvo.server.execution
 
+import kinuvo.protocol.agent.AgentError
 import kinuvo.harness.ExecutionDispatch
 import kinuvo.protocol.approval.*
 import kinuvo.protocol.execution.*
@@ -14,7 +15,6 @@ import kinuvo.server.SubAgentWake
 import kinuvo.server.Runs
 import kinuvo.server.RunObserver
 import kinuvo.server.SessionLog
-import kinuvo.server.AgentError
 import kinuvo.server.ServerError
 import kinuvo.server.SessionError
 import kinuvo.server.throwing
