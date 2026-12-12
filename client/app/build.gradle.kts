@@ -31,6 +31,7 @@ kotlin {
             dependencies {
                 implementation(projects.testing.harnessTesting)
                 implementation(projects.testing.serverTesting)
+                implementation(libs.kotlinx.coroutines.swing)
             }
         }
         commonTest {
