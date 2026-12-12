@@ -1,5 +1,6 @@
 package kinuvo.server.storage
 
+import androidx.room.AutoMigration
 import androidx.room.ConstructedBy
 import androidx.room.Database
 import androidx.room.RoomDatabase
@@ -11,6 +12,8 @@ import kotlin.coroutines.CoroutineContext
 
 /** The Server's operational state in one SQLite database; queries run on the context it is opened with. */
 class KinuvoDatabase internal constructor(internal val room: KinuvoRoomDatabase) : AutoCloseable {
+    val sessions = SessionLogStore(room)
+
     var isOpen = true
         private set
 
@@ -46,10 +49,15 @@ private fun RoomDatabase.Builder<KinuvoRoomDatabase>.configure(queryContext: Cor
 
 internal expect fun roomBuilder(file: String?): RoomDatabase.Builder<KinuvoRoomDatabase>
 
-@Database(entities = [SessionLogRow::class], version = 1)
+@Database(
+    entities = [SessionLogRow::class, SessionSummaryRow::class, ImportReceiptRow::class], version = 2,
+    autoMigrations = [AutoMigration(from = 1, to = 2)],
+)
 @ConstructedBy(KinuvoRoomDatabaseConstructor::class)
 internal abstract class KinuvoRoomDatabase : RoomDatabase() {
     abstract fun sessionLog(): SessionLogDao
+    abstract fun sessionSummary(): SessionSummaryDao
+    abstract fun importReceipt(): ImportReceiptDao
 }
 
 @Suppress("KotlinNoActualForExpect")
