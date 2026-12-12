@@ -4,6 +4,7 @@ import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
 
+import arrow.core.raise.context.either
 import kinuvo.protocol.model.DeviceCode
 import kinuvo.protocol.model.ProviderAccount
 import kinuvo.server.plugin.ProviderAuth
@@ -31,10 +32,10 @@ val ProviderLoginsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             }
             var changed = 0
             val logins = ProviderLogins(listOf(provider), backgroundScope) { changed++ }
-            assertEquals("authorize", logins.signIn("codex", "redirect", true, true))
-            logins.cancelSignIn("codex")
-            logins.signIn("codex", "redirect")
-            logins.completeSignIn("codex", "callback")
+            assertEquals("authorize", either { logins.signIn("codex", "redirect", true, true) }.getOrNull())
+            either { logins.cancelSignIn("codex") }
+            either { logins.signIn("codex", "redirect") }
+            either { logins.completeSignIn("codex", "callback") }
             assertEquals(listOf("cancel", "start:true:true", "cancel", "cancel", "start:false:false", "complete"), calls)
             assertEquals(1, changed)
         }

@@ -2,6 +2,7 @@
 
 package kinuvo.app
 
+import kinuvo.protocol.provider.ProviderOperations
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -90,7 +91,7 @@ private class StagedInteractionsTestFixture {
                 Api.Connect.name -> reply(request, Api.Connect, ConnectResult("token", "test", capabilities = ServerCapabilities("test"), management = true))
                 Api.Presence.name -> reply(request, Api.Presence, Unit)
                 Api.Agents.name -> reply(request, Api.Agents, listOf(main))
-                Api.Models.name -> reply(request, Api.Models, ModelsCatalog())
+                ProviderOperations.Models.name -> reply(request, ProviderOperations.Models, ModelsCatalog())
                 Api.ExecutionCatalog.name -> reply(request, Api.ExecutionCatalog, kinuvo.protocol.execution.ExecutionCatalog(emptyList(), emptyList()))
                 Api.Session.name -> reply(request, Api.Session, SessionInfo(SessionId("s1"), AgentId("main"), "Connect a service"))
                 Api.Capabilities.name -> reply(request, Api.Capabilities, SessionCapabilities(0, ServerCapabilities("test", features = setOf(ServerFeature.Attachments)), attachments = mapOf("text/plain" to CapabilityState())))
@@ -109,7 +110,7 @@ private class StagedInteractionsTestFixture {
             }
         }
         suspend fun <T> event(type: EventType<T>, payload: T) = frames.send(Frame.Event(type.name, ProtocolJson.encodeToJsonElement(type.payload, payload), 1))
-        private suspend fun <P, R> reply(request: Frame.Request, method: Method<P, R>, result: R) {
+        private suspend fun <P, R> reply(request: Frame.Request, method: RequestType<P, R>, result: R) {
             frames.send(Frame.Response(request.id, true, ProtocolJson.encodeToJsonElement(method.result, result)))
         }
         override suspend fun close() = Unit
