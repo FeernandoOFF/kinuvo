@@ -317,9 +317,9 @@ class KinuvoClient(
                                         else DeviceToolResult(DeviceToolStatus.Unavailable, message = "Open Kinuvo on this Device")
                                     Frame.Response(f.id, true, ProtocolJson.encodeToJsonElement(Api.DeviceRead.result, result))
                                 }
-                                Api.ComputerAct.name -> {
-                                    val result = computer(ProtocolJson.decodeFromJsonElement(Api.ComputerAct.params, f.params))
-                                    Frame.Response(f.id, true, ProtocolJson.encodeToJsonElement(Api.ComputerAct.result, result))
+                                ComputerOperations.Act.name -> {
+                                    val result = computer(ProtocolJson.decodeFromJsonElement(ComputerOperations.Act.params, f.params))
+                                    Frame.Response(f.id, true, ProtocolJson.encodeToJsonElement(ComputerOperations.Act.reply, result))
                                 }
                                 else -> error("Unsupported Device method")
                             }

@@ -6,9 +6,9 @@ import kotlinx.coroutines.*
 
 /** Typed transport for the Server-owned Browser. Input calls are never retried. */
 class ControlledBrowser(private val client: KinuvoClient) {
-    suspend fun tabs(owner: BrowserOwner) = bounded(30_000) { client.call(Api.BrowserTabs, owner) }
+    suspend fun tabs(owner: BrowserOwner) = bounded(30_000) { client.call(BrowserOperations.Tabs, owner) }
     suspend fun command(command: BrowserCommand) = bounded(if (command.action == BrowserAction.Open) 360_000L else 60_000L) {
-        client.call(Api.BrowserCommand, command)
+        client.call(BrowserOperations.Command, command)
     }
     val changes get() = client.events(Api.BrowserChanged)
 

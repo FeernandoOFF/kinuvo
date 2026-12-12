@@ -1,10 +1,10 @@
 package kinuvo.server.rpc
 
-import kinuvo.protocol.Api
+import kinuvo.protocol.browser.BrowserOperations
 
-internal fun RouteBuilder.browserRoutes() {
-    handle(Api.BrowserPresentation) { server.browser.presentation(it) }
-    handle(Api.SaveBrowserPresentation) { server.browser.savePresentation(it) }
-    handle(Api.BrowserTabs) { server.browser.tabs(it) }
-    handle(Api.BrowserCommand) { server.browser.command(it) }
+internal fun RouteBuilder.browserRoutes() = with(BrowserOperations) {
+    bind(Presentation) { server.browser.presentation(it) }
+    bind(SavePresentation) { server.browser.savePresentation(it) }
+    bind(Tabs) { server.browser.tabs(it) }
+    bind(Command) { server.browser.command(it) }
 }

@@ -123,7 +123,7 @@ val BrowserServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val opened = client.call(ScreenOperations.Open, ScreenOpen(owner))
                     val ref = opened.ref
                     client.call(Api.CreateSession, AgentRef(agent.id))
-                    assertEquals(listOf(ref.id), client.call(Api.BrowserTabs, BrowserOwner(agent.id)).map { it.id })
+                    assertEquals(listOf(ref.id), client.call(BrowserOperations.Tabs, BrowserOwner(agent.id)).map { it.id })
                     val initial = client.call(ScreenOperations.List, owner).single { it.ref == ref }
                     assertNotNull(initial.control.holder)
                     assertTrue(initial.capabilities.resize)
@@ -136,7 +136,7 @@ val BrowserServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     client.call(ScreenOperations.Command, ScreenCommand(ref, initial.control.generation, ScreenCommandKind.Forward))
                     assertEquals("/second", client.call(ScreenOperations.List, owner).single { it.ref == ref }.title)
                     assertFailsWith<IllegalStateException> { client.call(ScreenOperations.List, owner.copy(agentId = AgentId("missing"))) }
-                    assertFailsWith<IllegalStateException> { client.call(Api.BrowserCommand, BrowserCommand(owner, BrowserAction.Takeover, ref.id, take = false)) }
+                    assertFailsWith<IllegalStateException> { client.call(BrowserOperations.Command, BrowserCommand(owner, BrowserAction.Takeover, ref.id, take = false)) }
                     val pairing = client.call(Api.Pairing, PairingParams(refresh = true, management = false))
                     ordinary = KinuvoClient(address, "Ordinary", pairingCode = pairing.code)
                     ordinary.connect()
@@ -201,7 +201,7 @@ val BrowserServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         val finalHold = client.call(ScreenOperations.Control, ScreenControlRequest(ref, revoked.generation, true))
                         client.call(ScreenOperations.Command, ScreenCommand(ref, finalHold.generation, ScreenCommandKind.Close))
                     } finally { second.close() }
-                    assertTrue(client.call(Api.BrowserTabs, owner).isEmpty())
+                    assertTrue(client.call(BrowserOperations.Tabs, owner).isEmpty())
                     println("Browser Server proof: ${if (jar == null) "JVM classpath" else "packaged executable jar"}; home ${home.absolutePath}")
                 } finally {
                     ordinary?.close(); client?.close(); server?.stop(); fixture.stop(0)

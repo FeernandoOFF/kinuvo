@@ -54,19 +54,6 @@ sealed class SessionError(override val code: String, override val message: Strin
     data object CannotResume : SessionError(WireErrorCode.Conflict, "This Session cannot resume")
 }
 
-sealed class BrowserError(override val code: String, override val message: String) : ServerError {
-    data object Unavailable : BrowserError(WireErrorCode.Unavailable, "Browser is unavailable on this Server")
-    data object Managed : BrowserError(WireErrorCode.Unavailable, "Browser is managed by this Agent's harness and isn't available in Kinuvo")
-    data object Disabled : BrowserError(WireErrorCode.Unavailable, "Browser is disabled for this Agent")
-    data object UseScreens : BrowserError(WireErrorCode.Unavailable, "Use screens.control and frame-bound screens.input/command")
-}
-
-sealed class ComputerError(override val code: String, override val message: String) : ServerError {
-    data object UseWatch : ComputerError(WireErrorCode.Unavailable, "Use bounded screens.watch")
-    data object UseInput : ComputerError(WireErrorCode.Unavailable, "Use frame-bound screens.input")
-    data object UseControl : ComputerError(WireErrorCode.Unavailable, "Use generation-bound screens.control")
-}
-
 sealed class DeviceError(override val code: String, override val message: String) : ServerError {
     data class NotFound(val id: String) : DeviceError(WireErrorCode.NotFound, "No paired Device '$id'")
     data object BrowserCredentials : DeviceError(WireErrorCode.Unavailable, "Rotate browser credentials over HTTPS")

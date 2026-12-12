@@ -1,12 +1,12 @@
 package kinuvo.server.rpc
 
-import kinuvo.protocol.Api
 import arrow.core.raise.context.raise
-import kinuvo.server.ComputerError
+import kinuvo.protocol.computer.ComputerError
+import kinuvo.protocol.computer.ComputerOperations
 
-internal fun RouteBuilder.computerRoutes() {
-    handle(Api.Computers) { server.computers.list() }
-    handle(Api.WatchComputer) { raise(ComputerError.UseWatch) }
-    handle(Api.ComputerInput) { raise(ComputerError.UseInput) }
-    handle(Api.Takeover) { raise(ComputerError.UseControl) }
+internal fun RouteBuilder.computerRoutes() = with(ComputerOperations) {
+    bind(List) { server.computers.list() }
+    bind(Watch) { raise(ComputerError.UseWatch) }
+    bind(Input) { raise(ComputerError.UseInput) }
+    bind(Takeover) { raise(ComputerError.UseControl) }
 }

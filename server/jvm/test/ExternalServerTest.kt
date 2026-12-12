@@ -106,12 +106,12 @@ val ExternalServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertTrue(first.call(Api.ProbeHarnessConnection, connection).readiness.online)
                     val id = first.call(Api.CreateSession, AgentRef(AgentId("external"))).id
                     val owner = BrowserOwner(AgentId("external"))
-                    assertTrue(first.call(Api.BrowserTabs, owner).isEmpty())
+                    assertTrue(first.call(BrowserOperations.Tabs, owner).isEmpty())
                     assertTrue(first.call(ScreenOperations.List, owner).isEmpty())
                     first.call(Api.SaveHarnessConnection, HarnessConnection("remote", "Remote", ExecutionConnection.Remote("other-server")))
                     val remote = BrowserOwner(AgentId("remote"))
                     first.call(Api.RegisterExternalAgent, AgentRegistration(remote.agentId, "Remote", "remote", remoteAgentId = "source"))
-                    val browserError = assertFails { first.call(Api.BrowserTabs, remote) }
+                    val browserError = assertFails { first.call(BrowserOperations.Tabs, remote) }
                     assertTrue(browserError.message.orEmpty().contains("managed by this Agent's harness"))
                     val screensError = assertFails { first.call(ScreenOperations.List, remote) }
                     assertTrue(screensError.message.orEmpty().contains("managed by this Agent's harness"))

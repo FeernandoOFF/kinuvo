@@ -32,7 +32,16 @@ import kinuvo.protocol.browser.BrowserOwner
 import kinuvo.protocol.execution.AgentRegistration
 import kinuvo.protocol.execution.ExecutionConnection
 import kinuvo.protocol.execution.HarnessConnection
+import kinuvo.protocol.browser.BrowserAction
 import kinuvo.protocol.browser.BrowserCommand
+import kinuvo.protocol.browser.BrowserOperations
+import kinuvo.protocol.browser.BrowserPresentationRequest
+import kinuvo.protocol.computer.ComputerAction
+import kinuvo.protocol.computer.ComputerActionKind
+import kinuvo.protocol.computer.ComputerInputParams
+import kinuvo.protocol.computer.ComputerOperations
+import kinuvo.protocol.computer.TakeoverParams
+import kinuvo.protocol.computer.WatchComputerParams
 import kinuvo.protocol.browser.BrowserFrame
 import kinuvo.protocol.browser.BrowserTab
 import kinuvo.protocol.plugin.PluginDefinition
@@ -434,6 +443,42 @@ val WireErrorsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertEquals(disabled, ask(ScreenOperations.Open, ScreenOpen(owner)).error)
                     assertEquals(WireError(WireErrorCode.NotFound, "No Browser tab 'gone'"), ask(ScreenOperations.Watch, ScreenWatch(ScreenRef("browser", "gone", owner))).error)
                     assertEquals(WireErrorCode.Internal, ask(ScreenOperations.Watch, ScreenWatch(ScreenRef("browser", "broken", owner))).error?.code)
+                }
+            }
+        }
+
+        test("Browser operations declare an unknown Agent, a missing or disabled Browser, refused commands and unavailable settings") {
+            with(it) {
+                val owner = BrowserOwner(AgentId("test"))
+                answers(management = true) { ask ->
+                    assertEquals(WireError(WireErrorCode.NotFound, "No agent 'nobody'"), ask(BrowserOperations.Tabs, BrowserOwner(AgentId("nobody"))).error)
+                    assertEquals(WireError(WireErrorCode.Unavailable, "Browser is unavailable on this Server"), ask(BrowserOperations.Tabs, owner).error)
+                    assertEquals(WireError(WireErrorCode.Unavailable, "Browser is unavailable on this Server"), ask(BrowserOperations.Presentation, owner).error)
+                }
+                answers(management = true, fixture = RuntimeFixture(listOf(browserPlugin(BrowserOfTest())))) { ask ->
+                    assertEquals(WireError(WireErrorCode.Unavailable, "Browser is disabled for this Agent"), ask(BrowserOperations.Tabs, owner).error)
+                    assertEquals(WireError(WireErrorCode.Unavailable, "Browser window settings unavailable"), ask(BrowserOperations.SavePresentation, BrowserPresentationRequest(owner, headless = true, hidden = false)).error)
+                    assertEquals(WireError(WireErrorCode.Unavailable, "Use screens.control and frame-bound screens.input/command"), ask(BrowserOperations.Command, BrowserCommand(owner, BrowserAction.Click, "live")).error)
+                }
+                answers(management = false) { ask ->
+                    listOf(BrowserOperations.Tabs, BrowserOperations.Presentation).forEach { operation ->
+                        assertEquals(WireErrorReason.Management, ask(operation, owner).error?.reason, operation.name)
+                    }
+                }
+            }
+        }
+
+        test("Computers list for management and refuse the Live view and input operations the Screens replaced") {
+            with(it) {
+                answers(management = true) { ask ->
+                    assertTrue(ask(ComputerOperations.List, Unit).ok)
+                    assertEquals(WireError(WireErrorCode.Unavailable, "Use bounded screens.watch"), ask(ComputerOperations.Watch, WatchComputerParams("mac", true)).error)
+                    assertEquals(WireError(WireErrorCode.Unavailable, "Use frame-bound screens.input"), ask(ComputerOperations.Input, ComputerInputParams("mac", ComputerAction(ComputerActionKind.Tap, x = 1, y = 1))).error)
+                    assertEquals(WireError(WireErrorCode.Unavailable, "Use generation-bound screens.control"), ask(ComputerOperations.Takeover, TakeoverParams("mac", true)).error)
+                }
+                answers(management = false) { ask ->
+                    assertEquals(WireErrorReason.Management, ask(ComputerOperations.List, Unit).error?.reason)
+                    assertEquals(WireErrorReason.Management, ask(ComputerOperations.Takeover, TakeoverParams("mac", true)).error?.reason)
                 }
             }
         }

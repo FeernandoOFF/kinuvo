@@ -12,6 +12,10 @@ import kinuvo.protocol.knowledge.KnowledgeError
 import kinuvo.protocol.knowledge.KnowledgeOperations
 import kinuvo.protocol.knowledge.KnowledgeChange
 import kinuvo.protocol.knowledge.NoteRef
+import kinuvo.protocol.browser.BrowserError
+import kinuvo.protocol.browser.BrowserOperations
+import kinuvo.protocol.computer.ComputerError
+import kinuvo.protocol.computer.ComputerOperations
 import kinuvo.protocol.secret.SecretError
 import kinuvo.protocol.secret.SecretOperations
 import kinuvo.protocol.secret.SecretRefusal
@@ -136,6 +140,28 @@ val CatalogTest by testSuite {
         val errors = listOf(ScreenError.NoComputer("x"), ScreenError.NoAgent(AgentId("x")), ScreenError.NoSubscription, ScreenError.Conflict("x"), ScreenError.BrowserUnavailable, ScreenError.BrowserDisabled, ScreenError.BrowserManaged, ScreenError.NoTab("x"), ScreenError.Invalid("x"))
         assertEquals(setOf(WireErrorCode.NotFound, WireErrorCode.Conflict, WireErrorCode.Unavailable, WireErrorCode.InvalidParams), errors.map { it.code }.toSet())
         assertTrue(errors.all { it.code in ScreenError.descriptor.codes })
+    }
+
+    test("computers and the browser are Management operations; acting is a Device call and input and commands are never resent") {
+        assertEquals(listOf("computer.act", "computers.list", "computer.watch", "computer.input", "computer.takeover"), ComputerOperations.operations.map { it.name })
+        assertEquals(listOf("browser.presentation", "browser.savePresentation", "browser.tabs", "browser.command"), BrowserOperations.operations.map { it.name })
+        assertTrue((ComputerOperations.operations + BrowserOperations.operations).all { it in Catalog.operations })
+        val computers = ComputerOperations.operations.associate { it.name to it.descriptor }
+        val browser = BrowserOperations.operations.associate { it.name to it.descriptor }
+        assertEquals(OperationKind.DeviceCall, computers.getValue("computer.act").kind)
+        assertEquals(setOf(Capability.Device), computers.getValue("computer.act").capabilities)
+        (computers - "computer.act").values.plus(browser.values).forEach { assertEquals(setOf(Capability.Management), it.capabilities, it.name) }
+        computers.values.forEach { assertEquals(ErrorTypeDescriptor("computers", setOf(WireErrorCode.Unavailable)), it.errors, it.name) }
+        browser.values.forEach { assertEquals(ErrorTypeDescriptor("browser", setOf(WireErrorCode.NotFound, WireErrorCode.Unavailable)), it.errors, it.name) }
+        assertEquals(setOf("computers.list", "browser.presentation", "browser.tabs"), (computers + browser).filterValues { it.kind == OperationKind.Query }.keys)
+        assertEquals(
+            mapOf("computer.watch" to Retry.Idempotent, "computer.input" to Retry.Never, "computer.takeover" to Retry.Never, "browser.savePresentation" to Retry.Idempotent, "browser.command" to Retry.Never),
+            (computers + browser).filterValues { it.kind == OperationKind.Command }.mapValues { it.value.retry },
+        )
+        assertEquals(setOf("computer.input", "browser.command"), (computers + browser).filterValues { it.sensitive }.keys)
+        val errors = listOf(BrowserError.NoAgent(AgentId("x")), BrowserError.Unavailable, BrowserError.Managed, BrowserError.Disabled, BrowserError.UseScreens, BrowserError.SettingsFailed("x"))
+        assertEquals(BrowserError.descriptor.codes, errors.map { it.code }.toSet())
+        assertEquals(ComputerError.descriptor.codes, listOf(ComputerError.UseWatch, ComputerError.UseInput, ComputerError.UseControl).map { it.code }.toSet())
     }
 
     test("skills read for Devices and write for management, and a delete is never resent") {

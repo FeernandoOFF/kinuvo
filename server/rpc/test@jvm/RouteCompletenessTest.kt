@@ -9,6 +9,7 @@ import kinuvo.protocol.Api
 import kinuvo.protocol.Method
 import kinuvo.protocol.artifact.ArtifactOperations
 import kinuvo.protocol.operation.Catalog
+import kinuvo.protocol.operation.OperationKind
 import kinuvo.server.Requirement
 import kinuvo.server.ServerRuntime
 import kotlin.test.assertEquals
@@ -21,7 +22,7 @@ private class RouteCompletenessTestFixture {
         .map { field -> field.isAccessible = true; (field.get(Api) as Method<*, *>).name } + Catalog.operations.map { it.name }
 
     /** Requests the Server sends to a Device, which answers them. */
-    val sentToDevices = setOf(Api.DeviceRead.name, Api.ComputerAct.name)
+    val sentToDevices = setOf(Api.DeviceRead.name) + Catalog.operations.filter { it.kind == OperationKind.DeviceCall }.map { it.name }
 }
 
 val RouteCompletenessTest by testSuite(testConfig = TestConfig.testScope(false)) {
@@ -42,7 +43,7 @@ val RouteCompletenessTest by testSuite(testConfig = TestConfig.testScope(false))
         test("every catalog operation is bound with its declared capabilities") {
             with(it) {
                 val routes = serverRoutes()
-                Catalog.operations.filter { it.name !in ServerRuntime.handledMethods }.forEach { op -> assertEquals(Requirement.all(op.capabilities), routes.requirement(op.name), op.name) }
+                Catalog.operations.filter { it.name !in ServerRuntime.handledMethods && it.kind != OperationKind.DeviceCall }.forEach { op -> assertEquals(Requirement.all(op.capabilities), routes.requirement(op.name), op.name) }
             }
         }
 

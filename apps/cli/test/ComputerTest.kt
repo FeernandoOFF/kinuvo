@@ -59,9 +59,9 @@ val ComputerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val observer = KinuvoClient("ws://127.0.0.1:$port/ws", "Observer", pairingCode = code)
                     try {
                         observer.connect()
-                        assertEquals(emptyList(), observer.call(Api.Computers, Unit))
+                        assertEquals(emptyList(), observer.call(ComputerOperations.List, Unit))
                         desktop.connect()
-                        val computer = observer.call(Api.Computers, Unit).single()
+                        val computer = observer.call(ComputerOperations.List, Unit).single()
                         assertEquals("Server desktop", computer.name)
                         assertTrue(computer.available)
                         val ref = ScreenRef("computer", computer.id)
@@ -74,17 +74,17 @@ val ComputerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         val generation = observer.call(ScreenOperations.List, null).single { it.ref == ref }.control.generation
                         val held = observer.call(ScreenOperations.Control, ScreenControlRequest(ref, generation, true))
                         assertTrue(awake)
-                        assertEquals(ComputerControl.User, observer.call(Api.Computers, Unit).single().control)
+                        assertEquals(ComputerControl.User, observer.call(ComputerOperations.List, Unit).single().control)
                         val input = observer.call(ScreenOperations.Input, ScreenInputRequest(watch.id, ScreenInput(ScreenFrameAck(frame.subscription, frame.epoch, frame.sequence),
                             frame.sample.geometry, held.generation, 0, listOf(ScreenAction(ScreenActionKind.Key, key = "ctrl+a")))))
                         assertEquals(1, input.applied, input.message)
                         assertEquals(listOf("ctrl", "a"), calls.first { it.first == "hotkey" }.second["keys"]?.jsonArray?.map { it.jsonPrimitive.content })
                         observer.call(ScreenOperations.Control, ScreenControlRequest(ref, held.generation, false))
                         assertFalse(awake)
-                        assertEquals(ComputerControl.Idle, observer.call(Api.Computers, Unit).single().control)
+                        assertEquals(ComputerControl.Idle, observer.call(ComputerOperations.List, Unit).single().control)
                         observer.call(ScreenOperations.Unwatch, watch.id)
                         desktop.close()
-                        while (observer.call(Api.Computers, Unit).single().available) delay(10)
+                        while (observer.call(ComputerOperations.List, Unit).single().available) delay(10)
                         assertTrue(closed)
                     } finally {
                         server.stop(); desktop.close(); observer.close(); home.deleteRecursively()
