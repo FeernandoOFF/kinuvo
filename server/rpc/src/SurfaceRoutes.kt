@@ -1,8 +1,8 @@
 package kinuvo.server.rpc
 
-import kinuvo.protocol.Api
+import kinuvo.protocol.surface.SurfaceOperations
 
-internal fun RouteBuilder.surfaceRoutes() {
-    device(Api.SurfaceCatalogs, ordered = true) { caller.setSurfaceCatalogs(it.catalogs) }
-    device(Api.SurfaceImage) { server.surfaceImage(it.url) }
+internal fun RouteBuilder.surfaceRoutes() = with(SurfaceOperations) {
+    bind(Catalogs, ordered = true) { caller.setSurfaceCatalogs(it.catalogs) }
+    bind(Image) { server.surfaceImage(it.url) }
 }
