@@ -66,23 +66,23 @@ val ComputerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         assertTrue(computer.available)
                         val ref = ScreenRef("computer", computer.id)
                         val frames = async(start = CoroutineStart.UNDISPATCHED) { observer.events(Api.ScreenFrame).first() }
-                        val watch = observer.call(Api.ScreenWatch, ScreenWatch(ref))
+                        val watch = observer.call(ScreenOperations.Watch, ScreenWatch(ref))
                         val frame = frames.await()
                         assertEquals(watch.id, frame.subscription)
                         assertFalse(awake)
-                        observer.call(Api.ScreenAck, ScreenFrameAck(frame.subscription, frame.epoch, frame.sequence))
-                        val generation = observer.call(Api.Screens, null).single { it.ref == ref }.control.generation
-                        val held = observer.call(Api.ScreenControl, ScreenControlRequest(ref, generation, true))
+                        observer.call(ScreenOperations.Ack, ScreenFrameAck(frame.subscription, frame.epoch, frame.sequence))
+                        val generation = observer.call(ScreenOperations.List, null).single { it.ref == ref }.control.generation
+                        val held = observer.call(ScreenOperations.Control, ScreenControlRequest(ref, generation, true))
                         assertTrue(awake)
                         assertEquals(ComputerControl.User, observer.call(Api.Computers, Unit).single().control)
-                        val input = observer.call(Api.ScreenInput, ScreenInputRequest(watch.id, ScreenInput(ScreenFrameAck(frame.subscription, frame.epoch, frame.sequence),
+                        val input = observer.call(ScreenOperations.Input, ScreenInputRequest(watch.id, ScreenInput(ScreenFrameAck(frame.subscription, frame.epoch, frame.sequence),
                             frame.sample.geometry, held.generation, 0, listOf(ScreenAction(ScreenActionKind.Key, key = "ctrl+a")))))
                         assertEquals(1, input.applied, input.message)
                         assertEquals(listOf("ctrl", "a"), calls.first { it.first == "hotkey" }.second["keys"]?.jsonArray?.map { it.jsonPrimitive.content })
-                        observer.call(Api.ScreenControl, ScreenControlRequest(ref, held.generation, false))
+                        observer.call(ScreenOperations.Control, ScreenControlRequest(ref, held.generation, false))
                         assertFalse(awake)
                         assertEquals(ComputerControl.Idle, observer.call(Api.Computers, Unit).single().control)
-                        observer.call(Api.ScreenUnwatch, watch.id)
+                        observer.call(ScreenOperations.Unwatch, watch.id)
                         desktop.close()
                         while (observer.call(Api.Computers, Unit).single().available) delay(10)
                         assertTrue(closed)

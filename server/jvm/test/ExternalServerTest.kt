@@ -1,5 +1,6 @@
 package kinuvo.server.jvm
 
+import kinuvo.protocol.screen.ScreenOperations
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -106,13 +107,13 @@ val ExternalServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val id = first.call(Api.CreateSession, AgentRef(AgentId("external"))).id
                     val owner = BrowserOwner(AgentId("external"))
                     assertTrue(first.call(Api.BrowserTabs, owner).isEmpty())
-                    assertTrue(first.call(Api.Screens, owner).isEmpty())
+                    assertTrue(first.call(ScreenOperations.List, owner).isEmpty())
                     first.call(Api.SaveHarnessConnection, HarnessConnection("remote", "Remote", ExecutionConnection.Remote("other-server")))
                     val remote = BrowserOwner(AgentId("remote"))
                     first.call(Api.RegisterExternalAgent, AgentRegistration(remote.agentId, "Remote", "remote", remoteAgentId = "source"))
                     val browserError = assertFails { first.call(Api.BrowserTabs, remote) }
                     assertTrue(browserError.message.orEmpty().contains("managed by this Agent's harness"))
-                    val screensError = assertFails { first.call(Api.Screens, remote) }
+                    val screensError = assertFails { first.call(ScreenOperations.List, remote) }
                     assertTrue(screensError.message.orEmpty().contains("managed by this Agent's harness"))
                     first.call(Api.UnregisterExternalAgent, ExecutionRef(remote.agentId.value))
                     first.call(Api.Send, SendParams(AgentId("external"), id, "wait"))

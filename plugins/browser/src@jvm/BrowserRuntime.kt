@@ -18,6 +18,7 @@ import java.nio.file.StandardCopyOption
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kinuvo.server.plugin.BrowserService
+import kinuvo.server.plugin.BrowserTabNotFound
 import kinuvo.protocol.capability.CapabilityState
 import kinuvo.server.plugin.ScreenGate
 import kinuvo.server.plugin.ScreenSource
@@ -332,7 +333,7 @@ class BrowserRuntime(private val home: File) : BrowserService {
     }
     private suspend fun entry(owner: BrowserOwner, id: String): Entry {
         restore(owner)
-        return requireNotNull(tabs[id]?.takeIf { it.owner == owner }) { "No browser tab for this Agent" }
+        return tabs[id]?.takeIf { it.owner == owner } ?: throw BrowserTabNotFound(id)
     }
     override suspend fun owners(): List<BrowserOwner> = mutex.withLock { (saved.map { it.owner } + tabs.values.map { it.owner }).distinct() }
     override suspend fun tabs(owner: BrowserOwner): List<BrowserTab> = mutex.withLock { restore(owner); tabs.values.filter { it.owner == owner }.map { info(it) } }
@@ -406,7 +407,7 @@ class BrowserRuntime(private val home: File) : BrowserService {
                     tab.page.mouseClick(point.getValue("x").jsonPrimitive.double, point.getValue("y").jsonPrimitive.double)
                 }
                 BrowserAction.Type -> {
-                    require((c.text?.length ?: 0) <= 16_384) { "Not performed: text is too long" }
+                    require((c.text?.length ?: 0) <= BrowserTextLimit) { "Not performed: text is too long" }
                     if (user) tab.page.send("Input.insertText", buildJsonObject { put("text", c.text.orEmpty()) })
                     else {
                         val prepared = tab.page.evaluate(BrowserDom.action(revision, requireNotNull(c.ref), c.text.orEmpty(), trusted = true))
