@@ -29,6 +29,12 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.readByteArray
 import kotlinx.serialization.builtins.ListSerializer
@@ -87,24 +93,48 @@ fun Route.httpGateway(admit: suspend ApplicationCall.() -> Boolean = { true }, g
         val connection = gateway.streams.attach(credential, views, StreamPosition.parse(call.request.header(HttpHeaders.LastEventID)))
         call.response.header(HttpHeaders.CacheControl, "no-store")
         call.respondBytesWriter(ContentType.Text.EventStream) {
-            try {
-                send(StreamEvents.Opened, ProtocolJson.encodeToString(StreamOpened.serializer(), StreamOpened(connection.stream.id, gateway.runtime.epoch, connection.resumed)), null)
-                connection.replay.forEach { send(it.event, it.data, StreamPosition(connection.stream.id, it.sequence)) }
-                while (true) {
-                    val next = withTimeoutOrNull(gateway.heartbeat) { connection.live.receiveCatching() }
-                    if (next == null) { writeStringUtf8(":\n\n"); flush(); continue }
-                    val sent = next.getOrNull() ?: break
-                    send(sent.event, sent.data, StreamPosition(connection.stream.id, sent.sequence))
-                }
-            } finally {
-                gateway.streams.detach(connection)
-            }
+            try { connection.write(this, gateway.runtime.epoch, gateway.heartbeat) } finally { gateway.streams.detach(connection) }
         }
     }
 }
 
+/**
+ * Writes this connection to [out] until it ends: the opening, the replay, then live events with a comment every [heartbeat]. Once it
+ * ends nothing more is written; a credential that went invalid gets a [StreamEvents.Closed] event, unless a slow client holds the
+ * writer mid-event for [STOP_GRACE].
+ */
+internal suspend fun Connection.write(out: ByteWriteChannel, epoch: String, heartbeat: Duration) = coroutineScope {
+    val writing = Mutex()
+    suspend fun event(event: String, data: String, id: StreamPosition?): Boolean = writing.withLock {
+        if (ended.isCompleted) return false
+        out.send(event, data, id)
+        true
+    }
+    val writer = launch {
+        if (!event(StreamEvents.Opened, ProtocolJson.encodeToString(StreamOpened.serializer(), StreamOpened(stream.id, epoch, resumed)), null)) return@launch
+        for (sent in replay) if (!event(sent.event, sent.data, StreamPosition(stream.id, sent.sequence))) return@launch
+        while (true) {
+            val next = withTimeoutOrNull(heartbeat) { live.receiveCatching() }
+            if (next == null) {
+                if (!event("", "", null)) return@launch
+                continue
+            }
+            val sent = next.getOrNull() ?: return@launch
+            if (!event(sent.event, sent.data, StreamPosition(stream.id, sent.sequence))) return@launch
+        }
+    }
+    select { writer.onJoin {}; ended.onAwait {} }
+    val idle = withTimeoutOrNull(STOP_GRACE) { writing.lock() } != null
+    writer.cancelAndJoin()
+    val reason = if (ended.isCompleted) ended.await() else null
+    if (idle) {
+        if (reason != null) out.send(StreamEvents.Closed, reason, null)
+        writing.unlock()
+    }
+}
+
 private suspend fun ByteWriteChannel.send(event: String, data: String, id: StreamPosition?) {
-    writeStringUtf8(buildString {
+    writeStringUtf8(if (event.isEmpty()) ":\n\n" else buildString {
         if (id != null) append("id: ").append(id).append('\n')
         append("event: ").append(event).append('\n')
         data.lineSequence().forEach { append("data: ").append(it).append('\n') }
@@ -132,3 +162,4 @@ fun status(code: String): HttpStatusCode = when (code) {
 
 internal val Unauthenticated = WireError(WireErrorCode.Unauthenticated, "Invalid or expired Device credential")
 private const val MAX_BODY = 15L * 1024 * 1024
+private val STOP_GRACE = 1.seconds

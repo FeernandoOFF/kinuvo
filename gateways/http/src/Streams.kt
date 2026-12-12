@@ -14,12 +14,12 @@ import kinuvo.protocol.runtime.ViewRequest
 import kinuvo.protocol.runtime.ViewUpdate
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -30,8 +30,17 @@ import kotlinx.coroutines.sync.withLock
 /** One event of a stream, at its transport [sequence]. */
 internal class Sent(val sequence: Long, val event: String, val data: String)
 
-/** A connection on [stream]: what it replays after [resumed], then the live events. */
-internal class Connection(val stream: Stream, val resumed: Boolean, val replay: List<Sent>, val live: ReceiveChannel<Sent>)
+/** A connection on [stream]: what it replays after [resumed], then the live events, until [ended]. */
+internal class Connection(val stream: Stream, val resumed: Boolean, val replay: List<Sent>, val live: Channel<Sent>) {
+    /** Completes when the connection must stop: with the [StreamEvents.Closed] data when its credential went invalid, otherwise null. */
+    val ended = CompletableDeferred<String?>()
+
+    /** Stops the connection and discards what it hasn't sent. */
+    fun end(reason: String?) {
+        ended.complete(reason)
+        live.cancel()
+    }
+}
 
 /**
  * One SDK instance's event stream. Its views run whether or not a connection is attached, so a dropped connection replays from
@@ -42,7 +51,7 @@ internal class Stream(val id: String, val credential: Credential, private val ru
     private val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext[Job]))
     private val buffer = ArrayDeque<Sent>()
     private val views = HashMap<String, Pair<ViewRequest, Job>>()
-    private var live: Channel<Sent>? = null
+    private var current: Connection? = null
     private var expiry: Job? = null
     private var closed = false
     /** The last transport sequence; tests wait on it. */
@@ -58,24 +67,25 @@ internal class Stream(val id: String, val credential: Credential, private val ru
     /** Attaches a connection that last saw [last], or a fresh one when null; null when the buffer no longer covers [last]. */
     suspend fun connect(requests: List<ViewRequest>, last: Long?): Connection? = lock.withLock {
         if (closed || last != null && (last > sequence.value || last < sequence.value - buffer.size)) return null
-        val resumed = last != null
         expiry?.cancel()
-        live?.close()
-        val channel = Channel<Sent>(limits.buffer)
-        live = channel
+        current?.end(null)
         val replay = if (last != null) buffer.filter { it.sequence > last } else emptyList()
         views.keys.filter { id -> requests.none { it.id == id } }.forEach { views.remove(it)?.second?.cancel() }
         requests.filter { views[it.id]?.first != it }.forEach { request ->
             views.remove(request.id)?.second?.cancel()
             views[request.id] = request to scope.launch { serve(request) }
         }
-        Connection(this, resumed, replay, channel)
+        Connection(this, last != null, replay, Channel(limits.buffer)).also { current = it }
     }
 
     suspend fun disconnect(connection: Connection) = lock.withLock {
-        if (live !== connection.live || closed) return@withLock
-        live?.close()
-        live = null
+        connection.end(null)
+        if (current === connection && !closed) detach()
+    }
+
+    /** Leaves the stream without a connection, ending it once [StreamLimits.retention] passes. */
+    private fun detach() {
+        current = null
         expiry = scope.launch { delay(limits.retention); close(null) }
     }
 
@@ -111,8 +121,11 @@ internal class Stream(val id: String, val credential: Credential, private val ru
         buffer.addLast(sent)
         while (buffer.size > limits.buffer) buffer.removeFirst()
         sequence.value = sent.sequence
-        val channel = live ?: return@withLock
-        if (channel.trySend(sent).isFailure) { channel.close(); live = null }
+        val connection = current ?: return@withLock
+        if (connection.live.trySend(sent).isFailure) {
+            connection.end(null)
+            detach()
+        }
     }
 
     /** Ends the stream, telling an attached connection why with a [StreamEvents.Closed] event when [reason] is set. */
@@ -120,8 +133,9 @@ internal class Stream(val id: String, val credential: Credential, private val ru
         lock.withLock {
             if (closed) return
             closed = true
-            live?.let { channel -> reason?.let { channel.trySend(Sent(sequence.value + 1, StreamEvents.Closed, it)) }; channel.close() }
-            live = null
+            expiry?.cancel()
+            current?.end(reason)
+            current = null
         }
         ended(this)
         scope.cancel()

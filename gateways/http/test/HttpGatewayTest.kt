@@ -37,6 +37,7 @@ import kinuvo.protocol.session.SessionInfo
 import kinuvo.protocol.session.SessionListParams
 import kinuvo.protocol.session.SessionOperations
 import kinuvo.protocol.session.SessionPage
+import kinuvo.protocol.session.UpdateSessionParams
 import kinuvo.testing.harness.TemporaryDirectories
 import kinuvo.testing.server.TestServer
 import kotlin.test.assertEquals
@@ -128,7 +129,7 @@ val HttpGatewayTest by testSuite(testConfig = TestConfig.testScope(false)) {
         val http = HttpClient(ClientCIO)
         try {
             val transport = HttpTransport("http://127.0.0.1:${listener.engine.resolvedConnectors().first().port}", "token", http)
-            val sessions = transport.watch(SessionOperations.Sessions, SessionListParams(Default), SessionPage::with)
+            val sessions = transport.watch(SessionOperations.Sessions, SessionListParams(Default), SessionPage::apply)
             assertEquals(StreamEnd.Gap, within { transport.connect() })
             val gapped = transport.stream.value!!
             val stream = scope.async { transport.connect() }
@@ -179,7 +180,7 @@ val HttpGatewayTest by testSuite(testConfig = TestConfig.testScope(false)) {
         gatewayTest {
             val transport = transport(server.pairDevice())
             val first = created(transport)
-            val sessions = transport.watch(SessionOperations.Sessions, SessionListParams(Default), SessionPage::with)
+            val sessions = transport.watch(SessionOperations.Sessions, SessionListParams(Default), SessionPage::apply)
             val stream = stream(transport)
             sessions.holds(first)
             val second = created(transport)
@@ -191,10 +192,28 @@ val HttpGatewayTest by testSuite(testConfig = TestConfig.testScope(false)) {
         }
     }
 
+    test("deltas keep favorites and aggregates, and remove a Session that leaves the chats") {
+        gatewayTest {
+            val transport = transport(server.pairDevice())
+            val kept = created(transport)
+            val leaving = created(transport)
+            val sessions = transport.watch(SessionOperations.Sessions, SessionListParams(Default), SessionPage::apply)
+            val stream = stream(transport)
+            sessions.holds(kept, leaving)
+            transport.call(SessionOperations.Update, UpdateSessionParams(Default, kept.id, favorite = true, settled = true))
+            within { sessions.state.first { page -> page!!.favorites.any { it.id == kept.id } } }
+            server.harness.log.deleteSession(Default, leaving.id)
+            within { sessions.state.first { page -> page!!.sessions.none { it.id == leaving.id } } }
+            assertEquals(server.harness.log.page(Default, null, 30), sessions.state.value)
+            assertEquals(0, sessions.resets.value)
+            stream.cancelAndJoin()
+        }
+    }
+
     test("a dropped connection replays what it missed from Last-Event-ID") {
         gatewayTest {
             val transport = transport(server.pairDevice())
-            val sessions = transport.watch(SessionOperations.Sessions, SessionListParams(Default), SessionPage::with)
+            val sessions = transport.watch(SessionOperations.Sessions, SessionListParams(Default), SessionPage::apply)
             var stream = stream(transport)
             within { sessions.state.first { it != null } }
             val opened = transport.stream.value!!
@@ -213,7 +232,7 @@ val HttpGatewayTest by testSuite(testConfig = TestConfig.testScope(false)) {
     test("a connection further behind than the buffer starts over with a reset") {
         gatewayTest(StreamLimits(buffer = 2)) {
             val transport = transport(server.pairDevice())
-            val sessions = transport.watch(SessionOperations.Sessions, SessionListParams(Default), SessionPage::with)
+            val sessions = transport.watch(SessionOperations.Sessions, SessionListParams(Default), SessionPage::apply)
             var stream = stream(transport)
             within { sessions.state.first { it != null } }
             val opened = transport.stream.value!!
@@ -236,7 +255,7 @@ val HttpGatewayTest by testSuite(testConfig = TestConfig.testScope(false)) {
             val home = Path(temporary.create("kinuvo-gateway").toString())
             gatewayTest(home = home) {
                 val transport = transport(server.pairDevice())
-                val sessions = transport.watch(SessionOperations.Sessions, SessionListParams(Default), SessionPage::with)
+                val sessions = transport.watch(SessionOperations.Sessions, SessionListParams(Default), SessionPage::apply)
                 var stream = stream(transport)
                 within { sessions.state.first { it != null } }
                 val opened = transport.stream.value!!
@@ -261,7 +280,7 @@ val HttpGatewayTest by testSuite(testConfig = TestConfig.testScope(false)) {
         gatewayTest {
             server.pairDevice("manager")
             val transport = transport(server.pairDevice("phone"))
-            val sessions = transport.watch(SessionOperations.Sessions, SessionListParams(Default), SessionPage::with)
+            val sessions = transport.watch(SessionOperations.Sessions, SessionListParams(Default), SessionPage::apply)
             val stream = stream(transport)
             within { sessions.state.first { it != null } }
             server.auth.revoke(server.auth.devices().single { it.name == "phone" }.id)
