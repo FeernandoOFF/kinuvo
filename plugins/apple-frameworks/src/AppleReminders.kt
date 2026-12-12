@@ -1,6 +1,7 @@
 package kinuvo.plugins.apple
 
 import kinuvo.server.plugin.ProviderTask
+import kinuvo.server.plugin.TaskAccessDenied
 import kinuvo.server.plugin.TaskApp
 import kinuvo.server.plugin.TaskChange
 import kinuvo.server.plugin.TaskList
@@ -13,7 +14,7 @@ import kotlinx.serialization.json.put
 class AppleReminders(private val apple: Apple) : TaskApp {
     override suspend fun authorize() {
         val result = apple.authorize("reminders")
-        check(result.status == "fullAccess") { result.message ?: "Reminders access is ${result.status}" }
+        if (result.status != "fullAccess") throw TaskAccessDenied(result.message ?: "Reminders access is ${result.status}")
     }
 
     override suspend fun lists() = apple.get<List<AppleList>>("reminders.lists").map { TaskList(it.id, it.title) }

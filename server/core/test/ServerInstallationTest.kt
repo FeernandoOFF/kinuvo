@@ -1,6 +1,7 @@
 package kinuvo.server
 
 import de.infix.testBalloon.framework.core.testSuite
+import kinuvo.server.tasks.saveTasksOrThrow
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
 
@@ -134,7 +135,7 @@ val ServerInstallationTest by testSuite(testConfig = TestConfig.testScope(false)
                     try {
                         val runtime = testRuntime(dependencies)
                         runtime.timeZone = TimeZone.of("Europe/Dublin")
-                        runtime.saveTasksSettings(TasksSettings(pollMinutes = 17))
+                        runtime.saveTasksOrThrow(TasksSettings(pollMinutes = 17))
                         either { runtime.saveKnowledgeSettings(KnowledgeSettings(reflection = false)) }.getOrNull()!!
                     } finally { dependencies.resources.close() }
                     dependencies = ServerInstallation.assemble(files, database = inMemoryDatabase)

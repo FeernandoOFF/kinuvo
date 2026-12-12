@@ -32,7 +32,7 @@ private class ScheduleOptions : OptionGroup("Schedule") {
 
 private class ListRoutines : ServerCommand("list", "List the Agent's Routines.") {
     override suspend fun run() {
-        val routines = session.call { client.call(Api.Routines, AgentRef(agentId())) }
+        val routines = session.call { client.call(RoutineOperations.List, AgentRef(agentId())) }
         echo(table(listOf("ID", "NAME", "SCHEDULE", "NEXT RUN", "LAST RUN"), routines.map { r ->
             listOf(
                 r.id, r.name, r.trigger.describe(),
@@ -47,7 +47,7 @@ private class ShowRoutine : ServerCommand("show", "Show a Routine.") {
     private val id by argument("ID")
 
     override suspend fun run() {
-        val r = session.call { client.call(Api.Routines, AgentRef(agentId())).firstOrNull { it.id == id } ?: error("No routine '$id'") }
+        val r = session.call { client.call(RoutineOperations.List, AgentRef(agentId())).firstOrNull { it.id == id } ?: error("No routine '$id'") }
         echo(describe(r))
     }
 }
@@ -60,7 +60,7 @@ private class CreateRoutine : ServerCommand("create", "Create a Routine; give on
 
     override suspend fun run() {
         val spec = schedule.spec().copy(name = name, prompt = textOrStdin(prompt), enabled = !paused)
-        val r = session.call { client.call(Api.CreateRoutine, CreateRoutineParams(agentId(), spec)) }
+        val r = session.call { client.call(RoutineOperations.Create, CreateRoutineParams(agentId(), spec)) }
         echo("Created routine ${r.id}.\n${describe(r)}")
     }
 }
@@ -73,7 +73,7 @@ private class EditRoutine : ServerCommand("edit", "Change a Routine; options not
 
     override suspend fun run() {
         val spec = schedule.spec().copy(name = name, prompt = prompt?.let(::textOrStdin))
-        val r = session.call { client.call(Api.UpdateRoutine, UpdateRoutineParams(agentId(), id, spec)) }
+        val r = session.call { client.call(RoutineOperations.Update, UpdateRoutineParams(agentId(), id, spec)) }
         echo(describe(r))
     }
 }
@@ -82,7 +82,7 @@ private class Toggle(name: String, about: String, private val enabled: Boolean) 
     private val id by argument("ID")
 
     override suspend fun run() {
-        val r = session.call { client.call(Api.UpdateRoutine, UpdateRoutineParams(agentId(), id, RoutineSpec(enabled = enabled))) }
+        val r = session.call { client.call(RoutineOperations.Update, UpdateRoutineParams(agentId(), id, RoutineSpec(enabled = enabled))) }
         echo("${r.name} is ${if (r.enabled) "on" else "paused"}.")
     }
 }
@@ -91,7 +91,7 @@ private class RunRoutine : ServerCommand("run", "Run a Routine now; its schedule
     private val id by argument("ID")
 
     override suspend fun run() {
-        session.call { client.call(Api.RunRoutine, RoutineParams(agentId(), id)) }
+        session.call { client.call(RoutineOperations.Run, RoutineParams(agentId(), id)) }
         echo("Started; the run shows up in its own Session.")
     }
 }
@@ -100,7 +100,7 @@ private class RemoveRoutine : ServerCommand("remove", "Delete a Routine (the Hea
     private val id by argument("ID")
 
     override suspend fun run() {
-        session.call { client.call(Api.RemoveRoutine, RoutineParams(agentId(), id)) }
+        session.call { client.call(RoutineOperations.Remove, RoutineParams(agentId(), id)) }
         echo("Removed $id.")
     }
 }

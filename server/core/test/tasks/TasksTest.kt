@@ -1,6 +1,8 @@
 package kinuvo.server.tasks
 
 import de.infix.testBalloon.framework.core.testSuite
+import arrow.core.left
+import kinuvo.protocol.board.TaskError
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
 
@@ -33,16 +35,16 @@ val TasksTest by testSuite(testConfig = TestConfig.testScope(false)) {
         test("assignee comes from board then mention then list", testConfig = TestConfig.testScope(true)) {
             with(it) {
                 with(it.testScope) {
-                    val byList = tasks.create("Buy milk")
+                    val byList = tasks.createOrThrow("Buy milk")
                     assertEquals(AgentId("default"), byList.assignee)
-                    assertEquals(AgentId("travel"), tasks.create("Renew passport @travel").assignee)
-                    assertEquals(AgentId("default"), tasks.create("Email @someone").assignee)
-                    assertEquals(AgentId("travel"), tasks.update(byList.id, assignee = AgentId("travel")).assignee)
-                    assertNull(tasks.update(byList.id, assignee = AgentId("")).assignee)
-                    assertFailsWith<IllegalArgumentException> { tasks.update(byList.id, assignee = AgentId("nobody")) }
-                    assertFailsWith<IllegalArgumentException> { tasks.create("Ghost's", assignee = AgentId("nobody")) }
-                    assertNull(tasks.create("Mine, not @travel-desk's", assignee = AgentId("")).assignee)
-                    assertEquals(AgentId("default"), tasks.create("Ask @travel-desk").assignee)
+                    assertEquals(AgentId("travel"), tasks.createOrThrow("Renew passport @travel").assignee)
+                    assertEquals(AgentId("default"), tasks.createOrThrow("Email @someone").assignee)
+                    assertEquals(AgentId("travel"), tasks.updateOrThrow(byList.id, assignee = AgentId("travel")).assignee)
+                    assertNull(tasks.updateOrThrow(byList.id, assignee = AgentId("")).assignee)
+                    assertEquals(TaskError.NoAgent("nobody").left(), tasks.tryUpdate(byList.id, assignee = AgentId("nobody")).map { })
+                    assertEquals(TaskError.NoAgent("nobody").left(), tasks.tryCreate("Ghost's", assignee = AgentId("nobody")).map { })
+                    assertNull(tasks.createOrThrow("Mine, not @travel-desk's", assignee = AgentId("")).assignee)
+                    assertEquals(AgentId("default"), tasks.createOrThrow("Ask @travel-desk").assignee)
                 }
             }
         }
@@ -50,10 +52,10 @@ val TasksTest by testSuite(testConfig = TestConfig.testScope(false)) {
         test("stuck tasks wait after a restart", testConfig = TestConfig.testScope(true)) {
             with(it) {
                 with(it.testScope) {
-                    val t = tasks.create("Renew passport")
+                    val t = tasks.createOrThrow("Renew passport")
                     tasks.claim(t.id)
                     tasks.reconcile { false }
-                    assertEquals(TaskStatus.Waiting, tasks.get(t.id).status)
+                    assertEquals(TaskStatus.Waiting, tasks.getOrThrow(t.id).status)
                 }
             }
         }
@@ -61,10 +63,10 @@ val TasksTest by testSuite(testConfig = TestConfig.testScope(false)) {
         test("ready tasks are assigned todo and within the window", testConfig = TestConfig.testScope(true)) {
             with(it) {
                 with(it.testScope) {
-                    val soon = tasks.create("Soon", due = LocalDate(2026, 10, 3))
-                    tasks.create("Later", due = LocalDate(2026, 10, 20))
-                    val undated = tasks.create("Whenever")
-                    tasks.update(tasks.create("Nobody's").id, assignee = AgentId(""))
+                    val soon = tasks.createOrThrow("Soon", due = LocalDate(2026, 10, 3))
+                    tasks.createOrThrow("Later", due = LocalDate(2026, 10, 20))
+                    val undated = tasks.createOrThrow("Whenever")
+                    tasks.updateOrThrow(tasks.createOrThrow("Nobody's").id, assignee = AgentId(""))
                     assertEquals(setOf(soon.id, undated.id), tasks.ready().map { it.id }.toSet())
                 }
             }
@@ -75,7 +77,7 @@ val TasksTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 with(it.testScope) {
                     val list = provider.lists().first().id
                     provider.create(list, " ", "", null)
-                    val kept = tasks.create("Buy milk")
+                    val kept = tasks.createOrThrow("Buy milk")
                     assertEquals(listOf(kept.id), tasks.all().map { it.id })
                     assertEquals(listOf(kept.id), tasks.ready().map { it.id })
                 }
@@ -85,23 +87,23 @@ val TasksTest by testSuite(testConfig = TestConfig.testScope(false)) {
         test("runs move tasks along and done is the providers", testConfig = TestConfig.testScope(true)) {
             with(it) {
                 with(it.testScope) {
-                    val t = tasks.create("Renew passport")
+                    val t = tasks.createOrThrow("Renew passport")
                     assertTrue(tasks.claim(t.id))
                     assertFalse(tasks.claim(t.id))
                     tasks.started(t.id, SessionId("s1"))
-                    assertEquals(TaskStatus.InProgress, tasks.get(t.id).status)
+                    assertEquals(TaskStatus.InProgress, tasks.getOrThrow(t.id).status)
                     assertTrue(tasks.ready().none { it.id == t.id })
                     tasks.finished(t.id)
-                    assertEquals(TaskStatus.Waiting, tasks.get(t.id).status)
+                    assertEquals(TaskStatus.Waiting, tasks.getOrThrow(t.id).status)
 
                     assertFalse(provider.tasks("inbox", includeDone = true).single().done)
                     tasks.appendReply(t.id, "Kinuvo", "Form drafted")
-                    assertEquals("Kinuvo: Form drafted", tasks.get(t.id).notes)
-                    assertEquals(TaskStatus.Done, tasks.update(t.id, status = TaskStatus.Done).status)
+                    assertEquals("Kinuvo: Form drafted", tasks.getOrThrow(t.id).notes)
+                    assertEquals(TaskStatus.Done, tasks.updateOrThrow(t.id, status = TaskStatus.Done).status)
                     assertTrue(provider.tasks("inbox", includeDone = true).single().done)
                     assertTrue(tasks.all().isEmpty())
-                    assertEquals(TaskStatus.Todo, tasks.update(t.id, status = TaskStatus.Todo).status)
-                    assertEquals(listOf(SessionId("s1")), tasks.get(t.id).sessionIds)
+                    assertEquals(TaskStatus.Todo, tasks.updateOrThrow(t.id, status = TaskStatus.Todo).status)
+                    assertEquals(listOf(SessionId("s1")), tasks.getOrThrow(t.id).sessionIds)
                 }
             }
         }
@@ -115,9 +117,9 @@ val TasksTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertTrue("Book flights" in tool.execute(buildJsonObject { put("action", "list") }))
                     assertEquals("No open tasks.", tool.execute(buildJsonObject { put("action", "list"); put("mine", "true") }))
                     tool.execute(buildJsonObject { put("action", "update"); put("id", id); put("status", "waiting"); put("due", "none"); put("assignee", "none") })
-                    assertEquals(TaskStatus.Waiting, tasks.get(id).status)
-                    assertNull(tasks.get(id).due)
-                    assertNull(tasks.get(id).assignee)
+                    assertEquals(TaskStatus.Waiting, tasks.getOrThrow(id).status)
+                    assertNull(tasks.getOrThrow(id).due)
+                    assertNull(tasks.getOrThrow(id).assignee)
                     assertFailsWith<IllegalArgumentException> { tool.execute(buildJsonObject { put("action", "create"); put("title", "x"); put("due", "soon") }) }
                 }
             }
@@ -126,8 +128,8 @@ val TasksTest by testSuite(testConfig = TestConfig.testScope(false)) {
         test("assigned run can finish only its own task", testConfig = TestConfig.testScope(true)) {
             with(it) {
                 with(it.testScope) {
-                    val assigned = tasks.create("Assigned")
-                    val other = tasks.create("Other")
+                    val assigned = tasks.createOrThrow("Assigned")
+                    val other = tasks.createOrThrow("Other")
                     val tool = TasksTool(tasks, home.agent, assigned.id)
                     assertFalse("Other" in tool.execute(buildJsonObject { put("action", "list") }))
                     assertFailsWith<IllegalArgumentException> {
@@ -139,10 +141,10 @@ val TasksTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertFailsWith<IllegalArgumentException> {
                         tool.execute(buildJsonObject { put("action", "comment"); put("id", assigned.id); put("text", "Progress") })
                     }
-                    assertEquals("", tasks.get(assigned.id).notes)
+                    assertEquals("", tasks.getOrThrow(assigned.id).notes)
                     tool.execute(buildJsonObject { put("action", "update"); put("id", assigned.id); put("status", "done") })
-                    assertEquals(TaskStatus.Done, tasks.get(assigned.id).status)
-                    assertEquals(TaskStatus.Todo, tasks.get(other.id).status)
+                    assertEquals(TaskStatus.Done, tasks.getOrThrow(assigned.id).status)
+                    assertEquals(TaskStatus.Todo, tasks.getOrThrow(other.id).status)
                 }
             }
         }

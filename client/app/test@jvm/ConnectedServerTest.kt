@@ -137,10 +137,10 @@ private class ConnectedServerTestFixture {
                 Api.Capabilities.name -> if (capabilities != null) reply(request, Api.Capabilities, capabilities)
                     else frames.send(Frame.Response(request.id, false, error = WireError(WireErrorCode.Internal, "Unsupported in test: ${request.method}")))
                 Api.Providers.name -> reply(request, Api.Providers, emptyList())
-                Api.TaskLists.name -> reply(request, Api.TaskLists, listOf(TaskListInfo("list", "List")))
-                Api.Tasks.name -> reply(request, Api.Tasks, listOf(TaskInfo("task", "list", "List", name)))
-                Api.CreateTask.name -> reply(request, Api.CreateTask, TaskInfo("new", "list", "List", name))
-                Api.UpdateTask.name -> reply(request, Api.UpdateTask, TaskInfo("task", "list", "List", name))
+                TaskOperations.Lists.name -> reply(request, TaskOperations.Lists, listOf(TaskListInfo("list", "List")))
+                TaskOperations.List.name -> reply(request, TaskOperations.List, listOf(TaskInfo("task", "list", "List", name)))
+                TaskOperations.Create.name -> reply(request, TaskOperations.Create, TaskInfo("new", "list", "List", name))
+                TaskOperations.Update.name -> reply(request, TaskOperations.Update, TaskInfo("task", "list", "List", name))
                 Api.Sessions.name -> {
                     val params = ProtocolJson.decodeFromJsonElement(Api.Sessions.params, request.params)
                     val page = if (params.before == null)
@@ -179,7 +179,7 @@ private class ConnectedServerTestFixture {
         }
 
         private fun details() = AgentDetails(AgentInfo(AgentId("agent"), name, "none"), AgentSettings("model", "medium", "default", "none"), "", "")
-        private suspend fun <P, R> reply(request: Frame.Request, method: Method<P, R>, result: R) {
+        private suspend fun <P, R> reply(request: Frame.Request, method: RequestType<P, R>, result: R) {
             frames.send(Frame.Response(request.id, true, ProtocolJson.encodeToJsonElement(method.result, result)))
         }
         suspend fun <T> event(type: EventType<T>, payload: T) {
@@ -500,7 +500,7 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     for (error in listOf(false, true)) {
                         val a = Script("A")
                         connect(owner, a)
-                        a.hold(Api.Tasks.name, error)
+                        a.hold(TaskOperations.List.name, error)
                         val old = owner.board.load()
                         a.blocked.receive()
                         val b = Script("B")
@@ -551,7 +551,7 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
         test("pending create and update cannot publish or turn cancellation into ui errors") {
             with(it) {
                 withOwner { owner, _, _ ->
-                    for (method in listOf(Api.CreateTask.name, Api.UpdateTask.name)) {
+                    for (method in listOf(TaskOperations.Create.name, TaskOperations.Update.name)) {
                         for (error in listOf(false, true)) {
                             val a = Script("A")
                             connect(owner, a)
@@ -561,7 +561,7 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                             store.put("board", vm)
                             vm.adding(true)
                             a.hold(method, error)
-                            if (method == Api.CreateTask.name) vm.add(CreateTaskParams("new"))
+                            if (method == TaskOperations.Create.name) vm.add(CreateTaskParams("new"))
                             else vm.update(UpdateTaskParams("task", title = "edited"))
                             a.blocked.receive()
                             val b = Script("B")
@@ -761,7 +761,7 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val a = Script("A")
                     connect(owner, a)
                     owner.board.load().join()
-                    a.hold(Api.Tasks.name, error = true)
+                    a.hold(TaskOperations.List.name, error = true)
                     val load = owner.board.load()
                     a.blocked.receive()
                     owner.close()
@@ -804,7 +804,7 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     owner.board.state.first { it.tasks?.firstOrNull { task -> task.id == "task" }?.status == TaskStatus.Waiting }
                     assertEquals(count, states.size)
                     val cached = owner.board.state.value
-                    script.hold(Api.Tasks.name)
+                    script.hold(TaskOperations.List.name)
                     val recreated = BoardDestination(owner.board)
                     script.blocked.receive()
                     recreated.viewModel.state.first { it.board == cached }

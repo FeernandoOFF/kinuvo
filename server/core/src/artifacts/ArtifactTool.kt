@@ -1,5 +1,8 @@
 package kinuvo.server.artifacts
 
+import arrow.core.raise.Raise
+import kinuvo.protocol.artifact.ArtifactError
+import kinuvo.server.throwing
 import kinuvo.server.plugin.toolSpec
 import kinuvo.server.plugin.ParameterType
 import kinuvo.server.plugin.ToolParameter
@@ -72,7 +75,10 @@ class ArtifactTool(
     // Models often send every optional field, empty when unused.
     private fun JsonObject.given(key: String) = string(key)?.takeIf { it.isNotEmpty() }
 
-    override suspend fun execute(args: JsonObject): String = when (args.requireString("action")) {
+    override suspend fun execute(args: JsonObject): String = throwing<ArtifactError, _> { perform(args) }
+
+    context(_: Raise<ArtifactError>)
+    private suspend fun perform(args: JsonObject): String = when (args.requireString("action")) {
         "create" -> {
             val path = args.given("from_path")
             val folder = path?.let { workspace.list(it, LISTED) }.orEmpty()

@@ -53,7 +53,7 @@ class RoutineRepository(private val notifications: Notifications, internal val c
         loads[agentId] = scope.launch {
             errors.update { it - agentId }
             catching {
-                withTimeoutOrNull(15_000) { connection.call { it.call(Api.Routines, AgentRef(agentId)) } }
+                withTimeoutOrNull(15_000) { connection.call { it.call(RoutineOperations.List, AgentRef(agentId)) } }
                     ?: error("The Server took too long to respond. Try again.")
             }.onSuccess { routines ->
                 state.update { it + (agentId to routines) }
@@ -63,13 +63,13 @@ class RoutineRepository(private val notifications: Notifications, internal val c
         }
     }
 
-    suspend fun create(agentId: AgentId, spec: RoutineSpec) = call { it.call(Api.CreateRoutine, CreateRoutineParams(agentId, spec)) }
+    suspend fun create(agentId: AgentId, spec: RoutineSpec) = call { it.call(RoutineOperations.Create, CreateRoutineParams(agentId, spec)) }
 
-    suspend fun update(agentId: AgentId, routineId: String, spec: RoutineSpec) = call { it.call(Api.UpdateRoutine, UpdateRoutineParams(agentId, routineId, spec)) }
+    suspend fun update(agentId: AgentId, routineId: String, spec: RoutineSpec) = call { it.call(RoutineOperations.Update, UpdateRoutineParams(agentId, routineId, spec)) }
 
-    suspend fun run(agentId: AgentId, routineId: String) = call { it.call(Api.RunRoutine, RoutineParams(agentId, routineId)) }
+    suspend fun run(agentId: AgentId, routineId: String) = call { it.call(RoutineOperations.Run, RoutineParams(agentId, routineId)) }
 
-    suspend fun remove(agentId: AgentId, routineId: String) = call { it.call(Api.RemoveRoutine, RoutineParams(agentId, routineId)) }
+    suspend fun remove(agentId: AgentId, routineId: String) = call { it.call(RoutineOperations.Remove, RoutineParams(agentId, routineId)) }
 
     /** The newest Sessions [routineId] ran in. */
     suspend fun runs(agentId: AgentId, routineId: String): List<SessionInfo> =

@@ -1,14 +1,14 @@
 package kinuvo.server.rpc
 
-import kinuvo.protocol.Api
+import kinuvo.protocol.team.TeamOperations
 
-internal fun RouteBuilder.teamRoutes() {
-    device(Api.Teams) { server.teams.list() }
-    device(Api.Team) { server.teams.get(it) }
-    device(Api.CreateTeam) { server.teams.create(it) }
-    device(Api.UpdateTeam) { server.teams.update(it) }
-    device(Api.DeleteTeam) { server.teams.delete(it) }
-    device(Api.TeamSend) { server.teams.send(it) }
-    device(Api.TeamStop) { server.teams.stop(it) }
-    device(Api.TeamRespond) { server.teams.respond(it, caller.deviceId, caller.management) }
+internal fun RouteBuilder.teamRoutes() = with(TeamOperations) {
+    bind(List) { server.teams.list() }
+    bind(Get) { server.teams.get(it) }
+    bind(Create) { server.teams.create(it) }
+    bind(Update) { server.teams.update(it) }
+    bind(Delete) { server.teams.delete(it) }
+    bind(Send) { server.teams.send(it) }
+    bind(Stop) { server.teams.stop(it) }
+    bind(Respond) { server.teams.respond(it, caller.deviceId, caller.management) }
 }

@@ -1,6 +1,7 @@
 package kinuvo.testing.server
 
 import de.infix.testBalloon.framework.core.testSuite
+import kinuvo.protocol.routine.RoutineOperations
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
 
@@ -104,9 +105,9 @@ val NativeExecutionPathTest by testSuite(testConfig = TestConfig.testScope(false
                 server.use {
                     withContext(Dispatchers.Default) {
                         val client = server.client().also { it.connect() }
-                        val routine = client.call(Api.Routines, AgentRef(AgentId("work"))).single { it.name == "Brief" }
+                        val routine = client.call(RoutineOperations.List, AgentRef(AgentId("work"))).single { it.name == "Brief" }
                         val ran = async(start = CoroutineStart.UNDISPATCHED) { client.events(Api.RoutineRan).first() }
-                        client.call(Api.RunRoutine, RoutineParams(AgentId("work"), routine.id))
+                        client.call(RoutineOperations.Run, RoutineParams(AgentId("work"), routine.id))
                         val result = ran.await()
                         assertEquals(RunStatus.Ok, result.status)
                         assertEquals("Two things are new", result.summary)

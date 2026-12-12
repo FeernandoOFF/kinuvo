@@ -8,6 +8,7 @@ import kinuvo.protocol.Api
 import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.artifact.ArtifactBundle
+import kinuvo.protocol.artifact.ArtifactOperations
 import kinuvo.protocol.artifact.ArtifactFileRef
 import kinuvo.protocol.artifact.ArtifactInfo
 import kinuvo.protocol.artifact.ArtifactRef
@@ -35,30 +36,30 @@ val ArtifactBundleTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val single = server.harness.artifacts.create(AgentId("main"), null, "Page", "html", "<p/>")
                     val phone = server.client("phone").also { it.connect() }
 
-                    val listed = phone.call(Api.Artifacts, Unit).associateBy { it.id }
+                    val listed = phone.call(ArtifactOperations.List, Unit).associateBy { it.id }
                     assertTrue(listed.getValue(bundle.id).bundle)
                     assertFalse(listed.getValue(single.id).bundle)
-                    assertEquals("<script src=app.js></script>", phone.call(Api.Artifact, ArtifactRef(bundle.id)).content)
+                    assertEquals("<script src=app.js></script>", phone.call(ArtifactOperations.Get, ArtifactRef(bundle.id)).content)
 
-                    val files = phone.call(Api.ArtifactFileList, ArtifactRef(bundle.id))
+                    val files = phone.call(ArtifactOperations.Files, ArtifactRef(bundle.id))
                     assertEquals("index.html", files.entry)
                     assertEquals(listOf("app.js", "index.html", "wasm/m.wasm"), files.files.map { it.path })
                     assertEquals("application/wasm", files.files.single { it.path == "wasm/m.wasm" }.mime)
 
                     val bytes = mutableListOf<Byte>()
                     while (bytes.size < wasm.size) {
-                        val chunk = phone.call(Api.ArtifactFileRead, ArtifactFileRef(bundle.id, "wasm/m.wasm", bytes.size.toLong()))
+                        val chunk = phone.call(ArtifactOperations.ReadFile, ArtifactFileRef(bundle.id, "wasm/m.wasm", bytes.size.toLong()))
                         assertEquals(wasm.size.toLong(), chunk.size)
                         bytes += Base64.decode(chunk.data).toList()
                     }
                     assertEquals(wasm.toList(), bytes)
 
-                    assertEquals(listOf("index.html"), phone.call(Api.ArtifactFileList, ArtifactRef(single.id)).files.map { it.path })
-                    assertFailsWith<Exception> { phone.call(Api.ArtifactFileRead, ArtifactFileRef(bundle.id, "../agents.json")) }
+                    assertEquals(listOf("index.html"), phone.call(ArtifactOperations.Files, ArtifactRef(single.id)).files.map { it.path })
+                    assertFailsWith<Exception> { phone.call(ArtifactOperations.ReadFile, ArtifactFileRef(bundle.id, "../agents.json")) }
 
-                    phone.call(Api.SaveArtifact, ArtifactSave(bundle.id, "<p>edited</p>"))
-                    assertEquals("<p>edited</p>", phone.call(Api.Artifact, ArtifactRef(bundle.id)).content)
-                    assertEquals(listOf("app.js", "index.html", "wasm/m.wasm"), phone.call(Api.ArtifactFileList, ArtifactRef(bundle.id)).files.map { it.path })
+                    phone.call(ArtifactOperations.Save, ArtifactSave(bundle.id, "<p>edited</p>"))
+                    assertEquals("<p>edited</p>", phone.call(ArtifactOperations.Get, ArtifactRef(bundle.id)).content)
+                    assertEquals(listOf("app.js", "index.html", "wasm/m.wasm"), phone.call(ArtifactOperations.Files, ArtifactRef(bundle.id)).files.map { it.path })
                 }
             }
         }
