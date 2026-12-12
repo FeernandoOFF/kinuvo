@@ -5,3 +5,4 @@ Wire and domain value types shared by the Server, clients, harnesses and gateway
 - Types are `@Serializable` data with no IO, coroutines or Kinuvo module dependencies. Name them with the `CONTEXT.md` terms.
 - Wire changes are additive. A breaking change needs a `!` commit and goes through protocol version negotiation (`ServerCapabilities`).
 - Tests: `./gradlew :protocol:jvmTest`.
+- After a wire change, run `./gradlew :protocol:generateSchemas` and commit `protocol/schema/`; `checkSchemas` (part of `jvmTest`) fails on drift or a break against the released baseline. See [protocol schemas](../docs/contributing/protocol-schemas.md).
