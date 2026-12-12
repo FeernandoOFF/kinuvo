@@ -142,9 +142,9 @@ val McpAcpTest by testSuite(testConfig = TestConfig.testScope(false)) {
         )
         try {
             val client = server.client(token = server.auth.sessionToken()).also { it.connect() }
-            client.call(Api.SaveHarnessConnection, HarnessConnection("acp", "ACP", ExecutionConnection.Acp(listOf("/usr/bin/env", "python3", script.toString()))))
+            client.call(ExecutionOperations.SaveConnection, HarnessConnection("acp", "ACP", ExecutionConnection.Acp(listOf("/usr/bin/env", "python3", script.toString()))))
             val agent = AgentId("external")
-            client.call(Api.RegisterExternalAgent, AgentRegistration(agent, "External", "acp", cwd = directory.toString()))
+            client.call(ExecutionOperations.SaveAgent, AgentRegistration(agent, "External", "acp", cwd = directory.toString()))
             client.call(AgentOperations.Update, UpdateAgentParams(agent, identity = "IDENTITY_SENTINEL", soul = "SOUL_SENTINEL"))
             val details = client.call(AgentOperations.Get, AgentRef(agent))
             assertEquals("IDENTITY_SENTINEL", details.identity)
@@ -160,7 +160,7 @@ val McpAcpTest by testSuite(testConfig = TestConfig.testScope(false)) {
             client.call(AgentOperations.SaveServerRules, TrustRules())
             client.call(Api.Subscribe, SubscribeParams(agent, session.id))
             suspend fun phase(expected: ExecutionPhase) = withTimeout(10000) {
-                while (client.call(Api.ExecutionSnapshot, ExecutionRef(session.id.value)).phase != expected) delay(10)
+                while (client.call(ExecutionOperations.Snapshot, ExecutionRef(session.id.value)).phase != expected) delay(10)
             }
             suspend fun pending(): PendingInteraction.Approval = withTimeout(10000) {
                 while (true) {
@@ -191,7 +191,7 @@ val McpAcpTest by testSuite(testConfig = TestConfig.testScope(false)) {
             client.call(Api.Send, SendParams(agent, session.id, "private"))
             val privateQuestion = withTimeout(10000) {
                 while (true) {
-                    client.call(Api.ExecutionSnapshot, ExecutionRef(session.id.value)).pending.filterIsInstance<PendingInteraction.HarnessApproval>().firstOrNull()?.let { return@withTimeout it }
+                    client.call(ExecutionOperations.Snapshot, ExecutionRef(session.id.value)).pending.filterIsInstance<PendingInteraction.HarnessApproval>().firstOrNull()?.let { return@withTimeout it }
                     delay(10)
                 }
                 error("unreachable")
@@ -205,7 +205,7 @@ val McpAcpTest by testSuite(testConfig = TestConfig.testScope(false)) {
             client.call(Api.Send, SendParams(agent, session.id, "private always"))
             val always = withTimeout(10000) {
                 while (true) {
-                    client.call(Api.ExecutionSnapshot, ExecutionRef(session.id.value)).pending.filterIsInstance<PendingInteraction.HarnessApproval>().firstOrNull()?.let { return@withTimeout it }
+                    client.call(ExecutionOperations.Snapshot, ExecutionRef(session.id.value)).pending.filterIsInstance<PendingInteraction.HarnessApproval>().firstOrNull()?.let { return@withTimeout it }
                     delay(10)
                 }
                 error("unreachable")
@@ -224,11 +224,11 @@ val McpAcpTest by testSuite(testConfig = TestConfig.testScope(false)) {
             client.call(Api.Stop, StopParams(session.id))
             phase(ExecutionPhase.Idle)
             assertTrue(server.harness.log.pending(session.id).none { it.id == cancelled.id })
-            assertTrue(client.call(Api.ExecutionSnapshot, ExecutionRef(session.id.value)).pending.none { it.id == cancelled.id })
+            assertTrue(client.call(ExecutionOperations.Snapshot, ExecutionRef(session.id.value)).pending.none { it.id == cancelled.id })
             assertFalse(server.harness.approvals.respond(cancelled.id, ApprovalDecision.AllowOnce))
             client.call(Api.Send, SendParams(agent, session.id, "disconnect"))
             phase(ExecutionPhase.Lost)
-            client.call(Api.ResumeExecution, ExecutionRef(session.id.value))
+            client.call(ExecutionOperations.Resume, ExecutionRef(session.id.value))
             client.call(Api.Send, SendParams(agent, session.id, "resume"))
             val approval = pending()
             assertTrue(client.call(Api.Respond, RespondParams(session.id, approval.id, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))))

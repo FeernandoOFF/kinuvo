@@ -46,8 +46,8 @@ private class Source(val server: TestServer, val directory: java.io.File, val ho
         val gate = snapshots
         val routes = object : Routes by table {
             override suspend fun dispatch(call: Call, request: Frame.Request): Frame.Response {
-                if (request.method == Api.RemoteExecution.name) {
-                    val input = ProtocolJson.decodeFromJsonElement(Api.RemoteExecution.params, request.params)
+                if (request.method == ExecutionOperations.CallRemote.name) {
+                    val input = ProtocolJson.decodeFromJsonElement(ExecutionOperations.CallRemote.params, request.params)
                     if (input.action == "send") sends += input.text
                     if (input.action == "snapshot") gate.before()
                     val response = table.dispatch(call, request)
@@ -62,7 +62,7 @@ private class Source(val server: TestServer, val directory: java.io.File, val ho
         runtime.start(schedule = false)
         url = "ws://127.0.0.1:${listener.start("127.0.0.1", emptyList())}/ws"
         manager = KinuvoClient(url, "manager", pairingCode = auth.pairing(false, true)!!.code).also { it.connect() }
-        token = manager.call(Api.GrantExecution, ExposureGrant("link", setOf(AgentId("src"))))
+        token = manager.call(ExecutionOperations.Grant, ExposureGrant("link", setOf(AgentId("src"))))
     }
 
     override fun close() { runCatching { manager.close() }; runBlocking { listener.stop(); runtime.close() }; server.close(); directory.deleteRecursively() }
@@ -174,7 +174,7 @@ val RemotePortedTest by testSuite(testConfig = TestConfig.testScope(false)) {
         val receiving = Receiving(scope)
         val session = src.open(receiving)
         try {
-            src.manager.call(Api.RevokeExecution, ExecutionRef("link"))
+            src.manager.call(ExecutionOperations.Revoke, ExecutionRef("link"))
             receiving.until { events -> events.any { it is HarnessEvent.Lost } }
             delay(500)
             val lane = receiving.lane()
@@ -191,7 +191,7 @@ val RemotePortedTest by testSuite(testConfig = TestConfig.testScope(false)) {
         receiving.failOn = { if (it is AgentEvent.ExecutionPhaseChanged && it.phase == ExecutionPhase.Lost) IllegalStateException("sink failed") else null }
         val session = src.open(receiving)
         try {
-            src.manager.call(Api.RevokeExecution, ExecutionRef("link"))
+            src.manager.call(ExecutionOperations.Revoke, ExecutionRef("link"))
             receiving.until { events -> events.any { it is HarnessEvent.Lost } }
             delay(300)
             assertEquals(1, receiving.lane().count { it is HarnessEvent.Lost })

@@ -35,11 +35,11 @@ val ExecutionEventAccessTest by testSuite(testConfig = TestConfig.testScope(fals
                     val restricted = KinuvoClient("ws://127.0.0.1:$port/ws", "device", pairingCode = server.auth.pairing(false, false)!!.code)
                     device = restricted
                     restricted.connect()
-                    assertFails { restricted.call(Api.ExecutionCatalog, Unit) }
+                    assertFails { restricted.call(ExecutionOperations.Catalog, Unit) }
                     supervisorScope {
                         val allowed = async(start = CoroutineStart.UNDISPATCHED) { admin.events(Api.ExecutionCatalogChanged).first() }
                         val forbidden = async(start = CoroutineStart.UNDISPATCHED) { restricted.events(Api.ExecutionCatalogChanged).first() }
-                        admin.call(Api.SaveHarnessConnection, HarnessConnection("private", "Private", ExecutionConnection.Acp(listOf("private-command", "private-argument"))))
+                        admin.call(ExecutionOperations.SaveConnection, HarnessConnection("private", "Private", ExecutionConnection.Acp(listOf("private-command", "private-argument"))))
                         assertEquals("private", withTimeout(5_000) { allowed.await() }.connections.single().config.id)
                         assertNull(withTimeoutOrNull(200) { forbidden.await() })
                         forbidden.cancelAndJoin()

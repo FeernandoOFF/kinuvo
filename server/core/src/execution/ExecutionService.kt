@@ -10,11 +10,15 @@ import kinuvo.protocol.execution.*
 import kinuvo.protocol.session.*
 import kinuvo.server.Admin
 import kinuvo.server.AgentRuntime
+import arrow.core.getOrElse
 import arrow.core.raise.Raise
+import arrow.core.raise.context.either
 import arrow.core.raise.context.ensure
 import arrow.core.raise.context.raise
+import kinuvo.protocol.WireErrorCode
 import kinuvo.server.AccessError
-import kinuvo.server.ExecutionError
+import kinuvo.server.ServerError
+import kinuvo.server.ServerException
 import kinuvo.server.SessionError
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
@@ -67,13 +71,61 @@ class ExecutionService internal constructor(
 
     suspend fun catalog() = registry.catalog()
 
-    context(_: Raise<SessionError>)
-    suspend fun resume(id: String) = management.withLock { external.resume(SessionId(id)) }.also { dispatch.deliver(SessionId(id)) }
+    context(_: Raise<ExecutionError>)
+    suspend fun resume(id: String): ExecutionSnapshot {
+        val session = ownedSession(id)
+        return guarded { mapped { management.withLock { external.resume(session) } } }.also { dispatch.deliver(session) }
+    }
 
-    suspend fun closeExecution(id: String) = management.withLock { external.closeExecution(SessionId(id)) }
+    context(_: Raise<ExecutionError>)
+    suspend fun closeExecution(id: String) {
+        val session = ownedSession(id)
+        guarded { management.withLock { external.closeExecution(session) } }
+    }
 
-    context(_: Raise<SessionError>, _: Raise<AgentError>)
-    suspend fun snapshot(id: String) = dispatch.snapshot(SessionId(id))
+    context(_: Raise<ExecutionError>)
+    suspend fun snapshot(id: String): ExecutionSnapshot = mapped { dispatch.snapshot(SessionId(id)) }
+
+    context(_: Raise<ExecutionError>)
+    private suspend fun ownedSession(id: String) = SessionId(id).also { if (!external.owns(it)) raise(ExecutionError.NotFound("Unknown Session")) }
+
+    /** Another family's failure, such as a Session or Agent that isn't there, keeps its code and message. */
+    context(_: Raise<ExecutionError>)
+    private inline fun <A> mapped(block: context(Raise<ServerError>) () -> A): A = either(block).getOrElse { raise(it.asExecution()) }
+
+    private fun ServerError.asExecution(): ExecutionError = this as? ExecutionError ?: when (code) {
+        WireErrorCode.InvalidParams -> ExecutionError.Invalid(message)
+        WireErrorCode.NotFound -> ExecutionError.NotFound(message)
+        WireErrorCode.Conflict -> ExecutionError.Conflict(message)
+        else -> ExecutionError.Failed(message)
+    }
+
+    /** Failures a caller should see: a `require` is [ExecutionError.Invalid], a `check` is [ExecutionError.Failed]; anything else is unexpected. */
+    context(_: Raise<ExecutionError>)
+    private inline fun <A> guarded(block: () -> A): A = try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: ServerException) {
+        raise(e.error.asExecution())
+    } catch (e: IllegalArgumentException) {
+        raise(ExecutionError.Invalid(e.message ?: "Invalid request"))
+    } catch (e: IllegalStateException) {
+        raise(ExecutionError.Failed(e.message ?: "The request failed"))
+    }
+
+    /** [guarded] for a call that reaches another Server, where any failure to do so is [ExecutionError.Failed]. */
+    context(_: Raise<ExecutionError>)
+    private suspend inline fun <A> reaching(block: () -> A): A = try {
+        guarded(block)
+    } catch (e: TimeoutCancellationException) {
+        currentCoroutineContext().ensureActive()
+        raise(ExecutionError.Failed("The other Server did not answer in time"))
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        raise(ExecutionError.Failed(e.message ?: "The other Server is unreachable"))
+    }
 
     /** Deciding any Approval takes management access, however the answer is shaped. */
     context(_: Raise<AccessError>)
@@ -87,10 +139,11 @@ class ExecutionService internal constructor(
         return dispatch.answer(answer.copy(answeredBy = deviceId))
     }
 
-    suspend fun grant(grant: ExposureGrant): String {
+    context(_: Raise<ExecutionError>)
+    suspend fun grant(grant: ExposureGrant): String = guarded {
         require(grant.agentIds.all { id -> if (registry.registration(id) != null) registry.configured(id).connection !is ExecutionConnection.Remote else harness.store.agents().any { it.id == id } }) { "Only installed source execution Agents may be exposed" }
         val phone = remoteLinks.grant(grant.id)?.phone
-        return remoteLinks.grant(grant).also { invites.forget(grant.id, phone) }
+        remoteLinks.grant(grant).also { invites.forget(grant.id, phone) }
     }
 
     fun grants() = remoteLinks.grants()
@@ -110,7 +163,8 @@ class ExecutionService internal constructor(
     /** A private-tunnel invite for the link code [id], which one Server can use to link this one without an address. */
     context(_: Raise<ExecutionError>)
     fun invite(id: String): ExposureInvite {
-        if (remoteLinks.grant(id)?.phone != null) raise(ExecutionError.AlreadyLinked)
+        val grant = remoteLinks.grant(id) ?: raise(ExecutionError.NotFound("Link code not found"))
+        if (grant.phone != null) raise(ExecutionError.AlreadyLinked)
         if (!invites.available) raise(ExecutionError.TunnelOff)
         return invites.invite(id) ?: raise(ExecutionError.TunnelOff)
     }
@@ -127,28 +181,28 @@ class ExecutionService internal constructor(
             if (connections.any { external.inUse(it.config.id) }) raise(ExecutionError.ConnectionInUse)
         }
         management.withLock { ensureFree() }
-        val tunnel = remote.join(join.invite, serverName)
-        management.withLock { ensureFree(); remoteLinks.saveTunnel(join.id, tunnel.link, tunnel.token) }
+        val tunnel = reaching { remote.join(join.invite, serverName) }
+        management.withLock { ensureFree(); guarded { remoteLinks.saveTunnel(join.id, tunnel.link, tunnel.token) } }
     }
 
     context(_: Raise<ExecutionError>)
     suspend fun saveRemoteLink(link: SaveRemoteLink) = management.withLock {
         val connections = registry.catalog().connections.filter { (it.config.connection as? ExecutionConnection.Remote)?.serverId == link.id }
         if (connections.any { external.inUse(it.config.id) }) raise(ExecutionError.ConnectionInUse)
-        remoteLinks.save(link)
+        guarded { remoteLinks.save(link) }
     }
 
     context(_: Raise<ExecutionError>)
-    suspend fun discoverRemote(id: String) = (remote ?: raise(ExecutionError.NoRemoteServers)).discover(id)
+    suspend fun discoverRemote(id: String) = (remote ?: raise(ExecutionError.NoRemoteServers)).let { reaching { it.discover(id) } }
 
     context(_: Raise<ExecutionError>)
-    suspend fun remoteExecution(token: String, call: RemoteExecutionCall) = gateway.call(token, call)
+    suspend fun remoteExecution(token: String, call: RemoteExecutionCall) = guarded { gateway.call(token, call) }
 
     context(_: Raise<ExecutionError>)
     suspend fun saveConnection(config: HarnessConnection): HarnessConnectionStatus {
         val saved = management.withLock {
             if (external.inUse(config.id)) raise(ExecutionError.ConnectionInUse)
-            registry.save(config).also { catalogChanged() }
+            guarded { registry.save(config) }.also { catalogChanged() }
         }
         if (config.connection !is ExecutionConnection.Remote) return saved
         val probe = checkHarness(config)
@@ -158,7 +212,7 @@ class ExecutionService internal constructor(
     context(_: Raise<ExecutionError>)
     suspend fun deleteConnection(id: String) = management.withLock {
         if (external.inUse(id)) raise(ExecutionError.ConnectionInUse)
-        registry.removeConnection(id).also { catalogChanged() }
+        guarded { registry.removeConnection(id) }.also { catalogChanged() }
     }
 
     context(_: Raise<ExecutionError>)
@@ -166,7 +220,7 @@ class ExecutionService internal constructor(
         val existing = registry.registration(registration.id)
         if (existing != null && external.agentInUse(existing.id)) raise(ExecutionError.AgentInUse)
         if (harness.store.agents().any { it.id == registration.id }) raise(ExecutionError.NativeAgentId)
-        registry.register(registration).also { external.restore(it.id); catalogChanged() }
+        guarded { registry.register(registration) }.also { external.restore(it.id); catalogChanged() }
     }
 
     context(_: Raise<ExecutionError>)

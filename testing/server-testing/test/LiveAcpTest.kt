@@ -1,5 +1,6 @@
 package kinuvo.testing.server
 
+import kinuvo.protocol.execution.ExecutionOperations
 import kinuvo.sources.system
 import kinuvo.sources.Sources
 import de.infix.testBalloon.framework.core.testSuite
@@ -65,8 +66,8 @@ val LiveAcpTest by testSuite(testConfig = TestConfig.onlyIfEnv("KINUVO_LIVE_ACP"
             try {
                 return withContext(Dispatchers.Default) {
                     val client = server.client().also { it.connect() }
-                    client.call(Api.SaveHarnessConnection, harness.connection)
-                    client.call(Api.RegisterExternalAgent, AgentRegistration(agent, harness.name, harness.id, cwd = workspace))
+                    client.call(ExecutionOperations.SaveConnection, harness.connection)
+                    client.call(ExecutionOperations.SaveAgent, AgentRegistration(agent, harness.name, harness.id, cwd = workspace))
                     Live(server, client, agent)
                 }
             } catch (e: Throwable) { server.close(); throw e }
@@ -121,7 +122,7 @@ val LiveAcpTest by testSuite(testConfig = TestConfig.onlyIfEnv("KINUVO_LIVE_ACP"
                     assertEquals(RunEndOutcome.Completed, live.turn(session, "Remember the word kiwi. Reply with ok.").outcome)
                 }
                 restart().use { again ->
-                    again.client.call(Api.ResumeExecution, ExecutionRef(session.value))
+                    again.client.call(ExecutionOperations.Resume, ExecutionRef(session.value))
                     assertEquals(RunEndOutcome.Completed, again.turn(session, "Which word did I ask you to remember? Reply with that word only.", count = 2).outcome)
                     val reply = again.history(session).filterIsInstance<SessionEntry.AssistantMessage>().last().text
                     assertTrue("kiwi" in reply.lowercase(), reply)

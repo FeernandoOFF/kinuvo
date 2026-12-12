@@ -50,9 +50,6 @@ class RouteBuilder internal constructor() {
     /** A route any paired Device may call. */
     fun <P, R> device(method: Method<P, R>, ordered: Boolean = false, handler: suspend context(Raise<ServerError>) Call.(P) -> R) = route(method, Requirement.all(setOf(Capability.Device)), ordered, handler)
 
-    /** A route only another Server's execution link may call. */
-    fun <P, R> linked(method: Method<P, R>, ordered: Boolean = false, handler: suspend context(Raise<ServerError>) Call.(P) -> R) = route(method, Requirement.all(setOf(Capability.Link)), ordered, handler)
-
     /** A route a paired Device or an execution link may call. */
     fun <P, R> deviceOrLinked(method: Method<P, R>, ordered: Boolean = false, handler: suspend context(Raise<ServerError>) Call.(P) -> R) = route(method, Requirement.DeviceOrLink, ordered, handler)
 

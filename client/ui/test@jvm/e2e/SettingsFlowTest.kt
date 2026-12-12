@@ -1,5 +1,6 @@
 package kinuvo.ui.e2e
 
+import kinuvo.protocol.execution.ExecutionOperations
 import kinuvo.protocol.agent.AgentOperations
 import kinuvo.protocol.skill.SkillOperations
 import kinuvo.protocol.provider.ProviderOperations
@@ -223,7 +224,7 @@ val SettingsFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertTrue(server.spy.params(SkillOperations.Save).single().content.contains("Saved instructions"))
                     requestsAtLeast(AgentOperations.ServerRules)
                     requestsAtLeast(ProviderOperations.List)
-                    requestsAtLeast(Api.ExecutionCatalog)
+                    requestsAtLeast(ExecutionOperations.Catalog)
                     requestsAtLeast(ProviderOperations.DiscoverEndpoint)
                     assertEquals("http://localhost:1234/v1", models.discovered.single().baseUrl)
                 }
