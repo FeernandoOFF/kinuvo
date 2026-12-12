@@ -1,39 +1,41 @@
 package kinuvo.plugins.firecrawl
 
-import kinuvo.server.plugin.ServerPlugin
-import kinuvo.server.plugin.PluginHost
 import kinuvo.server.plugin.SearchRegion
 import kinuvo.server.plugin.WebResult
-import kinuvo.server.plugin.WebSearch
-import kinuvo.server.plugin.WebSearchProvider
-import kinuvo.protocol.capability.*
+import kinuvo.server.plugin.format2.*
+import kinuvo.protocol.service.ServiceKind
 import kinuvo.protocol.plugin.*
 import kinuvo.protocol.settings.*
 import kotlinx.serialization.json.*
 
-class FirecrawlPlugin : ServerPlugin {
-    override val definition = PluginDefinition("kinuvo.firecrawl", "Firecrawl")
-    override val webSearch = listOf(object : WebSearchProvider {
-        override val id = "firecrawl"
-        override val name = "Firecrawl"
-        override val settings = SettingsSchema(listOf(
+class FirecrawlPlugin : Plugin {
+    override val manifest = Manifest(
+        PluginDefinition("kinuvo.firecrawl", "Firecrawl"),
+        listOf(Contribution.Service(ServiceKind.Search, "firecrawl", "Firecrawl")),
+        SettingsSchema(listOf(
             SettingsField("country", "Country", description = "ISO country code; overrides the Server time zone."),
             SettingsField("location", "Location", description = "City and country; overrides the Server time zone."),
             SettingsField("apiKey", "API key", description = "From firecrawl.dev → API keys.", placeholder = "fc-…", required = true, sensitive = true),
             SettingsField("url", "Server URL", SettingsFieldType.Url, "Only for a self-hosted Firecrawl.", defaultValue = Firecrawl.DEFAULT_URL),
-        ))
-        override val hostAccess = PluginAccess(network = setOf("url"), secrets = setOf("apiKey"))
-        override fun configured(options: Map<String, String>, host: PluginHost): WebSearch {
-            checkOptions(options)
-            return Firecrawl(host, options["country"], options["location"])
+        )),
+        PluginAccess(network = setOf("url"), secrets = setOf("apiKey")),
+    )
+
+    override suspend fun handle(message: Envelope, call: Call) = message.answer { payload ->
+        when (payload) {
+            is Lifecycle -> Done
+            is Search -> SearchResults(firecrawl(call, payload.settings).search(payload.query, payload.limit, payload.news, payload.region))
+            is ReadPage -> Page(firecrawl(call, payload.settings).read(payload.url))
+            else -> error("Firecrawl can't handle ${payload::class.simpleName}")
         }
-    })
-    override val manifest get() = super.manifest.copy(discoversTools = false)
+    }
+
+    private fun firecrawl(call: Call, settings: Map<String, String>) = Firecrawl(Ports(call), settings["country"], settings["location"])
 }
 
 /** Search and page extraction through host-bound HTTP and credentials. */
-class Firecrawl(private val host: PluginHost, private val country: String? = null, private val location: String? = null) : WebSearch {
-    override suspend fun search(query: String, limit: Int, news: Boolean, region: SearchRegion?): List<WebResult> {
+class Firecrawl(private val ports: Ports, private val country: String? = null, private val location: String? = null) {
+    suspend fun search(query: String, limit: Int, news: Boolean, region: SearchRegion? = null): List<WebResult> {
         val source = if (news) "news" else "web"
         val data = call("search", buildJsonObject {
             put("query", query)
@@ -47,7 +49,7 @@ class Firecrawl(private val host: PluginHost, private val country: String? = nul
         }
     }
 
-    override suspend fun read(url: String): String? {
+    suspend fun read(url: String): String? {
         val data = call("scrape", buildJsonObject {
             put("url", url)
             putJsonArray("formats") { add("markdown") }
@@ -61,8 +63,9 @@ class Firecrawl(private val host: PluginHost, private val country: String? = nul
     }
 
     private suspend fun call(endpoint: String, body: JsonObject): JsonObject? {
-        val res = host.http(PluginHttpRequest(URL, listOf("v2", endpoint), "POST",
-            headers = mapOf("Authorization" to "Bearer ${host.secret(KEY)}", "Content-Type" to "application/json"), body = body.toString()))
+        val key = checkNotNull(ports.secret(KEY)) { "Set an API key" }
+        val res = ports.http(PluginHttpRequest(URL, listOf("v2", endpoint), "POST",
+            headers = mapOf("Authorization" to "Bearer $key", "Content-Type" to "application/json"), body = body.toString()))
         val text = res.body
         val json = runCatching { Json.parseToJsonElement(text).jsonObject }.getOrNull()
         if (res.status !in 200..299 || json?.get("success")?.jsonPrimitive?.booleanOrNull == false) {

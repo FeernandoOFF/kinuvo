@@ -17,9 +17,8 @@ import kinuvo.server.plugin.ServerPlugin
 import kinuvo.server.plugin.McpManagement
 import kinuvo.server.store.saveServiceConfig
 import kinuvo.server.plugin.Notification
-import kinuvo.server.plugin.NotificationProvider
+import kinuvo.server.plugin.format2.*
 import kinuvo.server.store.serviceConfig
-import kinuvo.server.plugin.Notifier
 import kinuvo.protocol.*
 import kinuvo.protocol.agent.*
 import kinuvo.protocol.approval.*
@@ -55,12 +54,14 @@ private class NotificationsTestFixture {
 
     val home = temporaryDirectories.create("harness-notify").toFile()
     val sent = Channel<Notification>(Channel.UNLIMITED)
-    inner class ProviderFixture : NotificationProvider  {
-        override val id = "test"
-        override val settings = SettingsSchema(listOf(SettingsField("token", "Token", sensitive = true), SettingsField("topic", "Topic")))
-        override fun configured(options: Map<String, String>, host: kinuvo.server.plugin.PluginHost) = Notifier { sent.send(it) }
+    inner class NotifierFixture(id: String) : Plugin {
+        override val manifest = Manifest(PluginDefinition(id, "Test"), listOf(Contribution.Service(ServiceKind.Notifications, "test")),
+            SettingsSchema(listOf(SettingsField("token", "Token", sensitive = true), SettingsField("topic", "Topic"))), PluginAccess(secrets = setOf("token")))
+        override suspend fun handle(message: Envelope, call: Call) = message.answer { payload ->
+            if (payload is Notify) sent.send(payload.notification)
+            Done
+        }
     }
-    val provider = ProviderFixture()
 }
 
 val NotificationsTest by testSuite(testConfig = TestConfig.testScope(false)) {
@@ -70,12 +71,11 @@ val NotificationsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 var signInNeeded: (suspend (AgentId, String) -> Unit)? = null
                 val plugin = object : ServerPlugin {
                     override val definition = kinuvo.protocol.plugin.PluginDefinition("test.notificationstest.1", "Test")
-                    override val notifications = listOf(provider)
                     override val mcp = object : McpManagement by McpManagement.Unavailable {
                         override fun onSignInNeeded(listener: suspend (agentId: AgentId, server: String) -> Unit) { signInNeeded = listener }
                     }
                 }
-                val harness = JvmAgentRuntime(Path(home.path), providers = ModelProviders.of(CodexProvider(CodexAuth(systemSources, PrivateFile(Path(home.path, "none.json"))))), plugins = listOf(plugin), sources = systemSources)
+                val harness = JvmAgentRuntime(Path(home.path), providers = ModelProviders.of(CodexProvider(CodexAuth(systemSources, PrivateFile(Path(home.path, "none.json"))))), plugins = listOf(plugin), inProcess = listOf(NotifierFixture("test.notificationstest.notifier")), sources = systemSources)
                 harness.files.saveServiceConfig(ServiceKind.Notifications, ServiceSettings("test", emptyMap()))
                 val server = JvmServerHost(harness)
                 server.start("127.0.0.1", 0, schedule = false)
@@ -91,10 +91,8 @@ val NotificationsTest by testSuite(testConfig = TestConfig.testScope(false)) {
         test("notifies when no client in the foreground watches") {
             with(it) {
                 val model = scriptedModel { _, _ -> flowOf(StreamFrame.TextDelta("All done"), StreamFrame.End()) }
-                val plugin = object : ServerPlugin {
-                    override val definition = kinuvo.protocol.plugin.PluginDefinition("test.notificationstest.2", "Test")
-                    override val notifications = listOf(provider) }
-                val harness = JvmAgentRuntime(Path(home.path), providers = ModelProviders.of(CodexProvider(CodexAuth(systemSources, PrivateFile(Path(home.path, "none.json"))))), modelFactory = { model }, plugins = listOf(plugin), sources = systemSources)
+                val plugin = NotifierFixture("test.notificationstest.2")
+                val harness = JvmAgentRuntime(Path(home.path), providers = ModelProviders.of(CodexProvider(CodexAuth(systemSources, PrivateFile(Path(home.path, "none.json"))))), modelFactory = { model }, plugins = emptyList(), inProcess = listOf(plugin), sources = systemSources)
                 val server = JvmServerHost(harness)
                 val port = server.start("127.0.0.1", 0, schedule = false)
                 val phone = KinuvoClient("http://127.0.0.1:$port", "phone", server.auth.sessionToken(), timeZone = "UTC")
@@ -143,10 +141,8 @@ val NotificationsTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
         test("a routine run in the users session is not told as a reply") {
             with(it) {
-                val plugin = object : ServerPlugin {
-                    override val definition = kinuvo.protocol.plugin.PluginDefinition("test.notificationstest.3", "Test")
-                    override val notifications = listOf(provider) }
-                val harness = JvmAgentRuntime(Path(home.path), providers = ModelProviders.of(CodexProvider(CodexAuth(systemSources, PrivateFile(Path(home.path, "none.json"))))), plugins = listOf(plugin), sources = systemSources)
+                val plugin = NotifierFixture("test.notificationstest.3")
+                val harness = JvmAgentRuntime(Path(home.path), providers = ModelProviders.of(CodexProvider(CodexAuth(systemSources, PrivateFile(Path(home.path, "none.json"))))), plugins = emptyList(), inProcess = listOf(plugin), sources = systemSources)
                 harness.saveServiceOrThrow(ServiceKind.Notifications, ServiceSettings("test"))
                 val agent = harness.store.agents().single()
                 val session = harness.newSession(agent).id

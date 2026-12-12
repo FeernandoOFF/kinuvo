@@ -7,11 +7,6 @@ import kinuvo.protocol.session.SessionId
 import kotlinx.serialization.Serializable
 
 /** A way to reach the user when no client is watching, e.g. ntfy now, APNs later; set up in `config.yaml`. */
-interface NotificationProvider : ConfigurableProvider {
-    /** The provider with [options], whose values may hold `${…}` references; fails when a required one is missing. */
-    fun configured(options: Map<String, String>, host: PluginHost): Notifier
-}
-
 fun interface Notifier {
     suspend fun send(notification: Notification)
 }

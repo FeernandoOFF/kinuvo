@@ -13,6 +13,7 @@ import kinuvo.plugins.mcp.McpPlugin
 import kinuvo.plugins.ntfy.NtfyPlugin
 import kinuvo.plugins.todoist.TodoistPlugin
 import kinuvo.server.plugin.ServerPlugin
+import kinuvo.server.plugin.format2.Plugin
 import kinuvo.server.plugin.Keychain
 import kinuvo.server.plugin.ProviderKeys
 import kinuvo.server.providers.ModelProviders
@@ -24,7 +25,10 @@ import kinuvo.providers.koog.compatibleProviders
 import kinuvo.protocol.session.Attachment
 
 /** The plugins every phone's Server includes besides its platform's model providers. */
-internal fun sharedPlugins(files: AgentFiles, sources: Sources, mcpKeychain: Keychain? = Keychain.system("kinuvo", "mcp-oauth")) = listOf(McpPlugin(files, sources, keychain = mcpKeychain), FirecrawlPlugin(), NtfyPlugin(), TodoistPlugin(sources), CalDavPlugin(sources), ExecutorPlugin(sources), AnytypePlugin(files))
+internal fun sharedPlugins(files: AgentFiles, sources: Sources, mcpKeychain: Keychain? = Keychain.system("kinuvo", "mcp-oauth")) = listOf(McpPlugin(files, sources, keychain = mcpKeychain), TodoistPlugin(sources), CalDavPlugin(sources), ExecutorPlugin(sources), AnytypePlugin(files))
+
+/** The format-2 plugins every host runs in process. */
+fun sharedInProcessPlugins(): List<Plugin> = listOf(FirecrawlPlugin(), NtfyPlugin())
 
 /** Codex, OpenAI and the custom endpoints: the providers every host offers, which read attachments through [attachments]. */
 fun sharedProviders(files: AgentFiles, keys: ProviderKeys, codexAuth: CodexAuth, attachments: (Attachment) -> ByteArray): ModelProviders<ModelSource> {
@@ -35,5 +39,5 @@ fun sharedProviders(files: AgentFiles, keys: ProviderKeys, codexAuth: CodexAuth,
 /** The API keys phones' providers keep: in the platform's keychain when the app set one up, else in private files. */
 internal fun embeddedKeys(files: AgentFiles) = ProviderKeys(files, Secrets()) { Keychain.system("kinuvo", it) }
 
-/** What a phone's Server runs with: [plugins], including its model providers' admins, and the [modelSources] it registers with the built-in harness. */
-class EmbeddedPlugins(val plugins: List<ServerPlugin>, val modelSources: () -> List<ModelSource>)
+/** What a phone's Server runs with: [plugins], including its model providers' admins, the format-2 plugins it runs [inProcess], and the [modelSources] it registers with the built-in harness. */
+class EmbeddedPlugins(val plugins: List<ServerPlugin>, val modelSources: () -> List<ModelSource>, val inProcess: List<Plugin> = sharedInProcessPlugins())
