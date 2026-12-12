@@ -18,6 +18,8 @@ import kinuvo.testing.fixedSources
 import kinuvo.server.plugin.exists
 import kinuvo.server.inMemoryDatabase
 import kinuvo.server.storage.SessionCommitConflict
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.io.files.Path
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -131,6 +133,21 @@ val RoomSessionsTest by testSuite(testConfig = TestConfig.testScope(true)) {
             assertEquals(first.id.value.dropLast(4) + "9abc", third.id.value)
             assertEquals(setOf(second.id, third.id), store.sessions(home.agent.id).map { it.id }.toSet())
             assertEquals(listOf(first.id), store.sessions(other.id).map { it.id })
+        }
+    }
+
+    test("concurrent creates that draw the same id get different Sessions") {
+        with(testScope) {
+            val home = TestHome()
+            val database = inMemoryDatabase(Path("unused"))
+            fun sessions() = RoomSessions(database, fixedSources().copy(random = object : Random() {
+                val suffixes = ArrayDeque(listOf(0x1234, 0x5678))
+                override fun nextBits(bitCount: Int) = 0
+                override fun nextInt(from: Int, until: Int) = suffixes.removeFirst()
+            }, clock = clockOf { 1_700_000_000_000L }))
+            val created = listOf(sessions(), sessions()).map { async { it.createSession(home.agent.id, "instructions") } }.awaitAll()
+            assertEquals(2, created.map { it.id }.toSet().size)
+            created.forEach { assertEquals(1, sessions().entries(home.agent.id, it.id).size) }
         }
     }
 

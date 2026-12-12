@@ -57,6 +57,14 @@ class SessionLogStore internal constructor(private val room: KinuvoRoomDatabase)
         added
     }
 
+    /** Creates [sessionId] for [agentId] with [entries] in one transaction; false, writing nothing, when the id is already taken. */
+    suspend fun create(agentId: AgentId, sessionId: SessionId, entries: List<SessionEntry>): Boolean = write {
+        if (summary(sessionId) != null) return@write false
+        log.append(entries.mapIndexed { index, entry -> row(sessionId, index.toLong(), entry) })
+        summaries.put(summaryRow(agentId, sessionId, entries.fold(SessionProjection()) { projection, entry -> projection + entry }))
+        true
+    }
+
     /** Discards the entries at [positions] with one tombstone and recomputes the Session's projection from what remains. */
     suspend fun discard(agentId: AgentId, sessionId: SessionId, positions: Set<Int>, at: Long) = write {
         owned(agentId, sessionId) ?: return@write

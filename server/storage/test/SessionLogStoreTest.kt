@@ -14,6 +14,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -63,6 +64,16 @@ val SessionLogStoreTest by testSuite(testConfig = TestConfig.testScope(true)) {
         testScope.store { store ->
             assertEquals(emptyList(), store.append(agent, session, emptyList(), reconcile = true))
             assertNull(store.summary(session))
+        }
+    }
+
+    test("creating a Session whose id is taken writes nothing") {
+        testScope.store { store ->
+            assertTrue(store.create(agent, session, listOf(user("first"))))
+            assertFalse(store.create(agent, session, listOf(user("second"))))
+            assertFalse(store.create(AgentId("other"), session, listOf(user("third"))))
+            assertEquals(listOf(user("first")), store.entries(session))
+            assertEquals(agent, store.summary(session)?.agentId)
         }
     }
 

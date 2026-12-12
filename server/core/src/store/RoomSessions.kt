@@ -42,8 +42,8 @@ class RoomSessions(
         validateOwnerId(agentId)
         val now = Instant.fromEpochMilliseconds(clock()).toLocalDateTime(sources.timeZone())
         val prefix = ID_FORMAT.format(now) + "-"
-        val id = SessionId(generateSequence { prefix + sources.random.nextInt(0x1000, 0xffff).toString(16) }.map(::SessionId).first { log.summary(it) == null }.value)
-        log.append(agentId, id, listOf(SessionEntry.Started(instructions, routine, writtenAt = clock())))
+        val started = listOf(SessionEntry.Started(instructions, routine, writtenAt = clock()))
+        val id = generateSequence { SessionId(prefix + sources.random.nextInt(0x1000, 0xffff).toString(16)) }.first { log.create(agentId, it, started) }
         return SessionInfo(id, agentId, routine?.name ?: NEW_TITLE, routine = routine, createdAt = createdAt(id))
     }
 
@@ -64,9 +64,8 @@ class RoomSessions(
 
     override suspend fun deleteSession(agentId: AgentId, sessionId: SessionId) {
         validateIds(agentId, sessionId)
-        val hidden = log.summary(sessionId)?.projection?.details?.hidden == true
+        if (log.summary(sessionId)?.projection?.details?.hidden == true) archive?.delete(agentId, sessionId)
         log.delete(agentId, sessionId)
-        if (hidden) archive?.delete(agentId, sessionId)
     }
 
     override suspend fun tombstone(agentId: AgentId, sessionId: SessionId, positions: Set<Int>, at: Long) {
