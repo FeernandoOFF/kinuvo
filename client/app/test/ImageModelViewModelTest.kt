@@ -2,6 +2,7 @@
 
 package kinuvo.app
 
+import kinuvo.protocol.device.DeviceOperations
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -41,7 +42,7 @@ val ImageModelViewModelTest by testSuite(testConfig = TestConfig.testScope(false
                     val request = frame as Frame.Request
                     val payload = when (request.method) {
                         "connect" -> ProtocolJson.encodeToJsonElement(ConnectResult("token", "Server", capabilities = ServerCapabilities("server"), management = true))
-                        Api.Presence.name -> buildJsonObject {}
+                        DeviceOperations.Presence.name -> buildJsonObject {}
                         Api.Models.name -> ProtocolJson.encodeToJsonElement(ModelsCatalog(listOf(ProviderModels("openai", "OpenAI", listOf(ModelInfo(ref.model, output = listOf("image")))))))
                         Api.Providers.name -> JsonArray(emptyList())
                         Api.ImageModel.name -> ProtocolJson.encodeToJsonElement(saved)

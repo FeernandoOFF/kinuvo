@@ -2,6 +2,7 @@
 
 package kinuvo.app
 
+import kinuvo.protocol.device.DeviceOperations
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -49,7 +50,7 @@ val ArtifactDeckSyncTest by testSuite(testConfig = TestConfig.testScope(false)) 
                             val request = frame as Frame.Request
                             val payload = when (request.method) {
                                 "connect" -> ProtocolJson.encodeToJsonElement(ConnectResult("token", "Server", capabilities = ServerCapabilities("server"), management = true))
-                                Api.Presence.name -> buildJsonObject {}
+                                DeviceOperations.Presence.name -> buildJsonObject {}
                                 ArtifactOperations.List.name -> ProtocolJson.encodeToJsonElement(listOf(info))
                                 ArtifactOperations.Get.name -> ProtocolJson.encodeToJsonElement(ArtifactData(info, "<p/>"))
                                 ArtifactOperations.WatchState.name -> { watched += ProtocolJson.decodeFromJsonElement<ArtifactRef>(request.params).id; ProtocolJson.encodeToJsonElement(ArtifactState("deck", latest)) }

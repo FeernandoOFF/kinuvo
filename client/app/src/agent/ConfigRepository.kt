@@ -151,9 +151,9 @@ class ConfigRepository(internal val connection: ConnectedServer) : ServerBound {
     suspend fun saveKnowledge(settings: KnowledgeSettings) = call { it.call(KnowledgeOperations.SaveSettings, settings) }
     suspend fun testKnowledge(settings: KnowledgeSettings) = call { it.call(KnowledgeOperations.Test, settings) }
 
-    suspend fun service(kind: ServiceKind) = call { it.call(Api.Service, ServiceRef(kind)) }
-    suspend fun saveService(params: SaveServiceParams) = call { it.call(Api.SaveService, params) }
-    suspend fun testService(params: TestServiceParams) = call { it.call(Api.TestService, params) }
+    suspend fun service(kind: ServiceKind) = call { it.call(ServiceOperations.Settings, ServiceRef(kind)) }
+    suspend fun saveService(params: SaveServiceParams) = call { it.call(ServiceOperations.Save, params) }
+    suspend fun testService(params: TestServiceParams) = call { it.call(ServiceOperations.Test, params) }
 
     suspend fun signInProvider(id: String, redirectUri: String, anotherAccount: Boolean = false, requestConsent: Boolean = false) = call { it.call(Api.SignInProvider, ProviderSignInParams(id, redirectUri, anotherAccount, requestConsent)) }
     suspend fun cancelProviderSignIn(id: String) = call { it.call(Api.CancelProviderSignIn, ProviderRef(id)) }

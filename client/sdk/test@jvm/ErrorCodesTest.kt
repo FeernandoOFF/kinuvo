@@ -1,5 +1,6 @@
 package kinuvo.client
 
+import kinuvo.protocol.device.DeviceOperations
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -29,7 +30,7 @@ private class ErrorCodesTestFixture {
                 val reply = when (request.method) {
                     Api.Connect.name -> connectError?.let { Frame.Response(request.id, false, error = it) }
                         ?: Frame.Response(request.id, true, ProtocolJson.encodeToJsonElement(Api.Connect.result, ConnectResult("token", "Server", capabilities = ServerCapabilities("server"), management = true)))
-                    Api.Presence.name -> Frame.Response(request.id, true, ProtocolJson.encodeToJsonElement(Unit.serializer(), Unit))
+                    DeviceOperations.Presence.name -> Frame.Response(request.id, true, ProtocolJson.encodeToJsonElement(Unit.serializer(), Unit))
                     else -> Frame.Response(request.id, false, error = error)
                 }
                 responses.send(reply)

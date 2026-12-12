@@ -39,6 +39,9 @@ data class Requirement(val options: List<Set<Capability>>) {
     companion object {
         fun all(capabilities: Set<Capability>) = Requirement(listOf(capabilities))
 
+        /** [all] of [capabilities]; none means any authenticated caller, which holds a Device or a link capability. */
+        fun of(capabilities: Set<Capability>) = if (capabilities.isEmpty()) DeviceOrLink else all(capabilities)
+
         /** A paired Device or another Server's execution link, as for presence. */
         val DeviceOrLink = Requirement(listOf(setOf(Capability.Device), setOf(Capability.Link)))
     }

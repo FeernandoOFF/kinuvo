@@ -171,26 +171,26 @@ val ServerClientTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         var phoneToken: String? = null
                         val phone = KinuvoClient(url, "phone", pairingCode = server.auth.currentPairingCode(), onToken = { phoneToken = it })
                         phone.connect()
-                        val code = phone.call(Api.Pairing, PairingParams())
+                        val code = phone.call(DeviceOperations.Pairing, PairingParams())
                         assertEquals(port, code.port)
-                        val refreshed = phone.call(Api.Pairing, PairingParams(refresh = true))
+                        val refreshed = phone.call(DeviceOperations.Pairing, PairingParams(refresh = true))
                         assertTrue(code.code != refreshed.code)
                         val laptop = KinuvoClient(url, "laptop", pairingCode = refreshed.code)
                         laptop.connect()
 
-                        val devices = phone.call(Api.PairedDevices, Unit)
+                        val devices = phone.call(DeviceOperations.Paired, Unit)
                         assertEquals(listOf("phone" to true, "laptop" to false), devices.map { it.name to it.current })
                         assertTrue(devices.all { it.connected })
                         assertTrue(devices.all { it.lastSeen != null })
 
                         val changed = async(start = CoroutineStart.UNDISPATCHED) { phone.events(Api.DevicesChanged).first() }
-                        phone.call(Api.RevokeDevice, DeviceRef(devices.single { it.name == "laptop" }.id))
+                        phone.call(DeviceOperations.Revoke, DeviceRef(devices.single { it.name == "laptop" }.id))
                         changed.await()
                         assertEquals(listOf("phone"), server.auth.devices().map { it.name })
                         laptop.state.first { it is kinuvo.client.ConnectionState.Disconnected }
                         laptop.close()
 
-                        phone.call(Api.RevokeDevice, DeviceRef(devices.single { it.current }.id))
+                        phone.call(DeviceOperations.Revoke, DeviceRef(devices.single { it.current }.id))
                         phone.state.first { it is kinuvo.client.ConnectionState.Disconnected && it.rejected }
                         phone.close()
                         assertFailsWith<AuthException> { KinuvoClient(url, "phone", token = phoneToken).connect() }

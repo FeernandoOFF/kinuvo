@@ -42,7 +42,7 @@ val DeviceRegistrationOrderTest by testSuite(testConfig = TestConfig.testScope(f
         val connection = object : FrameConnection {
             override val incoming = requests.receiveAsFlow()
             override suspend fun send(frame: Frame) {
-                if (frame is Frame.Request && frame.method == Api.DeviceRead.name) readSent.complete(Unit)
+                if (frame is Frame.Request && frame.method == DeviceOperations.Read.name) readSent.complete(Unit)
                 sent.send(frame)
             }
             override suspend fun close() { requests.close(); sent.close() }
@@ -64,7 +64,7 @@ val DeviceRegistrationOrderTest by testSuite(testConfig = TestConfig.testScope(f
                     ProtocolJson.encodeToJsonElement(ConnectParams.serializer(), ConnectParams("phone", token = "token", deviceTools = device.tools))))
                 val first = sent.receive()
                 assertTrue(first is Frame.Response && first.id == "connect", "The Connect answer must reach the client first, got $first")
-                val request = sent.receiveAsFlow().filterIsInstance<Frame.Request>().first { it.method == Api.DeviceRead.name }
+                val request = sent.receiveAsFlow().filterIsInstance<Frame.Request>().first { it.method == DeviceOperations.Read.name }
                 requests.send(Frame.Response(request.id, true, ProtocolJson.encodeToJsonElement(DeviceToolResult.serializer(), DeviceToolResult(DeviceToolStatus.Ready))))
                 assertEquals(DeviceToolStatus.Ready, ProtocolJson.decodeFromString(DeviceToolResult.serializer(), read.await()).status)
             }

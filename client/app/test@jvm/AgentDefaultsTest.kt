@@ -2,6 +2,7 @@
 
 package kinuvo.app
 
+import kinuvo.protocol.device.DeviceOperations
 import kinuvo.app.AgentDefaultsTestFixture.Script
 
 import de.infix.testBalloon.framework.core.testSuite
@@ -93,7 +94,7 @@ private class AgentDefaultsTestFixture {
             val request = frame as Frame.Request
             when (request.method) {
                 Api.Connect.name -> reply(request, Api.Connect, ConnectResult("token", "defaults", capabilities = ServerCapabilities("test"), management = true))
-                Api.Presence.name -> reply(request, Api.Presence, Unit)
+                DeviceOperations.Presence.name -> reply(request, DeviceOperations.Presence, Unit)
                 Api.Agents.name -> reply(request, Api.Agents, listOf(AgentInfo(AgentId("agent"), "Agent", "none")))
                 Api.Agent.name -> {
                     val details = AgentDetails(AgentInfo(AgentId("agent"), "Agent", "none"), settings, "", "")
@@ -127,7 +128,7 @@ private class AgentDefaultsTestFixture {
                 else -> frames.send(Frame.Response(request.id, false, error = WireError(WireErrorCode.Internal, "Unsupported in test: ${request.method}")))
             }
         }
-        private suspend fun <P, R> reply(request: Frame.Request, method: Method<P, R>, result: R) {
+        private suspend fun <P, R> reply(request: Frame.Request, method: RequestType<P, R>, result: R) {
             frames.send(Frame.Response(request.id, true, ProtocolJson.encodeToJsonElement(method.result, result)))
         }
         override suspend fun close() = Unit

@@ -2,6 +2,7 @@
 
 package kinuvo.app
 
+import kinuvo.protocol.device.DeviceOperations
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -41,7 +42,7 @@ val ArtifactsViewModelTest by testSuite(testConfig = TestConfig.testScope(false)
                     val request = frame as Frame.Request
                     val payload = when (request.method) {
                         "connect" -> ProtocolJson.encodeToJsonElement(ConnectResult("token", "Server", capabilities = ServerCapabilities("server"), management = true))
-                        Api.Presence.name -> buildJsonObject {}
+                        DeviceOperations.Presence.name -> buildJsonObject {}
                         ArtifactOperations.List.name -> ProtocolJson.encodeToJsonElement(listOf(info))
                         ArtifactOperations.Get.name -> ProtocolJson.encodeToJsonElement(ArtifactData(info, content))
                         ArtifactOperations.Save.name -> {
@@ -128,7 +129,7 @@ val ArtifactsViewModelTest by testSuite(testConfig = TestConfig.testScope(false)
                     val request = frame as Frame.Request
                     val payload = when (request.method) {
                         "connect" -> ProtocolJson.encodeToJsonElement(ConnectResult("token", "Server", capabilities = ServerCapabilities("server"), management = true))
-                        Api.Presence.name -> buildJsonObject {}
+                        DeviceOperations.Presence.name -> buildJsonObject {}
                         ArtifactOperations.List.name -> ProtocolJson.encodeToJsonElement(listOf(info))
                         ArtifactOperations.Get.name -> ProtocolJson.encodeToJsonElement(ArtifactData(info, "<p/>"))
                         ArtifactOperations.Files.name -> ProtocolJson.encodeToJsonElement(ArtifactFiles("a1", "index.html", listOf(ArtifactFile("index.html", 4, "text/html", "h"), ArtifactFile("m.wasm", wasm.size.toLong(), "application/wasm", "w"))))

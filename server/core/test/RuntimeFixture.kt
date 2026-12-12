@@ -1,6 +1,7 @@
 package kinuvo.server
 
 import arrow.core.raise.Raise
+import arrow.core.raise.context.raise
 import kinuvo.protocol.board.TaskError
 import kinuvo.sources.Sources
 import kinuvo.sources.system
@@ -98,7 +99,11 @@ internal class RuntimeFixture(plugins: List<ServerPlugin> = emptyList(), private
         override fun saveKnowledgeSettings(s: KnowledgeSettings): KnowledgeSetup = error("Not used")
         override suspend fun testKnowledge(s: KnowledgeSettings): KnowledgeTestResult = error("Not used")
         override fun serviceSetup(kind: ServiceKind) = ServiceSetup(kind, ServiceSettings(push = push), emptyList())
-        override fun saveService(kind: ServiceKind, s: ServiceSettings, secretUpdates: Map<String, SecretUpdate>): ServiceSetup = error("Not used")
+        context(_: Raise<ServiceError>)
+        override fun saveService(kind: ServiceKind, s: ServiceSettings, secretUpdates: Map<String, SecretUpdate>): ServiceSetup {
+            if (s.provider == null && s.options.isNotEmpty()) raise(ServiceError.Invalid("Pick a provider before configuring settings"))
+            return serviceSetup(kind)
+        }
         override suspend fun testService(p: TestServiceParams) = providerTest
         override fun webSearch(): WebSearch? = null
         override fun notifier(): Notifier? = null

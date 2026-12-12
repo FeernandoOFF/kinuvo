@@ -229,7 +229,7 @@ val EmbeddedServerHostTest by testSuite(testConfig = TestConfig.testScope(false)
                         assertEquals(SessionStatus.Waiting, client.call(Api.Session, SessionParams(AgentId("default"), id)).status)
                         assertTrue(client.call(Api.Respond, RespondParams(id, approval.id, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))))
                         // An approved run doesn't wait on anyone, so leaving the app lets it finish.
-                        client.call(Api.Presence, PresenceParams(false))
+                        client.call(DeviceOperations.Presence, PresenceParams(false))
                         awaitCondition("the run to finish") { client.call(Api.Session, SessionParams(AgentId("default"), id)).status == SessionStatus.Idle }
                         assertTrue(server.runtime.runActivity.value.steps > 0)
                         assertFalse(client.call(Api.Respond, RespondParams(id, approval.id, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))))
@@ -252,7 +252,7 @@ val EmbeddedServerHostTest by testSuite(testConfig = TestConfig.testScope(false)
                         }
                         client.call(Api.Send, SendParams(AgentId("default"), id, "remember tea"))
                         waiting.await()
-                        client.call(Api.Presence, PresenceParams(false))
+                        client.call(DeviceOperations.Presence, PresenceParams(false))
                         assertEquals(SessionStatus.Idle, client.call(Api.Session, SessionParams(AgentId("default"), id)).status)
                         assertEquals("", FileAgentDocs(AgentFiles(home)).read(AgentId("default"), AgentDoc.UserNotes))
                     } finally { client.close(); server.close() }
