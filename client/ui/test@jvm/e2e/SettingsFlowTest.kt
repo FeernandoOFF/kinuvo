@@ -1,5 +1,6 @@
 package kinuvo.ui.e2e
 
+import kinuvo.protocol.provider.ProviderOperations
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -219,9 +220,9 @@ val SettingsFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     requests(Api.SaveSkill, 1)
                     assertTrue(server.spy.params(Api.SaveSkill).single().content.contains("Saved instructions"))
                     requestsAtLeast(Api.ServerRules)
-                    requestsAtLeast(Api.Providers)
+                    requestsAtLeast(ProviderOperations.List)
                     requestsAtLeast(Api.ExecutionCatalog)
-                    requestsAtLeast(Api.DiscoverEndpoint)
+                    requestsAtLeast(ProviderOperations.DiscoverEndpoint)
                     assertEquals("http://localhost:1234/v1", models.discovered.single().baseUrl)
                 }
             }

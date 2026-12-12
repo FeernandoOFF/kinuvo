@@ -25,6 +25,19 @@ import kinuvo.protocol.browser.BrowserCommand
 import kinuvo.protocol.browser.BrowserFrame
 import kinuvo.protocol.browser.BrowserTab
 import kinuvo.protocol.plugin.PluginDefinition
+import kinuvo.protocol.model.CustomEndpointParams
+import kinuvo.protocol.model.ProviderModelRef
+import kinuvo.protocol.model.ProviderRef
+import kinuvo.protocol.model.ProviderSignInParams
+import kinuvo.protocol.model.SetProviderApiKeyParams
+import kinuvo.protocol.model.ModelInfo
+import kinuvo.protocol.model.DeviceCode
+import kinuvo.protocol.model.ProviderAccount
+import kinuvo.protocol.model.ProviderDownloads
+import kinuvo.protocol.provider.ProviderOperations
+import kinuvo.server.plugin.ModelDownloads
+import kinuvo.server.plugin.ProviderAuth
+import kinuvo.server.providers.ModelProvider
 import kinuvo.protocol.screen.ScreenCapabilities
 import kinuvo.protocol.screen.ScreenDelivery
 import kinuvo.protocol.screen.ScreenOpen
@@ -225,6 +238,44 @@ val WireErrorsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val registered = ask(Api.RegisterExternalAgent, AgentRegistration(AgentId("managed"), "Managed", "harness", cwd = "/work", remoteAgentId = "test"))
                     assertTrue(registered.ok, registered.error.toString())
                     assertEquals(WireError(WireErrorCode.Unavailable, "Browser is managed by this Agent's harness and isn't available in Kinuvo"), ask(ScreenOperations.List, BrowserOwner(AgentId("managed"))).error)
+                }
+            }
+        }
+
+        test("declared provider errors reach the client with their code and message") {
+            with(it) {
+                val failing = object : ProviderAuth {
+                    override suspend fun signIn(redirectUri: String, anotherAccount: Boolean, requestConsent: Boolean): String = error("Sign-in is down")
+                    override suspend fun account() = ProviderAccount(false)
+                    override suspend fun login(show: (DeviceCode) -> Unit) {}
+                    override suspend fun logout() {}
+                }
+                val busy = object : ModelDownloads {
+                    override val changes = emptyFlow<ProviderDownloads>()
+                    override fun state() = ProviderDownloads()
+                    override fun download(model: String) { requireNotNull(model.takeIf { it == "known" }) { "No on-device model '$model'" }; check(false) { "A download is already active" } }
+                    override fun cancel() {}
+                    override suspend fun remove(model: String) {}
+                }
+                val provider = object : ModelProvider {
+                    override val id = "fake"
+                    override suspend fun models() = listOf(ModelInfo("text"))
+                    override val auth = failing
+                    override val downloads = busy
+                }
+                val plain = object : ModelProvider { override val id = "plain" }
+                answers(management = true, fixture = RuntimeFixture(providers = listOf(provider, plain))) { ask ->
+                    assertEquals(WireError(WireErrorCode.InvalidParams, "plain needs no sign-in"), ask(ProviderOperations.Login, ProviderRef("plain")).error)
+                    assertEquals(WireError(WireErrorCode.InvalidParams, "plain downloads no models"), ask(ProviderOperations.CancelDownload, ProviderRef("plain")).error)
+                    assertEquals(WireError(WireErrorCode.NotFound, "No model provider 'nope'"), ask(ProviderOperations.SignIn, ProviderSignInParams("nope", "http://localhost/cb")).error)
+                    assertEquals(WireError(WireErrorCode.NotFound, "No model provider 'nope'"), ask(ProviderOperations.Logout, ProviderRef("nope")).error)
+                    assertEquals(WireError(WireErrorCode.InvalidParams, "fake doesn't use an API key"), ask(ProviderOperations.ApiKey, SetProviderApiKeyParams("fake", "key")).error)
+                    assertEquals(WireError(WireErrorCode.Unavailable, "Sign-in is down"), ask(ProviderOperations.SignIn, ProviderSignInParams("fake", "http://localhost/cb")).error)
+                    assertEquals(WireError(WireErrorCode.InvalidParams, "No on-device model 'other'"), ask(ProviderOperations.Download, ProviderModelRef("fake", "other")).error)
+                    assertEquals(WireError(WireErrorCode.Conflict, "A download is already active"), ask(ProviderOperations.Download, ProviderModelRef("fake", "known")).error)
+                    assertEquals(WireError(WireErrorCode.InvalidParams, "Choose a model that generates images"), ask(ProviderOperations.SaveImageModel, ProviderModelRef("fake", "text")).error)
+                    assertEquals(WireError(WireErrorCode.Unavailable, "Custom providers are unavailable on this Server"), ask(ProviderOperations.SaveEndpoint, CustomEndpointParams(baseUrl = "http://localhost")).error)
+                    assertTrue(ask(ProviderOperations.List, Unit).ok)
                 }
             }
         }

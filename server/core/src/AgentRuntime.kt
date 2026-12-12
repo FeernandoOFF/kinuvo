@@ -2,6 +2,7 @@ package kinuvo.server
 
 import arrow.core.raise.Raise
 import arrow.core.raise.context.raise
+import kinuvo.protocol.provider.ProviderError
 import kinuvo.harness.Agent
 import kinuvo.server.plugin.CUSTOM_PROVIDERS
 import kinuvo.server.plugin.McpManagement

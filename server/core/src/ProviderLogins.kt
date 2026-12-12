@@ -1,8 +1,11 @@
 package kinuvo.server
 
+import arrow.core.raise.Raise
+import arrow.core.raise.context.raise
 import co.touchlab.stately.collections.ConcurrentMutableMap
 import kinuvo.protocol.model.DeviceCode
 import kinuvo.protocol.model.ProviderInfo
+import kinuvo.protocol.provider.ProviderError
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -25,23 +28,34 @@ class ProviderLogins(private val providers: List<ModelProvider>, private val sco
 
     suspend fun list() = providers.map { ProviderInfo(it.id, it.name, it.auth?.account(), errors[it.id], it.apiKey?.status(), it.downloads?.state(), it.auth?.browserSignIn == true) }
 
-    suspend fun signIn(id: String, redirectUri: String, anotherAccount: Boolean = false, requestConsent: Boolean = false): String = lock.withLock {
-        running.remove(id)?.cancelAndJoin()
-        errors.remove(id)
-        checkNotNull(provider(id).auth).let { it.cancelSignIn(); it.signIn(redirectUri, anotherAccount, requestConsent) }
+    context(_: Raise<ProviderError>)
+    suspend fun signIn(id: String, redirectUri: String, anotherAccount: Boolean = false, requestConsent: Boolean = false): String {
+        val auth = signInOf(id)
+        return lock.withLock {
+            running.remove(id)?.cancelAndJoin()
+            errors.remove(id)
+            attempt { auth.let { it.cancelSignIn(); it.signIn(redirectUri, anotherAccount, requestConsent) } }
+        }
     }
 
-    suspend fun cancelSignIn(id: String) = lock.withLock { provider(id).auth?.cancelSignIn(); Unit }
+    context(_: Raise<ProviderError>)
+    suspend fun cancelSignIn(id: String) {
+        val provider = provider(id)
+        lock.withLock { attempt { provider.auth?.cancelSignIn() } }
+    }
 
+    context(_: Raise<ProviderError>)
     suspend fun completeSignIn(id: String, callbackUrl: String) {
-        lock.withLock { checkNotNull(provider(id).auth).completeSignIn(callbackUrl) }
+        val auth = signInOf(id)
+        lock.withLock { attempt { auth.completeSignIn(callbackUrl) } }
         changed(list())
     }
 
     suspend fun refresh() { changed(list()) }
 
+    context(_: Raise<ProviderError>)
     suspend fun login(id: String): DeviceCode {
-        val auth = provider(id).auth ?: error("${provider(id).name} needs no sign-in")
+        val auth = signInOf(id)
         val code = CompletableDeferred<DeviceCode>()
         lock.withLock {
             running.remove(id)?.cancelAndJoin()
@@ -65,28 +79,59 @@ class ProviderLogins(private val providers: List<ModelProvider>, private val sco
             running[id] = job
             job.start()
         }
-        return code.await()
+        return attempt { code.await() }
     }
 
     /** Stops a sign-in in progress first, so it can't save credentials after signing out. */
+    context(_: Raise<ProviderError>)
     suspend fun logout(id: String) {
+        val provider = provider(id)
         lock.withLock {
             running.remove(id)?.cancelAndJoin()
-            provider(id).auth?.logout()
+            attempt { provider.auth?.logout() }
         }
         changed(list())
     }
 
+    context(_: Raise<ProviderError>)
     suspend fun saveApiKey(id: String, value: String) {
-        val key = provider(id).apiKey ?: error("${provider(id).name} doesn't use an API key")
-        key.save(value)
+        val provider = provider(id)
+        val key = provider.apiKey ?: raise(ProviderError.Invalid("${provider.name} doesn't use an API key"))
+        attempt { key.save(value) }
         changed(list())
     }
 
-    fun download(id: String, model: String) = downloads(id).download(model)
-    fun cancelDownload(id: String) = downloads(id).cancel()
-    suspend fun removeModel(id: String, model: String) { downloads(id).remove(model); changed(list()) }
+    context(_: Raise<ProviderError>)
+    fun download(id: String, model: String) = downloads(id).let { attempt(ProviderError::Conflict) { it.download(model) } }
 
-    private fun downloads(id: String) = provider(id).downloads ?: error("${provider(id).name} downloads no models")
-    private fun provider(id: String) = providers.firstOrNull { it.id == id } ?: error("No model provider '$id'")
+    context(_: Raise<ProviderError>)
+    fun cancelDownload(id: String) = downloads(id).cancel()
+
+    context(_: Raise<ProviderError>)
+    suspend fun removeModel(id: String, model: String) {
+        val downloads = downloads(id)
+        attempt(ProviderError::Conflict) { downloads.remove(model) }
+        changed(list())
+    }
+
+    context(_: Raise<ProviderError>)
+    private fun downloads(id: String) = provider(id).let { it.downloads ?: raise(ProviderError.Invalid("${it.name} downloads no models")) }
+
+    context(_: Raise<ProviderError>)
+    private fun signInOf(id: String) = provider(id).let { it.auth ?: raise(ProviderError.Invalid("${it.name} needs no sign-in")) }
+
+    context(_: Raise<ProviderError>)
+    private fun provider(id: String) = providers.firstOrNull { it.id == id } ?: raise(ProviderError.NoProvider(id))
+}
+
+/** A provider's own failure is worded for the user: bad input is [ProviderError.Invalid], and a refused state is [state] of its message. */
+context(_: Raise<ProviderError>)
+inline fun <T> attempt(state: (String) -> ProviderError = ProviderError::Failed, block: () -> T): T = try {
+    block()
+} catch (e: CancellationException) {
+    throw e
+} catch (e: IllegalArgumentException) {
+    raise(ProviderError.Invalid(e.message ?: "Invalid request"))
+} catch (e: IllegalStateException) {
+    raise(state(e.message ?: "The provider failed"))
 }

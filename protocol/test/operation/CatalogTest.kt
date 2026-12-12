@@ -12,6 +12,8 @@ import kinuvo.protocol.knowledge.KnowledgeError
 import kinuvo.protocol.knowledge.KnowledgeOperations
 import kinuvo.protocol.knowledge.KnowledgeChange
 import kinuvo.protocol.knowledge.NoteRef
+import kinuvo.protocol.provider.ProviderError
+import kinuvo.protocol.provider.ProviderOperations
 import kinuvo.protocol.screen.ScreenError
 import kinuvo.protocol.screen.ScreenOperations
 import kinuvo.protocol.agent.AgentId
@@ -104,6 +106,31 @@ val CatalogTest by testSuite {
         val errors = listOf(ScreenError.NoComputer("x"), ScreenError.NoAgent(AgentId("x")), ScreenError.NoSubscription, ScreenError.Conflict("x"), ScreenError.BrowserUnavailable, ScreenError.BrowserDisabled, ScreenError.BrowserManaged, ScreenError.NoTab("x"), ScreenError.Invalid("x"))
         assertEquals(setOf(WireErrorCode.NotFound, WireErrorCode.Conflict, WireErrorCode.Unavailable, WireErrorCode.InvalidParams), errors.map { it.code }.toSet())
         assertTrue(errors.all { it.code in ScreenError.descriptor.codes })
+    }
+
+    test("providers declare their errors, Device reads apart from management, and retry only what a resend leaves unchanged") {
+        assertEquals(
+            listOf("models.list", "providers.list", "providers.discoverEndpoint", "providers.saveEndpoint", "providers.signIn", "providers.signInCancel", "providers.signInComplete", "providers.login",
+                "providers.apiKey", "providers.logout", "providers.download", "providers.cancelDownload", "providers.removeModel", "models.image", "models.saveImage"),
+            ProviderOperations.operations.map { it.name },
+        )
+        assertTrue(ProviderOperations.operations.all { it in Catalog.operations })
+        val descriptors = ProviderOperations.operations.associate { it.name to it.descriptor }
+        descriptors.values.forEach {
+            assertEquals(ErrorTypeDescriptor("providers", setOf(WireErrorCode.NotFound, WireErrorCode.Unavailable, WireErrorCode.InvalidParams, WireErrorCode.Conflict)), it.errors, it.name)
+        }
+        assertEquals(setOf("models.list"), descriptors.filterValues { Capability.Management !in it.capabilities }.keys)
+        assertEquals(setOf(Capability.Device), descriptors.getValue("models.list").capabilities)
+        assertEquals(setOf("models.list", "providers.list", "providers.discoverEndpoint", "models.image"), descriptors.filterValues { it.kind == OperationKind.Query }.keys)
+        assertEquals(
+            mapOf("providers.saveEndpoint" to Retry.Never, "providers.signIn" to Retry.Never, "providers.signInComplete" to Retry.Never, "providers.login" to Retry.Never, "providers.download" to Retry.Never,
+                "providers.signInCancel" to Retry.Idempotent, "providers.apiKey" to Retry.Idempotent, "providers.logout" to Retry.Idempotent, "providers.cancelDownload" to Retry.Idempotent,
+                "providers.removeModel" to Retry.Idempotent, "models.saveImage" to Retry.Idempotent),
+            descriptors.filterValues { it.kind == OperationKind.Command }.mapValues { it.value.retry },
+        )
+        val errors = listOf(ProviderError.NoProvider("x"), ProviderError.NoCustomEndpoints, ProviderError.Invalid("x"), ProviderError.Conflict("x"), ProviderError.Failed("x"))
+        assertEquals(setOf(WireErrorCode.NotFound, WireErrorCode.Unavailable, WireErrorCode.InvalidParams, WireErrorCode.Conflict), errors.map { it.code }.toSet())
+        assertTrue(errors.all { it.code in ProviderError.descriptor.codes })
     }
 
     test("tasks and routines are declared in order, Device reads apart from management") {

@@ -1,5 +1,6 @@
 package kinuvo.server.jvm
 
+import kinuvo.protocol.provider.ProviderOperations
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -140,10 +141,10 @@ val ServerSecurityTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertTrue(ordinary.call(Api.Agents, Unit).isNotEmpty())
                     assertFails { ordinary.call(Api.Pairing, PairingParams(management = true)) }
                     assertFails { ordinary.call(Api.Respond, RespondParams(SessionId("missing"), InteractionId("missing"), InteractionAnswer.Approval(ApprovalDecision.AllowOnce))) }
-                    assertFails { ordinary.call(Api.LoginProvider, ProviderRef("codex")) }
-                    assertFails { ordinary.call(Api.SignInProvider, ProviderSignInParams("codex", "http://127.0.0.1:1455/auth/callback")) }
-                    assertFails { ordinary.call(Api.CancelProviderSignIn, ProviderRef("codex")) }
-                    assertFails { ordinary.call(Api.CompleteProviderSignIn, ProviderSignInCompleteParams("codex", "http://127.0.0.1:1455/auth/callback?state=x&code=x")) }
+                    assertFails { ordinary.call(ProviderOperations.Login, ProviderRef("codex")) }
+                    assertFails { ordinary.call(ProviderOperations.SignIn, ProviderSignInParams("codex", "http://127.0.0.1:1455/auth/callback")) }
+                    assertFails { ordinary.call(ProviderOperations.SignInCancel, ProviderRef("codex")) }
+                    assertFails { ordinary.call(ProviderOperations.SignInComplete, ProviderSignInCompleteParams("codex", "http://127.0.0.1:1455/auth/callback?state=x&code=x")) }
                     ordinary.rotateToken()
                     val current = ordinary.call(Api.PairedDevices, Unit).single { it.current }
                     ordinary.call(Api.RevokeDevice, DeviceRef(current.id))
