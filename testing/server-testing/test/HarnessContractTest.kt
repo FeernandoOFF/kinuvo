@@ -220,9 +220,9 @@ private sealed class Subject(
 private class Contract(val subject: Subject, val server: TestServer, val client: KinuvoClient, val session: SessionId, val gates: Gates) {
     val agent get() = subject.agent
 
-    suspend fun history() = client.call(Api.History, HistoryParams(agent, session, Int.MAX_VALUE, 1_000))
+    suspend fun history() = client.call(SessionOperations.History, HistoryParams(agent, session, Int.MAX_VALUE, 1_000))
     suspend fun entries() = history().map { it.entry }
-    suspend fun send(text: String, delivery: SendDelivery = SendDelivery.Turn) = client.call(Api.Send, SendParams(agent, session, text, delivery = delivery))
+    suspend fun send(text: String, delivery: SendDelivery = SendDelivery.Turn) = client.call(ChatOperations.Send, SendParams(agent, session, text, delivery = delivery))
     suspend fun ended(count: Int = 1) = until("$count run(s) to end") {
         entries().filterIsInstance<SessionEntry.RunEnded>().takeIf { it.size >= count }
     }
@@ -232,7 +232,7 @@ private class Contract(val subject: Subject, val server: TestServer, val client:
         val start = history.indexOfLast { it.entry is SessionEntry.RunStarted }
         history.getOrNull(start)?.takeIf { history.drop(start + 1).any { it.entry is SessionEntry.UserMessage } }
     }
-    suspend fun status() = client.call(Api.Session, SessionParams(agent, session)).status
+    suspend fun status() = client.call(SessionOperations.Get, SessionParams(agent, session)).status
     suspend fun idle() = until("idle") { status().takeIf { it == SessionStatus.Idle } }
     suspend fun assistantTexts() = entries().filterIsInstance<SessionEntry.AssistantMessage>().map { it.text }
     suspend fun snapshot() = client.call(Api.ExecutionSnapshot, ExecutionRef(session.value))
@@ -245,7 +245,7 @@ private class Contract(val subject: Subject, val server: TestServer, val client:
      * Server's per-connection message limit on a slow machine, which closes the connection mid-wait.
      */
     suspend fun <T : Any> until(description: String, timeout: Duration = 10.seconds, value: suspend () -> T?): T = withContext(Dispatchers.Default) {
-        if (!subscribed) { client.call(Api.Subscribe, SubscribeParams(agent, session)); subscribed = true }
+        if (!subscribed) { client.call(SessionOperations.Subscribe, SubscribeParams(agent, session)); subscribed = true }
         val events: SharedFlow<Any> = client.events
         withTimeoutOrNull(timeout) { events.onSubscription { emit(Unit) }.conflate().mapNotNull { value() }.first() }
             ?: throw AssertionError("Timed out after $timeout waiting for $description")
@@ -261,7 +261,7 @@ private class Contract(val subject: Subject, val server: TestServer, val client:
     }
 
     /** Answers [request] with the option of [kind], or the question's limit of 3. */
-    suspend fun answer(request: PendingInteraction, kind: String = "allow_once") = client.call(Api.Respond, RespondParams(session, request.id, when (request) {
+    suspend fun answer(request: PendingInteraction, kind: String = "allow_once") = client.call(SessionOperations.Respond, RespondParams(session, request.id, when (request) {
         is PendingInteraction.HarnessApproval -> InteractionAnswer.Harness(buildJsonObject { put("optionId", request.options.first { it.kind == kind }.id) })
         is PendingInteraction.Questions -> InteractionAnswer.Questions(mapOf("limit" to listOf("3")))
         else -> error("Unexpected request $request")
@@ -273,7 +273,7 @@ private suspend fun Subject.contract(gates: Gates = Gates(), body: suspend Contr
     server.use {
         withContext(Dispatchers.Default) {
             val client = server.client().also { it.connect() }
-            val session = client.call(Api.CreateSession, AgentRef(agent)).id
+            val session = client.call(SessionOperations.Create, AgentRef(agent)).id
             try { Contract(this@contract, server, client, session, gates).body() } finally { gates.hold.complete(Unit) }
         }
     }
@@ -291,7 +291,7 @@ val HarnessContractTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
         test("advertises exactly its delivery capabilities", testConfig = TestConfig.testScope(true)) {
             subject.contract {
-                val capabilities = client.call(Api.Capabilities, CapabilitiesParams(agent, session))
+                val capabilities = client.call(SessionOperations.Capabilities, CapabilitiesParams(agent, session))
                 assertEquals(subject.queue to subject.steer, capabilities.queue to capabilities.steer)
                 if (!subject.steer) {
                     // differs: an external harness can't be steered, and refuses another turn while it runs.
@@ -321,7 +321,7 @@ val HarnessContractTest by testSuite(testConfig = TestConfig.testScope(false)) {
         test("a cancelled turn ends Cancelled and the Session goes idle", testConfig = TestConfig.testScope(true)) {
             subject.contract {
                 send("slow"); started()
-                client.call(Api.Stop, StopParams(session))
+                client.call(ChatOperations.Stop, StopParams(session))
                 assertEquals(RunEndOutcome.Cancelled, ended().single().outcome)
                 idle()
                 assertFalse(SLOW in assistantTexts())
@@ -394,7 +394,7 @@ val HarnessContractTest by testSuite(testConfig = TestConfig.testScope(false)) {
             subject.contract {
                 send("deploy")
                 val request = pending()
-                client.call(Api.Stop, StopParams(session))
+                client.call(ChatOperations.Stop, StopParams(session))
                 assertEquals(RunEndOutcome.Cancelled, ended().single().outcome)
                 idle()
                 assertTrue(snapshot().pending.isEmpty())
@@ -493,7 +493,7 @@ val HarnessContractTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val watching = launch(start = CoroutineStart.UNDISPATCHED) {
                         other.events(Api.Update).filter { it.sessionId == session }.collect { synchronized(frames) { frames += it.change } }
                     }
-                    other.call(Api.Subscribe, SubscribeParams(agent, session, after = from))
+                    other.call(SessionOperations.Subscribe, SubscribeParams(agent, session, after = from))
                     val snapshot = awaitValue("the snapshot", 5.seconds) { synchronized(frames) { frames.filterIsInstance<SessionChange.Snapshot>().firstOrNull() } }.snapshot
                     assertEquals(listOf(request.id), snapshot.state.pending.map { it.id })
                     assertTrue(answer(request))
@@ -518,7 +518,7 @@ val HarnessContractTest by testSuite(testConfig = TestConfig.testScope(false)) {
             server.use {
                 withContext(Dispatchers.Default) {
                     val client = server.client().also { it.connect() }
-                    val session = client.call(Api.Sessions, SessionsParams(subject.agent)).sessions.single().id
+                    val session = client.call(SessionOperations.List, SessionsParams(subject.agent)).sessions.single().id
                     Contract(subject, server, client, session, gates).run {
                         assertEquals("cut" to RunEndOutcome.Failed("interrupted"), ended().single().let { it.runId to it.outcome })
                         // differs: an external Session must be resumed explicitly; a built-in one just takes the next message.
@@ -546,7 +546,7 @@ val HarnessContractTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val session = subject.start(gates, home, recovery).use { server ->
                     withContext(Dispatchers.Default) {
                         val client = server.client().also { it.connect() }
-                        val session = client.call(Api.CreateSession, AgentRef(subject.agent)).id
+                        val session = client.call(SessionOperations.Create, AgentRef(subject.agent)).id
                         Contract(subject, server, client, session, gates).run { send("slow"); started() }
                         session
                     }
@@ -587,7 +587,7 @@ val HarnessContractTest by testSuite(testConfig = TestConfig.testScope(false)) {
             subject.restarting(before = {
                 send("slow"); started()
                 val queued = send("second", SendDelivery.Queue)
-                client.call(Api.CancelQueued, CancelQueuedParams(agent, session, queued.runId.value))
+                client.call(ChatOperations.CancelQueued, CancelQueuedParams(agent, session, queued.runId.value))
             }) {
                 ended()
                 if (subject == Subject.AcpScript) client.call(Api.ResumeExecution, ExecutionRef(session.value))
@@ -602,7 +602,7 @@ val HarnessContractTest by testSuite(testConfig = TestConfig.testScope(false)) {
             subject.restarting(before = {
                 send("slow"); started()
                 send("second", SendDelivery.Queue)
-                client.call(Api.Stop, StopParams(session))
+                client.call(ChatOperations.Stop, StopParams(session))
                 ended()
             }) {
                 ended()
@@ -673,7 +673,7 @@ private suspend fun Subject.restarting(before: suspend Contract.() -> Unit, betw
     val session = start(gates, home, recovery).use { server ->
         withContext(Dispatchers.Default) {
             val client = server.client().also { it.connect() }
-            val session = client.call(Api.CreateSession, AgentRef(agent)).id
+            val session = client.call(SessionOperations.Create, AgentRef(agent)).id
             Contract(this@restarting, server, client, session, gates).before()
             session
         }

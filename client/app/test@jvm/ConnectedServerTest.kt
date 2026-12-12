@@ -136,44 +136,44 @@ private class ConnectedServerTestFixture {
                 }
                 AgentOperations.List.name -> reply(request, AgentOperations.List, listOf(AgentInfo(AgentId("agent"), name, "none")))
                 ProviderOperations.Models.name -> { reply(request, ProviderOperations.Models, ModelsCatalog()); modelsLoaded.send(Unit) }
-                Api.Capabilities.name -> if (capabilities != null) reply(request, Api.Capabilities, capabilities)
+                SessionOperations.Capabilities.name -> if (capabilities != null) reply(request, SessionOperations.Capabilities, capabilities)
                     else frames.send(Frame.Response(request.id, false, error = WireError(WireErrorCode.Internal, "Unsupported in test: ${request.method}")))
                 ProviderOperations.List.name -> reply(request, ProviderOperations.List, emptyList())
                 TaskOperations.Lists.name -> reply(request, TaskOperations.Lists, listOf(TaskListInfo("list", "List")))
                 TaskOperations.List.name -> reply(request, TaskOperations.List, listOf(TaskInfo("task", "list", "List", name)))
                 TaskOperations.Create.name -> reply(request, TaskOperations.Create, TaskInfo("new", "list", "List", name))
                 TaskOperations.Update.name -> reply(request, TaskOperations.Update, TaskInfo("task", "list", "List", name))
-                Api.Sessions.name -> {
-                    val params = ProtocolJson.decodeFromJsonElement(Api.Sessions.params, request.params)
+                SessionOperations.List.name -> {
+                    val params = ProtocolJson.decodeFromJsonElement(SessionOperations.List.params, request.params)
                     val page = if (params.before == null)
                         SessionPage(listOf(sessionInfo), true, settledCount = listOfNotNull(sessionInfo, olderSession).count { it.settled && !it.favorite && it.inChats })
                     else SessionPage(listOfNotNull(olderSession), false)
-                    reply(request, Api.Sessions, page)
+                    reply(request, SessionOperations.List, page)
                 }
-                Api.Session.name -> if (ServerFeature.SessionInbox in serverFeatures) reply(request, Api.Session, sessionInfo)
+                SessionOperations.Get.name -> if (ServerFeature.SessionInbox in serverFeatures) reply(request, SessionOperations.Get, sessionInfo)
                     else frames.send(Frame.Response(request.id, false, error = WireError(WireErrorCode.Internal, "Unsupported in test: ${request.method}")))
-                Api.UpdateSession.name -> {
-                    val params = ProtocolJson.decodeFromJsonElement(Api.UpdateSession.params, request.params)
+                SessionOperations.Update.name -> {
+                    val params = ProtocolJson.decodeFromJsonElement(SessionOperations.Update.params, request.params)
                     sessionInfo = sessionInfo.copy(settled = params.settled ?: sessionInfo.settled, unread = sessionInfo.unread && params.seen != true)
                     if (broadcastSessionUpdates) event(Api.SessionChanged, sessionInfo)
-                    reply(request, Api.UpdateSession, sessionInfo)
+                    reply(request, SessionOperations.Update, sessionInfo)
                     inboxUpdates.send(params)
                 }
-                Api.Send.name -> reply(request, Api.Send, SendResult(SessionId("new"), RunId("run"), "message"))
-                Api.CreateSession.name -> reply(request, Api.CreateSession, SessionInfo(SessionId("new"), AgentId("agent"), name))
+                ChatOperations.Send.name -> reply(request, ChatOperations.Send, SendResult(SessionId("new"), RunId("run"), "message"))
+                SessionOperations.Create.name -> reply(request, SessionOperations.Create, SessionInfo(SessionId("new"), AgentId("agent"), name))
                 AgentOperations.Get.name -> reply(request, AgentOperations.Get, details())
                 AgentOperations.Update.name -> reply(request, AgentOperations.Update, details())
                 SkillOperations.Save.name -> reply(request, SkillOperations.Save, SkillInfo("skill", "", scope = ConfigScope.Agent))
                 SkillOperations.List.name -> reply(request, SkillOperations.List, emptyList())
                 McpOperations.List.name -> reply(request, McpOperations.List, emptyList())
-                Api.History.name -> reply(request, Api.History, listOf(SessionChange.Entry(19, SessionEntry.UserMessage(name))))
-                Api.Subscribe.name -> {
-                    val params = ProtocolJson.decodeFromJsonElement(Api.Subscribe.params, request.params)
+                SessionOperations.History.name -> reply(request, SessionOperations.History, listOf(SessionChange.Entry(19, SessionEntry.UserMessage(name))))
+                SessionOperations.Subscribe.name -> {
+                    val params = ProtocolJson.decodeFromJsonElement(SessionOperations.Subscribe.params, request.params)
                     after = params.after
                     val snapshot = if (params.after == null) SessionSnapshot(20, 21, listOf(SessionEntry.UserMessage(name)), LiveState())
                         else SessionSnapshot(params.after!!, params.after!!, emptyList(), LiveState())
                     event(Api.Update, SessionUpdate(AgentId("agent"), SessionId("session"), SessionChange.Snapshot(snapshot)))
-                    reply(request, Api.Subscribe, Unit)
+                    reply(request, SessionOperations.Subscribe, Unit)
                     caughtUp.complete(Unit)
                 }
                 else -> frames.send(Frame.Response(request.id, false, error = WireError(WireErrorCode.Internal, "Unsupported in test: ${request.method}")))
@@ -336,12 +336,12 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     sessions.loadSessions(agent).join()
                     sessions.loadSessions(agent, more = true).join()
                     val loaded = sessions.state.value.lists.getValue(agent)
-                    script.hold(Api.Sessions.name)
+                    script.hold(SessionOperations.List.name)
 
                     sessions.settle(id, settled = true)
                     assertTrue(id in sessions.state.value.settled)
                     val request = script.blocked.receive()
-                    assertEquals(SessionsParams(agent, limit = 1), ProtocolJson.decodeFromJsonElement(Api.Sessions.params, request.params))
+                    assertEquals(SessionsParams(agent, limit = 1), ProtocolJson.decodeFromJsonElement(SessionOperations.List.params, request.params))
                     assertEquals(loaded, sessions.state.value.lists.getValue(agent))
                     script.release.complete(Unit)
                     val refreshed = sessions.state.first { it.lists[agent]?.settledCount == 1 }.lists.getValue(agent)
@@ -528,8 +528,8 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     owner.sessions.loadSessions(AgentId("agent")).join()
                     owner.sessions.view(AgentId("agent"), SessionId("session")).join()
                     owner.sessions.state.first { it.sessions[SessionId("session")]?.loaded == true }
-                    a.hold(Api.Sessions.name)
-                    a.hold(Api.History.name)
+                    a.hold(SessionOperations.List.name)
+                    a.hold(SessionOperations.History.name)
                     val page = owner.sessions.loadSessions(AgentId("agent"), more = true)
                     val history = owner.sessions.loadOlder(SessionId("session"))
                     repeat(2) { a.blocked.receive() }
@@ -544,7 +544,7 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertEquals(expected, owner.sessions.state.value)
                     assertFalse(owner.sessions.state.value.sessions.getValue(SessionId("session")).loadingOlder)
                     owner.sessions.loadSessions(AgentId("agent"), more = true).join()
-                    assertEquals(2, b.calls.count { it == Api.Sessions.name })
+                    assertEquals(2, b.calls.count { it == SessionOperations.List.name })
                     assertEquals("B", owner.sessions.state.value.lists.getValue(AgentId("agent")).sessions.single().title)
                 }
             }
@@ -588,7 +588,7 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 withOwner { owner, _, _ ->
                     val a = Script("A")
                     connect(owner, a)
-                    a.hold(Api.CreateSession.name)
+                    a.hold(SessionOperations.Create.name)
                     val send = CoroutineScope(currentCoroutineContext()).async {
                         owner.run {
                             val id = owner.sessions.createSession(AgentId("agent")).id
@@ -601,8 +601,8 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     a.release.complete(Unit)
                     send.join()
                     assertTrue(send.isCancelled)
-                    assertFalse(Api.Send.name in a.calls)
-                    assertFalse(Api.Send.name in b.calls)
+                    assertFalse(ChatOperations.Send.name in a.calls)
+                    assertFalse(ChatOperations.Send.name in b.calls)
                 }
             }
         }
@@ -848,7 +848,7 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         app.showView(a)
                         var current: Route = a
                         val open: (Route.Chat) -> Unit = { current = it; app.showView(it) }
-                        script.hold(Api.Sessions.name)
+                        script.hold(SessionOperations.List.name)
                         app.selectAgent(AgentId("B"), current, compact = false, open)
                         script.blocked.receive()
                         assertNull(app.resolveView(a, a.copy(sessionId = SessionId("old"))))
@@ -880,14 +880,14 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     try {
                         val a = Route.Chat(AgentId("A"))
                         app.showView(a)
-                        script.hold(Api.CreateSession.name)
+                        script.hold(SessionOperations.Create.name)
                         val sending = CoroutineScope(currentCoroutineContext()).async { app.quickSend(AgentId("A"), "hello") }
                         script.blocked.receive()
                         app.selectAgent(AgentId("B"), a, compact = true) { app.showView(it) }
                         script.release.complete(Unit)
                         assertEquals(SessionId("new"), sending.await())
-                        val sent = script.requests.single { it.method == Api.Send.name }
-                        val params = ProtocolJson.decodeFromJsonElement(Api.Send.params, sent.params)
+                        val sent = script.requests.single { it.method == ChatOperations.Send.name }
+                        val params = ProtocolJson.decodeFromJsonElement(ChatOperations.Send.params, sent.params)
                         assertEquals("A", params.agentId.value)
                         assertEquals("new", params.sessionId?.value)
                         assertEquals("B", app.state.value.agentId?.value)

@@ -118,11 +118,11 @@ val NotificationsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     phone.call(Api.SaveService, SaveServiceParams(ServiceKind.Notifications, ServiceSettings("test", mapOf("topic" to "t2")),
                         mapOf("token" to SecretUpdate.Remove)))
                     assertNull(harness.files.serviceConfig(ServiceKind.Notifications).options["token"])
-                    val sessionId = phone.call(Api.CreateSession, AgentRef(AgentId("default"))).id
-                    phone.call(Api.Subscribe, SubscribeParams(AgentId("default"), sessionId))
+                    val sessionId = phone.call(SessionOperations.Create, AgentRef(AgentId("default"))).id
+                    phone.call(SessionOperations.Subscribe, SubscribeParams(AgentId("default"), sessionId))
                     suspend fun turn() = coroutineScope {
                         val idle = async(start = CoroutineStart.UNDISPATCHED) { phone.events(Api.SessionChanged).filter { it.id == sessionId && it.status == SessionStatus.Idle }.first() }
-                        phone.call(Api.Send, SendParams(AgentId("default"), sessionId, "hi"))
+                        phone.call(ChatOperations.Send, SendParams(AgentId("default"), sessionId, "hi"))
                         withTimeout(10_000) { idle.await() }
                     }
                     turn()

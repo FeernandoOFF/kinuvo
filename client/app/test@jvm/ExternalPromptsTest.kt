@@ -88,13 +88,13 @@ private class ExternalPromptsTestFixture {
                 Api.ExecutionCatalog.name -> reply(request, Api.ExecutionCatalog, ExecutionCatalog(emptyList(), listOf(AgentRegistration(AgentId("wren"), "Wren", "codex"))))
                 Api.ExecutionSnapshot.name -> { snapshotReads++; error("Snapshot path must not be used") }
                 Api.UploadAttachment.name -> reply(request, Api.UploadAttachment, Attachment("file", "note.txt", "text/plain", 2))
-                Api.Send.name -> {
+                ChatOperations.Send.name -> {
                     dispatches += request.method
-                    sends += ProtocolJson.decodeFromJsonElement(Api.Send.params, request.params)
+                    sends += ProtocolJson.decodeFromJsonElement(ChatOperations.Send.params, request.params)
                     if (failSend) frames.send(Frame.Response(request.id, false, error = WireError(WireErrorCode.Internal, "Uncertain submission")))
-                    else reply(request, Api.Send, SendResult(SessionId("s1"), RunId("run"), ""))
+                    else reply(request, ChatOperations.Send, SendResult(SessionId("s1"), RunId("run"), ""))
                 }
-                Api.Respond.name -> reply(request, Api.Respond, acceptAnswer)
+                SessionOperations.Respond.name -> reply(request, SessionOperations.Respond, acceptAnswer)
                 Api.ResumeExecution.name -> {
                     actions += request.method
                     dispatches += request.method
@@ -112,10 +112,10 @@ private class ExternalPromptsTestFixture {
                     reply(request, Api.CloseExecution, Unit)
                     event(Api.Update, SessionUpdate(AgentId("wren"), SessionId("s1"), SessionChange.Snapshot(SessionSnapshot(0, 0, emptyList(), snapshot))))
                 }
-                Api.Session.name -> reply(request, Api.Session, SessionInfo(SessionId("s1"), AgentId("wren"), "Slack"))
-                Api.Capabilities.name -> reply(request, Api.Capabilities, SessionCapabilities(0, ServerCapabilities("test", features = setOf(ServerFeature.Attachments)), attachments = mapOf("text/plain" to CapabilityState()), chat = if (snapshot.executionPhase == ExecutionPhase.Lost) CapabilityState.unavailable("Execution ended", "session_lost") else CapabilityState(), execution = ExecutionCapabilities(resume = true, supportedMimeTypes = setOf("text/plain"))))
-                Api.Subscribe.name -> {
-                    reply(request, Api.Subscribe, Unit)
+                SessionOperations.Get.name -> reply(request, SessionOperations.Get, SessionInfo(SessionId("s1"), AgentId("wren"), "Slack"))
+                SessionOperations.Capabilities.name -> reply(request, SessionOperations.Capabilities, SessionCapabilities(0, ServerCapabilities("test", features = setOf(ServerFeature.Attachments)), attachments = mapOf("text/plain" to CapabilityState()), chat = if (snapshot.executionPhase == ExecutionPhase.Lost) CapabilityState.unavailable("Execution ended", "session_lost") else CapabilityState(), execution = ExecutionCapabilities(resume = true, supportedMimeTypes = setOf("text/plain"))))
+                SessionOperations.Subscribe.name -> {
+                    reply(request, SessionOperations.Subscribe, Unit)
                     event(Api.Update, SessionUpdate(AgentId("wren"), SessionId("s1"), SessionChange.Snapshot(SessionSnapshot(0, 0, emptyList(), snapshot))))
                 }
                 else -> frames.send(Frame.Response(request.id, false, error = WireError(WireErrorCode.Internal, "Unsupported in test: ${request.method}")))
@@ -193,7 +193,7 @@ val ExternalPromptsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                             vm.send("Continue here")
                             vm.send("Continue here")
                             vm.state.first { !it.sending && script.sends.isNotEmpty() }
-                            assertEquals(listOf(Api.ResumeExecution.name, Api.Send.name), script.dispatches)
+                            assertEquals(listOf(Api.ResumeExecution.name, ChatOperations.Send.name), script.dispatches)
                             assertEquals("Continue here", script.sends.single().text)
                             assertEquals("s1", script.sends.single().sessionId?.value)
                             assertEquals(0, script.snapshotReads)
@@ -222,7 +222,7 @@ val ExternalPromptsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                             script.resumeError = null
                             vm.send("Keep this draft")
                             vm.state.first { !it.sending && script.sends.isNotEmpty() }
-                            assertEquals(listOf(Api.ResumeExecution.name, Api.ResumeExecution.name, Api.Send.name), script.dispatches)
+                            assertEquals(listOf(Api.ResumeExecution.name, Api.ResumeExecution.name, ChatOperations.Send.name), script.dispatches)
                             assertEquals("Keep this draft", script.sends.single().text)
                         } finally { clearAndJoin() }
                     }

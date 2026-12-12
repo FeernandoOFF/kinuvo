@@ -73,7 +73,7 @@ class RoutineRepository(private val notifications: Notifications, internal val c
 
     /** The newest Sessions [routineId] ran in. */
     suspend fun runs(agentId: AgentId, routineId: String): List<SessionInfo> =
-        call { it.call(Api.Sessions, SessionsParams(agentId, limit = 20, routineId = routineId)).sessions }
+        call { it.call(SessionOperations.List, SessionsParams(agentId, limit = 20, routineId = routineId)).sessions }
 
     private suspend fun <T> call(block: suspend (KinuvoClient) -> T): T =
         connection.call(block)

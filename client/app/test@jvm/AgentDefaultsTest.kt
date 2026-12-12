@@ -109,24 +109,24 @@ private class AgentDefaultsTestFixture {
                     settings = settings.copy(model = params.model ?: settings.model, reasoning = params.reasoning ?: settings.reasoning)
                     reply(request, AgentOperations.Update, AgentDetails(AgentInfo(AgentId("agent"), "Agent", "none"), settings, "", ""))
                 }
-                Api.Capabilities.name -> reply(request, Api.Capabilities, SessionCapabilities(revision, ServerCapabilities("test"), queue = deliverySupported, steer = deliverySupported))
+                SessionOperations.Capabilities.name -> reply(request, SessionOperations.Capabilities, SessionCapabilities(revision, ServerCapabilities("test"), queue = deliverySupported, steer = deliverySupported))
                 ProviderOperations.Models.name -> reply(request, ProviderOperations.Models, ModelsCatalog())
                 ProviderOperations.List.name -> reply(request, ProviderOperations.List, emptyList())
                 SkillOperations.List.name -> reply(request, SkillOperations.List, emptyList())
                 McpOperations.List.name -> reply(request, McpOperations.List, emptyList())
-                Api.CreateSession.name -> { sessionSettings = SessionSettings(); reply(request, Api.CreateSession, SessionInfo(SessionId("new"), AgentId("agent"), "New")) }
-                Api.ConfigureSession.name -> {
-                    sessionSettings = ProtocolJson.decodeFromJsonElement(Api.ConfigureSession.params, request.params).settings
-                    reply(request, Api.ConfigureSession, SessionInfo(SessionId("new"), AgentId("agent"), "New", settings = sessionSettings))
+                SessionOperations.Create.name -> { sessionSettings = SessionSettings(); reply(request, SessionOperations.Create, SessionInfo(SessionId("new"), AgentId("agent"), "New")) }
+                SessionOperations.Configure.name -> {
+                    sessionSettings = ProtocolJson.decodeFromJsonElement(SessionOperations.Configure.params, request.params).settings
+                    reply(request, SessionOperations.Configure, SessionInfo(SessionId("new"), AgentId("agent"), "New", settings = sessionSettings))
                 }
-                Api.CancelQueued.name -> { cancellations.send(ProtocolJson.decodeFromJsonElement(Api.CancelQueued.params, request.params)); reply(request, Api.CancelQueued, Unit) }
-                Api.Send.name -> { deliveries.send(ProtocolJson.decodeFromJsonElement(Api.Send.params, request.params)); sent.send(sessionSettings); reply(request, Api.Send, SendResult(SessionId("new"), RunId("run"), "hello")) }
-                Api.Session.name -> reply(request, Api.Session, SessionInfo(SessionId("session"), AgentId("agent"), "Review"))
-                Api.ReviewReflection.name -> {
-                    reviews.send(ProtocolJson.decodeFromJsonElement(Api.ReviewReflection.params, request.params))
-                    reply(request, Api.ReviewReflection, Unit)
+                ChatOperations.CancelQueued.name -> { cancellations.send(ProtocolJson.decodeFromJsonElement(ChatOperations.CancelQueued.params, request.params)); reply(request, ChatOperations.CancelQueued, Unit) }
+                ChatOperations.Send.name -> { deliveries.send(ProtocolJson.decodeFromJsonElement(ChatOperations.Send.params, request.params)); sent.send(sessionSettings); reply(request, ChatOperations.Send, SendResult(SessionId("new"), RunId("run"), "hello")) }
+                SessionOperations.Get.name -> reply(request, SessionOperations.Get, SessionInfo(SessionId("session"), AgentId("agent"), "Review"))
+                SessionOperations.ReviewReflection.name -> {
+                    reviews.send(ProtocolJson.decodeFromJsonElement(SessionOperations.ReviewReflection.params, request.params))
+                    reply(request, SessionOperations.ReviewReflection, Unit)
                 }
-                Api.Subscribe.name -> reply(request, Api.Subscribe, Unit)
+                SessionOperations.Subscribe.name -> reply(request, SessionOperations.Subscribe, Unit)
                 else -> frames.send(Frame.Response(request.id, false, error = WireError(WireErrorCode.Internal, "Unsupported in test: ${request.method}")))
             }
         }

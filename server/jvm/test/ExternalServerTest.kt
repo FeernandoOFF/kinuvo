@@ -54,10 +54,10 @@ val ExternalServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     client = connected; connected.connect()
                     connected.call(Api.SaveHarnessConnection, HarnessConnection("media", "Media", ExecutionConnection.Acp(listOf("python3", script.path))))
                     connected.call(Api.RegisterExternalAgent, AgentRegistration(AgentId("media"), "Media", "media", cwd = dir.path))
-                    val id = connected.call(Api.CreateSession, AgentRef(AgentId("media"))).id
-                    connected.call(Api.Send, SendParams(AgentId("media"), id, "image", submissionId = "image"))
+                    val id = connected.call(SessionOperations.Create, AgentRef(AgentId("media"))).id
+                    connected.call(ChatOperations.Send, SendParams(AgentId("media"), id, "image", submissionId = "image"))
                     val attachment = awaitValue("the image attachment") {
-                        connected.call(Api.History, HistoryParams(AgentId("media"), id, 100)).map { it.entry }.filterIsInstance<SessionEntry.ToolResult>().flatMap { it.attachments }.singleOrNull()
+                        connected.call(SessionOperations.History, HistoryParams(AgentId("media"), id, 100)).map { it.entry }.filterIsInstance<SessionEntry.ToolResult>().flatMap { it.attachments }.singleOrNull()
                     }
                     assertEquals("image/png", attachment.mimeType)
                     assertEquals("Harness-output.png", attachment.name)
@@ -104,7 +104,7 @@ val ExternalServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     first.call(Api.RegisterExternalAgent, AgentRegistration(AgentId("external"), "External", "mock", cwd = dir.path))
                     assertEquals(ExecutionKind.Acp, first.call(AgentOperations.List, Unit).first { it.id.value == "external" }.executionKind)
                     assertTrue(first.call(Api.ProbeHarnessConnection, connection).readiness.online)
-                    val id = first.call(Api.CreateSession, AgentRef(AgentId("external"))).id
+                    val id = first.call(SessionOperations.Create, AgentRef(AgentId("external"))).id
                     val owner = BrowserOwner(AgentId("external"))
                     assertTrue(first.call(Api.BrowserTabs, owner).isEmpty())
                     assertTrue(first.call(ScreenOperations.List, owner).isEmpty())
@@ -116,21 +116,21 @@ val ExternalServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val screensError = assertFails { first.call(ScreenOperations.List, remote) }
                     assertTrue(screensError.message.orEmpty().contains("managed by this Agent's harness"))
                     first.call(Api.UnregisterExternalAgent, ExecutionRef(remote.agentId.value))
-                    first.call(Api.Send, SendParams(AgentId("external"), id, "wait"))
+                    first.call(ChatOperations.Send, SendParams(AgentId("external"), id, "wait"))
                     first.close()
                     val second = KinuvoClient("ws://127.0.0.1:$port/ws", "manager", token = token)
                     client = second
                     second.connect()
                     assertEquals(ExecutionPhase.Running, second.call(Api.ExecutionSnapshot, ExecutionRef(id.value)).phase)
-                    second.call(Api.Subscribe, SubscribeParams(AgentId("external"), id))
-                    assertEquals("wait", second.call(Api.History, HistoryParams(AgentId("external"), id, 100)).map { it.entry }.filterIsInstance<SessionEntry.UserMessage>().single().text)
+                    second.call(SessionOperations.Subscribe, SubscribeParams(AgentId("external"), id))
+                    assertEquals("wait", second.call(SessionOperations.History, HistoryParams(AgentId("external"), id, 100)).map { it.entry }.filterIsInstance<SessionEntry.UserMessage>().single().text)
                     assertFails { second.call(Api.SaveHarnessConnection, connection) }
                     second.call(Api.RegisterExternalAgent, AgentRegistration(AgentId("unused"), "Unused", "mock", cwd = dir.path))
                     second.call(Api.UnregisterExternalAgent, ExecutionRef("unused"))
                     assertFails { second.call(Api.UnregisterExternalAgent, ExecutionRef("external")) }
-                    second.call(Api.Stop, StopParams(id))
+                    second.call(ChatOperations.Stop, StopParams(id))
                     awaitCondition("the run to stop", 5.seconds) { second.call(Api.ExecutionSnapshot, ExecutionRef(id.value)).phase == ExecutionPhase.Idle }
-                    second.call(Api.Send, SendParams(AgentId("external"), id, "permission"))
+                    second.call(ChatOperations.Send, SendParams(AgentId("external"), id, "permission"))
                     awaitCondition("a pending permission", 5.seconds) { second.call(Api.ExecutionSnapshot, ExecutionRef(id.value)).pending.isNotEmpty() }
                     second.close()
                     val responder = KinuvoClient("ws://127.0.0.1:$port/ws", "chat-device", pairingCode = server.auth.pairing(false, false)!!.code)
@@ -141,19 +141,19 @@ val ExternalServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val approval = responder.call(Api.ExecutionSnapshot, ExecutionRef(id.value)).pending.single()
                     assertEquals("Allow", (approval as PendingInteraction.HarnessApproval).options.single().label)
                     val answer = RespondParams(id, approval.id, InteractionAnswer.Harness(kotlinx.serialization.json.Json.parseToJsonElement("""{"optionId":"yes"}""")))
-                    assertFails { responder.call(Api.Respond, answer) }
-                    assertFails { responder.call(Api.Respond, answer.copy(answer = InteractionAnswer.Harness(kotlinx.serialization.json.JsonNull))) }
+                    assertFails { responder.call(SessionOperations.Respond, answer) }
+                    assertFails { responder.call(SessionOperations.Respond, answer.copy(answer = InteractionAnswer.Harness(kotlinx.serialization.json.JsonNull))) }
                     val manager = KinuvoClient("ws://127.0.0.1:$port/ws", "manager", token = token).also { it.connect() }
                     try {
-                        assertTrue(manager.call(Api.Respond, answer))
-                        assertFalse(manager.call(Api.Respond, answer))
+                        assertTrue(manager.call(SessionOperations.Respond, answer))
+                        assertFalse(manager.call(SessionOperations.Respond, answer))
                     } finally { manager.close() }
                     awaitCondition("the run to go idle", 5.seconds) { responder.call(Api.ExecutionSnapshot, ExecutionRef(id.value)).phase == ExecutionPhase.Idle }
-                    responder.call(Api.Send, SendParams(AgentId("external"), id, "question"))
+                    responder.call(ChatOperations.Send, SendParams(AgentId("external"), id, "question"))
                     awaitCondition("a pending question", 5.seconds) { responder.call(Api.ExecutionSnapshot, ExecutionRef(id.value)).pending.isNotEmpty() }
                     val question = responder.call(Api.ExecutionSnapshot, ExecutionRef(id.value)).pending.single()
                     assertEquals("example.test", (question as PendingInteraction.OpenLink).site)
-                    assertTrue(responder.call(Api.Respond, RespondParams(id, question.id, InteractionAnswer.Harness(kotlinx.serialization.json.Json.parseToJsonElement("""{"opened":false}""")))))
+                    assertTrue(responder.call(SessionOperations.Respond, RespondParams(id, question.id, InteractionAnswer.Harness(kotlinx.serialization.json.Json.parseToJsonElement("""{"opened":false}""")))))
                     awaitCondition("the run to go idle", 5.seconds) { responder.call(Api.ExecutionSnapshot, ExecutionRef(id.value)).phase == ExecutionPhase.Idle }
                     responder.close()
                     server.stop()

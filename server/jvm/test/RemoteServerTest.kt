@@ -50,11 +50,11 @@ private class RemoteServerTestFixture {
             destination.call(Api.SaveRemoteLink, SaveRemoteLink("source", "ws://127.0.0.1:$sourcePort/ws", token))
             destination.call(Api.SaveHarnessConnection, HarnessConnection("remote", "Source", ExecutionConnection.Remote("source")))
             destination.call(Api.RegisterExternalAgent, AgentRegistration(AgentId("alias"), "Alias", "remote", remoteAgentId = "default"))
-            val id = destination.call(Api.CreateSession, AgentRef(AgentId("alias"))).id
-            destination.call(Api.Send, SendParams(AgentId("alias"), id, "first"))
+            val id = destination.call(SessionOperations.Create, AgentRef(AgentId("alias"))).id
+            destination.call(ChatOperations.Send, SendParams(AgentId("alias"), id, "first"))
             awaitCondition("the first reply") { destination.call(Api.ExecutionSnapshot, ExecutionRef(id.value)).let { it.phase == ExecutionPhase.Idle && it.messages.any { m -> m.text == "remote native reply" } } }
             val sourceSession = requireNotNull(destination.call(Api.ExecutionSnapshot, ExecutionRef(id.value)).externalSessionId)
-            suspend fun sourceSessions() = run { origin.call(Api.Sessions, SessionsParams(AgentId("default"))).sessions.size }
+            suspend fun sourceSessions() = run { origin.call(SessionOperations.List, SessionsParams(AgentId("default"))).sessions.size }
             val before = sourceSessions()
             destination.close()
             local.stop()
@@ -73,13 +73,13 @@ private class RemoteServerTestFixture {
             destination.call(Api.ResumeExecution, ExecutionRef(id.value))
             assertEquals(before, sourceSessions())
             assertEquals(sourceSession, destination.call(Api.ExecutionSnapshot, ExecutionRef(id.value)).externalSessionId)
-            destination.call(Api.Send, SendParams(AgentId("alias"), id, "second"))
-            awaitCondition("the second reply") { destination.call(Api.History, HistoryParams(AgentId("alias"), id, 100)).map { it.entry }.filterIsInstance<SessionEntry.AssistantMessage>().size == 2 }
-            val history = destination.call(Api.History, HistoryParams(AgentId("alias"), id, 100)).map { it.entry }
+            destination.call(ChatOperations.Send, SendParams(AgentId("alias"), id, "second"))
+            awaitCondition("the second reply") { destination.call(SessionOperations.History, HistoryParams(AgentId("alias"), id, 100)).map { it.entry }.filterIsInstance<SessionEntry.AssistantMessage>().size == 2 }
+            val history = destination.call(SessionOperations.History, HistoryParams(AgentId("alias"), id, 100)).map { it.entry }
             assertEquals(listOf("first", "second"), history.filterIsInstance<SessionEntry.UserMessage>().map { it.text })
             assertEquals(listOf("remote native reply", "remote native reply"), history.filterIsInstance<SessionEntry.AssistantMessage>().map { it.text })
             awaitCondition("the completed execution and drained replay") { destination.call(Api.ExecutionSnapshot, ExecutionRef(id.value)).let { it.phase == ExecutionPhase.Idle && it.messages.count { m -> m.text == "remote native reply" } == 2 } }
-            assertEquals(2, destination.call(Api.History, HistoryParams(AgentId("alias"), id, 100)).map { it.entry }.filterIsInstance<SessionEntry.AssistantMessage>().size)
+            assertEquals(2, destination.call(SessionOperations.History, HistoryParams(AgentId("alias"), id, 100)).map { it.entry }.filterIsInstance<SessionEntry.AssistantMessage>().size)
         } finally { clients.forEach { it.close() }; local.stop(); source.stop(); dir.deleteRecursively() }
     }
 }
@@ -122,8 +122,8 @@ val RemoteServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     destination.call(Api.SaveRemoteLink, SaveRemoteLink("native-source", "ws://127.0.0.1:$sourcePort/ws", nativeToken))
                     destination.call(Api.SaveHarnessConnection, HarnessConnection("native-remote", "Native source", ExecutionConnection.Remote("native-source")))
                     destination.call(Api.RegisterExternalAgent, AgentRegistration(AgentId("native-alias"), "Native local alias", "native-remote", remoteAgentId = "default"))
-                    val nativeId = destination.call(Api.CreateSession, AgentRef(AgentId("native-alias"))).id
-                    destination.call(Api.Send, SendParams(AgentId("native-alias"), nativeId, "hello native"))
+                    val nativeId = destination.call(SessionOperations.Create, AgentRef(AgentId("native-alias"))).id
+                    destination.call(ChatOperations.Send, SendParams(AgentId("native-alias"), nativeId, "hello native"))
                     awaitCondition("the remote native reply") { destination.call(Api.ExecutionSnapshot, ExecutionRef(nativeId.value)).messages.any { it.text == "remote native reply" } }
                     val token = origin.call(Api.GrantExecution, ExposureGrant("link", setOf(AgentId("exposed"))))
                     destination.call(Api.SaveRemoteLink, SaveRemoteLink("source", "ws://127.0.0.1:$sourcePort/ws", token))
@@ -133,7 +133,7 @@ val RemoteServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertFails { scoped.call(AgentOperations.List, Unit) }
                     assertFails { scoped.call(Api.RemoteExecution, RemoteExecutionCall(AgentId("private"), action = "create")) }
                     destination.call(Api.RegisterExternalAgent, AgentRegistration(AgentId("alias"), "Local alias", "remote", remoteAgentId = "exposed"))
-                    val id = destination.call(Api.CreateSession, AgentRef(AgentId("alias"))).id
+                    val id = destination.call(SessionOperations.Create, AgentRef(AgentId("alias"))).id
                     val initial = destination.call(Api.ExecutionSnapshot, ExecutionRef(id.value))
                     assertNotEquals(id.value, initial.externalSessionId)
                     suspend fun snapshot() = destination.call(Api.ExecutionSnapshot, ExecutionRef(id.value))
@@ -145,11 +145,11 @@ val RemoteServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                             fail("Remote execution did not reach the expected state. Receiving: $receiving; source: $sourceSnapshot; requests: ${requests.takeIf { it.exists() }?.readText()}")
                         }
                     }
-                    destination.call(Api.Send, SendParams(AgentId("alias"), id, "wait"))
+                    destination.call(ChatOperations.Send, SendParams(AgentId("alias"), id, "wait"))
                     waitFor { it.phase == ExecutionPhase.Running && it.messages.any { m -> m.text == "wait" } }
-                    destination.call(Api.Stop, StopParams(id))
+                    destination.call(ChatOperations.Stop, StopParams(id))
                     waitFor { it.phase == ExecutionPhase.Idle }
-                    destination.call(Api.Send, SendParams(AgentId("alias"), id, "permission"))
+                    destination.call(ChatOperations.Send, SendParams(AgentId("alias"), id, "permission"))
                     waitFor { it.pending.isNotEmpty() }
                     val reconnectToken = requireNotNull(destination.lastConnect).token
                     destination.close()
@@ -165,17 +165,17 @@ val RemoteServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertFails { scoped.call(Api.RemoteExecution, RemoteExecutionCall(AgentId("exposed"), otherSession, "cancel")) }
                     assertEquals("Allow", (approval as PendingInteraction.HarnessApproval).options.single().label)
                     val answer = RespondParams(id, approval.id, InteractionAnswer.Harness(kotlinx.serialization.json.Json.parseToJsonElement("""{"optionId":"yes"}""")))
-                    assertFails { destination.call(Api.Respond, answer.copy(answer = InteractionAnswer.Harness(kotlinx.serialization.json.Json.parseToJsonElement("""{"optionId":"not-offered"}""")))) }
-                    assertTrue(destination.call(Api.Respond, answer))
-                    assertFalse(destination.call(Api.Respond, answer))
+                    assertFails { destination.call(SessionOperations.Respond, answer.copy(answer = InteractionAnswer.Harness(kotlinx.serialization.json.Json.parseToJsonElement("""{"optionId":"not-offered"}""")))) }
+                    assertTrue(destination.call(SessionOperations.Respond, answer))
+                    assertFalse(destination.call(SessionOperations.Respond, answer))
                     waitFor { it.phase == ExecutionPhase.Idle }
-                    destination.call(Api.Send, SendParams(AgentId("alias"), id, "question"))
+                    destination.call(ChatOperations.Send, SendParams(AgentId("alias"), id, "question"))
                     waitFor { it.pending.isNotEmpty() }
                     val question = snapshot().pending.single()
-                    assertTrue(destination.call(Api.Respond, RespondParams(id, question.id, InteractionAnswer.Harness(kotlinx.serialization.json.JsonNull))))
+                    assertTrue(destination.call(SessionOperations.Respond, RespondParams(id, question.id, InteractionAnswer.Harness(kotlinx.serialization.json.JsonNull))))
                     waitFor { it.phase == ExecutionPhase.Idle }
-                    assertTrue(destination.call(Api.History, HistoryParams(AgentId("alias"), id, 100)).isNotEmpty())
-                    val nativeHistory = destination.call(Api.History, HistoryParams(AgentId("native-alias"), nativeId, 100)).map { it.entry }
+                    assertTrue(destination.call(SessionOperations.History, HistoryParams(AgentId("alias"), id, 100)).isNotEmpty())
+                    val nativeHistory = destination.call(SessionOperations.History, HistoryParams(AgentId("native-alias"), nativeId, 100)).map { it.entry }
                     assertEquals(listOf("remote native reply"), nativeHistory.filterIsInstance<SessionEntry.AssistantMessage>().map { it.text })
                     assertEquals(listOf("hello native"), nativeHistory.filterIsInstance<SessionEntry.UserMessage>().map { it.text })
                     origin.call(Api.RevokeExecution, ExecutionRef("link"))

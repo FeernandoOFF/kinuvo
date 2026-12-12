@@ -1,5 +1,7 @@
 package kinuvo.server.rpc
 
+import kinuvo.protocol.session.ChatOperations
+import kinuvo.protocol.session.SessionOperations
 import de.infix.testBalloon.framework.core.testSuite
 import kinuvo.protocol.voice.VoiceOperations
 import de.infix.testBalloon.framework.core.TestConfig
@@ -49,7 +51,7 @@ val RouteCompletenessTest by testSuite(testConfig = TestConfig.testScope(false))
         test("ordered methods are exactly the connection state ones") {
             with(it) {
                 val routes = serverRoutes()
-                val expected = setOf(VoiceOperations.CallStart, VoiceOperations.CallPeer, VoiceOperations.CallPause, VoiceOperations.CallResume, VoiceOperations.CallEnd, Api.Subscribe, Api.Unsubscribe, Api.Send, Api.CancelQueued, Api.Stop, Api.Presence, Api.DeviceTools, Api.SurfaceCatalogs, Api.RevokeDevice, Api.RotateToken).map { it.name }.toSet() +
+                val expected = setOf(VoiceOperations.CallStart, VoiceOperations.CallPeer, VoiceOperations.CallPause, VoiceOperations.CallResume, VoiceOperations.CallEnd, SessionOperations.Subscribe, SessionOperations.Unsubscribe, ChatOperations.Send, ChatOperations.CancelQueued, ChatOperations.Stop, Api.Presence, Api.DeviceTools, Api.SurfaceCatalogs, Api.RevokeDevice, Api.RotateToken).map { it.name }.toSet() +
                     setOf(ArtifactOperations.WatchState, ArtifactOperations.UnwatchState, ArtifactOperations.SetState).map { it.name }
                 assertEquals(expected, routes.methods.filter { routes.ordered(it) }.toSet())
             }
@@ -59,8 +61,8 @@ val RouteCompletenessTest by testSuite(testConfig = TestConfig.testScope(false))
             with(it) {
                 assertFailsWith<IllegalArgumentException> {
                     routes {
-                        device(Api.Stop) { }
-                        handle(Api.Stop) { }
+                        device(Api.Presence) { }
+                        handle(Api.Presence) { }
                     }
                 }
             }

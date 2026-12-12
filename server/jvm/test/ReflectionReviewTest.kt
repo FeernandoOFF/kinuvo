@@ -165,15 +165,15 @@ val ReflectionReviewTest by testSuite(testConfig = TestConfig.testScope(false)) 
                 try {
                     client.connect()
                     val params = ReviewReflectionParams(agent.id, session, proposal.id, true)
-                    client.call(Api.ReviewReflection, params)
-                    client.call(Api.ReviewReflection, params)
+                    client.call(SessionOperations.ReviewReflection, params)
+                    client.call(SessionOperations.ReviewReflection, params)
                     assertEquals(content, harness.skills.content(harness.skills.load(agent).single { it.name == "release-check" }))
                     val edit = proposal.copy(id = "skill-2", skillBefore = content,
                         args = kotlinx.serialization.json.JsonObject(args + ("content" to kotlinx.serialization.json.JsonPrimitive(content + "New lesson\n")) +
                             ("action" to kotlinx.serialization.json.JsonPrimitive("edit"))))
                     harness.log.append(agent.id, session, SessionEntry.Reflection("r2", 0, ReflectionResult(proposals = listOf(edit))))
                     harness.skills.save(agent, ConfigScope.Agent, "release-check", content + "User edit\n")
-                    assertFailsWith<IllegalStateException> { client.call(Api.ReviewReflection, params.copy(proposalId = edit.id)) }
+                    assertFailsWith<IllegalStateException> { client.call(SessionOperations.ReviewReflection, params.copy(proposalId = edit.id)) }
                     assertEquals(content + "User edit\n", harness.skills.content(harness.skills.load(agent).single { it.name == "release-check" }))
                 } finally {
                     client.close()

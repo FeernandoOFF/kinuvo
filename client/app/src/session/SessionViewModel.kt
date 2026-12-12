@@ -437,7 +437,7 @@ class SessionViewModel(
             agent == null -> null
             requestedAgent != null && requested.sessionId == null -> null
             requestedAgent != null && requested.sessionId != null && sessionExists(agent.id, requested.sessionId) -> requested.sessionId
-            else -> client.call(Api.Sessions, SessionsParams(agent.id, limit = 1)).sessions.firstOrNull()
+            else -> client.call(SessionOperations.List, SessionsParams(agent.id, limit = 1)).sessions.firstOrNull()
                 ?.also { info -> state.update { it.copy(info = info, settings = info.settings) } }?.id
         }
         state.update { it.copy(route = it.route.copy(agentId = agent?.id, sessionId = session), resolving = false) }
@@ -454,13 +454,13 @@ class SessionViewModel(
         if (agent !in repo.state.value.skills) repo.loadSkills(agent)
         loadCapabilities(agent, route.sessionId, state.value.settings)
         val sessionId = route.sessionId ?: return
-        val info = catching { client.call(Api.Session, SessionParams(agent, sessionId)) }.getOrNull() ?: return
+        val info = catching { client.call(SessionOperations.Get, SessionParams(agent, sessionId)) }.getOrNull() ?: return
         if (info.id == route.sessionId && !ordered.isLocked) state.update { it.copy(info = info, settings = info.settings) }
     }
 
     private suspend fun loadCapabilities(agentId: AgentId, sessionId: SessionId?, settings: SessionSettings) {
         val defaults = state.value.defaults
-        val capabilities = catching { client.call(Api.Capabilities, CapabilitiesParams(agentId, sessionId, settings)) }.getOrNull() ?: return
+        val capabilities = catching { client.call(SessionOperations.Capabilities, CapabilitiesParams(agentId, sessionId, settings)) }.getOrNull() ?: return
         state.update { if (it.route.agentId == agentId && it.route.sessionId == sessionId && it.settings == settings && it.defaults == defaults) it.copy(capabilities = capabilities) else it }
     }
 
@@ -480,7 +480,7 @@ class SessionViewModel(
     }
 
     private suspend fun apply(agentId: AgentId, sessionId: SessionId, settings: SessionSettings) {
-        val info = client.call(Api.ConfigureSession, ConfigureSessionParams(agentId, sessionId, settings))
+        val info = client.call(SessionOperations.Configure, ConfigureSessionParams(agentId, sessionId, settings))
         // A newer pick may be waiting; it wins.
         state.update { if (it.settings == settings) it.copy(settings = info.settings) else it }
     }
@@ -500,7 +500,7 @@ class SessionViewModel(
     }
 
     private suspend fun sessionExists(agentId: AgentId, sessionId: SessionId): Boolean =
-        catching { client.call(Api.Session, SessionParams(agentId, sessionId)) }
+        catching { client.call(SessionOperations.Get, SessionParams(agentId, sessionId)) }
             .onSuccess { info -> state.update { it.copy(info = info, settings = info.settings) } }.isSuccess
 
     /** [voice] marks [text] as transcribed from voice chat, so the reply suits being read aloud. */
@@ -646,7 +646,7 @@ class SessionViewModel(
         val sessionId = route.sessionId ?: return
         val agentId = route.agentId ?: return
         viewModelScope.launch { attempt {
-            client.call(Api.ReviewReflection, ReviewReflectionParams(agentId, sessionId, proposalId, approve, note?.trim()?.takeIf { it.isNotEmpty() }))
+            client.call(SessionOperations.ReviewReflection, ReviewReflectionParams(agentId, sessionId, proposalId, approve, note?.trim()?.takeIf { it.isNotEmpty() }))
             if (approve) repo.loadSkills(agentId)
         } }
     }
@@ -775,7 +775,7 @@ class SessionViewModel(
     fun cancelQueued(id: String) {
         val agent = route.agentId ?: return
         val session = route.sessionId ?: return
-        viewModelScope.launch { attempt { client.call(Api.CancelQueued, CancelQueuedParams(agent, session, id)) } }
+        viewModelScope.launch { attempt { client.call(ChatOperations.CancelQueued, CancelQueuedParams(agent, session, id)) } }
     }
 
     fun stop() {

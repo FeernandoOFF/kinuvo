@@ -1,7 +1,8 @@
 package kinuvo.app.connection
 
+import kinuvo.protocol.session.ChatOperations
+import kinuvo.protocol.session.SessionOperations
 import kinuvo.client.KinuvoClient
-import kinuvo.protocol.Api
 import kinuvo.protocol.approval.ApprovalDecision
 import kinuvo.protocol.approval.InteractionAnswer
 import kinuvo.protocol.approval.RespondParams
@@ -41,10 +42,10 @@ class NotificationActions(private val servers: Servers, private val device: Devi
                 require(client.connect().capabilities.serverId == push.serverId)
                 when (action) {
                     is NotificationAction.Reply -> {
-                        client.call(Api.Send, SendParams(requireNotNull(push.agentId), sessionId, action.text))
+                        client.call(ChatOperations.Send, SendParams(requireNotNull(push.agentId), sessionId, action.text))
                         true
                     }
-                    else -> client.call(Api.Respond, RespondParams(requireNotNull(sessionId), requireNotNull(push.approvalId),
+                    else -> client.call(SessionOperations.Respond, RespondParams(requireNotNull(sessionId), requireNotNull(push.approvalId),
                         InteractionAnswer.Approval(if (action == NotificationAction.Allow) ApprovalDecision.AllowOnce else ApprovalDecision.Deny())))
                 }
             } finally { client.close() }

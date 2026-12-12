@@ -1,5 +1,7 @@
 package kinuvo.testing.server
 
+import kinuvo.protocol.session.ChatOperations
+import kinuvo.protocol.session.SessionOperations
 import kinuvo.protocol.mcp.McpOperations
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
@@ -82,30 +84,30 @@ val ToolPolicyPathTest by testSuite(testConfig = TestConfig.testScope(false)) {
                             val client = server.client().also { it.connect() }
                             val approvals = client.events(Api.Update).mapNotNull { (it.change as? SessionChange.Item)?.event?.approval }
                             approvals.test {
-                                client.call(Api.Subscribe, SubscribeParams(AgentId("work"), session.id))
-                                client.call(Api.Send, SendParams(AgentId("work"), session.id, "please deploy"))
+                                client.call(SessionOperations.Subscribe, SubscribeParams(AgentId("work"), session.id))
+                                client.call(ChatOperations.Send, SendParams(AgentId("work"), session.id, "please deploy"))
                                 val chat = awaitItem()
                                 assertEquals("deploy", chat.toolCallName)
                                 assertEquals("Pushes to production", chat.reason)
                                 client.entries(session.id).test {
-                                    assertTrue(client.call(Api.Respond, RespondParams(session.id, chat.id, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))))
+                                    assertTrue(client.call(SessionOperations.Respond, RespondParams(session.id, chat.id, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))))
                                     assertEquals("deployed", awaitEntry<SessionEntry.ToolResult>().output)
                                     assertEquals("Done", awaitEntry<SessionEntry.AssistantMessage>().text)
                                     cancelAndIgnoreRemainingEvents()
                                 }
-                                awaitCondition("the run to end", 5.seconds) { client.call(Api.Session, SessionParams(AgentId("work"), session.id)).status == SessionStatus.Idle }
+                                awaitCondition("the run to end", 5.seconds) { client.call(SessionOperations.Get, SessionParams(AgentId("work"), session.id)).status == SessionStatus.Idle }
 
                                 val app = async { client.call(McpOperations.AppCallTool, appRequest(session)) }
                                 val fromApp = awaitItem()
                                 assertEquals("Pushes to production", fromApp.reason)
                                 assertEquals(chat.identity, fromApp.identity)
-                                assertTrue(client.call(Api.Respond, RespondParams(session.id, fromApp.id, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))))
+                                assertTrue(client.call(SessionOperations.Respond, RespondParams(session.id, fromApp.id, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))))
                                 val result = app.await()
                                 assertEquals("deployed", result.text())
                                 assertEquals(false, result.getValue("isError").jsonPrimitive.boolean)
                                 cancelAndIgnoreRemainingEvents()
                             }
-                            val results = client.call(Api.History, HistoryParams(AgentId("work"), session.id, 100)).map { it.entry }.filterIsInstance<SessionEntry.ToolResult>()
+                            val results = client.call(SessionOperations.History, HistoryParams(AgentId("work"), session.id, 100)).map { it.entry }.filterIsInstance<SessionEntry.ToolResult>()
                             assertEquals(listOf(appCall, "call-0"), results.map { it.id.value }.sorted())
                             assertEquals("deployed", results.single { it.id.value == "call-0" }.output)
                         }
@@ -133,9 +135,9 @@ val ToolPolicyPathTest by testSuite(testConfig = TestConfig.testScope(false)) {
                             val client = server.client().also { it.connect() }
                             val approvals = client.events(Api.Update).mapNotNull { (it.change as? SessionChange.Item)?.event?.approval }
                             approvals.test {
-                                client.call(Api.Subscribe, SubscribeParams(AgentId("work"), session.id))
+                                client.call(SessionOperations.Subscribe, SubscribeParams(AgentId("work"), session.id))
                                 client.entries(session.id).test {
-                                    client.call(Api.Send, SendParams(AgentId("work"), session.id, "please deploy"))
+                                    client.call(ChatOperations.Send, SendParams(AgentId("work"), session.id, "please deploy"))
                                     val chat = awaitEntry<SessionEntry.ToolResult>()
                                     assertTrue(chat.isError && "Deny rule" in chat.output, chat.output)
                                     assertEquals("Blocked", awaitEntry<SessionEntry.AssistantMessage>().text)
@@ -147,7 +149,7 @@ val ToolPolicyPathTest by testSuite(testConfig = TestConfig.testScope(false)) {
                                 expectNoEvents()
                                 cancelAndIgnoreRemainingEvents()
                             }
-                            assertNull(client.call(Api.History, HistoryParams(AgentId("work"), session.id, 100)).map { it.entry }.filterIsInstance<SessionEntry.ToolResult>().firstOrNull { it.output == "deployed" })
+                            assertNull(client.call(SessionOperations.History, HistoryParams(AgentId("work"), session.id, 100)).map { it.entry }.filterIsInstance<SessionEntry.ToolResult>().firstOrNull { it.output == "deployed" })
                         }
                     }
                 }

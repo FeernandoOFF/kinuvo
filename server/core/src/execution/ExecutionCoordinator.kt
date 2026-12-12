@@ -3,7 +3,6 @@ package kinuvo.server.execution
 
 import arrow.core.raise.Raise
 import arrow.core.raise.context.raise
-import kinuvo.server.SessionError
 import kinuvo.harness.liveVoiceInstructions
 import kinuvo.harness.*
 import io.github.oshai.kotlinlogging.KotlinLogging

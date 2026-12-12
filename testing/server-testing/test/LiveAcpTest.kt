@@ -45,10 +45,10 @@ private val liveHarnesses = listOf(LiveHarness("claude-code", "Claude Code", "cl
 
 /** A Server and its one client. */
 private class Live(val server: TestServer, val client: KinuvoClient, val agent: AgentId) : AutoCloseable {
-    suspend fun history(session: SessionId) = client.call(Api.History, HistoryParams(agent, session, Int.MAX_VALUE, 1_000)).map { it.entry }
+    suspend fun history(session: SessionId) = client.call(SessionOperations.History, HistoryParams(agent, session, Int.MAX_VALUE, 1_000)).map { it.entry }
 
     suspend fun turn(session: SessionId, text: String, count: Int = 1): SessionEntry.RunEnded {
-        client.call(Api.Send, SendParams(agent, session, text))
+        client.call(ChatOperations.Send, SendParams(agent, session, text))
         return awaitValue("the run to end", 3.minutes) { history(session).filterIsInstance<SessionEntry.RunEnded>().getOrNull(count - 1) }
     }
 
@@ -78,7 +78,7 @@ val LiveAcpTest by testSuite(testConfig = TestConfig.onlyIfEnv("KINUVO_LIVE_ACP"
             val recovery = MemoryExecutionRecovery()
             val live = start(home, recovery, workspace)
             val session = try {
-                withContext(Dispatchers.Default) { live.client.call(Api.CreateSession, AgentRef(agent)).id }
+                withContext(Dispatchers.Default) { live.client.call(SessionOperations.Create, AgentRef(agent)).id }
             } catch (e: Throwable) { live.close(); throw e }
             withContext(Dispatchers.Default) { body(live, session) { start(home, recovery, workspace) } }
         }
@@ -105,9 +105,9 @@ val LiveAcpTest by testSuite(testConfig = TestConfig.onlyIfEnv("KINUVO_LIVE_ACP"
             live { live, session, _ ->
                 live.use {
                     val client = live.client
-                    client.call(Api.Send, SendParams(agent, session, "Count slowly from 1 to 500, one number per line, without using tools."))
-                    awaitCondition("the run to start", 2.minutes) { client.call(Api.Session, SessionParams(agent, session)).status == SessionStatus.Running }
-                    client.call(Api.Stop, StopParams(session))
+                    client.call(ChatOperations.Send, SendParams(agent, session, "Count slowly from 1 to 500, one number per line, without using tools."))
+                    awaitCondition("the run to start", 2.minutes) { client.call(SessionOperations.Get, SessionParams(agent, session)).status == SessionStatus.Running }
+                    client.call(ChatOperations.Stop, StopParams(session))
                     val ended = awaitValue("the run to end", 2.minutes) { live.history(session).filterIsInstance<SessionEntry.RunEnded>().firstOrNull() }
                     assertEquals(RunEndOutcome.Cancelled, ended.outcome)
                 }
@@ -117,7 +117,7 @@ val LiveAcpTest by testSuite(testConfig = TestConfig.onlyIfEnv("KINUVO_LIVE_ACP"
         test("resumes its native session after a restart", testConfig = TestConfig.testScope(false)) {
             live { live, session, restart ->
                 live.use {
-                    assertTrue(live.client.call(Api.Capabilities, CapabilitiesParams(agent, session)).execution?.resume == true, "${harness.id} doesn't advertise resume")
+                    assertTrue(live.client.call(SessionOperations.Capabilities, CapabilitiesParams(agent, session)).execution?.resume == true, "${harness.id} doesn't advertise resume")
                     assertEquals(RunEndOutcome.Completed, live.turn(session, "Remember the word kiwi. Reply with ok.").outcome)
                 }
                 restart().use { again ->

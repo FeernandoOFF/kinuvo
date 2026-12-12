@@ -73,7 +73,7 @@ private val EVENT_TIMEOUT = 10.seconds
 
 private suspend fun <T> ReceiveTurbine<T>.awaitUntil(done: (T) -> Boolean): List<T> = buildList { do { add(awaitItem()) } while (!done(last())) }
 
-private suspend fun KinuvoClient.newSession() = call(Api.CreateSession, AgentRef(AgentId("default"))).id
+private suspend fun KinuvoClient.newSession() = call(SessionOperations.Create, AgentRef(AgentId("default"))).id
 
 /** What a subscription's snapshot held: where its window starts, the entries, the live state and the active run's events. */
 private data class CaughtUp(val firstSeq: Int, val entries: List<SessionEntry>, val live: LiveState, val run: List<AgUiEvent> = emptyList())
@@ -83,7 +83,7 @@ private suspend fun KinuvoClient.catchUp(sessionId: SessionId, after: Int? = 0, 
     lateinit var snapshot: SessionSnapshot
     turbineScope {
         val changes = events(Api.Update).filter { it.sessionId == sessionId }.map { it.change }.testIn(this, EVENT_TIMEOUT)
-        call(Api.Subscribe, SubscribeParams(AgentId("default"), sessionId, after, limit))
+        call(SessionOperations.Subscribe, SubscribeParams(AgentId("default"), sessionId, after, limit))
         snapshot = (changes.awaitUntil { it is SessionChange.Snapshot }.last() as SessionChange.Snapshot).snapshot
         changes.cancel()
     }
@@ -225,10 +225,10 @@ val ServerClientTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         client.call(RoutineOperations.Run, RoutineParams(AgentId("default"), routine.id))
                         val result = ran.await()
                         assertEquals(RunStatus.Ok, result.status)
-                        val session = client.call(Api.Session, SessionParams(AgentId("default"), result.sessionId!!))
+                        val session = client.call(SessionOperations.Get, SessionParams(AgentId("default"), result.sessionId!!))
                         assertEquals(RoutineRef(routine.id, "Greet"), session.routine)
-                        assertEquals(listOf(session.id), client.call(Api.Sessions, SessionsParams(AgentId("default"), routineId = routine.id)).sessions.map { it.id })
-                        assertEquals(listOf(session.id), client.call(Api.Sessions, SessionsParams(AgentId("default"))).sessions.map { it.id })
+                        assertEquals(listOf(session.id), client.call(SessionOperations.List, SessionsParams(AgentId("default"), routineId = routine.id)).sessions.map { it.id })
+                        assertEquals(listOf(session.id), client.call(SessionOperations.List, SessionsParams(AgentId("default"))).sessions.map { it.id })
 
                         client.call(RoutineOperations.Remove, RoutineParams(AgentId("default"), routine.id))
                         assertEquals(listOf("heartbeat"), client.call(RoutineOperations.List, AgentRef(AgentId("default"))).map { it.id })
@@ -368,11 +368,11 @@ val ServerClientTest by testSuite(testConfig = TestConfig.testScope(false)) {
                             val streamed = client.events(Api.Update).map { it.change }.testIn(this, EVENT_TIMEOUT)
                             val statuses = client.statuses(sessionId).testIn(this, EVENT_TIMEOUT)
                             val approvalRequest = client.approvals().testIn(this, EVENT_TIMEOUT)
-                            val result = client.call(Api.Send, SendParams(AgentId("default"), sessionId, "make a skill"))
+                            val result = client.call(ChatOperations.Send, SendParams(AgentId("default"), sessionId, "make a skill"))
                             val approval = approvalRequest.awaitItem()
                             approvalRequest.cancel()
                             assertEquals("c1", approval.toolCallId.value)
-                            assertTrue(client.call(Api.Respond, RespondParams(sessionId, approval.id, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))))
+                            assertTrue(client.call(SessionOperations.Respond, RespondParams(sessionId, approval.id, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))))
                             // The run's RunEnded entry is logged after its RunFinished event.
                             val streamedChanges = streamed.awaitUntil { (it as? SessionChange.Entry)?.entry is SessionEntry.RunEnded }
                             assertTrue(streamedChanges.any { ((it as? SessionChange.Run)?.event as? AgUiEvent.RunFinished)?.outcome == RunOutcome.Success() })
@@ -391,7 +391,7 @@ val ServerClientTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         val caught = client.catchUp(sessionId)
                         assertEquals(live, caught.entries.takeLast(live.size))
                         assertEquals(LiveState(), caught.live)
-                        val page = client.call(Api.Sessions, SessionsParams(AgentId("default")))
+                        val page = client.call(SessionOperations.List, SessionsParams(AgentId("default")))
                         assertNotNull(page.sessions.single().createdAt)
                         assertEquals(SessionInfo(sessionId, AgentId("default"), "make a skill", answered = true, createdAt = page.sessions.single().createdAt, unread = true), page.sessions.single())
                         client.close()
@@ -399,7 +399,7 @@ val ServerClientTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         // A paired device reconnects with its token, no code needed
                         val again = KinuvoClient(url, "test-phone", token = saved)
                         again.connect()
-                        assertEquals(1, again.call(Api.Sessions, SessionsParams(AgentId("default"))).sessions.size)
+                        assertEquals(1, again.call(SessionOperations.List, SessionsParams(AgentId("default"))).sessions.size)
                         again.close()
                     }
                 } finally {
@@ -420,10 +420,10 @@ val ServerClientTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         val first = original.newSession()
                         original.catchUp(first)
                         val firstRequest = async(start = CoroutineStart.UNDISPATCHED) { original.approvals().first() }
-                        original.call(Api.Send, SendParams(AgentId("default"), first, "make skill"))
+                        original.call(ChatOperations.Send, SendParams(AgentId("default"), first, "make skill"))
                         val approval = firstRequest.await()
-                        val queued = original.call(Api.Send, SendParams(AgentId("default"), first, "again"))
-                        original.call(Api.CancelQueued, CancelQueuedParams(AgentId("default"), first, queued.runId.value))
+                        val queued = original.call(ChatOperations.Send, SendParams(AgentId("default"), first, "again"))
+                        original.call(ChatOperations.CancelQueued, CancelQueuedParams(AgentId("default"), first, queued.runId.value))
                         original.close()
 
                         val reconnected = KinuvoClient(url, "phone", token = token).also { it.connect() }
@@ -434,16 +434,16 @@ val ServerClientTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         assertEquals(SessionEntry.UserMessage("make skill", writtenAt = message.writtenAt), message)
                         assertEquals("c1", (entries.last() as SessionEntry.ToolCall).id.value)
                         assertEquals(listOf(entries.last()), reconnected.catchUp(first, after = entries.size - 1).entries)
-                        assertEquals(SessionStatus.Waiting, reconnected.call(Api.Sessions, SessionsParams(AgentId("default"))).sessions.single { it.id == first }.status)
+                        assertEquals(SessionStatus.Waiting, reconnected.call(SessionOperations.List, SessionsParams(AgentId("default"))).sessions.single { it.id == first }.status)
                         val idle = async(start = CoroutineStart.UNDISPATCHED) { reconnected.statuses(first).first { it == SessionStatus.Idle } }
-                        assertTrue(reconnected.call(Api.Respond, RespondParams(first, approval.id, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))))
+                        assertTrue(reconnected.call(SessionOperations.Respond, RespondParams(first, approval.id, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))))
                         idle.await()
                         assertEquals(LiveState(), reconnected.catchUp(first).live)
 
                         val second = reconnected.newSession()
                         reconnected.catchUp(second)
                         val secondRequest = async(start = CoroutineStart.UNDISPATCHED) { reconnected.approvals().first() }
-                        reconnected.call(Api.Send, SendParams(AgentId("default"), second, "stop me"))
+                        reconnected.call(ChatOperations.Send, SendParams(AgentId("default"), second, "stop me"))
                         val secondApproval = secondRequest.await()
                         assertTrue(secondApproval.id != approval.id)
                         reconnected.close()
@@ -451,7 +451,7 @@ val ServerClientTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         val afterStop = KinuvoClient(url, "phone", token = token).also { it.connect() }
                         assertEquals(listOf(secondApproval), afterStop.catchUp(second).live.pending)
                         val stopped = async(start = CoroutineStart.UNDISPATCHED) { afterStop.statuses(second).first { it == SessionStatus.Idle } }
-                        afterStop.call(Api.Stop, StopParams(second))
+                        afterStop.call(ChatOperations.Stop, StopParams(second))
                         stopped.await()
                         val (_, afterEntries, afterLive) = afterStop.catchUp(second)
                         assertEquals(LiveState(), afterLive)
@@ -501,13 +501,13 @@ val ServerClientTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
                         val phoneUpdates = async(start = CoroutineStart.UNDISPATCHED) { phone.events(Api.Update).first() }
                         phone.catchUp(sessionId)
-                        phone.call(Api.Unsubscribe, UnsubscribeParams(sessionId))
+                        phone.call(SessionOperations.Unsubscribe, UnsubscribeParams(sessionId))
                         val phoneUpdatesAfter = async(start = CoroutineStart.UNDISPATCHED) { withTimeoutOrNull(1_000) { phone.events(Api.Update).first() } }
                         desktop.catchUp(sessionId)
                         val seen = async(start = CoroutineStart.UNDISPATCHED) {
                             desktop.events(Api.Update).mapNotNull { (it.change as? SessionChange.Entry)?.entry as? SessionEntry.UserMessage }.first()
                         }
-                        desktop.call(Api.Send, SendParams(AgentId("default"), sessionId, "hello"))
+                        desktop.call(ChatOperations.Send, SendParams(AgentId("default"), sessionId, "hello"))
                         val message = seen.await()
                         assertTrue(message.writtenAt != null)
                         assertEquals(SessionEntry.UserMessage("hello", writtenAt = message.writtenAt), message)
@@ -534,13 +534,13 @@ val ServerClientTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         val client = KinuvoClient("ws://127.0.0.1:$port/ws", "phone", token = server.auth.sessionToken()).also { it.connect() }
                         val agent = harness.store.agents().single()
                         val ids = List(3) { harness.store.createSession(agent.id, "i").id }
-                        val firstPage = client.call(Api.Sessions, SessionsParams(AgentId("default"), limit = 2))
+                        val firstPage = client.call(SessionOperations.List, SessionsParams(AgentId("default"), limit = 2))
                         assertEquals(ids.reversed().take(2) to true, firstPage.sessions.map { it.id } to firstPage.hasMore)
-                        val secondPage = client.call(Api.Sessions, SessionsParams(AgentId("default"), before = firstPage.sessions.last().id, limit = 2))
+                        val secondPage = client.call(SessionOperations.List, SessionsParams(AgentId("default"), before = firstPage.sessions.last().id, limit = 2))
                         assertEquals(listOf(ids.first()) to false, secondPage.sessions.map { it.id } to secondPage.hasMore)
 
                         assertFailsWith<IllegalStateException> {
-                            client.call(Api.Send, SendParams(AgentId("default"), SessionId("missing"), "hello"))
+                            client.call(ChatOperations.Send, SendParams(AgentId("default"), SessionId("missing"), "hello"))
                         }
 
                         val sessionId = ids.last()
@@ -548,7 +548,7 @@ val ServerClientTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         val window = client.catchUp(sessionId, after = null, limit = 2)
                         assertEquals(4, window.firstSeq)
                         assertEquals(listOf("m3", "m4"), window.entries.map { (it as SessionEntry.UserMessage).text })
-                        val older = client.call(Api.History, HistoryParams(AgentId("default"), sessionId, before = 4, limit = 2))
+                        val older = client.call(SessionOperations.History, HistoryParams(AgentId("default"), sessionId, before = 4, limit = 2))
                         assertEquals(listOf(2 to "m1", 3 to "m2"), older.map { it.seq to (it.entry as SessionEntry.UserMessage).text })
                         client.close()
                     }

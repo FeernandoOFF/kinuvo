@@ -1,5 +1,7 @@
 package kinuvo.testing.server
 
+import kinuvo.protocol.session.ChatOperations
+import kinuvo.protocol.session.SessionOperations
 import kinuvo.sources.Sources
 import kinuvo.sources.system
 import kinuvo.server.rpc.serverRoutes
@@ -31,7 +33,6 @@ import ai.koog.prompt.executor.model.PromptExecutor
 import ai.koog.prompt.llm.LLModel
 import ai.koog.prompt.message.Message
 import kinuvo.protocol.agent.AgentRef
-import kinuvo.protocol.Api
 import kinuvo.protocol.computer.ComputerRequest
 import kinuvo.protocol.computer.ComputerResult
 import kinuvo.protocol.device.DeviceToolKind
@@ -125,10 +126,10 @@ class TestServer private constructor(
      */
     suspend fun startSession(agentId: AgentId, prompt: String? = null, title: String? = null): SessionInfo {
         if (!managing) { manager.connect(); managing = true }
-        val session = manager.call(Api.CreateSession, AgentRef(agentId))
+        val session = manager.call(SessionOperations.Create, AgentRef(agentId))
         if (prompt == null) return session
-        manager.call(Api.Send, SendParams(agentId, session.id, prompt))
-        return if (title == null) session else manager.call(Api.UpdateSession, UpdateSessionParams(agentId, session.id, title = title))
+        manager.call(ChatOperations.Send, SendParams(agentId, session.id, prompt))
+        return if (title == null) session else manager.call(SessionOperations.Update, UpdateSessionParams(agentId, session.id, title = title))
     }
 
     /** Starts listening on loopback, on [port] if it is free and otherwise any port, and returns the WebSocket URL; clients on it are not seen by [spy]. */
