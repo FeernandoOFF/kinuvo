@@ -1,5 +1,7 @@
 package kinuvo.server.plugin
 
+import kotlinx.serialization.Serializable
+
 /** A web search service, e.g. Firecrawl; set up in `config.yaml`. */
 interface WebSearchProvider : ConfigurableProvider {
     /** The provider with [options], whose values may hold `${…}` references; fails when a required one is missing. */
@@ -12,4 +14,5 @@ interface WebSearch {
     suspend fun read(url: String): String? = null
 }
 
+@Serializable
 data class WebResult(val title: String, val url: String, val snippet: String, val date: String? = null)

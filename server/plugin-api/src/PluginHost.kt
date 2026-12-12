@@ -58,7 +58,12 @@ class PluginHosts(http: HttpClient, private val expand: suspend (PluginInstanceI
     fun bind(manifest: PluginManifest, instance: PluginInstanceId, grants: () -> PluginGrants = { PluginGrants(instance) }): PluginHost {
         manifest.checkSupported()
         require(manifest.plugin.id == instance.pluginId) { "Manifest belongs to another plugin" }
-        return object : PluginHost {
+        return bind(manifest.access, instance, grants)
+    }
+
+    /** A host reaching at most what [access] declares and [grants] bind. */
+    fun bind(access: PluginAccess, instance: PluginInstanceId, grants: () -> PluginGrants = { PluginGrants(instance) }): PluginHost =
+        object : PluginHost {
             override val instance = instance
 
             private fun current(): PluginGrants = grants().also {
@@ -66,7 +71,7 @@ class PluginHosts(http: HttpClient, private val expand: suspend (PluginInstanceI
             }
 
             override suspend fun http(request: PluginHttpRequest): PluginHttpResponse {
-                val base = current().network[request.network]?.takeIf { request.network in manifest.access.network }
+                val base = current().network[request.network]?.takeIf { request.network in access.network }
                     ?: throw PluginAccessDenied(instance, "network ${request.network}")
                 val url = Url(httpServiceUrl(expand(instance, base)))
                 require(url.user.isNullOrEmpty() && url.password.isNullOrEmpty() && url.fragment.isEmpty()) { "Network endpoints cannot contain credentials or fragments" }
@@ -97,7 +102,7 @@ class PluginHosts(http: HttpClient, private val expand: suspend (PluginInstanceI
 
             private fun file(root: String, path: String, write: Boolean): Path {
                 val grant = current().files[root] ?: throw PluginAccessDenied(instance, "file root $root")
-                val declared = manifest.access.files[root] ?: throw PluginAccessDenied(instance, "file root $root")
+                val declared = access.files[root] ?: throw PluginAccessDenied(instance, "file root $root")
                 if (write && (grant.access != PluginFileAccess.ReadWrite || declared != PluginFileAccess.ReadWrite))
                     throw PluginAccessDenied(instance, "writing file root $root")
                 require(path.isNotBlank() && !path.startsWith('/') && '\\' !in path && ':' !in path && '\u0000' !in path &&
@@ -138,14 +143,13 @@ class PluginHosts(http: HttpClient, private val expand: suspend (PluginInstanceI
             }
 
             override suspend fun secret(name: String): String {
-                val value = current().secrets[name]?.takeIf { name in manifest.access.secrets }
+                val value = current().secrets[name]?.takeIf { name in access.secrets }
                     ?: throw PluginAccessDenied(instance, "secret $name")
                 val resolved = expand(instance, value)
                 if (current().secrets[name] != value) throw PluginAccessDenied(instance, "secret $name")
                 return resolved
             }
         }
-    }
 
     fun close() = client.close()
 
