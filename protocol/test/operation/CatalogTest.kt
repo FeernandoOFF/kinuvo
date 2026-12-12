@@ -147,7 +147,7 @@ val CatalogTest by testSuite {
         assertEquals(setOf("models.list", "providers.list", "providers.discoverEndpoint", "models.image"), descriptors.filterValues { it.kind == OperationKind.Query }.keys)
         assertEquals(
             mapOf("providers.saveEndpoint" to Retry.Never, "providers.signIn" to Retry.Never, "providers.signInComplete" to Retry.Never, "providers.login" to Retry.Never, "providers.download" to Retry.Never,
-                "providers.signInCancel" to Retry.Idempotent, "providers.apiKey" to Retry.Idempotent, "providers.logout" to Retry.Idempotent, "providers.cancelDownload" to Retry.Idempotent,
+                "providers.signInCancel" to Retry.Idempotent, "providers.apiKey" to Retry.Idempotent, "providers.logout" to Retry.Never, "providers.cancelDownload" to Retry.Idempotent,
                 "providers.removeModel" to Retry.Idempotent, "models.saveImage" to Retry.Idempotent),
             descriptors.filterValues { it.kind == OperationKind.Command }.mapValues { it.value.retry },
         )

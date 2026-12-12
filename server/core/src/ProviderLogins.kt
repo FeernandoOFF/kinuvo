@@ -124,7 +124,7 @@ class ProviderLogins(private val providers: List<ModelProvider>, private val sco
     private fun provider(id: String) = providers.firstOrNull { it.id == id } ?: raise(ProviderError.NoProvider(id))
 }
 
-/** A provider's own failure is worded for the user: bad input is [ProviderError.Invalid], and a refused state is [state] of its message. */
+/** A provider's own failure is worded for the user: bad input is [ProviderError.Invalid], a refused state is [state] of its message, and any other failure, such as an unreachable endpoint, is [ProviderError.Failed]. */
 context(_: Raise<ProviderError>)
 inline fun <T> attempt(state: (String) -> ProviderError = ProviderError::Failed, block: () -> T): T = try {
     block()
@@ -134,4 +134,6 @@ inline fun <T> attempt(state: (String) -> ProviderError = ProviderError::Failed,
     raise(ProviderError.Invalid(e.message ?: "Invalid request"))
 } catch (e: IllegalStateException) {
     raise(state(e.message ?: "The provider failed"))
+} catch (e: Exception) {
+    raise(ProviderError.Failed(e.message ?: "The provider failed"))
 }

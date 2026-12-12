@@ -52,7 +52,8 @@ object ProviderOperations : OperationFamily<ProviderError>(ProviderError, since 
     val Login = command("providers.login", ProviderRef.serializer(), DeviceCode.serializer(), Retry.Never, Management)
     /** Carries the API key, a secret. An empty value removes the saved key. */
     val ApiKey = command("providers.apiKey", SetProviderApiKeyParams.serializer(), Unit.serializer(), Retry.Idempotent, Management, sensitive = true)
-    val Logout = command("providers.logout", ProviderRef.serializer(), Unit.serializer(), Retry.Idempotent, Management)
+    /** Never resent: a provider with more than one sign-in drops one per logout. */
+    val Logout = command("providers.logout", ProviderRef.serializer(), Unit.serializer(), Retry.Never, Management)
     /** Starts downloading a model to the Server; progress and the result follow in `providers.changed`. Never resent: a second one is refused while the first runs, and would start again once it finished. */
     val Download = command("providers.download", ProviderModelRef.serializer(), Unit.serializer(), Retry.Never, Management)
     val CancelDownload = command("providers.cancelDownload", ProviderRef.serializer(), Unit.serializer(), Retry.Idempotent, Management)

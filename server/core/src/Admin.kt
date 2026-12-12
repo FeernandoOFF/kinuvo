@@ -87,7 +87,7 @@ class Admin(private val harness: AgentRuntime, private val runs: Runs, private v
     suspend fun saveImageModel(model: ProviderModelRef?): ProviderModelRef? {
         if (model != null) {
             val provider = harness.modelProviders.firstOrNull { it.id == model.provider }
-            if (provider?.images == null || provider.models().none { it.id == model.model && "image" in it.output.orEmpty() }) raise(ProviderError.Invalid("Choose a model that generates images"))
+            if (provider?.images == null || attempt { provider.models() }.none { it.id == model.model && "image" in it.output.orEmpty() }) raise(ProviderError.Invalid("Choose a model that generates images"))
         }
         harness.imageModel = model
         return imageModel()

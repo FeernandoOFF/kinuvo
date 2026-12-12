@@ -1,5 +1,7 @@
 package kinuvo.server
 
+import arrow.core.raise.either
+import kinuvo.protocol.provider.ProviderError
 import kotlinx.serialization.SerializationException
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
@@ -349,6 +351,7 @@ val WireErrorsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertEquals(WireError(WireErrorCode.InvalidParams, "Choose a model that generates images"), ask(ProviderOperations.SaveImageModel, ProviderModelRef("fake", "text")).error)
                     assertEquals(WireError(WireErrorCode.Unavailable, "Custom providers are unavailable on this Server"), ask(ProviderOperations.SaveEndpoint, CustomEndpointParams(baseUrl = "http://localhost")).error)
                     assertTrue(ask(ProviderOperations.List, Unit).ok)
+                    assertEquals(ProviderError.Failed("Connection refused"), either<ProviderError, Unit> { attempt { throw Exception("Connection refused") } }.leftOrNull())
                 }
             }
         }
