@@ -67,12 +67,12 @@ private class LiveCallVoiceChatTestFixture {
                 var failure: String? = null
                 val payload = when (r.method) {
                     "connect" -> ProtocolJson.encodeToJsonElement(ConnectResult("token", "Server", capabilities = ServerCapabilities("server"), management = true))
-                    Api.LiveCallStart.name -> {
-                        offers += ProtocolJson.decodeFromJsonElement(Api.LiveCallStart.params, r.params)
+                    VoiceOperations.CallStart.name -> {
+                        offers += ProtocolJson.decodeFromJsonElement(VoiceOperations.CallStart.params, r.params)
                         failure = answerFailure
                         ProtocolJson.encodeToJsonElement(LiveCallAnswer("call", "answer"))
                     }
-                    Api.LiveCallPeer.name -> { peerStates += ProtocolJson.decodeFromJsonElement(Api.LiveCallPeer.params, r.params).state; buildJsonObject {} }
+                    VoiceOperations.CallPeer.name -> { peerStates += ProtocolJson.decodeFromJsonElement(VoiceOperations.CallPeer.params, r.params).state; buildJsonObject {} }
                     else -> buildJsonObject {}
                 }
                 frames.send(if (failure != null) Frame.Response(r.id, false, error = WireError(WireErrorCode.Internal, failure)) else Frame.Response(r.id, true, payload))
@@ -87,7 +87,7 @@ private class LiveCallVoiceChatTestFixture {
         }))
         val chat = LiveCallVoiceChat(server, audio) { AgentId("agent") to SessionId("session") }
 
-        fun update(update: LiveCallUpdate) { frames.trySend(Frame.Event(Api.LiveCallUpdate.name, ProtocolJson.encodeToJsonElement(Api.LiveCallUpdate.payload, update), 1)) }
+        fun update(update: LiveCallUpdate) { frames.trySend(Frame.Event(VoiceOperations.CallUpdate.name, ProtocolJson.encodeToJsonElement(VoiceOperations.CallUpdate.payload, update), 1)) }
         suspend fun open() { client.connect(); server.open(client, "local:test") }
         fun close() { chat.end(); scope.testScheduler.runCurrent(); server.close(); client.close(); Dispatchers.resetMain() }
     }
@@ -178,7 +178,7 @@ val LiveCallVoiceChatTest by testSuite(testConfig = TestConfig.testScope(false))
                         assertEquals(listOf("peer.mute(true)"), f.log)
                         assertTrue(f.chat.state.value.paused)
                         runCurrent()
-                        assertEquals(listOf("peer.mute(true)", "call ${Api.LiveCallPause.name}"), f.log)
+                        assertEquals(listOf("peer.mute(true)", "call ${VoiceOperations.CallPause.name}"), f.log)
                         f.update(LiveCallUpdate.Phase("call", LiveCallPhase.Paused))
                         runCurrent()
                         assertTrue(f.chat.state.value.paused)
@@ -188,7 +188,7 @@ val LiveCallVoiceChatTest by testSuite(testConfig = TestConfig.testScope(false))
                         f.chat.resume()
                         assertEquals(listOf("peer.mute(false)"), f.log)
                         runCurrent()
-                        assertEquals("call ${Api.LiveCallResume.name}", f.log.last())
+                        assertEquals("call ${VoiceOperations.CallResume.name}", f.log.last())
                         assertFalse(f.chat.state.value.paused)
                     } finally { f.close() }
                 }
@@ -206,10 +206,10 @@ val LiveCallVoiceChatTest by testSuite(testConfig = TestConfig.testScope(false))
                         runCurrent()
                         assertTrue(f.chat.state.value.paused)
                         assertTrue("peer.mute(true)" in f.log)
-                        assertTrue(f.log.none { it == "call ${Api.LiveCallPause.name}" })
+                        assertTrue(f.log.none { it == "call ${VoiceOperations.CallPause.name}" })
                         f.update(LiveCallUpdate.Phase("call", LiveCallPhase.Listening))
                         runCurrent()
-                        assertTrue(f.log.any { it == "call ${Api.LiveCallPause.name}" })
+                        assertTrue(f.log.any { it == "call ${VoiceOperations.CallPause.name}" })
                     } finally { f.close() }
                 }
             }
@@ -231,7 +231,7 @@ val LiveCallVoiceChatTest by testSuite(testConfig = TestConfig.testScope(false))
                         assertNull(f.chat.state.value.error)
                         assertFalse(f.chat.state.value.live)
                         runCurrent()
-                        assertEquals(listOf("peer.mute(true)", "call ${Api.LiveCallEnd.name}", "peer.close"), f.log)
+                        assertEquals(listOf("peer.mute(true)", "call ${VoiceOperations.CallEnd.name}", "peer.close"), f.log)
                         assertTrue(f.audio.cues.any { it.contentEquals(VoiceCue.Ended.pcm(24_000)) })
                     } finally { f.close() }
                 }
@@ -254,7 +254,7 @@ val LiveCallVoiceChatTest by testSuite(testConfig = TestConfig.testScope(false))
                         assertEquals(VoicePhase.Off, f.chat.state.value.phase)
                         assertTrue(f.chat.state.value.live)
                         assertNotNull(f.chat.state.value.error)
-                        assertTrue(f.log.contains("call ${Api.LiveCallEnd.name}"))
+                        assertTrue(f.log.contains("call ${VoiceOperations.CallEnd.name}"))
                         assertTrue(f.peer.closed)
                     } finally { f.close() }
                 }
@@ -275,7 +275,7 @@ val LiveCallVoiceChatTest by testSuite(testConfig = TestConfig.testScope(false))
                         assertEquals("The model went away", f.chat.state.value.error)
                         assertTrue(f.chat.state.value.live)
                         assertTrue(f.peer.closed)
-                        assertTrue(f.log.none { it == "call ${Api.LiveCallEnd.name}" })
+                        assertTrue(f.log.none { it == "call ${VoiceOperations.CallEnd.name}" })
                     } finally { f.close() }
                 }
             }
@@ -295,7 +295,7 @@ val LiveCallVoiceChatTest by testSuite(testConfig = TestConfig.testScope(false))
                         assertEquals(VoicePhase.Off, f.chat.state.value.phase)
                         assertNull(f.chat.state.value.error)
                         assertTrue(f.peer.closed)
-                        assertTrue(f.log.none { it == "call ${Api.LiveCallEnd.name}" })
+                        assertTrue(f.log.none { it == "call ${VoiceOperations.CallEnd.name}" })
                     } finally { f.close() }
                 }
             }

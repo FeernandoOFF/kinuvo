@@ -1,6 +1,7 @@
 package kinuvo.server.embedded
 
 import de.infix.testBalloon.framework.core.testSuite
+import kinuvo.protocol.voice.VoiceOperations
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
 
@@ -43,7 +44,7 @@ private class EmbeddedLiveCallsTestFixture {
             val app = KinuvoClient("local://kinuvo", "Pixel", token = server.token, connection = server::connect)
             try {
                 app.connect()
-                app.call(Api.VoiceSetup, Unit).liveCalls
+                app.call(VoiceOperations.Setup, Unit).liveCalls
             } finally { app.close(); server.close() }
         }
     }

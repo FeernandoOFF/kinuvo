@@ -1,22 +1,22 @@
 package kinuvo.server.rpc
 
-import kinuvo.protocol.Api
+import kinuvo.protocol.voice.VoiceOperations
 
-internal fun RouteBuilder.voiceRoutes() {
-    device(Api.LiveCallStart, ordered = true) { caller.startLiveCall(it) }
-    device(Api.LiveCallPeer, ordered = true) { caller.liveCallPeer(it) }
-    device(Api.LiveCallPause, ordered = true) { caller.pauseLiveCall(it.callId) }
-    device(Api.LiveCallResume, ordered = true) { caller.resumeLiveCall(it.callId) }
-    device(Api.LiveCallEnd, ordered = true) { caller.endLiveCall(it.callId) }
-    device(Api.LiveVoiceSettings) { server.voice.liveSettings() }
-    handle(Api.SaveLiveVoice) { server.voice.saveLive(it) }
-    handle(Api.VoiceModels) { server.voice.models() }
-    device(Api.VoiceSetup) { server.voice.setup() }
-    handle(Api.VoiceDownload) { server.voice.download(it) }
-    handle(Api.VoiceCancelDownload) { server.voice.cancelDownload() }
-    handle(Api.VoiceRemove) { server.voice.remove(it) }
-    handle(Api.VoiceSelect) { server.voice.select(it) }
-    handle(Api.VoiceLanguage) { server.voice.language(it) }
-    device(Api.Transcribe) { server.voice.transcribe(it) }
-    device(Api.Synthesize) { server.voice.synthesize(it) }
+internal fun RouteBuilder.voiceRoutes() = with(VoiceOperations) {
+    bind(CallStart, ordered = true) { caller.startLiveCall(it) }
+    bind(CallPeer, ordered = true) { caller.liveCallPeer(it) }
+    bind(CallPause, ordered = true) { caller.pauseLiveCall(it.callId) }
+    bind(CallResume, ordered = true) { caller.resumeLiveCall(it.callId) }
+    bind(CallEnd, ordered = true) { caller.endLiveCall(it.callId) }
+    bind(LiveSettings) { server.voice.liveSettings() }
+    bind(SaveLive) { server.voice.saveLive(it) }
+    bind(Models) { server.voice.models() }
+    bind(Setup) { server.voice.setup() }
+    bind(Download) { server.voice.download(it) }
+    bind(CancelDownload) { server.voice.cancelDownload() }
+    bind(Remove) { server.voice.remove(it) }
+    bind(Select) { server.voice.select(it) }
+    bind(Language) { server.voice.language(it) }
+    bind(Transcribe) { server.voice.transcribe(it) }
+    bind(Synthesize) { server.voice.synthesize(it) }
 }

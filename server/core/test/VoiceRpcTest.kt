@@ -62,8 +62,8 @@ val VoiceRpcTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 repeat(12) { turn ->
                     val part = if (turn % 2 == 0) "transcription" else "synthesis"
                     val call = launch {
-                        if (turn % 2 == 0) client.call(Api.Transcribe, TranscribeParams("AA=="))
-                        else client.call(Api.Synthesize, SynthesizeParams("hello"))
+                        if (turn % 2 == 0) client.call(VoiceOperations.Transcribe, TranscribeParams("AA=="))
+                        else client.call(VoiceOperations.Synthesize, SynthesizeParams("hello"))
                     }
                     assertEquals(part, entered.receive())
                     call.cancelAndJoin()
@@ -84,6 +84,7 @@ val VoiceRpcTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 assertContentEquals(wav, it.bytes)
                 "Hello"
             }, synthesizer = {
+                require(it.isNotBlank()) { "Nothing to say" }
                 syntheses++
                 assertEquals("Reply", it)
                 Audio(wav, AudioFormat.Wav)
@@ -103,7 +104,7 @@ val VoiceRpcTest by testSuite(testConfig = TestConfig.testScope(false)) {
             }
             val server = ServerRuntime(RuntimeFixture(voice = voice).runtime(), peers, serverRoutes())
             var id = 0
-            suspend fun <P, R> call(method: Method<P, R>, params: P): Frame.Response {
+            suspend fun <P, R> call(method: RequestType<P, R>, params: P): Frame.Response {
                 val requestId = (++id).toString()
                 requests.send(Frame.Request(requestId, method.name, ProtocolJson.encodeToJsonElement(method.params, params)))
                 while (true) {
@@ -117,14 +118,15 @@ val VoiceRpcTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val connected = call(Api.Connect, ConnectParams("test"))
                 assertTrue(connected.ok)
                 assertEquals(VoiceSetup(transcriber = true, synthesizer = true), ProtocolJson.decodeFromJsonElement(Api.Connect.result, connected.payload).capabilities.voice)
-                val transcript = call(Api.Transcribe, TranscribeParams(Base64.encode(wav)))
+                val transcript = call(VoiceOperations.Transcribe, TranscribeParams(Base64.encode(wav)))
                 assertTrue(transcript.ok)
-                assertEquals("Hello", ProtocolJson.decodeFromJsonElement(Api.Transcribe.result, transcript.payload))
-                val speech = call(Api.Synthesize, SynthesizeParams("Reply"))
+                assertEquals("Hello", ProtocolJson.decodeFromJsonElement(VoiceOperations.Transcribe.result, transcript.payload))
+                val speech = call(VoiceOperations.Synthesize, SynthesizeParams("Reply"))
                 assertTrue(speech.ok)
-                assertContentEquals(wav, Base64.decode(ProtocolJson.decodeFromJsonElement(Api.Synthesize.result, speech.payload).base64))
-                assertFalse(call(Api.Transcribe, TranscribeParams("x".repeat((MAX_RECORDING_BYTES + 2) / 3 * 4 + 1))).ok)
-                assertFalse(call(Api.Transcribe, TranscribeParams("invalid-base64")).ok)
+                assertContentEquals(wav, Base64.decode(ProtocolJson.decodeFromJsonElement(VoiceOperations.Synthesize.result, speech.payload).base64))
+                assertEquals(WireError(WireErrorCode.InvalidParams, "Recording is too large"), call(VoiceOperations.Transcribe, TranscribeParams("x".repeat((MAX_RECORDING_BYTES + 2) / 3 * 4 + 1))).error)
+                assertEquals(WireErrorCode.InvalidParams, call(VoiceOperations.Transcribe, TranscribeParams("invalid-base64")).error?.code)
+                assertEquals(WireError(WireErrorCode.InvalidParams, "Nothing to say"), call(VoiceOperations.Synthesize, SynthesizeParams(" ")).error)
                 assertEquals(1, transcriptions)
                 assertEquals(1, syntheses)
             } finally { server.close(); serving.cancelAndJoin() }
