@@ -13,6 +13,8 @@ import kotlin.coroutines.CoroutineContext
 /** The Server's operational state in one SQLite database; queries run on the context it is opened with. */
 class KinuvoDatabase internal constructor(internal val room: KinuvoRoomDatabase, private val retained: Boolean = false) : AutoCloseable {
     val sessions = SessionLogStore(room)
+    val inbox = InboxStore(room)
+    val executionBindings = ExecutionBindingStore(room)
 
     var isOpen = true
         private set
@@ -53,14 +55,16 @@ private fun RoomDatabase.Builder<KinuvoRoomDatabase>.configure(queryContext: Cor
 internal expect fun roomBuilder(file: String?): RoomDatabase.Builder<KinuvoRoomDatabase>
 
 @Database(
-    entities = [SessionLogRow::class, SessionSummaryRow::class, ImportReceiptRow::class], version = 2,
-    autoMigrations = [AutoMigration(from = 1, to = 2)],
+    entities = [SessionLogRow::class, SessionSummaryRow::class, ImportReceiptRow::class, InboxRecordRow::class, ExecutionBindingEntity::class], version = 3,
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3)],
 )
 @ConstructedBy(KinuvoRoomDatabaseConstructor::class)
 internal abstract class KinuvoRoomDatabase : RoomDatabase() {
     abstract fun sessionLog(): SessionLogDao
     abstract fun sessionSummary(): SessionSummaryDao
     abstract fun importReceipt(): ImportReceiptDao
+    abstract fun inboxRecord(): InboxRecordDao
+    abstract fun executionBinding(): ExecutionBindingDao
 }
 
 @Suppress("KotlinNoActualForExpect")

@@ -23,11 +23,9 @@ import kinuvo.protocol.execution.ExecutionRef
 import kinuvo.protocol.execution.HarnessConnection
 import kinuvo.protocol.session.*
 import kinuvo.protocol.tool.ToolNames
-import kinuvo.server.execution.ExecutionRecoveryStore
-import kinuvo.server.execution.FileInboxJournal
 import kinuvo.server.execution.InboxMessage
 import kinuvo.server.execution.InboxRecord
-import kinuvo.server.execution.MemoryExecutionRecovery
+import kinuvo.server.execution.RoomInboxJournal
 import kinuvo.testing.harness.TemporaryDirectories
 import kinuvo.testing.harness.awaitCondition
 import kinuvo.testing.harness.awaitValue
@@ -171,12 +169,12 @@ private sealed class Subject(
     val authority: InteractionAuthority,
 ) {
     /** [restart] starts again on [home], whose Agents already exist; [cut] seeds a Session whose run a crash cut short. */
-    abstract suspend fun start(gates: Gates, home: Path? = null, recovery: ExecutionRecoveryStore = MemoryExecutionRecovery(), restart: Boolean = false, cut: Boolean = false): TestServer
+    abstract suspend fun start(gates: Gates, home: Path? = null, restart: Boolean = false, cut: Boolean = false): TestServer
 
     /** Built-in harness with the scripted model. */
     data object BuiltIn : Subject("built-in", AgentId("work"), "kinuvo", queue = true, steer = true, wake = true, separateProcess = false, authority = InteractionAuthority.Kinuvo) {
-        override suspend fun start(gates: Gates, home: Path?, recovery: ExecutionRecoveryStore, restart: Boolean, cut: Boolean) = TestServer.start(
-            home = home, recovery = recovery,
+        override suspend fun start(gates: Gates, home: Path?, restart: Boolean, cut: Boolean) = TestServer.start(
+            home = home,
             plugins = listOf(FakeTools(
                 FakeTool("deploy", Risk.High, reason = "Pushes to production") { "deployed" },
                 FakeTool("look") { gates.looking.complete(Unit); gates.hold.await(); "looked" },
@@ -205,8 +203,8 @@ private sealed class Subject(
     data object AcpScript : Subject("acp-script", AgentId("acp"), "acp-script", queue = true, steer = false, wake = false, separateProcess = true, authority = InteractionAuthority.Harness) {
         val python by lazy { AcpExecutionFactory(Sources.system()).locate("python3") != null }
 
-        override suspend fun start(gates: Gates, home: Path?, recovery: ExecutionRecoveryStore, restart: Boolean, cut: Boolean) = TestServer.start(
-            home = home, recovery = recovery, executionFactory = { AcpExecutionFactory(Sources.system()) },
+        override suspend fun start(gates: Gates, home: Path?, restart: Boolean, cut: Boolean) = TestServer.start(
+            home = home, executionFactory = { AcpExecutionFactory(Sources.system()) },
             scenario = {
                 externalAgent(HarnessConnection(connectionId, "ACP script", ExecutionConnection.Acp(listOf("/usr/bin/env", "python3", acpScript, gates.calls.path))), agent.value, "ACP")
                 if (cut) lostExternalSession(agent, support = ExecutionCapabilities(resume = true, cancel = true, questions = true, approvals = true), externalSessionId = "acp-lost") {
@@ -541,9 +539,8 @@ val HarnessContractTest by testSuite(testConfig = TestConfig.testScope(false)) {
         test("a graceful restart mid-run ends the run and the Session works again", testConfig = TestConfig.testScope(true)) {
             TemporaryDirectories().use { directories ->
                 val home = Path(directories.create("kinuvo-contract-restart").toString())
-                val recovery = MemoryExecutionRecovery()
                 val gates = Gates()
-                val session = subject.start(gates, home, recovery).use { server ->
+                val session = subject.start(gates, home).use { server ->
                     withContext(Dispatchers.Default) {
                         val client = server.client().also { it.connect() }
                         val session = client.call(Api.CreateSession, AgentRef(subject.agent)).id
@@ -551,7 +548,7 @@ val HarnessContractTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         session
                     }
                 }
-                subject.start(gates, home, recovery, restart = true).use { server ->
+                subject.start(gates, home, restart = true).use { server ->
                     withContext(Dispatchers.Default) {
                         val client = server.client().also { it.connect() }
                         Contract(subject, server, client, session, gates).run {
@@ -624,9 +621,10 @@ val HarnessContractTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 second = send("second", SendDelivery.Queue).runId
             }, between = { home, session ->
                 // As if the Server died after claiming both: "slow" reached its run, "second" never did.
-                val record = FileInboxJournal(home).load().single()
+                val journal = RoomInboxJournal(TestServer.sharedDatabase(home))
+                val record = journal.load().single()
                 val claim = { id: RunId, text: String -> InboxMessage(id.value, SendParams(subject.agent, session, text), "User", claimed = true) }
-                FileInboxJournal(home).save(record.copy(queued = listOf(claim(slow!!, "slow"), claim(second!!, "second"))))
+                journal.save(record.copy(queued = listOf(claim(slow!!, "slow"), claim(second!!, "second"))))
             }) {
                 ended()
                 if (subject == Subject.AcpScript) client.call(Api.ResumeExecution, ExecutionRef(session.value))
@@ -647,7 +645,7 @@ val HarnessContractTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         entry(SessionEntry.RunStarted("cut", "user", "kinuvo")); user("deploy")
                         entry(SessionEntry.ToolCall(ToolCallId("orphan"), "deploy", "{}"))
                     }.id
-                    FileInboxJournal(home).save(InboxRecord(agent.id, session!!, listOf(InboxMessage("queued", SendParams(agent.id, session, "hello"), "User"))))
+                    RoomInboxJournal(TestServer.sharedDatabase(home)).save(InboxRecord(agent.id, session!!, listOf(InboxMessage("queued", SendParams(agent.id, session, "hello"), "User"))))
                 }).use { server ->
                     withContext(Dispatchers.Default) {
                         Contract(subject, server, server.client().also { it.connect() }, session!!, Gates()).run {
@@ -668,9 +666,8 @@ val HarnessContractTest by testSuite(testConfig = TestConfig.testScope(false)) {
 /** Runs [before] on a Server, stops it gracefully, edits its [home] in [between], and runs [after] on one started again on it. */
 private suspend fun Subject.restarting(before: suspend Contract.() -> Unit, between: suspend (home: Path, SessionId) -> Unit = { _, _ -> }, after: suspend Contract.() -> Unit) = TemporaryDirectories().use { directories ->
     val home = Path(directories.create("kinuvo-contract-restart").toString())
-    val recovery = MemoryExecutionRecovery()
     val gates = Gates()
-    val session = start(gates, home, recovery).use { server ->
+    val session = start(gates, home).use { server ->
         withContext(Dispatchers.Default) {
             val client = server.client().also { it.connect() }
             val session = client.call(Api.CreateSession, AgentRef(agent)).id
@@ -679,7 +676,7 @@ private suspend fun Subject.restarting(before: suspend Contract.() -> Unit, betw
         }
     }
     between(home, session)
-    start(gates, home, recovery, restart = true).use { server ->
+    start(gates, home, restart = true).use { server ->
         withContext(Dispatchers.Default) {
             Contract(this@restarting, server, server.client().also { it.connect() }, session, gates).after()
         }

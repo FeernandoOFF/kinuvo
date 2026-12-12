@@ -38,7 +38,7 @@ class ExecutionCoordinator(
     private val factory: ExecutionFactory?,
     private val scope: CoroutineScope,
     private val log: SessionLog,
-    private val recovery: ExecutionRecoveryStore = MemoryExecutionRecovery(),
+    private val recovery: ExecutionRecoveryStore,
     private val resolve: (String) -> AttachmentData = { error("Attachments unavailable") },
     private val readinessChanged: suspend () -> Unit = {},
     private val toolCatalog: suspend (Agent, SessionId?) -> List<ResolvedTool> = { _, _ -> emptyList() },
@@ -46,7 +46,8 @@ class ExecutionCoordinator(
 ) : ExecutionDispatch {
     private val lock = Mutex()
     private val journal = Mutex()
-    private val records = recovery.load().associateBy { it.sessionId }.toMutableMap()
+    /** Populated by [reload] before [recover] runs, e.g. at Server startup. */
+    private val records = mutableMapOf<SessionId, ExecutionRecovery>()
     private val live = mutableMapOf<SessionId, ExecutionSession>()
     private val states = mutableMapOf<SessionId, ExecutionState>()
     private val brokers = mutableMapOf<SessionId, ExecutionBroker>()

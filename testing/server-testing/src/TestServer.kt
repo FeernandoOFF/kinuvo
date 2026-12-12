@@ -17,8 +17,8 @@ import kinuvo.server.NetworkListener
 import kinuvo.server.ServerInstallation
 import kinuvo.server.ServerRuntime
 import kinuvo.server.execution.ExecutionRegistry
-import kinuvo.server.execution.FileInboxJournal
-import kinuvo.server.execution.MemoryExecutionRecovery
+import kinuvo.server.execution.RoomInboxJournal
+import kinuvo.server.execution.RoomExecutionRecoveryStore
 import kinuvo.server.execution.ExecutionRecoveryStore
 import kinuvo.server.storage.KinuvoDatabase
 import java.util.concurrent.ConcurrentHashMap
@@ -160,6 +160,9 @@ class TestServer private constructor(
         /** In-memory databases of the given homes, kept across [close] so a Server restarted on its [home] finds its Sessions. */
         private val restartable = ConcurrentHashMap<String, KinuvoDatabase>()
 
+        /** A handle to [home]'s in-memory database, shared with any [TestServer] already running on it, to inspect or seed rows between restarts. */
+        fun sharedDatabase(home: Path): KinuvoDatabase = restartable.getOrPut(Path(home, KinuvoDatabase.FILE_NAME).toString()) { memoryDatabase() }.retained()
+
         /**
          * Starts a Server on a fresh temporary home (or [home]), seeded by [scenario] before it serves. [script] sets up the
          * model's answers, [plugins] adds what a test needs beyond the built-in tools, Tasks and Knowledge, and [harnesses]
@@ -176,7 +179,7 @@ class TestServer private constructor(
             executionFactory: ((AgentRuntime) -> ExecutionFactory)? = null,
             scenario: suspend Scenario.() -> Unit = {},
             modelDelayMillis: Long = 0,
-            recovery: ExecutionRecoveryStore = MemoryExecutionRecovery(),
+            recovery: (ExecutionRecoveryStore) -> ExecutionRecoveryStore = { it },
             sources: Sources = Sources.system(),
         ): TestServer {
             val temporary = TemporaryDirectories()
@@ -192,11 +195,12 @@ class TestServer private constructor(
             fun model(): AgentModel = modelScript.model.let { m -> if (modelDelayMillis <= 0) m else m.copy(executor = DelayedExecutor(m.executor, modelDelayMillis)) }
             val harness = AgentRuntime(dependencies, { NativeExecutionFactory(it, models, { model() }).recording(prompts) }, unmanagedModels = true)
             val registry = ExecutionRegistry()
+            val recoveryStore = recovery(RoomExecutionRecoveryStore(requireNotNull(database)))
             try {
-                Scenario(harness, directory, registry, recovery).scenario()
+                Scenario(harness, directory, registry, recoveryStore).scenario()
                 val auth = DeviceAuth(Path(directory, "server-devices.json")) { dependencies.sources.clock.now() }
                 val links = RemoteLinks()
-                val runtime = ServerRuntime(harness, auth, serverRoutes(), "Test Server", remoteLinks = links, remoteHarness = { RemoteExecutionFactory(links::link, harness.serverId, it) }, executionRegistry = registry, executionStorage = recovery, inboxJournal = FileInboxJournal(directory),
+                val runtime = ServerRuntime(harness, auth, serverRoutes(), "Test Server", remoteLinks = links, remoteHarness = { RemoteExecutionFactory(links::link, harness.serverId, it) }, executionRegistry = registry, executionStorage = recoveryStore, inboxJournal = RoomInboxJournal(requireNotNull(database)),
                     executionFactory = executionFactory?.invoke(harness) ?: harnesses.takeIf { it.isNotEmpty() }?.let(::FakeHarnesses))
                 runtime.start(schedule = schedule)
                 withContext(sources.dispatchers.default) {

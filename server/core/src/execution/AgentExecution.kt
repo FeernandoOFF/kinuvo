@@ -49,7 +49,7 @@ class AgentExecution(
     private val log: SessionLog,
     private val harness: AgentRuntime,
     private val workflowSurface: suspend (AgentId, SessionId, SurfaceAction) -> Boolean = { _, _, _ -> false },
-    private val journal: InboxJournal = MemoryInboxJournal(),
+    private val journal: InboxJournal,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob()),
 ) : ExecutionDispatch {
     var subAgents: SubAgents? = null

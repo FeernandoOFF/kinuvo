@@ -261,7 +261,7 @@ private class WireErrorsTestFixture {
         }
         val links = RemoteLinks()
         val token = if (link) links.grant(ExposureGrant("peer", setOf(AgentId("test")))) else "token"
-        val runtime = ServerRuntime(fixture.runtime(), auth, routes, remoteLinks = links)
+        val runtime = ServerRuntime(fixture.runtime(), auth, routes, remoteLinks = links, executionStorage = testExecutionRecovery(), inboxJournal = testInboxJournal())
         val connection = object : FrameConnection {
             override val incoming = requests.receiveAsFlow()
             override suspend fun send(frame: Frame) { if (frame is Frame.Response) responses.send(frame) }

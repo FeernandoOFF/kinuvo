@@ -31,7 +31,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.ListSerializer
 import kinuvo.server.execution.ExecutionRecovery
 import kinuvo.server.execution.ExecutionRecoveryStore
-import kinuvo.server.execution.MemoryExecutionRecovery
 import kinuvo.testing.harness.TemporaryDirectories
 import kotlinx.io.files.Path
 import kotlin.test.assertEquals
@@ -274,17 +273,16 @@ val SessionLogPathTest by testSuite(testConfig = TestConfig.testScope(false)) {
     test("a restart between the mode drop and the next prompt doesn't revive the old native session", testConfig = TestConfig.testScope(true)) {
         TemporaryDirectories().use { directories ->
             val home = Path(directories.create("kinuvo-restart").toString())
-            val recovery = MemoryExecutionRecovery()
             val harness = FakeHarness("fake", capabilities = customModes)
             val agent = AgentId("ext")
-            val session = TestServer.start(home = home, harnesses = listOf(harness), recovery = recovery, scenario = { externalAgent(harness, "ext", "External") }).use { server ->
+            val session = TestServer.start(home = home, harnesses = listOf(harness), scenario = { externalAgent(harness, "ext", "External") }).use { server ->
                 withContext(Dispatchers.Default) {
                     val session = server.startSession(agent)
                     server.client().also { it.connect() }.looseRunThenLower(agent, session.id)
                     session.id
                 }
             }
-            TestServer.start(home = home, harnesses = listOf(harness), recovery = recovery, scenario = { externalAgent(harness, "ext", "External") }).use { server ->
+            TestServer.start(home = home, harnesses = listOf(harness), scenario = { externalAgent(harness, "ext", "External") }).use { server ->
                 withContext(Dispatchers.Default) {
                     val client = server.client().also { it.connect() }
                     client.call(Api.ResumeExecution, ExecutionRef(session.value))
@@ -315,10 +313,9 @@ val SessionLogPathTest by testSuite(testConfig = TestConfig.testScope(false)) {
     test("a reset whose settings fail to save never reopens the old native session, even after a restart", testConfig = TestConfig.testScope(true)) {
         TemporaryDirectories().use { directories ->
             val home = Path(directories.create("kinuvo-reset-crash").toString())
-            val recovery = MemoryExecutionRecovery()
             val harness = FakeHarness("fake", capabilities = customModes)
             val agent = AgentId("ext")
-            val session = TestServer.start(home = home, harnesses = listOf(harness), recovery = recovery, scenario = { externalAgent(harness, "ext", "External") }).use { server ->
+            val session = TestServer.start(home = home, harnesses = listOf(harness), scenario = { externalAgent(harness, "ext", "External") }).use { server ->
                 withContext(Dispatchers.Default) {
                     val session = server.startSession(agent).id
                     val client = server.client().also { it.connect() }
@@ -334,7 +331,7 @@ val SessionLogPathTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     session
                 }
             }
-            TestServer.start(home = home, harnesses = listOf(harness), recovery = recovery, scenario = { externalAgent(harness, "ext", "External") }).use { server ->
+            TestServer.start(home = home, harnesses = listOf(harness), scenario = { externalAgent(harness, "ext", "External") }).use { server ->
                 withContext(Dispatchers.Default) {
                     val client = server.client().also { it.connect() }
                     client.call(Api.ResumeExecution, ExecutionRef(session.value))
@@ -378,10 +375,11 @@ val SessionLogPathTest by testSuite(testConfig = TestConfig.testScope(false)) {
     }
 
     test("a reset whose intent can't be saved is refused and leaves the Session resumable", testConfig = TestConfig.testScope(true)) {
-        val saved = MemoryExecutionRecovery()
         var failing = false
-        val recovery = object : ExecutionRecoveryStore by saved {
-            override fun save(record: ExecutionRecovery) { check(!failing || record.handoff == null) { "disk full" }; saved.save(record) }
+        val recovery: (ExecutionRecoveryStore) -> ExecutionRecoveryStore = { saved ->
+            object : ExecutionRecoveryStore by saved {
+                override suspend fun save(record: ExecutionRecovery) { check(!failing || record.handoff == null) { "disk full" }; saved.save(record) }
+            }
         }
         val harness = FakeHarness("fake", capabilities = customModes)
         val server = TestServer.start(harnesses = listOf(harness), recovery = recovery, scenario = { externalAgent(harness, "ext", "External") })

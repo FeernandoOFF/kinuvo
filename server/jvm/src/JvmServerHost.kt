@@ -6,7 +6,8 @@ import kinuvo.gateways.mcp.McpListener
 import kinuvo.gateways.mcp.McpExecutionFactory
 import kotlinx.coroutines.*
 import kinuvo.server.execution.ExecutionStorage
-import kinuvo.server.execution.FileInboxJournal
+import kinuvo.server.execution.RoomExecutionRecoveryStore
+import kinuvo.server.execution.RoomInboxJournal
 import kinuvo.server.execution.remoteLinks
 import kinuvo.server.execution.serverToolAgent
 import kinuvo.client.TailcatForwarder
@@ -26,18 +27,23 @@ import kinuvo.server.DeviceAuth
 import kinuvo.server.NetworkListener
 import kinuvo.server.NetworkSecurity
 import kinuvo.server.ServerRuntime
+import io.github.oshai.kotlinlogging.KotlinLogging
+
+private val log = KotlinLogging.logger("kinuvo.server")
 
 class JvmServerHost(val harness: JvmAgentRuntime, val auth: DeviceAuth = DeviceAuth(Path(harness.files.home, "server-devices.json")) { harness.sources.clock.now() }, private val name: String = machineName(), val network: NetworkSecurity = NetworkSecurity(), security: ConnectionSecurity = ConnectionSecurity(), private val tailcat: TailcatServing? = null, forwarder: TailcatForwarder = UnsupportedTailcatForwarder) {
     private val mcpAccess = McpAccess()
     private val mcpListener = McpListener(mcpAccess)
     private val executionStorage = ExecutionStorage(harness.files.home)
+    private val database = requireNotNull(harness.database) { "A JVM Server host needs its Room database" }
+    private val executionRecovery = RoomExecutionRecoveryStore(database)
     private val activity = ProcessActivity("Serving a live voice call")
     private val links = remoteLinks(harness.files.home)
     val runtime: ServerRuntime = ServerRuntime(harness, auth, serverRoutes(), name,
         remoteLinks = links, remoteHarness = { RemoteExecutionFactory(links::link, harness.serverId, it, forwarder, links::tunnel) }, security = security, prepareAttachment = ::prepareAttachment, keepAwake = activity::hold,
         executionRegistry = executionStorage.registry, executionFactory = McpExecutionFactory(AcpExecutionFactory(harness.sources, persistAttachment = ::persistExecutionAttachment, autoApprove = { registration, session, kind ->
             harness.composer.autoApproveHarness(registration.serverToolAgent(), session, kind)
-        }), harness, mcpAccess, { mcpListener.url }), executionStorage = executionStorage, inboxJournal = FileInboxJournal(harness.files.home))
+        }), harness, mcpAccess, { mcpListener.url }), executionStorage = executionRecovery, inboxJournal = RoomInboxJournal(database))
     private suspend fun persistExecutionAttachment(state: ExecutionState, data: AttachmentData) = runtime.persistExecutionAttachment(state, data)
     private val listener = NetworkListener(runtime, auth, network)
     private var tailcatListener: NetworkListener? = null
@@ -93,6 +99,7 @@ class JvmServerHost(val harness: JvmAgentRuntime, val auth: DeviceAuth = DeviceA
         started = true
         try {
             mcpListener.start()
+            executionStorage.migrate(harness.log, executionRecovery).forEach { log.error { it } }
             runtime.start(schedule)
             return listener.start(host, ports)
         } catch (e: Throwable) {

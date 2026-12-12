@@ -17,8 +17,9 @@ import kinuvo.server.execution.InboxJournal
 import kinuvo.server.execution.DeliveryRetry
 import kinuvo.server.execution.InboxMessage
 import kinuvo.server.execution.InboxRecord
-import kinuvo.server.execution.MemoryInboxJournal
+import kinuvo.server.execution.RoomInboxJournal
 import kinuvo.server.execution.NativeExecution
+import kinuvo.server.storage.KinuvoDatabase
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kinuvo.server.execution.settled
@@ -35,12 +36,11 @@ private class QueuedDeliveryTestFixture {
     @Volatile var failing = false
     @Volatile var failsFor: (InboxRecord) -> Boolean = { false }
     @Volatile var failed = 0
-    val journal = object : InboxJournal {
-        val inner = MemoryInboxJournal()
-        override fun load() = inner.load()
-        override fun save(record: InboxRecord) { if (failing || failsFor(record)) { failed++; error("Disk full") }; inner.save(record) }
-        override fun delete(agentId: AgentId, sessionId: SessionId) { check(!failing) { "Disk full" }; inner.delete(agentId, sessionId) }
-    }
+    /** Built on the first [exercise], from its RuntimeFixture's dispatcher, and reused across a test's later restarts. */
+    private var _database: KinuvoDatabase? = null
+    private var _journal: InboxJournal? = null
+    val journal: InboxJournal get() = requireNotNull(_journal) { "exercise() has not run yet" }
+    fun cleanup() = _database?.close()
     var retry = DeliveryRetry()
     /** Told of each run, e.g. to stop Sessions from inside a run's end like SubAgents does. */
     val observers = RunObservers()
@@ -66,6 +66,16 @@ private class QueuedDeliveryTestFixture {
     fun exercise(test: suspend (NativeExecution, Channel<String>, Channel<Unit>, Runs, SessionId) -> Unit): Unit = runBlocking {
         withTimeout(15_000) {
             val fixture = RuntimeFixture(providers = if (managed) listOf(provider) else emptyList())
+            if (_journal == null) {
+                val database = KinuvoDatabase.inMemory(fixture.sources.dispatchers.default)
+                _database = database
+                _journal = object : InboxJournal {
+                    val inner = RoomInboxJournal(database)
+                    override suspend fun load() = inner.load()
+                    override suspend fun save(record: InboxRecord) { if (failing || failsFor(record)) { failed++; error("Disk full") }; inner.save(record) }
+                    override suspend fun delete(agentId: AgentId, sessionId: SessionId) { check(!failing) { "Disk full" }; inner.delete(agentId, sessionId) }
+                }
+            }
             val runtime = if (managed) fixture.runtime() else fixture.runtime(kinuvo.testing.harness.scriptedModel { _, _ -> kotlinx.coroutines.flow.emptyFlow() })
             val scope = CoroutineScope(coroutineContext + SupervisorJob(coroutineContext.job))
             val started = Channel<String>(Channel.UNLIMITED)
@@ -107,7 +117,7 @@ private class QueuedDeliveryTestFixture {
 }
 
 val QueuedDeliveryTest by testSuite(testConfig = TestConfig.testScope(false)) {
-    testFixture { QueuedDeliveryTestFixture() } asContextForEach {
+    testFixture { QueuedDeliveryTestFixture() } closeWith { cleanup() } asContextForEach {
         test("queue is fifo and cancel removes only waiting messages") {
             with(it) {
                 exercise { native, started, release, _, session ->

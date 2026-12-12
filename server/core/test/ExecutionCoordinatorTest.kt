@@ -22,9 +22,12 @@ import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.tool.ToolNames
 import kotlinx.coroutines.*
 import kotlinx.coroutines.test.*
+import kotlinx.io.files.Path
 import kotlinx.serialization.json.*
 import kotlin.test.*
 import kotlin.time.Duration.Companion.milliseconds
+
+private suspend fun newRecovery(): ExecutionRecoveryStore = RoomExecutionRecoveryStore(inMemoryDatabase(Path("unused")))
 
 private class ExecutionCoordinatorTestFixture {
     suspend fun registry() = ExecutionRegistry().also {
@@ -39,7 +42,7 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
             with(it) {
                 with(it.testScope) {
                     val registry = registry()
-                    val coordinator = ExecutionCoordinator(registry, null, backgroundScope, SessionLog(TestHome(fixedSources()).store, clock = testClock))
+                    val coordinator = ExecutionCoordinator(registry, null, backgroundScope, SessionLog(TestHome(fixedSources()).store, clock = testClock), newRecovery())
                     val agent = AgentId("a")
                     val readiness = ExecutionReadiness(true, true)
                     val server = ServerCapabilities("server")
@@ -75,7 +78,7 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                     }
                 }
                 val stuck = CompletableDeferred<Unit>()
-                val coordinator = ExecutionCoordinator(registry(), factory, scope, log, observers = RunObservers().apply { register(object : RunObserver {
+                val coordinator = ExecutionCoordinator(registry(), factory, scope, log, newRecovery(), observers = RunObservers().apply { register(object : RunObserver {
                     override suspend fun ended(agent: AgentId, session: SessionId, cancelled: Boolean, error: String?) = stuck.await()
                 }) })
                 coordinator.drainTimeout = 200.milliseconds
@@ -120,7 +123,7 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                 with(it.testScope) {
                     val store = TestHome(fixedSources()).store
                     val log = SessionLog(store, clock = testClock)
-                    val recovery = MemoryExecutionRecovery()
+                    val recovery = newRecovery()
                     val agent = AgentId("a")
                     val parent = log.createSession(AgentId("parent"), "")
                     val factory = object : ExecutionFactory {
@@ -148,9 +151,9 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                 with(it.testScope) {
                     val store = TestHome(fixedSources()).store
                     val log = SessionLog(store, clock = testClock)
-                    val backing = MemoryExecutionRecovery()
+                    val backing = newRecovery()
                     val recovery = object : ExecutionRecoveryStore by backing {
-                        override fun save(record: ExecutionRecovery) {
+                        override suspend fun save(record: ExecutionRecovery) {
                             check(!record.support.cancel && !record.lost) { "Recovery write failed" }
                             backing.save(record)
                         }
@@ -205,7 +208,7 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                                 override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
                             }
                     }
-                    val recovery = MemoryExecutionRecovery()
+                    val recovery = newRecovery()
                     val coordinator = ExecutionCoordinator(registry(), factory, backgroundScope, log, recovery, observers = RunObservers().apply { register(object : RunObserver {
                         override suspend fun started(agent: AgentId, session: SessionId, kind: Runs.Kind) {
                             started.complete(Unit)
@@ -238,7 +241,7 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                 with(it.testScope) {
                     val registry = registry()
                     val log = SessionLog(TestHome(fixedSources()).store, clock = testClock)
-                    val recovery = MemoryExecutionRecovery()
+                    val recovery = newRecovery()
                     var prompts = 0
                     lateinit var state: ExecutionState
                     val factory = object : ExecutionFactory {
@@ -287,13 +290,14 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                     val complete = log.createSession(AgentId("a"), "").id
                     val incomplete = log.createSession(AgentId("a"), "").id
                     val registry = registry()
-                    val storage = MemoryExecutionRecovery()
+                    val storage = newRecovery()
                     val config = registry.configured(AgentId("a"))
                     val registration = requireNotNull(registry.registration(AgentId("a")))
                     val reply = SessionEntry.AssistantMessage("complete", "m")
                     storage.save(ExecutionRecovery(AgentId("a"), complete, config, registration, "one", checkpoint = listOf(reply)))
                     storage.save(ExecutionRecovery(AgentId("a"), incomplete, config, registration, "two", draft = listOf(SessionEntry.AssistantMessage("partial", "draft"))))
                     val coordinator = ExecutionCoordinator(registry, null, backgroundScope, log, storage)
+                    coordinator.reload()
                     repeat(2) { coordinator.recover() }
                     assertEquals(listOf(reply), log.entries(AgentId("a"), complete).filterIsInstance<SessionEntry.AssistantMessage>().map { it.copy(writtenAt = null) })
                     assertTrue(log.entries(AgentId("a"), incomplete).filterIsInstance<SessionEntry.AssistantMessage>().isEmpty())
@@ -316,7 +320,7 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                         }
                     }
                     val log = SessionLog(store, clock = testClock)
-                    val storage = MemoryExecutionRecovery()
+                    val storage = newRecovery()
                     val factory = object : ExecutionFactory {
                         override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope) = object : ExecutionSession {
                             override val capabilities = ExecutionCapabilities()
@@ -355,7 +359,7 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                     val legacy = log.createSession(agent, "").id
                     val logged = log.createSession(agent, "").id
                     val registry = registry()
-                    val storage = MemoryExecutionRecovery()
+                    val storage = newRecovery()
                     val config = registry.configured(agent)
                     val registration = requireNotNull(registry.registration(agent))
                     val batch = listOf(SessionEntry.RunStarted("run", "user", "c"), SessionEntry.UserMessage("Go", submissionId = "sent"))
@@ -396,7 +400,7 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                             }
                         }
                     }
-                    val coordinator = ExecutionCoordinator(registry, factory, backgroundScope, SessionLog(TestHome(fixedSources()).store, clock = testClock))
+                    val coordinator = ExecutionCoordinator(registry, factory, backgroundScope, SessionLog(TestHome(fixedSources()).store, clock = testClock), newRecovery())
                     val id = coordinator.create(AgentId("a")).id
                     coordinator.send(SendParams(AgentId("a"), id, "hello", submissionId = "one"))
                     coordinator.stop(id)
@@ -432,7 +436,7 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                                 override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
                             }
                     }
-                    val recovery = MemoryExecutionRecovery()
+                    val recovery = newRecovery()
                     val coordinator = ExecutionCoordinator(registry(), factory, backgroundScope, log, recovery)
                     val id = coordinator.create(agent).id
                     var restored = false
@@ -467,7 +471,7 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                         }
                     }
                     val finished = mutableListOf<Pair<Boolean, String?>>()
-                    val coordinator = ExecutionCoordinator(registry(), factory, backgroundScope, log, observers = RunObservers().apply { register(object : RunObserver {
+                    val coordinator = ExecutionCoordinator(registry(), factory, backgroundScope, log, newRecovery(), observers = RunObservers().apply { register(object : RunObserver {
                         override suspend fun ended(agent: AgentId, session: SessionId, cancelled: Boolean, error: String?) { finished += cancelled to error }
                     }) })
                     val id = coordinator.create(agent).id

@@ -47,7 +47,7 @@ val DeviceRegistrationOrderTest by testSuite(testConfig = TestConfig.testScope(f
             }
             override suspend fun close() { requests.close(); sent.close() }
         }
-        val server = ServerRuntime(harness, peers, serverRoutes())
+        val server = ServerRuntime(harness, peers, serverRoutes(), executionStorage = testExecutionRecovery(), inboxJournal = testInboxJournal())
         val agent = fixture.agent.copy(config = fixture.agent.config.copy(tools = listOf(ToolNames.DEVICE_TOOLS)))
         val session = harness.newSession(agent)
         val parked = CompletableDeferred<Unit>()

@@ -51,7 +51,7 @@ class NativeExecution(
     private val capabilities: () -> ServerCapabilities,
     private val ran: (Agent, SessionId) -> Unit,
     private val reported: suspend (sessionId: SessionId, text: String) -> Unit,
-    journal: InboxJournal = MemoryInboxJournal(),
+    journal: InboxJournal,
 ) : ExecutionDispatch {
     /** [params] is what a client sent, for the journal; null for runs the Server starts itself. */
     private data class Pending(val agent: Agent, val session: SessionId, val input: ExecutionInput, val message: QueuedMessage, val onEvent: suspend (AgentEvent) -> Unit, val kind: Runs.Kind, val unsteered: (suspend () -> Unit)? = null, val params: SendParams? = null)
@@ -123,11 +123,11 @@ class NativeExecution(
     /** Delivers again to Sessions whose queued message waited for readiness. */
     internal suspend fun retry() = delivering { blocked.toList().also { blocked.clear() }.forEach(::pump) }
 
-    internal fun owe(agent: AgentId, sessionId: SessionId, children: Collection<String>) = inbox.owe(agent, sessionId, children)
+    internal suspend fun owe(agent: AgentId, sessionId: SessionId, children: Collection<String>) = inbox.owe(agent, sessionId, children)
 
     internal fun owed(sessionId: SessionId) = inbox.owed(sessionId)
 
-    internal fun delivered(sessionId: SessionId, children: Collection<String>) = inbox.delivered(sessionId, children)
+    internal suspend fun delivered(sessionId: SessionId, children: Collection<String>) = inbox.delivered(sessionId, children)
 
     internal suspend fun forget(agent: AgentId, sessionId: SessionId) = delivering { blocked -= sessionId; inbox.forget(agent, sessionId) }
 
@@ -439,7 +439,7 @@ class NativeExecution(
 }
 
 /** Pauses [session] for a Stop, durably if its journal can be written and otherwise only until a restart. */
-internal fun RunInbox<*, *>.pauseForStop(session: SessionId) =
+internal suspend fun RunInbox<*, *>.pauseForStop(session: SessionId) =
     try { pause(null, session, durable = true) }
     catch (e: Exception) { log.error(e) { "Stop's pause of Session $session isn't journalled" }; pause(null, session) }
 

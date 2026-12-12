@@ -37,6 +37,8 @@ import kinuvo.server.ConnectionSecurity
 import kinuvo.server.DeviceAuth
 import kinuvo.server.NetworkSecurity
 import kinuvo.server.ServerRuntime
+import kinuvo.server.execution.RoomExecutionRecoveryStore
+import kinuvo.server.execution.RoomInboxJournal
 
 private suspend fun DefaultClientWebSocketSession.sendUnlessClosed(frame: WsFrame) {
     try { send(frame) } catch (e: CancellationException) { currentCoroutineContext().ensureActive() }
@@ -67,7 +69,10 @@ val ServerSecurityTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         check(release.await(5, java.util.concurrent.TimeUnit.SECONDS))
                     }
                 }
-                val runtime = ServerRuntime(JvmAgentRuntime(Path(home.toString())), peers, serverRoutes(), security = ConnectionSecurity(validationIntervalMillis = 1))
+                val jvmHarness = JvmAgentRuntime(Path(home.toString()))
+                val database = requireNotNull(jvmHarness.database)
+                val runtime = ServerRuntime(jvmHarness, peers, serverRoutes(), security = ConnectionSecurity(validationIntervalMillis = 1),
+                    executionStorage = RoomExecutionRecoveryStore(database), inboxJournal = RoomInboxJournal(database))
                 runtime.start()
                 val requests = Channel<Frame>(Channel.UNLIMITED)
                 val responses = Channel<Frame>(Channel.UNLIMITED)
