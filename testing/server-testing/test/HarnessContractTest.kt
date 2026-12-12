@@ -36,10 +36,16 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.files.Path
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -50,6 +56,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -214,15 +221,33 @@ private class Contract(val subject: Subject, val server: TestServer, val client:
     suspend fun history() = client.call(Api.History, HistoryParams(agent, session, Int.MAX_VALUE, 1_000))
     suspend fun entries() = history().map { it.entry }
     suspend fun send(text: String, delivery: SendDelivery = SendDelivery.Turn) = client.call(Api.Send, SendParams(agent, session, text, delivery = delivery))
-    suspend fun ended(count: Int = 1) = awaitValue("$count run(s) to end", 10.seconds) {
+    suspend fun ended(count: Int = 1) = until("$count run(s) to end") {
         entries().filterIsInstance<SessionEntry.RunEnded>().takeIf { it.size >= count }
     }
-    suspend fun started() = awaitValue("a run to start", 10.seconds) { history().lastOrNull { it.entry is SessionEntry.RunStarted } }
+    /** The last run's start, once its prompt is logged too: a stop before that would drop the prompt. */
+    suspend fun started() = until("a run to start") {
+        val history = history()
+        val start = history.indexOfLast { it.entry is SessionEntry.RunStarted }
+        history.getOrNull(start)?.takeIf { history.drop(start + 1).any { it.entry is SessionEntry.UserMessage } }
+    }
     suspend fun status() = client.call(Api.Session, SessionParams(agent, session)).status
-    suspend fun idle() = awaitCondition("idle", 10.seconds) { status() == SessionStatus.Idle }
+    suspend fun idle() = until("idle") { status().takeIf { it == SessionStatus.Idle } }
     suspend fun assistantTexts() = entries().filterIsInstance<SessionEntry.AssistantMessage>().map { it.text }
     suspend fun snapshot() = client.call(Api.ExecutionSnapshot, ExecutionRef(session.value))
-    suspend fun pending(): PendingInteraction = awaitValue("a pending request", 10.seconds) { snapshot().pending.firstOrNull() }
+    suspend fun pending(): PendingInteraction = until("a pending request") { snapshot().pending.firstOrNull() }
+
+    private var subscribed = false
+
+    /**
+     * Checks [value] now and again after each event the Server sends, never between. Polling on a timer would trip the
+     * Server's per-connection message limit on a slow machine, which closes the connection mid-wait.
+     */
+    suspend fun <T : Any> until(description: String, timeout: Duration = 10.seconds, value: suspend () -> T?): T = withContext(Dispatchers.Default) {
+        if (!subscribed) { client.call(Api.Subscribe, SubscribeParams(agent, session)); subscribed = true }
+        val events: SharedFlow<Any> = client.events
+        withTimeoutOrNull(timeout) { events.onSubscription { emit(Unit) }.conflate().mapNotNull { value() }.first() }
+            ?: throw AssertionError("Timed out after $timeout waiting for $description")
+    }
 
     /** The ACP script reopened native session [id] with session/resume and ran the last run on it, without a new one. */
     suspend fun assertResumed(id: String) {
@@ -440,7 +465,7 @@ val HarnessContractTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 // The child answers only once the parent's run has ended, so its result must come back in a wake run.
                 ended()
                 gates.hold.complete(Unit)
-                val runs = awaitValue("the wake run to end", 10.seconds) {
+                val runs = until("the wake run to end") {
                     entries().filterIsInstance<SessionEntry.RunEnded>().takeIf { it.size >= 2 }
                 }
                 assertEquals(listOf(RunEndOutcome.Completed, RunEndOutcome.Completed), runs.map { it.outcome })

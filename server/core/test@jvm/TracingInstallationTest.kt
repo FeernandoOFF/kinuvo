@@ -30,7 +30,7 @@ val TracingInstallationTest by testSuite(testConfig = TestConfig.testScope(false
     testFixture { TracingInstallationTestFixture() } closeWith { cleanup() } asContextForEach {
         test("installation traces chat and reflection by default") {
             with(it) {
-                val runtime = testRuntime(ServerInstallation.assemble(files), modelFactory = {
+                val runtime = testRuntime(ServerInstallation.assemble(files, database = inMemoryDatabase), modelFactory = {
                     scriptedModel { _, _ -> flowOf(StreamFrame.TextDelta("private-response-secret"), StreamFrame.End()) }
                 })
                 try {
@@ -53,7 +53,7 @@ val TracingInstallationTest by testSuite(testConfig = TestConfig.testScope(false
         test("config can disable tracing without creating trace files") {
             with(it) {
                 files.updateConfig { it.copy(tracing = false) }
-                val dependencies = ServerInstallation.assemble(files)
+                val dependencies = ServerInstallation.assemble(files, database = inMemoryDatabase)
                 val runtime = testRuntime(dependencies, modelFactory = { scriptedModel { _, _ -> flowOf(StreamFrame.End()) } })
                 try {
                     assertNull(dependencies.traces)

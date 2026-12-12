@@ -17,7 +17,7 @@ val OnboardingFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
             await(error)
             gone("Starting…")
             requestsAtLeast(Api.Agents, 2)
-            screenshot("retry")
+            assertScreenshot("retry")
         }
     }
 
@@ -26,7 +26,16 @@ val OnboardingFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
             await("Set up on this device")
             tap("Set up on this device")
             await(Regex.escape("Which mind should I use?"))
-            screenshot("model")
+            assertScreenshot("model")
+        }
+    }
+
+    test("existing agent advances to model setup in dark mode") {
+        appTest("onboarding-agent-dark", desktop = true, onboarding = true, dark = true) {
+            await("Set up on this device")
+            tap("Set up on this device")
+            await(Regex.escape("Which mind should I use?"))
+            assertScreenshot("model")
         }
     }
 }

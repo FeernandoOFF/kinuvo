@@ -8,6 +8,8 @@ tasks.withType<Test>().configureEach {
     // -Pkinuvo.test.exclude=pkg.ClassA,pkg.ClassB skips whole test classes (Gradle's --tests can only include).
     providers.gradleProperty("kinuvo.test.exclude").orNull?.split(',')?.forEach { filter.excludeTestsMatching(it) }
     systemProperty("java.io.tmpdir", tmp.get().asFile.absolutePath)
+    // -Pkinuvo.screens.record=true rewrites client/ui's screenshot goldens instead of comparing against them.
+    systemProperty("kinuvo.screens.record", providers.gradleProperty("kinuvo.screens.record").orElse("false").get())
 }
 
 // Transitive kotlinx-serialization artifacts (kstore's json-io) must match the catalog's, or Kotlin/Native fails to link them at runtime.

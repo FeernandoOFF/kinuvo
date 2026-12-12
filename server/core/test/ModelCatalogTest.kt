@@ -47,7 +47,7 @@ val ModelCatalogTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         return scriptedModel { _, _ -> emptyFlow() }
                     }
                 }
-                val harness = testRuntime(ServerInstallation.assemble(AgentFiles(Path(home, "installation")), plugins = listOf(plugin), modelSources = { listOf(plugin) }), { listOf(plugin) })
+                val harness = testRuntime(ServerInstallation.assemble(AgentFiles(Path(home, "installation")), plugins = listOf(plugin), modelSources = { listOf(plugin) }, database = inMemoryDatabase), { listOf(plugin) })
                 try {
                     val original = harness.store.agents().single()
                     val agent = harness.store.saveConfig(original, AgentConfig(provider = "test", model = "resolved"))
