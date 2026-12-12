@@ -44,7 +44,7 @@ private class FakeBrowser : BrowserService {
     }
     override fun screen(owner: BrowserOwner, tabId: String) = object : ScreenSource {
         override val ref = ScreenRef("browser", tabId, owner)
-        override val capabilities = ScreenCapabilities(ScreenDelivery.Continuous, setOf("tap"), resize = true)
+        override val capabilities = ScreenCapabilities(ScreenDelivery.Continuous, setOf("tap", "type", "key"), resize = true)
         override fun frames(thumbnail: Boolean): Flow<ScreenSample> = flow { emit(ScreenSample("image", 10, 10, "10x10")); awaitCancellation() }
     }
 }
@@ -153,12 +153,44 @@ val ScreensReplayTest by testSuite(testConfig = TestConfig.testScope(true)) {
                 val ready = ready()
                 val tap = ScreenAction(ScreenActionKind.Tap, 1, 1)
                 browser.failing = { error("Computer disconnected") }
-                assertFailsWith<IllegalStateException> { raised { screens.input("phone", ready.input(0, tap)) } }
+                assertFailsWith<ScreenInputFailed> { raised { screens.input("phone", ready.input(0, tap)) } }
                 var clicks = 0
                 browser.failing = { if (++clicks == 2) error("Computer disconnected") }
                 val partial = assertNotNull(raised { screens.input("phone", ready.input(1, tap, tap, tap)) }.getOrNull())
                 assertEquals(1, partial.applied)
                 assertNotNull(partial.message)
+            }
+        }
+
+        test("an oversized text or unknown key rejects the whole batch before any action runs") {
+            with(it) {
+                val ready = ready()
+                val tap = ScreenAction(ScreenActionKind.Tap, 1, 1)
+                val long = ScreenAction(ScreenActionKind.Type, text = "a".repeat(BrowserTextLimit + 1))
+                assertFailsWith<IllegalArgumentException> { raised { screens.input("phone", ready.input(0, tap, long)) } }
+                assertFailsWith<IllegalArgumentException> { raised { screens.input("phone", ready.input(0, tap, ScreenAction(ScreenActionKind.Key, key = "F13"))) } }
+                assertFailsWith<IllegalArgumentException> { raised { screens.input("phone", ready.input(0, ScreenAction(ScreenActionKind.Tap))) } }
+                assertTrue(browser.commands.none { c -> c.action != BrowserAction.Open })
+            }
+        }
+
+        test("an untyped backend failure on the first action is internal, never invalid params") {
+            with(it) {
+                val ready = ready()
+                browser.failing = { throw IllegalArgumentException("Backend detail") }
+                assertFailsWith<ScreenInputFailed> { raised { screens.input("phone", ready.input(0, ScreenAction(ScreenActionKind.Tap, 1, 1))) } }
+            }
+        }
+
+        test("control lost mid-batch stops the remaining actions and reports what ran") {
+            with(it) {
+                val ready = ready()
+                val tap = ScreenAction(ScreenActionKind.Tap, 1, 1)
+                browser.failing = { browser.gates.getValue(ready.tab.ref.id).disconnect("phone") }
+                val result = assertNotNull(raised { screens.input("phone", ready.input(0, tap, tap, tap)) }.getOrNull())
+                assertEquals(1, result.applied)
+                assertNotNull(result.message)
+                assertEquals(1, browser.commands.count { c -> c.action == BrowserAction.Click })
             }
         }
     }

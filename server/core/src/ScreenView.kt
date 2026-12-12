@@ -1,11 +1,16 @@
 package kinuvo.server
 
+import kinuvo.server.plugin.BrowserTabNotFound
+import kinuvo.server.plugin.ScreenConflict
 import kinuvo.server.plugin.ScreenGate
 import kinuvo.server.plugin.checkScreen
 import kinuvo.protocol.screen.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.CancellationException
+
+/** A backend failed an action that passed validation; the caller sees an internal error, not the backend's message. */
+class ScreenInputFailed(cause: Throwable) : IllegalStateException("Screen input failed", cause)
 
 /** One viewer retains one sent sample and one latest sample, independently of other viewers. */
 class ScreenView(private val screen: ScreenRef, private val subscription: String, private val epoch: String,
@@ -63,8 +68,8 @@ class ScreenView(private val screen: ScreenRef, private val subscription: String
                 ScreenInputResult(applied)
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
-                // Nothing applied means nothing to report: a conflict or backend failure is the call's own error.
-                if (applied == 0) throw e
+                // Nothing applied means nothing to report: a typed refusal keeps its code, any other backend failure is internal.
+                if (applied == 0) throw if (e is ScreenConflict || e is BrowserTabNotFound || e is ServerException) e else ScreenInputFailed(e)
                 ScreenInputResult(applied, "Input stopped; the next action's outcome may be unknown. Observe before continuing.")
             }
         }

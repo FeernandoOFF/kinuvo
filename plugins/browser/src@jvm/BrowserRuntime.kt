@@ -407,7 +407,7 @@ class BrowserRuntime(private val home: File) : BrowserService {
                     tab.page.mouseClick(point.getValue("x").jsonPrimitive.double, point.getValue("y").jsonPrimitive.double)
                 }
                 BrowserAction.Type -> {
-                    require((c.text?.length ?: 0) <= 16_384) { "Not performed: text is too long" }
+                    require((c.text?.length ?: 0) <= BrowserTextLimit) { "Not performed: text is too long" }
                     if (user) tab.page.send("Input.insertText", buildJsonObject { put("text", c.text.orEmpty()) })
                     else {
                         val prepared = tab.page.evaluate(BrowserDom.action(revision, requireNotNull(c.ref), c.text.orEmpty(), trusted = true))

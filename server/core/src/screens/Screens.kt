@@ -147,7 +147,15 @@ class Screens internal constructor(
         val watch = lock.withLock { watches[p.subscription] } ?: raise(ScreenError.NoSubscription)
         val ref = watch.ref
         val inputs = source(ref).capabilities.inputs
-        p.input.actions.forEach { require(it.kind.action in inputs) { "Unsupported Screen input" } }
+        p.input.actions.forEach { action ->
+            require(action.kind.action in inputs) { "Unsupported Screen input" }
+            if (ref.source == "browser") when (action.kind) {
+                ScreenActionKind.Tap -> require(action.x != null && action.y != null) { "A tap needs a position" }
+                ScreenActionKind.Type -> require((action.text?.length ?: 0) <= BrowserTextLimit) { "Not performed: text is too long" }
+                ScreenActionKind.Key -> require(isBrowserKey(action.key)) { "Unsupported key" }
+                else -> {}
+            }
+        }
         val gate = gate(ref)
         conflicting { watch.view.input(holder, p.input, gate) { action ->
             if (ref.source == "computer") computers.input(ref.id, ComputerAction(ComputerActionKind.entries.single { it.action == action.kind.action },

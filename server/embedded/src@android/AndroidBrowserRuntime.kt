@@ -132,7 +132,7 @@ class AndroidBrowserRuntime(private val context: Context) : BrowserService {
                         }
                     } else semantic(tab, command, previousRevision)
                     BrowserAction.Type -> {
-                        require(command.text.orEmpty().length <= 16_384) { "Not performed: text is too long" }
+                        require(command.text.orEmpty().length <= BrowserTextLimit) { "Not performed: text is too long" }
                         if (user) {
                             val connection = checkNotNull(tab.surface.view.onCreateInputConnection(EditorInfo())) { "Focus a text field first" }
                             check(connection.commitText(command.text.orEmpty(), 1)) { "This field did not accept text" }

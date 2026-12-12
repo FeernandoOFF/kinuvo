@@ -47,6 +47,15 @@ fun browserAddress(typed: String): String {
 val BrowserKeys = listOf("Tab", "Escape", "Backspace", "Delete", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
     "Enter", "Home", "End", "PageUp", "PageDown", "A", "C", "X", "Y", "Z")
 val BrowserModifiers = listOf("Control", "Meta", "Alt", "Shift")
+const val BrowserTextLimit = 16_384
+
+/** A key chord the Browser accepts, such as `Enter` or `Control+A`; a bare letter needs Control or Meta. */
+fun isBrowserKey(chord: String?): Boolean {
+    val parts = chord?.split('+') ?: return false
+    val modifiers = parts.dropLast(1)
+    return parts.last() in BrowserKeys && modifiers.all { it in BrowserModifiers } &&
+        (parts.last().length != 1 || "Control" in modifiers || "Meta" in modifiers)
+}
 
 @Serializable
 data class BrowserPresentation(val headless: Boolean = true, val hidden: Boolean = false, val runningHeadless: Boolean? = null)
