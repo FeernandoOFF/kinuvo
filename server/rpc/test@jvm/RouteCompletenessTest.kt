@@ -1,5 +1,6 @@
 package kinuvo.server.rpc
 
+import kinuvo.protocol.device.DeviceOperations
 import de.infix.testBalloon.framework.core.testSuite
 import kinuvo.protocol.voice.VoiceOperations
 import de.infix.testBalloon.framework.core.TestConfig
@@ -9,6 +10,7 @@ import kinuvo.protocol.Api
 import kinuvo.protocol.Method
 import kinuvo.protocol.artifact.ArtifactOperations
 import kinuvo.protocol.operation.Catalog
+import kinuvo.protocol.operation.OperationKind
 import kinuvo.server.Requirement
 import kinuvo.server.ServerRuntime
 import kotlin.test.assertEquals
@@ -21,7 +23,7 @@ private class RouteCompletenessTestFixture {
         .map { field -> field.isAccessible = true; (field.get(Api) as Method<*, *>).name } + Catalog.operations.map { it.name }
 
     /** Requests the Server sends to a Device, which answers them. */
-    val sentToDevices = setOf(Api.DeviceRead.name, Api.ComputerAct.name)
+    val sentToDevices = setOf(DeviceOperations.Read.name, Api.ComputerAct.name)
 }
 
 val RouteCompletenessTest by testSuite(testConfig = TestConfig.testScope(false)) {
@@ -42,14 +44,14 @@ val RouteCompletenessTest by testSuite(testConfig = TestConfig.testScope(false))
         test("every catalog operation is bound with its declared capabilities") {
             with(it) {
                 val routes = serverRoutes()
-                Catalog.operations.filter { it.name !in ServerRuntime.handledMethods }.forEach { op -> assertEquals(Requirement.all(op.capabilities), routes.requirement(op.name), op.name) }
+                Catalog.operations.filter { it.name !in ServerRuntime.handledMethods && it.kind != OperationKind.DeviceCall }.forEach { op -> assertEquals(Requirement.of(op.capabilities), routes.requirement(op.name), op.name) }
             }
         }
 
         test("ordered methods are exactly the connection state ones") {
             with(it) {
                 val routes = serverRoutes()
-                val expected = setOf(VoiceOperations.CallStart, VoiceOperations.CallPeer, VoiceOperations.CallPause, VoiceOperations.CallResume, VoiceOperations.CallEnd, Api.Subscribe, Api.Unsubscribe, Api.Send, Api.CancelQueued, Api.Stop, Api.Presence, Api.DeviceTools, Api.SurfaceCatalogs, Api.RevokeDevice, Api.RotateToken).map { it.name }.toSet() +
+                val expected = setOf(VoiceOperations.CallStart, VoiceOperations.CallPeer, VoiceOperations.CallPause, VoiceOperations.CallResume, VoiceOperations.CallEnd, Api.Subscribe, Api.Unsubscribe, Api.Send, Api.CancelQueued, Api.Stop, DeviceOperations.Presence, DeviceOperations.Tools, Api.SurfaceCatalogs, DeviceOperations.Revoke, DeviceOperations.RotateToken).map { it.name }.toSet() +
                     setOf(ArtifactOperations.WatchState, ArtifactOperations.UnwatchState, ArtifactOperations.SetState).map { it.name }
                 assertEquals(expected, routes.methods.filter { routes.ordered(it) }.toSet())
             }

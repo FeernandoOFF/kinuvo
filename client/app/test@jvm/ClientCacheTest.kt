@@ -2,6 +2,7 @@
 
 package kinuvo.app
 
+import kinuvo.protocol.device.DeviceOperations
 import kinuvo.app.ClientCacheTestFixture.MemoryCache
 import kinuvo.protocol.routine.RoutineOperations
 import kinuvo.app.ClientCacheTestFixture.FakeServer
@@ -82,7 +83,7 @@ private class ClientCacheTestFixture {
             val request = frame as Frame.Request
             when (request.method) {
                 Api.Connect.name -> reply(request, Api.Connect, ConnectResult("token", "Home", capabilities = ServerCapabilities("home"), management = false))
-                Api.Presence.name -> reply(request, Api.Presence, Unit)
+                DeviceOperations.Presence.name -> reply(request, DeviceOperations.Presence, Unit)
                 AgentOperations.List.name -> reply(request, AgentOperations.List, listOf(AgentInfo(AgentId("agent"), "Live", "none")))
                 Api.Sessions.name -> reply(request, Api.Sessions, SessionPage(listOf(SessionInfo(SessionId("session"), AgentId("agent"), "Live chat")), false))
                 Api.Subscribe.name -> {

@@ -18,7 +18,7 @@ val DeviceReadWhileConnectingTest by testSuite(testConfig = TestConfig.testScope
         val responses = Channel<Frame>(Channel.UNLIMITED)
         val answers = Channel<Frame.Response>(Channel.UNLIMITED)
         val connected = ProtocolJson.encodeToJsonElement(ConnectResult.serializer(), ConnectResult("t", "Test", capabilities = ServerCapabilities("s"), management = false))
-        val read = Frame.Request("read", Api.DeviceRead.name, ProtocolJson.encodeToJsonElement(Api.DeviceRead.params, DeviceToolRequest(DeviceToolKind.Contacts, query = "Ada")))
+        val read = Frame.Request("read", DeviceOperations.Read.name, ProtocolJson.encodeToJsonElement(DeviceOperations.Read.params, DeviceToolRequest(DeviceToolKind.Contacts, query = "Ada")))
         val connection = object : FrameConnection {
             override val incoming = responses.receiveAsFlow()
             override suspend fun send(frame: Frame) {
@@ -41,7 +41,7 @@ val DeviceReadWhileConnectingTest by testSuite(testConfig = TestConfig.testScope
                 client.connect()
                 val answer = answers.receive()
                 assertEquals("read", answer.id)
-                assertEquals(DeviceToolStatus.Ready, ProtocolJson.decodeFromJsonElement(Api.DeviceRead.result, answer.payload).status)
+                assertEquals(DeviceToolStatus.Ready, ProtocolJson.decodeFromJsonElement(DeviceOperations.Read.reply, answer.payload).status)
             }
         } finally { client.close() }
     }

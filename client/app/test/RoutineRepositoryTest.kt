@@ -2,6 +2,7 @@
 
 package kinuvo.app
 
+import kinuvo.protocol.device.DeviceOperations
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -34,7 +35,7 @@ val RoutineRepositoryTest by testSuite(testConfig = TestConfig.testScope(false))
                     val request = frame as Frame.Request
                     if (request.method == Api.Connect.name) {
                         frames.send(Frame.Response(request.id, true, ProtocolJson.encodeToJsonElement(ConnectResult("token", "Server", capabilities = ServerCapabilities("server"), management = true))))
-                    } else if (request.method == Api.Presence.name) {
+                    } else if (request.method == DeviceOperations.Presence.name) {
                         frames.send(Frame.Response(request.id, true, buildJsonObject {}))
                     } else if (!drop) {
                         frames.send(Frame.Response(request.id, !failure, JsonArray(emptyList()), if (failure) refusal else null))

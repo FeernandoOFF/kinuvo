@@ -22,7 +22,7 @@ class DevicesRepository(internal val connection: ConnectedServer) : ServerBound 
         detach()
         attached = connection.scope.launch {
             suspend fun load() {
-                try { state.value = DevicesState(connection.call { it.call(Api.PairedDevices, Unit) }) }
+                try { state.value = DevicesState(connection.call { it.call(DeviceOperations.Paired, Unit) }) }
                 catch (e: CancellationException) { throw e }
                 catch (e: Exception) { state.value = state.value.copy(error = e.userMessage) }
             }

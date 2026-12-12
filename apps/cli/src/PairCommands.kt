@@ -22,7 +22,7 @@ internal class PairCommand : ServerCommand("pair", "Show a pairing code and QR c
     }
 
     override suspend fun run() {
-        val pairing = session.call(running = true) { client.call(Api.Pairing, PairingParams(refresh, management)) }
+        val pairing = session.call(running = true) { client.call(DeviceOperations.Pairing, PairingParams(refresh, management)) }
         val hosts = pairing.addresses.ifEmpty { listOf("127.0.0.1") }
         val minutes = (Instant.parse(pairing.expiresAt) - Clock.System.now()).inWholeMinutes.coerceAtLeast(0) + 1
         echo(if (pairing.management) "Access: management" else "Access: ordinary Device")
@@ -67,11 +67,11 @@ private class RevokeDevice : ServerCommand("revoke", "Unpair a Device; it has to
 
     override suspend fun run() {
         val name = session.call(running = true) {
-            val all = client.call(Api.PairedDevices, Unit)
+            val all = client.call(DeviceOperations.Paired, Unit)
             val target = all.firstOrNull { it.id == device } ?: all.filter { it.name == device }.let {
                 it.singleOrNull() ?: throw CliktError(if (it.isEmpty()) "No paired Device '$device'" else "Several Devices are named '$device'; use its ID")
             }
-            client.call(Api.RevokeDevice, DeviceRef(target.id))
+            client.call(DeviceOperations.Revoke, DeviceRef(target.id))
             target.name
         }
         echo("Revoked $name")
@@ -79,7 +79,7 @@ private class RevokeDevice : ServerCommand("revoke", "Unpair a Device; it has to
 }
 
 private suspend fun deviceTable(session: Session): String {
-    val devices = session.call(running = true) { client.call(Api.PairedDevices, Unit) }
+    val devices = session.call(running = true) { client.call(DeviceOperations.Paired, Unit) }
     return table(listOf("ID", "NAME", "PAIRED", "LAST SEEN"), devices.map {
         listOf(it.id, it.name, it.pairedAt.take(16).replace('T', ' '), if (it.connected) "connected" else it.lastSeen?.take(16)?.replace('T', ' ') ?: "-")
     })
