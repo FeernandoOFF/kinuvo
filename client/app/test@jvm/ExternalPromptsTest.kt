@@ -83,7 +83,7 @@ private class ExternalPromptsTestFixture {
             when (request.method) {
                 Api.Connect.name -> reply(request, Api.Connect, ConnectResult("token", "test", capabilities = ServerCapabilities("test"), management = true))
                 Api.Presence.name -> reply(request, Api.Presence, Unit)
-                Api.Agents.name -> reply(request, Api.Agents, listOf(wren))
+                AgentOperations.List.name -> reply(request, AgentOperations.List, listOf(wren))
                 ProviderOperations.Models.name -> reply(request, ProviderOperations.Models, ModelsCatalog())
                 Api.ExecutionCatalog.name -> reply(request, Api.ExecutionCatalog, ExecutionCatalog(emptyList(), listOf(AgentRegistration(AgentId("wren"), "Wren", "codex"))))
                 Api.ExecutionSnapshot.name -> { snapshotReads++; error("Snapshot path must not be used") }

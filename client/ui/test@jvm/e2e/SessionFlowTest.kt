@@ -1,5 +1,6 @@
 package kinuvo.ui.e2e
 
+import kinuvo.protocol.agent.AgentOperations
 import kinuvo.protocol.screen.ScreenOperations
 import de.infix.testBalloon.framework.core.testSuite
 import kinuvo.protocol.board.TaskOperations
@@ -27,7 +28,7 @@ val SessionFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
             gone("Start a Session with E2E Agent")
             assertScreenshot("rejected")
             requests(Api.Connect, 1)
-            requests(Api.Agents, 0)
+            requests(AgentOperations.List, 0)
         }
     }
 
