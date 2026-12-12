@@ -1,5 +1,7 @@
 package kinuvo.server.embedded
 
+import kinuvo.sources.system
+import kinuvo.sources.Sources
 import de.infix.testBalloon.framework.core.testSuite
 import kinuvo.protocol.voice.VoiceOperations
 import de.infix.testBalloon.framework.core.TestConfig
@@ -39,8 +41,9 @@ private class EmbeddedLiveCallsTestFixture {
     fun liveCalls(signedIn: Boolean): Boolean = runBlocking {
         withTimeout(10_000) {
             val files = AgentFiles(home)
-            val providers = sharedProviders(files, embeddedKeys(files), CodexAuth(store = keychain(signedIn)), { ByteArray(0) })
-            val server = EmbeddedServerHost.create(home, plugins = providers.plugins, modelSources = providers.sources)
+            val sources = Sources.system()
+            val providers = sharedProviders(files, embeddedKeys(files), CodexAuth(sources, store = keychain(signedIn)), { ByteArray(0) })
+            val server = EmbeddedServerHost.create(home, plugins = providers.plugins, modelSources = providers.sources, sources = sources)
             val app = KinuvoClient("local://kinuvo", "Pixel", token = server.token, connection = server::connect)
             try {
                 app.connect()

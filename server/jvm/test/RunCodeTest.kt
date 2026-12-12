@@ -1,5 +1,7 @@
 package kinuvo.plugins.executor
 
+import kinuvo.sources.Sources
+import kinuvo.sources.system
 import kinuvo.plugins.executor.RunCodeTestFixture.FakeTool
 
 import de.infix.testBalloon.framework.core.testSuite
@@ -44,7 +46,7 @@ import kotlin.test.assertFailsWith
 
 private class RunCodeTestFixture {
     val files = AgentFiles(Path(SystemTemporaryDirectory, "kinuvo-test-${Random.nextLong().toULong().toString(16)}"))
-    val store = FileStore(files)
+    val store = FileStore(files, Sources.system())
 
     class FakeTool(name: String, override val risk: Risk, val output: (JsonObject) -> String) : Tool {
         val calls = mutableListOf<JsonObject>()
@@ -101,7 +103,7 @@ val RunCodeTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     override val tools = listOf(toolSpec("echo", "echo"))
                     override suspend fun call(name: String, args: String) = SessionEntry.ToolResult(ToolCallId("inner"), name, "ok")
                 }
-                val tool = RunCodeTool(Limits(output = 300))
+                val tool = RunCodeTool(Sources.system().dispatchers.default, Limits(output = 300))
                 fun script(code: String) = JsonObject(mapOf("code" to kotlinx.serialization.json.JsonPrimitive(code)))
                 val result = tool.execute(script("await tools.echo({}); console.log('x'.repeat(500)); return 'y'.repeat(500)"), "c", run)
                 assertTrue(result.length <= 300)
@@ -117,7 +119,7 @@ val RunCodeTest by testSuite(testConfig = TestConfig.testScope(false)) {
         test("script calls two tools with approvals") {
             with(it) {
                 val agent = store.agents().single().let { it.copy(config = it.config.copy(tools = it.config.tools + ToolNames.RUN_CODE)) }
-                val tools = ExecutorPlugin().prepare(RunContext(agent, null), activate = true).ownedBy(kinuvo.protocol.plugin.PluginInstanceId("kinuvo.executor")).tools.plus(listOf(search, save)).withModelNames()
+                val tools = ExecutorPlugin(Sources.system()).prepare(RunContext(agent, null), activate = true).ownedBy(kinuvo.protocol.plugin.PluginInstanceId("kinuvo.executor")).tools.plus(listOf(search, save)).withModelNames()
                 val model = scriptedModel { prompt, _ ->
                     val history = prompt.messages
                     if (history.toolResults.isEmpty()) flowOf(StreamFrame.ToolCallComplete("c1", "run_code", args(code)), StreamFrame.End())
@@ -153,7 +155,7 @@ val RunCodeTest by testSuite(testConfig = TestConfig.testScope(false)) {
         test("approved script returns only its result") {
             with(it) {
                 val agent = store.agents().single().let { it.copy(config = it.config.copy(tools = it.config.tools + ToolNames.RUN_CODE)) }
-                val tools = ExecutorPlugin().prepare(RunContext(agent, null), activate = true).ownedBy(kinuvo.protocol.plugin.PluginInstanceId("kinuvo.executor")).tools.plus(listOf(search, save)).withModelNames()
+                val tools = ExecutorPlugin(Sources.system()).prepare(RunContext(agent, null), activate = true).ownedBy(kinuvo.protocol.plugin.PluginInstanceId("kinuvo.executor")).tools.plus(listOf(search, save)).withModelNames()
                 var replied = ""
                 val model = scriptedModel { prompt, _ ->
                     val history = prompt.messages
@@ -181,7 +183,7 @@ val RunCodeTest by testSuite(testConfig = TestConfig.testScope(false)) {
             with(it) {
                 val agent = store.agents().single()
                 val displays = listOf(ToolNames.SHOW_UI, ToolNames.SHOW_HTML).map { FakeTool(it, Risk.Low) { "shown" } }
-                val tools = ExecutorPlugin().prepare(RunContext(agent, null), activate = true)
+                val tools = ExecutorPlugin(Sources.system()).prepare(RunContext(agent, null), activate = true)
                     .ownedBy(kinuvo.protocol.plugin.PluginInstanceId("kinuvo.executor")).tools.plus(displays).withModelNames()
                 val model = scriptedModel { prompt, _ ->
                     val results = prompt.messages.toolResults

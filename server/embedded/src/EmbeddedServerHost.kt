@@ -28,7 +28,8 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.io.files.Path
-import kotlin.uuid.Uuid
+import kinuvo.sources.Sources
+import kinuvo.sources.system
 import kinuvo.server.AgentRuntime
 import kinuvo.server.ServerInstallation
 import kinuvo.server.ServerResources
@@ -36,8 +37,8 @@ import kinuvo.server.ServerRuntime
 import kinuvo.server.providers.ModelProvider
 import kinuvo.server.storage.KinuvoDatabase
 
-class EmbeddedServerHost(val runtime: ServerRuntime, val token: String) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+class EmbeddedServerHost(val runtime: ServerRuntime, val token: String, dispatcher: CoroutineDispatcher) {
+    private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     suspend fun connect(): FrameConnection {
         val requests = Channel<Frame>(1024)
         val responses = Channel<Frame>(1024)
@@ -63,14 +64,14 @@ class EmbeddedServerHost(val runtime: ServerRuntime, val token: String) {
          */
         suspend fun create(home: Path, providers: List<ModelProvider> = emptyList(), plugins: List<ServerPlugin> = emptyList(), modelSources: () -> List<ModelSource> = { emptyList() }, continuous: Boolean = false,
                            features: Set<ServerFeature> = setOf(ServerFeature.DeviceTools, ServerFeature.Computer),
-                           peers: (PeerRegistry) -> PeerRegistry = { it }, executionFactory: ExecutionFactory? = null, forwarder: TailcatForwarder = UnsupportedTailcatForwarder,
-                           database: suspend (Path) -> KinuvoDatabase = { KinuvoDatabase.open(it.toString(), Dispatchers.IO) }): EmbeddedServerHost {
+                           peers: (PeerRegistry) -> PeerRegistry = { it }, executionFactory: ExecutionFactory? = null, forwarder: TailcatForwarder = UnsupportedTailcatForwarder, sources: Sources = Sources.system(),
+                           database: suspend (Path) -> KinuvoDatabase = { KinuvoDatabase.open(it.toString(), sources.dispatchers.io) }): EmbeddedServerHost {
             val files = AgentFiles(home)
             val fresh = try { !files.config(AgentId("default")).exists() } catch (e: Throwable) {
                 ServerResources(plugins).close()
                 throw e
             }
-            val dependencies = ServerInstallation.assemble(files, plugins = plugins, modelProviders = providers, modelSources = modelSources, database = database)
+            val dependencies = ServerInstallation.assemble(files, plugins = plugins, modelProviders = providers, modelSources = modelSources, sources = sources, database = database)
             try {
                 val harness = AgentRuntime(dependencies, { NativeExecutionFactory(it, modelSources) }, builtInFeatures = features)
                 if (fresh) {
@@ -81,7 +82,7 @@ class EmbeddedServerHost(val runtime: ServerRuntime, val token: String) {
                     harness.store.saveConfig(agent, if (model == null) AgentConfig(provider = provider.id, tools = ToolNames.DEFAULT)
                         else AgentConfig(provider = provider.id, model = model, reasoning = "none", tools = ToolNames.DEFAULT))
                 }
-                val token = Uuid.random().toString()
+                val token = sources.ids.next()
                 val auth = peers(EmbeddedPeers(token))
                 val executionStorage = ExecutionStorage(home)
                 val links = remoteLinks(home)
@@ -89,7 +90,7 @@ class EmbeddedServerHost(val runtime: ServerRuntime, val token: String) {
                     remoteLinks = links, remoteHarness = { RemoteExecutionFactory(links::link, harness.serverId, it, forwarder, links::tunnel) }, executionRegistry = executionStorage.registry,
                     executionStorage = executionStorage, executionFactory = executionFactory, inboxJournal = FileInboxJournal(home))
                 runtime.start(schedule = continuous)
-                return EmbeddedServerHost(runtime, token)
+                return EmbeddedServerHost(runtime, token, sources.dispatchers.default)
             } catch (e: Throwable) {
                 try { dependencies.resources.close() } catch (cleanup: Throwable) { e.addSuppressed(cleanup) }
                 throw e

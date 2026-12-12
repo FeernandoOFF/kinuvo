@@ -1,5 +1,7 @@
 package kinuvo.providers.litert
 
+import kinuvo.sources.system
+import kinuvo.sources.Sources
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -15,7 +17,7 @@ private class LiteRtToolsTestFixture {
 
     fun deleteTemporaryDirectories() = temporaryDirectories.close()
 
-    fun provider() = LiteRtProvider(temporaryDirectories.create("kinuvo-litert").toFile())
+    fun provider() = LiteRtProvider(temporaryDirectories.create("kinuvo-litert").toFile(), Sources.system().dispatchers.io)
 }
 
 val LiteRtToolsTest by testSuite(testConfig = TestConfig.testScope(false)) {

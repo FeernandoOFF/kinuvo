@@ -1,5 +1,6 @@
 package kinuvo.server.plugin.models
 
+import kotlinx.coroutines.CoroutineDispatcher
 import kinuvo.protocol.voice.ModelFile
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
@@ -29,7 +30,7 @@ class ModelDownload(
  * Models downloaded into [root], one folder each. Downloads are checked against pinned sizes and SHA-256 hashes, staged
  * and moved into place atomically; an interrupted one resumes where it stopped, while canceling discards it.
  */
-class ModelFiles(private val root: File) {
+class ModelFiles(private val root: File, private val io: CoroutineDispatcher) {
     private val users = mutableMapOf<String, Int>()
     private val downloads = Mutex()
 
@@ -64,7 +65,7 @@ class ModelFiles(private val root: File) {
         if (count == 1) users.remove(model.id) else users[model.id] = count - 1
     }
 
-    suspend fun download(model: ModelDownload, progress: (Long) -> Unit) = downloads.withLock { withContext(Dispatchers.IO) {
+    suspend fun download(model: ModelDownload, progress: (Long) -> Unit) = downloads.withLock { withContext(io) {
         root.mkdirs()
         val staging = File(root, "${model.id}.part")
         staging.mkdirs()
@@ -138,7 +139,7 @@ class ModelFiles(private val root: File) {
         if (count != asset.bytes || hash != asset.sha256) { file.delete(); error("Model verification failed. Retry.") }
     }
 
-    suspend fun remove(model: ModelDownload) = withContext(Dispatchers.IO) {
+    suspend fun remove(model: ModelDownload) = withContext(io) {
         synchronized(this@ModelFiles) {
             check(model.id !in users) { "The model is in use. Try again once it's idle." }
             check(folder(model).deleteRecursively()) { "Cannot remove model" }

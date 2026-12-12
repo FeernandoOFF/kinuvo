@@ -1,5 +1,6 @@
 package kinuvo.plugins.cua
 
+import kotlinx.coroutines.CoroutineDispatcher
 import kinuvo.protocol.device.*
 import kinuvo.protocol.voice.ModelFile
 import kinuvo.server.plugin.models.EngineFiles
@@ -10,7 +11,7 @@ import java.nio.file.Files
 
 internal fun cuaExecutable(platform: Platform) = if (platform == Platform.MacOS) "CuaDriver.app/Contents/MacOS/cua-driver" else if (platform == Platform.Windows) "cua-driver.exe" else "cua-driver"
 
-fun cuaDriverEngine(home: File, platform: Platform = currentPlatform, arch: Arch = currentArch): EngineFiles? {
+fun cuaDriverEngine(home: File, io: CoroutineDispatcher, platform: Platform = currentPlatform, arch: Arch = currentArch): EngineFiles? {
     val target = when (platform) {
         Platform.MacOS -> "darwin-universal"
         Platform.Linux, Platform.Windows -> {
@@ -29,16 +30,16 @@ fun cuaDriverEngine(home: File, platform: Platform = currentPlatform, arch: Arch
     }
     val name = "cua-driver-rs-0.54.0-$target"
     val archiveName = "$name.${if (platform == Platform.Windows) "zip" else "tar.gz"}"
-    return EngineFiles(home, ModelDownload(name, listOf(ModelFile(archiveName,
+    return EngineFiles(home, io, ModelDownload(name, listOf(ModelFile(archiveName,
         "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.54.0/$archiveName", bytes, hash)),
         mapOf("$name/${cuaExecutable(platform)}" to executableBytes)) { staging ->
         val archive = File(staging, archiveName)
-        val entries = tar("-tf", archive.path).lineSequence().filter(String::isNotBlank).toList()
+        val entries = tar(io, "-tf", archive.path).lineSequence().filter(String::isNotBlank).toList()
         check(entries.isNotEmpty() && entries.all {
             val path = it.replace('\\', '/')
             !path.startsWith('/') && ':' !in path && path.split('/').none { part -> part == ".." } && path.substringBefore('/') == name
         }) { "Unsafe cua-driver archive entry" }
-        tar("-xf", archive.path, "-C", staging.path)
+        tar(io, "-xf", archive.path, "-C", staging.path)
         Files.walk(staging.toPath()).use { paths -> paths.filter(Files::isSymbolicLink).forEach {
             check(it.toRealPath().startsWith(staging.toPath().toRealPath())) { "Unsafe cua-driver symlink" }
         } }
@@ -48,7 +49,7 @@ fun cuaDriverEngine(home: File, platform: Platform = currentPlatform, arch: Arch
 
 private fun tarCommand() = if (currentPlatform == Platform.Windows) File(System.getenv("SystemRoot") ?: "C:\\Windows", "System32\\tar.exe").path else "tar"
 
-private suspend fun tar(vararg args: String): String = runInterruptible(Dispatchers.IO) {
+private suspend fun tar(io: CoroutineDispatcher, vararg args: String): String = runInterruptible(io) {
     val process = ProcessBuilder(listOf(tarCommand()) + args).redirectError(ProcessBuilder.Redirect.INHERIT).start()
     try {
         val output = process.inputStream.bufferedReader().readText()
@@ -59,8 +60,9 @@ private suspend fun tar(vararg args: String): String = runInterruptible(Dispatch
 
 class CuaDriverDownload(
     home: File,
+    io: CoroutineDispatcher,
     discover: () -> String? = ::findDriver,
-    private val engine: EngineFiles? = cuaDriverEngine(home),
+    private val engine: EngineFiles? = cuaDriverEngine(home, io),
     private val download: suspend () -> String = {
         requireNotNull(engine).ensure()
         File(engine.folder, "${engine.download.id}/${cuaExecutable(currentPlatform)}").path
@@ -70,7 +72,7 @@ class CuaDriverDownload(
             .redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD).start()
     },
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(SupervisorJob() + io)
     @Volatile private var path = discover()
     @Volatile private var failure: String? = null
     private var job: Job? = null

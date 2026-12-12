@@ -1,5 +1,7 @@
 package dev.kinuvo.android.embedded
 
+import kinuvo.sources.Sources
+import kinuvo.sources.system
 import kinuvo.app.connection.*
 import kinuvo.server.embedded.AndroidBrowserRuntime
 import android.app.Notification
@@ -50,7 +52,8 @@ internal class AndroidEmbeddedServer(private val context: Context) : EmbeddedSer
     private var listener: NetworkListener? = null
     private val prefs = context.getSharedPreferences("kinuvo-server", Context.MODE_PRIVATE)
     private val home = Path(context.filesDir.path, "Kinuvo")
-    private val auth = DeviceAuth(Path(home, "server-devices.json"))
+    private val sources = Sources.system()
+    private val auth = DeviceAuth(Path(home, "server-devices.json")) { sources.clock.now() }
 
     private val tailcat get() = Tailcat.takeIf { it.supported }
     private var tailcatListener: NetworkListener? = null
@@ -67,6 +70,7 @@ internal class AndroidEmbeddedServer(private val context: Context) : EmbeddedSer
         },
         { tailcatListener?.stop(); tailcatListener = null },
         { tunnel, pairable -> auth.tailcat(tunnel); auth.pairable = pairable },
+        sources.dispatchers.io,
     )
 
     override val sharing: ServerSharing = object : ServerSharing {
@@ -105,11 +109,11 @@ internal class AndroidEmbeddedServer(private val context: Context) : EmbeddedSer
     suspend fun host(): EmbeddedServerHost = lock.withLock {
         server ?: run {
             val browser = withContext(Dispatchers.Main.immediate) { browserRuntime.browserPlugins() }
-            val linux = prootLinux(context)?.also { linux -> setup.launch { runCatching { linux.ensure() } } }
-            val embedded = embeddedPlugins(home, browser + listOfNotNull(linux?.let { prootExecPlugin(it, AgentFiles(home)) }))
+            val linux = prootLinux(context, sources.dispatchers.io)?.also { linux -> setup.launch { runCatching { linux.ensure() } } }
+            val embedded = embeddedPlugins(home, sources, browser + listOfNotNull(linux?.let { prootExecPlugin(it, AgentFiles(home), sources) }))
             EmbeddedServerHost.create(home, plugins = embedded.plugins, modelSources = embedded.modelSources, continuous = true, features = BUILT_IN_FEATURES, peers = { SharedPeers(it, auth) },
-                executionFactory = linux?.let { AcpExecutionFactory(launcher = prootAcpLauncher(it)) }, forwarder = Tailcat,
-                database = { KinuvoDatabase.open(context, it.toString(), Dispatchers.IO) })
+                executionFactory = linux?.let { AcpExecutionFactory(sources, launcher = prootAcpLauncher(it)) }, forwarder = Tailcat, sources = sources,
+                database = { KinuvoDatabase.open(context, it.toString(), sources.dispatchers.io) })
                 .also {
                     server = it
                     sharingHost.restore()

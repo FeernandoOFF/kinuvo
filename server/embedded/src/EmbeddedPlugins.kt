@@ -1,5 +1,6 @@
 package kinuvo.server.embedded
 
+import kinuvo.sources.Sources
 import kinuvo.plugins.anytype.AnytypePlugin
 import kinuvo.plugins.caldav.CalDavPlugin
 import kinuvo.server.Secrets
@@ -23,7 +24,7 @@ import kinuvo.providers.koog.compatibleProviders
 import kinuvo.protocol.session.Attachment
 
 /** The plugins every phone's Server includes besides its platform's model providers. */
-internal fun sharedPlugins(files: AgentFiles, mcpKeychain: Keychain? = Keychain.system("kinuvo", "mcp-oauth")) = listOf(McpPlugin(files, keychain = mcpKeychain), FirecrawlPlugin(), NtfyPlugin(), TodoistPlugin(), CalDavPlugin(), ExecutorPlugin(), AnytypePlugin(files))
+internal fun sharedPlugins(files: AgentFiles, sources: Sources, mcpKeychain: Keychain? = Keychain.system("kinuvo", "mcp-oauth")) = listOf(McpPlugin(files, sources, keychain = mcpKeychain), FirecrawlPlugin(), NtfyPlugin(), TodoistPlugin(sources), CalDavPlugin(sources), ExecutorPlugin(sources), AnytypePlugin(files))
 
 /** Codex, OpenAI and the custom endpoints: the providers every host offers, which read attachments through [attachments]. */
 fun sharedProviders(files: AgentFiles, keys: ProviderKeys, codexAuth: CodexAuth, attachments: (Attachment) -> ByteArray): ModelProviders<ModelSource> {

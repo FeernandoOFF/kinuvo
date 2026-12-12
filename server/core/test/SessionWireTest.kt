@@ -1,5 +1,7 @@
 package kinuvo.server
 
+import kinuvo.testing.testClock
+
 import kinuvo.server.SessionWireTestFixture.Tape
 
 import de.infix.testBalloon.framework.core.testSuite
@@ -67,13 +69,13 @@ val SessionWireTest by testSuite(testConfig = TestConfig.testScope(false)) {
         test("reconnecting at any point replays the active run from its start") {
             with(it) {
                 val full = Tape().also { early ->
-                    val log = SessionLog(RuntimeFixture().store)
+                    val log = SessionLog(RuntimeFixture().store, clock = testClock)
                     val id = log.createSession(agent, "").id
                     log.subscribe(agent, id, null, 100, early)
                     reply.forEach { log.step(id, it) }
                 }
                 for (cut in 0..reply.size) {
-                    val log = SessionLog(RuntimeFixture().store)
+                    val log = SessionLog(RuntimeFixture().store, clock = testClock)
                     val id = log.createSession(agent, "").id
                     val early = Tape().also { log.subscribe(agent, id, null, 100, it) }
                     reply.take(cut).forEach { log.step(id, it) }
@@ -91,7 +93,7 @@ val SessionWireTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
         test("a snapshot after the terminal event has no run and all entries") {
             with(it) {
-                val log = SessionLog(RuntimeFixture().store)
+                val log = SessionLog(RuntimeFixture().store, clock = testClock)
                 val id = log.createSession(agent, "").id
                 reply.forEach { log.step(id, it) }
                 val late = Tape().also { log.subscribe(agent, id, null, 100, it) }
@@ -103,7 +105,7 @@ val SessionWireTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
         test("answers open a new run and the first one ends with the interrupt") {
             with(it) {
-                val log = SessionLog(RuntimeFixture().store)
+                val log = SessionLog(RuntimeFixture().store, clock = testClock)
                 val id = log.createSession(agent, "").id
                 val tape = Tape().also { log.subscribe(agent, id, null, 100, it) }
                 listOf(AgentEvent.RunStarted(run), AgentEvent.ToolCallStart(call, "shell", "{}"), AgentEvent.InteractionRequested(approval())).forEach { log.step(id, it) }
@@ -126,7 +128,7 @@ val SessionWireTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
         test("stop on an active run ends it cancelled") {
             with(it) {
-                val log = SessionLog(RuntimeFixture().store)
+                val log = SessionLog(RuntimeFixture().store, clock = testClock)
                 val id = log.createSession(agent, "").id
                 val tape = Tape().also { log.subscribe(agent, id, null, 100, it) }
                 listOf(AgentEvent.RunStarted(run), AgentEvent.TextMessageContent("m1", "part")).forEach { log.step(id, it) }
@@ -140,7 +142,7 @@ val SessionWireTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
         test("stop on a parked run resolves through items then idle") {
             with(it) {
-                val log = SessionLog(RuntimeFixture().store)
+                val log = SessionLog(RuntimeFixture().store, clock = testClock)
                 val id = log.createSession(agent, "").id
                 val tape = Tape().also { log.subscribe(agent, id, null, 100, it) }
                 listOf(AgentEvent.RunStarted(run), AgentEvent.ToolCallStart(call, "shell", "{}"), AgentEvent.InteractionRequested(approval())).forEach { log.step(id, it) }

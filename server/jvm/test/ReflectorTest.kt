@@ -3,6 +3,8 @@ package kinuvo.server.jvm
 import arrow.core.left
 import kinuvo.protocol.knowledge.KnowledgeError
 
+import kinuvo.sources.system
+import kinuvo.sources.Sources
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -36,6 +38,8 @@ import kotlin.test.assertTrue
 import kinuvo.server.SessionLog
 import kinuvo.server.providers.ModelProviders
 
+private val systemSources = Sources.system()
+
 private class ReflectorTestFixture {
     val temporaryDirectories = TemporaryDirectories()
 
@@ -60,7 +64,7 @@ private class ReflectorTestFixture {
             }
         }
     }
-    val harness = JvmAgentRuntime(home = Path(home.path), providers = ModelProviders.of(CodexProvider(CodexAuth(PrivateFile(Path(home.path, "none.json"))))), modelFactory = { model })
+    val harness = JvmAgentRuntime(home = Path(home.path), providers = ModelProviders.of(CodexProvider(CodexAuth(systemSources, PrivateFile(Path(home.path, "none.json"))))), modelFactory = { model }, sources = systemSources)
 }
 
 val ReflectorTest by testSuite(testConfig = TestConfig.testScope(false)) {

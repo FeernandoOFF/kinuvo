@@ -1,5 +1,8 @@
 package kinuvo.server
 
+import kinuvo.testing.fixedSources
+import kinuvo.testing.testClock
+
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -40,11 +43,12 @@ val ToolReportRunTest by testSuite(testConfig = TestConfig.testScope(false)) {
             } }
             val service = ToolService(emptyList())
             val host = object : NativeHarnessHost {
+                override val sources = fixedSources()
                 override suspend fun run(agentId: AgentId, sessionId: SessionId, input: ExecutionInput) =
                     NativeRun(fixture.agent, fixture.store, ModelSelection(fixture.agent.config, null), service, service, profile = ModelProfile.of(ModelTier.Frontier))
                 override suspend fun reflection(agentId: AgentId, sessionId: SessionId): NativeReflection = error("No Reflection")
             }
-            val runs = Runs(SessionLog(fixture.store), this, NativeExecutionFactory(host, modelFactory = { model }))
+            val runs = Runs(SessionLog(fixture.store, clock = testClock), this, NativeExecutionFactory(host, modelFactory = { model }), fixture.sources.ids)
             val first = runs.start(fixture.agent, session.id, ExecutionInput("start"))
             runCurrent()
             val report = SessionEntry.ToolReport("shell", ToolCallId("call"), "exit 0: done")

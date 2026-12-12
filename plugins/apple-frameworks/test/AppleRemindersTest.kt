@@ -1,5 +1,6 @@
 package kinuvo.plugins.apple
 
+import kinuvo.testing.fixedSources
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -16,7 +17,7 @@ import kotlin.test.assertTrue
 
 private class AppleRemindersTestFixture {
     val system = FakeAppleSystem()
-    val reminders = AppleReminders(Apple(system))
+    val reminders = AppleReminders(Apple(system, fixedSources().dispatchers.io))
 }
 
 val AppleRemindersTest by testSuite(testConfig = TestConfig.testScope(false)) {
@@ -76,10 +77,10 @@ val AppleRemindersTest by testSuite(testConfig = TestConfig.testScope(false)) {
         test("exposes permission state", testConfig = TestConfig.testScope(true)) {
             with(it) {
                 with(it.testScope) {
-                    assertEquals(mapOf("reminders" to "fullAccess", "calendar" to "fullAccess"), Apple(system).status())
-                    assertEquals("fullAccess", Apple(system).authorize("calendar").status)
+                    assertEquals(mapOf("reminders" to "fullAccess", "calendar" to "fullAccess"), Apple(system, fixedSources().dispatchers.io).status())
+                    assertEquals("fullAccess", Apple(system, fixedSources().dispatchers.io).authorize("calendar").status)
                     system.access = "denied"
-                    assertEquals("denied", Apple(system).authorize("calendar").status)
+                    assertEquals("denied", Apple(system, fixedSources().dispatchers.io).authorize("calendar").status)
                 }
             }
         }
@@ -87,7 +88,7 @@ val AppleRemindersTest by testSuite(testConfig = TestConfig.testScope(false)) {
         test("an unavailable system says so", testConfig = TestConfig.testScope(true)) {
             with(it) {
                 with(it.testScope) {
-                    val error = assertFailsWith<AppleException> { AppleReminders(Apple(UnavailableAppleSystem())).lists() }
+                    val error = assertFailsWith<AppleException> { AppleReminders(Apple(UnavailableAppleSystem(), fixedSources().dispatchers.io)).lists() }
                     assertEquals("unavailable", error.code)
                     assertEquals(UNAVAILABLE, error.message)
                     assertTrue("Kinuvo desktop app" in UNAVAILABLE && "iPhone app" in UNAVAILABLE)

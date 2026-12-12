@@ -1,5 +1,6 @@
 package kinuvo.server.plugin.models
 
+import kotlinx.coroutines.CoroutineDispatcher
 import kinuvo.protocol.device.Arch
 import kinuvo.protocol.device.Platform
 import kinuvo.protocol.device.currentArch
@@ -13,9 +14,9 @@ import java.io.File
 import java.util.zip.ZipFile
 
 /** Versioned native engines use the same verified, resumable store as model weights. */
-class EngineFiles(home: File, val download: ModelDownload) {
+class EngineFiles(home: File, io: CoroutineDispatcher, val download: ModelDownload) {
     private val lock = Mutex()
-    private val files = ModelFiles(File(home, "engines"))
+    private val files = ModelFiles(File(home, "engines"), io)
     val folder get() = files.folder(download)
     val installed get() = files.installed(download)
     suspend fun ensure(progress: (Long) -> Unit = {}) = lock.withLock {
@@ -26,13 +27,13 @@ class EngineFiles(home: File, val download: ModelDownload) {
     }
 }
 
-fun liteRtEngine(home: File): EngineFiles {
+fun liteRtEngine(home: File, io: CoroutineDispatcher): EngineFiles {
     val arch = when (currentArch) { Arch.Arm64 -> "aarch64"; else -> "x86_64" }
     val os = when (currentPlatform) { Platform.MacOS -> "darwin"; Platform.Windows -> "windows"; else -> "linux" }
     val library = if (os == "windows") "litertlm_jni.dll" else "liblitertlm_jni.so"
     val size = mapOf("darwin-aarch64" to 67880736L, "linux-aarch64" to 130436560L, "linux-x86_64" to 133296184L, "windows-x86_64" to 52910080L)
     val platform = "$os-$arch"
-    return EngineFiles(home, ModelDownload("litertlm-0.19.0-$platform", listOf(ModelFile("engine.jar",
+    return EngineFiles(home, io, ModelDownload("litertlm-0.19.0-$platform", listOf(ModelFile("engine.jar",
         "https://dl.google.com/dl/android/maven2/com/google/ai/edge/litertlm/litertlm-jvm/0.19.0/litertlm-jvm-0.19.0.jar",
         134218389, "f3fe7af81aa570f46a2566ee0cd7d1f2f564a312a29428afb885d46e74c1d15d")),
         mapOf(library to requireNotNull(size[platform]) { "Unsupported LiteRT engine platform: $platform" })) { staging ->
@@ -46,7 +47,7 @@ fun liteRtEngine(home: File): EngineFiles {
     })
 }
 
-fun voiceEngine(home: File): EngineFiles {
+fun voiceEngine(home: File, io: CoroutineDispatcher): EngineFiles {
     val os = currentPlatform
     val platform = when {
         os == Platform.Linux -> "linux-x64-shared-lib"
@@ -63,7 +64,7 @@ fun voiceEngine(home: File): EngineFiles {
     }
     val name = "sherpa-onnx-v1.13.8-$platform"
     val id = if (os == Platform.MacOS) "sherpa-onnx-1.13.8-macos-universal2" else "sherpa-onnx-1.13.8-$platform"
-    return EngineFiles(home, ModelDownload(id, listOf(ModelFile("engine.tar.bz2",
+    return EngineFiles(home, io, ModelDownload(id, listOf(ModelFile("engine.tar.bz2",
         "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.8/$name.tar.bz2", size, hash)), libraries) { staging ->
         val archive = File(staging, "engine.tar.bz2")
         for (library in libraries.keys) {

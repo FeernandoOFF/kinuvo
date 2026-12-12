@@ -18,7 +18,6 @@ import co.touchlab.stately.concurrency.withLock
 import kotlinx.io.files.Path
 import kotlinx.serialization.json.Json
 import kotlin.concurrent.Volatile
-import kotlin.time.Clock
 import kotlin.time.Instant
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.days
@@ -33,7 +32,7 @@ private data class DevicesFile(val devices: List<PairedDevice> = emptyList())
 private val log = KotlinLogging.logger {}
 private const val MIN_INVITE_SECONDS = 10
 
-class DeviceAuth(private val file: Path, private val now: () -> Instant = { Clock.System.now() }) : PeerRegistry {
+class DeviceAuth(private val file: Path, private val now: () -> Instant) : PeerRegistry {
     private val lock = Lock()
     private val json = Json { prettyPrint = true; ignoreUnknownKeys = true }
     private val sessionTokens = mutableSetOf<String>()

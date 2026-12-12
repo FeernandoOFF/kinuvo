@@ -15,10 +15,9 @@ import kinuvo.protocol.session.SessionId
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlin.uuid.Uuid
-import kotlin.time.Clock
 
 /** Sessions kept only in memory, e.g. for a run whose transcript isn't worth saving. Agents can't be managed here. */
-class InMemoryStore(private val clock: () -> Long = { Clock.System.now().toEpochMilliseconds() }) : Store {
+class InMemoryStore(private val clock: () -> Long) : Store {
     private val teams = mutableMapOf<TeamId, Team>()
     override suspend fun teams() = lock.withLock { teams.values.toList() }
     override suspend fun saveTeam(team: Team) { lock.withLock { teams[team.id] = team } }

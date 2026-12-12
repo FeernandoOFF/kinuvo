@@ -1,5 +1,7 @@
 package kinuvo.server.plugin.models
 
+import kinuvo.sources.system
+import kinuvo.sources.Sources
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import kinuvo.testing.onlyIfEnv
@@ -25,7 +27,7 @@ val EngineFilesTest by testSuite(testConfig = TestConfig.testScope(false)) {
         test("downloads and verifies engines", testConfig = TestConfig.onlyIfEnv("KINUVO_TEST_ENGINE_HOME", expected = null)) {
             with(it) {
                 val home = File(System.getenv("KINUVO_TEST_ENGINE_HOME"))
-                for (engine in listOf(liteRtEngine(home), voiceEngine(home))) {
+                for (engine in listOf(liteRtEngine(home, Sources.system().dispatchers.io), voiceEngine(home, Sources.system().dispatchers.io))) {
                     var done = 0L
                     engine.ensure { done = it }
                     assertEquals(engine.download.bytes, done)
@@ -42,7 +44,7 @@ val EngineFilesTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 try {
                     val bytes = "engine payload".toByteArray()
                     val hash = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
-                    val engine = EngineFiles(home, ModelDownload("test-1", listOf(ModelFile("native", "https://127.0.0.1:1/native", bytes.size.toLong(), hash))))
+                    val engine = EngineFiles(home, Sources.system().dispatchers.io, ModelDownload("test-1", listOf(ModelFile("native", "https://127.0.0.1:1/native", bytes.size.toLong(), hash))))
                     File(home, "engines/test-1.part/native").apply { parentFile.mkdirs(); writeBytes(bytes) }
                     listOf(async { engine.ensure() }, async { engine.ensure() }).awaitAll()
                     assertTrue(engine.installed)
@@ -57,7 +59,7 @@ val EngineFilesTest by testSuite(testConfig = TestConfig.testScope(false)) {
             with(it) {
                 val home = temporaryDirectories.create("engine-offline").toFile()
                 try {
-                    val engine = EngineFiles(home, ModelDownload("offline-1", listOf(ModelFile("native", "https://127.0.0.1:1/native", 1, "invalid"))))
+                    val engine = EngineFiles(home, Sources.system().dispatchers.io, ModelDownload("offline-1", listOf(ModelFile("native", "https://127.0.0.1:1/native", 1, "invalid"))))
                     val failure = assertFailsWith<IllegalStateException> { engine.ensure() }
                     assertContains(failure.message.orEmpty(), "Connect to the internet and retry")
                     assertFalse(engine.installed)

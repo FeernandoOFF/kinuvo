@@ -12,7 +12,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /** MCP servers from the Agents' `mcp.json` files, signing in through the [McpPlugin]'s [auth]. */
-internal class McpServersManagement(private val files: PluginStorage, private val secrets: SecretResolver, private val auth: McpAuth) : McpManagement {
+internal class McpServersManagement(private val files: PluginStorage, private val secrets: SecretResolver, private val auth: McpAuth, private val now: () -> Long) : McpManagement {
     private val lock = Mutex()
     private fun agent(id: AgentId) = Agent(id, id.value, AgentConfig()).also { check(files.agentExists(id)) { "No Agent '$id'" } }
     override suspend fun removeAgent(id: AgentId) {
@@ -48,7 +48,7 @@ internal class McpServersManagement(private val files: PluginStorage, private va
         val agent = agent(p.agentId)
         val server = mcpServer(agent, p.name, p.scope)
         val result = testMcp(server, { secrets.expand(it, files.loadEnv(agent.id), "Kinuvo: testing MCP server ${p.name} (Agent ${agent.id})") },
-            auth, McpPlugin.signInScope(agent.id, server.scope))
+            now, auth, McpPlugin.signInScope(agent.id, server.scope))
         return result.copy(error = result.error?.let { secrets.redact(it) })
     }
 

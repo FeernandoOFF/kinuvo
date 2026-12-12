@@ -6,6 +6,9 @@ import de.infix.testBalloon.framework.core.testScope
 
 import kinuvo.testing.server.AgentRun
 import kinuvo.server.plugin.toolSpec
+import kinuvo.sources.Sources
+import kinuvo.sources.clockOf
+import kinuvo.sources.system
 import ai.koog.prompt.message.Message
 import kinuvo.protocol.model.ModelTier
 import ai.koog.prompt.message.MessagePart
@@ -145,7 +148,7 @@ val CompactionTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
     test("daily contexts do not accumulate across compactions", testConfig = TestConfig.testScope(true)) {
         with(testScope) {
-            val home = TestHome { 1234L }
+            val home = TestHome(Sources.system().copy(clock = clockOf { 1234L }))
             val agent = home.agent.copy(config = home.agent.config.copy(compactAtTokens = 400))
             val session = home.store.createSession(agent.id, "stable")
             repeat(20) { home.store.append(agent.id, session.id, Context("Day $it: " + "x".repeat(1000))) }

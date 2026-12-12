@@ -35,7 +35,6 @@ import kinuvo.server.skills.SkillManageTool
 import kinuvo.server.skills.load
 import kinuvo.server.knowledge.Reflection
 import kotlinx.datetime.todayIn
-import kotlin.time.Clock
 import kotlin.time.Duration
 import kinuvo.protocol.session.SessionEntry
 import kinuvo.harness.simplified
@@ -108,6 +107,7 @@ class RunComposer internal constructor(
     private val routineApprovalWait: Duration,
     private val unmanagedModels: Boolean,
 ) : NativeHarnessHost {
+    override val sources get() = harness.sources
     private val store get() = harness.store
     private val docs get() = harness.docs
     private val skills get() = harness.skills
@@ -300,7 +300,7 @@ class RunComposer internal constructor(
         val sections = plugins.filter { plugin ->
             plugin.definition.id !in setOf("kinuvo.browser", "kinuvo.computer") || prepared.tools.any { it.identity?.instance == plugin.instance }
         }.mapNotNull { it.instructions(agent) }
-        val today = "${Clock.System.todayIn(timeZone)} ($timeZone)"
+        val today = "${harness.sources.clock.todayIn(timeZone)} ($timeZone)"
         val style = if (requireModel) e.profile.prompt else PromptStyle.Full
         val memory = if (style == PromptStyle.Full && requireModel) docs.read(agent.id, AgentDoc.Memory) else ""
         val userNotes = if (style == PromptStyle.Full && requireModel) docs.read(agent.id, AgentDoc.UserNotes) else ""
@@ -414,7 +414,7 @@ class RunComposer internal constructor(
             ToolNames.MEMORY -> MemoryTool(agent, docs, memoryCap = e.memoryCap, userCap = e.userCap)
             ToolNames.WEB_FETCH -> dependencies.webFetch(search)
             ToolNames.WORKFLOWS -> harness.workflows?.let { WorkflowTool(it, agent.id, sessionId) }
-            ToolNames.SCHEDULE -> ScheduleTool(agent, routines, { timeZone }, sessionId, routine?.routine)
+            ToolNames.SCHEDULE -> ScheduleTool(agent, routines, { timeZone }, sessionId, routine?.routine, { harness.sources.clock.now().toEpochMilliseconds() })
             ToolNames.ASK_USER -> AskUserTool(routine != null).takeIf { routine?.routine?.approvals != RoutineApprovals.Deny }
             ToolNames.ARTIFACT -> ArtifactTool(agent, sessionId, artifacts, object : WorkspaceFiles {
                 override suspend fun text(path: String) = readFile(agent, path)

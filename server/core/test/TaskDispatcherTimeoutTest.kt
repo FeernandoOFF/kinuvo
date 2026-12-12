@@ -2,6 +2,10 @@
 
 package kinuvo.server
 
+import kinuvo.sources.system
+
+import kinuvo.sources.Sources
+
 import de.infix.testBalloon.framework.core.testSuite
 import kinuvo.server.tasks.createOrThrow
 import kinuvo.server.tasks.updateOrThrow
@@ -59,10 +63,10 @@ private class TaskDispatcherTimeoutTestFixture {
             override val taskProviders = listOf(provider)
         }
         files.saveTasksConfig(TasksConfig(provider = provider.id, pollMinutes = 1))
-        val harness = testRuntime(ServerInstallation.assemble(files, plugins = listOf(plugin), database = inMemoryDatabase), modelFactory = {
+        val harness = testRuntime(ServerInstallation.assemble(files, plugins = listOf(plugin), sources = Sources.system(), database = inMemoryDatabase), modelFactory = {
             scriptedModel { _, _ -> flowOf(StreamFrame.TextDelta("Result"), StreamFrame.End()) }
         })
-        val runs = Runs(harness.log, backgroundScope, harness.native)
+        val runs = Runs(harness.log, backgroundScope, harness.native, harness.sources.ids)
         val dispatcher = TaskDispatcher(harness, runs, backgroundScope)
         try {
             var task = if (timeoutAtStartup) harness.tasks.createOrThrow("Research", assignee = AgentId("default")) else null

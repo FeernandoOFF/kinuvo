@@ -1,5 +1,6 @@
 package kinuvo.plugins.caldav
 
+import kinuvo.testing.fixedSources
 import kinuvo.plugins.caldav.CalDavTestFixture.Companion.multistatus
 import kinuvo.plugins.caldav.CalDavTestFixture.Companion.calendar
 import kinuvo.plugins.caldav.CalDavTestFixture.Companion.TASK
@@ -70,7 +71,7 @@ private class CalDavTestFixture {
 
     fun caldav(password: String = "app-pass"): TaskApp {
         val options = mapOf("url" to "https://cloud.test/remote.php/dav", "username" to "me", "password" to password)
-        val plugin = CalDavPlugin()
+        val plugin = CalDavPlugin(fixedSources())
         val provider = plugin.taskProviders.single()
         provider.checkOptions(options)
         val grants = provider.grants(plugin.instance, options)
@@ -164,7 +165,7 @@ val CalDavTest by testSuite(testConfig = TestConfig.testScope(false)) {
         test("rejects a reference as the url and hrefs on another host", testConfig = TestConfig.testScope(true)) {
             with(it) {
                 with(it.testScope) {
-                    val e = assertFailsWith<IllegalArgumentException> { CalDavProvider.checkOptions(mapOf("url" to "\${CALDAV_URL}", "username" to "me", "password" to "p")) }
+                    val e = assertFailsWith<IllegalArgumentException> { CalDavPlugin(fixedSources()).taskProviders.single().checkOptions(mapOf("url" to "\${CALDAV_URL}", "username" to "me", "password" to "p")) }
                     assertEquals("Write the Server URL itself, not a reference", e.message)
                     val other = caldav()
                     principal = "https://p01-caldav.example.com/remote.php/dav/principals/users/me/"

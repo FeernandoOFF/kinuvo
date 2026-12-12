@@ -1,5 +1,6 @@
 package kinuvo.plugins.mcp
 
+import kinuvo.sources.Sources
 import kinuvo.server.plugin.modelAlias
 import kinuvo.server.plugin.ServerPlugin
 import kinuvo.server.plugin.Keychain
@@ -27,13 +28,14 @@ import kinuvo.protocol.agent.AgentId
 /** Each Agent's MCP servers (the shared ones it uses, then its own) as tools; servers connect on first use. */
 class McpPlugin(
     private val files: PluginStorage,
+    private val sources: Sources,
     private val secrets: SecretResolver = SecretResolver.None,
     keychain: Keychain? = null,
-    val auth: McpAuth = McpAuth(defaultSignIns(files, keychain)),
+    val auth: McpAuth = McpAuth(defaultSignIns(files, keychain, sources.dispatchers.io), { sources.clock.now().epochSeconds }),
 ) : ServerPlugin {
     override val definition = PluginDefinition("kinuvo.mcp", "MCP")
     override val features = setOf(ServerFeature.Mcp)
-    override val mcp: McpManagement = McpServersManagement(files, secrets, auth)
+    override val mcp: McpManagement = McpServersManagement(files, secrets, auth) { sources.clock.now().epochSeconds }
     override val catalogued = true
     override val integrations = mapOf(Integration.Mcp to
         setOfNotNull(IntegrationOptions.MCP_HTTP, IntegrationOptions.MCP_STDIO.takeIf { stdioSupported }))
@@ -49,6 +51,7 @@ class McpPlugin(
         managers.getOrPut(AgentId(id)) {
             McpManager(
                 listOf(files.sharedMcp, files.mcp(AgentId(id))),
+                { sources.clock.now().epochSeconds },
                 { server, value -> secrets.expand(value, files.loadEnv(AgentId(id)), "Kinuvo: MCP server $server (Agent $id)") },
                 auth, signInScopes(AgentId(id)), AgentId(id),
             )

@@ -1,5 +1,6 @@
 package kinuvo.plugins.mcp
 
+import kotlinx.coroutines.CoroutineDispatcher
 import io.modelcontextprotocol.kotlin.sdk.shared.Transport
 import kinuvo.server.plugin.Keychain
 import kinuvo.server.plugin.PluginStorage
@@ -17,7 +18,7 @@ internal actual fun secureRandomBytes(count: Int): ByteArray = ByteArray(count).
 }
 
 /** In the iOS Keychain, moving over any the app's sandbox held; private files in the sandbox when the app set up no Keychain. */
-internal actual fun defaultSignIns(files: PluginStorage, keychain: Keychain?): McpSignInStore =
+internal actual fun defaultSignIns(files: PluginStorage, keychain: Keychain?, io: CoroutineDispatcher): McpSignInStore =
     SandboxSignIns(Path(files.home, "mcp-auth")).let { sandbox -> keychain?.let { KeychainSignIns(it, sandbox) } ?: sandbox }
 
 internal actual val stdioSupported: Boolean = false

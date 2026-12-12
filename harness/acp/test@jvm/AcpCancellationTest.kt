@@ -1,5 +1,7 @@
 package kinuvo.harness.acp
 
+import kinuvo.sources.system
+import kinuvo.sources.Sources
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -54,7 +56,7 @@ val AcpCancellationTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 var session: ExecutionSession? = null
                 try {
                     val config = HarnessConnection("mock", "Mock", ExecutionConnection.Acp(listOf("/usr/bin/env", "python3", script.path, trace.path)))
-                    val active = AcpExecutionFactory().open(config, AgentRegistration(AgentId("a"), "Agent", "mock", cwd = dir.path), state, ExecutionBroker(state), scope)
+                    val active = AcpExecutionFactory(Sources.system()).open(config, AgentRegistration(AgentId("a"), "Agent", "mock", cwd = dir.path), state, ExecutionBroker(state), scope)
                     session = active
                     withTimeout(10_000) {
                         val prompt = async(start = CoroutineStart.UNDISPATCHED) { active.prompt(ExecutionInput("wait")) }
