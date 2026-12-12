@@ -2,6 +2,7 @@ package kinuvo.server
 
 import kinuvo.protocol.knowledge.KnowledgeError
 import kinuvo.protocol.board.TaskError
+import arrow.core.getOrElse
 import arrow.core.raise.context.raise
 import arrow.core.raise.context.ensure
 import arrow.core.raise.context.either
@@ -48,6 +49,7 @@ import kinuvo.server.store.knowledgeRoot
 import kinuvo.server.store.Store
 import kinuvo.server.plugin.writeAtomically
 import kinuvo.server.plugin.WebSearch
+import kinuvo.protocol.service.ServiceError
 import kinuvo.protocol.service.ServiceKind
 import kinuvo.protocol.service.ServiceSettings
 import kinuvo.protocol.service.ServiceSetup
@@ -220,6 +222,7 @@ internal class FileServerSettings(
     }
 
     /** Saves [s] once its provider accepts its options; unchanged secret options are kept. */
+    context(_: Raise<ServiceError>)
     override fun saveService(kind: ServiceKind, s: ServiceSettings, secretUpdates: Map<String, SecretUpdate>): ServiceSetup {
         val settings = checked(kind, s, secretUpdates)
         files.saveServiceConfig(kind, settings)
@@ -234,7 +237,7 @@ internal class FileServerSettings(
             fields.filter { it.sensitive && it.key in saved.options }.associate { it.key to SecretUpdate.Keep } + p.secretUpdates
         } else p.secretUpdates
         val draft = if (p.settings == null) saved.copy(options = saved.options - updates.keys) else saved
-        val s = checked(p.kind, draft, updates)
+        val s = either { checked(p.kind, draft, updates) }.getOrElse { return ServiceTestResult(error = secrets.redact(it.message)) }
         val provider = s.provider ?: error("Pick a provider first")
         when (p.kind) {
             ServiceKind.Search -> {
@@ -292,15 +295,19 @@ internal class FileServerSettings(
 
     private fun providerIds(kind: ServiceKind) = serviceProviders(kind).map { it.id }
 
+    context(_: Raise<ServiceError>)
     private fun checked(kind: ServiceKind, s: ServiceSettings, updates: Map<String, SecretUpdate>): ServiceSettings {
         val provider = s.provider?.ifBlank { null }
         if (provider == null) {
-            require(s.options.isEmpty() && updates.isEmpty()) { "Pick a provider before configuring settings" }
+            ensure(s.options.isEmpty() && updates.isEmpty()) { ServiceError.Invalid("Pick a provider before configuring settings") }
             return ServiceSettings(push = s.push)
         }
-        val definition = serviceProviders(kind).firstOrNull { it.id == provider } ?: error("No provider '$provider'; available: ${providerIds(kind).joinToString()}")
+        val definition = serviceProviders(kind).firstOrNull { it.id == provider }
+            ?: raise(ServiceError.Invalid("No provider '$provider'; available: ${providerIds(kind).joinToString()}"))
         val old = files.serviceConfig(kind).takeIf { it.provider == provider }?.options.orEmpty()
-        return ServiceSettings(provider, definition.merged(old, s.options, updates), s.push)
+        // A provider's merged is a plugin edge that rejects options with require.
+        val options = try { definition.merged(old, s.options, updates) } catch (e: IllegalArgumentException) { raise(ServiceError.Invalid(e.message ?: "Invalid $provider settings")) }
+        return ServiceSettings(provider, options, s.push)
     }
 
     private fun <T : ConfigurableProvider> List<T>.uniqueProviders(): Map<String, T> = associateBy { it.id }.also {

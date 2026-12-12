@@ -68,7 +68,7 @@ val VoiceRpcTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertEquals(part, entered.receive())
                     call.cancelAndJoin()
                     assertEquals(part, stopped.receive())
-                    client.call(Api.Presence, PresenceParams(true))
+                    client.call(DeviceOperations.Presence, PresenceParams(true))
                 }
             } finally { client.close(); server.close(); serving.cancelAndJoin() }
         }

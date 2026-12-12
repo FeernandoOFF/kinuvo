@@ -120,10 +120,6 @@ object Api {
 
     val Capabilities = Method("session.capabilities", CapabilitiesParams.serializer(), SessionCapabilities.serializer())
     val CapabilitiesChanged = EventType("capabilities.changed", Unit.serializer())
-    val DeviceTools = Method("device.tools", DeviceToolsParams.serializer(), Unit.serializer())
-    /** Sets where the Server pushes this Device's Notifications. */
-    val SubscribePush = Method("device.push", PushParams.serializer(), Unit.serializer())
-    val DeviceRead = Method("device.read", DeviceToolRequest.serializer(), DeviceToolResult.serializer())
     /** Sent by the Server to a Device that lets Agents control it; answered in the background too. */
     val ComputerAct = Method("computer.act", ComputerRequest.serializer(), ComputerResult.serializer())
     val Computers = Method("computers.list", Unit.serializer(), ListSerializer(ComputerInfo.serializer()))
@@ -133,12 +129,6 @@ object Api {
     val ComputerInput = Method("computer.input", ComputerInputParams.serializer(), ComputerFrame.serializer())
     val Takeover = Method("computer.takeover", TakeoverParams.serializer(), ComputerFrame.serializer())
     val Connect = Method("connect", ConnectParams.serializer(), ConnectResult.serializer())
-    val RotateToken = Method("device.rotateToken", Unit.serializer(), String.serializer())
-    /** Opens pairing for another Device; requires management access. */
-    val Pairing = Method("pairing.code", PairingParams.serializer(), PairingCode.serializer())
-    val PairedDevices = Method("devices.list", Unit.serializer(), ListSerializer(PairedDeviceInfo.serializer()))
-    /** Unpairs a Device, closing its connections; a Device may revoke itself. */
-    val RevokeDevice = Method("devices.revoke", DeviceRef.serializer(), Unit.serializer())
     val Sessions = Method("sessions.list", SessionsParams.serializer(), SessionPage.serializer())
     val Subscribe = Method("session.subscribe", SubscribeParams.serializer(), Unit.serializer())
     val Unsubscribe = Method("session.unsubscribe", UnsubscribeParams.serializer(), Unit.serializer())
@@ -153,10 +143,6 @@ object Api {
     val Stop = Method("chat.stop", StopParams.serializer(), Unit.serializer())
     val ReviewReflection = Method("reflection.review", ReviewReflectionParams.serializer(), Unit.serializer())
     val Respond = Method("session.respond", RespondParams.serializer(), Boolean.serializer())
-    val Presence = Method("client.presence", PresenceParams.serializer(), Unit.serializer())
-    val Service = Method("service.settings", ServiceRef.serializer(), ServiceSetup.serializer())
-    val SaveService = Method("service.save", SaveServiceParams.serializer(), ServiceSetup.serializer())
-    val TestService = Method("service.test", TestServiceParams.serializer(), ServiceTestResult.serializer())
 
     val ProbeHarnessConnection = Method("execution.connection.check", HarnessConnection.serializer(), ExecutionProbe.serializer())
     val ExecutionCatalogChanged = EventType("execution.catalog.changed", kinuvo.protocol.execution.ExecutionCatalog.serializer())

@@ -1,6 +1,7 @@
 package kinuvo.server
 
 import arrow.core.raise.Raise
+import arrow.core.raise.context.raise
 import kinuvo.protocol.board.TaskError
 import kinuvo.sources.Sources
 import kinuvo.sources.system
@@ -24,7 +25,6 @@ import kinuvo.server.knowledge.*
 import kinuvo.harness.builtin.routines.*
 import kinuvo.server.routines.*
 import kinuvo.server.skills.*
-import kinuvo.server.store.InMemoryStore
 import kinuvo.server.store.Store
 import kinuvo.server.tasks.*
 import kinuvo.server.plugin.Tool
@@ -53,7 +53,7 @@ import kotlin.time.Duration.Companion.minutes
 internal class RuntimeFixture(plugins: List<ServerPlugin> = emptyList(), private val providers: List<ModelProvider> = emptyList(), closeNetwork: () -> Unit = {}, voice: VoiceProviders = VoiceProviders(), taskApp: TaskApp? = null, secrets: Secrets = Secrets(), val sources: Sources = fixedSources().copy(dispatchers = Sources.system().dispatchers)) {
     private val clock: () -> Long = { sources.clock.now().toEpochMilliseconds() }
     val agent = Agent(AgentId("test"), "Test", AgentConfig(provider = "test", model = "tools", tools = emptyList()))
-    val transcripts = InMemoryStore(clock)
+    val transcripts: Store = TestHome(sources).store
     val store = object : Store by transcripts {
         override suspend fun agents() = listOf(agent)
         override suspend fun session(agentId: AgentId, sessionId: SessionId) = transcripts.session(agentId, sessionId).copy(settings = transcripts.entries(agentId, sessionId).filterIsInstance<SessionEntry.Settings>().lastOrNull()?.settings ?: SessionSettings())
@@ -101,7 +101,11 @@ internal class RuntimeFixture(plugins: List<ServerPlugin> = emptyList(), private
         override fun saveKnowledgeSettings(s: KnowledgeSettings): KnowledgeSetup = error("Not used")
         override suspend fun testKnowledge(s: KnowledgeSettings): KnowledgeTestResult = error("Not used")
         override fun serviceSetup(kind: ServiceKind) = ServiceSetup(kind, ServiceSettings(push = push), emptyList())
-        override fun saveService(kind: ServiceKind, s: ServiceSettings, secretUpdates: Map<String, SecretUpdate>): ServiceSetup = error("Not used")
+        context(_: Raise<ServiceError>)
+        override fun saveService(kind: ServiceKind, s: ServiceSettings, secretUpdates: Map<String, SecretUpdate>): ServiceSetup {
+            if (s.provider == null && s.options.isNotEmpty()) raise(ServiceError.Invalid("Pick a provider before configuring settings"))
+            return serviceSetup(kind)
+        }
         override suspend fun testService(p: TestServiceParams) = providerTest
         override fun webSearch(): WebSearch? = null
         override fun notifier(): Notifier? = null

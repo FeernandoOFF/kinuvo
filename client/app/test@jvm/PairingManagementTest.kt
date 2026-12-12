@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalCoroutinesApi::class)
+@file:OptIn(ExperimentalCoroutinesApi::class, DelicateCoroutinesApi::class)
 
 package kinuvo.app
 
@@ -32,7 +32,11 @@ import kotlin.test.*
 
 private class PairingManagementTestFixture {
     suspend fun withApp(embedded: EmbeddedServer? = null, permission: NotificationPermission = NotificationPermission.None, block: suspend (AppViewModel, Servers, ConnectedServer) -> Unit) {
-        Dispatchers.setMain(Dispatchers.Unconfined)
+        val main = newSingleThreadContext("pairing-main")
+        Dispatchers.setMain(main)
+        pendingLink.value = null
+        pendingServerLink.value = null
+        pendingPairLink.value = null
         val store = ViewModelStore()
         val prefs = MemoryPreferences()
         val servers = Servers(prefs, embedded, prefs.credentials)
@@ -46,13 +50,14 @@ private class PairingManagementTestFixture {
         val owner = ConnectedServer(notifications, access)
         val app = AppViewModel(servers, Device("test"), owner, access, notificationPermission = permission)
         store.put("app", app)
-        try { block(app, servers, owner) }
+        try { withContext(main) { block(app, servers, owner) } }
         finally {
             val serverJob = owner.scope.coroutineContext.job
             store.clearAndJoin()
             owner.close()
             serverJob.join()
             Dispatchers.resetMain()
+            main.close()
         }
     }
 
@@ -67,22 +72,22 @@ private class PairingManagementTestFixture {
             val request = frame as Frame.Request
             when (request.method) {
                 Api.Connect.name -> respond(request, Api.Connect, ConnectResult("token", "test", capabilities = ServerCapabilities("test"), management = management))
-                Api.Presence.name -> respond(request, Api.Presence, Unit)
-                Api.PairedDevices.name -> {
+                DeviceOperations.Presence.name -> respond(request, DeviceOperations.Presence, Unit)
+                DeviceOperations.Paired.name -> {
                     listed.complete(Unit)
                     releaseList?.await()
-                    respond(request, Api.PairedDevices, listOf(device))
+                    respond(request, DeviceOperations.Paired, listOf(device))
                 }
-                Api.RevokeDevice.name -> {
-                    assertEquals(device.id, ProtocolJson.decodeFromJsonElement(Api.RevokeDevice.params, request.params).id)
+                DeviceOperations.Revoke.name -> {
+                    assertEquals(device.id, ProtocolJson.decodeFromJsonElement(DeviceOperations.Revoke.params, request.params).id)
                     revoked = true
-                    respond(request, Api.RevokeDevice, Unit)
+                    respond(request, DeviceOperations.Revoke, Unit)
                 }
                 else -> frames.send(Frame.Response(request.id, false, error = WireError(WireErrorCode.Internal, "Unavailable in this test")))
             }
         }
 
-        private suspend fun <P, R> respond(request: Frame.Request, method: Method<P, R>, result: R) {
+        private suspend fun <P, R> respond(request: Frame.Request, method: RequestType<P, R>, result: R) {
             frames.send(Frame.Response(request.id, true, ProtocolJson.encodeToJsonElement(method.result, result)))
         }
 
