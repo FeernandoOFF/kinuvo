@@ -78,5 +78,8 @@ interface NativeHarnessHost {
 interface NativeHarness : ExecutionFactory, AutoCloseable {
     fun runner(run: NativeRun): AgentRunner
 
+    /** The [ModelClient] of [selection]'s provider and model. */
+    fun modelClient(selection: ModelSelection): ModelClient
+
     override fun close() {}
 }
