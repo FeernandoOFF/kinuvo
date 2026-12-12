@@ -2,6 +2,8 @@
 
 package kinuvo.app
 
+import kinuvo.protocol.mcp.McpOperations
+import kinuvo.protocol.skill.SkillOperations
 import kinuvo.protocol.provider.ProviderOperations
 import kinuvo.app.AgentInspectorTestFixture.Script
 
@@ -112,8 +114,8 @@ private class AgentInspectorTestFixture {
                 }
                 ProviderOperations.Models.name -> reply(request, ProviderOperations.Models, ModelsCatalog())
                 ProviderOperations.List.name -> reply(request, ProviderOperations.List, emptyList())
-                Api.Skills.name -> reply(request, Api.Skills, emptyList())
-                Api.McpServers.name -> reply(request, Api.McpServers, emptyList())
+                SkillOperations.List.name -> reply(request, SkillOperations.List, emptyList())
+                McpOperations.List.name -> reply(request, McpOperations.List, emptyList())
                 Api.Subscribe.name -> reply(request, Api.Subscribe, Unit)
                 else -> frames.send(Frame.Response(request.id, false, error = WireError(WireErrorCode.Internal, "Unsupported in test: ${request.method}")))
             }

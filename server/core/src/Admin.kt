@@ -29,8 +29,10 @@ class Admin(private val harness: AgentRuntime, private val runs: Runs, private v
 
     suspend fun agents(): List<AgentInfo> = store.agents().map { it.info() }
 
+    suspend fun findAgent(id: AgentId): Agent? = store.agents().firstOrNull { it.id == id }
+
     context(_: Raise<AgentError>)
-    suspend fun agent(id: AgentId): Agent = store.agents().firstOrNull { it.id == id } ?: raise(AgentError.NotFound(id))
+    suspend fun agent(id: AgentId): Agent = findAgent(id) ?: raise(AgentError.NotFound(id))
 
     suspend fun details(agent: Agent) = AgentDetails(
         agent.info(), agent.settings(), docs.read(agent.id, AgentDoc.Identity), docs.read(agent.id, AgentDoc.Soul), harness.trustRules.get(agent.id), docs.read(agent.id, AgentDoc.UserNotes),
@@ -133,29 +135,38 @@ class Admin(private val harness: AgentRuntime, private val runs: Runs, private v
         onAgentsChanged(agents())
     }
 
-    suspend fun skills(agent: Agent): List<SkillInfo> {
+    context(_: Raise<SkillError>)
+    suspend fun skills(id: AgentId): List<SkillInfo> = skills(skillAgent(id))
+
+    private suspend fun skills(agent: Agent): List<SkillInfo> {
         val seen = mutableSetOf<String>()
         return harness.skills.all(agent).distinctBy { it.scope to it.name }.map { it.info(active = seen.add(it.name)) }
     }
 
     context(_: Raise<SkillError>)
-    suspend fun skill(agent: Agent, name: String, scope: ConfigScope?): SkillDetails {
+    suspend fun skill(id: AgentId, name: String, scope: ConfigScope?): SkillDetails {
+        val agent = skillAgent(id)
         val skill = harness.skills.all(agent).firstOrNull { it.name == name && (scope == null || it.scope == scope) }
-            ?: raise(SkillError.NotFound(name))
+            ?: raise(SkillError.NoSkill(name))
         return SkillDetails(skills(agent).first { it.name == name && it.scope == skill.scope }, harness.skills.content(skill), harness.skills.resources(skill))
     }
 
-    context(_: Raise<AgentError>)
+    context(_: Raise<SkillError>)
     suspend fun saveSkill(p: SaveSkillParams): SkillInfo = lock.withLock {
-        val agent = agent(p.agentId)
-        harness.skills.save(agent, p.scope, p.name, p.content, p.files)
+        val agent = skillAgent(p.agentId)
+        try {
+            harness.skills.save(agent, p.scope, p.name, p.content, p.files)
+        } catch (e: IllegalArgumentException) {
+            raise(SkillError.Invalid(e.message ?: e.toString()))
+        }
         skills(agent).first { it.name == p.name && it.scope == p.scope }
     }
 
-    context(_: Raise<AgentError>, _: Raise<SkillError>)
+    context(_: Raise<SkillError>)
     suspend fun deleteSkill(p: SkillParams) = lock.withLock {
-        val agent = agent(p.agentId)
-        val scope = p.scope ?: skills(agent).firstOrNull { it.name == p.name }?.scope ?: raise(SkillError.NotFound(p.name))
+        val agent = skillAgent(p.agentId)
+        val scope = p.scope ?: skills(agent).firstOrNull { it.name == p.name }?.scope ?: raise(SkillError.NoSkill(p.name))
+        if (scope == ConfigScope.External) raise(SkillError.Invalid("Skills in extra skill folders are read-only"))
         if (!harness.skills.delete(agent, scope, p.name)) raise(SkillError.NotInScope(p.name, scope.name.lowercase()))
     }
 
@@ -163,6 +174,9 @@ class Admin(private val harness: AgentRuntime, private val runs: Runs, private v
     context(_: Raise<AgentError>)
     private inline fun <T> invalid(block: () -> T): T =
         try { block() } catch (e: IllegalArgumentException) { raise(AgentError.Invalid(e.message ?: "Invalid request")) }
+
+    context(_: Raise<SkillError>)
+    private suspend fun skillAgent(id: AgentId): Agent = findAgent(id) ?: raise(SkillError.NoAgent(id))
 
     private fun requireExec(mode: String) = require(mode == ExecModes.NONE || harness.integrations[Integration.Exec].orEmpty().contains(mode)) {
         "This Server can't run a shell on '$mode'"

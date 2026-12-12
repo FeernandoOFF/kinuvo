@@ -72,6 +72,29 @@ import kinuvo.protocol.screen.ScreenInfo
 import kinuvo.protocol.screen.ScreenOperations
 import kinuvo.protocol.screen.ScreenRef
 import kinuvo.protocol.screen.ScreenWatch
+import kinuvo.harness.Agent
+import kinuvo.protocol.agent.ConfigScope
+import kinuvo.protocol.mcp.McpAppRequest
+import kinuvo.protocol.mcp.McpAppToolRequest
+import kinuvo.protocol.mcp.McpLogin
+import kinuvo.protocol.mcp.McpLoginCompleteParams
+import kinuvo.protocol.mcp.McpLoginParams
+import kinuvo.protocol.mcp.McpOperations
+import kinuvo.protocol.mcp.McpParams
+import kinuvo.protocol.mcp.McpServerInfo
+import kinuvo.protocol.mcp.McpTestResult
+import kinuvo.protocol.mcp.SaveMcpParams
+import kinuvo.protocol.session.SessionId
+import kinuvo.protocol.session.ToolCallId
+import kinuvo.protocol.skill.SaveSkillParams
+import kinuvo.protocol.skill.SkillOperations
+import kinuvo.protocol.skill.SkillParams
+import kinuvo.server.plugin.McpAgentNotFound
+import kinuvo.server.plugin.McpInvalid
+import kinuvo.server.plugin.McpManagement
+import kinuvo.server.plugin.McpServerNotFound
+import kinuvo.server.plugin.McpSignInFailed
+import kinuvo.server.plugin.McpSignInRequired
 import kinuvo.protocol.board.CreateTaskParams
 import kinuvo.protocol.board.TaskOperations
 import kinuvo.protocol.board.TaskProviderRef
@@ -89,7 +112,6 @@ import kinuvo.server.plugin.TaskChange
 import kinuvo.server.plugin.TaskList
 import kinuvo.protocol.artifact.ArtifactFileRef
 import kinuvo.protocol.artifact.ArtifactOperations
-import kinuvo.protocol.session.SessionId
 import kinuvo.protocol.voice.LiveCallParams
 import kinuvo.protocol.voice.SynthesizeParams
 import kinuvo.protocol.voice.TranscribeParams
@@ -177,6 +199,26 @@ private class BrowserOfTest : BrowserService {
     override fun openingGate(owner: BrowserOwner) = ScreenGate()
     override suspend fun userCommand(command: BrowserCommand): BrowserFrame? { check(command.owner); return null }
     override suspend fun command(command: BrowserCommand, user: Boolean): BrowserFrame? = null
+}
+
+private class McpOfTest : McpManagement {
+    override suspend fun mcpServers(agent: Agent) = emptyList<McpServerInfo>()
+    override suspend fun saveMcp(p: SaveMcpParams, createOnly: Boolean): McpServerInfo = when (p.server.name) {
+        "bad" -> throw McpInvalid("Give either a command (stdio) or a url (http)")
+        "boom" -> error("Failed with token abc123")
+        else -> p.server
+    }
+    override suspend fun removeMcp(p: McpParams) { throw McpServerNotFound(p.name, ConfigScope.Shared) }
+    override suspend fun testMcp(p: McpParams): McpTestResult { throw if (p.name == "locked") McpSignInRequired("MCP server 'locked' needs sign-in") else McpServerNotFound(p.name) }
+    override suspend fun loginMcp(p: McpLoginParams): McpLogin { throw McpSignInFailed("Couldn't find the OAuth settings of https://auth.example") }
+    override suspend fun completeMcpLogin(p: McpLoginCompleteParams): McpServerInfo { throw McpAgentNotFound(AgentId("gone")) }
+    override suspend fun logoutMcp(p: McpParams) {}
+    override suspend fun removeAgent(id: AgentId) {}
+}
+
+private fun mcpPlugin(mcp: McpManagement) = object : ServerPlugin {
+    override val definition = PluginDefinition("test.wireerrorstest.mcp", "Test")
+    override val mcp = mcp
 }
 
 private fun browserPlugin(browser: BrowserService) = object : ServerPlugin {
@@ -399,6 +441,55 @@ val WireErrorsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertEquals(disabled, ask(ScreenOperations.Open, ScreenOpen(owner)).error)
                     assertEquals(WireError(WireErrorCode.NotFound, "No Browser tab 'gone'"), ask(ScreenOperations.Watch, ScreenWatch(ScreenRef("browser", "gone", owner))).error)
                     assertEquals(WireErrorCode.Internal, ask(ScreenOperations.Watch, ScreenWatch(ScreenRef("browser", "broken", owner))).error?.code)
+                }
+            }
+        }
+
+        test("declared skill errors reach the client with their code and message") {
+            with(it) {
+                answers(management = true) { ask ->
+                    val agent = AgentId("test")
+                    assertEquals(WireError(WireErrorCode.NotFound, "No agent 'nobody'"), ask(SkillOperations.List, AgentRef(AgentId("nobody"))).error)
+                    assertEquals(WireError(WireErrorCode.NotFound, "No agent 'nobody'"), ask(SkillOperations.Save, SaveSkillParams(AgentId("nobody"), "notes", "x")).error)
+                    assertEquals(WireError(WireErrorCode.NotFound, "No skill 'notes'"), ask(SkillOperations.Get, SkillParams(agent, "notes")).error)
+                    assertEquals(WireError(WireErrorCode.NotFound, "No skill 'notes'"), ask(SkillOperations.Delete, SkillParams(agent, "notes")).error)
+                    assertEquals(WireError(WireErrorCode.NotFound, "No skill 'notes' in shared skills"), ask(SkillOperations.Delete, SkillParams(agent, "notes", ConfigScope.Shared)).error)
+                    assertEquals(WireError(WireErrorCode.InvalidParams, "Skills in extra skill folders are read-only"), ask(SkillOperations.Delete, SkillParams(agent, "notes", ConfigScope.External)).error)
+                    assertEquals(WireError(WireErrorCode.InvalidParams, "Invalid skill name 'bad'"), ask(SkillOperations.Save, SaveSkillParams(agent, "bad", "x")).error)
+                    assertEquals(WireErrorCode.Internal, ask(SkillOperations.Save, SaveSkillParams(agent, "notes", "x")).error?.code)
+                }
+            }
+        }
+
+        test("declared MCP errors reach the client, other plugin failures are internal with no message") {
+            with(it) {
+                val agent = AgentId("test")
+                answers(management = true, fixture = RuntimeFixture(listOf(mcpPlugin(McpOfTest())))) { ask ->
+                    assertEquals(WireError(WireErrorCode.NotFound, "No agent 'nobody'"), ask(McpOperations.List, AgentRef(AgentId("nobody"))).error)
+                    assertEquals(WireError(WireErrorCode.NotFound, "No MCP server 'docs' in shared config"), ask(McpOperations.Remove, McpParams(agent, "docs", ConfigScope.Shared)).error)
+                    assertEquals(WireError(WireErrorCode.NotFound, "No MCP server 'docs'"), ask(McpOperations.Test, McpParams(agent, "docs")).error)
+                    assertEquals(WireError(WireErrorCode.InvalidParams, "Give either a command (stdio) or a url (http)"), ask(McpOperations.Save, SaveMcpParams(agent, McpServerInfo("bad"))).error)
+                    assertEquals(WireError(WireErrorCode.Unavailable, "Couldn't find the OAuth settings of https://auth.example"), ask(McpOperations.Login, McpLoginParams(agent, "docs")).error)
+                    assertEquals(WireError(WireErrorCode.Unavailable, "MCP server 'locked' needs sign-in"), ask(McpOperations.Test, McpParams(agent, "locked")).error)
+                    assertEquals(WireError(WireErrorCode.NotFound, "No agent 'gone'"), ask(McpOperations.LoginComplete, McpLoginCompleteParams("http://127.0.0.1:33418/callback?state=s&code=secret")).error)
+                    val internal = ask(McpOperations.Save, SaveMcpParams(agent, McpServerInfo("boom"))).error
+                    assertEquals(WireErrorCode.Internal, internal?.code)
+                    assertTrue("abc123" !in internal?.message.orEmpty())
+                    assertTrue(ask(McpOperations.Save, SaveMcpParams(agent, McpServerInfo("docs"))).ok)
+                }
+            }
+        }
+
+        test("a Server without MCP says it isn't installed, and an app call without a stored result is not found") {
+            with(it) {
+                val agent = AgentId("test")
+                val call = McpAppRequest(agent, SessionId("s"), ToolCallId("c"))
+                answers(management = true) { ask ->
+                    assertEquals(WireError(WireErrorCode.Unavailable, "MCP is not installed on this Server"), ask(McpOperations.Test, McpParams(agent, "docs")).error)
+                    assertEquals(WireError(WireErrorCode.Unavailable, "MCP is not installed on this Server"), ask(McpOperations.Save, SaveMcpParams(agent, McpServerInfo("docs"))).error)
+                    assertEquals(WireError(WireErrorCode.NotFound, "No MCP App for this call"), ask(McpOperations.AppResource, call).error)
+                    assertEquals(WireError(WireErrorCode.NotFound, "No MCP App for this call"), ask(McpOperations.AppCallTool, McpAppToolRequest(call, "tool")).error)
+                    assertEquals(WireError(WireErrorCode.NotFound, "No agent 'nobody'"), ask(McpOperations.AppCallTool, McpAppToolRequest(call.copy(agentId = AgentId("nobody")), "tool")).error)
                 }
             }
         }

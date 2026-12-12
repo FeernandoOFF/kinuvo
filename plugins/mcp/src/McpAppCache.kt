@@ -1,5 +1,6 @@
 package kinuvo.plugins.mcp
 
+import kinuvo.server.plugin.McpConflict
 import kinuvo.server.plugin.sha256
 import kinuvo.protocol.mcp.McpAppRef
 import kinuvo.protocol.mcp.McpAppResource
@@ -42,6 +43,6 @@ internal class McpAppCache {
     }
 
     suspend fun cached(ref: McpAppRef) = lock.withLock { content[ref] }
-    suspend fun get(ref: McpAppRef) = cached(ref) ?: error("MCP App resource is no longer available")
+    suspend fun get(ref: McpAppRef) = cached(ref) ?: throw McpConflict("MCP App resource is no longer available")
     fun clear() { refs.clear(); content.clear() }
 }

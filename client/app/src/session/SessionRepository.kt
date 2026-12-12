@@ -303,7 +303,7 @@ class SessionRepository(private val notifications: Notifications, internal val c
     }
 
     fun loadSkills(agentId: AgentId) = scope.launch {
-        val skills = catching { client?.call(Api.Skills, AgentRef(agentId)) }.getOrNull() ?: return@launch
+        val skills = catching { client?.call(SkillOperations.List, AgentRef(agentId)) }.getOrNull() ?: return@launch
         state.update { it.copy(skills = it.skills + (agentId to skills)) }
     }
 

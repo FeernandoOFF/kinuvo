@@ -14,7 +14,6 @@ import kinuvo.protocol.connection.*
 import kinuvo.protocol.device.*
 import kinuvo.protocol.execution.*
 import kinuvo.protocol.knowledge.*
-import kinuvo.protocol.mcp.*
 import kinuvo.protocol.model.*
 import kinuvo.protocol.push.*
 import kinuvo.protocol.reflection.*
@@ -23,7 +22,6 @@ import kinuvo.protocol.screen.*
 import kinuvo.protocol.secret.*
 import kinuvo.protocol.service.*
 import kinuvo.protocol.session.*
-import kinuvo.protocol.skill.*
 import kinuvo.protocol.surface.*
 import kinuvo.protocol.usage.*
 import kinuvo.protocol.surface.SurfaceImage as SurfaceImageResult
@@ -124,8 +122,6 @@ object Api {
     val Capabilities = Method("session.capabilities", CapabilitiesParams.serializer(), SessionCapabilities.serializer())
     val CapabilitiesChanged = EventType("capabilities.changed", Unit.serializer())
     val UploadAttachment = Method("attachments.upload", UploadAttachmentParams.serializer(), kinuvo.protocol.session.Attachment.serializer())
-    val AppResource = Method("apps.resource", McpAppRequest.serializer(), McpAppResource.serializer())
-    val AppCallTool = Method("apps.callTool", McpAppToolRequest.serializer(), JsonObject.serializer())
     val SurfaceImage = Method("surfaces.image", SurfaceImageParams.serializer(), SurfaceImageResult.serializer())
     val Attachment = Method("attachments.get", AttachmentRef.serializer(), AttachmentData.serializer())
     val DeviceTools = Method("device.tools", DeviceToolsParams.serializer(), Unit.serializer())
@@ -149,20 +145,6 @@ object Api {
     /** Unpairs a Device, closing its connections; a Device may revoke itself. */
     val RevokeDevice = Method("devices.revoke", DeviceRef.serializer(), Unit.serializer())
     val Sessions = Method("sessions.list", SessionsParams.serializer(), SessionPage.serializer())
-    /** Every Skill the Agent can see, including shadowed ones (not [SkillInfo.active]). */
-    val Skills = Method("skills.list", AgentRef.serializer(), ListSerializer(SkillInfo.serializer()))
-    val Skill = Method("skill.get", SkillParams.serializer(), SkillDetails.serializer())
-    val SaveSkill = Method("skill.save", SaveSkillParams.serializer(), SkillInfo.serializer())
-    val DeleteSkill = Method("skill.delete", SkillParams.serializer(), Unit.serializer())
-    /** The Agent's MCP servers and the shared ones. */
-    val McpServers = Method("mcp.list", AgentRef.serializer(), ListSerializer(McpServerInfo.serializer()))
-    val SaveMcp = Method("mcp.save", SaveMcpParams.serializer(), McpServerInfo.serializer())
-    val RemoveMcp = Method("mcp.remove", McpParams.serializer(), Unit.serializer())
-    val TestMcp = Method("mcp.test", McpParams.serializer(), McpTestResult.serializer())
-    /** Starts an OAuth sign-in to an HTTP MCP server. */
-    val LoginMcp = Method("mcp.login", McpLoginParams.serializer(), McpLogin.serializer())
-    val CompleteMcpLogin = Method("mcp.loginComplete", McpLoginCompleteParams.serializer(), McpServerInfo.serializer())
-    val LogoutMcp = Method("mcp.logout", McpParams.serializer(), Unit.serializer())
     val Subscribe = Method("session.subscribe", SubscribeParams.serializer(), Unit.serializer())
     val Unsubscribe = Method("session.unsubscribe", UnsubscribeParams.serializer(), Unit.serializer())
     val History = Method("session.history", HistoryParams.serializer(), ListSerializer(SessionChange.Entry.serializer()))

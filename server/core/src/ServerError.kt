@@ -40,11 +40,6 @@ fun Throwable.toWireError(): WireError = when (this) {
 
 fun Frame.Request.failure(error: ServerError) = Frame.Response(id, ok = false, error = error.toWireError())
 
-sealed class SkillError(override val code: String, override val message: String) : ServerError {
-    data class NotFound(val name: String) : SkillError(WireErrorCode.NotFound, "No skill '$name'")
-    data class NotInScope(val name: String, val scope: String) : SkillError(WireErrorCode.NotFound, "No skill '$name' in $scope skills")
-}
-
 sealed class SessionError(override val code: String, override val message: String) : ServerError {
     data class NotFound(val id: SessionId) : SessionError(WireErrorCode.NotFound, "No session '$id'")
     data class NotOfAgent(val id: SessionId, val agentId: AgentId) : SessionError(WireErrorCode.NotFound, "No session '$id' for agent '$agentId'")

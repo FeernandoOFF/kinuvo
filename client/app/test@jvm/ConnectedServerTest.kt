@@ -2,6 +2,7 @@
 
 package kinuvo.app
 
+import kinuvo.protocol.mcp.McpOperations
 import kinuvo.protocol.provider.ProviderOperations
 import kinuvo.app.ConnectedServerTestFixture.Script
 
@@ -162,9 +163,9 @@ private class ConnectedServerTestFixture {
                 Api.CreateSession.name -> reply(request, Api.CreateSession, SessionInfo(SessionId("new"), AgentId("agent"), name))
                 AgentOperations.Get.name -> reply(request, AgentOperations.Get, details())
                 AgentOperations.Update.name -> reply(request, AgentOperations.Update, details())
-                Api.SaveSkill.name -> reply(request, Api.SaveSkill, SkillInfo("skill", "", scope = ConfigScope.Agent))
-                Api.Skills.name -> reply(request, Api.Skills, emptyList())
-                Api.McpServers.name -> reply(request, Api.McpServers, emptyList())
+                SkillOperations.Save.name -> reply(request, SkillOperations.Save, SkillInfo("skill", "", scope = ConfigScope.Agent))
+                SkillOperations.List.name -> reply(request, SkillOperations.List, emptyList())
+                McpOperations.List.name -> reply(request, McpOperations.List, emptyList())
                 Api.History.name -> reply(request, Api.History, listOf(SessionChange.Entry(19, SessionEntry.UserMessage(name))))
                 Api.Subscribe.name -> {
                     val params = ProtocolJson.decodeFromJsonElement(Api.Subscribe.params, request.params)
@@ -609,7 +610,7 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
         test("pending config mutations cannot edit or request followups on the new server") {
             with(it) {
                 withOwner { owner, _, _ ->
-                    for (method in listOf(AgentOperations.Update.name, Api.SaveSkill.name)) {
+                    for (method in listOf(AgentOperations.Update.name, SkillOperations.Save.name)) {
                         val a = Script("A")
                         connect(owner, a)
                         a.hold(method)
@@ -622,12 +623,12 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         connect(owner, b)
                         owner.config.load(AgentId("agent")).join()
                         val expected = owner.config.state.value
-                        val skills = b.calls.count { it == Api.Skills.name }
+                        val skills = b.calls.count { it == SkillOperations.List.name }
                         a.release.complete(Unit)
                         mutation.join()
                         assertTrue(mutation.isCancelled)
                         assertEquals(expected, owner.config.state.value)
-                        assertEquals(skills, b.calls.count { it == Api.Skills.name })
+                        assertEquals(skills, b.calls.count { it == SkillOperations.List.name })
                     }
                 }
             }

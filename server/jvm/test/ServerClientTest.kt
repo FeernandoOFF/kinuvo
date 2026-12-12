@@ -303,23 +303,23 @@ val ServerClientTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         assertEquals("Office", renamed.await().first { it.id.value == "work" }.name)
 
                         val skill = "---\nname: notes\ndescription: Take notes\n---\nWrite them down."
-                        client.call(Api.SaveSkill, SaveSkillParams(AgentId("work"), "notes", skill, ConfigScope.Shared))
-                        client.call(Api.SaveSkill, SaveSkillParams(AgentId("work"), "notes", skill, files = mapOf("ref/a.md" to "A")))
-                        val skills = client.call(Api.Skills, AgentRef(AgentId("work"))).filter { it.name == "notes" }
+                        client.call(SkillOperations.Save, SaveSkillParams(AgentId("work"), "notes", skill, ConfigScope.Shared))
+                        client.call(SkillOperations.Save, SaveSkillParams(AgentId("work"), "notes", skill, files = mapOf("ref/a.md" to "A")))
+                        val skills = client.call(SkillOperations.List, AgentRef(AgentId("work"))).filter { it.name == "notes" }
                         assertEquals(listOf(ConfigScope.Agent to true, ConfigScope.Shared to false), skills.map { it.scope to it.active })
-                        assertEquals(listOf("ref/a.md"), client.call(Api.Skill, SkillParams(AgentId("work"), "notes")).files)
-                        assertFailsWith<IllegalStateException> { client.call(Api.SaveSkill, SaveSkillParams(AgentId("work"), "notes", skill, files = mapOf("../x" to ""))) }
-                        client.call(Api.DeleteSkill, SkillParams(AgentId("work"), "notes"))
-                        assertEquals(ConfigScope.Shared, client.call(Api.Skill, SkillParams(AgentId("work"), "notes")).info.scope)
+                        assertEquals(listOf("ref/a.md"), client.call(SkillOperations.Get, SkillParams(AgentId("work"), "notes")).files)
+                        assertFailsWith<IllegalStateException> { client.call(SkillOperations.Save, SaveSkillParams(AgentId("work"), "notes", skill, files = mapOf("../x" to ""))) }
+                        client.call(SkillOperations.Delete, SkillParams(AgentId("work"), "notes"))
+                        assertEquals(ConfigScope.Shared, client.call(SkillOperations.Get, SkillParams(AgentId("work"), "notes")).info.scope)
 
-                        client.call(Api.SaveMcp, SaveMcpParams(AgentId("work"), McpServerInfo("docs", ConfigScope.Shared, url = "http://127.0.0.1:1/mcp")))
-                        client.call(Api.SaveMcp, SaveMcpParams(AgentId("work"), McpServerInfo("docs", command = "definitely-not-a-command", args = listOf("--x"), env = mapOf("K" to "\${K}"))))
-                        val mcp = client.call(Api.McpServers, AgentRef(AgentId("work")))
+                        client.call(McpOperations.Save, SaveMcpParams(AgentId("work"), McpServerInfo("docs", ConfigScope.Shared, url = "http://127.0.0.1:1/mcp")))
+                        client.call(McpOperations.Save, SaveMcpParams(AgentId("work"), McpServerInfo("docs", command = "definitely-not-a-command", args = listOf("--x"), env = mapOf("K" to "\${K}"))))
+                        val mcp = client.call(McpOperations.List, AgentRef(AgentId("work")))
                         assertEquals(listOf(ConfigScope.Agent to true, ConfigScope.Shared to false), mcp.map { it.scope to it.active })
                         assertEquals(mapOf("K" to "\${K}"), mcp.first().env)
-                        assertTrue(client.call(Api.TestMcp, McpParams(AgentId("work"), "docs")).error != null)
-                        client.call(Api.RemoveMcp, McpParams(AgentId("work"), "docs"))
-                        assertEquals(listOf(ConfigScope.Shared to true), client.call(Api.McpServers, AgentRef(AgentId("work"))).map { it.scope to it.active })
+                        assertTrue(client.call(McpOperations.Test, McpParams(AgentId("work"), "docs")).error != null)
+                        client.call(McpOperations.Remove, McpParams(AgentId("work"), "docs"))
+                        assertEquals(listOf(ConfigScope.Shared to true), client.call(McpOperations.List, AgentRef(AgentId("work"))).map { it.scope to it.active })
 
                         val routine = client.call(RoutineOperations.Create, CreateRoutineParams(AgentId("work"), RoutineSpec(name = "Brief", prompt = "Summarize", cron = "0 9 * * *", activeHours = "08:00-20:00")))
                         assertEquals(Trigger.Cron("0 9 * * *"), routine.trigger)
@@ -476,7 +476,7 @@ val ServerClientTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         val client = KinuvoClient("ws://127.0.0.1:$port/ws", "phone", token = server.auth.sessionToken()).also { it.connect() }
                         assertEquals(
                             listOf(SkillInfo("hidden", "model only", userInvocable = false, scope = ConfigScope.Shared), SkillInfo("review", "Reviews code", scope = ConfigScope.Shared)),
-                            client.call(Api.Skills, AgentRef(AgentId("default"))).take(2),
+                            client.call(SkillOperations.List, AgentRef(AgentId("default"))).take(2),
                         )
                         client.close()
                     }

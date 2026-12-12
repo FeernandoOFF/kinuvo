@@ -108,16 +108,16 @@ private class ConnectCardTestFixture {
                     reply(request, Api.Subscribe, Unit)
                     event(Api.Update, SessionUpdate(AgentId("main"), SessionId("s1"), SessionChange.Snapshot(SessionSnapshot(0, 0, emptyList(), snapshot))))
                 }
-                Api.LoginMcp.name -> {
-                    val params = ProtocolJson.decodeFromJsonElement(Api.LoginMcp.params, request.params)
+                McpOperations.Login.name -> {
+                    val params = ProtocolJson.decodeFromJsonElement(McpOperations.Login.params, request.params)
                     logins += params
                     val error = loginError
                     if (error != null) frames.send(Frame.Response(request.id, false, error = WireError(WireErrorCode.Internal, error)))
-                    else reply(request, Api.LoginMcp, McpLogin("https://mcp.example.com/authorize?state=s1"))
+                    else reply(request, McpOperations.Login, McpLogin("https://mcp.example.com/authorize?state=s1"))
                 }
-                Api.CompleteMcpLogin.name -> {
-                    completions += ProtocolJson.decodeFromJsonElement(Api.CompleteMcpLogin.params, request.params).callbackUrl
-                    reply(request, Api.CompleteMcpLogin, McpServerInfo("linear", url = "https://mcp.example.com/sse"))
+                McpOperations.LoginComplete.name -> {
+                    completions += ProtocolJson.decodeFromJsonElement(McpOperations.LoginComplete.params, request.params).callbackUrl
+                    reply(request, McpOperations.LoginComplete, McpServerInfo("linear", url = "https://mcp.example.com/sse"))
                 }
                 Api.Respond.name -> {
                     val params = ProtocolJson.decodeFromJsonElement(Api.Respond.params, request.params)
