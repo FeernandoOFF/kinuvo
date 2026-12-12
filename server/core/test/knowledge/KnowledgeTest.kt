@@ -1,5 +1,6 @@
 package kinuvo.server.knowledge
 
+import kinuvo.server.ServerException
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -166,14 +167,14 @@ val KnowledgeTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertEquals(mapOf("email" to "a@x.com"), ana.properties)
                     assertEquals(listOf(ana.ref), k.search("Ana", "Human").map { it.ref })
                     assertNull(k.find(ana.ref, "page"))
-                    assertFailsWith<IllegalArgumentException> { k.update(ana.ref, set = mapOf("Status" to "Active")) }
+                    assertEquals(KnowledgeError.Ambiguous("Ambiguous name 'Status'; use its schema key"), assertFailsWith<ServerException> { k.update(ana.ref, set = mapOf("Status" to "Active")) }.error)
                     assertFailsWith<IllegalArgumentException> { k.update(ana.ref, set = mapOf("email" to "a", "Address" to "b")) }
                     assertFailsWith<IllegalArgumentException> { k.create("Unknown", "Sam") }
                     assertFailsWith<IllegalStateException> { k.create("Human", "Sam", template = "Meeting") }
                     k.create("Human", "Sam", template = "contact")
                     assertEquals("Contact", template)
                     writeAtomically(Path(root, "Other", "Ana.md"), "---\ntype: profile\n---\n")
-                    assertFailsWith<IllegalArgumentException> { k.update("Ana", set = mapOf("email" to "other")) }
+                    assertEquals(KnowledgeError.Ambiguous("Several notes are titled 'Ana'; use a ref from search"), assertFailsWith<ServerException> { k.update("Ana", set = mapOf("email" to "other")) }.error)
                     assertEquals(2, k.changes().size)
                 }
             }

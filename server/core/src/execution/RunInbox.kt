@@ -21,6 +21,7 @@ import co.touchlab.stately.concurrency.withLock
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.files.Path
+import kotlin.concurrent.Volatile
 import kotlin.uuid.Uuid
 import kotlinx.io.files.SystemFileSystem
 import kotlinx.serialization.Serializable

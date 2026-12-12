@@ -1,5 +1,6 @@
 package kinuvo.server.knowledge
 
+import kinuvo.server.ServerException
 import kinuvo.server.plugin.BodyEdit
 import kinuvo.server.plugin.KnowledgeSource
 import kinuvo.server.plugin.NoteEdit
@@ -175,14 +176,14 @@ class Knowledge(
         val key = type?.let { resolve(it, source.schema().types.map { t -> t.key to t.name }) ?: it }
         source.read(ref)?.takeIf { key == null || it.type == key }?.let { return it }
         val matches = source.search(ref, key, 20).filter { (key == null || it.type == key) && it.title.equals(ref, true) }
-        require(matches.size <= 1) { "Several notes are titled '$ref'; use a ref from search" }
+        if (matches.size > 1) throw ServerException(KnowledgeError.Ambiguous("Several notes are titled '$ref'; use a ref from search"))
         return matches.singleOrNull()?.let { source.read(it.ref) }
     }
 
     private fun resolve(value: String, names: List<Pair<String, String>>): String? {
         names.firstOrNull { it.first == value }?.let { return it.first }
         val matches = names.filter { it.second.equals(value, true) }
-        require(matches.size <= 1) { "Ambiguous name '$value'; use its schema key" }
+        if (matches.size > 1) throw ServerException(KnowledgeError.Ambiguous("Ambiguous name '$value'; use its schema key"))
         return matches.singleOrNull()?.first
     }
 
