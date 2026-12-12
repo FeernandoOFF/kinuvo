@@ -13,6 +13,7 @@ import kinuvo.protocol.agent.*
 import kinuvo.protocol.approval.*
 import kinuvo.protocol.capability.*
 import kinuvo.protocol.model.*
+import kinuvo.protocol.provider.ProviderError
 import kinuvo.protocol.session.*
 import kinuvo.protocol.skill.*
 import kinuvo.protocol.tool.*
@@ -88,10 +89,11 @@ class Admin(private val harness: AgentRuntime, private val runs: Runs, private v
 
     fun imageModel() = harness.imageModel
 
+    context(_: Raise<ProviderError>)
     suspend fun saveImageModel(model: ProviderModelRef?): ProviderModelRef? {
         if (model != null) {
             val provider = harness.modelProviders.firstOrNull { it.id == model.provider }
-            require(provider?.images != null && provider.models().any { it.id == model.model && "image" in it.output.orEmpty() }) { "Choose a model that generates images" }
+            if (provider?.images == null || attempt { provider.models() }.none { it.id == model.model && "image" in it.output.orEmpty() }) raise(ProviderError.Invalid("Choose a model that generates images"))
         }
         harness.imageModel = model
         return imageModel()

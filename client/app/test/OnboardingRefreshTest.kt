@@ -2,6 +2,7 @@
 
 package kinuvo.app
 
+import kinuvo.protocol.provider.ProviderOperations
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -49,8 +50,8 @@ private class OnboardingRefreshTestFixture {
                 val payload = when (request.method) {
                     "connect" -> ProtocolJson.encodeToJsonElement(ConnectResult("token", "Server", capabilities = ServerCapabilities("server"), management = true))
                     Api.Presence.name -> buildJsonObject {}
-                    Api.Providers.name -> ProtocolJson.encodeToJsonElement(f.accounts)
-                    Api.Models.name -> {
+                    ProviderOperations.List.name -> ProtocolJson.encodeToJsonElement(f.accounts)
+                    ProviderOperations.Models.name -> {
                         assertTrue(ProtocolJson.decodeFromJsonElement<ModelsParams>(request.params).refresh)
                         f.refreshes++
                         if (f.holdModels) { f.pending += request; return }

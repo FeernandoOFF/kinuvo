@@ -71,10 +71,6 @@ sealed class DeviceError(override val code: String, override val message: String
     data object CannotPair : DeviceError(WireErrorCode.Unavailable, "This Server can't pair Devices; pair with one started by `kinuvo serve` or the desktop app")
 }
 
-sealed class ProviderError(override val code: String, override val message: String) : ServerError {
-    data object NoCustomEndpoints : ProviderError(WireErrorCode.Unavailable, "Custom providers are unavailable on this Server")
-}
-
 sealed class ExecutionError(override val code: String, override val message: String) : ServerError {
     data object NoRemoteServers : ExecutionError(WireErrorCode.Unavailable, "Remote Servers unavailable")
     data object ConnectionInUse : ExecutionError(WireErrorCode.Conflict, "Connection has live Sessions")

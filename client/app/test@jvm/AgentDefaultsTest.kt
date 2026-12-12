@@ -2,6 +2,7 @@
 
 package kinuvo.app
 
+import kinuvo.protocol.provider.ProviderOperations
 import kinuvo.app.AgentDefaultsTestFixture.Script
 
 import de.infix.testBalloon.framework.core.testSuite
@@ -107,8 +108,8 @@ private class AgentDefaultsTestFixture {
                     reply(request, AgentOperations.Update, AgentDetails(AgentInfo(AgentId("agent"), "Agent", "none"), settings, "", ""))
                 }
                 Api.Capabilities.name -> reply(request, Api.Capabilities, SessionCapabilities(revision, ServerCapabilities("test"), queue = deliverySupported, steer = deliverySupported))
-                Api.Models.name -> reply(request, Api.Models, ModelsCatalog())
-                Api.Providers.name -> reply(request, Api.Providers, emptyList())
+                ProviderOperations.Models.name -> reply(request, ProviderOperations.Models, ModelsCatalog())
+                ProviderOperations.List.name -> reply(request, ProviderOperations.List, emptyList())
                 Api.Skills.name -> reply(request, Api.Skills, emptyList())
                 Api.McpServers.name -> reply(request, Api.McpServers, emptyList())
                 Api.CreateSession.name -> { sessionSettings = SessionSettings(); reply(request, Api.CreateSession, SessionInfo(SessionId("new"), AgentId("agent"), "New")) }

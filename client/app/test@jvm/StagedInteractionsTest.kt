@@ -2,6 +2,7 @@
 
 package kinuvo.app
 
+import kinuvo.protocol.provider.ProviderOperations
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -90,7 +91,7 @@ private class StagedInteractionsTestFixture {
                 Api.Connect.name -> reply(request, Api.Connect, ConnectResult("token", "test", capabilities = ServerCapabilities("test"), management = true))
                 Api.Presence.name -> reply(request, Api.Presence, Unit)
                 AgentOperations.List.name -> reply(request, AgentOperations.List, listOf(main))
-                Api.Models.name -> reply(request, Api.Models, ModelsCatalog())
+                ProviderOperations.Models.name -> reply(request, ProviderOperations.Models, ModelsCatalog())
                 Api.ExecutionCatalog.name -> reply(request, Api.ExecutionCatalog, kinuvo.protocol.execution.ExecutionCatalog(emptyList(), emptyList()))
                 Api.Session.name -> reply(request, Api.Session, SessionInfo(SessionId("s1"), AgentId("main"), "Connect a service"))
                 Api.Capabilities.name -> reply(request, Api.Capabilities, SessionCapabilities(0, ServerCapabilities("test", features = setOf(ServerFeature.Attachments)), attachments = mapOf("text/plain" to CapabilityState())))

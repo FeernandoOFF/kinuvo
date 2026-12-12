@@ -2,6 +2,7 @@
 
 package kinuvo.app
 
+import kinuvo.protocol.provider.ProviderOperations
 import kinuvo.app.AgentInspectorTestFixture.Script
 
 import de.infix.testBalloon.framework.core.testSuite
@@ -109,8 +110,8 @@ private class AgentInspectorTestFixture {
                     details[p.agentId.value] = next
                     reply(request, AgentOperations.Update, next)
                 }
-                Api.Models.name -> reply(request, Api.Models, ModelsCatalog())
-                Api.Providers.name -> reply(request, Api.Providers, emptyList())
+                ProviderOperations.Models.name -> reply(request, ProviderOperations.Models, ModelsCatalog())
+                ProviderOperations.List.name -> reply(request, ProviderOperations.List, emptyList())
                 Api.Skills.name -> reply(request, Api.Skills, emptyList())
                 Api.McpServers.name -> reply(request, Api.McpServers, emptyList())
                 Api.Subscribe.name -> reply(request, Api.Subscribe, Unit)

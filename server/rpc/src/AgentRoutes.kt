@@ -1,6 +1,5 @@
 package kinuvo.server.rpc
 
-import kinuvo.protocol.Api
 import kinuvo.protocol.agent.AgentOperations
 
 internal fun RouteBuilder.agentRoutes() {
@@ -14,6 +13,4 @@ internal fun RouteBuilder.agentRoutes() {
         bind(ServerRules) { server.admin.serverRules() }
         bind(SaveServerRules) { server.admin.saveServerRules(it).also { server.capabilitiesChanged() } }
     }
-    handle(Api.ImageModel) { server.admin.imageModel() }
-    handle(Api.SaveImageModel) { server.admin.saveImageModel(it).also { server.capabilitiesChanged() } }
 }

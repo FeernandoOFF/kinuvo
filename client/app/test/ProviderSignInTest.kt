@@ -2,6 +2,7 @@
 
 package kinuvo.app
 
+import kinuvo.protocol.provider.ProviderOperations
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -39,21 +40,21 @@ private class ProviderSignInTestFixture {
                 val payload = when (request.method) {
                     "connect" -> ProtocolJson.encodeToJsonElement(ConnectResult("token", "Server", capabilities = ServerCapabilities("server"), management = true))
                     Api.Presence.name -> buildJsonObject {}
-                    Api.CancelProviderSignIn.name -> { cancels++; buildJsonObject {} }
-                    Api.SignInProvider.name -> {
+                    ProviderOperations.SignInCancel.name -> { cancels++; buildJsonObject {} }
+                    ProviderOperations.SignIn.name -> {
                         val params = ProtocolJson.decodeFromJsonElement<ProviderSignInParams>(request.params)
                         assertEquals("codex", params.provider)
                         if (++starts == 2) { assertTrue(params.anotherAccount); assertTrue(params.requestConsent) }
                         assertEquals("http://127.0.0.1:3456/auth/callback", params.redirectUri)
                         JsonPrimitive("https://auth.test/?state=test")
                     }
-                    Api.CompleteProviderSignIn.name -> {
+                    ProviderOperations.SignInComplete.name -> {
                         if (fail) { frames.send(Frame.Response(request.id, false, error = WireError(WireErrorCode.Internal, "Sign-in rejected"))); return }
                         completed += ProtocolJson.decodeFromJsonElement<ProviderSignInCompleteParams>(request.params).callbackUrl
                         buildJsonObject {}
                     }
-                    Api.Providers.name -> ProtocolJson.encodeToJsonElement(listOf(ProviderInfo("codex", "Codex", ProviderAccount(true, usesChatGptPlan = true))))
-                    Api.Models.name -> ProtocolJson.encodeToJsonElement(ModelsCatalog(listOf(ProviderModels("codex", "Codex", listOf(ModelInfo("first"))))))
+                    ProviderOperations.List.name -> ProtocolJson.encodeToJsonElement(listOf(ProviderInfo("codex", "Codex", ProviderAccount(true, usesChatGptPlan = true))))
+                    ProviderOperations.Models.name -> ProtocolJson.encodeToJsonElement(ModelsCatalog(listOf(ProviderModels("codex", "Codex", listOf(ModelInfo("first"))))))
                     else -> { frames.send(Frame.Response(request.id, false, error = WireError(WireErrorCode.Internal, "Unused"))); return }
                 }
                 frames.send(Frame.Response(request.id, true, payload))
@@ -123,7 +124,7 @@ val ProviderSignInTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         assertEquals(1, completed.size)
                         vm.signInWithChatGPT(anotherAccount = true, requestConsent = true); runCurrent(); vm.cancelChatGPTSignIn(); runCurrent()
                         assertNull(vm.state.value.providerSignIn)
-                        assertEquals(Api.CancelProviderSignIn.name, requests.last())
+                        assertEquals(ProviderOperations.SignInCancel.name, requests.last())
                     }
                 }
             }

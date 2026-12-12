@@ -2,6 +2,7 @@
 
 package kinuvo.app
 
+import kinuvo.protocol.provider.ProviderOperations
 import kinuvo.app.ConnectedServerTestFixture.Script
 
 import de.infix.testBalloon.framework.core.testSuite
@@ -133,10 +134,10 @@ private class ConnectedServerTestFixture {
                     reply(request, Api.Presence, Unit)
                 }
                 AgentOperations.List.name -> reply(request, AgentOperations.List, listOf(AgentInfo(AgentId("agent"), name, "none")))
-                Api.Models.name -> { reply(request, Api.Models, ModelsCatalog()); modelsLoaded.send(Unit) }
+                ProviderOperations.Models.name -> { reply(request, ProviderOperations.Models, ModelsCatalog()); modelsLoaded.send(Unit) }
                 Api.Capabilities.name -> if (capabilities != null) reply(request, Api.Capabilities, capabilities)
                     else frames.send(Frame.Response(request.id, false, error = WireError(WireErrorCode.Internal, "Unsupported in test: ${request.method}")))
-                Api.Providers.name -> reply(request, Api.Providers, emptyList())
+                ProviderOperations.List.name -> reply(request, ProviderOperations.List, emptyList())
                 TaskOperations.Lists.name -> reply(request, TaskOperations.Lists, listOf(TaskListInfo("list", "List")))
                 TaskOperations.List.name -> reply(request, TaskOperations.List, listOf(TaskInfo("task", "list", "List", name)))
                 TaskOperations.Create.name -> reply(request, TaskOperations.Create, TaskInfo("new", "list", "List", name))
@@ -676,7 +677,7 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 withOwner { owner, _, _ ->
                     val a = Script("A")
                     connect(owner, a)
-                    a.hold(Api.Models.name, error = true)
+                    a.hold(ProviderOperations.Models.name, error = true)
                     val store = store()
                     val vm = SessionViewModel(owner.sessions, Route.Chat(AgentId("agent"), null))
                     store.put("session", vm)
