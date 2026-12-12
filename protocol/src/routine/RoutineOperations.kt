@@ -19,7 +19,7 @@ sealed class RoutineError(override val code: String, override val message: Strin
     /** A Routine the Server can't schedule, with [reason] worded for the user. */
     data class Invalid(val reason: String) : RoutineError(WireErrorCode.InvalidParams, reason)
 
-    companion object : ErrorType<RoutineError>("routines", WireErrorCode.NotFound, WireErrorCode.Unavailable, WireErrorCode.InvalidParams)
+    companion object : ErrorType<RoutineError>(RoutineError::class, "routines", WireErrorCode.NotFound, WireErrorCode.Unavailable, WireErrorCode.InvalidParams)
 }
 
 object RoutineOperations : OperationFamily<RoutineError>(RoutineError, since = 9) {

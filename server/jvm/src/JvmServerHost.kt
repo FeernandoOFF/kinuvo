@@ -115,13 +115,16 @@ class JvmServerHost(val harness: JvmAgentRuntime, val auth: DeviceAuth = DeviceA
         val EMBEDDED_PORTS = (DEFAULT_PORT..DEFAULT_PORT + 4).toList()
     }
     fun stop() = runBlocking {
-        advertised?.let { if (LocalServer.read(harness.files.home) == it) LocalServer.delete(harness.files.home) }
-        tailcatLock.withLock { setTailcat(false) }
-        tailcatListener?.stop()
-        tailcatListener = null
-        mcpListener.stop()
-        listener.stop()
-        runtime.close()
+        try {
+            advertised?.let { if (LocalServer.read(harness.files.home) == it) LocalServer.delete(harness.files.home) }
+            tailcatLock.withLock { setTailcat(false) }
+            tailcatListener?.stop()
+            tailcatListener = null
+            mcpListener.stop()
+            listener.stop()
+        } finally {
+            runtime.close()
+        }
     }
 }
 

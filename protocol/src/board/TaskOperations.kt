@@ -21,7 +21,7 @@ sealed class TaskError(override val code: String, override val message: String) 
     /** A task or setting the Server can't accept, with [reason] worded for the user. */
     data class Invalid(val reason: String) : TaskError(WireErrorCode.InvalidParams, reason)
 
-    companion object : ErrorType<TaskError>("tasks", WireErrorCode.NotFound, WireErrorCode.Forbidden, WireErrorCode.Unavailable, WireErrorCode.InvalidParams)
+    companion object : ErrorType<TaskError>(TaskError::class, "tasks", WireErrorCode.NotFound, WireErrorCode.Forbidden, WireErrorCode.Unavailable, WireErrorCode.InvalidParams)
 }
 
 object TaskOperations : OperationFamily<TaskError>(TaskError, since = 9) {

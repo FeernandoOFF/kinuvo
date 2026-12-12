@@ -196,7 +196,7 @@ private data object ProbeError : OperationError {
     override val message = "No probe"
 }
 
-private object ProbeErrors : ErrorType<ProbeError>("probe", WireErrorCode.NotFound)
+private object ProbeErrors : ErrorType<ProbeError>(ProbeError::class, "probe", WireErrorCode.NotFound)
 
 private object Probes : OperationFamily<ProbeError>(ProbeErrors, since = ProtocolVersion.Current) {
     val Watch = view("probe.watch", String.serializer(), ListSerializer(String.serializer()), ListSerializer(String.serializer()), Capability.Device)

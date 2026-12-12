@@ -131,11 +131,11 @@ class ExecutionCoordinator(
         for (saved in records.values.toList()) {
             try {
                 var r = saved
-                (r.inputCheckpoint ?: r.reportCheckpoint)?.let { log.appendAll(r.agentId, r.sessionId, listOf(it)) }
+                r.admission.ifEmpty { listOfNotNull(r.inputCheckpoint ?: r.reportCheckpoint) }.takeIf { it.isNotEmpty() }?.let { log.appendAll(r.agentId, r.sessionId, it) }
                 for (submission in r.submissions.keys - r.acceptedSubmissions) {
                     log.appendAll(r.agentId, r.sessionId, listOf(SessionEntry.Notice("submission-uncertain:$submission", "submission_uncertain", "The harness did not confirm this submission before the connection ended. It was not resent.")))
                 }
-                r = r.copy(inputCheckpoint = null, reportCheckpoint = null)
+                r = r.copy(inputCheckpoint = null, reportCheckpoint = null, admission = emptyList())
                 if (r.checkpoint.isNotEmpty()) {
                     try { log.appendAll(r.agentId, r.sessionId, r.checkpoint) }
                     catch (_: SessionCommitConflict) {
@@ -178,6 +178,7 @@ class ExecutionCoordinator(
     private suspend fun admission(id: SessionId) = lock.withLock { admissions.getOrPut(id) { Mutex() } }
     /** The generation each Session's handoff prompt went to, until that native session shows it saw it. */
     private val handoffSent = mutableMapOf<SessionId, String>()
+    private fun clearHandoffSent(id: SessionId, generation: String): Boolean = handoffSent[id] == generation && handoffSent.remove(id) != null
     suspend fun currentStateOwner(state: ExecutionState): String = lock.withLock {
         states.entries.firstOrNull { it.value === state }?.let { records.getValue(it.key).agentId }?.value
             ?: error("Stale execution generation")
@@ -267,9 +268,9 @@ class ExecutionCoordinator(
         var revision = 0L
         var draftFlush: Job? = null
         var written = TimeSource.Monotonic.markNow()
-        suspend fun persist() { r = mutateIf(id, initial.generation) { r.copy(submissions = it.submissions, acceptedSubmissions = it.acceptedSubmissions, inputCheckpoint = it.inputCheckpoint, reportCheckpoint = it.reportCheckpoint, archived = it.archived, closed = it.closed, handoff = it.handoff) } ?: r; written = TimeSource.Monotonic.markNow() }
+        suspend fun persist() { r = mutateIf(id, initial.generation) { r.copy(submissions = it.submissions, acceptedSubmissions = it.acceptedSubmissions, inputCheckpoint = it.inputCheckpoint, reportCheckpoint = it.reportCheckpoint, admission = it.admission, archived = it.archived, closed = it.closed, handoff = it.handoff) } ?: r; written = TimeSource.Monotonic.markNow() }
         // The native session saw the prompt carrying a handoff: never send it again, even after a drop and resume.
-        suspend fun handoffSeen() { if (lock.withLock { handoffSent.remove(id, initial.generation) }) r = mutateIf(id, initial.generation) { it.copy(handoff = null) } ?: r }
+        suspend fun handoffSeen() { if (lock.withLock { clearHandoffSent(id, initial.generation) }) r = mutateIf(id, initial.generation) { it.copy(handoff = null) } ?: r }
         val sink = object : ExecutionSink {
             override suspend fun publish(event: AgentEvent) {
                 if (event !is AgentEvent.ExecutionPhaseChanged) handoffSeen()
@@ -386,10 +387,10 @@ class ExecutionCoordinator(
             // Each attempt is its own run, so a submission delivered again after a crash is sealed again if it is cut short.
             val runId = Uuid.random().toString()
             lock.withLock { turn.runId = runId }
-            log.appendAll(p.agentId, id, listOf(SessionEntry.RunStarted(runId, kind.name.lowercase(), r.connection.id, nativeRef = r.externalSessionId)))
-            mutate(id) { current -> current.copy(submissions = current.submissions + (submission to null), inputCheckpoint = input as? SessionEntry.UserMessage, reportCheckpoint = report) }
-            log.appendAll(p.agentId, id, listOf(input))
-            mutate(id) { it.copy(inputCheckpoint = null, reportCheckpoint = null) }
+            val batch = listOf(SessionEntry.RunStarted(runId, kind.name.lowercase(), r.connection.id, nativeRef = r.externalSessionId), input)
+            mutate(id) { current -> current.copy(submissions = current.submissions + (submission to null), admission = batch) }
+            log.appendAll(p.agentId, id, batch)
+            mutate(id) { it.copy(admission = emptyList()) }
             handoff?.takeIf { it.text.isNotEmpty() }?.let { h -> log.appendAll(p.agentId, id, listOf(SessionEntry.ContextHandoff("handoff:$submission", r.connection.id, r.connection.name,
                 resumed = false, itemCount = h.selected.size, fromSeq = h.selected.minOrNull(), toSeq = h.selected.maxOrNull(), omittedCount = h.omitted.size, fallbackReason = r.handoff))) }
             if (lock.withLock { turn.cancelled }) {
@@ -408,12 +409,12 @@ class ExecutionCoordinator(
                     val text = listOfNotNull(handoff?.text?.ifEmpty { null }, liveVoiceInstructions.takeIf { p.voice }, p.text).joinToString("\n\n")
                     if (handoff != null) lock.withLock { handoffSent[id] = state.generation }
                     val accepted = session.prompt(ExecutionInput(text, attachments, p.action, options = options))
-                    if (handoff != null) lock.withLock { handoffSent.remove(id, state.generation) }
+                    if (handoff != null) lock.withLock { clearHandoffSent(id, state.generation) }
                     if (lock.withLock { states[id] === state }) mutate(id) { current -> current.copy(submissions = current.submissions + (submission to accepted.messageId), acceptedSubmissions = current.acceptedSubmissions + submission,
                         handoff = if (handoff != null) null else current.handoff) }
                 } catch (e: Exception) {
                     withContext(NonCancellable) {
-                        lock.withLock { handoffSent.remove(id, state.generation) }
+                        lock.withLock { clearHandoffSent(id, state.generation) }
                         val rejected = e is ExecutionRejected && report != null
                         val broker = lock.withLock {
                             brokers[id]?.takeIf { states[id] === state && turns[id] === turn && !turn.finishing }

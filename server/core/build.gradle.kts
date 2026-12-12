@@ -10,6 +10,7 @@ kotlin {
             dependencies {
                 api(projects.harness.api)
                 api(projects.server.pluginApi)
+                api(projects.server.storage)
                 api(libs.arrow.core)
                 implementation(libs.kotlinx.datetime)
                 implementation(libs.ktor.client.core)

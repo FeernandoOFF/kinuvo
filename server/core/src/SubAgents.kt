@@ -17,6 +17,7 @@ import kotlin.uuid.Uuid
 import kinuvo.server.plugin.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
@@ -91,14 +92,18 @@ class SubAgents internal constructor(
     private val logger = KotlinLogging.logger("kinuvo.subagents")
     private val events = Channel<suspend () -> Unit>(Channel.UNLIMITED)
 
+    private val relaying: Job
+
     init {
         harness.log.onEvent { _, s, e -> events.trySend { relay(s, e) } }
-        scope.launch {
-            for (event in events) {
-                try { event() }
-                catch (e: CancellationException) { throw e }
-                catch (e: Exception) { logger.warn(e) { "Could not relay Sub-agent event" } }
-            }
+        relaying = scope.launch {
+            try {
+                for (event in events) {
+                    try { event() }
+                    catch (e: CancellationException) { throw e }
+                    catch (e: Exception) { logger.warn(e) { "Could not relay Sub-agent event" } }
+                }
+            } finally { events.close() }
         }
     }
 
@@ -361,9 +366,9 @@ class SubAgents internal constructor(
     private suspend fun finish(agent: AgentId, id: SessionId, cancelled: Boolean, error: String?, wakeParent: Boolean, drainEvents: Boolean = true) {
         val parent = lock.withLock { parents[id] } ?: return
         if (drainEvents) {
+            // Once shutdown stops the relay, nothing is left to drain, and runs it stops still end here.
             val barrier = CompletableDeferred<Unit>()
-            events.send { barrier.complete(Unit) }
-            barrier.await()
+            if (events.trySend { barrier.complete(Unit) }.isSuccess) select { barrier.onAwait {}; relaying.onJoin {} }
         }
         val pending = lock.withLock {
             if (parent.sessionId in deleting) return
