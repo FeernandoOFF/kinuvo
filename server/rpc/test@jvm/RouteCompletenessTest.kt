@@ -3,6 +3,7 @@ package kinuvo.server.rpc
 import kinuvo.protocol.device.DeviceOperations
 import de.infix.testBalloon.framework.core.testSuite
 import kinuvo.protocol.voice.VoiceOperations
+import kinuvo.protocol.surface.SurfaceOperations
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
 
@@ -51,7 +52,7 @@ val RouteCompletenessTest by testSuite(testConfig = TestConfig.testScope(false))
         test("ordered methods are exactly the connection state ones") {
             with(it) {
                 val routes = serverRoutes()
-                val expected = setOf(VoiceOperations.CallStart, VoiceOperations.CallPeer, VoiceOperations.CallPause, VoiceOperations.CallResume, VoiceOperations.CallEnd, Api.Subscribe, Api.Unsubscribe, Api.Send, Api.CancelQueued, Api.Stop, DeviceOperations.Presence, DeviceOperations.Tools, Api.SurfaceCatalogs, DeviceOperations.Revoke, DeviceOperations.RotateToken).map { it.name }.toSet() +
+                val expected = setOf(VoiceOperations.CallStart, VoiceOperations.CallPeer, VoiceOperations.CallPause, VoiceOperations.CallResume, VoiceOperations.CallEnd, Api.Subscribe, Api.Unsubscribe, Api.Send, Api.CancelQueued, Api.Stop, DeviceOperations.Presence, DeviceOperations.Tools, SurfaceOperations.Catalogs, DeviceOperations.Revoke, DeviceOperations.RotateToken).map { it.name }.toSet() +
                     setOf(ArtifactOperations.WatchState, ArtifactOperations.UnwatchState, ArtifactOperations.SetState).map { it.name }
                 assertEquals(expected, routes.methods.filter { routes.ordered(it) }.toSet())
             }

@@ -39,6 +39,10 @@ import kinuvo.protocol.artifact.ArtifactOperations
 import kinuvo.protocol.team.TeamError
 import kinuvo.protocol.team.TeamId
 import kinuvo.protocol.team.TeamOperations
+import kinuvo.protocol.session.AttachmentError
+import kinuvo.protocol.session.AttachmentOperations
+import kinuvo.protocol.surface.SurfaceError
+import kinuvo.protocol.surface.SurfaceOperations
 import kinuvo.protocol.voice.VoiceError
 import kinuvo.protocol.voice.VoiceOperations
 import kinuvo.protocol.workflow.WorkflowError
@@ -300,6 +304,21 @@ val CatalogTest by testSuite {
         val errors = listOf(ExecutionError.NoRemoteServers, ExecutionError.ConnectionInUse, ExecutionError.AccessRevoked, ExecutionError.Invalid("x"), ExecutionError.NotFound("x"), ExecutionError.Conflict("x"), ExecutionError.Failed("x"))
         assertEquals(setOf(WireErrorCode.Unavailable, WireErrorCode.Conflict, WireErrorCode.Forbidden, WireErrorCode.InvalidParams, WireErrorCode.NotFound), errors.map { it.code }.toSet())
         assertTrue(errors.all { it.code in ExecutionError.descriptor.codes })
+    }
+
+    test("attachments and surfaces are Device operations, and only an upload is never resent") {
+        assertEquals(listOf("attachments.upload", "attachments.get"), AttachmentOperations.operations.map { it.name })
+        assertEquals(listOf("surfaces.image", "surfaces.catalogs"), SurfaceOperations.operations.map { it.name })
+        val operations = AttachmentOperations.operations + SurfaceOperations.operations
+        assertTrue(operations.all { it in Catalog.operations })
+        assertTrue(operations.all { it.capabilities == setOf(Capability.Device) })
+        assertEquals(ErrorTypeDescriptor("attachments", setOf(WireErrorCode.InvalidParams, WireErrorCode.NotFound)), AttachmentOperations.Upload.descriptor.errors)
+        assertEquals(ErrorTypeDescriptor("surfaces", setOf(WireErrorCode.InvalidParams, WireErrorCode.Unavailable)), SurfaceOperations.Image.descriptor.errors)
+        assertEquals(setOf("attachments.get", "surfaces.image"), operations.filter { it.kind == OperationKind.Query }.map { it.name }.toSet())
+        assertEquals(Retry.Never, AttachmentOperations.Upload.descriptor.retry)
+        assertEquals(Retry.Idempotent, SurfaceOperations.Catalogs.descriptor.retry)
+        assertEquals(AttachmentError.descriptor.codes, listOf(AttachmentError.Invalid("x"), AttachmentError.NotFound).map { it.code }.toSet())
+        assertEquals(SurfaceError.descriptor.codes, listOf(SurfaceError.Invalid("x"), SurfaceError.Failed("x")).map { it.code }.toSet())
     }
 
     test("devices split Management pairing from Device calls, open presence to any caller, and never resend a rotation") {

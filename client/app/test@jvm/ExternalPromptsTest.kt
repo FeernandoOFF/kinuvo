@@ -88,7 +88,7 @@ private class ExternalPromptsTestFixture {
                 ProviderOperations.Models.name -> reply(request, ProviderOperations.Models, ModelsCatalog())
                 ExecutionOperations.Catalog.name -> reply(request, ExecutionOperations.Catalog, ExecutionCatalog(emptyList(), listOf(AgentRegistration(AgentId("wren"), "Wren", "codex"))))
                 ExecutionOperations.Snapshot.name -> { snapshotReads++; error("Snapshot path must not be used") }
-                Api.UploadAttachment.name -> reply(request, Api.UploadAttachment, Attachment("file", "note.txt", "text/plain", 2))
+                AttachmentOperations.Upload.name -> reply(request, AttachmentOperations.Upload, Attachment("file", "note.txt", "text/plain", 2))
                 Api.Send.name -> {
                     dispatches += request.method
                     sends += ProtocolJson.decodeFromJsonElement(Api.Send.params, request.params)
