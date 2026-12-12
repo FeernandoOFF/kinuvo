@@ -69,9 +69,21 @@ object JsonSchema {
                         putJsonArray("required") { add(JsonPrimitive(DISCRIMINATOR)) }
                     })
                 }
+                if (definition.fallback) add(unknownVariant(definition.variants.map { it.tag }))
             })
-            if (definition.fallback) put("x-kinuvo-unknown-fallback", true)
         }
+    }
+
+    /** A variant this build doesn't know, which a reader with a fallback keeps: any object whose tag isn't one of [known]. */
+    private fun unknownVariant(known: List<String>) = buildJsonObject {
+        put("type", "object")
+        putJsonObject("properties") {
+            putJsonObject(DISCRIMINATOR) {
+                put("type", "string")
+                putJsonObject("not") { put("enum", JsonArray(known.map(::JsonPrimitive))) }
+            }
+        }
+        putJsonArray("required") { add(JsonPrimitive(DISCRIMINATOR)) }
     }
 
     private fun type(name: String) = buildJsonObject { put("type", name) }

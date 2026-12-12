@@ -4131,6 +4131,14 @@
       }
     }
   },
+  "envelopes": {
+    "frame": {
+      "$ref": "#/$defs/kinuvo.protocol.Frame"
+    },
+    "wireError": {
+      "$ref": "#/$defs/kinuvo.protocol.WireError"
+    }
+  },
   "$defs": {
     "ACTIVITY_SNAPSHOT": {
       "type": "object",
@@ -5407,6 +5415,23 @@
         "entry"
       ]
     },
+    "event": {
+      "type": "object",
+      "properties": {
+        "event": {
+          "type": "string"
+        },
+        "payload": {},
+        "seq": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "event",
+        "payload",
+        "seq"
+      ]
+    },
     "every": {
       "type": "object",
       "properties": {
@@ -5599,6 +5624,43 @@
       },
       "required": [
         "serverId"
+      ]
+    },
+    "kinuvo.protocol.Frame": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/event",
+          "properties": {
+            "type": {
+              "const": "event"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "$ref": "#/$defs/req",
+          "properties": {
+            "type": {
+              "const": "req"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "$ref": "#/$defs/res",
+          "properties": {
+            "type": {
+              "const": "res"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        }
       ]
     },
     "kinuvo.protocol.WireError": {
@@ -13174,9 +13236,47 @@
           "required": [
             "type"
           ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "not": {
+                "enum": [
+                  "activation",
+                  "assistant",
+                  "compaction",
+                  "context",
+                  "context_break",
+                  "context_handoff",
+                  "details",
+                  "discarded",
+                  "interaction_resolved",
+                  "measurement",
+                  "notice",
+                  "outcome",
+                  "reasoning",
+                  "reflection",
+                  "reflection_review",
+                  "run_ended",
+                  "run_started",
+                  "settings",
+                  "started",
+                  "tool_call",
+                  "tool_report",
+                  "tool_result",
+                  "user",
+                  "voice_call"
+                ]
+              }
+            }
+          },
+          "required": [
+            "type"
+          ]
         }
-      ],
-      "x-kinuvo-unknown-fallback": true
+      ]
     },
     "kinuvo.protocol.session.SessionInfo": {
       "type": "object",
@@ -15785,6 +15885,48 @@
       },
       "required": [
         "value"
+      ]
+    },
+    "req": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "method": {
+          "type": "string"
+        },
+        "params": {}
+      },
+      "required": [
+        "id",
+        "method"
+      ]
+    },
+    "res": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "payload": {},
+        "error": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/kinuvo.protocol.WireError"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "ok"
       ]
     },
     "review": {

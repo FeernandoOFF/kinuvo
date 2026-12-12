@@ -6,15 +6,20 @@ import com.networknt.schema.SpecVersion
 import de.infix.testBalloon.framework.core.testSuite
 import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.WireError
+import kinuvo.protocol.capability.ServerFeature
+import kinuvo.protocol.capability.ServerFeatures
 import kinuvo.protocol.operation.Catalog
 import kinuvo.protocol.operation.JsonSchema
 import kinuvo.protocol.operation.OperationKind
 import kinuvo.protocol.operation.TypeDefinition
+import kinuvo.protocol.operation.TypeShape
 import kinuvo.protocol.operation.toPayload
 import kinuvo.protocol.session.SessionEntry
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -43,13 +48,25 @@ val SchemaDocumentsTest by testSuite {
         assertFalse((sealed.definitions.getValue(Sealed.serializer().descriptor.serialName) as TypeDefinition.Union).fallback)
     }
 
-    test("encoded payloads validate against their schema, and one missing a required field does not") {
+    test("encoded payloads validate against their schema, unknown Session entries included, and a known one missing a field does not") {
         val entries = JsonSchema.of(SessionEntry.serializer().descriptor.toPayload())
         val message = ProtocolJson.encodeToString(SessionEntry.serializer(), SessionEntry.UserMessage("hi"))
         assertEquals(emptySet(), errors(entries, message))
-        assertTrue(errors(entries, """{"type":"user_message"}""").isNotEmpty())
+        assertTrue(errors(entries, """{"type":"user"}""").isNotEmpty())
+        val unknown = ProtocolJson.encodeToString(SessionEntry.serializer(), SessionEntry.Unknown(buildJsonObject { put("type", "future_entry"); put("text", "hi") }))
+        assertEquals(emptySet(), errors(entries, unknown))
         val error = JsonSchema.of(WireError.serializer().descriptor.toPayload())
         assertEquals(emptySet(), errors(error, ProtocolJson.encodeToString(WireError.serializer(), WireError("not_found", "No agent"))))
+    }
+
+    test("a KnownEnumSet is a list whose readers drop unknown values") {
+        assertEquals(TypeShape.ListOf(TypeShape.Ref(ServerFeature.serializer().descriptor.serialName), dropsUnknown = true), ServerFeatures.descriptor.toPayload().root)
+    }
+
+    test("the snapshot and bundle carry the envelopes no operation references") {
+        val documents = SchemaDocuments()
+        assertEquals(setOf("frame", "wireError"), documents.snapshot.envelopes.keys)
+        assertEquals(setOf("frame", "wireError"), documents.jsonSchema().getValue("envelopes").jsonObject.keys)
     }
 
     test("the bundle covers every operation and event, and its references resolve") {

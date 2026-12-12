@@ -170,7 +170,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.agent.AgentInfo"
-            }
+            },
+            "dropsUnknown": false
           },
           "definitions": {}
         }
@@ -554,7 +555,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.artifact.ArtifactInfo"
-            }
+            },
+            "dropsUnknown": false
           },
           "definitions": {}
         }
@@ -761,7 +763,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.browser.BrowserTab"
-            }
+            },
+            "dropsUnknown": false
           },
           "definitions": {}
         }
@@ -1072,7 +1075,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.computer.ComputerInfo"
-            }
+            },
+            "dropsUnknown": false
           },
           "definitions": {}
         }
@@ -1285,7 +1289,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.device.PairedDeviceInfo"
-            }
+            },
+            "dropsUnknown": false
           },
           "definitions": {}
         }
@@ -1725,7 +1730,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.execution.ExposureGrant"
-            }
+            },
+            "dropsUnknown": false
           },
           "definitions": {}
         }
@@ -2019,7 +2025,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.knowledge.KnowledgeChange"
-            }
+            },
+            "dropsUnknown": false
           },
           "definitions": {}
         }
@@ -2125,7 +2132,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.knowledge.NoteSummary"
-            }
+            },
+            "dropsUnknown": false
           },
           "definitions": {}
         }
@@ -2266,7 +2274,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.mcp.McpServerInfo"
-            }
+            },
+            "dropsUnknown": false
           },
           "definitions": {}
         }
@@ -2743,7 +2752,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.model.ModelInfo"
-            }
+            },
+            "dropsUnknown": false
           },
           "definitions": {}
         }
@@ -2817,7 +2827,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.model.ProviderInfo"
-            }
+            },
+            "dropsUnknown": false
           },
           "definitions": {}
         }
@@ -3282,7 +3293,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.routine.Routine"
-            }
+            },
+            "dropsUnknown": false
           },
           "definitions": {}
         }
@@ -3536,7 +3548,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.screen.ScreenInfo"
-            }
+            },
+            "dropsUnknown": false
           },
           "definitions": {}
         }
@@ -3680,7 +3693,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.secret.SecretEntry"
-            }
+            },
+            "dropsUnknown": false
           },
           "definitions": {}
         }
@@ -3822,7 +3836,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.secret.SecretProviderStatus"
-            }
+            },
+            "dropsUnknown": false
           },
           "definitions": {}
         }
@@ -4105,7 +4120,8 @@
             "element": {
               "type": "ref",
               "name": "entry"
-            }
+            },
+            "dropsUnknown": false
           },
           "definitions": {}
         }
@@ -4462,7 +4478,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.skill.SkillInfo"
-            }
+            },
+            "dropsUnknown": false
           },
           "definitions": {}
         }
@@ -4639,7 +4656,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.board.TaskListInfo"
-            }
+            },
+            "dropsUnknown": false
           },
           "definitions": {}
         }
@@ -4678,7 +4696,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.board.TaskInfo"
-            }
+            },
+            "dropsUnknown": false
           },
           "definitions": {}
         }
@@ -4716,7 +4735,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.board.TaskListInfo"
-            }
+            },
+            "dropsUnknown": false
           },
           "definitions": {}
         }
@@ -4754,7 +4774,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.board.TaskListInfo"
-            }
+            },
+            "dropsUnknown": false
           },
           "definitions": {}
         }
@@ -4968,7 +4989,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.team.TeamSnapshot"
-            }
+            },
+            "dropsUnknown": false
           },
           "definitions": {}
         }
@@ -5887,7 +5909,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.workflow.Workflow"
-            }
+            },
+            "dropsUnknown": false
           },
           "definitions": {}
         }
@@ -5992,7 +6015,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.workflow.WorkflowRun"
-            }
+            },
+            "dropsUnknown": false
           },
           "definitions": {}
         }
@@ -6044,7 +6068,8 @@
           "element": {
             "type": "ref",
             "name": "kinuvo.protocol.agent.AgentInfo"
-          }
+          },
+          "dropsUnknown": false
         },
         "definitions": {}
       },
@@ -6131,7 +6156,8 @@
           "element": {
             "type": "ref",
             "name": "kinuvo.protocol.computer.ComputerInfo"
-          }
+          },
+          "dropsUnknown": false
         },
         "definitions": {}
       },
@@ -6190,7 +6216,8 @@
           "element": {
             "type": "ref",
             "name": "kinuvo.protocol.model.ProviderInfo"
-          }
+          },
+          "dropsUnknown": false
         },
         "definitions": {}
       },
@@ -6364,7 +6391,8 @@
           "element": {
             "type": "ref",
             "name": "kinuvo.protocol.workflow.Workflow"
-          }
+          },
+          "dropsUnknown": false
         },
         "definitions": {}
       },
@@ -6579,7 +6607,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.session.QueuedMessage"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": false
         }
@@ -6735,7 +6764,8 @@
               "element": {
                 "type": "ref",
                 "name": "kinuvo.protocol.agui.TokenUsage"
-              }
+              },
+              "dropsUnknown": false
             }
           },
           "optional": true
@@ -6805,7 +6835,8 @@
               "element": {
                 "type": "ref",
                 "name": "kinuvo.protocol.agui.TokenUsage"
-              }
+              },
+              "dropsUnknown": false
             }
           },
           "optional": true
@@ -7565,7 +7596,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.session.SessionEntry"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         },
@@ -7857,7 +7889,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.session.SessionEntry"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         },
@@ -7868,7 +7901,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.agui.AgUiEvent"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         }
@@ -8043,6 +8077,32 @@
         }
       ]
     },
+    "event": {
+      "type": "object",
+      "fields": [
+        {
+          "name": "event",
+          "shape": {
+            "type": "string"
+          },
+          "optional": false
+        },
+        {
+          "name": "payload",
+          "shape": {
+            "type": "json"
+          },
+          "optional": false
+        },
+        {
+          "name": "seq",
+          "shape": {
+            "type": "integer"
+          },
+          "optional": false
+        }
+      ]
+    },
     "every": {
       "type": "object",
       "fields": [
@@ -8113,7 +8173,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.execution.ExternalApprovalOption"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": false
         },
@@ -8213,7 +8274,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.agui.Interrupt"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": false
         }
@@ -8245,7 +8307,8 @@
             "type": "list",
             "element": {
               "type": "string"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": false
         },
@@ -8275,6 +8338,33 @@
           "optional": false
         }
       ]
+    },
+    "kinuvo.protocol.Frame": {
+      "type": "union",
+      "variants": [
+        {
+          "tag": "event",
+          "shape": {
+            "type": "ref",
+            "name": "event"
+          }
+        },
+        {
+          "tag": "req",
+          "shape": {
+            "type": "ref",
+            "name": "req"
+          }
+        },
+        {
+          "tag": "res",
+          "shape": {
+            "type": "ref",
+            "name": "res"
+          }
+        }
+      ],
+      "fallback": false
     },
     "kinuvo.protocol.WireError": {
       "type": "object",
@@ -8500,7 +8590,8 @@
             "type": "list",
             "element": {
               "type": "string"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         },
@@ -8510,7 +8601,8 @@
             "type": "list",
             "element": {
               "type": "string"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         },
@@ -8620,7 +8712,8 @@
             "type": "list",
             "element": {
               "type": "string"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         },
@@ -8731,7 +8824,8 @@
             "type": "list",
             "element": {
               "type": "string"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": false
         },
@@ -8834,7 +8928,8 @@
               "type": "list",
               "element": {
                 "type": "string"
-              }
+              },
+              "dropsUnknown": false
             }
           },
           "optional": true
@@ -8847,7 +8942,8 @@
               "type": "list",
               "element": {
                 "type": "string"
-              }
+              },
+              "dropsUnknown": false
             }
           },
           "optional": true
@@ -9287,7 +9383,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.approval.FieldChange"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         },
@@ -9322,7 +9419,8 @@
             "type": "list",
             "element": {
               "type": "string"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         },
@@ -9332,7 +9430,8 @@
             "type": "list",
             "element": {
               "type": "string"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         }
@@ -9483,7 +9582,8 @@
             "type": "list",
             "element": {
               "type": "string"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         },
@@ -9510,7 +9610,8 @@
             "type": "list",
             "element": {
               "type": "string"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         }
@@ -9572,7 +9673,8 @@
             "type": "list",
             "element": {
               "type": "string"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         },
@@ -9582,7 +9684,8 @@
             "type": "list",
             "element": {
               "type": "string"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         },
@@ -9605,7 +9708,8 @@
             "type": "list",
             "element": {
               "type": "string"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         },
@@ -9629,7 +9733,8 @@
             "type": "list",
             "element": {
               "type": "string"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         }
@@ -9808,7 +9913,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.artifact.ArtifactFile"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         },
@@ -10136,7 +10242,8 @@
             "type": "list",
             "element": {
               "type": "string"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         }
@@ -10314,7 +10421,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.settings.SettingsProvider"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         },
@@ -10324,7 +10432,8 @@
             "type": "list",
             "element": {
               "type": "string"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         }
@@ -10554,7 +10663,8 @@
               "type": "list",
               "element": {
                 "type": "string"
-              }
+              },
+              "dropsUnknown": false
             }
           },
           "optional": true
@@ -10596,7 +10706,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.browser.BrowserElement"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         },
@@ -10948,7 +11059,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.capability.ServerFeature"
-            }
+            },
+            "dropsUnknown": true
           },
           "optional": true
         },
@@ -10995,7 +11107,8 @@
                 "type": "list",
                 "element": {
                   "type": "string"
-                }
+                },
+                "dropsUnknown": false
               }
             }
           },
@@ -11088,7 +11201,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.capability.ResolvedTool"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         },
@@ -11276,7 +11390,8 @@
             "type": "list",
             "element": {
               "type": "string"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         },
@@ -11576,7 +11691,8 @@
             "type": "list",
             "element": {
               "type": "string"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         }
@@ -11728,7 +11844,8 @@
               "element": {
                 "type": "ref",
                 "name": "kinuvo.protocol.computer.ComputerApp"
-              }
+              },
+              "dropsUnknown": false
             }
           },
           "optional": true
@@ -11742,7 +11859,8 @@
               "element": {
                 "type": "ref",
                 "name": "kinuvo.protocol.computer.ComputerWindow"
-              }
+              },
+              "dropsUnknown": false
             }
           },
           "optional": true
@@ -11810,7 +11928,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.computer.ComputerElement"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         },
@@ -11841,7 +11960,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.computer.ComputerActionKind"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         }
@@ -11986,7 +12106,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.device.DeviceToolKind"
-            }
+            },
+            "dropsUnknown": true
           },
           "optional": true
         },
@@ -12268,7 +12389,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.device.DeviceToolKind"
-            }
+            },
+            "dropsUnknown": true
           },
           "optional": true
         }
@@ -12329,7 +12451,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.device.DeviceToolKind"
-            }
+            },
+            "dropsUnknown": true
           },
           "optional": true
         },
@@ -12389,7 +12512,8 @@
             "type": "list",
             "element": {
               "type": "string"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         },
@@ -12553,7 +12677,8 @@
             "type": "list",
             "element": {
               "type": "string"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         },
@@ -12571,7 +12696,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.execution.HarnessConfigOption"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         }
@@ -12587,7 +12713,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.execution.HarnessConnectionStatus"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": false
         },
@@ -12598,7 +12725,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.execution.AgentRegistration"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": false
         }
@@ -12807,7 +12935,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.execution.ExecutionMessage"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         },
@@ -12818,7 +12947,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.approval.PendingInteraction"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         },
@@ -12828,7 +12958,8 @@
             "type": "list",
             "element": {
               "type": "string"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         },
@@ -12870,7 +13001,8 @@
             "type": "list",
             "element": {
               "type": "string"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": false
         }
@@ -12962,7 +13094,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.execution.HarnessOptionValue"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         },
@@ -13193,7 +13326,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.agent.AgentInfo"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         },
@@ -13466,7 +13600,8 @@
             "type": "list",
             "element": {
               "type": "string"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         }
@@ -13782,7 +13917,8 @@
             "type": "list",
             "element": {
               "type": "string"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         }
@@ -13859,7 +13995,8 @@
             "type": "list",
             "element": {
               "type": "string"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         },
@@ -13907,7 +14044,8 @@
               "type": "list",
               "element": {
                 "type": "string"
-              }
+              },
+              "dropsUnknown": false
             }
           },
           "optional": true
@@ -13918,7 +14056,8 @@
             "type": "list",
             "element": {
               "type": "string"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         },
@@ -13966,7 +14105,8 @@
               "type": "list",
               "element": {
                 "type": "string"
-              }
+              },
+              "dropsUnknown": false
             }
           },
           "optional": true
@@ -13982,7 +14122,8 @@
             "type": "list",
             "element": {
               "type": "string"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         },
@@ -14211,7 +14352,8 @@
               "type": "list",
               "element": {
                 "type": "string"
-              }
+              },
+              "dropsUnknown": false
             }
           },
           "optional": true
@@ -14234,7 +14376,8 @@
               "type": "list",
               "element": {
                 "type": "string"
-              }
+              },
+              "dropsUnknown": false
             }
           },
           "optional": true
@@ -14247,7 +14390,8 @@
               "type": "list",
               "element": {
                 "type": "string"
-              }
+              },
+              "dropsUnknown": false
             }
           },
           "optional": true
@@ -14291,7 +14435,8 @@
               "type": "list",
               "element": {
                 "type": "string"
-              }
+              },
+              "dropsUnknown": false
             }
           },
           "optional": true
@@ -14345,7 +14490,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.model.ProviderModels"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         },
@@ -14455,7 +14601,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.model.DownloadableModel"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         },
@@ -14600,7 +14747,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.model.ModelInfo"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         },
@@ -14935,7 +15083,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.reflection.ReflectionProposal"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         },
@@ -14946,7 +15095,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.usage.RequestMetrics"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         },
@@ -14957,7 +15107,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.reflection.ReflectionMemoryChange"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         }
@@ -15438,7 +15589,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.routine.Routine"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": false
         }
@@ -15622,7 +15774,8 @@
             "type": "list",
             "element": {
               "type": "string"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": false
         },
@@ -15653,7 +15806,8 @@
             "type": "list",
             "element": {
               "type": "string"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         },
@@ -15663,7 +15817,8 @@
             "type": "list",
             "element": {
               "type": "string"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         },
@@ -16003,7 +16158,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.screen.ScreenAction"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": false
         }
@@ -16228,7 +16384,8 @@
             "type": "list",
             "element": {
               "type": "string"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         }
@@ -16454,7 +16611,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.settings.SettingsProvider"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         },
@@ -16464,7 +16622,8 @@
             "type": "list",
             "element": {
               "type": "string"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         }
@@ -16881,7 +17040,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.session.QueuedMessage"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         },
@@ -16926,7 +17086,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.approval.PendingInteraction"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         },
@@ -16948,7 +17109,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.session.SessionEntry"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         },
@@ -16985,7 +17147,8 @@
             "type": "list",
             "element": {
               "type": "string"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         }
@@ -17034,7 +17197,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.session.Attachment"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         }
@@ -17127,7 +17291,8 @@
             "type": "list",
             "element": {
               "type": "string"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         },
@@ -17588,7 +17753,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.session.SessionInfo"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": false
         },
@@ -17606,7 +17772,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.session.SessionInfo"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         },
@@ -17769,7 +17936,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.session.SessionEntry"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": false
         },
@@ -17788,7 +17956,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.agui.AgUiEvent"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         },
@@ -18335,7 +18504,8 @@
             "type": "list",
             "element": {
               "type": "string"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         },
@@ -18422,7 +18592,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.settings.SettingsField"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         },
@@ -18506,7 +18677,8 @@
             "type": "list",
             "element": {
               "type": "string"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         }
@@ -18647,7 +18819,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.surface.UiCatalog"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": false
         }
@@ -18813,7 +18986,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.team.TeamMember"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": false
         },
@@ -18831,7 +19005,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.team.TeamEntry"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         }
@@ -19043,7 +19218,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.team.TeamInteraction"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         }
@@ -19065,7 +19241,8 @@
             "type": "list",
             "element": {
               "type": "string"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": false
         },
@@ -19248,7 +19425,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.usage.Usage.Window"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         },
@@ -19605,7 +19783,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.voice.ModelFile"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": false
         },
@@ -19638,7 +19817,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.voice.VoiceModel"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         },
@@ -19648,7 +19828,8 @@
             "type": "list",
             "element": {
               "type": "string"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         },
@@ -19936,7 +20117,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.workflow.WorkflowStep"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": false
         },
@@ -19947,7 +20129,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.workflow.WorkflowEdge"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         },
@@ -20007,7 +20190,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.workflow.WorkflowInput"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         }
@@ -20366,7 +20550,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.session.SessionEntry"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         },
@@ -20503,7 +20688,8 @@
                 "type": "list",
                 "element": {
                   "type": "string"
-                }
+                },
+                "dropsUnknown": false
               }
             }
           },
@@ -20545,7 +20731,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.approval.Question"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": false
         },
@@ -20714,6 +20901,69 @@
             "type": "string"
           },
           "optional": false
+        }
+      ]
+    },
+    "req": {
+      "type": "object",
+      "fields": [
+        {
+          "name": "id",
+          "shape": {
+            "type": "string"
+          },
+          "optional": false
+        },
+        {
+          "name": "method",
+          "shape": {
+            "type": "string"
+          },
+          "optional": false
+        },
+        {
+          "name": "params",
+          "shape": {
+            "type": "json"
+          },
+          "optional": true
+        }
+      ]
+    },
+    "res": {
+      "type": "object",
+      "fields": [
+        {
+          "name": "id",
+          "shape": {
+            "type": "string"
+          },
+          "optional": false
+        },
+        {
+          "name": "ok",
+          "shape": {
+            "type": "boolean"
+          },
+          "optional": false
+        },
+        {
+          "name": "payload",
+          "shape": {
+            "type": "json"
+          },
+          "optional": true
+        },
+        {
+          "name": "error",
+          "shape": {
+            "type": "nullable",
+            "of": {
+              "type": "ref",
+              "name": "kinuvo.protocol.WireError"
+            }
+          },
+          "optional": true
         }
       ]
     },
@@ -20971,7 +21221,8 @@
               "type": "list",
               "element": {
                 "type": "string"
-              }
+              },
+              "dropsUnknown": false
             }
           },
           "optional": true
@@ -21117,7 +21368,8 @@
             "type": "list",
             "element": {
               "type": "string"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         }
@@ -21167,7 +21419,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.session.SubAgentCompletion"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         }
@@ -21211,7 +21464,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.session.Attachment"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         },
@@ -21291,7 +21545,8 @@
             "type": "list",
             "element": {
               "type": "string"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         }
@@ -21384,7 +21639,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.session.Attachment"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         },
@@ -21433,7 +21689,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.session.MessageInput"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": true
         }
@@ -21456,7 +21713,8 @@
             "element": {
               "type": "ref",
               "name": "kinuvo.protocol.session.VoiceTurn"
-            }
+            },
+            "dropsUnknown": false
           },
           "optional": false
         },
@@ -21485,6 +21743,22 @@
           "optional": true
         }
       ]
+    }
+  },
+  "envelopes": {
+    "frame": {
+      "root": {
+        "type": "ref",
+        "name": "kinuvo.protocol.Frame"
+      },
+      "definitions": {}
+    },
+    "wireError": {
+      "root": {
+        "type": "ref",
+        "name": "kinuvo.protocol.WireError"
+      },
+      "definitions": {}
     }
   }
 }
