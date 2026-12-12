@@ -1,0 +1,54 @@
+package kinuvo.protocol.runtime
+
+import kinuvo.protocol.WireError
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+
+/** The SSE event names of an SDK instance's event stream (ADR 0053). */
+object StreamEvents {
+    /** Opens every connection: a [StreamOpened]. */
+    const val Opened = "kinuvo:stream"
+    /** A [ViewEvent] carrying a snapshot; it replaces the view, so after the first one it is a reset. */
+    const val Snapshot = "kinuvo:snapshot"
+    /** A [ViewEvent] carrying a delta on top of its `base` revision. */
+    const val Delta = "kinuvo:delta"
+    /** A [ViewFailed]: the view could not be opened. */
+    const val ViewFailed = "kinuvo:viewFailed"
+    /** A [WireError]: the stream closes after it, e.g. because its credential was revoked. */
+    const val Closed = "kinuvo:closed"
+
+    /** The query parameter listing the views to attach, a JSON array of [ViewRequest]. */
+    const val ViewsParameter = "views"
+}
+
+/** A view to attach to the stream: the client's [id] for it, the view [operation] and its [params]. */
+@Serializable
+data class ViewRequest(val id: String, val operation: String, val params: JsonElement = JsonObject(emptyMap()))
+
+/**
+ * Starts each connection. [resumed] is true when the connection replays the [stream] it named after a drop; otherwise every view
+ * starts over with a snapshot. A change of [epoch] means the Server restarted.
+ */
+@Serializable
+data class StreamOpened(val stream: String, val epoch: String, val resumed: Boolean)
+
+/** A view's snapshot or delta: [base] is set only for a delta. */
+@Serializable
+data class ViewEvent(val view: String, val epoch: String, val revision: Long, val base: Long? = null, val payload: JsonElement)
+
+@Serializable
+data class ViewFailed(val view: String, val error: WireError)
+
+/** An SSE event id: the stream and its transport sequence, which `Last-Event-ID` sends back on reconnect. */
+data class StreamPosition(val stream: String, val sequence: Long) {
+    override fun toString() = "$stream:$sequence"
+
+    companion object {
+        fun parse(value: String?): StreamPosition? {
+            val stream = value?.substringBeforeLast(':', "")?.takeIf { it.isNotEmpty() } ?: return null
+            val sequence = value.substringAfterLast(':').toLongOrNull()?.takeIf { it >= 0 } ?: return null
+            return StreamPosition(stream, sequence)
+        }
+    }
+}

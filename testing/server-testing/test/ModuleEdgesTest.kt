@@ -20,24 +20,27 @@ private class ModuleEdgesTestFixture {
     /** A module matching [from] may depend on modules matching [to]; test-dependencies may also reach [testTo]. A pattern ending in a slash and star matches every module under that directory. */
     class Rule(val from: String, val to: List<String>, val testTo: List<String> = emptyList())
 
-    val hostTo = listOf("server/*", "harness/*", "providers/*", "plugins/*", "gateways/*", "protocol")
+    val hostTo = listOf("server/*", "harness/*", "providers/*", "plugins/*", "gateways/*", "protocol", "protocol/runtime")
     val harnessTests = listOf("testing/*")
-    val serverTests = listOf("testing/*", "client/*", "protocol")
+    val serverTests = listOf("testing/*", "client/*", "protocol", "protocol/runtime")
 
     val rules = listOf(
         Rule("protocol", emptyList(), harnessTests),
-        Rule("client/*", listOf("protocol", "client/*", "libs/diagnostics"), harnessTests),
+        Rule("protocol/runtime", listOf("protocol"), harnessTests),
+        Rule("client/*", listOf("protocol", "protocol/runtime", "client/*", "libs/diagnostics"), harnessTests),
         Rule("harness/api", listOf("protocol", "libs/sources"), harnessTests),
         Rule("harness/builtin", listOf("harness/api", "protocol"), harnessTests),
         Rule("harness/acp", listOf("harness/api", "protocol"), harnessTests),
         Rule("harness/remote", listOf("harness/api", "protocol", "client/sdk"), serverTests),
         Rule("server/plugin-api", listOf("harness/api", "protocol"), serverTests),
         Rule("server/storage", listOf("protocol"), serverTests),
-        Rule("server/core", listOf("server/plugin-api", "server/storage", "harness/api", "protocol"), serverTests + "server/rpc"),
-        Rule("server/rpc", listOf("server/core", "server/plugin-api", "harness/api", "protocol"), serverTests),
+        // server/core binds the route table to protocol/runtime until server/host exists (ADR 0051, step 5).
+        Rule("server/core", listOf("server/plugin-api", "server/storage", "harness/api", "protocol", "protocol/runtime"), serverTests + "server/rpc"),
+        Rule("server/rpc", listOf("server/core", "server/plugin-api", "harness/api", "protocol", "protocol/runtime"), serverTests),
         Rule("providers/*", listOf("harness/builtin", "harness/api", "server/plugin-api", "protocol"), serverTests),
         Rule("plugins/*", listOf("server/plugin-api", "protocol"), serverTests),
         Rule("gateways/kinuvo-mcp", listOf("server/core", "harness/api", "protocol"), serverTests + "harness/acp"),
+        Rule("gateways/http", listOf("protocol/runtime", "protocol"), serverTests),
         Rule("gateways/*", listOf("client/sdk", "harness/api", "protocol"), serverTests),
         Rule("libs/diagnostics", emptyList(), harnessTests),
         Rule("libs/sources", emptyList(), harnessTests),
@@ -176,7 +179,7 @@ val ModuleEdgesTest by testSuite(testConfig = TestConfig.testScope(false)) {
         test("clients reach no server code") {
             with(it) {
                 val reached = modules().filter { it.startsWith("client/") }.flatMap { module -> closure(module).map { "$module -> $it" } }
-                    .filter { !it.substringAfter(" -> ").let { to -> to == "protocol" || to == "libs/diagnostics" || to.startsWith("client/") } }
+                    .filter { !it.substringAfter(" -> ").let { to -> to == "protocol" || to == "protocol/runtime" || to == "libs/diagnostics" || to.startsWith("client/") } }
                 assertEquals(emptyList(), reached, "client modules reach Server, harness, plugin or provider modules")
             }
         }
