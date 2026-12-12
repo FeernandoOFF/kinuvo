@@ -50,6 +50,18 @@ One WebSocket carries requests, events with a global sequence, Device calls, ord
 
 **Remote execution.** Grant-scoped operations replace polling: discover Agents, create a Session, send, cancel and answer. Send is idempotent by submission id and returns an admission receipt, committed with admission. A queued receipt is durably linked to the run that later consumes it. Committed entries carry their run id, and the Remote harness follows the Session view. Packaging Remote as a plugin follows ([0055](0055-harness-policy-and-models.md)).
 
+## Proof decisions
+
+- `protocol/runtime` holds the contract (`OperationRuntime`: `capabilities`, `invoke`, `open`, `awaitInvalid`, with an opaque `Credential`) and the stream's wire values. `server/core` binds it to the route table (`KernelRuntime`) until `server/host` exists, so the route table stays the one authorisation point; a view route declares its capabilities like any operation, and a WebSocket request for it is refused.
+- The proof pair is `session.create` and the new `sessions.view` (an Agent's chats: a `SessionPage` snapshot, then each changed `SessionInfo` as a delta, folded with `SessionPage.with`). Creating a Session is a command every Device makes, and it shows up as a delta on the view, so one command drives the view end to end. `session.configure` covers the missing-capability refusal.
+- Paths follow the generated OpenAPI: `POST /operations/{name}` and `GET /events`. `unauthenticated` joins the `WireError` codes; the statuses are `invalid_params` 400, `unauthenticated` 401, `forbidden` 403, `not_found` 404, `conflict` and `protocol_mismatch` 409, `unavailable` 503, anything else 500.
+- Views attach through the `views` query parameter (a JSON array of id, operation and params) on each connection, so a reconnect can add or drop views. Events are `kinuvo:stream` (stream id, epoch, resumed; no id), `kinuvo:snapshot`, `kinuvo:delta`, `kinuvo:viewFailed` and `kinuvo:closed`. An event id is `<stream>:<sequence>`.
+- A stream keeps its last 256 events and lives 60 seconds after its connection drops. A `Last-Event-ID` the buffer covers replays the gap; an unknown stream (a Server restart), another credential or a gap the buffer no longer covers opens a new stream, and every view starts over with a snapshot. The kernel resets a view itself when more than 64 changes wait for a slow stream.
+- A snapshot is the reset shape: it replaces the view at its revision. The SDK (`HttpTransport`) applies a delta only on its base revision and epoch; otherwise it drops the stream position and reconnects, which resets every view.
+- A stream re-checks its credential on every Devices or tokens change and every validation interval, and ends with `kinuvo:closed` (`unauthenticated`) once it is revoked, rotated, expired or changes capabilities.
+- The JVM Server mounts it beside the WebSocket only with `KINUVO_HTTP_GATEWAY=1`, behind the listener's origin and trusted-proxy rules. Bearer tokens only; the web app's cookie and client header, keyed retries, the run inbox's per-connection operations (subscriptions, presence, Device tools, voice, screens) and a Device id for gateway callers come with the later steps.
+- The gateway's tests use loopback sockets (`@RealTime`): Ktor's test engine hands its client a response only once the response completes.
+
 ## Consequences
 
 Screens subscribe to views instead of re-fetching. Stock HTTP and AG-UI clients can reach a Server. Old apps stop connecting, as 0050 accepts.
@@ -57,7 +69,7 @@ Screens subscribe to views instead of re-fetching. Stock HTTP and AG-UI clients 
 ## Migration
 
 1. **Prerequisite.** The ownership and token model (0052 step 4).
-2. **Proof.** One command and one view end to end through the new SDK, with resume and resets tested.
+2. **Proof** (done). One command and one view end to end through the new SDK, with resume and resets tested.
 3. **Request/response.** All queries and commands, with keyed retries.
 4. **Event stream.** All views, Device calls with election and binding, presence, ordered voice, and screens.
 5. **AG-UI endpoint.**
