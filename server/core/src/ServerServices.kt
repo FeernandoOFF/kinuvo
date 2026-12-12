@@ -3,6 +3,7 @@ package kinuvo.server
 import arrow.core.raise.Raise
 import kinuvo.harness.Agent
 import kinuvo.protocol.mcp.McpAppRequest
+import kinuvo.protocol.mcp.McpError
 import kinuvo.protocol.mcp.McpAppToolRequest
 import kinuvo.protocol.session.Attachment
 import kinuvo.protocol.session.AttachmentRef
@@ -58,8 +59,10 @@ class ServerServices internal constructor(
     context(_: Raise<ProviderError>)
     fun customEndpoints() = harness.customEndpoints()
 
+    context(_: Raise<McpError>)
     suspend fun appResource(request: McpAppRequest) = harness.appCalls.appResource(request)
 
+    context(_: Raise<McpError>)
     suspend fun appCallTool(agent: Agent, request: McpAppToolRequest) = harness.appCalls.appCallTool(agent, request)
 
     suspend fun surfaceImage(url: String): SurfaceImage = fetchSurfaceImage(url)

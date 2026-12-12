@@ -15,9 +15,14 @@ import kinuvo.protocol.knowledge.NoteRef
 import kinuvo.protocol.secret.SecretError
 import kinuvo.protocol.secret.SecretOperations
 import kinuvo.protocol.secret.SecretRefusal
+import kinuvo.protocol.mcp.McpError
+import kinuvo.protocol.mcp.McpOperations
+import kinuvo.protocol.skill.SkillError
+import kinuvo.protocol.skill.SkillOperations
 import kinuvo.protocol.screen.ScreenError
 import kinuvo.protocol.screen.ScreenOperations
 import kinuvo.protocol.agent.AgentId
+import kinuvo.protocol.agent.ConfigScope
 import kinuvo.protocol.artifact.ArtifactError
 import kinuvo.protocol.artifact.ArtifactOperations
 import kinuvo.protocol.team.TeamError
@@ -127,6 +132,46 @@ val CatalogTest by testSuite {
         val errors = listOf(ScreenError.NoComputer("x"), ScreenError.NoAgent(AgentId("x")), ScreenError.NoSubscription, ScreenError.Conflict("x"), ScreenError.BrowserUnavailable, ScreenError.BrowserDisabled, ScreenError.BrowserManaged, ScreenError.NoTab("x"), ScreenError.Invalid("x"))
         assertEquals(setOf(WireErrorCode.NotFound, WireErrorCode.Conflict, WireErrorCode.Unavailable, WireErrorCode.InvalidParams), errors.map { it.code }.toSet())
         assertTrue(errors.all { it.code in ScreenError.descriptor.codes })
+    }
+
+    test("skills read for Devices and write for management, and a delete is never resent") {
+        assertEquals(listOf("skills.list", "skill.get", "skill.save", "skill.delete"), SkillOperations.operations.map { it.name })
+        assertTrue(SkillOperations.operations.all { it in Catalog.operations })
+        val descriptors = SkillOperations.operations.associateBy { it.name }.mapValues { it.value.descriptor }
+        descriptors.values.forEach { assertEquals(ErrorTypeDescriptor("skills", setOf(WireErrorCode.NotFound, WireErrorCode.InvalidParams)), it.errors, it.name) }
+        assertEquals(setOf(Capability.Device), descriptors.getValue("skills.list").capabilities)
+        assertEquals(setOf(Capability.Device), descriptors.getValue("skill.get").capabilities)
+        assertEquals(setOf(Capability.Management), descriptors.getValue("skill.save").capabilities)
+        assertEquals(setOf(Capability.Management), descriptors.getValue("skill.delete").capabilities)
+        assertEquals(setOf(OperationKind.Query), setOf(descriptors.getValue("skills.list").kind, descriptors.getValue("skill.get").kind))
+        assertEquals(Retry.Idempotent, descriptors.getValue("skill.save").retry)
+        assertEquals(Retry.Never, descriptors.getValue("skill.delete").retry)
+        val errors = listOf(SkillError.NoAgent(AgentId("x")), SkillError.NoSkill("x"), SkillError.NotInScope("x", "shared"), SkillError.Invalid("x"))
+        assertEquals(setOf(WireErrorCode.NotFound, WireErrorCode.InvalidParams), errors.map { it.code }.toSet())
+        assertTrue(errors.all { it.code in SkillError.descriptor.codes })
+    }
+
+    test("MCP management is for management, apps for Devices, and credentials and sign-ins are marked") {
+        assertEquals(
+            listOf("mcp.list", "mcp.save", "mcp.remove", "mcp.test", "mcp.login", "mcp.loginComplete", "mcp.logout", "apps.resource", "apps.callTool"),
+            McpOperations.operations.map { it.name },
+        )
+        assertTrue(McpOperations.operations.all { it in Catalog.operations })
+        val descriptors = McpOperations.operations.associateBy { it.name }.mapValues { it.value.descriptor }
+        descriptors.values.forEach {
+            assertEquals(ErrorTypeDescriptor("mcp", setOf(WireErrorCode.NotFound, WireErrorCode.Unavailable, WireErrorCode.Conflict, WireErrorCode.InvalidParams)), it.errors, it.name)
+            assertEquals(if (it.name.startsWith("apps.")) setOf(Capability.Device) else setOf(Capability.Management), it.capabilities, it.name)
+        }
+        assertEquals(setOf("mcp.list", "apps.resource"), descriptors.filterValues { it.kind == OperationKind.Query }.keys)
+        assertEquals(
+            mapOf("mcp.save" to Retry.Idempotent, "mcp.remove" to Retry.Never, "mcp.test" to Retry.Idempotent, "mcp.login" to Retry.Never, "mcp.loginComplete" to Retry.Never, "mcp.logout" to Retry.Idempotent, "apps.callTool" to Retry.Never),
+            descriptors.filterValues { it.kind == OperationKind.Command }.mapValues { it.value.retry },
+        )
+        assertEquals(setOf("mcp.save", "mcp.loginComplete"), descriptors.filterValues { it.sensitive }.keys)
+        val errors = listOf(McpError.NoAgent(AgentId("x")), McpError.NoServer("x"), McpError.NoApp, McpError.NotInstalled, McpError.AppsUnavailable, McpError.SignInFailed("x"), McpError.Conflict("x"), McpError.Invalid("x"))
+        assertEquals(setOf(WireErrorCode.NotFound, WireErrorCode.Unavailable, WireErrorCode.Conflict, WireErrorCode.InvalidParams), errors.map { it.code }.toSet())
+        assertTrue(errors.all { it.code in McpError.descriptor.codes })
+        assertEquals("No MCP server 'x' in shared config", McpError.NoServer("x", ConfigScope.Shared).message)
     }
 
     test("tasks and routines are declared in order, Device reads apart from management") {

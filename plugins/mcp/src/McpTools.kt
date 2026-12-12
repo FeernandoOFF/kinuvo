@@ -1,5 +1,6 @@
 package kinuvo.plugins.mcp
 
+import kinuvo.server.plugin.McpConflict
 import kinuvo.server.plugin.rawSchemaSpec
 import kinuvo.server.plugin.modelAlias
 import kinuvo.protocol.plugin.PluginInstanceId
@@ -91,15 +92,15 @@ class McpManager(
         // Picks up removed servers and excluded tools before serving an app, not only on the next run.
         if (servers.isEmpty() || stale()) tools()
         apps.cached(ref)?.let { return it }
-        val server = servers.values.firstOrNull { it.config.instanceId == ref.serverId } ?: error("The MCP server for this app is no longer configured")
+        val server = servers.values.firstOrNull { it.config.instanceId == ref.serverId } ?: throw McpConflict("The MCP server for this app is no longer configured")
         val current = apps.load(server, ref.resourceUri)
-        check(current == ref) { "MCP App resource changed; run the tool again" }
+        if (current != ref) throw McpConflict("MCP App resource changed; run the tool again")
         return apps.get(ref)
     }
 
     suspend fun appTool(ref: McpAppRef, name: String): Tool {
         resource(ref)
-        return appTools[ref.serverId to name] ?: error("Tool '$name' is not available to this MCP App")
+        return appTools[ref.serverId to name] ?: throw McpConflict("Tool '$name' is not available to this MCP App")
     }
 
     private val removeHook = onShutdown { servers.values.forEach { it.destroyNow() } }

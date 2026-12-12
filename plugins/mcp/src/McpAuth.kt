@@ -1,6 +1,7 @@
 package kinuvo.plugins.mcp
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kinuvo.server.plugin.McpSignInRequired
 import kinuvo.server.plugin.sha256
 import co.touchlab.stately.collections.ConcurrentMutableMap
 import co.touchlab.stately.collections.ConcurrentMutableSet
@@ -40,7 +41,7 @@ import kotlin.time.Clock
 private val log = KotlinLogging.logger("kinuvo.mcp.auth")
 
 /** An HTTP MCP server refused Kinuvo until the user signs in. */
-class McpAuthRequired(val server: String, scope: String? = null) : Exception(
+class McpAuthRequired(val server: String, scope: String? = null) : McpSignInRequired(
     "MCP server '$server' needs ${scope?.let { "more access ($it); sign in again" } ?: "sign-in"}: run `kinuvo mcp login $server` or sign in from Settings → MCP servers"
 )
 

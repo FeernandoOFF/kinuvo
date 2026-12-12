@@ -109,33 +109,33 @@ class ConfigRepository(internal val connection: ConnectedServer) : ServerBound {
         state.update { it - agentId }
     }
 
-    suspend fun skill(agentId: AgentId, name: String, scope: ConfigScope?) = call { it.call(Api.Skill, SkillParams(agentId, name, scope)) }
+    suspend fun skill(agentId: AgentId, name: String, scope: ConfigScope?) = call { it.call(SkillOperations.Get, SkillParams(agentId, name, scope)) }
 
-    suspend fun saveSkill(params: SaveSkillParams): SkillInfo = connection.run { call { it.call(Api.SaveSkill, params) }.also { loadSkills(params.agentId) } }
+    suspend fun saveSkill(params: SaveSkillParams): SkillInfo = connection.run { call { it.call(SkillOperations.Save, params) }.also { loadSkills(params.agentId) } }
 
     suspend fun deleteSkill(params: SkillParams) = connection.run {
-        call { it.call(Api.DeleteSkill, params) }
+        call { it.call(SkillOperations.Delete, params) }
         loadSkills(params.agentId)
     }
 
-    suspend fun saveMcp(params: SaveMcpParams): McpServerInfo = connection.run { call { it.call(Api.SaveMcp, params) }.also { loadMcp(params.agentId) } }
+    suspend fun saveMcp(params: SaveMcpParams): McpServerInfo = connection.run { call { it.call(McpOperations.Save, params) }.also { loadMcp(params.agentId) } }
 
     suspend fun removeMcp(params: McpParams) = connection.run {
-        call { it.call(Api.RemoveMcp, params) }
+        call { it.call(McpOperations.Remove, params) }
         loadMcp(params.agentId)
     }
 
-    suspend fun testMcp(params: McpParams) = connection.run { call { it.call(Api.TestMcp, params) }.also { if (it.needsLogin) loadMcp(params.agentId) } }
+    suspend fun testMcp(params: McpParams) = connection.run { call { it.call(McpOperations.Test, params) }.also { if (it.needsLogin) loadMcp(params.agentId) } }
 
-    suspend fun loginMcp(params: McpLoginParams) = call { it.call(Api.LoginMcp, params) }
+    suspend fun loginMcp(params: McpLoginParams) = call { it.call(McpOperations.Login, params) }
 
     suspend fun completeMcpLogin(agentId: AgentId, callbackUrl: String) = connection.run {
-        call { it.call(Api.CompleteMcpLogin, McpLoginCompleteParams(callbackUrl)) }
+        call { it.call(McpOperations.LoginComplete, McpLoginCompleteParams(callbackUrl)) }
         loadMcp(agentId)
     }
 
     suspend fun logoutMcp(params: McpParams) = connection.run {
-        call { it.call(Api.LogoutMcp, params) }
+        call { it.call(McpOperations.Logout, params) }
         loadMcp(params.agentId)
     }
 
@@ -173,13 +173,13 @@ class ConfigRepository(internal val connection: ConnectedServer) : ServerBound {
     suspend fun refreshSecrets() = call { it.call(SecretOperations.Refresh, Unit) }
 
     private suspend fun loadSkills(agentId: AgentId) {
-        catching { call { it.call(Api.Skills, AgentRef(agentId)) } }.onSuccess { s -> edit(agentId) { it.copy(skills = s) } }
+        catching { call { it.call(SkillOperations.List, AgentRef(agentId)) } }.onSuccess { s -> edit(agentId) { it.copy(skills = s) } }
     }
 
-    suspend fun mcpServers(agentId: AgentId) = call { it.call(Api.McpServers, AgentRef(agentId)) }
+    suspend fun mcpServers(agentId: AgentId) = call { it.call(McpOperations.List, AgentRef(agentId)) }
 
     private suspend fun loadMcp(agentId: AgentId) {
-        catching { call { it.call(Api.McpServers, AgentRef(agentId)) } }.onSuccess { m -> edit(agentId) { it.copy(mcp = m) } }
+        catching { call { it.call(McpOperations.List, AgentRef(agentId)) } }.onSuccess { m -> edit(agentId) { it.copy(mcp = m) } }
     }
 
     private fun revise(agentId: AgentId): Long = ((revisions[agentId] ?: 0) + 1).also { revisions[agentId] = it }

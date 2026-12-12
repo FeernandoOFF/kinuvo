@@ -47,11 +47,6 @@ sealed class AgentError(override val code: String, override val message: String)
     data class Running(val id: AgentId) : AgentError(WireErrorCode.Conflict, "Agent '$id' has an active run; stop it first")
 }
 
-sealed class SkillError(override val code: String, override val message: String) : ServerError {
-    data class NotFound(val name: String) : SkillError(WireErrorCode.NotFound, "No skill '$name'")
-    data class NotInScope(val name: String, val scope: String) : SkillError(WireErrorCode.NotFound, "No skill '$name' in $scope skills")
-}
-
 sealed class SessionError(override val code: String, override val message: String) : ServerError {
     data class NotFound(val id: SessionId) : SessionError(WireErrorCode.NotFound, "No session '$id'")
     data class NotOfAgent(val id: SessionId, val agentId: AgentId) : SessionError(WireErrorCode.NotFound, "No session '$id' for agent '$agentId'")

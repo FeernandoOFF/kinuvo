@@ -60,7 +60,7 @@ internal class RuntimeFixture(plugins: List<ServerPlugin> = emptyList(), private
         override suspend fun content(skill: Skill): String = error("No Skills")
         override suspend fun resources(skill: Skill, limit: Int) = emptyList<String>()
         override suspend fun readFile(skill: Skill, path: String): String = error("No Skills")
-        override suspend fun save(agent: Agent, scope: ConfigScope, name: String, content: String, files: Map<String, String>) = error("No Skills")
+        override suspend fun save(agent: Agent, scope: ConfigScope, name: String, content: String, files: Map<String, String>) { require(name != "bad") { "Invalid skill name 'bad'" }; error("No Skills") }
         override suspend fun exists(agent: Agent, scope: ConfigScope, name: String) = false
         override suspend fun delete(agent: Agent, scope: ConfigScope, name: String) = false
     }

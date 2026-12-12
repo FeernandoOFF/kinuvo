@@ -1,5 +1,6 @@
 package kinuvo.plugins.mcp
 
+import kinuvo.server.plugin.McpInvalid
 import kinuvo.server.plugin.readTextOrNull
 import kinuvo.server.plugin.writeAtomically
 import kinuvo.protocol.agent.ConfigScope
@@ -127,7 +128,7 @@ suspend fun testMcp(server: McpServerInfo, expand: suspend (String) -> String, a
 /** Starts an OAuth sign-in to [server], its values expanded by [expand], for [owner]; returns the URL to open. */
 suspend fun loginMcp(server: McpServerInfo, auth: McpAuth, signInScope: String, redirect: McpRedirect, owner: McpParams, expand: suspend (String) -> String): String {
     val config = McpConfig.parse(server.name, McpFiles.entry(server), signInScope, expand) as? McpServerConfig.Http
-        ?: error("Only HTTP MCP servers sign in; '${server.name}' runs a command")
+        ?: throw McpInvalid("Only HTTP MCP servers sign in; '${server.name}' runs a command")
     return auth.begin(config, redirect, owner)
 }
 
