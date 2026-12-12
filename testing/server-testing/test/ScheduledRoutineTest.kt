@@ -38,10 +38,13 @@ val ScheduledRoutineTest by testSuite(testConfig = TestConfig.testScope(false)) 
                 assertTrue(server.prompts.inputs.isEmpty(), "must not fire a minute early")
                 advanceTimeBy(2.minutes)
                 runCurrent()
+                settleUntil({ runCurrent() }) { server.prompts.inputs.isNotEmpty() }
                 val sent = server.prompts.inputs.single()
                 assertIs<RunKind.Routine>(sent.kind)
                 val agent = server.harness.store.agents().single { it.id == AgentId("work") }
-                val routine = server.harness.routines.list(agent).single { it.name == "Build check" }
+                suspend fun routine() = server.harness.routines.list(agent).single { it.name == "Build check" }
+                settleUntil({ runCurrent() }) { routine().lastStatus == RunStatus.Ok }
+                val routine = routine()
                 assertEquals(RunStatus.Ok, routine.lastStatus)
                 assertEquals(false, routine.enabled)
             } finally { server.stop() }

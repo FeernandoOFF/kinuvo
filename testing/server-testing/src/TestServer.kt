@@ -224,3 +224,12 @@ private class DelayedExecutor(private val inner: PromptExecutor, private val del
     override suspend fun moderate(prompt: Prompt, model: LLModel): ModerationResult = inner.moderate(prompt, model)
     override fun close() = inner.close()
 }
+
+/** Lets the database's real threads finish while virtual time stands still: runs [pump] until [condition] holds. */
+suspend fun settleUntil(pump: () -> Unit = {}, condition: suspend () -> Boolean) {
+    repeat(500) {
+        if (condition()) return
+        pump()
+        withContext(Dispatchers.Default) { delay(10) }
+    }
+}
