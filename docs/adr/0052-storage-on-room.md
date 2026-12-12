@@ -68,6 +68,14 @@ State is about twenty files. Readers load whole JSONL transcripts, truncation re
 - The Session store imports as one store (`sessions`). Sources are archived under `archive/sessions/<agent>/`; an archive that fails verification fails start and keeps the sources. A deleted hidden Session also deletes its archived copy.
 - Catch-up and history still decode a Session's whole log; range queries are future work.
 
+## Inbox and bindings decisions
+
+- `inbox_record` and `execution_binding` each store one row per Session, keyed by Session id, with the host's encoded record as an opaque JSON `body` column alongside a structured `agent_id`. Storage cannot import `core`'s `InboxRecord`/`ExecutionRecovery` types (module layering), so these tables mirror the old sidecar files exactly: storage persists bytes, `core` owns the serialization, same as `SessionLogStore` already does for protocol-level entries.
+- `InboxJournal` and `ExecutionRecoveryStore` are `suspend` interfaces now, since every Room write goes through a suspend transaction. `RunInbox`'s fast in-memory lock stays a synchronous `Lock`; only the outer lock serializing journalled writes became a `kotlinx.coroutines.sync.Mutex`.
+- `ExecutionCoordinator` no longer loads its records at construction (that call is now suspend, and its constructor isn't); it starts empty and relies on its existing `reload()`, which `ServerRuntime.start()` already called before `recover()`.
+- Each store (`inbox`, `execution`) imports its legacy sidecars in one transaction with its own import receipt, then archives sources by copy, verify, delete, exactly like `SessionImport`. The old sidecar corruption/identity-mismatch/duplicate-file detection that lived in the file-based `ExecutionStorage.load()` has no replacement: Room enforces one row per Session id, so that class of corruption doesn't recur the same way, and a row whose body fails to decode now surfaces as a decode error rather than a silently skipped sidecar.
+- **Known gap against "Inbox settlement" above:** a claim's ack and its durable outcome (the logged input, a `queued_message_failed` Notice, or an external acceptance) still land in two separate transactions — one against the inbox table, one against the Session log — not the single transaction the decision describes. This was true of the file-based sidecars too and is unchanged by this step; closing it needs the inbox write and the log append to share a transaction, which is follow-up work, not part of this cutover.
+
 ## Consequences
 
 Reads become range queries. Built-in delivery loses its double-delivery window; external delivery is as safe as the adapter. An export omitting discarded entries replaces plain-text transcripts.
@@ -76,7 +84,7 @@ Reads become range queries. Built-in delivery loses its double-delivery window; 
 
 1. **Room bring-up.** The database, schema export, the migration test and in-memory tests; no data yet.
 2. **Session log cutover** (done). The log, projections, tombstones and Session import; delete the file and memory Session stores.
-3. **Inbox and bindings cutover.** Settlement and imports; delete the sidecars and fakes.
+3. **Inbox and bindings cutover** (done). Settlement and imports; delete the sidecars and fakes.
 4. **Ownership model.** Users, roles, Devices and capability-scoped token records, before any transport issues scoped credentials (0053).
 5. **Teams.**
 6. **Subscriptions.** Durable subscriptions, the outbox, interaction records, and Notifications as a consumer.
