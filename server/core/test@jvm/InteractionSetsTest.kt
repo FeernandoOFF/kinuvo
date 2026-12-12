@@ -1,5 +1,6 @@
 package kinuvo.server
 
+import kinuvo.protocol.execution.ExecutionOperations
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -70,7 +71,7 @@ val InteractionSetsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val first = server.extra(agent, session.id)
                     val client = server.client(token = server.auth.sessionToken()); client.connect()
                     val ask = server.harness.log.pending(session.id).first { it.id != first.id }
-                    suspend fun respond(id: InteractionId) = client.call(Api.Respond, RespondParams(session.id, id, form))
+                    suspend fun respond(id: InteractionId) = client.call(SessionOperations.Respond, RespondParams(session.id, id, form))
 
                     assertTrue(respond(ask.id))
                     delay(300)
@@ -100,10 +101,10 @@ val InteractionSetsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     untilReady { server.harness.log.pending(session.id).isNotEmpty() }
                     val ask = server.harness.log.pending(session.id).single()
                     val client = server.client(token = server.auth.sessionToken()); client.connect()
-                    assertFails { client.call(Api.Respond, RespondParams(session.id, ask.id, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))) }
-                    assertFails { client.call(Api.Respond, RespondParams(session.id, ask.id, InteractionAnswer.Harness(JsonNull))) }
+                    assertFails { client.call(SessionOperations.Respond, RespondParams(session.id, ask.id, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))) }
+                    assertFails { client.call(SessionOperations.Respond, RespondParams(session.id, ask.id, InteractionAnswer.Harness(JsonNull))) }
                     assertTrue(server.live(agent, session.id).staged.isEmpty())
-                    assertTrue(client.call(Api.Respond, RespondParams(session.id, ask.id, form)))
+                    assertTrue(client.call(SessionOperations.Respond, RespondParams(session.id, ask.id, form)))
                     untilReady { server.replies(agent, session.id).contains("parent done") }
                 }
             }
@@ -208,8 +209,8 @@ val InteractionSetsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val session = server.startSession(agent.id)
                     val open = server.extra(agent, session.id)
                     val client = server.client(token = server.auth.sessionToken()); client.connect()
-                    client.call(Api.Stop, StopParams(session.id))
-                    assertTrue(client.call(Api.Respond, RespondParams(session.id, open.id, form)))
+                    client.call(ChatOperations.Stop, StopParams(session.id))
+                    assertTrue(client.call(SessionOperations.Respond, RespondParams(session.id, open.id, form)))
                     assertEquals(mapOf("ok" to listOf("yes")), open.await())
                 }
             }
@@ -258,10 +259,10 @@ val InteractionSetsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val extra = server.extra(agent, session.id)
                     val waiting = async(Dispatchers.Default) { extra.await(50.milliseconds) }
                     val client = server.client(token = server.auth.sessionToken()); client.connect()
-                    assertTrue(client.call(Api.Respond, RespondParams(session.id, extra.id, form)))
+                    assertTrue(client.call(SessionOperations.Respond, RespondParams(session.id, extra.id, form)))
                     delay(300)
                     assertFalse(waiting.isCompleted, "the staged answer outlives the timeout")
-                    assertTrue(client.call(Api.Respond, RespondParams(session.id, ask.id, form)))
+                    assertTrue(client.call(SessionOperations.Respond, RespondParams(session.id, ask.id, form)))
                     assertEquals(mapOf("ok" to listOf("yes")), waiting.await())
                 }
             }
@@ -287,11 +288,11 @@ val InteractionSetsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val session = server.startSession(agent.id, "hold")
                     untilReady { server.harness.log.pending(session.id).isNotEmpty() }
                     val client = server.client(token = server.auth.sessionToken()); client.connect()
-                    client.call(Api.Send, SendParams(agent.id, session.id, "second"))
+                    client.call(ChatOperations.Send, SendParams(agent.id, session.id, "second"))
                     delay(300)
                     assertEquals(listOf("second"), server.live(agent, session.id).queued.map { it.text })
                     val ask = server.harness.log.pending(session.id).single()
-                    assertTrue(client.call(Api.Respond, RespondParams(session.id, ask.id, form)))
+                    assertTrue(client.call(SessionOperations.Respond, RespondParams(session.id, ask.id, form)))
                     untilReady { server.harness.store.entries(agent.id, session.id).filterIsInstance<SessionEntry.UserMessage>().size == 2 }
                     assertEquals(listOf("hold", "second"), server.harness.store.entries(agent.id, session.id).filterIsInstance<SessionEntry.UserMessage>().map { it.text })
                 }
@@ -311,7 +312,7 @@ val InteractionSetsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     fun reports() = runBlocking { server.harness.store.entries(agent.id, parent.id).filterIsInstance<SessionEntry.ToolReport>() }
                     assertTrue(reports().isEmpty())
                     val client = server.client(token = server.auth.sessionToken()); client.connect()
-                    assertTrue(client.call(Api.Respond, RespondParams(parent.id, open.id, form)))
+                    assertTrue(client.call(SessionOperations.Respond, RespondParams(parent.id, open.id, form)))
                     open.await()
                     open.close()
                     server.harness.log.publish(agent.id, parent.id, AgentEvent.InteractionResolved(open.id))
@@ -338,7 +339,7 @@ val InteractionSetsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertEquals(setOf(ask.id), server.live(first, member).staged)
                     assertFalse(server.replies(first, member).contains("first done"))
                     assertFalse(client.call(TeamOperations.Respond, TeamRespondParams(team.id, ask.id, form)))
-                    assertTrue(client.call(Api.Respond, RespondParams(member, extra.id, form)))
+                    assertTrue(client.call(SessionOperations.Respond, RespondParams(member, extra.id, form)))
                     untilReady { server.replies(first, member).contains("first done") }
                 }
             }
@@ -350,26 +351,26 @@ val InteractionSetsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 TestServer.start(harnesses = listOf(harness), scenario = { externalAgent(harness, "ext", "External") }).use { server ->
                     val session = server.startSession(AgentId("ext"), "Start")
                     val client = server.client(token = server.auth.sessionToken()); client.connect()
-                    suspend fun snapshot() = client.call(Api.ExecutionSnapshot, ExecutionRef(session.id.value))
+                    suspend fun snapshot() = client.call(ExecutionOperations.Snapshot, ExecutionRef(session.id.value))
                     untilReady { snapshot().pending.size == 2 }
                     val (a, b) = snapshot().pending.map { it.id }
                     val answer = InteractionAnswer.Questions(emptyMap())
-                    assertTrue(client.call(Api.Respond, RespondParams(session.id, a, answer)))
+                    assertTrue(client.call(SessionOperations.Respond, RespondParams(session.id, a, answer)))
                     delay(300)
                     assertEquals(2, snapshot().pending.size)
-                    assertFalse(client.call(Api.Respond, RespondParams(session.id, a, answer)), "duplicate")
-                    assertTrue(client.call(Api.Respond, RespondParams(session.id, b, answer)))
+                    assertFalse(client.call(SessionOperations.Respond, RespondParams(session.id, a, answer)), "duplicate")
+                    assertTrue(client.call(SessionOperations.Respond, RespondParams(session.id, b, answer)))
                     untilReady { snapshot().phase == ExecutionPhase.Idle }
                     assertTrue(snapshot().pending.isEmpty())
 
-                    client.call(Api.Send, SendParams(AgentId("ext"), session.id, "again"))
+                    client.call(ChatOperations.Send, SendParams(AgentId("ext"), session.id, "again"))
                     untilReady { snapshot().pending.size == 2 }
                     val (c, d) = snapshot().pending.map { it.id }
-                    assertTrue(client.call(Api.Respond, RespondParams(session.id, c, answer)))
-                    client.call(Api.Stop, StopParams(session.id))
+                    assertTrue(client.call(SessionOperations.Respond, RespondParams(session.id, c, answer)))
+                    client.call(ChatOperations.Stop, StopParams(session.id))
                     untilReady { snapshot().pending.isEmpty() }
-                    assertFalse(client.call(Api.Respond, RespondParams(session.id, d, answer)), "after stop d")
-                    assertFalse(client.call(Api.Respond, RespondParams(session.id, c, answer)), "after stop c")
+                    assertFalse(client.call(SessionOperations.Respond, RespondParams(session.id, d, answer)), "after stop d")
+                    assertFalse(client.call(SessionOperations.Respond, RespondParams(session.id, c, answer)), "after stop c")
                 }
             }
         }
@@ -380,13 +381,13 @@ val InteractionSetsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 TestServer.start(harnesses = listOf(harness), scenario = { externalAgent(harness, "ext", "External") }).use { server ->
                     val session = server.startSession(AgentId("ext"), "Start")
                     val client = server.client(token = server.auth.sessionToken()); client.connect()
-                    suspend fun snapshot() = client.call(Api.ExecutionSnapshot, ExecutionRef(session.id.value))
+                    suspend fun snapshot() = client.call(ExecutionOperations.Snapshot, ExecutionRef(session.id.value))
                     untilReady { snapshot().pending.size == 2 }
                     val ids = snapshot().pending.map { it.id }
-                    client.call(Api.CloseExecution, ExecutionRef(session.id.value))
+                    client.call(ExecutionOperations.Close, ExecutionRef(session.id.value))
                     assertEquals(ExecutionPhase.Lost, snapshot().phase)
                     assertTrue(snapshot().pending.isEmpty())
-                    ids.forEach { assertFalse(client.call(Api.Respond, RespondParams(session.id, it, InteractionAnswer.Questions(emptyMap())))) }
+                    ids.forEach { assertFalse(client.call(SessionOperations.Respond, RespondParams(session.id, it, InteractionAnswer.Questions(emptyMap())))) }
                 }
             }
         }

@@ -48,8 +48,8 @@ private class Source(val server: TestServer, val directory: java.io.File, val ho
         val gate = snapshots
         val routes = object : Routes by table {
             override suspend fun dispatch(call: Call, request: Frame.Request): Frame.Response {
-                if (request.method == Api.RemoteExecution.name) {
-                    val input = ProtocolJson.decodeFromJsonElement(Api.RemoteExecution.params, request.params)
+                if (request.method == ExecutionOperations.CallRemote.name) {
+                    val input = ProtocolJson.decodeFromJsonElement(ExecutionOperations.CallRemote.params, request.params)
                     if (input.action == "send") sends += input.text
                     if (input.action == "snapshot") gate.before()
                     val response = table.dispatch(call, request)
@@ -65,7 +65,7 @@ private class Source(val server: TestServer, val directory: java.io.File, val ho
         runtime.start(schedule = false)
         url = "ws://127.0.0.1:${listener.start("127.0.0.1", emptyList())}/ws"
         manager = KinuvoClient(url, "manager", pairingCode = auth.pairing(false, true)!!.code).also { it.connect() }
-        token = manager.call(Api.GrantExecution, ExposureGrant("link", setOf(AgentId("src"))))
+        token = manager.call(ExecutionOperations.Grant, ExposureGrant("link", setOf(AgentId("src"))))
     }
 
     override fun close() { runCatching { manager.close() }; runBlocking { listener.stop(); runtime.close() }; server.close(); directory.deleteRecursively() }
@@ -98,7 +98,7 @@ private class Receiving(val scope: CoroutineScope, laneSink: HarnessSink? = null
 }
 
 private suspend fun Source.finished(session: SessionId, runs: Int) = withTimeout(10_000) {
-    while (manager.call(Api.History, HistoryParams(AgentId("src"), session, 100)).count { it.entry is SessionEntry.RunEnded } < runs) delay(20)
+    while (manager.call(SessionOperations.History, HistoryParams(AgentId("src"), session, 100)).count { it.entry is SessionEntry.RunEnded } < runs) delay(20)
 }
 
 private suspend fun source(script: kinuvo.testing.harness.ModelScript.() -> Unit = {}): Source {
@@ -139,7 +139,7 @@ val RemotePortedTest by testSuite(testConfig = TestConfig.testScope(false)) {
         val session = src.open(receiving)
         try {
             val sessionId = SessionId(receiving.binding.state.snapshot().externalSessionId!!)
-            src.manager.call(Api.Send, SendParams(AgentId("src"), sessionId, "hello"))
+            src.manager.call(ChatOperations.Send, SendParams(AgentId("src"), sessionId, "hello"))
             receiving.until { events -> events.any { it is HarnessEvent.TurnTerminal } }
             val lane = receiving.lane()
             assertEquals(HarnessEvent.TurnStarted(null), lane.first())
@@ -177,7 +177,7 @@ val RemotePortedTest by testSuite(testConfig = TestConfig.testScope(false)) {
         val receiving = Receiving(scope)
         val session = src.open(receiving)
         try {
-            src.manager.call(Api.RevokeExecution, ExecutionRef("link"))
+            src.manager.call(ExecutionOperations.Revoke, ExecutionRef("link"))
             receiving.until { events -> events.any { it is HarnessEvent.Lost } }
             delay(500)
             val lane = receiving.lane()
@@ -194,7 +194,7 @@ val RemotePortedTest by testSuite(testConfig = TestConfig.testScope(false)) {
         receiving.failOn = { if (it is AgentEvent.ExecutionPhaseChanged && it.phase == ExecutionPhase.Lost) IllegalStateException("sink failed") else null }
         val session = src.open(receiving)
         try {
-            src.manager.call(Api.RevokeExecution, ExecutionRef("link"))
+            src.manager.call(ExecutionOperations.Revoke, ExecutionRef("link"))
             receiving.until { events -> events.any { it is HarnessEvent.Lost } }
             delay(300)
             assertEquals(1, receiving.lane().count { it is HarnessEvent.Lost })
@@ -360,7 +360,7 @@ val RemotePortedTest by testSuite(testConfig = TestConfig.testScope(false)) {
             val pause = CompletableDeferred<Unit>()
             src.snapshots.pause = pause
             delay(400)
-            src.manager.call(Api.Send, SendParams(AgentId("src"), sessionId, "hello"))
+            src.manager.call(ChatOperations.Send, SendParams(AgentId("src"), sessionId, "hello"))
             src.finished(sessionId, 1)
             pause.complete(Unit)
             receiving.until { events -> events.any { it is HarnessEvent.TurnTerminal } }

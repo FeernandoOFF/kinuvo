@@ -142,25 +142,25 @@ val McpAcpTest by testSuite(testConfig = TestConfig.testScope(false)) {
         )
         try {
             val client = server.client(token = server.auth.sessionToken()).also { it.connect() }
-            client.call(Api.SaveHarnessConnection, HarnessConnection("acp", "ACP", ExecutionConnection.Acp(listOf("/usr/bin/env", "python3", script.toString()))))
+            client.call(ExecutionOperations.SaveConnection, HarnessConnection("acp", "ACP", ExecutionConnection.Acp(listOf("/usr/bin/env", "python3", script.toString()))))
             val agent = AgentId("external")
-            client.call(Api.RegisterExternalAgent, AgentRegistration(agent, "External", "acp", cwd = directory.toString()))
+            client.call(ExecutionOperations.SaveAgent, AgentRegistration(agent, "External", "acp", cwd = directory.toString()))
             client.call(AgentOperations.Update, UpdateAgentParams(agent, identity = "IDENTITY_SENTINEL", soul = "SOUL_SENTINEL"))
             val details = client.call(AgentOperations.Get, AgentRef(agent))
             assertEquals("IDENTITY_SENTINEL", details.identity)
             assertEquals("SOUL_SENTINEL", details.soul)
             server.harness.docs.write(agent, AgentDoc.Memory, "MEMORY_SENTINEL")
             server.harness.docs.write(agent, AgentDoc.UserNotes, "USER_NOTES_SENTINEL")
-            val session = client.call(Api.CreateSession, AgentRef(agent))
-            val tools = client.call(Api.Capabilities, CapabilitiesParams(agent, session.id)).tools
+            val session = client.call(SessionOperations.Create, AgentRef(agent))
+            val tools = client.call(SessionOperations.Capabilities, CapabilitiesParams(agent, session.id)).tools
             val deploy = tools.single { it.id == "deploy" }
             assertEquals(Support.Supported, deploy.state.support)
             client.call(AgentOperations.SaveServerRules, TrustRules(deny = DenyRules(tools = listOf(requireNotNull(deploy.identity).key))))
-            assertEquals(Authorization.Denied, client.call(Api.Capabilities, CapabilitiesParams(agent, session.id)).tools.single { it.id == "deploy" }.state.authorization)
+            assertEquals(Authorization.Denied, client.call(SessionOperations.Capabilities, CapabilitiesParams(agent, session.id)).tools.single { it.id == "deploy" }.state.authorization)
             client.call(AgentOperations.SaveServerRules, TrustRules())
-            client.call(Api.Subscribe, SubscribeParams(agent, session.id))
+            client.call(SessionOperations.Subscribe, SubscribeParams(agent, session.id))
             suspend fun phase(expected: ExecutionPhase) = withTimeout(10000) {
-                while (client.call(Api.ExecutionSnapshot, ExecutionRef(session.id.value)).phase != expected) delay(10)
+                while (client.call(ExecutionOperations.Snapshot, ExecutionRef(session.id.value)).phase != expected) delay(10)
             }
             suspend fun pending(): PendingInteraction.Approval = withTimeout(10000) {
                 while (true) {
@@ -170,14 +170,14 @@ val McpAcpTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 error("unreachable")
             }
             repeat(2) {
-                client.call(Api.Send, SendParams(agent, session.id, "deploy"))
+                client.call(ChatOperations.Send, SendParams(agent, session.id, "deploy"))
                 val approval = pending()
                 val answer = if (it == 0) InteractionAnswer.Approval(ApprovalDecision.AllowOnce)
                     else InteractionAnswer.Harness(buildJsonObject { put("optionId", "allow_once") })
-                assertTrue(client.call(Api.Respond, RespondParams(session.id, approval.id, answer)))
+                assertTrue(client.call(SessionOperations.Respond, RespondParams(session.id, approval.id, answer)))
                 phase(ExecutionPhase.Idle)
             }
-            client.call(Api.Send, SendParams(agent, session.id, "questions"))
+            client.call(ChatOperations.Send, SendParams(agent, session.id, "questions"))
             val questions = withTimeout(10000) {
                 while (true) {
                     server.harness.log.pending(session.id).filterIsInstance<PendingInteraction.Questions>().firstOrNull()?.let { return@withTimeout it }
@@ -185,53 +185,53 @@ val McpAcpTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 }
                 error("unreachable")
             }
-            assertTrue(client.call(Api.Respond, RespondParams(session.id, questions.id, InteractionAnswer.Questions(mapOf("answer" to listOf("yes"))))))
+            assertTrue(client.call(SessionOperations.Respond, RespondParams(session.id, questions.id, InteractionAnswer.Questions(mapOf("answer" to listOf("yes"))))))
             phase(ExecutionPhase.Idle)
             assertTrue(server.harness.log.pending(session.id).isEmpty())
-            client.call(Api.Send, SendParams(agent, session.id, "private"))
+            client.call(ChatOperations.Send, SendParams(agent, session.id, "private"))
             val privateQuestion = withTimeout(10000) {
                 while (true) {
-                    client.call(Api.ExecutionSnapshot, ExecutionRef(session.id.value)).pending.filterIsInstance<PendingInteraction.HarnessApproval>().firstOrNull()?.let { return@withTimeout it }
+                    client.call(ExecutionOperations.Snapshot, ExecutionRef(session.id.value)).pending.filterIsInstance<PendingInteraction.HarnessApproval>().firstOrNull()?.let { return@withTimeout it }
                     delay(10)
                 }
                 error("unreachable")
             }
-            assertTrue(client.call(Api.Respond, RespondParams(session.id, privateQuestion.id, InteractionAnswer.Harness(buildJsonObject { put("optionId", "yes") }))))
+            assertTrue(client.call(SessionOperations.Respond, RespondParams(session.id, privateQuestion.id, InteractionAnswer.Harness(buildJsonObject { put("optionId", "yes") }))))
             phase(ExecutionPhase.Idle)
-            client.call(Api.ConfigureSession, ConfigureSessionParams(agent, session.id, SessionSettings(approvals = "full")))
-            client.call(Api.Send, SendParams(agent, session.id, "private"))
+            client.call(SessionOperations.Configure, ConfigureSessionParams(agent, session.id, SessionSettings(approvals = "full")))
+            client.call(ChatOperations.Send, SendParams(agent, session.id, "private"))
             phase(ExecutionPhase.Idle)
             // Full tolerance never grants a lasting permission; a harness offering only that still asks.
-            client.call(Api.Send, SendParams(agent, session.id, "private always"))
+            client.call(ChatOperations.Send, SendParams(agent, session.id, "private always"))
             val always = withTimeout(10000) {
                 while (true) {
-                    client.call(Api.ExecutionSnapshot, ExecutionRef(session.id.value)).pending.filterIsInstance<PendingInteraction.HarnessApproval>().firstOrNull()?.let { return@withTimeout it }
+                    client.call(ExecutionOperations.Snapshot, ExecutionRef(session.id.value)).pending.filterIsInstance<PendingInteraction.HarnessApproval>().firstOrNull()?.let { return@withTimeout it }
                     delay(10)
                 }
                 error("unreachable")
             }
-            assertTrue(client.call(Api.Respond, RespondParams(session.id, always.id, InteractionAnswer.Harness(buildJsonObject { put("optionId", "yes") }))))
+            assertTrue(client.call(SessionOperations.Respond, RespondParams(session.id, always.id, InteractionAnswer.Harness(buildJsonObject { put("optionId", "yes") }))))
             phase(ExecutionPhase.Idle)
-            client.call(Api.ConfigureSession, ConfigureSessionParams(agent, session.id, SessionSettings()))
-            val history = client.call(Api.History, HistoryParams(agent, session.id, 100)).map { it.entry }
+            client.call(SessionOperations.Configure, ConfigureSessionParams(agent, session.id, SessionSettings()))
+            val history = client.call(SessionOperations.History, HistoryParams(agent, session.id, 100)).map { it.entry }
             val userMessages = history.filterIsInstance<SessionEntry.UserMessage>()
             assertEquals(listOf("deploy", "deploy", "private", "private", "private always", "questions"), userMessages.map { it.text }.sorted())
             val results = history.filterIsInstance<SessionEntry.ToolResult>().filter { it.output == "deployed" }
             assertEquals(2, results.size)
             results.forEach { assertEquals(listOf("screen.png", "report.txt"), it.attachments.map { attachment -> attachment.name }) }
-            client.call(Api.Send, SendParams(agent, session.id, "cancel"))
+            client.call(ChatOperations.Send, SendParams(agent, session.id, "cancel"))
             val cancelled = pending()
-            client.call(Api.Stop, StopParams(session.id))
+            client.call(ChatOperations.Stop, StopParams(session.id))
             phase(ExecutionPhase.Idle)
             assertTrue(server.harness.log.pending(session.id).none { it.id == cancelled.id })
-            assertTrue(client.call(Api.ExecutionSnapshot, ExecutionRef(session.id.value)).pending.none { it.id == cancelled.id })
+            assertTrue(client.call(ExecutionOperations.Snapshot, ExecutionRef(session.id.value)).pending.none { it.id == cancelled.id })
             assertFalse(server.harness.approvals.respond(cancelled.id, ApprovalDecision.AllowOnce))
-            client.call(Api.Send, SendParams(agent, session.id, "disconnect"))
+            client.call(ChatOperations.Send, SendParams(agent, session.id, "disconnect"))
             phase(ExecutionPhase.Lost)
-            client.call(Api.ResumeExecution, ExecutionRef(session.id.value))
-            client.call(Api.Send, SendParams(agent, session.id, "resume"))
+            client.call(ExecutionOperations.Resume, ExecutionRef(session.id.value))
+            client.call(ChatOperations.Send, SendParams(agent, session.id, "resume"))
             val approval = pending()
-            assertTrue(client.call(Api.Respond, RespondParams(session.id, approval.id, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))))
+            assertTrue(client.call(SessionOperations.Respond, RespondParams(session.id, approval.id, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))))
             phase(ExecutionPhase.Idle)
         } finally {
             server.stop(); listener.stop()

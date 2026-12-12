@@ -1,5 +1,6 @@
 package kinuvo.server
 
+import kinuvo.protocol.execution.ExecutionOperations
 import kinuvo.protocol.agent.AgentError
 import kinuvo.protocol.agent.AgentOperations
 import arrow.core.raise.either
@@ -19,6 +20,7 @@ import kinuvo.protocol.approval.TrustRules
 import kinuvo.protocol.tool.ToolNames
 import kinuvo.protocol.connection.*
 import kinuvo.protocol.device.*
+import kinuvo.protocol.execution.ExecutionRef
 import kinuvo.protocol.push.PushParams
 import kinuvo.protocol.push.PushSubscription
 import kinuvo.protocol.service.SaveServiceParams
@@ -28,10 +30,13 @@ import kinuvo.protocol.service.ServiceRef
 import kinuvo.protocol.service.ServiceSettings
 import kinuvo.protocol.service.TestServiceParams
 import kinuvo.protocol.execution.ExposureGrant
+import kinuvo.protocol.execution.JoinRemoteLink
+import kinuvo.protocol.execution.SaveRemoteLink
 import kinuvo.protocol.execution.RemoteExecutionCall
 import kinuvo.server.execution.RemoteLinks
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kinuvo.protocol.secret.BrowseSecretsParams
@@ -92,6 +97,27 @@ import kinuvo.protocol.mcp.McpParams
 import kinuvo.protocol.mcp.McpServerInfo
 import kinuvo.protocol.mcp.McpTestResult
 import kinuvo.protocol.mcp.SaveMcpParams
+import kinuvo.protocol.approval.ApprovalDecision
+import kinuvo.protocol.approval.InteractionAnswer
+import kinuvo.protocol.approval.InteractionId
+import kinuvo.protocol.approval.RespondParams
+import kinuvo.protocol.capability.CapabilitiesParams
+import kinuvo.protocol.reflection.ReviewReflectionParams
+import kinuvo.protocol.session.CancelQueuedParams
+import kinuvo.protocol.session.ChatOperations
+import kinuvo.protocol.session.ConfigureSessionParams
+import kinuvo.protocol.session.HistoryParams
+import kinuvo.protocol.session.SendParams
+import kinuvo.protocol.session.SessionError
+import kinuvo.protocol.session.SessionOperations
+import kinuvo.protocol.session.SessionParams
+import kinuvo.protocol.session.SessionSettings
+import kinuvo.protocol.session.SessionsParams
+import kinuvo.protocol.session.SetHarnessOptionParams
+import kinuvo.protocol.session.StopParams
+import kinuvo.protocol.session.SubscribeParams
+import kinuvo.protocol.session.UnsubscribeParams
+import kinuvo.protocol.session.UpdateSessionParams
 import kinuvo.protocol.session.SessionId
 import kinuvo.protocol.session.ToolCallId
 import kinuvo.protocol.skill.SaveSkillParams
@@ -120,6 +146,11 @@ import kinuvo.server.plugin.TaskChange
 import kinuvo.server.plugin.TaskList
 import kinuvo.protocol.artifact.ArtifactFileRef
 import kinuvo.protocol.artifact.ArtifactOperations
+import kinuvo.protocol.session.AttachmentOperations
+import kinuvo.protocol.session.AttachmentRef
+import kinuvo.protocol.session.UploadAttachmentParams
+import kinuvo.protocol.surface.SurfaceImageParams
+import kinuvo.protocol.surface.SurfaceOperations
 import kinuvo.protocol.voice.LiveCallParams
 import kinuvo.protocol.voice.SynthesizeParams
 import kinuvo.protocol.voice.TranscribeParams
@@ -320,19 +351,19 @@ val WireErrorsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertTrue(ask(DeviceOperations.Presence, presence).ok)
                     assertTrue(ask(KnowledgeOperations.Changes, KnowledgeChangesParams()).ok)
                     assertEquals(management, ask(KnowledgeOperations.Settings, Unit).error)
-                    assertEquals(unknown(Api.RemoteExecution), ask(Api.RemoteExecution, remote).error)
+                    assertEquals(unknown(ExecutionOperations.CallRemote), ask(ExecutionOperations.CallRemote, remote).error)
                     assertEquals(management, ask(nope, Unit).error)
                 }
                 answers(management = true) { ask ->
                     assertTrue(ask(DeviceOperations.Presence, presence).ok)
                     assertTrue(ask(KnowledgeOperations.Settings, Unit).ok)
                     assertEquals(WireError(WireErrorCode.NotFound, "No change 'missing'"), ask(KnowledgeOperations.Undo, KnowledgeChangeRef("missing")).error)
-                    assertEquals(unknown(Api.RemoteExecution), ask(Api.RemoteExecution, remote).error)
+                    assertEquals(unknown(ExecutionOperations.CallRemote), ask(ExecutionOperations.CallRemote, remote).error)
                     assertEquals(unknown(nope), ask(nope, Unit).error)
                 }
                 answers(management = false, link = true) { ask ->
                     assertTrue(ask(DeviceOperations.Presence, presence).ok)
-                    assertTrue(ask(Api.RemoteExecution, remote).ok)
+                    assertTrue(ask(ExecutionOperations.CallRemote, remote).ok)
                     assertEquals(restricted, ask(KnowledgeOperations.Changes, KnowledgeChangesParams()).error)
                     assertEquals(restricted, ask(KnowledgeOperations.Settings, Unit).error)
                     assertEquals(restricted, ask(nope, Unit).error)
@@ -392,10 +423,37 @@ val WireErrorsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertEquals(WireError(WireErrorCode.Unavailable, "Browser is unavailable on this Server"), ask(ScreenOperations.List, BrowserOwner(AgentId("test"))).error)
                     assertEquals(WireError(WireErrorCode.Unavailable, "Browser is unavailable on this Server"), ask(ScreenOperations.Control, ScreenControlRequest(browser, 0, true)).error)
                     assertEquals(WireErrorCode.InvalidParams, ask(ScreenOperations.Control, ScreenControlRequest(ScreenRef("other", "x"), 0, true)).error?.code)
-                    assertTrue(ask(Api.SaveHarnessConnection, HarnessConnection("harness", "Harness", ExecutionConnection.Acp(listOf("agent")))).ok)
-                    val registered = ask(Api.RegisterExternalAgent, AgentRegistration(AgentId("managed"), "Managed", "harness", cwd = "/work", remoteAgentId = "test"))
+                    assertTrue(ask(ExecutionOperations.SaveConnection, HarnessConnection("harness", "Harness", ExecutionConnection.Acp(listOf("agent")))).ok)
+                    val registered = ask(ExecutionOperations.SaveAgent, AgentRegistration(AgentId("managed"), "Managed", "harness", cwd = "/work", remoteAgentId = "test"))
                     assertTrue(registered.ok, registered.error.toString())
                     assertEquals(WireError(WireErrorCode.Unavailable, "Browser is managed by this Agent's harness and isn't available in Kinuvo"), ask(ScreenOperations.List, BrowserOwner(AgentId("managed"))).error)
+                }
+            }
+        }
+
+        test("declared execution errors reach the client with their code and message") {
+            with(it) {
+                answers(management = true) { ask ->
+                    val unknown = WireError(WireErrorCode.NotFound, "Unknown Session")
+                    assertEquals(unknown, ask(ExecutionOperations.Snapshot, ExecutionRef("nope")).error)
+                    assertEquals(unknown, ask(ExecutionOperations.Resume, ExecutionRef("nope")).error)
+                    assertEquals(unknown, ask(ExecutionOperations.Close, ExecutionRef("nope")).error)
+                    assertEquals(WireError(WireErrorCode.NotFound, "Link code not found"), ask(ExecutionOperations.Invite, ExecutionRef("nope")).error)
+                    assertEquals(WireErrorCode.InvalidParams, ask(ExecutionOperations.Grant, ExposureGrant("code", emptySet())).error?.code)
+                    assertEquals(WireErrorCode.InvalidParams, ask(ExecutionOperations.SaveConnection, HarnessConnection("harness", "Harness", ExecutionConnection.Acp(emptyList()))).error?.code)
+                    assertEquals(WireError(WireErrorCode.Unavailable, "The built-in harness is not configurable"), ask(ExecutionOperations.SaveConnection, HarnessConnection("harness", "Harness", ExecutionConnection.BuiltIn)).error)
+                    assertEquals(WireError(WireErrorCode.InvalidParams, "Unknown execution connection"), ask(ExecutionOperations.SaveAgent, AgentRegistration(AgentId("managed"), "Managed", "nope", cwd = "/work")).error)
+                    assertEquals(WireErrorCode.InvalidParams, ask(ExecutionOperations.SaveRemote, SaveRemoteLink("source", "ws://127.0.0.1/ws", " ")).error?.code)
+                    val noRemote = WireError(WireErrorCode.Unavailable, "Remote Servers unavailable")
+                    assertEquals(noRemote, ask(ExecutionOperations.DiscoverRemote, ExecutionRef("source")).error)
+                    assertEquals(noRemote, ask(ExecutionOperations.JoinRemote, JoinRemoteLink("source", "invite")).error)
+                    assertTrue(ask(ExecutionOperations.Catalog, Unit).ok)
+                    assertTrue(ask(ExecutionOperations.Grants, Unit).ok)
+                }
+                answers(management = false) { ask ->
+                    assertEquals(WireErrorReason.Management, ask(ExecutionOperations.Catalog, Unit).error?.reason)
+                    assertEquals(WireErrorReason.Management, ask(ExecutionOperations.Grant, ExposureGrant("code", emptySet())).error?.reason)
+                    assertEquals(WireError(WireErrorCode.NotFound, "Unknown Session"), ask(ExecutionOperations.Snapshot, ExecutionRef("nope")).error)
                 }
             }
         }
@@ -677,6 +735,51 @@ val WireErrorsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             }
         }
 
+        test("session and chat operations send each declared code, and gate by capability") {
+            with(it) {
+                val agent = AgentId("test")
+                val nobody = AgentId("nobody")
+                val session = SessionId("ghost")
+                answers(management = false) { ask ->
+                    assertTrue(ask(SessionOperations.List, SessionsParams(agent)).ok)
+                    assertTrue(ask(SessionOperations.History, HistoryParams(agent, session, 0)).ok)
+                    assertTrue(ask(SessionOperations.Unsubscribe, UnsubscribeParams(session)).ok)
+                    assertTrue(ask(ChatOperations.Stop, StopParams(session)).ok)
+                    assertEquals(WireError(WireErrorCode.NotFound, "No agent 'nobody'"), ask(SessionOperations.Capabilities, CapabilitiesParams(nobody)).error)
+                    assertEquals(WireError(WireErrorCode.NotFound, "No agent 'nobody'"), ask(SessionOperations.Create, AgentRef(nobody)).error)
+                    assertEquals(WireError(WireErrorCode.NotFound, "No session 'ghost'"), ask(SessionOperations.Update, UpdateSessionParams(agent, session, title = "x")).error)
+                    assertEquals(WireError(WireErrorCode.NotFound, "No agent 'nobody'"), ask(ChatOperations.Send, SendParams(nobody, text = "hi")).error)
+                    assertEquals(WireError(WireErrorCode.InvalidParams, "Add a message or attachment"), ask(ChatOperations.Send, SendParams(agent, text = " ")).error)
+                    assertEquals(WireError(WireErrorCode.NotFound, "No session 'ghost' for agent 'test'"), ask(ChatOperations.Send, SendParams(agent, session, "hi")).error)
+                    assertEquals(WireError(WireErrorCode.InvalidParams, "Session does not belong to this Agent"), ask(ChatOperations.CancelQueued, CancelQueuedParams(agent, session, "m")).error)
+                    val approval = RespondParams(session, InteractionId("a"), InteractionAnswer.Approval(ApprovalDecision.AllowOnce))
+                    assertEquals(WireErrorReason.Management, ask(SessionOperations.Respond, approval).error?.reason)
+                    assertEquals(WireError(WireErrorCode.Forbidden, "This action requires management access", buildJsonObject { put("reason", WireErrorReason.Management) }), ask(SessionOperations.Respond, approval).error)
+                    listOf(
+                        ask(SessionOperations.Configure, ConfigureSessionParams(agent, session, SessionSettings())),
+                        ask(SessionOperations.SetHarnessOption, SetHarnessOptionParams(agent, session, "c", "o", "v")),
+                        ask(SessionOperations.ReviewReflection, ReviewReflectionParams(agent, session, "p", true)),
+                    ).forEach { response -> assertEquals(WireErrorReason.Management, response.error?.reason) }
+                }
+                answers(management = true) { ask ->
+                    assertEquals(WireError(WireErrorCode.NotFound, "No agent 'nobody'"), ask(SessionOperations.Configure, ConfigureSessionParams(nobody, session, SessionSettings())).error)
+                    assertEquals(WireError(WireErrorCode.NotFound, "No session 'ghost'"), ask(SessionOperations.Configure, ConfigureSessionParams(agent, session, SessionSettings())).error)
+                    assertEquals(WireError(WireErrorCode.NotFound, "No session 'ghost'"), ask(SessionOperations.SetHarnessOption, SetHarnessOptionParams(agent, session, "c", "o", "v")).error)
+                    assertEquals(WireError(WireErrorCode.NotFound, "No agent 'nobody'"), ask(SessionOperations.ReviewReflection, ReviewReflectionParams(nobody, session, "p", true)).error)
+                    assertEquals(WireErrorCode.Conflict, ask(SessionOperations.ReviewReflection, ReviewReflectionParams(agent, session, "p", true)).error?.code)
+                    assertTrue(ask(SessionOperations.Respond, RespondParams(session, InteractionId("a"), InteractionAnswer.Approval(ApprovalDecision.AllowOnce))).ok)
+                    val created = ask(SessionOperations.Create, AgentRef(agent))
+                    assertTrue(created.ok)
+                    assertTrue(ask(SessionOperations.Subscribe, SubscribeParams(agent, SessionId(created.payload.jsonObject["id"]!!.jsonPrimitive.content))).ok)
+                }
+                answers(management = true, link = true) { ask ->
+                    assertEquals(WireError(WireErrorCode.Forbidden, "Execution link does not allow this operation"), ask(ChatOperations.Send, SendParams(agent, text = "hi")).error)
+                }
+                assertEquals(setOf(Retry.Never), listOf(SessionOperations.Create, ChatOperations.Send).map { it.retry }.toSet())
+                assertTrue(SessionError.Invalid("x").code in SessionError.descriptor.codes)
+            }
+        }
+
         test("declared voice errors reach the client with their code and message") {
             with(it) {
                 answers(management = true) { ask ->
@@ -692,6 +795,17 @@ val WireErrorsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertEquals(WireError(WireErrorCode.Conflict, "A download is already active"), ask(VoiceOperations.Download, "whisper-tiny").error)
                     assertEquals(WireError(WireErrorCode.InvalidParams, "Download this model first"), ask(VoiceOperations.Select, VoiceSelection(VoiceModelKind.Transcription, "whisper-tiny")).error)
                     assertEquals(WireError(WireErrorCode.InvalidParams, "Unsupported language"), ask(VoiceOperations.Language, "xx").error)
+                }
+            }
+        }
+
+        test("declared attachment and surface errors reach the client with their code and message") {
+            with(it) {
+                answers(management = false) { ask ->
+                    assertEquals(WireError(WireErrorCode.InvalidParams, "Unsupported file type: note.xyz"), ask(AttachmentOperations.Upload, UploadAttachmentParams("note.xyz", "AA==")).error)
+                    assertEquals(WireError(WireErrorCode.NotFound, "Attachment is no longer available"), ask(AttachmentOperations.Get, AttachmentRef("00000000-0000-0000-0000-000000000000")).error)
+                    assertEquals(WireError(WireErrorCode.NotFound, "Attachment is no longer available"), ask(AttachmentOperations.Get, AttachmentRef("nope")).error)
+                    assertEquals(WireError(WireErrorCode.InvalidParams, "Use an HTTP(S) image URL without credentials"), ask(SurfaceOperations.Image, SurfaceImageParams("https://user:pw@example.com/a.png")).error)
                 }
             }
         }

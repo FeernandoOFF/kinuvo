@@ -24,7 +24,6 @@ import kinuvo.protocol.service.*
 import kinuvo.protocol.session.*
 import kinuvo.protocol.surface.*
 import kinuvo.protocol.usage.*
-import kinuvo.protocol.surface.SurfaceImage as SurfaceImageResult
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -119,11 +118,7 @@ object Api {
     val BrowserCommand = Method("browser.command", kinuvo.protocol.browser.BrowserCommand.serializer(), BrowserFrame.serializer().nullable)
     val BrowserChanged = EventType("browser.changed", BrowserOwner.serializer())
 
-    val Capabilities = Method("session.capabilities", CapabilitiesParams.serializer(), SessionCapabilities.serializer())
     val CapabilitiesChanged = EventType("capabilities.changed", Unit.serializer())
-    val UploadAttachment = Method("attachments.upload", UploadAttachmentParams.serializer(), kinuvo.protocol.session.Attachment.serializer())
-    val SurfaceImage = Method("surfaces.image", SurfaceImageParams.serializer(), SurfaceImageResult.serializer())
-    val Attachment = Method("attachments.get", AttachmentRef.serializer(), AttachmentData.serializer())
     /** Sent by the Server to a Device that lets Agents control it; answered in the background too. */
     val ComputerAct = Method("computer.act", ComputerRequest.serializer(), ComputerResult.serializer())
     val Computers = Method("computers.list", Unit.serializer(), ListSerializer(ComputerInfo.serializer()))
@@ -133,43 +128,9 @@ object Api {
     val ComputerInput = Method("computer.input", ComputerInputParams.serializer(), ComputerFrame.serializer())
     val Takeover = Method("computer.takeover", TakeoverParams.serializer(), ComputerFrame.serializer())
     val Connect = Method("connect", ConnectParams.serializer(), ConnectResult.serializer())
-    val SurfaceCatalogs = Method("surfaces.catalogs", SurfaceCatalogsParams.serializer(), Unit.serializer())
-    val Sessions = Method("sessions.list", SessionsParams.serializer(), SessionPage.serializer())
-    val Subscribe = Method("session.subscribe", SubscribeParams.serializer(), Unit.serializer())
-    val Unsubscribe = Method("session.unsubscribe", UnsubscribeParams.serializer(), Unit.serializer())
-    val History = Method("session.history", HistoryParams.serializer(), ListSerializer(SessionChange.Entry.serializer()))
-    val Session = Method("session.get", SessionParams.serializer(), SessionInfo.serializer())
-    val CreateSession = Method("session.create", AgentRef.serializer(), SessionInfo.serializer())
-    val ConfigureSession = Method("session.configure", ConfigureSessionParams.serializer(), SessionInfo.serializer())
-    val SetHarnessOption = Method("session.setHarnessOption", SetHarnessOptionParams.serializer(), SessionInfo.serializer())
-    val UpdateSession = Method("session.update", UpdateSessionParams.serializer(), SessionInfo.serializer())
-    val Send = Method("chat.send", SendParams.serializer(), SendResult.serializer())
-    val CancelQueued = Method("chat.cancelQueued", CancelQueuedParams.serializer(), Unit.serializer())
-    val Stop = Method("chat.stop", StopParams.serializer(), Unit.serializer())
-    val ReviewReflection = Method("reflection.review", ReviewReflectionParams.serializer(), Unit.serializer())
-    val Respond = Method("session.respond", RespondParams.serializer(), Boolean.serializer())
 
-    val ProbeHarnessConnection = Method("execution.connection.check", HarnessConnection.serializer(), ExecutionProbe.serializer())
     val ExecutionCatalogChanged = EventType("execution.catalog.changed", kinuvo.protocol.execution.ExecutionCatalog.serializer())
-    val ResumeExecution = Method("execution.resume", ExecutionRef.serializer(), kinuvo.protocol.execution.ExecutionSnapshot.serializer())
-    val CloseExecution = Method("execution.close", ExecutionRef.serializer(), Unit.serializer())
-    val ExecutionSnapshot = Method("execution.snapshot", ExecutionRef.serializer(), kinuvo.protocol.execution.ExecutionSnapshot.serializer())
     val ExecutionChanged = EventType("execution.changed", kinuvo.protocol.execution.ExecutionSnapshot.serializer())
-    val SaveRemoteLink = Method("execution.remote.save", kinuvo.protocol.execution.SaveRemoteLink.serializer(), Unit.serializer())
-    val GrantExecution = Method("execution.exposure.grant", ExposureGrant.serializer(), String.serializer())
-    /** A private-tunnel invite for the link code [ExecutionRef.id]; fails when the tunnel is off. */
-    val InviteExecution = Method("execution.exposure.invite", ExecutionRef.serializer(), ExposureInvite.serializer())
-    /** Links a Server by the private-tunnel invite its Share Agents showed. */
-    val JoinRemote = Method("execution.remote.join", JoinRemoteLink.serializer(), Unit.serializer())
-    val ExecutionGrants = Method("execution.exposure.list", Unit.serializer(), ListSerializer(ExposureGrant.serializer()))
-    val RevokeExecution = Method("execution.exposure.revoke", ExecutionRef.serializer(), Unit.serializer())
-    val RemoteExecution = Method("execution.remote.call", RemoteExecutionCall.serializer(), RemoteExecutionResult.serializer())
-    val DiscoverRemote = Method("execution.remote.discover", ExecutionRef.serializer(), RemoteExecutionResult.serializer())
-    val ExecutionCatalog = Method("execution.catalog", Unit.serializer(), kinuvo.protocol.execution.ExecutionCatalog.serializer())
-    val SaveHarnessConnection = Method("execution.connection.save", HarnessConnection.serializer(), HarnessConnectionStatus.serializer())
-    val DeleteHarnessConnection = Method("execution.connection.delete", ExecutionRef.serializer(), Unit.serializer())
-    val RegisterExternalAgent = Method("execution.agent.save", AgentRegistration.serializer(), AgentRegistration.serializer())
-    val UnregisterExternalAgent = Method("execution.agent.delete", ExecutionRef.serializer(), Unit.serializer())
 
     val Update = EventType("session.update", SessionUpdate.serializer())
     /** A Session was created, renamed or changed status; sent to every client. */

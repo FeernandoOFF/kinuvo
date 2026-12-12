@@ -148,7 +148,7 @@ val ServerSecurityTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertFalse(ordinary.connect().management)
                     assertTrue(ordinary.call(AgentOperations.List, Unit).isNotEmpty())
                     assertFails { ordinary.call(DeviceOperations.Pairing, PairingParams(management = true)) }
-                    assertFails { ordinary.call(Api.Respond, RespondParams(SessionId("missing"), InteractionId("missing"), InteractionAnswer.Approval(ApprovalDecision.AllowOnce))) }
+                    assertFails { ordinary.call(SessionOperations.Respond, RespondParams(SessionId("missing"), InteractionId("missing"), InteractionAnswer.Approval(ApprovalDecision.AllowOnce))) }
                     assertFails { ordinary.call(ProviderOperations.Login, ProviderRef("codex")) }
                     assertFails { ordinary.call(ProviderOperations.SignIn, ProviderSignInParams("codex", "http://127.0.0.1:1455/auth/callback")) }
                     assertFails { ordinary.call(ProviderOperations.SignInCancel, ProviderRef("codex")) }
@@ -176,14 +176,14 @@ val ServerSecurityTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val approval = harness.approvals.register()
                     harness.log.publish(agent.id, session, AgentEvent.InteractionRequested(PendingInteraction.Approval(approval.id, ToolCallId("call"), "shell", "{}")))
                     val harnessAnswer = InteractionAnswer.Harness(kotlinx.serialization.json.JsonObject(mapOf("optionId" to kotlinx.serialization.json.JsonPrimitive("allow_once"))))
-                    assertFails { ordinary.call(Api.Respond, RespondParams(session, approval.id, harnessAnswer)) }
-                    assertFails { ordinary.call(Api.Respond, RespondParams(session, approval.id, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))) }
-                    assertTrue(owner.call(Api.Respond, RespondParams(session, approval.id, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))))
+                    assertFails { ordinary.call(SessionOperations.Respond, RespondParams(session, approval.id, harnessAnswer)) }
+                    assertFails { ordinary.call(SessionOperations.Respond, RespondParams(session, approval.id, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))) }
+                    assertTrue(owner.call(SessionOperations.Respond, RespondParams(session, approval.id, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))))
                     approval.close()
 
                     val form = harness.questions.register()
                     harness.log.publish(agent.id, session, AgentEvent.InteractionRequested(PendingInteraction.Questions(form.id, ToolCallId("ask"), "Which?", emptyList())))
-                    assertTrue(ordinary.call(Api.Respond, RespondParams(session, form.id, InteractionAnswer.Questions(null))))
+                    assertTrue(ordinary.call(SessionOperations.Respond, RespondParams(session, form.id, InteractionAnswer.Questions(null))))
                     form.close()
                 } finally { ordinary?.close(); owner.close(); server.stop() }
             }

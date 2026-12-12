@@ -197,7 +197,7 @@ val LiveCallRpcTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val serving = launch { server.serve(device.connection) }
                     try {
                         device.call(Api.Connect, ConnectParams("test"))
-                        val session = device.call(Api.CreateSession, AgentRef(AgentId("external")))
+                        val session = device.call(SessionOperations.Create, AgentRef(AgentId("external")))
                         val answer = device.call(VoiceOperations.CallStart, LiveCallParams(AgentId("external"), session.id, "offer"))
                         device.call(VoiceOperations.CallPeer, LivePeerParams(answer.callId, LivePeerState.Connecting))
                         assertEquals("run", calls.call.sent.receive())
@@ -276,7 +276,7 @@ val LiveCallRpcTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val serving = launch { server.serve(device.connection) }
                     try {
                         device.call(Api.Connect, ConnectParams("test"))
-                        val session = device.call(Api.CreateSession, AgentRef(AgentId("external")))
+                        val session = device.call(SessionOperations.Create, AgentRef(AgentId("external")))
                         val answer = device.call(VoiceOperations.CallStart, LiveCallParams(AgentId("external"), session.id, "offer"))
                         device.call(VoiceOperations.CallPeer, LivePeerParams(answer.callId, LivePeerState.Connecting))
                         assertEquals("run", calls.call.sent.receive())

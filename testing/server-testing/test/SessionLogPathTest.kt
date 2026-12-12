@@ -39,16 +39,16 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 private suspend fun KinuvoClient.history(agent: AgentId, session: SessionId) =
-    call(Api.History, HistoryParams(agent, session, 100)).map { it.entry }
+    call(SessionOperations.History, HistoryParams(agent, session, 100)).map { it.entry }
 
 private val customModes = ExecutionCapabilities(cancel = true, questions = true, approvals = true,
     options = listOf(HarnessConfigOption("mode", "Mode", HarnessOptionCategory.MODE, listOf("ask", "yolo").map { HarnessOptionValue(it, it) })))
 
 /** Runs [first] in a loose custom-harness mode. */
 private suspend fun KinuvoClient.looseRun(agent: AgentId, session: SessionId, first: String = "First question") {
-    call(Api.ConfigureSession, ConfigureSessionParams(agent, session, SessionSettings(approvals = "full")))
-    call(Api.SetHarnessOption, SetHarnessOptionParams(agent, session, "fake", "mode", "yolo"))
-    awaitValue("the earlier run to end", 5.seconds) { runCatching { call(Api.Send, SendParams(agent, session, first)) }.getOrNull() }
+    call(SessionOperations.Configure, ConfigureSessionParams(agent, session, SessionSettings(approvals = "full")))
+    call(SessionOperations.SetHarnessOption, SetHarnessOptionParams(agent, session, "fake", "mode", "yolo"))
+    awaitValue("the earlier run to end", 5.seconds) { runCatching { call(ChatOperations.Send, SendParams(agent, session, first)) }.getOrNull() }
 }
 
 /** Runs [first] in a loose custom-harness mode to completion, then lowers the Risk tolerance so the mode is dropped. */
@@ -59,7 +59,7 @@ private suspend fun KinuvoClient.looseRunThenLower(agent: AgentId, session: Sess
 
 private suspend fun KinuvoClient.lower(agent: AgentId, session: SessionId) {
     val lowered = awaitValue("the run to end and the tolerance to lower", 5.seconds) {
-        runCatching { call(Api.ConfigureSession, ConfigureSessionParams(agent, session, SessionSettings(approvals = "default"))) }.getOrNull()
+        runCatching { call(SessionOperations.Configure, ConfigureSessionParams(agent, session, SessionSettings(approvals = "default"))) }.getOrNull()
     }
     assertEquals(null, lowered.settings.harnessOptions["fake"]?.get("mode"))
 }
@@ -67,7 +67,7 @@ private suspend fun KinuvoClient.lower(agent: AgentId, session: SessionId) {
 /** Sends [text] and returns what the harness's latest native session was prompted with. */
 private suspend fun KinuvoClient.promptedWith(harness: FakeHarness, agent: AgentId, session: SessionId, text: String): String {
     val before = harness.sessions.sumOf { it.prompts.size }
-    awaitValue("the earlier run to end", 5.seconds) { runCatching { call(Api.Send, SendParams(agent, session, text)) }.getOrNull() }
+    awaitValue("the earlier run to end", 5.seconds) { runCatching { call(ChatOperations.Send, SendParams(agent, session, text)) }.getOrNull() }
     awaitCondition("the prompt", 5.seconds) { harness.sessions.sumOf { it.prompts.size } > before }
     return harness.sessions.last().prompts.last().text
 }
@@ -76,7 +76,7 @@ private fun assertHandoff(prompt: String, last: String = "Second") {
     assertTrue(prompt.startsWith("<kinuvo_handoff") && "new session of the same harness" in prompt && "First question" in prompt && prompt.endsWith(last), prompt)
 }
 
-private suspend fun KinuvoClient.phase(session: SessionId) = call(Api.ExecutionSnapshot, ExecutionRef(session.value)).phase
+private suspend fun KinuvoClient.phase(session: SessionId) = call(ExecutionOperations.Snapshot, ExecutionRef(session.value)).phase
 
 private val dropping: suspend FakeExternalSession.(String) -> Unit = { prompt -> if (prompt.endsWith("Drop")) { say("Partial"); disconnect() } else reply("Done") }
 
@@ -90,15 +90,15 @@ val SessionLogPathTest by testSuite(testConfig = TestConfig.testScope(false)) {
             withContext(Dispatchers.Default) {
                 val agent = AgentId("default")
                 val client = server.client().also { it.connect() }
-                val session = client.call(Api.CreateSession, AgentRef(agent))
-                client.call(Api.Send, SendParams(agent, session.id, "please run it"))
+                val session = client.call(SessionOperations.Create, AgentRef(agent))
+                client.call(ChatOperations.Send, SendParams(agent, session.id, "please run it"))
                 val request = awaitValue("an approval", 5.seconds) { server.harness.log.pending(session.id).firstOrNull() }
-                assertFailsWith<Exception> { client.call(Api.Respond, RespondParams(session.id, request.id, InteractionAnswer.Questions(emptyMap()))) }
+                assertFailsWith<Exception> { client.call(SessionOperations.Respond, RespondParams(session.id, request.id, InteractionAnswer.Questions(emptyMap()))) }
                 assertTrue(client.history(agent, session.id).none { it is SessionEntry.InteractionResolved })
-                val answers = (1..3).map { async { client.call(Api.Respond, RespondParams(session.id, request.id, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))) } }.awaitAll()
+                val answers = (1..3).map { async { client.call(SessionOperations.Respond, RespondParams(session.id, request.id, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))) } }.awaitAll()
                 assertEquals(1, answers.count { it })
                 awaitCondition("the run to end", 5.seconds) { client.history(agent, session.id).any { it is SessionEntry.RunEnded } }
-                assertFalse(client.call(Api.Respond, RespondParams(session.id, request.id, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))))
+                assertFalse(client.call(SessionOperations.Respond, RespondParams(session.id, request.id, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))))
                 val entries = client.history(agent, session.id)
                 val started = entries.filterIsInstance<SessionEntry.RunStarted>().single()
                 assertEquals("kinuvo", started.connectionId)
@@ -128,8 +128,8 @@ val SessionLogPathTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val agent = AgentId("ext")
                 val session = server.startSession(agent, "Start")
                 val client = server.client().also { it.connect() }
-                val pending = awaitValue("a pending request", 5.seconds) { client.call(Api.ExecutionSnapshot, ExecutionRef(session.id.value)).pending.firstOrNull() }
-                assertTrue(client.call(Api.Respond, RespondParams(session.id, pending.id, InteractionAnswer.Questions(emptyMap()))))
+                val pending = awaitValue("a pending request", 5.seconds) { client.call(ExecutionOperations.Snapshot, ExecutionRef(session.id.value)).pending.firstOrNull() }
+                assertTrue(client.call(SessionOperations.Respond, RespondParams(session.id, pending.id, InteractionAnswer.Questions(emptyMap()))))
                 awaitCondition("the run to end", 5.seconds) { client.history(agent, session.id).any { it is SessionEntry.RunEnded } }
                 val entries = client.history(agent, session.id)
                 val started = entries.filterIsInstance<SessionEntry.RunStarted>().single()
@@ -150,8 +150,8 @@ val SessionLogPathTest by testSuite(testConfig = TestConfig.testScope(false)) {
             withContext(Dispatchers.Default) {
                 val agent = AgentId("default")
                 val modern = server.client().also { it.connect() }
-                val session = modern.call(Api.CreateSession, AgentRef(agent))
-                modern.call(Api.Send, SendParams(agent, session.id, "Hello"))
+                val session = modern.call(SessionOperations.Create, AgentRef(agent))
+                modern.call(ChatOperations.Send, SendParams(agent, session.id, "Hello"))
                 awaitCondition("the run to end", 5.seconds) { modern.history(agent, session.id).any { it is SessionEntry.RunEnded } }
                 val current = modern.history(agent, session.id)
 
@@ -162,7 +162,7 @@ val SessionLogPathTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 }
                 val connect = ConnectParams("legacy", pairingCode = server.pairingCode)
                 assertTrue(request("1", Api.Connect.name, ProtocolJson.encodeToJsonElement(ConnectParams.serializer(), connect)).ok)
-                val page = request("2", Api.History.name, ProtocolJson.encodeToJsonElement(HistoryParams.serializer(), HistoryParams(agent, session.id, 100)))
+                val page = request("2", SessionOperations.History.name, ProtocolJson.encodeToJsonElement(HistoryParams.serializer(), HistoryParams(agent, session.id, 100)))
                 val old = ProtocolJson.decodeFromJsonElement(ListSerializer(SessionChange.Entry.serializer()), page.payload).map { it.entry }
                 assertEquals(current.size, old.size)
                 current.zip(old).forEach { (now, seen) ->
@@ -187,24 +187,24 @@ val SessionLogPathTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val session = server.startSession(agent)
                 val client = server.client().also { it.connect() }
                 val device = server.client("phone").also { it.connect() }
-                assertFailsWith<Exception> { device.call(Api.SetHarnessOption, SetHarnessOptionParams(agent, session.id, "fake", "effort", "high")) }
+                assertFailsWith<Exception> { device.call(SessionOperations.SetHarnessOption, SetHarnessOptionParams(agent, session.id, "fake", "effort", "high")) }
 
-                val saved = client.call(Api.SetHarnessOption, SetHarnessOptionParams(agent, session.id, "fake", "effort", "high"))
+                val saved = client.call(SessionOperations.SetHarnessOption, SetHarnessOptionParams(agent, session.id, "fake", "effort", "high"))
                 assertEquals(mapOf("fake" to mapOf("effort" to "high")), saved.settings.harnessOptions)
                 assertEquals(listOf("effort" to "high"), harness.sessions.single().options)
-                assertFailsWith<Exception> { client.call(Api.SetHarnessOption, SetHarnessOptionParams(agent, session.id, "fake", "effort", "broken")) }
-                assertEquals("high", client.call(Api.Session, SessionParams(agent, session.id)).settings.harnessOptions["fake"]?.get("effort"))
-                assertFailsWith<Exception> { client.call(Api.SetHarnessOption, SetHarnessOptionParams(agent, session.id, "fake", "effort", "yolo")) }
-                assertFailsWith<Exception> { client.call(Api.SetHarnessOption, SetHarnessOptionParams(agent, session.id, "fake", "mode", "plan")) }
-                client.call(Api.Send, SendParams(agent, session.id, "Go"))
+                assertFailsWith<Exception> { client.call(SessionOperations.SetHarnessOption, SetHarnessOptionParams(agent, session.id, "fake", "effort", "broken")) }
+                assertEquals("high", client.call(SessionOperations.Get, SessionParams(agent, session.id)).settings.harnessOptions["fake"]?.get("effort"))
+                assertFailsWith<Exception> { client.call(SessionOperations.SetHarnessOption, SetHarnessOptionParams(agent, session.id, "fake", "effort", "yolo")) }
+                assertFailsWith<Exception> { client.call(SessionOperations.SetHarnessOption, SetHarnessOptionParams(agent, session.id, "fake", "mode", "plan")) }
+                client.call(ChatOperations.Send, SendParams(agent, session.id, "Go"))
                 awaitCondition("the prompt", 5.seconds) { harness.sessions.single().prompts.isNotEmpty() }
                 assertEquals(mapOf("effort" to "high"), harness.sessions.single().prompts.single().options)
 
-                val chat = client.call(Api.CreateSession, AgentRef(AgentId("default")))
+                val chat = client.call(SessionOperations.Create, AgentRef(AgentId("default")))
                 server.harness.log.append(AgentId("default"), chat.id, SessionEntry.Settings(SessionSettings(connectionId = "fake")))
-                val kept = client.call(Api.ConfigureSession, ConfigureSessionParams(AgentId("default"), chat.id, SessionSettings(model = null)))
+                val kept = client.call(SessionOperations.Configure, ConfigureSessionParams(AgentId("default"), chat.id, SessionSettings(model = null)))
                 assertEquals("fake", kept.settings.connectionId)
-                val cleared = client.call(Api.ConfigureSession, ConfigureSessionParams(AgentId("default"), chat.id, SessionSettings(), clearConnection = true))
+                val cleared = client.call(SessionOperations.Configure, ConfigureSessionParams(AgentId("default"), chat.id, SessionSettings(), clearConnection = true))
                 assertEquals(null, cleared.settings.connectionId)
             }
         }
@@ -220,21 +220,21 @@ val SessionLogPathTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val session = server.startSession(agent)
                 val client = server.client().also { it.connect() }
                 fun option(value: String) = SetHarnessOptionParams(agent, session.id, "claude", "mode", value)
-                client.call(Api.SetHarnessOption, option("plan"))
-                assertFailsWith<Exception> { client.call(Api.SetHarnessOption, option("bypassPermissions")) }
-                client.call(Api.ConfigureSession, ConfigureSessionParams(agent, session.id, SessionSettings(approvals = "full")))
-                client.call(Api.SetHarnessOption, option("bypassPermissions"))
-                val lowered = client.call(Api.ConfigureSession, ConfigureSessionParams(agent, session.id, SessionSettings(approvals = "default")))
+                client.call(SessionOperations.SetHarnessOption, option("plan"))
+                assertFailsWith<Exception> { client.call(SessionOperations.SetHarnessOption, option("bypassPermissions")) }
+                client.call(SessionOperations.Configure, ConfigureSessionParams(agent, session.id, SessionSettings(approvals = "full")))
+                client.call(SessionOperations.SetHarnessOption, option("bypassPermissions"))
+                val lowered = client.call(SessionOperations.Configure, ConfigureSessionParams(agent, session.id, SessionSettings(approvals = "default")))
                 assertEquals("default", lowered.settings.harnessOptions["claude"]?.get("mode"))
                 assertEquals("mode" to "default", harness.sessions.single().options.last())
-                client.call(Api.Send, SendParams(agent, session.id, "Go"))
+                client.call(ChatOperations.Send, SendParams(agent, session.id, "Go"))
                 awaitCondition("the prompt", 5.seconds) { harness.sessions.single().prompts.isNotEmpty() }
                 assertEquals("default", harness.sessions.single().prompts.single().options["mode"])
 
-                client.call(Api.ConfigureSession, ConfigureSessionParams(agent, session.id, SessionSettings(approvals = "relaxed")))
-                client.call(Api.SetHarnessOption, option("acceptEdits"))
+                client.call(SessionOperations.Configure, ConfigureSessionParams(agent, session.id, SessionSettings(approvals = "relaxed")))
+                client.call(SessionOperations.SetHarnessOption, option("acceptEdits"))
                 assertEquals("mode" to "acceptEdits", harness.sessions.single().options.last())
-                val strict = client.call(Api.ConfigureSession, ConfigureSessionParams(agent, session.id, SessionSettings(approvals = "strict")))
+                val strict = client.call(SessionOperations.Configure, ConfigureSessionParams(agent, session.id, SessionSettings(approvals = "strict")))
                 assertEquals("default", strict.settings.harnessOptions["claude"]?.get("mode"))
                 assertEquals("mode" to "default", harness.sessions.single().options.last())
             }
@@ -251,16 +251,16 @@ val SessionLogPathTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val agent = AgentId("ext")
                 val session = server.startSession(agent)
                 val client = server.client().also { it.connect() }
-                client.call(Api.ConfigureSession, ConfigureSessionParams(agent, session.id, SessionSettings(approvals = "full")))
-                client.call(Api.SetHarnessOption, SetHarnessOptionParams(agent, session.id, "fake", "mode", "yolo"))
-                client.call(Api.Send, SendParams(agent, session.id, "Wait"))
-                val pending = awaitValue("the question", 5.seconds) { client.call(Api.ExecutionSnapshot, ExecutionRef(session.id.value)).pending.firstOrNull() }
-                assertFailsWith<Exception> { client.call(Api.ConfigureSession, ConfigureSessionParams(agent, session.id, SessionSettings(approvals = "default"))) }
-                client.call(Api.Respond, RespondParams(session.id, pending.id, InteractionAnswer.Questions(emptyMap())))
+                client.call(SessionOperations.Configure, ConfigureSessionParams(agent, session.id, SessionSettings(approvals = "full")))
+                client.call(SessionOperations.SetHarnessOption, SetHarnessOptionParams(agent, session.id, "fake", "mode", "yolo"))
+                client.call(ChatOperations.Send, SendParams(agent, session.id, "Wait"))
+                val pending = awaitValue("the question", 5.seconds) { client.call(ExecutionOperations.Snapshot, ExecutionRef(session.id.value)).pending.firstOrNull() }
+                assertFailsWith<Exception> { client.call(SessionOperations.Configure, ConfigureSessionParams(agent, session.id, SessionSettings(approvals = "default"))) }
+                client.call(SessionOperations.Respond, RespondParams(session.id, pending.id, InteractionAnswer.Questions(emptyMap())))
 
                 client.looseRunThenLower(agent, session.id)
                 assertEquals(listOf<String?>(null, null), harness.opened)
-                assertEquals("fake-2", client.call(Api.ExecutionSnapshot, ExecutionRef(session.id.value)).externalSessionId)
+                assertEquals("fake-2", client.call(ExecutionOperations.Snapshot, ExecutionRef(session.id.value)).externalSessionId)
                 assertHandoff(client.promptedWith(harness, agent, session.id, "Second"))
                 assertEquals("Third", client.promptedWith(harness, agent, session.id, "Third"))
                 val history = client.history(agent, session.id)
@@ -285,7 +285,7 @@ val SessionLogPathTest by testSuite(testConfig = TestConfig.testScope(false)) {
             TestServer.start(home = home, harnesses = listOf(harness), scenario = { externalAgent(harness, "ext", "External") }).use { server ->
                 withContext(Dispatchers.Default) {
                     val client = server.client().also { it.connect() }
-                    client.call(Api.ResumeExecution, ExecutionRef(session.value))
+                    client.call(ExecutionOperations.Resume, ExecutionRef(session.value))
                     assertFalse("fake-1" in harness.opened, harness.opened.toString())
                     assertHandoff(client.promptedWith(harness, agent, session, "Second"))
                 }
@@ -303,8 +303,8 @@ val SessionLogPathTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val client = server.client().also { it.connect() }
                 harness.failingOpens.set(1)
                 client.looseRunThenLower(agent, session.id)
-                assertEquals(ExecutionPhase.Lost, client.call(Api.ExecutionSnapshot, ExecutionRef(session.id.value)).phase)
-                client.call(Api.ResumeExecution, ExecutionRef(session.id.value))
+                assertEquals(ExecutionPhase.Lost, client.call(ExecutionOperations.Snapshot, ExecutionRef(session.id.value)).phase)
+                client.call(ExecutionOperations.Resume, ExecutionRef(session.id.value))
                 assertEquals(listOf<String?>(null, null, null), harness.opened)
                 assertHandoff(client.promptedWith(harness, agent, session.id, "Second"))
             }
@@ -323,10 +323,10 @@ val SessionLogPathTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val real = server.harness.settingsCommit
                     server.harness.settingsCommit = { a, id, old, new, commit -> real(a, id, old, new) { error("disk full") } }
                     awaitValue("the save to fail", 5.seconds) {
-                        runCatching { client.call(Api.ConfigureSession, ConfigureSessionParams(agent, session, SessionSettings(approvals = "default"))) }
+                        runCatching { client.call(SessionOperations.Configure, ConfigureSessionParams(agent, session, SessionSettings(approvals = "default"))) }
                             .exceptionOrNull()?.takeUnless { "Stop the run" in it.message.orEmpty() }
                     }
-                    assertEquals("yolo", client.call(Api.Session, SessionParams(agent, session)).settings.harnessOptions["fake"]?.get("mode"))
+                    assertEquals("yolo", client.call(SessionOperations.Get, SessionParams(agent, session)).settings.harnessOptions["fake"]?.get("mode"))
                     assertEquals(ExecutionPhase.Lost, client.phase(session))
                     session
                 }
@@ -334,7 +334,7 @@ val SessionLogPathTest by testSuite(testConfig = TestConfig.testScope(false)) {
             TestServer.start(home = home, harnesses = listOf(harness), scenario = { externalAgent(harness, "ext", "External") }).use { server ->
                 withContext(Dispatchers.Default) {
                     val client = server.client().also { it.connect() }
-                    client.call(Api.ResumeExecution, ExecutionRef(session.value))
+                    client.call(ExecutionOperations.Resume, ExecutionRef(session.value))
                     assertEquals(listOf<String?>(null, null), harness.opened)
                     assertTrue(client.promptedWith(harness, agent, session, "Second").startsWith("<kinuvo_handoff"))
                 }
@@ -354,7 +354,7 @@ val SessionLogPathTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 awaitCondition("the drop", 5.seconds) { client.phase(session) == ExecutionPhase.Lost }
                 val gate = CompletableDeferred<Unit>()
                 harness.openGates += gate
-                val resuming = async { client.call(Api.ResumeExecution, ExecutionRef(session.value)) }
+                val resuming = async { client.call(ExecutionOperations.Resume, ExecutionRef(session.value)) }
                 awaitCondition("the resume to be opening", 5.seconds) { harness.opened.size == 2 }
                 assertEquals("fake-1", harness.opened.last())
                 val lowering = async { client.lower(agent, session) }
@@ -363,10 +363,10 @@ val SessionLogPathTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 assertEquals(listOf<String?>(null, "fake-1", null), harness.opened)
                 val fresh = harness.sessions.last()
                 assertEquals(null, fresh.previous)
-                val snapshot = client.call(Api.ExecutionSnapshot, ExecutionRef(session.value))
+                val snapshot = client.call(ExecutionOperations.Snapshot, ExecutionRef(session.value))
                 assertEquals(ExecutionPhase.Idle, snapshot.phase)
                 assertTrue(snapshot.externalSessionId != null && snapshot.externalSessionId != "fake-1")
-                client.call(Api.Send, SendParams(agent, session, "Second"))
+                client.call(ChatOperations.Send, SendParams(agent, session, "Second"))
                 awaitCondition("the prompt", 5.seconds) { fresh.prompts.isNotEmpty() }
                 assertTrue(fresh.prompts.single().text.startsWith("<kinuvo_handoff"))
                 assertTrue(harness.sessions.none { it.previous == "fake-1" && it.prompts.isNotEmpty() })
@@ -391,13 +391,13 @@ val SessionLogPathTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 client.looseRun(agent, session)
                 failing = true
                 awaitValue("the reset to be refused", 5.seconds) {
-                    runCatching { client.call(Api.ConfigureSession, ConfigureSessionParams(agent, session, SessionSettings(approvals = "default"))) }
+                    runCatching { client.call(SessionOperations.Configure, ConfigureSessionParams(agent, session, SessionSettings(approvals = "default"))) }
                         .exceptionOrNull()?.takeUnless { "Stop the run" in it.message.orEmpty() }
                 }
                 failing = false
-                assertEquals("yolo", client.call(Api.Session, SessionParams(agent, session)).settings.harnessOptions["fake"]?.get("mode"))
+                assertEquals("yolo", client.call(SessionOperations.Get, SessionParams(agent, session)).settings.harnessOptions["fake"]?.get("mode"))
                 assertEquals(ExecutionPhase.Lost, client.phase(session))
-                client.call(Api.ResumeExecution, ExecutionRef(session.value))
+                client.call(ExecutionOperations.Resume, ExecutionRef(session.value))
                 assertEquals(ExecutionPhase.Idle, client.phase(session))
             }
         }
@@ -414,7 +414,7 @@ val SessionLogPathTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 client.looseRunThenLower(agent, session)
                 assertHandoff(client.promptedWith(harness, agent, session, "Second Drop"), "Second Drop")
                 awaitCondition("the drop", 5.seconds) { client.phase(session) == ExecutionPhase.Lost }
-                client.call(Api.ResumeExecution, ExecutionRef(session.value))
+                client.call(ExecutionOperations.Resume, ExecutionRef(session.value))
                 assertEquals("After", client.promptedWith(harness, agent, session, "After"))
             }
         }

@@ -16,7 +16,6 @@ import kinuvo.server.Runs
 import kinuvo.server.RunObserver
 import kinuvo.server.SessionLog
 import kinuvo.server.ServerError
-import kinuvo.server.SessionError
 import kinuvo.server.throwing
 import kotlin.concurrent.Volatile
 import kotlin.uuid.Uuid

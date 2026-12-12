@@ -4,7 +4,6 @@ import kinuvo.protocol.agent.AgentError
 import arrow.core.raise.Raise
 import arrow.core.raise.context.raise
 import kinuvo.server.ServerError
-import kinuvo.server.SessionError
 import kinuvo.server.throwing
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kinuvo.harness.Agent

@@ -9,10 +9,8 @@ import kinuvo.protocol.ProtocolVersion
 import kinuvo.protocol.WireError
 import kinuvo.protocol.WireErrorCode
 import kinuvo.protocol.WireErrorReason
-import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.connection.ProtocolRange
 import kinuvo.protocol.operation.OperationError
-import kinuvo.protocol.session.SessionId
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -40,13 +38,6 @@ fun Throwable.toWireError(): WireError = when (this) {
 
 fun Frame.Request.failure(error: ServerError) = Frame.Response(id, ok = false, error = error.toWireError())
 
-sealed class SessionError(override val code: String, override val message: String) : ServerError {
-    data class NotFound(val id: SessionId) : SessionError(WireErrorCode.NotFound, "No session '$id'")
-    data class NotOfAgent(val id: SessionId, val agentId: AgentId) : SessionError(WireErrorCode.NotFound, "No session '$id' for agent '$agentId'")
-    data object Unknown : SessionError(WireErrorCode.NotFound, "Unknown Session")
-    data object CannotResume : SessionError(WireErrorCode.Conflict, "This Session cannot resume")
-}
-
 sealed class BrowserError(override val code: String, override val message: String) : ServerError {
     data object Unavailable : BrowserError(WireErrorCode.Unavailable, "Browser is unavailable on this Server")
     data object Managed : BrowserError(WireErrorCode.Unavailable, "Browser is managed by this Agent's harness and isn't available in Kinuvo")
@@ -58,19 +49,6 @@ sealed class ComputerError(override val code: String, override val message: Stri
     data object UseWatch : ComputerError(WireErrorCode.Unavailable, "Use bounded screens.watch")
     data object UseInput : ComputerError(WireErrorCode.Unavailable, "Use frame-bound screens.input")
     data object UseControl : ComputerError(WireErrorCode.Unavailable, "Use generation-bound screens.control")
-}
-
-sealed class ExecutionError(override val code: String, override val message: String) : ServerError {
-    data object NoRemoteServers : ExecutionError(WireErrorCode.Unavailable, "Remote Servers unavailable")
-    data object ConnectionInUse : ExecutionError(WireErrorCode.Conflict, "Connection has live Sessions")
-    data object AgentInUse : ExecutionError(WireErrorCode.Conflict, "Agent has live Sessions")
-    data object NativeAgentId : ExecutionError(WireErrorCode.Conflict, "Agent ID belongs to a native Agent")
-    data object TunnelOff : ExecutionError(WireErrorCode.Unavailable, "Turn on Tailcat sharing to invite another Server")
-    data object TunnelUnsupported : ExecutionError(WireErrorCode.Unavailable, "This Server cannot link through Tailcat")
-    data object AlreadyLinked : ExecutionError(WireErrorCode.Conflict, "Another Server is already linked through this link code; make the link code again to replace it")
-    data object AccessRevoked : ExecutionError(WireErrorCode.Forbidden, "Remote access revoked")
-    data object NotExposed : ExecutionError(WireErrorCode.Forbidden, "Agent is not exposed")
-    data object NotGranted : ExecutionError(WireErrorCode.Forbidden, "Session does not belong to this execution grant")
 }
 
 /** Who may make a request; a refusal that needs management access says so in its data. */

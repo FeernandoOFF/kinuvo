@@ -1,5 +1,7 @@
 package kinuvo.server
 
+import kinuvo.protocol.session.ChatOperations
+import kinuvo.protocol.session.SessionOperations
 import kinuvo.protocol.device.DeviceOperations
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
@@ -34,17 +36,17 @@ private class SessionInboxTestFixture {
         TestServer.start(script = { reply("Finished") }, scenario = { agent("inbox") }).use { server ->
             withTimeout(15_000) {
                 val desktop = server.client("desktop", server.pairDevice("desktop")).also { it.connect() }
-                val id = desktop.call(Api.CreateSession, AgentRef(agent)).id
-                desktop.call(Api.Subscribe, SubscribeParams(agent, id))
-                val viewed = if (sameSession) id else desktop.call(Api.CreateSession, AgentRef(agent)).id
+                val id = desktop.call(SessionOperations.Create, AgentRef(agent)).id
+                desktop.call(SessionOperations.Subscribe, SubscribeParams(agent, id))
+                val viewed = if (sameSession) id else desktop.call(SessionOperations.Create, AgentRef(agent)).id
                 desktop.call(DeviceOperations.Presence, PresenceParams(active = true, viewing = viewed))
                 val finished = async(start = CoroutineStart.UNDISPATCHED) {
                     desktop.events(Api.Update).first { it.sessionId == id && (it.change as? SessionChange.Run)?.event is AgUiEvent.RunFinished }
                 }
-                desktop.call(Api.Send, SendParams(agent, id, "Start"))
+                desktop.call(ChatOperations.Send, SendParams(agent, id, "Start"))
                 finished.await()
-                if (sameSession) assertFalse(desktop.call(Api.Session, SessionParams(agent, id)).unread)
-                else assertTrue(desktop.call(Api.Session, SessionParams(agent, id)).unread)
+                if (sameSession) assertFalse(desktop.call(SessionOperations.Get, SessionParams(agent, id)).unread)
+                else assertTrue(desktop.call(SessionOperations.Get, SessionParams(agent, id)).unread)
             }
         }
     }
@@ -60,28 +62,28 @@ val SessionInboxTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         val phone = server.client("phone", server.pairDevice("phone")).also { it.connect() }
                         val desktop = server.client("desktop", server.pairDevice("desktop")).also { it.connect() }
                         assertTrue(ServerFeature.SessionInbox in requireNotNull(phone.lastConnect).capabilities.features)
-                        val id = desktop.call(Api.CreateSession, AgentRef(agent)).id
-                        desktop.call(Api.Subscribe, SubscribeParams(agent, id))
+                        val id = desktop.call(SessionOperations.Create, AgentRef(agent)).id
+                        desktop.call(SessionOperations.Subscribe, SubscribeParams(agent, id))
                         val changes = phone.events(Api.SessionChanged)
 
                         val settled = async(start = CoroutineStart.UNDISPATCHED) { changes.first { it.id == id && it.settled } }
-                        desktop.call(Api.UpdateSession, UpdateSessionParams(agent, id, settled = true))
+                        desktop.call(SessionOperations.Update, UpdateSessionParams(agent, id, settled = true))
                         settled.await()
-                        assertTrue(phone.call(Api.Sessions, SessionsParams(agent)).sessions.single().settled)
+                        assertTrue(phone.call(SessionOperations.List, SessionsParams(agent)).sessions.single().settled)
 
                         val started = async(start = CoroutineStart.UNDISPATCHED) { changes.first { it.id == id && it.status == SessionStatus.Running } }
                         val unread = async(start = CoroutineStart.UNDISPATCHED) { changes.first { it.id == id && it.unread } }
-                        desktop.call(Api.Send, SendParams(agent, id, "Start"))
+                        desktop.call(ChatOperations.Send, SendParams(agent, id, "Start"))
                         assertFalse(started.await().settled)
                         assertTrue(unread.await().unread)
-                        assertTrue(phone.call(Api.Sessions, SessionsParams(agent)).sessions.single().unread)
+                        assertTrue(phone.call(SessionOperations.List, SessionsParams(agent)).sessions.single().unread)
 
                         val read = async(start = CoroutineStart.UNDISPATCHED) {
                             desktop.events(Api.SessionChanged).first { it.id == id && !it.unread }
                         }
-                        phone.call(Api.UpdateSession, UpdateSessionParams(agent, id, seen = true))
+                        phone.call(SessionOperations.Update, UpdateSessionParams(agent, id, seen = true))
                         assertFalse(read.await().unread)
-                        assertFalse(desktop.call(Api.Sessions, SessionsParams(agent)).sessions.single().unread)
+                        assertFalse(desktop.call(SessionOperations.List, SessionsParams(agent)).sessions.single().unread)
                     }
                 }
             }
