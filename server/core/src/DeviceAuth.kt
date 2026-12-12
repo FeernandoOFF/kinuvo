@@ -18,8 +18,10 @@ import kinuvo.server.storage.OwnershipSnapshot
 import kinuvo.server.storage.OwnershipStore
 import co.touchlab.stately.concurrency.Lock
 import co.touchlab.stately.concurrency.withLock
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock as withMutex
+import kotlinx.coroutines.withContext
 import kotlin.concurrent.Volatile
 import kotlin.time.Instant
 import kotlin.time.Duration.Companion.minutes
@@ -45,6 +47,8 @@ class DeviceAuth(private val now: () -> Instant) : PeerRegistry {
     private val lock = Lock()
     private val commands = Mutex()
     private var store: OwnershipStore? = null
+    /** Runs between a command's commit and the snapshot refresh; tests cancel there. */
+    internal var afterCommit: suspend () -> Unit = {}
     @Volatile private var snapshot = OwnershipSnapshot.Empty
     private val sessionTokens = mutableSetOf<String>()
     /** The app's own connections to the Server it embeds, which share their Device tools like paired Devices. */
@@ -241,10 +245,23 @@ class DeviceAuth(private val now: () -> Instant) : PeerRegistry {
         if (snapshot.devices.any { it.push?.endpoint == endpoint }) command { it.dropPush(endpoint) }
     }
 
-    /** Runs one named store command, then refreshes the snapshot every read serves from; commands run one at a time. */
+    /**
+     * Runs one named store command, then refreshes the snapshot every read serves from; commands run one at a time. A committed command
+     * is never left unpublished by cancellation, and a failed refresh clears the snapshot so no credential is accepted on stale data.
+     */
     private suspend fun <R> command(block: suspend (OwnershipStore) -> R): R = commands.withMutex {
         val store = checkNotNull(store) { "Devices are not loaded" }
-        block(store).also { snapshot = store.snapshot() }
+        withContext(NonCancellable) {
+            val result = block(store)
+            try {
+                afterCommit()
+                snapshot = store.snapshot()
+            } catch (e: Throwable) {
+                snapshot = OwnershipSnapshot.Empty
+                throw e
+            }
+            result
+        }
     }
 
     private fun unexpired(device: DeviceRecord) = now().toEpochMilliseconds() < device.expiresAt
