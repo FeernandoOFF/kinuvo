@@ -2,6 +2,8 @@
 
 package kinuvo.app
 
+import kinuvo.protocol.device.DeviceOperations
+import kinuvo.protocol.provider.ProviderOperations
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -81,9 +83,9 @@ private class ExternalPromptsTestFixture {
             val request = frame as Frame.Request
             when (request.method) {
                 Api.Connect.name -> reply(request, Api.Connect, ConnectResult("token", "test", capabilities = ServerCapabilities("test"), management = true))
-                Api.Presence.name -> reply(request, Api.Presence, Unit)
-                Api.Agents.name -> reply(request, Api.Agents, listOf(wren))
-                Api.Models.name -> reply(request, Api.Models, ModelsCatalog())
+                DeviceOperations.Presence.name -> reply(request, DeviceOperations.Presence, Unit)
+                AgentOperations.List.name -> reply(request, AgentOperations.List, listOf(wren))
+                ProviderOperations.Models.name -> reply(request, ProviderOperations.Models, ModelsCatalog())
                 Api.ExecutionCatalog.name -> reply(request, Api.ExecutionCatalog, ExecutionCatalog(emptyList(), listOf(AgentRegistration(AgentId("wren"), "Wren", "codex"))))
                 Api.ExecutionSnapshot.name -> { snapshotReads++; error("Snapshot path must not be used") }
                 Api.UploadAttachment.name -> reply(request, Api.UploadAttachment, Attachment("file", "note.txt", "text/plain", 2))
@@ -121,7 +123,7 @@ private class ExternalPromptsTestFixture {
             }
         }
         suspend fun <T> event(type: EventType<T>, payload: T) = frames.send(Frame.Event(type.name, ProtocolJson.encodeToJsonElement(type.payload, payload), 1))
-        private suspend fun <P, R> reply(request: Frame.Request, method: Method<P, R>, result: R) {
+        private suspend fun <P, R> reply(request: Frame.Request, method: RequestType<P, R>, result: R) {
             frames.send(Frame.Response(request.id, true, ProtocolJson.encodeToJsonElement(method.result, result)))
         }
         override suspend fun close() = Unit

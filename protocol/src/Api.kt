@@ -14,7 +14,6 @@ import kinuvo.protocol.connection.*
 import kinuvo.protocol.device.*
 import kinuvo.protocol.execution.*
 import kinuvo.protocol.knowledge.*
-import kinuvo.protocol.mcp.*
 import kinuvo.protocol.model.*
 import kinuvo.protocol.push.*
 import kinuvo.protocol.reflection.*
@@ -23,7 +22,6 @@ import kinuvo.protocol.screen.*
 import kinuvo.protocol.secret.*
 import kinuvo.protocol.service.*
 import kinuvo.protocol.session.*
-import kinuvo.protocol.skill.*
 import kinuvo.protocol.surface.*
 import kinuvo.protocol.usage.*
 import kinuvo.protocol.surface.SurfaceImage as SurfaceImageResult
@@ -123,30 +121,9 @@ object Api {
 
     val Capabilities = Method("session.capabilities", CapabilitiesParams.serializer(), SessionCapabilities.serializer())
     val CapabilitiesChanged = EventType("capabilities.changed", Unit.serializer())
-    val Models = Method("models.list", ModelsParams.serializer(), ModelsCatalog.serializer())
-    val DiscoverEndpoint = Method("providers.discoverEndpoint", CustomEndpointParams.serializer(), ListSerializer(ModelInfo.serializer()))
-    val SaveEndpoint = Method("providers.saveEndpoint", CustomEndpointParams.serializer(), ProviderRef.serializer())
-    val Providers = Method("providers.list", Unit.serializer(), ListSerializer(ProviderInfo.serializer()))
-    /** Starts signing in; the Server finishes it in the background and sends [ProvidersChanged]. */
-    val SignInProvider = Method("providers.signIn", ProviderSignInParams.serializer(), String.serializer())
-    val CancelProviderSignIn = Method("providers.signInCancel", ProviderRef.serializer(), Unit.serializer())
-    val CompleteProviderSignIn = Method("providers.signInComplete", ProviderSignInCompleteParams.serializer(), Unit.serializer())
-    val LoginProvider = Method("providers.login", ProviderRef.serializer(), DeviceCode.serializer())
-    val SetProviderApiKey = Method("providers.apiKey", SetProviderApiKeyParams.serializer(), Unit.serializer())
-    val LogoutProvider = Method("providers.logout", ProviderRef.serializer(), Unit.serializer())
-    /** Starts downloading a model to the Server; progress and the result follow in [ProvidersChanged]. */
-    val DownloadProviderModel = Method("providers.download", ProviderModelRef.serializer(), Unit.serializer())
-    val CancelProviderDownload = Method("providers.cancelDownload", ProviderRef.serializer(), Unit.serializer())
-    val RemoveProviderModel = Method("providers.removeModel", ProviderModelRef.serializer(), Unit.serializer())
     val UploadAttachment = Method("attachments.upload", UploadAttachmentParams.serializer(), kinuvo.protocol.session.Attachment.serializer())
-    val AppResource = Method("apps.resource", McpAppRequest.serializer(), McpAppResource.serializer())
-    val AppCallTool = Method("apps.callTool", McpAppToolRequest.serializer(), JsonObject.serializer())
     val SurfaceImage = Method("surfaces.image", SurfaceImageParams.serializer(), SurfaceImageResult.serializer())
     val Attachment = Method("attachments.get", AttachmentRef.serializer(), AttachmentData.serializer())
-    val DeviceTools = Method("device.tools", DeviceToolsParams.serializer(), Unit.serializer())
-    /** Sets where the Server pushes this Device's Notifications. */
-    val SubscribePush = Method("device.push", PushParams.serializer(), Unit.serializer())
-    val DeviceRead = Method("device.read", DeviceToolRequest.serializer(), DeviceToolResult.serializer())
     /** Sent by the Server to a Device that lets Agents control it; answered in the background too. */
     val ComputerAct = Method("computer.act", ComputerRequest.serializer(), ComputerResult.serializer())
     val Computers = Method("computers.list", Unit.serializer(), ListSerializer(ComputerInfo.serializer()))
@@ -157,38 +134,7 @@ object Api {
     val Takeover = Method("computer.takeover", TakeoverParams.serializer(), ComputerFrame.serializer())
     val Connect = Method("connect", ConnectParams.serializer(), ConnectResult.serializer())
     val SurfaceCatalogs = Method("surfaces.catalogs", SurfaceCatalogsParams.serializer(), Unit.serializer())
-    val RotateToken = Method("device.rotateToken", Unit.serializer(), String.serializer())
-    /** Opens pairing for another Device; requires management access. */
-    val Pairing = Method("pairing.code", PairingParams.serializer(), PairingCode.serializer())
-    val PairedDevices = Method("devices.list", Unit.serializer(), ListSerializer(PairedDeviceInfo.serializer()))
-    /** Unpairs a Device, closing its connections; a Device may revoke itself. */
-    val RevokeDevice = Method("devices.revoke", DeviceRef.serializer(), Unit.serializer())
-    val Agents = Method("agents.list", Unit.serializer(), ListSerializer(AgentInfo.serializer()))
-    val Agent = Method("agent.get", AgentRef.serializer(), AgentDetails.serializer())
-    val CreateAgent = Method("agent.create", CreateAgentParams.serializer(), AgentInfo.serializer())
-    val UpdateAgent = Method("agent.update", UpdateAgentParams.serializer(), AgentDetails.serializer())
-    val TestExec = Method("exec.test", TestExecParams.serializer(), ExecTestResult.serializer())
-    /** Trust and Deny rules every Agent follows; a Server Deny rule wins over an Agent's Trust rule. */
-    val ImageModel = Method("models.image", Unit.serializer(), ProviderModelRef.serializer().nullable)
-    val SaveImageModel = Method("models.saveImage", ProviderModelRef.serializer().nullable, ProviderModelRef.serializer().nullable)
-    val ServerRules = Method("rules.server", Unit.serializer(), TrustRules.serializer())
-    val SaveServerRules = Method("rules.saveServer", TrustRules.serializer(), TrustRules.serializer())
-    val DeleteAgent = Method("agent.delete", AgentRef.serializer(), Unit.serializer())
     val Sessions = Method("sessions.list", SessionsParams.serializer(), SessionPage.serializer())
-    /** Every Skill the Agent can see, including shadowed ones (not [SkillInfo.active]). */
-    val Skills = Method("skills.list", AgentRef.serializer(), ListSerializer(SkillInfo.serializer()))
-    val Skill = Method("skill.get", SkillParams.serializer(), SkillDetails.serializer())
-    val SaveSkill = Method("skill.save", SaveSkillParams.serializer(), SkillInfo.serializer())
-    val DeleteSkill = Method("skill.delete", SkillParams.serializer(), Unit.serializer())
-    /** The Agent's MCP servers and the shared ones. */
-    val McpServers = Method("mcp.list", AgentRef.serializer(), ListSerializer(McpServerInfo.serializer()))
-    val SaveMcp = Method("mcp.save", SaveMcpParams.serializer(), McpServerInfo.serializer())
-    val RemoveMcp = Method("mcp.remove", McpParams.serializer(), Unit.serializer())
-    val TestMcp = Method("mcp.test", McpParams.serializer(), McpTestResult.serializer())
-    /** Starts an OAuth sign-in to an HTTP MCP server. */
-    val LoginMcp = Method("mcp.login", McpLoginParams.serializer(), McpLogin.serializer())
-    val CompleteMcpLogin = Method("mcp.loginComplete", McpLoginCompleteParams.serializer(), McpServerInfo.serializer())
-    val LogoutMcp = Method("mcp.logout", McpParams.serializer(), Unit.serializer())
     val Subscribe = Method("session.subscribe", SubscribeParams.serializer(), Unit.serializer())
     val Unsubscribe = Method("session.unsubscribe", UnsubscribeParams.serializer(), Unit.serializer())
     val History = Method("session.history", HistoryParams.serializer(), ListSerializer(SessionChange.Entry.serializer()))
@@ -202,10 +148,6 @@ object Api {
     val Stop = Method("chat.stop", StopParams.serializer(), Unit.serializer())
     val ReviewReflection = Method("reflection.review", ReviewReflectionParams.serializer(), Unit.serializer())
     val Respond = Method("session.respond", RespondParams.serializer(), Boolean.serializer())
-    val Presence = Method("client.presence", PresenceParams.serializer(), Unit.serializer())
-    val Service = Method("service.settings", ServiceRef.serializer(), ServiceSetup.serializer())
-    val SaveService = Method("service.save", SaveServiceParams.serializer(), ServiceSetup.serializer())
-    val TestService = Method("service.test", TestServiceParams.serializer(), ServiceTestResult.serializer())
 
     val ProbeHarnessConnection = Method("execution.connection.check", HarnessConnection.serializer(), ExecutionProbe.serializer())
     val ExecutionCatalogChanged = EventType("execution.catalog.changed", kinuvo.protocol.execution.ExecutionCatalog.serializer())

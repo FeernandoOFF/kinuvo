@@ -1,5 +1,6 @@
 package kinuvo.app.agent
 
+import kinuvo.protocol.provider.ProviderOperations
 import kinuvo.app.connection.*
 
 import kinuvo.client.ConnectionState
@@ -51,7 +52,7 @@ class ConfigRepository(internal val connection: ConnectedServer) : ServerBound {
                 connected.value = it is ConnectionState.Connected
                 if (it is ConnectionState.Connected) {
                     state.value.keys.forEach(::load)
-                    catching { client.call(Api.Providers, Unit) }.onSuccess { providers.value = offered(it) }
+                    catching { client.call(ProviderOperations.List, Unit) }.onSuccess { providers.value = offered(it) }
                 }
             }
         }
@@ -70,72 +71,72 @@ class ConfigRepository(internal val connection: ConnectedServer) : ServerBound {
     fun loadDetails(agentId: AgentId) = scope.launch {
         edit(agentId) { it }
         val revision = revise(agentId)
-        catching { call { it.call(Api.Agent, AgentRef(agentId)) } }.onSuccess { details ->
+        catching { call { it.call(AgentOperations.Get, AgentRef(agentId)) } }.onSuccess { details ->
             if (revisions[agentId] == revision) edit(agentId) { it.copy(details = details) }
         }
     }
 
-    suspend fun details(agentId: AgentId) = call { it.call(Api.Agent, AgentRef(agentId)) }
+    suspend fun details(agentId: AgentId) = call { it.call(AgentOperations.Get, AgentRef(agentId)) }
 
     private fun offered(providers: List<ProviderInfo>) = providers.filter { connection.offers(it.id) }
 
-    suspend fun discoverEndpoint(params: CustomEndpointParams) = call { it.call(Api.DiscoverEndpoint, params) }
-    suspend fun saveEndpoint(params: CustomEndpointParams) = call { it.call(Api.SaveEndpoint, params) }
+    suspend fun discoverEndpoint(params: CustomEndpointParams) = call { it.call(ProviderOperations.DiscoverEndpoint, params) }
+    suspend fun saveEndpoint(params: CustomEndpointParams) = call { it.call(ProviderOperations.SaveEndpoint, params) }
 
-    suspend fun providerAccounts() = offered(call { it.call(Api.Providers, Unit) })
+    suspend fun providerAccounts() = offered(call { it.call(ProviderOperations.List, Unit) })
 
-    suspend fun models(refresh: Boolean = false) = call { it.call(Api.Models, ModelsParams(refresh)) }.let { catalog ->
+    suspend fun models(refresh: Boolean = false) = call { it.call(ProviderOperations.Models, ModelsParams(refresh)) }.let { catalog ->
         catalog.copy(providers = catalog.providers.filter { connection.offers(it.id) })
     }
 
-    suspend fun createAgent(params: CreateAgentParams) = call { it.call(Api.CreateAgent, params) }
+    suspend fun createAgent(params: CreateAgentParams) = call { it.call(AgentOperations.Create, params) }
 
     suspend fun updateAgent(params: UpdateAgentParams) = connection.run {
-        val details = call { it.call(Api.UpdateAgent, params) }
+        val details = call { it.call(AgentOperations.Update, params) }
         revise(params.agentId)
         edit(params.agentId) { it.copy(details = details) }
     }
 
-    suspend fun testExec(params: TestExecParams) = call { it.call(Api.TestExec, params) }
+    suspend fun testExec(params: TestExecParams) = call { it.call(AgentOperations.TestExec, params) }
 
-    suspend fun agents() = call { it.call(Api.Agents, Unit) }
-    suspend fun imageModel() = call { it.call(Api.ImageModel, Unit) }
-    suspend fun saveImageModel(model: ProviderModelRef?) = call { it.call(Api.SaveImageModel, model) }
-    suspend fun serverRules() = call { it.call(Api.ServerRules, Unit) }
-    suspend fun saveServerRules(rules: TrustRules) = call { it.call(Api.SaveServerRules, rules) }
+    suspend fun agents() = call { it.call(AgentOperations.List, Unit) }
+    suspend fun imageModel() = call { it.call(ProviderOperations.ImageModel, Unit) }
+    suspend fun saveImageModel(model: ProviderModelRef?) = call { it.call(ProviderOperations.SaveImageModel, model) }
+    suspend fun serverRules() = call { it.call(AgentOperations.ServerRules, Unit) }
+    suspend fun saveServerRules(rules: TrustRules) = call { it.call(AgentOperations.SaveServerRules, rules) }
 
     suspend fun deleteAgent(agentId: AgentId) = connection.run {
-        call { it.call(Api.DeleteAgent, AgentRef(agentId)) }
+        call { it.call(AgentOperations.Delete, AgentRef(agentId)) }
         state.update { it - agentId }
     }
 
-    suspend fun skill(agentId: AgentId, name: String, scope: ConfigScope?) = call { it.call(Api.Skill, SkillParams(agentId, name, scope)) }
+    suspend fun skill(agentId: AgentId, name: String, scope: ConfigScope?) = call { it.call(SkillOperations.Get, SkillParams(agentId, name, scope)) }
 
-    suspend fun saveSkill(params: SaveSkillParams): SkillInfo = connection.run { call { it.call(Api.SaveSkill, params) }.also { loadSkills(params.agentId) } }
+    suspend fun saveSkill(params: SaveSkillParams): SkillInfo = connection.run { call { it.call(SkillOperations.Save, params) }.also { loadSkills(params.agentId) } }
 
     suspend fun deleteSkill(params: SkillParams) = connection.run {
-        call { it.call(Api.DeleteSkill, params) }
+        call { it.call(SkillOperations.Delete, params) }
         loadSkills(params.agentId)
     }
 
-    suspend fun saveMcp(params: SaveMcpParams): McpServerInfo = connection.run { call { it.call(Api.SaveMcp, params) }.also { loadMcp(params.agentId) } }
+    suspend fun saveMcp(params: SaveMcpParams): McpServerInfo = connection.run { call { it.call(McpOperations.Save, params) }.also { loadMcp(params.agentId) } }
 
     suspend fun removeMcp(params: McpParams) = connection.run {
-        call { it.call(Api.RemoveMcp, params) }
+        call { it.call(McpOperations.Remove, params) }
         loadMcp(params.agentId)
     }
 
-    suspend fun testMcp(params: McpParams) = connection.run { call { it.call(Api.TestMcp, params) }.also { if (it.needsLogin) loadMcp(params.agentId) } }
+    suspend fun testMcp(params: McpParams) = connection.run { call { it.call(McpOperations.Test, params) }.also { if (it.needsLogin) loadMcp(params.agentId) } }
 
-    suspend fun loginMcp(params: McpLoginParams) = call { it.call(Api.LoginMcp, params) }
+    suspend fun loginMcp(params: McpLoginParams) = call { it.call(McpOperations.Login, params) }
 
     suspend fun completeMcpLogin(agentId: AgentId, callbackUrl: String) = connection.run {
-        call { it.call(Api.CompleteMcpLogin, McpLoginCompleteParams(callbackUrl)) }
+        call { it.call(McpOperations.LoginComplete, McpLoginCompleteParams(callbackUrl)) }
         loadMcp(agentId)
     }
 
     suspend fun logoutMcp(params: McpParams) = connection.run {
-        call { it.call(Api.LogoutMcp, params) }
+        call { it.call(McpOperations.Logout, params) }
         loadMcp(params.agentId)
     }
 
@@ -151,20 +152,20 @@ class ConfigRepository(internal val connection: ConnectedServer) : ServerBound {
     suspend fun saveKnowledge(settings: KnowledgeSettings) = call { it.call(KnowledgeOperations.SaveSettings, settings) }
     suspend fun testKnowledge(settings: KnowledgeSettings) = call { it.call(KnowledgeOperations.Test, settings) }
 
-    suspend fun service(kind: ServiceKind) = call { it.call(Api.Service, ServiceRef(kind)) }
-    suspend fun saveService(params: SaveServiceParams) = call { it.call(Api.SaveService, params) }
-    suspend fun testService(params: TestServiceParams) = call { it.call(Api.TestService, params) }
+    suspend fun service(kind: ServiceKind) = call { it.call(ServiceOperations.Settings, ServiceRef(kind)) }
+    suspend fun saveService(params: SaveServiceParams) = call { it.call(ServiceOperations.Save, params) }
+    suspend fun testService(params: TestServiceParams) = call { it.call(ServiceOperations.Test, params) }
 
-    suspend fun signInProvider(id: String, redirectUri: String, anotherAccount: Boolean = false, requestConsent: Boolean = false) = call { it.call(Api.SignInProvider, ProviderSignInParams(id, redirectUri, anotherAccount, requestConsent)) }
-    suspend fun cancelProviderSignIn(id: String) = call { it.call(Api.CancelProviderSignIn, ProviderRef(id)) }
-    suspend fun completeProviderSignIn(id: String, callbackUrl: String) = call { it.call(Api.CompleteProviderSignIn, ProviderSignInCompleteParams(id, callbackUrl)) }
+    suspend fun signInProvider(id: String, redirectUri: String, anotherAccount: Boolean = false, requestConsent: Boolean = false) = call { it.call(ProviderOperations.SignIn, ProviderSignInParams(id, redirectUri, anotherAccount, requestConsent)) }
+    suspend fun cancelProviderSignIn(id: String) = call { it.call(ProviderOperations.SignInCancel, ProviderRef(id)) }
+    suspend fun completeProviderSignIn(id: String, callbackUrl: String) = call { it.call(ProviderOperations.SignInComplete, ProviderSignInCompleteParams(id, callbackUrl)) }
 
-    suspend fun loginProvider(id: String) = call { it.call(Api.LoginProvider, ProviderRef(id)) }
-    suspend fun saveProviderApiKey(id: String, value: String) = call { it.call(Api.SetProviderApiKey, SetProviderApiKeyParams(id, value)) }
-    suspend fun logoutProvider(id: String) = call { it.call(Api.LogoutProvider, ProviderRef(id)) }
-    suspend fun downloadModel(provider: String, model: String) = call { it.call(Api.DownloadProviderModel, ProviderModelRef(provider, model)) }
-    suspend fun cancelModelDownload(provider: String) = call { it.call(Api.CancelProviderDownload, ProviderRef(provider)) }
-    suspend fun removeModel(provider: String, model: String) = call { it.call(Api.RemoveProviderModel, ProviderModelRef(provider, model)) }
+    suspend fun loginProvider(id: String) = call { it.call(ProviderOperations.Login, ProviderRef(id)) }
+    suspend fun saveProviderApiKey(id: String, value: String) = call { it.call(ProviderOperations.ApiKey, SetProviderApiKeyParams(id, value)) }
+    suspend fun logoutProvider(id: String) = call { it.call(ProviderOperations.Logout, ProviderRef(id)) }
+    suspend fun downloadModel(provider: String, model: String) = call { it.call(ProviderOperations.Download, ProviderModelRef(provider, model)) }
+    suspend fun cancelModelDownload(provider: String) = call { it.call(ProviderOperations.CancelDownload, ProviderRef(provider)) }
+    suspend fun removeModel(provider: String, model: String) = call { it.call(ProviderOperations.RemoveModel, ProviderModelRef(provider, model)) }
 
     suspend fun secretProviders() = call { it.call(SecretOperations.Status, Unit) }
     suspend fun connectSecrets(scheme: String, token: String) = call { it.call(SecretOperations.Connect, ConnectSecretsParams(scheme, token)) }
@@ -173,13 +174,13 @@ class ConfigRepository(internal val connection: ConnectedServer) : ServerBound {
     suspend fun refreshSecrets() = call { it.call(SecretOperations.Refresh, Unit) }
 
     private suspend fun loadSkills(agentId: AgentId) {
-        catching { call { it.call(Api.Skills, AgentRef(agentId)) } }.onSuccess { s -> edit(agentId) { it.copy(skills = s) } }
+        catching { call { it.call(SkillOperations.List, AgentRef(agentId)) } }.onSuccess { s -> edit(agentId) { it.copy(skills = s) } }
     }
 
-    suspend fun mcpServers(agentId: AgentId) = call { it.call(Api.McpServers, AgentRef(agentId)) }
+    suspend fun mcpServers(agentId: AgentId) = call { it.call(McpOperations.List, AgentRef(agentId)) }
 
     private suspend fun loadMcp(agentId: AgentId) {
-        catching { call { it.call(Api.McpServers, AgentRef(agentId)) } }.onSuccess { m -> edit(agentId) { it.copy(mcp = m) } }
+        catching { call { it.call(McpOperations.List, AgentRef(agentId)) } }.onSuccess { m -> edit(agentId) { it.copy(mcp = m) } }
     }
 
     private fun revise(agentId: AgentId): Long = ((revisions[agentId] ?: 0) + 1).also { revisions[agentId] = it }

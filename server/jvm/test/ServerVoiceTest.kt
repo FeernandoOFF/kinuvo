@@ -66,7 +66,7 @@ val ServerVoiceTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     }
                     owner.call(VoiceOperations.Select, VoiceSelection(VoiceModelKind.Transcription, "whisper-tiny"))
                     owner.call(VoiceOperations.Select, VoiceSelection(VoiceModelKind.Synthesis, "supertonic-3"))
-                    val code = owner.call(Api.Pairing, PairingParams())
+                    val code = owner.call(DeviceOperations.Pairing, PairingParams())
                     paired = KinuvoClient("ws://127.0.0.1:$port/ws", "paired", pairingCode = code.code)
                     assertTrue(paired.connect().capabilities.voice.transcriber)
                     val clip = paired.call(VoiceOperations.Synthesize, SynthesizeParams("Hello world. This is a test of the voice system."))
@@ -104,7 +104,7 @@ val ServerVoiceTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertEquals("fr", second.call(VoiceOperations.Models, Unit).language)
                     assertEquals(setOf("whisper-tiny", "whisper-base", "supertonic-3"), owner.call(VoiceOperations.Models, Unit).models.map { it.id }.toSet())
                     assertFails { owner.call(VoiceOperations.Select, VoiceSelection(VoiceModelKind.Transcription, "whisper-tiny")) }
-                    val pairing = owner.call(Api.Pairing, PairingParams())
+                    val pairing = owner.call(DeviceOperations.Pairing, PairingParams())
                     ordinary = KinuvoClient(address, "ordinary", pairingCode = pairing.code)
                     ordinary.connect()
                     assertEquals(VoiceSetup(), ordinary.call(VoiceOperations.Setup, Unit))

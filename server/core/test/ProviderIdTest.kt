@@ -9,7 +9,6 @@ import de.infix.testBalloon.framework.core.testScope
 import kinuvo.harness.AgentConfig
 import kinuvo.harness.builtin.AgentModel
 import kinuvo.server.store.AgentFiles
-import kinuvo.server.store.FileStore
 import kinuvo.server.plugin.deleteTree
 import kotlinx.coroutines.runBlocking
 import kotlinx.io.files.Path
@@ -42,7 +41,7 @@ val ProviderIdTest by testSuite(testConfig = TestConfig.testScope(false)) {
             with(it) {
                 val files = AgentFiles(Path(SystemTemporaryDirectory, "kinuvo-test-${Random.nextLong().toULong().toString(16)}"))
                 try {
-                    val store = FileStore(files, Sources.system())
+                    val store = fileStoreOverMemory(files)
                     val agent = store.agents().single().let { store.saveConfig(it, it.config.copy(provider = "openai")) }
                     val providers = listOf(provider("openai"), provider("custom/openai"))
                     claimShadowedProviders(files, store, providers)

@@ -1,5 +1,6 @@
 package kinuvo.server.embedded
 
+import kinuvo.protocol.provider.ProviderOperations
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -184,7 +185,7 @@ val EmbeddedServerHostTest by testSuite(testConfig = TestConfig.testScope(false)
                     var server = EmbeddedServerHost.create(home, listOf(provider), modelSources = { listOf(provider) })
                     var client = client(server)
                     try {
-                        assertEquals("test", client.call(Api.Agent, AgentRef(AgentId("default"))).settings.provider)
+                        assertEquals("test", client.call(AgentOperations.Get, AgentRef(AgentId("default"))).settings.provider)
                         val id = client.call(Api.CreateSession, AgentRef(AgentId("default"))).id
                         val updates = run(client, id.value, "remember tea")
                         val entries = updates.filterIsInstance<SessionChange.Entry>().map { it.entry }
@@ -229,7 +230,7 @@ val EmbeddedServerHostTest by testSuite(testConfig = TestConfig.testScope(false)
                         assertEquals(SessionStatus.Waiting, client.call(Api.Session, SessionParams(AgentId("default"), id)).status)
                         assertTrue(client.call(Api.Respond, RespondParams(id, approval.id, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))))
                         // An approved run doesn't wait on anyone, so leaving the app lets it finish.
-                        client.call(Api.Presence, PresenceParams(false))
+                        client.call(DeviceOperations.Presence, PresenceParams(false))
                         awaitCondition("the run to finish") { client.call(Api.Session, SessionParams(AgentId("default"), id)).status == SessionStatus.Idle }
                         assertTrue(server.runtime.runActivity.value.steps > 0)
                         assertFalse(client.call(Api.Respond, RespondParams(id, approval.id, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))))
@@ -252,7 +253,7 @@ val EmbeddedServerHostTest by testSuite(testConfig = TestConfig.testScope(false)
                         }
                         client.call(Api.Send, SendParams(AgentId("default"), id, "remember tea"))
                         waiting.await()
-                        client.call(Api.Presence, PresenceParams(false))
+                        client.call(DeviceOperations.Presence, PresenceParams(false))
                         assertEquals(SessionStatus.Idle, client.call(Api.Session, SessionParams(AgentId("default"), id)).status)
                         assertEquals("", FileAgentDocs(AgentFiles(home)).read(AgentId("default"), AgentDoc.UserNotes))
                     } finally { client.close(); server.close() }
@@ -309,13 +310,13 @@ val EmbeddedServerHostTest by testSuite(testConfig = TestConfig.testScope(false)
                     val server = EmbeddedServerHost.create(home, listOf(object : TestModelProvider by provider { override val auth = auth }), modelSources = { listOf(provider) })
                     val client = client(server)
                     try {
-                        assertEquals(ProviderAccount(false), client.call(Api.Providers, Unit).single().account)
+                        assertEquals(ProviderAccount(false), client.call(ProviderOperations.List, Unit).single().account)
                         val changed = async(start = CoroutineStart.UNDISPATCHED) { client.events(Api.ProvidersChanged).first() }
-                        assertEquals("ABCD", client.call(Api.LoginProvider, ProviderRef("test")).code)
+                        assertEquals("ABCD", client.call(ProviderOperations.Login, ProviderRef("test")).code)
                         approve.complete(Unit)
                         assertEquals(ProviderAccount(true, "me@example.com"), changed.await().single().account)
-                        client.call(Api.LogoutProvider, ProviderRef("test"))
-                        assertFalse(client.call(Api.Providers, Unit).single().account!!.signedIn)
+                        client.call(ProviderOperations.Logout, ProviderRef("test"))
+                        assertFalse(client.call(ProviderOperations.List, Unit).single().account!!.signedIn)
                     } finally { client.close(); server.close() }
                 }
             }
@@ -332,15 +333,15 @@ val EmbeddedServerHostTest by testSuite(testConfig = TestConfig.testScope(false)
                 val server = EmbeddedServerHost.create(home, listOf(object : TestModelProvider by provider { override val apiKey = key }), modelSources = { listOf(provider) })
                 val client = client(server)
                 try {
-                    assertFalse(client.call(Api.Providers, Unit).single().apiKey!!.configured)
+                    assertFalse(client.call(ProviderOperations.List, Unit).single().apiKey!!.configured)
                     val changed = async(start = CoroutineStart.UNDISPATCHED) { client.events(Api.ProvidersChanged).first() }
-                    client.call(Api.SetProviderApiKey, SetProviderApiKeyParams("test", "test-key"))
+                    client.call(ProviderOperations.ApiKey, SetProviderApiKeyParams("test", "test-key"))
                     assertEquals("test-key", value)
                     val info = changed.await().single()
                     assertTrue(info.apiKey!!.configured)
                     assertFalse(ProtocolJson.encodeToString(info).contains("test-key"))
-                    client.call(Api.SetProviderApiKey, SetProviderApiKeyParams("test", ""))
-                    assertFalse(client.call(Api.Providers, Unit).single().apiKey!!.configured)
+                    client.call(ProviderOperations.ApiKey, SetProviderApiKeyParams("test", ""))
+                    assertFalse(client.call(ProviderOperations.List, Unit).single().apiKey!!.configured)
                 } finally { client.close(); server.close(); deleteTree(home) }
             }
         }

@@ -14,7 +14,7 @@ class McpApps(private val server: ConnectedServer) {
     suspend fun resource(ref: McpAppRef, request: McpAppRequest): McpAppResource {
         val loading = cache.getOrPut(ref) {
             if (cache.size >= 16) cache.remove(cache.keys.first())
-            server.scope.async { server.call { it.call(Api.AppResource, request) } }
+            server.scope.async { server.call { it.call(McpOperations.AppResource, request) } }
         }
         return try {
             loading.await()
@@ -26,7 +26,7 @@ class McpApps(private val server: ConnectedServer) {
     }
 
     suspend fun callTool(request: McpAppRequest, name: String, arguments: JsonObject): JsonObject =
-        server.call { it.call(Api.AppCallTool, McpAppToolRequest(request, name, arguments)) }
+        server.call { it.call(McpOperations.AppCallTool, McpAppToolRequest(request, name, arguments)) }
 
     internal fun clear() { cache.clear() }
 }

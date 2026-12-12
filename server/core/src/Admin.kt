@@ -1,6 +1,7 @@
 package kinuvo.server
 
 import arrow.core.raise.Raise
+import arrow.core.raise.context.ensure
 import arrow.core.raise.context.raise
 
 import kinuvo.harness.Agent
@@ -12,6 +13,7 @@ import kinuvo.protocol.agent.*
 import kinuvo.protocol.approval.*
 import kinuvo.protocol.capability.*
 import kinuvo.protocol.model.*
+import kinuvo.protocol.provider.ProviderError
 import kinuvo.protocol.session.*
 import kinuvo.protocol.skill.*
 import kinuvo.protocol.tool.*
@@ -27,8 +29,10 @@ class Admin(private val harness: AgentRuntime, private val runs: Runs, private v
 
     suspend fun agents(): List<AgentInfo> = store.agents().map { it.info() }
 
+    suspend fun findAgent(id: AgentId): Agent? = store.agents().firstOrNull { it.id == id }
+
     context(_: Raise<AgentError>)
-    suspend fun agent(id: AgentId): Agent = store.agents().firstOrNull { it.id == id } ?: raise(AgentError.NotFound(id))
+    suspend fun agent(id: AgentId): Agent = findAgent(id) ?: raise(AgentError.NotFound(id))
 
     suspend fun details(agent: Agent) = AgentDetails(
         agent.info(), agent.settings(), docs.read(agent.id, AgentDoc.Identity), docs.read(agent.id, AgentDoc.Soul), harness.trustRules.get(agent.id), docs.read(agent.id, AgentDoc.UserNotes),
@@ -36,7 +40,9 @@ class Admin(private val harness: AgentRuntime, private val runs: Runs, private v
 
     context(_: Raise<AgentError>)
     suspend fun create(p: CreateAgentParams): AgentInfo = lock.withLock {
-        val agent = store.createAgent(p.agentId.value, p.cloneFrom?.let { agent(it) })
+        ensure(store.agents().none { it.id == p.agentId }) { AgentError.Conflict("Agent '${p.agentId}' already exists") }
+        val source = p.cloneFrom?.let { agent(it) }
+        val agent = invalid { store.createAgent(p.agentId.value, source) }
         runs.reopen(agent.id)
         p.name?.let { name -> docs.update(agent.id, AgentDoc.Identity) { titled(it, name) } }
         onAgentsChanged(agents())
@@ -48,11 +54,14 @@ class Admin(private val harness: AgentRuntime, private val runs: Runs, private v
         val agent = agent(p.agentId)
         val before = agent.info()
         val old = agent.config
-        p.provider?.let { harness.requireModelProvider(it); require(!p.model.isNullOrBlank() || harness.providerId(it) == harness.providerId(old.provider)) { "Choose a model with its provider" } }
-        p.approvals?.let { require(it in Tolerance.ids) { "approvals must be one of ${Tolerance.ids.joinToString()}" } }
+        p.provider?.let {
+            invalid { harness.requireModelProvider(it) }
+            ensure(!p.model.isNullOrBlank() || harness.providerId(it) == harness.providerId(old.provider)) { AgentError.Invalid("Choose a model with its provider") }
+        }
+        p.approvals?.let { ensure(it in Tolerance.ids) { AgentError.Invalid("approvals must be one of ${Tolerance.ids.joinToString()}") } }
         // A tool this Server no longer has may linger in the config; it doesn't block changes and is dropped on save.
-        p.tools?.let { tools -> require(tools.all { it in TOOLS || it in old.tools }) { "tools must be among ${TOOLS.joinToString()}" } }
-        p.exec?.takeIf { it != old.exec }?.let(::requireExec)
+        p.tools?.let { tools -> ensure(tools.all { it in TOOLS || it in old.tools }) { AgentError.Invalid("tools must be among ${TOOLS.joinToString()}") } }
+        p.exec?.takeIf { it != old.exec }?.let { invalid { requireExec(it) } }
         val config = old.copy(
             avatar = p.avatar ?: old.avatar,
             provider = harness.providerId(p.provider ?: old.provider),
@@ -82,10 +91,11 @@ class Admin(private val harness: AgentRuntime, private val runs: Runs, private v
 
     fun imageModel() = harness.imageModel
 
+    context(_: Raise<ProviderError>)
     suspend fun saveImageModel(model: ProviderModelRef?): ProviderModelRef? {
         if (model != null) {
             val provider = harness.modelProviders.firstOrNull { it.id == model.provider }
-            require(provider?.images != null && provider.models().any { it.id == model.model && "image" in it.output.orEmpty() }) { "Choose a model that generates images" }
+            if (provider?.images == null || attempt { provider.models() }.none { it.id == model.model && "image" in it.output.orEmpty() }) raise(ProviderError.Invalid("Choose a model that generates images"))
         }
         harness.imageModel = model
         return imageModel()
@@ -125,31 +135,48 @@ class Admin(private val harness: AgentRuntime, private val runs: Runs, private v
         onAgentsChanged(agents())
     }
 
-    suspend fun skills(agent: Agent): List<SkillInfo> {
+    context(_: Raise<SkillError>)
+    suspend fun skills(id: AgentId): List<SkillInfo> = skills(skillAgent(id))
+
+    private suspend fun skills(agent: Agent): List<SkillInfo> {
         val seen = mutableSetOf<String>()
         return harness.skills.all(agent).distinctBy { it.scope to it.name }.map { it.info(active = seen.add(it.name)) }
     }
 
     context(_: Raise<SkillError>)
-    suspend fun skill(agent: Agent, name: String, scope: ConfigScope?): SkillDetails {
+    suspend fun skill(id: AgentId, name: String, scope: ConfigScope?): SkillDetails {
+        val agent = skillAgent(id)
         val skill = harness.skills.all(agent).firstOrNull { it.name == name && (scope == null || it.scope == scope) }
-            ?: raise(SkillError.NotFound(name))
+            ?: raise(SkillError.NoSkill(name))
         return SkillDetails(skills(agent).first { it.name == name && it.scope == skill.scope }, harness.skills.content(skill), harness.skills.resources(skill))
     }
 
-    context(_: Raise<AgentError>)
+    context(_: Raise<SkillError>)
     suspend fun saveSkill(p: SaveSkillParams): SkillInfo = lock.withLock {
-        val agent = agent(p.agentId)
-        harness.skills.save(agent, p.scope, p.name, p.content, p.files)
+        val agent = skillAgent(p.agentId)
+        try {
+            harness.skills.save(agent, p.scope, p.name, p.content, p.files)
+        } catch (e: IllegalArgumentException) {
+            raise(SkillError.Invalid(e.message ?: e.toString()))
+        }
         skills(agent).first { it.name == p.name && it.scope == p.scope }
     }
 
-    context(_: Raise<AgentError>, _: Raise<SkillError>)
+    context(_: Raise<SkillError>)
     suspend fun deleteSkill(p: SkillParams) = lock.withLock {
-        val agent = agent(p.agentId)
-        val scope = p.scope ?: skills(agent).firstOrNull { it.name == p.name }?.scope ?: raise(SkillError.NotFound(p.name))
+        val agent = skillAgent(p.agentId)
+        val scope = p.scope ?: skills(agent).firstOrNull { it.name == p.name }?.scope ?: raise(SkillError.NoSkill(p.name))
+        if (scope == ConfigScope.External) raise(SkillError.Invalid("Skills in extra skill folders are read-only"))
         if (!harness.skills.delete(agent, scope, p.name)) raise(SkillError.NotInScope(p.name, scope.name.lowercase()))
     }
+
+    /** Runs [block], whose `require` failures are the caller's: a setting or ID the Server can't accept. */
+    context(_: Raise<AgentError>)
+    private inline fun <T> invalid(block: () -> T): T =
+        try { block() } catch (e: IllegalArgumentException) { raise(AgentError.Invalid(e.message ?: "Invalid request")) }
+
+    context(_: Raise<SkillError>)
+    private suspend fun skillAgent(id: AgentId): Agent = findAgent(id) ?: raise(SkillError.NoAgent(id))
 
     private fun requireExec(mode: String) = require(mode == ExecModes.NONE || harness.integrations[Integration.Exec].orEmpty().contains(mode)) {
         "This Server can't run a shell on '$mode'"

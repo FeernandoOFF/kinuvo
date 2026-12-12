@@ -54,7 +54,7 @@ val ServicePluginSettingsTest by testSuite(testConfig = TestConfig.testScope(fal
                 val installation = ServerInstallation.assemble(files, plugins = listOf(NtfyPlugin()), sources = Sources.system(), database = inMemoryDatabase)
                 try {
                     val settings = installation.settings
-                    settings.saveService(ServiceKind.Notifications,
+                    settings.saveServiceOrThrow(ServiceKind.Notifications,
                         ServiceSettings("ntfy", mapOf("topic" to "\${TOPIC}", "url" to "\${NOTIFY_URL}/notify")),
                         mapOf("token" to SecretUpdate.Replace("\${NOTIFY_TOKEN}")))
                     assertNotNull(settings.notifier())
@@ -81,7 +81,7 @@ val ServicePluginSettingsTest by testSuite(testConfig = TestConfig.testScope(fal
                     val installation = ServerInstallation.assemble(files, plugins = listOf(NtfyPlugin(), FirecrawlPlugin()), secrets = secrets, sources = Sources.system(), database = inMemoryDatabase)
                     try {
                         val server = installation.settings
-                        server.saveService(ServiceKind.Notifications, ServiceSettings("ntfy", mapOf("topic" to "kinuvo-subscribe")), mapOf("token" to SecretUpdate.Replace("private-token")))
+                        server.saveServiceOrThrow(ServiceKind.Notifications, ServiceSettings("ntfy", mapOf("topic" to "kinuvo-subscribe")), mapOf("token" to SecretUpdate.Replace("private-token")))
                         val setup = server.serviceSetup(ServiceKind.Notifications)
                         assertEquals(PluginInstanceId("kinuvo.ntfy"), setup.providers.single().owner)
                         assertEquals("kinuvo-subscribe", setup.settings.options["topic"])
@@ -90,7 +90,7 @@ val ServicePluginSettingsTest by testSuite(testConfig = TestConfig.testScope(fal
                         assertFalse(setup.providers.single().schema.fields.first { it.key == "topic" }.sensitive)
                         assertNull(files.serviceConfig(ServiceKind.Notifications).options["url"])
 
-                        server.saveService(ServiceKind.Search, ServiceSettings("firecrawl"), mapOf("apiKey" to SecretUpdate.Replace("private-key")))
+                        server.saveServiceOrThrow(ServiceKind.Search, ServiceSettings("firecrawl"), mapOf("apiKey" to SecretUpdate.Replace("private-key")))
                         assertNull(files.serviceConfig(ServiceKind.Search).options["url"])
                         val search = server.serviceSetup(ServiceKind.Search)
                         assertEquals(KnowledgeSettings.SECRET, search.settings.options["apiKey"])

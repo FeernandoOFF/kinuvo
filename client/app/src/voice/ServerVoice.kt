@@ -1,5 +1,6 @@
 package kinuvo.app.voice
 
+import kinuvo.protocol.provider.ProviderOperations
 import kinuvo.client.userMessage
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -36,7 +37,7 @@ class ServerVoiceViewModel(private val server: ConnectedServer) : ViewModel() {
     fun select(kind: VoiceModelKind, id: String?) = action { server.call { it.call(VoiceOperations.Select, VoiceSelection(kind, id)) } }
     fun language(value: String) = action { server.call { it.call(VoiceOperations.Language, value) } }
     fun signIn(provider: String) = action {
-        val code = server.call { it.call(Api.LoginProvider, ProviderRef(provider)) }
+        val code = server.call { it.call(ProviderOperations.Login, ProviderRef(provider)) }
         state.update { it.copy(deviceCode = code) }
     }
     fun live(enabled: Boolean) = action { server.call { it.call(VoiceOperations.SaveLive, enabled) } }

@@ -1,5 +1,7 @@
 package kinuvo.testing.server
 
+import kinuvo.protocol.agent.AgentOperations
+import kinuvo.protocol.provider.ProviderOperations
 import kinuvo.protocol.screen.ScreenOperations
 import de.infix.testBalloon.framework.core.testSuite
 import kinuvo.protocol.board.TaskOperations
@@ -81,7 +83,7 @@ val TestServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                             val client = server.client()
                             val connected = client.connect()
                             assertEquals("Test Server", connected.serverName)
-                            assertEquals(listOf("E2E Agent"), client.call(Api.Agents, Unit).map { it.name })
+                            assertEquals(listOf("E2E Agent"), client.call(AgentOperations.List, Unit).map { it.name })
                             val sessions = client.call(Api.Sessions, SessionsParams(AgentId("e2e"))).sessions
                             assertEquals(listOf("Planning"), sessions.map { it.title })
                             assertEquals(1, server.spy.count(Api.Sessions))
@@ -242,8 +244,8 @@ val TestServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                             val url = server.listen()
                             val client = KinuvoClient(url, "socket-phone", pairingCode = server.pairingCode)
                             client.connect()
-                            assertEquals(listOf("default"), client.call(Api.Agents, Unit).map { it.id.value })
-                            assertEquals(0, server.spy.count(Api.Agents))
+                            assertEquals(listOf("default"), client.call(AgentOperations.List, Unit).map { it.id.value })
+                            assertEquals(0, server.spy.count(AgentOperations.List))
                             client.close()
                         }
                     }
@@ -315,11 +317,11 @@ val TestServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     server.use {
                         withContext(Dispatchers.Default) {
                             val client = server.client().also { it.connect() }
-                            val providers = client.call(Api.Providers, Unit)
+                            val providers = client.call(ProviderOperations.List, Unit)
                             assertEquals(setOf("fake", "keyed"), providers.map { it.id }.toSet())
                             assertEquals(true, providers.single { it.id == "fake" }.account?.signedIn)
                             assertEquals(false, providers.single { it.id == "keyed" }.apiKey?.configured)
-                            assertEquals(listOf("m1"), client.call(Api.Models, ModelsParams()).providers.single { it.id == "fake" }.models.map { it.id })
+                            assertEquals(listOf("m1"), client.call(ProviderOperations.Models, ModelsParams()).providers.single { it.id == "fake" }.models.map { it.id })
                         }
                     }
                 }

@@ -2,6 +2,10 @@
 
 package kinuvo.app
 
+import kinuvo.protocol.device.DeviceOperations
+import kinuvo.protocol.mcp.McpOperations
+import kinuvo.protocol.skill.SkillOperations
+import kinuvo.protocol.provider.ProviderOperations
 import kinuvo.app.AgentDefaultsTestFixture.Script
 
 import de.infix.testBalloon.framework.core.testSuite
@@ -93,24 +97,24 @@ private class AgentDefaultsTestFixture {
             val request = frame as Frame.Request
             when (request.method) {
                 Api.Connect.name -> reply(request, Api.Connect, ConnectResult("token", "defaults", capabilities = ServerCapabilities("test"), management = true))
-                Api.Presence.name -> reply(request, Api.Presence, Unit)
-                Api.Agents.name -> reply(request, Api.Agents, listOf(AgentInfo(AgentId("agent"), "Agent", "none")))
-                Api.Agent.name -> {
+                DeviceOperations.Presence.name -> reply(request, DeviceOperations.Presence, Unit)
+                AgentOperations.List.name -> reply(request, AgentOperations.List, listOf(AgentInfo(AgentId("agent"), "Agent", "none")))
+                AgentOperations.Get.name -> {
                     val details = AgentDetails(AgentInfo(AgentId("agent"), "Agent", "none"), settings, "", "")
                     if (holdDetails) { blocked.send(Unit); release.await() }
-                    reply(request, Api.Agent, details)
+                    reply(request, AgentOperations.Get, details)
                 }
-                Api.UpdateAgent.name -> {
-                    val params = ProtocolJson.decodeFromJsonElement(Api.UpdateAgent.params, request.params)
+                AgentOperations.Update.name -> {
+                    val params = ProtocolJson.decodeFromJsonElement(AgentOperations.Update.params, request.params)
                     revision++
                     settings = settings.copy(model = params.model ?: settings.model, reasoning = params.reasoning ?: settings.reasoning)
-                    reply(request, Api.UpdateAgent, AgentDetails(AgentInfo(AgentId("agent"), "Agent", "none"), settings, "", ""))
+                    reply(request, AgentOperations.Update, AgentDetails(AgentInfo(AgentId("agent"), "Agent", "none"), settings, "", ""))
                 }
                 Api.Capabilities.name -> reply(request, Api.Capabilities, SessionCapabilities(revision, ServerCapabilities("test"), queue = deliverySupported, steer = deliverySupported))
-                Api.Models.name -> reply(request, Api.Models, ModelsCatalog())
-                Api.Providers.name -> reply(request, Api.Providers, emptyList())
-                Api.Skills.name -> reply(request, Api.Skills, emptyList())
-                Api.McpServers.name -> reply(request, Api.McpServers, emptyList())
+                ProviderOperations.Models.name -> reply(request, ProviderOperations.Models, ModelsCatalog())
+                ProviderOperations.List.name -> reply(request, ProviderOperations.List, emptyList())
+                SkillOperations.List.name -> reply(request, SkillOperations.List, emptyList())
+                McpOperations.List.name -> reply(request, McpOperations.List, emptyList())
                 Api.CreateSession.name -> { sessionSettings = SessionSettings(); reply(request, Api.CreateSession, SessionInfo(SessionId("new"), AgentId("agent"), "New")) }
                 Api.ConfigureSession.name -> {
                     sessionSettings = ProtocolJson.decodeFromJsonElement(Api.ConfigureSession.params, request.params).settings
@@ -127,7 +131,7 @@ private class AgentDefaultsTestFixture {
                 else -> frames.send(Frame.Response(request.id, false, error = WireError(WireErrorCode.Internal, "Unsupported in test: ${request.method}")))
             }
         }
-        private suspend fun <P, R> reply(request: Frame.Request, method: Method<P, R>, result: R) {
+        private suspend fun <P, R> reply(request: Frame.Request, method: RequestType<P, R>, result: R) {
             frames.send(Frame.Response(request.id, true, ProtocolJson.encodeToJsonElement(method.result, result)))
         }
         override suspend fun close() = Unit

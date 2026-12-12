@@ -28,7 +28,7 @@ internal class McpCommands : Group(
 
 private class ListMcp : ServerCommand("list", "List the MCP servers the Agent can use.") {
     override suspend fun run() {
-        val servers = session.call { client.call(Api.McpServers, AgentRef(agentId())) }
+        val servers = session.call { client.call(McpOperations.List, AgentRef(agentId())) }
         echo(table(listOf("NAME", "SCOPE", "TYPE", "AUTH", "TARGET"), servers.map { s ->
             listOf(
                 s.name, s.scope.name.lowercase() + if (s.active) "" else " (overridden)",
@@ -66,7 +66,7 @@ private class AddMcp : ServerCommand("add", "Add or replace an MCP server; put t
             name, scope(shared), command, args, pairs(env, "--env"), url, pairs(headers, "--header"),
             include.takeIf { it.isNotEmpty() }, exclude, approval, clientId?.let { McpOAuthClient(it, clientSecret, scopes) },
         )
-        session.call { client.call(Api.SaveMcp, SaveMcpParams(agentId(), server)) }
+        session.call { client.call(McpOperations.Save, SaveMcpParams(agentId(), server)) }
         echo("Saved MCP server '$name'. Test it with: kinuvo mcp test $name")
     }
 }
@@ -76,7 +76,7 @@ private class RemoveMcp : ServerCommand("remove", "Remove an MCP server.") {
     private val shared by option("--shared", help = "Remove the shared one").flag()
 
     override suspend fun run() {
-        session.call { client.call(Api.RemoveMcp, McpParams(agentId(), name, ConfigScope.Shared.takeIf { shared })) }
+        session.call { client.call(McpOperations.Remove, McpParams(agentId(), name, ConfigScope.Shared.takeIf { shared })) }
         echo("Removed MCP server '$name'.")
     }
 }
@@ -85,7 +85,7 @@ private class TestMcp : ServerCommand("test", "Connect to an MCP server and list
     private val name by argument("NAME")
 
     override suspend fun run() {
-        val result = session.call { client.call(Api.TestMcp, McpParams(agentId(), name)) }
+        val result = session.call { client.call(McpOperations.Test, McpParams(agentId(), name)) }
         if (result.needsLogin) throw CliktError("'$name' needs sign-in: kinuvo mcp login $name")
         result.error?.let { throw CliktError("Couldn't connect to '$name': $it") }
         echo("'$name' offers ${result.tools.size} tool(s):\n" + result.tools.joinToString("\n") { "  $it" })
@@ -99,7 +99,7 @@ private class LoginMcp : ServerCommand("login", "Sign in to an HTTP MCP server t
 
     // One call, so a Server started just for this command keeps the sign-in it began until it completes.
     override suspend fun run() = session.call {
-        val login = client.call(Api.LoginMcp, McpLoginParams(agentId(), name, ConfigScope.Shared.takeIf { shared }))
+        val login = client.call(McpOperations.Login, McpLoginParams(agentId(), name, ConfigScope.Shared.takeIf { shared }))
         val callback = LoopbackCallback.start(oauthState(login.url))
         try {
             echo("Open this URL to sign in:\n\n  ${login.url}\n")
@@ -118,7 +118,7 @@ private class LoginMcp : ServerCommand("login", "Sign in to an HTTP MCP server t
                     returned?.onAwait { it }
                 }.also { returned?.cancel() }
             } ?: throw CliktError("No URL given")
-            val server = client.call(Api.CompleteMcpLogin, McpLoginCompleteParams(url))
+            val server = client.call(McpOperations.LoginComplete, McpLoginCompleteParams(url))
             echo("Signed in to '${server.name}'.")
         } finally {
             callback?.close()
@@ -140,7 +140,7 @@ private class LogoutMcp : ServerCommand("logout", "Forget the OAuth sign-in to a
     private val shared by option("--shared", help = "Sign out of the shared one").flag()
 
     override suspend fun run() {
-        session.call { client.call(Api.LogoutMcp, McpParams(agentId(), name, ConfigScope.Shared.takeIf { shared })) }
+        session.call { client.call(McpOperations.Logout, McpParams(agentId(), name, ConfigScope.Shared.takeIf { shared })) }
         echo("Signed out of '$name'.")
     }
 }

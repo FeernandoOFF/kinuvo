@@ -2,6 +2,8 @@
 
 package kinuvo.app
 
+import kinuvo.protocol.device.DeviceOperations
+import kinuvo.protocol.provider.ProviderOperations
 import kinuvo.app.ConnectCardTestFixture.ScriptedBrowser
 
 import de.infix.testBalloon.framework.core.testSuite
@@ -97,9 +99,9 @@ private class ConnectCardTestFixture {
             methods += request.method
             when (request.method) {
                 Api.Connect.name -> reply(request, Api.Connect, ConnectResult("token", "test", capabilities = ServerCapabilities("test"), management = true))
-                Api.Presence.name -> reply(request, Api.Presence, Unit)
-                Api.Agents.name -> reply(request, Api.Agents, listOf(main))
-                Api.Models.name -> reply(request, Api.Models, ModelsCatalog())
+                DeviceOperations.Presence.name -> reply(request, DeviceOperations.Presence, Unit)
+                AgentOperations.List.name -> reply(request, AgentOperations.List, listOf(main))
+                ProviderOperations.Models.name -> reply(request, ProviderOperations.Models, ModelsCatalog())
                 Api.ExecutionCatalog.name -> reply(request, Api.ExecutionCatalog, kinuvo.protocol.execution.ExecutionCatalog(emptyList(), emptyList()))
                 Api.Session.name -> reply(request, Api.Session, SessionInfo(SessionId("s1"), AgentId("main"), "Connect a service"))
                 Api.Capabilities.name -> reply(request, Api.Capabilities, SessionCapabilities(0, ServerCapabilities("test", features = setOf(ServerFeature.Attachments)), attachments = mapOf("text/plain" to CapabilityState())))
@@ -107,16 +109,16 @@ private class ConnectCardTestFixture {
                     reply(request, Api.Subscribe, Unit)
                     event(Api.Update, SessionUpdate(AgentId("main"), SessionId("s1"), SessionChange.Snapshot(SessionSnapshot(0, 0, emptyList(), snapshot))))
                 }
-                Api.LoginMcp.name -> {
-                    val params = ProtocolJson.decodeFromJsonElement(Api.LoginMcp.params, request.params)
+                McpOperations.Login.name -> {
+                    val params = ProtocolJson.decodeFromJsonElement(McpOperations.Login.params, request.params)
                     logins += params
                     val error = loginError
                     if (error != null) frames.send(Frame.Response(request.id, false, error = WireError(WireErrorCode.Internal, error)))
-                    else reply(request, Api.LoginMcp, McpLogin("https://mcp.example.com/authorize?state=s1"))
+                    else reply(request, McpOperations.Login, McpLogin("https://mcp.example.com/authorize?state=s1"))
                 }
-                Api.CompleteMcpLogin.name -> {
-                    completions += ProtocolJson.decodeFromJsonElement(Api.CompleteMcpLogin.params, request.params).callbackUrl
-                    reply(request, Api.CompleteMcpLogin, McpServerInfo("linear", url = "https://mcp.example.com/sse"))
+                McpOperations.LoginComplete.name -> {
+                    completions += ProtocolJson.decodeFromJsonElement(McpOperations.LoginComplete.params, request.params).callbackUrl
+                    reply(request, McpOperations.LoginComplete, McpServerInfo("linear", url = "https://mcp.example.com/sse"))
                 }
                 Api.Respond.name -> {
                     val params = ProtocolJson.decodeFromJsonElement(Api.Respond.params, request.params)
@@ -128,7 +130,7 @@ private class ConnectCardTestFixture {
             }
         }
         suspend fun <T> event(type: EventType<T>, payload: T) = frames.send(Frame.Event(type.name, ProtocolJson.encodeToJsonElement(type.payload, payload), 1))
-        private suspend fun <P, R> reply(request: Frame.Request, method: Method<P, R>, result: R) {
+        private suspend fun <P, R> reply(request: Frame.Request, method: RequestType<P, R>, result: R) {
             frames.send(Frame.Response(request.id, true, ProtocolJson.encodeToJsonElement(method.result, result)))
         }
         override suspend fun close() = Unit

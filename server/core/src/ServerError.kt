@@ -40,18 +40,6 @@ fun Throwable.toWireError(): WireError = when (this) {
 
 fun Frame.Request.failure(error: ServerError) = Frame.Response(id, ok = false, error = error.toWireError())
 
-sealed class AgentError(override val code: String, override val message: String) : ServerError {
-    data class NotFound(val id: AgentId) : AgentError(WireErrorCode.NotFound, "No agent '$id'")
-    data object ShellInUse : AgentError(WireErrorCode.Conflict, "Stop the agent's runs before changing where its shell runs")
-    data object OnlyAgent : AgentError(WireErrorCode.Conflict, "Can't delete the only Agent")
-    data class Running(val id: AgentId) : AgentError(WireErrorCode.Conflict, "Agent '$id' has an active run; stop it first")
-}
-
-sealed class SkillError(override val code: String, override val message: String) : ServerError {
-    data class NotFound(val name: String) : SkillError(WireErrorCode.NotFound, "No skill '$name'")
-    data class NotInScope(val name: String, val scope: String) : SkillError(WireErrorCode.NotFound, "No skill '$name' in $scope skills")
-}
-
 sealed class SessionError(override val code: String, override val message: String) : ServerError {
     data class NotFound(val id: SessionId) : SessionError(WireErrorCode.NotFound, "No session '$id'")
     data class NotOfAgent(val id: SessionId, val agentId: AgentId) : SessionError(WireErrorCode.NotFound, "No session '$id' for agent '$agentId'")
@@ -72,22 +60,11 @@ sealed class ComputerError(override val code: String, override val message: Stri
     data object UseControl : ComputerError(WireErrorCode.Unavailable, "Use generation-bound screens.control")
 }
 
-sealed class DeviceError(override val code: String, override val message: String) : ServerError {
-    data class NotFound(val id: String) : DeviceError(WireErrorCode.NotFound, "No paired Device '$id'")
-    data object BrowserCredentials : DeviceError(WireErrorCode.Unavailable, "Rotate browser credentials over HTTPS")
-    data object CannotPair : DeviceError(WireErrorCode.Unavailable, "This Server can't pair Devices; pair with one started by `kinuvo serve` or the desktop app")
-}
-
-sealed class ProviderError(override val code: String, override val message: String) : ServerError {
-    data object NoCustomEndpoints : ProviderError(WireErrorCode.Unavailable, "Custom providers are unavailable on this Server")
-}
-
 sealed class ExecutionError(override val code: String, override val message: String) : ServerError {
     data object NoRemoteServers : ExecutionError(WireErrorCode.Unavailable, "Remote Servers unavailable")
     data object ConnectionInUse : ExecutionError(WireErrorCode.Conflict, "Connection has live Sessions")
     data object AgentInUse : ExecutionError(WireErrorCode.Conflict, "Agent has live Sessions")
     data object NativeAgentId : ExecutionError(WireErrorCode.Conflict, "Agent ID belongs to a native Agent")
-    data object ReservedAgentId : ExecutionError(WireErrorCode.Conflict, "Agent ID is reserved by an external registration")
     data object TunnelOff : ExecutionError(WireErrorCode.Unavailable, "Turn on Tailcat sharing to invite another Server")
     data object TunnelUnsupported : ExecutionError(WireErrorCode.Unavailable, "This Server cannot link through Tailcat")
     data object AlreadyLinked : ExecutionError(WireErrorCode.Conflict, "Another Server is already linked through this link code; make the link code again to replace it")

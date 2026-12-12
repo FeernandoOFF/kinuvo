@@ -11,7 +11,7 @@ import kotlin.test.assertFailsWith
 /** An empty in-memory database whose queries run on this test's virtual-time dispatcher. */
 fun TestScope.inMemoryDatabase() = KinuvoDatabase.inMemory(StandardTestDispatcher(testScheduler))
 
-/** Ids repeat across Sessions and between a tool call and its result; only (Session, type, id) is unique. */
+/** Identities repeat across Sessions and between a tool call and its result, so storage never enforces them. */
 val KinuvoDatabaseTest by testSuite(testConfig = TestConfig.testScope(true)) {
     test("the Session log keeps per-Session positions and a Server-wide order") {
         testScope.inMemoryDatabase().use { database ->
@@ -26,9 +26,7 @@ val KinuvoDatabaseTest by testSuite(testConfig = TestConfig.testScope(true)) {
             assertEquals(listOf(1L), log.entries("a", after = 0).map { it.seq })
             assertFailsWith<Exception> { log.append(row("a", 1, id = "other")) }
             log.append(row("a", 2, type = "tool_result", id = "t0"))
-            log.append(row("a", 3, id = null))
-            log.append(row("a", 4, id = null))
-            assertFailsWith<Exception> { log.append(row("a", 5, id = "t0")) }
+            log.append(row("a", 3, id = "t0"))
         }
     }
 }

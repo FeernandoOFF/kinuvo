@@ -2,6 +2,9 @@
 
 package kinuvo.app
 
+import kinuvo.protocol.device.DeviceOperations
+import kinuvo.protocol.mcp.McpOperations
+import kinuvo.protocol.provider.ProviderOperations
 import kinuvo.app.ConnectedServerTestFixture.Script
 
 import de.infix.testBalloon.framework.core.testSuite
@@ -128,15 +131,15 @@ private class ConnectedServerTestFixture {
         private suspend fun respond(request: Frame.Request) {
             when (request.method) {
                 Api.Connect.name -> reply(request, Api.Connect, ConnectResult("token", name, capabilities = ServerCapabilities(serverId, serverFeatures), management = true))
-                Api.Presence.name -> {
-                    presences.send(ProtocolJson.decodeFromJsonElement(Api.Presence.params, request.params))
-                    reply(request, Api.Presence, Unit)
+                DeviceOperations.Presence.name -> {
+                    presences.send(ProtocolJson.decodeFromJsonElement(DeviceOperations.Presence.params, request.params))
+                    reply(request, DeviceOperations.Presence, Unit)
                 }
-                Api.Agents.name -> reply(request, Api.Agents, listOf(AgentInfo(AgentId("agent"), name, "none")))
-                Api.Models.name -> { reply(request, Api.Models, ModelsCatalog()); modelsLoaded.send(Unit) }
+                AgentOperations.List.name -> reply(request, AgentOperations.List, listOf(AgentInfo(AgentId("agent"), name, "none")))
+                ProviderOperations.Models.name -> { reply(request, ProviderOperations.Models, ModelsCatalog()); modelsLoaded.send(Unit) }
                 Api.Capabilities.name -> if (capabilities != null) reply(request, Api.Capabilities, capabilities)
                     else frames.send(Frame.Response(request.id, false, error = WireError(WireErrorCode.Internal, "Unsupported in test: ${request.method}")))
-                Api.Providers.name -> reply(request, Api.Providers, emptyList())
+                ProviderOperations.List.name -> reply(request, ProviderOperations.List, emptyList())
                 TaskOperations.Lists.name -> reply(request, TaskOperations.Lists, listOf(TaskListInfo("list", "List")))
                 TaskOperations.List.name -> reply(request, TaskOperations.List, listOf(TaskInfo("task", "list", "List", name)))
                 TaskOperations.Create.name -> reply(request, TaskOperations.Create, TaskInfo("new", "list", "List", name))
@@ -159,11 +162,11 @@ private class ConnectedServerTestFixture {
                 }
                 Api.Send.name -> reply(request, Api.Send, SendResult(SessionId("new"), RunId("run"), "message"))
                 Api.CreateSession.name -> reply(request, Api.CreateSession, SessionInfo(SessionId("new"), AgentId("agent"), name))
-                Api.Agent.name -> reply(request, Api.Agent, details())
-                Api.UpdateAgent.name -> reply(request, Api.UpdateAgent, details())
-                Api.SaveSkill.name -> reply(request, Api.SaveSkill, SkillInfo("skill", "", scope = ConfigScope.Agent))
-                Api.Skills.name -> reply(request, Api.Skills, emptyList())
-                Api.McpServers.name -> reply(request, Api.McpServers, emptyList())
+                AgentOperations.Get.name -> reply(request, AgentOperations.Get, details())
+                AgentOperations.Update.name -> reply(request, AgentOperations.Update, details())
+                SkillOperations.Save.name -> reply(request, SkillOperations.Save, SkillInfo("skill", "", scope = ConfigScope.Agent))
+                SkillOperations.List.name -> reply(request, SkillOperations.List, emptyList())
+                McpOperations.List.name -> reply(request, McpOperations.List, emptyList())
                 Api.History.name -> reply(request, Api.History, listOf(SessionChange.Entry(19, SessionEntry.UserMessage(name))))
                 Api.Subscribe.name -> {
                     val params = ProtocolJson.decodeFromJsonElement(Api.Subscribe.params, request.params)
@@ -608,12 +611,12 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
         test("pending config mutations cannot edit or request followups on the new server") {
             with(it) {
                 withOwner { owner, _, _ ->
-                    for (method in listOf(Api.UpdateAgent.name, Api.SaveSkill.name)) {
+                    for (method in listOf(AgentOperations.Update.name, SkillOperations.Save.name)) {
                         val a = Script("A")
                         connect(owner, a)
                         a.hold(method)
                         val mutation = CoroutineScope(currentCoroutineContext()).async {
-                            if (method == Api.UpdateAgent.name) owner.config.updateAgent(UpdateAgentParams(AgentId("agent"), name = "changed"))
+                            if (method == AgentOperations.Update.name) owner.config.updateAgent(UpdateAgentParams(AgentId("agent"), name = "changed"))
                             else owner.config.saveSkill(SaveSkillParams(AgentId("agent"), "skill", "body", ConfigScope.Agent))
                         }
                         a.blocked.receive()
@@ -621,12 +624,12 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         connect(owner, b)
                         owner.config.load(AgentId("agent")).join()
                         val expected = owner.config.state.value
-                        val skills = b.calls.count { it == Api.Skills.name }
+                        val skills = b.calls.count { it == SkillOperations.List.name }
                         a.release.complete(Unit)
                         mutation.join()
                         assertTrue(mutation.isCancelled)
                         assertEquals(expected, owner.config.state.value)
-                        assertEquals(skills, b.calls.count { it == Api.Skills.name })
+                        assertEquals(skills, b.calls.count { it == SkillOperations.List.name })
                     }
                 }
             }
@@ -676,7 +679,7 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 withOwner { owner, _, _ ->
                     val a = Script("A")
                     connect(owner, a)
-                    a.hold(Api.Models.name, error = true)
+                    a.hold(ProviderOperations.Models.name, error = true)
                     val store = store()
                     val vm = SessionViewModel(owner.sessions, Route.Chat(AgentId("agent"), null))
                     store.put("session", vm)
@@ -734,7 +737,7 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val vm = SettingsViewModel(owner.routines, owner.config, AppSchemeBrowser {}, Route.Settings(AgentId("agent")))
                     store().put("settings", vm)
                     vm.loadModels().join()
-                    first.ignore(Api.SaveServerRules.name)
+                    first.ignore(AgentOperations.SaveServerRules.name)
                     val saving = vm.saveServerRules(TrustRules())
                     first.blocked.receive()
                     first.disconnect()
@@ -746,7 +749,7 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
                     vm.saveServerRules(TrustRules()).join()
                     val errors = vm.state.value.errors
-                    assertEquals(listOf("Unsupported in test: ${Api.SaveServerRules.name}"), errors)
+                    assertEquals(listOf("Unsupported in test: ${AgentOperations.SaveServerRules.name}"), errors)
                     second.disconnect()
                     third.modelsLoaded.receive()
                     vm.loadModels().join()
