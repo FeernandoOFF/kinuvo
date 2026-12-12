@@ -104,6 +104,8 @@ class ExecutionService internal constructor(
     context(_: Raise<ExecutionError>)
     private inline fun <A> guarded(block: () -> A): A = try {
         block()
+    } catch (e: CancellationException) {
+        throw e
     } catch (e: ServerException) {
         raise(e.error.asExecution())
     } catch (e: IllegalArgumentException) {
