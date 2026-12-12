@@ -1,0 +1,62 @@
+---
+title: "Harness, policy and models"
+description: "Our own loop over a ModelClient port, migrated with parity gates; one policy engine keeping today's approval semantics, enforced per harness only through proven pre-execution gates; native Claude Code and Codex adapters; the kernel Models service."
+---
+
+Status: Proposed
+
+Refines the harness and policy parts of [ADR 0050](0050-target-architecture.md), keeping archived ADR 0049's runner seam. Adapters become plugins ([0054](0054-plugin-host.md)); Remote's transport is in [0053](0053-http-gateway.md).
+
+## Context
+
+The built-in harness runs Koog graph strategies for chat, Routines and Reflection. Tool calls are decided in three places: `ApprovalPolicy`, an ACP auto-approve callback and a fixed mode table. A harness's permission callback sees only what the harness asks: Claude Code settles reads and its allow rules first, and Codex asks only about commands and patches.
+
+## Decision
+
+**Run model.** `harness/api` owns runs, turns, items, approval requests and Sub-agent spawns; adapters report `HarnessEvent`s and the `SessionRunner` owns run boundaries.
+
+**`ModelClient`** is a `harness/api` port that lists models and streams one request as events, in our own message and `ToolSpec` types. Retries happen only before visible output or from a resume point the provider proves, never for auth, quota or billing failures. Koog stays behind one adapter.
+
+**Built-in loop.** A reducer and driver: prompt from the log under the Model profile, stream, gate and run tool calls, commit, drain steering, stop at the step limit or Tool-call budget. Compaction and Result limits are steps; spans come from the injected tracer.
+
+**One policy engine.** The kernel's `Policy` decides every tool call from any harness, preserving today's semantics in this order:
+
+1. A Deny rule, including the built-in ones and blocked shell commands, means deny.
+2. The Tool scope means deny, including scope ceilings inherited from a parent or a Routine.
+3. A mandatory ask means ask, with allow once and deny only. Mandatory asks are an action marked always-ask, a scope that must ask, and an MCP tool's own "requires approval" or the owner's `approval: ask` on its server.
+4. Strict means ask.
+5. Each action's Risk is compared with the tolerance, as capped by the scope. A Trust rule lifts only actions whose Risk floor is within the tolerance. A Trust match never removes a mandatory ask or a floor.
+
+Unattended runs skip a call whose ask times out. Kinuvo's own tools are decided only by the binding-scoped KinuvoMCP that runs them, never trusted by name.
+
+**Enforcement per harness.**
+
+- An adapter declares, per tool or category, whether every call reaches `Policy` before it executes: a proven pre-execution gate. Anything ungated is disabled through the harness's own configuration.
+- If the remaining tools can't be enforced for the Session's settings, admission fails with the reason. The check reruns at turn start, on resume and on any settings or configuration change.
+- A Remote submission carries the originating Session's constraints (Deny rules, Tool scope, tolerance, mandatory asks). The remote Server applies them as a ceiling over its own and confirms enforcement, or admission is refused.
+- Native modes are derived from the policy and never grant more. Clients are offered only the tolerances and settings the adapter can honour.
+
+**Adapters.** Claude Code over stream-json, Codex over app-server, ACP for the long tail, and Kinuvo Remote over the gateway operations of 0053, through a narrow Remote transport port in the plugin API whose SDK-backed implementation the host injects. Every adapter, Remote and ACP included, is activated (and a native one's ACP preset removed) only after passing the policy conformance suite: every category gated or disabled, Strict, scope ceilings, mandatory asks, Deny rules.
+
+**`Models` service.** The kernel serves one-shot requests without a Session:
+
+- **Purpose.** Each request names its purpose (title, Workflow model step, Reflection), which selects the model: an explicit provider and model the caller carries (a Workflow step's override), else an optional utility model the owner sets for that purpose, else the Agent's own.
+- **Privacy.** Content of a Hidden Session goes only to the model its Session pinned.
+- **Access and usage.** A provider, an override's included, is used only if the Agent may use it; usage is attributed to the Agent, Session and purpose.
+- **Titles.** Model titles fall back to today's derivation.
+
+## Consequences
+
+Every harness gets the same decisions and records, or doesn't run tools it can't gate, so some offer fewer tolerances. Native adapters follow CLIs we don't control: contract tests pin a version, a live suite checks newer ones.
+
+## Migration
+
+1. **`ModelClient`.** Add `ModelClient` and its adapter beside today's graph seam. Providers expose both.
+2. **Chat.** Move chat to the new loop, gated on `HarnessContractTest` parity.
+3. **Routines.** Move Routine turns, gated on parity in Routine tests: gather, decide, deliver, quiet runs.
+4. **Reflection and `Models`.** Add the `Models` service; move Reflection and the Workflow model step, override included, onto it with parity gates.
+5. **Graph removal.** Delete the graph strategies, Koog's features in `harness/builtin` and the scratch-Session completion.
+6. **Policy engine.** Add `Policy` with today's `ApprovalPolicy` tests unchanged; route ACP requests through it; add gate declarations, admission checks and derived modes.
+7. **Runner ownership.** Cut built-in and external terminal ownership over to the `SessionRunner` (ADR 0049 5b–5c), then its 5d convergences, and only then remove `prompt()`.
+8. **Native adapters.** Claude Code, then Codex, each behind the conformance suite, then remove its preset.
+9. **Plugins.** Package the adapters, Remote included, as plugins once the streaming contract exists.

@@ -35,6 +35,8 @@ interface AgentRunner {
         inputs: List<MessageInput> = emptyList(),
         steering: suspend () -> List<SessionEntry> = { emptyList() },
         submissionId: String? = null,
+        /** Whether the Server already logged [activation], [report] and the user's message, so the run only logs its Context. */
+        admitted: Boolean = false,
     ): Flow<AgentEvent>
 }
 

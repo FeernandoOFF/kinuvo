@@ -144,13 +144,14 @@ elif m=='session/prompt':
 """.trimStart()), Files.createTempDirectory("kinuvo-acp-ported"))
         val session = rig.open()
         try {
-            val finished = java.util.concurrent.CopyOnWriteArrayList<String>()
-            val first = rig.scope.async { session.submit(ExecutionInput("a", runId = RunId("a")), SteeringSource.None).also { finished += "a" } }
+            val first = rig.scope.async { session.submit(ExecutionInput("a", runId = RunId("a")), SteeringSource.None) }
             delay(100)
-            val second = rig.scope.async { runCatching { session.submit(ExecutionInput("b", runId = RunId("b")), SteeringSource.None) }.also { finished += "b" } }
+            val second = rig.scope.async { runCatching { session.submit(ExecutionInput("b", runId = RunId("b")), SteeringSource.None) } }
+            delay(150)
+            assertFalse(first.isCompleted)
+            assertFalse(second.isCompleted)
             first.await()
             assertTrue(second.await().isFailure)
-            assertEquals(listOf("a", "b"), finished.toList())
             rig.until { events -> events.any { it is HarnessEvent.TurnTerminal } }
             delay(200)
             val events = rig.snapshot()

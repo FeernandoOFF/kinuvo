@@ -84,6 +84,16 @@ one is skipped. It uses your subscription, so run it by hand only, never in CI:
 KINUVO_LIVE_ACP=1 ./gradlew :testing:server-testing:test --tests 'kinuvo.testing.server.LiveAcpTest*' --rerun
 ```
 
+`KINUVO_LIVE_SERVER=1` boots the real Server as a separate process and talks to
+it over a real WebSocket: pairing, a chat round trip, and persistence across a
+restart. No credentials needed (a scripted model); build the process once, then
+run the opt-in suite, or use `mise run test:live-server` for both:
+
+```sh
+./gradlew :testing:fixture-server:installDist
+KINUVO_LIVE_SERVER=1 ./gradlew :testing:server-testing:test --tests 'kinuvo.testing.server.LiveServerTest*' --rerun
+```
+
 ```sh
 ./gradlew :client:ui:screenshotGallery
 ```
@@ -91,6 +101,13 @@ KINUVO_LIVE_ACP=1 ./gradlew :testing:server-testing:test --tests 'kinuvo.testing
 The gallery writes PNGs to `client/ui/build/screens`. It is excluded from normal
 UI tests, `check`, and CI suites. Behavioral UI tests still write their own
 screenshots. Rendering a gallery is a visual aid, not a regression assertion.
+
+Some flow steps call `assertScreenshot` instead, comparing against a golden
+committed at `client/ui/test@jvm/screens/<name>.<os>.png` (CI's ubuntu is the
+source of truth; macOS and Linux render fonts differently, so goldens are kept
+per OS). `-Pkinuvo.screens.record=true` rewrites them instead of comparing; the
+`record-screens` GitHub Actions workflow runs that on ubuntu and uploads the
+result to commit.
 
 ## Standalone services and mobile apps
 

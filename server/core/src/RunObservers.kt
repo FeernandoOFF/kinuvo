@@ -4,6 +4,7 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.session.SessionId
 import kotlinx.coroutines.CancellationException
+import kotlin.concurrent.Volatile
 
 private val logger = KotlinLogging.logger("kinuvo.server")
 

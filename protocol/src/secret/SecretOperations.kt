@@ -33,7 +33,7 @@ sealed class SecretError(override val code: String, override val message: String
     data object InvalidToken : SecretError(WireErrorCode.InvalidParams, SecretRefusal.InvalidToken.text)
     data object TokenRejected : SecretError(WireErrorCode.InvalidParams, SecretRefusal.TokenRejected.text)
 
-    companion object : ErrorType<SecretError>("secrets", WireErrorCode.NotFound, WireErrorCode.Unavailable, WireErrorCode.InvalidParams)
+    companion object : ErrorType<SecretError>(SecretError::class, "secrets", WireErrorCode.NotFound, WireErrorCode.Unavailable, WireErrorCode.InvalidParams)
 }
 
 object SecretOperations : OperationFamily<SecretError>(SecretError, since = 9) {

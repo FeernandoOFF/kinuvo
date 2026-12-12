@@ -61,6 +61,7 @@ class AgentRun(
         inputs: List<MessageInput>,
         steering: suspend () -> List<SessionEntry>,
         submissionId: String?,
+        admitted: Boolean,
     ): Flow<AgentEvent> = channelFlow {
         send(AgentEvent.RunStarted(runId))
         val session = RunSession(agent, store, sessionId, runId, model, tools, requestKind, contextTokens, profile.history.latestTurnOnly, profile, { send(it) }, voice = voice, steering = steering)
@@ -80,9 +81,11 @@ class AgentRun(
             withContext(NonCancellable) {
                 if (context.isNotBlank() && store.entries(agent.id, sessionId).activeHistory().filterIsInstance<SessionEntry.Context>().lastOrNull()?.content != context)
                     session.append(SessionEntry.Context(context))
-                activation?.let { session.append(it) }
-                report?.let { session.append(it) }
-                if (routine == null && (userText.isNotBlank() || attachments.isNotEmpty() || inputs.isNotEmpty())) session.append(SessionEntry.UserMessage(userText, null, attachments, voice, submissionId = submissionId, action = action, inputs = inputs))
+                if (!admitted) {
+                    activation?.let { session.append(it) }
+                    report?.let { session.append(it) }
+                    if (routine == null && (userText.isNotBlank() || attachments.isNotEmpty() || inputs.isNotEmpty())) session.append(SessionEntry.UserMessage(userText, null, attachments, voice, submissionId = submissionId, action = action, inputs = inputs))
+                }
             }
             warnings.forEach { send(AgentEvent.Warning(it)) }
             val koog = AIAgent(
