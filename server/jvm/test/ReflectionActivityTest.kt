@@ -13,7 +13,6 @@ import ai.koog.prompt.streaming.StreamFrame
 import kinuvo.providers.codex.CodexAuth
 import kinuvo.server.plugin.PrivateFile
 import kinuvo.providers.codex.CodexProvider
-import kinuvo.server.store.FileStore
 import kinuvo.protocol.knowledge.*
 import kinuvo.protocol.reflection.*
 import kinuvo.protocol.session.*
@@ -94,10 +93,10 @@ val ReflectionActivityTest by testSuite(testConfig = TestConfig.testScope(false)
                 review.respond(agent, sessionId, proposal.id, true)
                 assertEquals("Ana", harness.knowledge.find("Ana")?.title)
                 assertEquals(1, harness.knowledge.changes().size)
-                assertEquals(1, FileStore(harness.files).entries(agent.id, sessionId).filterIsInstance<SessionEntry.ReflectionReview>().size)
+                assertEquals(1, harness.store.entries(agent.id, sessionId).filterIsInstance<SessionEntry.ReflectionReview>().size)
                 assertTrue(updates.any { (it.change as? SessionChange.Item)?.event == AgentEvent.ReflectionStarted(saved.id) })
                 assertTrue(updates.any { (it.change as? SessionChange.Entry)?.entry == saved })
-                assertEquals(saved, FileStore(harness.files).entries(agent.id, sessionId).filterIsInstance<SessionEntry.Reflection>().single())
+                assertEquals(saved, harness.store.entries(agent.id, sessionId).filterIsInstance<SessionEntry.Reflection>().single())
 
                 outcome = "empty"
                 harness.store.append(agent.id, sessionId, SessionEntry.UserMessage("Thanks"))

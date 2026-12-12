@@ -22,6 +22,8 @@ import kinuvo.protocol.approval.ApprovalDecision
 import kinuvo.server.store.AgentFiles
 import kinuvo.server.plugin.exists
 import kinuvo.server.store.FileStore
+import kinuvo.server.store.RoomSessions
+import kinuvo.testing.server.inMemoryDatabase
 import kinuvo.server.store.Store
 import kinuvo.protocol.session.SessionEntry
 import kinuvo.providers.codex.CodexAuth
@@ -105,7 +107,7 @@ val ServerClientTest by testSuite(testConfig = TestConfig.testScope(false)) {
     testFixture { ServerClientTestFixture() } closeWith { deleteTemporaryDirectories() } asContextForEach {
         test("harness accepts store interface") {
             with(it) {
-                val files = FileStore(AgentFiles(Path(home.path)))
+                val files = FileStore(AgentFiles(Path(home.path)), RoomSessions(inMemoryDatabase(Path(home.path)), { 0L }))
                 val store = object : Store by files {}
                 val session = JvmAgentRuntime(Path(home.path), store).newSession(store.agents().single())
                 assertEquals(session.id, store.sessions(store.agents().single().id).single().id)

@@ -145,8 +145,6 @@ server/core/src/routines/Routines.kt#Clock.System
 server/core/src/routines/ScheduleTool.kt#Clock.System
 server/core/src/screens/Computers.kt#Clock.System
 server/core/src/screens/Computers.kt#Dispatchers.Default
-server/core/src/store/FileStore.kt#Clock.System
-server/core/src/store/InMemoryStore.kt#Clock.System
 server/core/src@jvmAndAndroid/SurfaceImages.kt#Dispatchers.IO
 server/core/test/DeviceRegistrationOrderTest.kt#Dispatchers.Default
 server/core/test/ExecutionCoordinatorTest.kt#Dispatchers.Default

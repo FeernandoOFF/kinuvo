@@ -17,7 +17,6 @@ import kinuvo.server.knowledge.*
 import kinuvo.harness.builtin.routines.*
 import kinuvo.server.routines.*
 import kinuvo.server.skills.*
-import kinuvo.server.store.InMemoryStore
 import kinuvo.server.store.Store
 import kinuvo.server.tasks.*
 import kinuvo.server.plugin.Tool
@@ -44,7 +43,7 @@ import kotlin.time.Duration.Companion.minutes
 
 internal class RuntimeFixture(plugins: List<ServerPlugin> = emptyList(), private val providers: List<ModelProvider> = emptyList(), closeNetwork: () -> Unit = {}, voice: VoiceProviders = VoiceProviders(), taskApp: TaskApp? = null) {
     val agent = Agent(AgentId("test"), "Test", AgentConfig(provider = "test", model = "tools", tools = emptyList()))
-    val transcripts = InMemoryStore()
+    val transcripts: Store = TestHome().store
     val store = object : Store by transcripts {
         override suspend fun agents() = listOf(agent)
         override suspend fun session(agentId: AgentId, sessionId: SessionId) = transcripts.session(agentId, sessionId).copy(settings = transcripts.entries(agentId, sessionId).filterIsInstance<SessionEntry.Settings>().lastOrNull()?.settings ?: SessionSettings())

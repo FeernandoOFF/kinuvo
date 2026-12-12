@@ -11,15 +11,18 @@ import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import kotlin.coroutines.CoroutineContext
 
 /** The Server's operational state in one SQLite database; queries run on the context it is opened with. */
-class KinuvoDatabase internal constructor(internal val room: KinuvoRoomDatabase) : AutoCloseable {
+class KinuvoDatabase internal constructor(internal val room: KinuvoRoomDatabase, private val retained: Boolean = false) : AutoCloseable {
     val sessions = SessionLogStore(room)
 
     var isOpen = true
         private set
 
+    /** A handle on the same database whose [close] leaves it open, for tests that restart a Server over one in-memory database. */
+    fun retained() = KinuvoDatabase(room, retained = true)
+
     override fun close() {
         isOpen = false
-        room.close()
+        if (!retained) room.close()
     }
 
     companion object {

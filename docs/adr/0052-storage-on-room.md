@@ -59,6 +59,14 @@ State is about twenty files. Readers load whole JSONL transcripts, truncation re
 
 **Tests.** Kernel and `TestServer` tests use an in-memory database on the test dispatcher. WAL, process death, file locks and imports get targeted `@RealTime` tests.
 
+## Session log decisions
+
+- A tombstone is a row in the log with a negative position, so it takes none; entries keep dense positions. Discarded entries read back as `Discarded` placeholders at their positions, so clients keep their position arithmetic and no payload leaves storage.
+- Identities are enforced by the writer over live entries, not by a unique index, so a discarded identity can be appended again.
+- The summary is the only projection: no separate runs store exists yet, so a runs projection waits for its first reader.
+- The purge is `SessionLogStore.purge(before)`. Wiring it to a retention setting and a schedule is future work.
+- Catch-up and history still decode a Session's whole log; range queries are future work.
+
 ## Consequences
 
 Reads become range queries. Built-in delivery loses its double-delivery window; external delivery is as safe as the adapter. An export omitting discarded entries replaces plain-text transcripts.
@@ -66,7 +74,7 @@ Reads become range queries. Built-in delivery loses its double-delivery window; 
 ## Migration
 
 1. **Room bring-up.** The database, schema export, the migration test and in-memory tests; no data yet.
-2. **Session log cutover.** The log, projections, tombstones and Session import; delete the file and memory Session stores.
+2. **Session log cutover** (the log, projections and tombstones done; import below). The log, projections, tombstones and Session import; delete the file and memory Session stores.
 3. **Inbox and bindings cutover.** Settlement and imports; delete the sidecars and fakes.
 4. **Ownership model.** Users, roles, Devices and capability-scoped token records, before any transport issues scoped credentials (0053).
 5. **Teams.**

@@ -16,6 +16,8 @@ import kinuvo.protocol.session.SessionEntry
 import kinuvo.server.store.AgentFiles
 import kotlinx.io.files.Path
 import kinuvo.server.store.FileStore
+import kinuvo.server.store.RoomSessions
+import kinuvo.testing.server.inMemoryDatabase
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlin.test.assertTrue
@@ -31,7 +33,8 @@ val CodexCompactionLiveTest by testSuite(testConfig = TestConfig.testScope(false
         test("compacts and keeps facts") {
             with(it) {
 
-                val store = FileStore(AgentFiles(Path(temporaryDirectories.create("harness-test").toFile().path)))
+                val home = Path(temporaryDirectories.create("harness-test").toFile().path)
+                val store = FileStore(AgentFiles(home), RoomSessions(inMemoryDatabase(home), { 0L }))
                 val base = store.agents().single()
                 val agent = base.copy(config = base.config.copy(reasoning = "low", compactAtTokens = 500))
                 val runner = AgentRun(agent, store, CodexProvider().model(agent.config), emptyList())

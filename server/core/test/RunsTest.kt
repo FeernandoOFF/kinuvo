@@ -143,7 +143,7 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
     test("a Stop right after its input was logged still ends the run, which keeps it", testConfig = TestConfig.testScope(true)) {
         with(testScope) {
-            val inner = kinuvo.server.store.InMemoryStore()
+            val inner = TestHome().store
             lateinit var runs: Runs
             val store = object : kinuvo.server.store.Store by inner {
                 override suspend fun appendAll(agentId: AgentId, sessionId: SessionId, entries: List<SessionEntry>) =
@@ -202,7 +202,7 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
     test("stopping every run while one is being admitted waits for that run's cleanup", testConfig = TestConfig.testScope(true)) {
         with(testScope) {
-            val inner = kinuvo.server.store.InMemoryStore()
+            val inner = TestHome().store
             lateinit var runs: Runs
             var stoppedAll: List<SessionEntry>? = null
             val store = object : kinuvo.server.store.Store by inner {
@@ -244,7 +244,7 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
     test("a run dispatched eagerly doesn't prompt once a Stop came during its admission") {
         val scope = CoroutineScope(Dispatchers.Unconfined + SupervisorJob())
         try {
-            val inner = kinuvo.server.store.InMemoryStore()
+            val inner = TestHome().store
             lateinit var runs: Runs
             val store = object : kinuvo.server.store.Store by inner {
                 override suspend fun appendAll(agentId: AgentId, sessionId: SessionId, entries: List<SessionEntry>) =
@@ -337,7 +337,7 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
     test("a run whose admission can't be logged closes its execution before releasing the Session", testConfig = TestConfig.testScope(true)) {
         with(testScope) {
-            val inner = kinuvo.server.store.InMemoryStore()
+            val inner = TestHome().store
             val store = object : kinuvo.server.store.Store by inner {
                 override suspend fun appendAll(agentId: AgentId, sessionId: SessionId, entries: List<SessionEntry>): List<SessionEntry> =
                     if (entries.any { it is SessionEntry.RunStarted }) error("Disk full") else inner.appendAll(agentId, sessionId, entries)

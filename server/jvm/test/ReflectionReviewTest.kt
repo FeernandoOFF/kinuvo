@@ -14,7 +14,6 @@ import kinuvo.providers.codex.CodexProvider
 import kinuvo.server.knowledge.ChangeSource
 import kinuvo.server.knowledge.KnowledgeTool
 import kinuvo.server.skills.load
-import kinuvo.server.store.FileStore
 import kinuvo.client.KinuvoClient
 import kinuvo.protocol.*
 import kinuvo.protocol.agent.*
@@ -126,7 +125,7 @@ val ReflectionReviewTest by testSuite(testConfig = TestConfig.testScope(false)) 
                 review.respond(agent, session, proposal.id, false)
                 review.respond(agent, session, proposal.id, false)
                 assertFailsWith<IllegalStateException> { review.respond(agent, session, proposal.id, true) }
-                val saved = FileStore(restarted.files).entries(agent.id, session).filterIsInstance<SessionEntry.ReflectionReview>().single()
+                val saved = restarted.store.entries(agent.id, session).filterIsInstance<SessionEntry.ReflectionReview>().single()
                 assertTrue(saved.writtenAt != null)
                 assertEquals(SessionEntry.ReflectionReview("p1", false, writtenAt = saved.writtenAt), saved)
 

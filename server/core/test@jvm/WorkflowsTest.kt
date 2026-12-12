@@ -21,7 +21,6 @@ import kinuvo.protocol.routine.Trigger
 import kinuvo.protocol.session.*
 import kinuvo.protocol.workflow.*
 import kinuvo.server.store.AgentFiles
-import kinuvo.server.store.FileStore
 import kinuvo.server.store.WorkflowData
 import kinuvo.testing.server.FakeModels
 import kinuvo.testing.server.FakeModelProvider
@@ -84,7 +83,7 @@ private class WorkflowsTestFixture {
                 val a = agent("work")
                 if (withSession) sid = session(a).id
                 val seeded = w.steps.associate { it.id to StepRun() }.plus(steps.mapKeys { StepId(it.key) }.mapValues { (_, s) -> if (s.sessionId != null) s.copy(sessionId = sid) else s })
-                FileStore(AgentFiles(Path(home.path))).saveWorkflows(WorkflowData(listOf(w), listOf(WorkflowRun(WorkflowRunId("interrupted"), w.id, WorkflowRunStatus.Running, 1, steps = seeded, workflow = w))))
+                fileStoreOverMemory(AgentFiles(Path(home.path))).saveWorkflows(WorkflowData(listOf(w), listOf(WorkflowRun(WorkflowRunId("interrupted"), w.id, WorkflowRunStatus.Running, 1, steps = seeded, workflow = w))))
             }).use { server -> block(server, client(server), sid) }
         } finally { home.deleteRecursively() }
     }

@@ -10,6 +10,8 @@ import kinuvo.server.Verdict
 import kinuvo.server.store.AgentFiles
 import kinuvo.server.store.FileTrustRules
 import kinuvo.server.store.FileStore
+import kinuvo.server.store.RoomSessions
+import kinuvo.testing.server.inMemoryDatabase
 import kotlinx.coroutines.runBlocking
 import kotlinx.io.files.Path
 import java.io.File
@@ -29,7 +31,7 @@ val ShellApprovalsTest by testSuite(testConfig = TestConfig.testScope(false)) {
         test("always allow saves command keys") {
             with(it) {
                 val files = AgentFiles(Path(temporaryDirectories.create("harness-test").toFile().path))
-                val store = FileStore(files)
+                val store = FileStore(files, RoomSessions(inMemoryDatabase(files.home), { 0L }))
                 val base = store.agents().single()
                 val policy = ApprovalPolicy(base, FileTrustRules(files))
                 val shell = kinuvo.server.plugin.PluginTools(listOf(ShellTool(HostBackend(listOf(File(files.agent(base.id).toString()))))))

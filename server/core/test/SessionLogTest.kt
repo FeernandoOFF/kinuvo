@@ -6,7 +6,6 @@ import de.infix.testBalloon.framework.core.testScope
 
 import kinuvo.harness.Agent
 import kinuvo.harness.AgentConfig
-import kinuvo.server.store.FileStore
 import kinuvo.server.store.Store
 import kinuvo.protocol.session.QueuedMessage
 import kinuvo.protocol.session.AgentEvent
@@ -22,7 +21,7 @@ import kinuvo.protocol.session.SessionEntry
 import kinuvo.protocol.session.SessionUpdate
 import kinuvo.protocol.ProtocolJson
 import kinuvo.server.execution.executionSnapshot
-import kinuvo.server.store.SessionCommitConflict
+import kinuvo.server.storage.SessionCommitConflict
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 import kinuvo.protocol.session.SessionSettings
@@ -40,9 +39,6 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kinuvo.protocol.session.SessionStatus
-import kinuvo.server.plugin.appendText
-import kinuvo.server.store.CorruptSession
-import kotlinx.io.files.Path
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 
@@ -74,7 +70,7 @@ val SessionLogTest by testSuite(testConfig = TestConfig.testScope(false)) {
         val log = SessionLog(home.store)
         val id = log.createSession(agent, "").id
         log.updateDetails(agent, id, title = "Saved", favorite = true, settled = true)
-        assertTrue(SessionLog(FileStore(home.files)).page(agent, null, 10).sessions.single().settled)
+        assertTrue(SessionLog(home.reopenedStore()).page(agent, null, 10).sessions.single().settled)
 
         val run = RunId("run")
         log.publish(agent, id, AgentEvent.RunStarted(run))
@@ -87,14 +83,14 @@ val SessionLogTest by testSuite(testConfig = TestConfig.testScope(false)) {
         log.append(agent, id, SessionEntry.AssistantMessage("Finished"))
         log.publish(agent, id, AgentEvent.RunFinished(run))
 
-        val reopened = SessionLog(FileStore(home.files))
+        val reopened = SessionLog(home.reopenedStore())
         val unread = reopened.page(agent, null, 10).sessions.single()
         assertTrue(unread.unread)
         assertTrue(unread.settled)
         assertTrue(unread.favorite)
         assertEquals("Saved", unread.title)
         reopened.updateDetails(agent, id, seen = true)
-        assertFalse(SessionLog(FileStore(home.files)).page(agent, null, 10).sessions.single().unread)
+        assertFalse(SessionLog(home.reopenedStore()).page(agent, null, 10).sessions.single().unread)
     }
 
     test("only reporting routine runs mark the session unread") {
@@ -423,10 +419,10 @@ val SessionLogTest by testSuite(testConfig = TestConfig.testScope(false)) {
             val truncating = CompletableDeferred<Unit>()
             val resume = CompletableDeferred<Unit>()
             val store = object : Store by files {
-                override suspend fun replaceFrom(agentId: AgentId, sessionId: SessionId, from: Int, tail: List<SessionEntry>) {
+                override suspend fun tombstone(agentId: AgentId, sessionId: SessionId, positions: Set<Int>, at: Long) {
                     truncating.complete(Unit)
                     resume.await()
-                    files.replaceFrom(agentId, sessionId, from, tail)
+                    files.tombstone(agentId, sessionId, positions, at)
                 }
             }
             val log = SessionLog(store)
@@ -449,7 +445,7 @@ val SessionLogTest by testSuite(testConfig = TestConfig.testScope(false)) {
         }
     }
 
-    test("publishes never read transcripts again and keep per session order") {
+    test("publishes keep per session order") {
         val home = TestHome()
         val log = SessionLog(home.store)
         val agent = home.agent.id
@@ -467,39 +463,24 @@ val SessionLogTest by testSuite(testConfig = TestConfig.testScope(false)) {
             }
         })
         log.publish(agent, a, AgentEvent.RunStarted(RunId("a")))
-        val reads = home.store.transcriptReads
         repeat(20) {
             log.publish(agent, a, AgentEvent.TextMessageContent("m", "a$it"))
             log.publish(agent, b, AgentEvent.TextMessageContent("m", "b$it"))
         }
         log.publish(agent, a, AgentEvent.RunFinished(RunId("a")))
-        assertEquals(reads, home.store.transcriptReads)
         val deltas = { id: SessionId -> seen.getValue(id) }
         assertEquals(List(20) { "a$it" }, deltas(a))
         assertEquals(List(20) { "b$it" }, deltas(b))
         assertEquals(SessionStatus.Idle, log.status(a))
     }
 
-    test("publish to another agents session fails and corruption still surfaces") {
+    test("publish to another agents session fails") {
         val home = TestHome()
         val log = SessionLog(home.store)
         val other = home.store.createAgent("other")
         val id = log.createSession(home.agent.id, "").id
         assertFailsWith<IllegalArgumentException> { log.publish(other.id, id, AgentEvent.RunStarted(RunId("x"))) }
         log.publish(home.agent.id, id, AgentEvent.RunStarted(RunId("x")))
-        Path(home.files.sessions(home.agent.id), "$id.jsonl").appendText("{\"type\":")
-        assertFailsWith<CorruptSession> { log.publish(home.agent.id, id, AgentEvent.RunFinished(RunId("x"))) }
-        Unit
-    }
-
-    test("page does not read every transcript again") {
-        val home = TestHome()
-        val log = SessionLog(home.store)
-        repeat(30) { log.createSession(home.agent.id, "s$it") }
-        log.page(home.agent.id, null, 20)
-        val reads = home.store.transcriptReads
-        assertEquals(20, log.page(home.agent.id, null, 20).sessions.size)
-        assertEquals(reads, home.store.transcriptReads)
     }
 
     test("run errors and warnings are ordered entries that survive a reconnect") {
@@ -525,7 +506,7 @@ val SessionLogTest by testSuite(testConfig = TestConfig.testScope(false)) {
             entries.indexOfFirst { it is SessionEntry.UserMessage && it.text == "second" })
 
         // A reconnect subscribes fresh, from a Server that may even have restarted; the entries must still be there.
-        val reopened = SessionLog(FileStore(home.files))
+        val reopened = SessionLog(home.reopenedStore())
         assertEquals(entries.map { it.withWrittenAt(null) }, reopened.entries(agent, id).map { it.withWrittenAt(null) })
     }
 
@@ -570,7 +551,7 @@ val SessionLogTest by testSuite(testConfig = TestConfig.testScope(false)) {
         log.append(agent, external, SessionEntry.ToolCall(ToolCallId("c2"), "read", "{}"))
 
         // A fresh process: nothing can still be running, so any call still missing its result is orphaned.
-        val restarted = SessionLog(FileStore(home.files))
+        val restarted = SessionLog(home.reopenedStore())
         restarted.recoverOrphanedToolCalls { it == external }
 
         val stuckResult = restarted.entries(agent, stuck).filterIsInstance<SessionEntry.ToolResult>().single()

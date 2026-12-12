@@ -50,8 +50,8 @@ private val logger = KotlinLogging.logger("kinuvo.sessions")
  * misses or repeats an update. Status changes go to every [onChange] listener. The lock isn't reentrant: code holding
  * it only calls the underlying [store] and the private helpers.
  *
- * For now entries stay in the Store's JSONL and live state only in memory. With Exposed, migrate to one events
- * table keyed by (session, seq) that holds both, and serve catch-ups and history with range queries.
+ * Entries live in the Store's database and live state only in memory. Catch-ups and history still read a Session's
+ * whole log; serving them with range queries is future work.
  */
 @OptIn(ExperimentalAtomicApi::class)
 class SessionLog(
@@ -207,11 +207,11 @@ class SessionLog(
     }
 
     /**
-     * Discards the conversation from [size] on: each entry becomes [SessionEntry.Discarded] in one write, so positions
-     * never repeat, except run and decision records, Details and (with [keepSettings]) Settings, which stay where they
-     * are. Subscribers get a fresh snapshot, since the entries they hold changed.
+     * Discards the conversation from [size] on with one tombstone, so positions never repeat, except run and decision
+     * records, Details and (with [keepSettings]) Settings, which stay where they are. Subscribers get a fresh snapshot,
+     * since the entries they hold changed.
      */
-    override suspend fun truncate(agentId: AgentId, sessionId: SessionId, size: Int) = lock.withLock {
+    suspend fun truncate(agentId: AgentId, sessionId: SessionId, size: Int) = lock.withLock {
         truncate(agentId, sessionId, size, false)
     }
 
@@ -220,33 +220,26 @@ class SessionLog(
     }
 
     private suspend fun truncate(agentId: AgentId, sessionId: SessionId, size: Int, keepSettings: Boolean) {
-        val at = clock()
         fun kept(e: SessionEntry) = e.isRecord || e is SessionEntry.Details || keepSettings && e is SessionEntry.Settings || e is SessionEntry.Discarded
-        val dropped = store.entries(agentId, sessionId).drop(size)
-        if (dropped.all(::kept)) return
-        rewrite(agentId, sessionId, size, dropped.map { if (kept(it)) it else SessionEntry.Discarded(at) })
+        val entries = store.entries(agentId, sessionId)
+        val dropped = entries.withIndex().filter { (index, entry) -> index >= size && !kept(entry) }.map { it.index }.toSet()
+        if (dropped.isNotEmpty()) discarded(agentId, sessionId, dropped)
     }
 
     /** Discards only the entries at [positions], e.g. an admission that shutdown cut short; every other entry stays. */
     suspend fun discard(agentId: AgentId, sessionId: SessionId, positions: Set<Int>) = lock.withLock {
-        val from = positions.minOrNull() ?: return@withLock
-        val at = clock()
-        rewrite(agentId, sessionId, from, store.entries(agentId, sessionId).drop(from).mapIndexed { index, entry ->
-            if (from + index in positions && entry !is SessionEntry.Discarded) SessionEntry.Discarded(at) else entry
-        })
+        val entries = store.entries(agentId, sessionId)
+        val dropped = positions.filter { it in entries.indices && entries[it] !is SessionEntry.Discarded }.toSet()
+        if (dropped.isNotEmpty()) discarded(agentId, sessionId, dropped)
     }
 
-    private suspend fun rewrite(agentId: AgentId, sessionId: SessionId, from: Int, tail: List<SessionEntry>) {
-        store.replaceFrom(agentId, sessionId, from, tail)
+    private suspend fun discarded(agentId: AgentId, sessionId: SessionId, positions: Set<Int>) {
+        store.tombstone(agentId, sessionId, positions, clock())
         val entries = store.entries(agentId, sessionId)
         counts[sessionId] = entries.size
         subscribers[sessionId]?.toList()?.forEach { send(agentId, sessionId, entries, null, RESYNC_LIMIT, it) }
         changed(store.session(agentId, sessionId).copy(status = statusOf(sessionId)))
     }
-
-    /** Only [truncate] rewrites entries, under the lock and with subscribers resynced. */
-    override suspend fun replaceFrom(agentId: AgentId, sessionId: SessionId, from: Int, tail: List<SessionEntry>) =
-        throw UnsupportedOperationException("Session entries are rewritten only by truncate")
 
     suspend fun updateDetails(
         agentId: AgentId, sessionId: SessionId, title: String? = null, favorite: Boolean? = null,

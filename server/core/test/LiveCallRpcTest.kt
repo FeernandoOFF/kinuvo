@@ -250,10 +250,12 @@ val LiveCallRpcTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         it.register(AgentRegistration(AgentId("external"), "Agent", "c", cwd = "/tmp"))
                     }
                     val cancelled = CompletableDeferred<Boolean>()
+                    val prompted = CompletableDeferred<Unit>()
                     val factory = object : ExecutionFactory {
                         override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession = object : ExecutionSession {
                             override val capabilities = ExecutionCapabilities()
                             override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance {
+                                prompted.complete(Unit)
                                 scope.launch {
                                     delay(300)
                                     state.boundSink().commit(listOf(SessionEntry.AssistantMessage("the long result", "reply")))
@@ -280,6 +282,7 @@ val LiveCallRpcTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         assertEquals("run", calls.call.sent.receive())
                         calls.call.events.send(LiveCallEvent.Delegation("d1", "build the artifact"))
                         assertEquals(LiveCallUpdate.Phase(answer.callId, LiveCallPhase.Thinking), device.updates.receive())
+                        prompted.await()
                         device.call(Api.LiveCallEnd, LiveCallRef(answer.callId))
                         assertEquals("end", calls.call.sent.receive())
                         assertEquals(LiveCallUpdate.Ended(answer.callId), device.updates.receive())

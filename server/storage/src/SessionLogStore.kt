@@ -53,7 +53,7 @@ class SessionLogStore internal constructor(private val room: KinuvoRoomDatabase)
             val base = log.positions(sessionId.value)
             log.append(added.mapIndexed { index, entry -> row(sessionId, base + index.toLong(), entry) })
             summaries.put(summaryRow(agentId, sessionId, added.fold(summary?.projection ?: SessionProjection()) { projection, entry -> projection + entry }))
-        } else if (summary == null) summaries.put(summaryRow(agentId, sessionId, SessionProjection()))
+        }
         added
     }
 

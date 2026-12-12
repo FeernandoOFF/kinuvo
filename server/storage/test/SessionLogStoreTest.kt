@@ -59,6 +59,13 @@ val SessionLogStoreTest by testSuite(testConfig = TestConfig.testScope(true)) {
         }
     }
 
+    test("appending nothing creates no Session") {
+        testScope.store { store ->
+            assertEquals(emptyList(), store.append(agent, session, emptyList(), reconcile = true))
+            assertNull(store.summary(session))
+        }
+    }
+
     test("a Session belongs to the first Agent that wrote it") {
         testScope.store { store ->
             store.append(agent, session, listOf(user("hi")))
