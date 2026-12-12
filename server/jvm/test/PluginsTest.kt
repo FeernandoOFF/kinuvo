@@ -1,5 +1,6 @@
 package kinuvo.server.jvm
 
+import kinuvo.protocol.provider.ProviderOperations
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -68,7 +69,7 @@ val PluginsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val client = KinuvoClient("ws://127.0.0.1:$port/ws", "test", pairingCode = server.auth.currentPairingCode())
                 try {
                     client.connect()
-                    val catalog = client.call(Api.Models, ModelsParams())
+                    val catalog = client.call(ProviderOperations.Models, ModelsParams())
                     assertEquals(listOf("fake"), catalog.providers.map { it.id })
                     assertEquals("plugin-model", catalog.providers.single().models.single().id)
                 } finally { client.close(); server.stop() }

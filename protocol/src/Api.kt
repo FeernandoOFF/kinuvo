@@ -121,21 +121,6 @@ object Api {
 
     val Capabilities = Method("session.capabilities", CapabilitiesParams.serializer(), SessionCapabilities.serializer())
     val CapabilitiesChanged = EventType("capabilities.changed", Unit.serializer())
-    val Models = Method("models.list", ModelsParams.serializer(), ModelsCatalog.serializer())
-    val DiscoverEndpoint = Method("providers.discoverEndpoint", CustomEndpointParams.serializer(), ListSerializer(ModelInfo.serializer()))
-    val SaveEndpoint = Method("providers.saveEndpoint", CustomEndpointParams.serializer(), ProviderRef.serializer())
-    val Providers = Method("providers.list", Unit.serializer(), ListSerializer(ProviderInfo.serializer()))
-    /** Starts signing in; the Server finishes it in the background and sends [ProvidersChanged]. */
-    val SignInProvider = Method("providers.signIn", ProviderSignInParams.serializer(), String.serializer())
-    val CancelProviderSignIn = Method("providers.signInCancel", ProviderRef.serializer(), Unit.serializer())
-    val CompleteProviderSignIn = Method("providers.signInComplete", ProviderSignInCompleteParams.serializer(), Unit.serializer())
-    val LoginProvider = Method("providers.login", ProviderRef.serializer(), DeviceCode.serializer())
-    val SetProviderApiKey = Method("providers.apiKey", SetProviderApiKeyParams.serializer(), Unit.serializer())
-    val LogoutProvider = Method("providers.logout", ProviderRef.serializer(), Unit.serializer())
-    /** Starts downloading a model to the Server; progress and the result follow in [ProvidersChanged]. */
-    val DownloadProviderModel = Method("providers.download", ProviderModelRef.serializer(), Unit.serializer())
-    val CancelProviderDownload = Method("providers.cancelDownload", ProviderRef.serializer(), Unit.serializer())
-    val RemoveProviderModel = Method("providers.removeModel", ProviderModelRef.serializer(), Unit.serializer())
     val UploadAttachment = Method("attachments.upload", UploadAttachmentParams.serializer(), kinuvo.protocol.session.Attachment.serializer())
     val SurfaceImage = Method("surfaces.image", SurfaceImageParams.serializer(), SurfaceImageResult.serializer())
     val Attachment = Method("attachments.get", AttachmentRef.serializer(), AttachmentData.serializer())
@@ -165,8 +150,6 @@ object Api {
     val UpdateAgent = Method("agent.update", UpdateAgentParams.serializer(), AgentDetails.serializer())
     val TestExec = Method("exec.test", TestExecParams.serializer(), ExecTestResult.serializer())
     /** Trust and Deny rules every Agent follows; a Server Deny rule wins over an Agent's Trust rule. */
-    val ImageModel = Method("models.image", Unit.serializer(), ProviderModelRef.serializer().nullable)
-    val SaveImageModel = Method("models.saveImage", ProviderModelRef.serializer().nullable, ProviderModelRef.serializer().nullable)
     val ServerRules = Method("rules.server", Unit.serializer(), TrustRules.serializer())
     val SaveServerRules = Method("rules.saveServer", TrustRules.serializer(), TrustRules.serializer())
     val DeleteAgent = Method("agent.delete", AgentRef.serializer(), Unit.serializer())

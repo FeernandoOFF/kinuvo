@@ -2,6 +2,7 @@
 
 package kinuvo.app
 
+import kinuvo.protocol.provider.ProviderOperations
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -42,10 +43,10 @@ val ImageModelViewModelTest by testSuite(testConfig = TestConfig.testScope(false
                     val payload = when (request.method) {
                         "connect" -> ProtocolJson.encodeToJsonElement(ConnectResult("token", "Server", capabilities = ServerCapabilities("server"), management = true))
                         Api.Presence.name -> buildJsonObject {}
-                        Api.Models.name -> ProtocolJson.encodeToJsonElement(ModelsCatalog(listOf(ProviderModels("openai", "OpenAI", listOf(ModelInfo(ref.model, output = listOf("image")))))))
-                        Api.Providers.name -> JsonArray(emptyList())
-                        Api.ImageModel.name -> ProtocolJson.encodeToJsonElement(saved)
-                        Api.SaveImageModel.name -> { saved = ProtocolJson.decodeFromJsonElement(request.params); ProtocolJson.encodeToJsonElement(saved) }
+                        ProviderOperations.Models.name -> ProtocolJson.encodeToJsonElement(ModelsCatalog(listOf(ProviderModels("openai", "OpenAI", listOf(ModelInfo(ref.model, output = listOf("image")))))))
+                        ProviderOperations.List.name -> JsonArray(emptyList())
+                        ProviderOperations.ImageModel.name -> ProtocolJson.encodeToJsonElement(saved)
+                        ProviderOperations.SaveImageModel.name -> { saved = ProtocolJson.decodeFromJsonElement(request.params); ProtocolJson.encodeToJsonElement(saved) }
                         else -> { frames.send(Frame.Response(request.id, false, error = WireError(WireErrorCode.Internal, "Unused in test"))); return }
                     }
                     frames.send(Frame.Response(request.id, true, payload))

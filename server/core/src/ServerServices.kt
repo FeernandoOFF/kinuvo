@@ -1,6 +1,7 @@
 package kinuvo.server
 
 import arrow.core.raise.Raise
+import kinuvo.protocol.provider.ProviderError
 import kinuvo.harness.Agent
 import kinuvo.protocol.mcp.McpAppRequest
 import kinuvo.protocol.mcp.McpError
