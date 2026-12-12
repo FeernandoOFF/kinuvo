@@ -2,6 +2,7 @@
 
 package kinuvo.app
 
+import kinuvo.protocol.device.DeviceOperations
 import kinuvo.app.NotificationActionsTestFixture.Wire
 
 import de.infix.testBalloon.framework.core.testSuite
@@ -45,7 +46,7 @@ private class NotificationActionsTestFixture {
             requests += request
             when (request.method) {
                 Api.Connect.name -> respond(request, Api.Connect, ConnectResult("saved-token", "Home", capabilities = ServerCapabilities(serverId), management = true))
-                Api.Presence.name -> respond(request, Api.Presence, Unit)
+                DeviceOperations.Presence.name -> respond(request, DeviceOperations.Presence, Unit)
                 ChatOperations.Send.name -> respond(request, ChatOperations.Send, SendResult(SessionId("session"), RunId("run"), "hello"))
                 SessionOperations.Respond.name -> respond(request, SessionOperations.Respond, accept)
                 else -> error("Unexpected method")
@@ -72,7 +73,7 @@ val NotificationActionsTest by testSuite(testConfig = TestConfig.testScope(false
                     val send = wire.requests.single { it.method == ChatOperations.Send.name }
                     assertEquals(SendParams(AgentId("agent"), SessionId("session"), "hello"), ProtocolJson.decodeFromJsonElement(ChatOperations.Send.params, send.params))
                     assertNull(servers.current)
-                    assertFalse(ProtocolJson.decodeFromJsonElement(Api.Presence.params, wire.requests.first { it.method == Api.Presence.name }.params).active)
+                    assertFalse(ProtocolJson.decodeFromJsonElement(DeviceOperations.Presence.params, wire.requests.first { it.method == DeviceOperations.Presence.name }.params).active)
                 }
             }
         }

@@ -81,10 +81,10 @@ val ServiceSettingsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 with(it.testScope) {
                     settings { server ->
                         assertTrue(server.pushNotifications)
-                        server.saveService(ServiceKind.Notifications, ServiceSettings(push = false))
+                        server.saveServiceOrThrow(ServiceKind.Notifications, ServiceSettings(push = false))
                         assertFalse(server.serviceSetup(ServiceKind.Notifications).settings.push)
                         assertFalse(server.pushNotifications)
-                        server.saveService(ServiceKind.Notifications, ServiceSettings("first", mapOf("topic" to "news"), push = false))
+                        server.saveServiceOrThrow(ServiceKind.Notifications, ServiceSettings("first", mapOf("topic" to "news"), push = false))
                         assertEquals(ServiceSettings("first", mapOf("topic" to "news"), push = false), files.serviceConfig(ServiceKind.Notifications))
                     }
                 }
@@ -96,7 +96,7 @@ val ServiceSettingsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 with(it.testScope) {
                     val kind = ServiceKind.Notifications
                     settings { server ->
-                        fun save(update: SecretUpdate) = server.saveService(kind, ServiceSettings("first", mapOf("topic" to "news")), mapOf("password" to update))
+                        fun save(update: SecretUpdate) = server.saveServiceOrThrow(kind, ServiceSettings("first", mapOf("topic" to "news")), mapOf("password" to update))
                         save(SecretUpdate.Replace("initial"))
                         save(SecretUpdate.Keep)
                         assertEquals("initial", files.serviceConfig(kind).options["password"])
@@ -125,10 +125,10 @@ val ServiceSettingsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     files.saveServiceConfig(kind, ServiceSettings("first", mapOf("topic" to "news", "password" to "first-only")))
                     settings { server ->
                         val draft = ServiceSettings("second", mapOf("topic" to "news"))
-                        server.saveService(kind, draft, mapOf("password" to SecretUpdate.Keep))
+                        server.saveServiceOrThrow(kind, draft, mapOf("password" to SecretUpdate.Keep))
                         assertFalse("password" in files.serviceConfig(kind).options)
                         files.saveServiceConfig(kind, ServiceSettings("first", mapOf("topic" to "news", "password" to "first-only")))
-                        assertFailsWith<IllegalArgumentException> { server.saveService(kind, draft.copy(options = draft.options + ("password" to KnowledgeSettings.SECRET))) }
+                        assertFailsWith<IllegalArgumentException> { server.saveServiceOrThrow(kind, draft.copy(options = draft.options + ("password" to KnowledgeSettings.SECRET))) }
                         assertEquals("first-only", files.serviceConfig(kind).options["password"])
                     }
                 }
@@ -143,7 +143,7 @@ val ServiceSettingsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     files.saveServiceConfig(kind, ServiceSettings("first", mapOf("topic" to "news", "password" to reference)))
                     settings { server ->
                         assertEquals(reference, server.serviceSetup(kind).settings.options["password"])
-                        server.saveService(kind, ServiceSettings("first", mapOf("topic" to "updated")), mapOf("password" to SecretUpdate.Keep))
+                        server.saveServiceOrThrow(kind, ServiceSettings("first", mapOf("topic" to "updated")), mapOf("password" to SecretUpdate.Keep))
                         assertEquals(reference, files.serviceConfig(kind).options["password"])
                         assertEquals(0, configured)
                     }
@@ -157,10 +157,10 @@ val ServiceSettingsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     settings { server ->
                         for (options in listOf(emptyMap(), mapOf("topic" to "news", "extra" to "x"), mapOf("topic" to "news", "url" to "file:///tmp/x"),
                             mapOf("topic" to "news", "enabled" to "yes"), mapOf("topic" to "news", "tokenCount" to "many"), mapOf("topic" to "news", "format" to "xml"))) {
-                            assertFailsWith<IllegalArgumentException> { server.saveService(ServiceKind.Notifications, ServiceSettings("first", options)) }
+                            assertFailsWith<IllegalArgumentException> { server.saveServiceOrThrow(ServiceKind.Notifications, ServiceSettings("first", options)) }
                         }
                         assertFailsWith<IllegalArgumentException> {
-                            server.saveService(ServiceKind.Notifications, ServiceSettings("first", mapOf("topic" to "news")), mapOf("topic" to SecretUpdate.Replace("private")))
+                            server.saveServiceOrThrow(ServiceKind.Notifications, ServiceSettings("first", mapOf("topic" to "news")), mapOf("topic" to SecretUpdate.Replace("private")))
                         }
                         assertNull(files.serverConfig.readTextOrNull())
                         assertEquals(0, configured)
@@ -187,7 +187,7 @@ val ServiceSettingsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     settings { server ->
                         for (url in listOf("\${SERVICE_URL}/proxy", "https://\${SERVICE_HOST}/proxy", "\${pass://Kinuvo/Notifications/url}/proxy")) {
                             val draft = ServiceSettings("first", mapOf("topic" to "news", "url" to url))
-                            server.saveService(kind, draft)
+                            server.saveServiceOrThrow(kind, draft)
                             assertEquals(url, files.serviceConfig(kind).options["url"])
                             assertEquals(0, configured)
                         }
@@ -204,12 +204,12 @@ val ServiceSettingsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val kind = ServiceKind.Notifications
                     settings { server ->
                         val draft = ServiceSettings("first", mapOf("topic" to "news", "url" to ""))
-                        server.saveService(kind, draft)
+                        server.saveServiceOrThrow(kind, draft)
                         assertFalse("url" in files.serviceConfig(kind).options)
                         assertEquals("Sent", server.testService(TestServiceParams(kind)).summary)
                         assertEquals("https://example.org", sentOptions["url"])
                         assertFalse("url" in files.serviceConfig(kind).options)
-                        server.saveService(kind, draft.copy(options = draft.options + ("url" to "https://example.org")))
+                        server.saveServiceOrThrow(kind, draft.copy(options = draft.options + ("url" to "https://example.org")))
                         assertEquals("https://example.org", files.serviceConfig(kind).options["url"])
                     }
                 }

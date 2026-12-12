@@ -1,7 +1,7 @@
 package kinuvo.server.rpc
 
-import kinuvo.protocol.Api
+import kinuvo.protocol.device.DeviceOperations
 
 internal fun RouteBuilder.pushRoutes() {
-    device(Api.SubscribePush) { caller.setPush(it.subscription) }
+    bind(DeviceOperations.Push) { caller.setPush(it.subscription) }
 }

@@ -2,6 +2,7 @@
 
 package kinuvo.app
 
+import kinuvo.protocol.device.DeviceOperations
 import kinuvo.protocol.mcp.McpOperations
 import kinuvo.protocol.provider.ProviderOperations
 import kinuvo.app.ConnectedServerTestFixture.Script
@@ -130,9 +131,9 @@ private class ConnectedServerTestFixture {
         private suspend fun respond(request: Frame.Request) {
             when (request.method) {
                 Api.Connect.name -> reply(request, Api.Connect, ConnectResult("token", name, capabilities = ServerCapabilities(serverId, serverFeatures), management = true))
-                Api.Presence.name -> {
-                    presences.send(ProtocolJson.decodeFromJsonElement(Api.Presence.params, request.params))
-                    reply(request, Api.Presence, Unit)
+                DeviceOperations.Presence.name -> {
+                    presences.send(ProtocolJson.decodeFromJsonElement(DeviceOperations.Presence.params, request.params))
+                    reply(request, DeviceOperations.Presence, Unit)
                 }
                 AgentOperations.List.name -> reply(request, AgentOperations.List, listOf(AgentInfo(AgentId("agent"), name, "none")))
                 ProviderOperations.Models.name -> { reply(request, ProviderOperations.Models, ModelsCatalog()); modelsLoaded.send(Unit) }

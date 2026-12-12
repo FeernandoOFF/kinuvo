@@ -138,19 +138,19 @@ val ServerSecurityTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 var ordinary: KinuvoClient? = null
                 try {
                     owner.connect()
-                    val code = owner.call(Api.Pairing, PairingParams())
+                    val code = owner.call(DeviceOperations.Pairing, PairingParams())
                     ordinary = KinuvoClient("ws://127.0.0.1:$port/ws", "ordinary", pairingCode = code.code)
                     assertFalse(ordinary.connect().management)
                     assertTrue(ordinary.call(AgentOperations.List, Unit).isNotEmpty())
-                    assertFails { ordinary.call(Api.Pairing, PairingParams(management = true)) }
+                    assertFails { ordinary.call(DeviceOperations.Pairing, PairingParams(management = true)) }
                     assertFails { ordinary.call(SessionOperations.Respond, RespondParams(SessionId("missing"), InteractionId("missing"), InteractionAnswer.Approval(ApprovalDecision.AllowOnce))) }
                     assertFails { ordinary.call(ProviderOperations.Login, ProviderRef("codex")) }
                     assertFails { ordinary.call(ProviderOperations.SignIn, ProviderSignInParams("codex", "http://127.0.0.1:1455/auth/callback")) }
                     assertFails { ordinary.call(ProviderOperations.SignInCancel, ProviderRef("codex")) }
                     assertFails { ordinary.call(ProviderOperations.SignInComplete, ProviderSignInCompleteParams("codex", "http://127.0.0.1:1455/auth/callback?state=x&code=x")) }
                     ordinary.rotateToken()
-                    val current = ordinary.call(Api.PairedDevices, Unit).single { it.current }
-                    ordinary.call(Api.RevokeDevice, DeviceRef(current.id))
+                    val current = ordinary.call(DeviceOperations.Paired, Unit).single { it.current }
+                    ordinary.call(DeviceOperations.Revoke, DeviceRef(current.id))
                 } finally { ordinary?.close(); owner.close(); server.stop() }
             }
         }
@@ -164,7 +164,7 @@ val ServerSecurityTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 var ordinary: KinuvoClient? = null
                 try {
                     owner.connect()
-                    ordinary = KinuvoClient("ws://127.0.0.1:$port/ws", "ordinary", pairingCode = owner.call(Api.Pairing, PairingParams()).code)
+                    ordinary = KinuvoClient("ws://127.0.0.1:$port/ws", "ordinary", pairingCode = owner.call(DeviceOperations.Pairing, PairingParams()).code)
                     assertFalse(ordinary.connect().management)
                     val agent = harness.store.agents().first()
                     val session = harness.newSession(agent).id
@@ -297,7 +297,7 @@ val ServerSecurityTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val token = cookie.substringBefore(';').substringAfter('=')
                     val id = server.auth.devices().single().id
                     val socket = browserSocket(cookie)
-                    socket.send(WsFrame.Text(ProtocolJson.encodeToString(Frame.serializer(), Frame.Request("rotate", Api.RotateToken.name))))
+                    socket.send(WsFrame.Text(ProtocolJson.encodeToString(Frame.serializer(), Frame.Request("rotate", DeviceOperations.RotateToken.name))))
                     var denied: Frame
                     do { denied = ProtocolJson.decodeFromString(Frame.serializer(), (socket.incoming.receive() as WsFrame.Text).readText()) }
                     while (denied !is Frame.Response || denied.id != "rotate")

@@ -6,7 +6,7 @@ import arrow.core.raise.context.raise
 import kinuvo.harness.liveVoiceInstructions
 import kinuvo.harness.*
 import io.github.oshai.kotlinlogging.KotlinLogging
-import kinuvo.server.store.SessionCommitConflict
+import kinuvo.server.storage.SessionCommitConflict
 import kinuvo.server.SessionLog
 import kinuvo.server.RunObservers
 import kinuvo.server.Runs

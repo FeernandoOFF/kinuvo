@@ -22,6 +22,8 @@ import kinuvo.server.execution.ExecutionRegistry
 import kinuvo.server.execution.FileInboxJournal
 import kinuvo.server.execution.MemoryExecutionRecovery
 import kinuvo.server.execution.ExecutionRecoveryStore
+import kinuvo.server.storage.KinuvoDatabase
+import java.util.concurrent.ConcurrentHashMap
 import kinuvo.server.execution.RemoteLinks
 import kinuvo.testing.harness.TemporaryDirectories
 import kinuvo.testing.harness.ModelScript
@@ -71,6 +73,8 @@ class TestServer private constructor(
     val harnesses: List<FakeHarness>,
     val prompts: PromptLog,
     private val temporary: TemporaryDirectories,
+    /** The in-memory database of a fresh home, kept open until [stop] so late writes after the runtime closed still land. */
+    private val database: KinuvoDatabase? = null,
 ) : AutoCloseable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val clients = mutableListOf<KinuvoClient>()
@@ -143,6 +147,7 @@ class TestServer private constructor(
         synchronized(clients) { clients.toList() }.forEach { it.close() }
         listener?.stop()
         runtime.close()
+        database?.close()
         scope.cancel()
         temporary.close()
     }
@@ -150,6 +155,12 @@ class TestServer private constructor(
     override fun close() = runBlocking { stop() }
 
     companion object {
+        /** Its queries run on their own threads, so closing a Server blocks no scheduler the database would need. */
+        private fun memoryDatabase() = KinuvoDatabase.inMemory(Dispatchers.Default)
+
+        /** In-memory databases of the given homes, kept across [close] so a Server restarted on its [home] finds its Sessions. */
+        private val restartable = ConcurrentHashMap<String, KinuvoDatabase>()
+
         /**
          * Starts a Server on a fresh temporary home (or [home]), seeded by [scenario] before it serves. [script] sets up the
          * model's answers, [plugins] adds what a test needs beyond the built-in tools, Tasks and Knowledge, and [harnesses]
@@ -174,7 +185,9 @@ class TestServer private constructor(
             val files = AgentFiles(directory)
             files.saveKnowledgeConfig(files.knowledgeConfig().copy(reflection = false))
             val modelScript = ModelScript().apply(script)
-            val dependencies = ServerInstallation.assemble(files, plugins = plugins, modelSources = { plugins.filterIsInstance<FakeModels>().flatMap { it.modelSources } }, userHome = directory, sources = sources, database = inMemoryDatabase)
+            var database: KinuvoDatabase? = null
+            val dependencies = ServerInstallation.assemble(files, plugins = plugins, modelSources = { plugins.filterIsInstance<FakeModels>().flatMap { it.modelSources } }, userHome = directory, sources = sources,
+                database = { path -> (if (home == null) memoryDatabase() else restartable.getOrPut(path.toString()) { memoryDatabase() }).also { database = it }.retained() })
             val prompts = PromptLog()
             val models = { plugins.filterIsInstance<FakeModels>().flatMap { it.modelSources } }
             fun model(): AgentModel = modelScript.model.let { m -> if (modelDelayMillis <= 0) m else m.copy(executor = DelayedExecutor(m.executor, modelDelayMillis)) }
@@ -190,9 +203,10 @@ class TestServer private constructor(
                 withContext(sources.dispatchers.default) {
                     withTimeout(5_000) { while (registry.catalog().connections.any { it.readiness.reasonCode == "checking" }) delay(10) }
                 }
-                return TestServer(directory, harness, runtime, auth, modelScript, harnesses, prompts, temporary = temporary)
+                return TestServer(directory, harness, runtime, auth, modelScript, harnesses, prompts, temporary = temporary, database = database.takeIf { home == null })
             } catch (e: Throwable) {
                 try { harness.close() } catch (cleanup: Throwable) { e.addSuppressed(cleanup) }
+                try { database.takeIf { home == null }?.close() } catch (cleanup: Throwable) { e.addSuppressed(cleanup) }
                 try { temporary.close() } catch (cleanup: Throwable) { e.addSuppressed(cleanup) }
                 throw e
             }
@@ -210,4 +224,13 @@ private class DelayedExecutor(private val inner: PromptExecutor, private val del
     }
     override suspend fun moderate(prompt: Prompt, model: LLModel): ModerationResult = inner.moderate(prompt, model)
     override fun close() = inner.close()
+}
+
+/** Lets the database's real threads finish while virtual time stands still: runs [pump] until [condition] holds. */
+suspend fun settleUntil(pump: () -> Unit = {}, condition: suspend () -> Boolean) {
+    repeat(500) {
+        if (condition()) return
+        pump()
+        withContext(Dispatchers.Default) { delay(10) }
+    }
 }

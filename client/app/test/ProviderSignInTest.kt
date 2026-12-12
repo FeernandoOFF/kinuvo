@@ -2,6 +2,7 @@
 
 package kinuvo.app
 
+import kinuvo.protocol.device.DeviceOperations
 import kinuvo.protocol.provider.ProviderOperations
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
@@ -39,7 +40,7 @@ private class ProviderSignInTestFixture {
                 requests += request.method
                 val payload = when (request.method) {
                     "connect" -> ProtocolJson.encodeToJsonElement(ConnectResult("token", "Server", capabilities = ServerCapabilities("server"), management = true))
-                    Api.Presence.name -> buildJsonObject {}
+                    DeviceOperations.Presence.name -> buildJsonObject {}
                     ProviderOperations.SignInCancel.name -> { cancels++; buildJsonObject {} }
                     ProviderOperations.SignIn.name -> {
                         val params = ProtocolJson.decodeFromJsonElement<ProviderSignInParams>(request.params)

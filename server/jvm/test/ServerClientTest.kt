@@ -1,5 +1,6 @@
 package kinuvo.server.jvm
 
+import kinuvo.testing.fixedSources
 import kinuvo.sources.Sources
 import kinuvo.sources.clockOf
 import kinuvo.sources.system
@@ -26,6 +27,8 @@ import kinuvo.protocol.approval.ApprovalDecision
 import kinuvo.server.store.AgentFiles
 import kinuvo.server.plugin.exists
 import kinuvo.server.store.FileStore
+import kinuvo.server.store.RoomSessions
+import kinuvo.testing.server.inMemoryDatabase
 import kinuvo.server.store.Store
 import kinuvo.protocol.session.SessionEntry
 import kinuvo.providers.codex.CodexAuth
@@ -111,7 +114,7 @@ val ServerClientTest by testSuite(testConfig = TestConfig.testScope(false)) {
     testFixture { ServerClientTestFixture() } closeWith { deleteTemporaryDirectories() } asContextForEach {
         test("harness accepts store interface") {
             with(it) {
-                val files = FileStore(AgentFiles(Path(home.path)), Sources.system())
+                val files = FileStore(AgentFiles(Path(home.path)), RoomSessions(inMemoryDatabase(Path(home.path)), fixedSources()))
                 val store = object : Store by files {}
                 val session = JvmAgentRuntime(Path(home.path), store).newSession(store.agents().single())
                 assertEquals(session.id, store.sessions(store.agents().single().id).single().id)
@@ -172,26 +175,26 @@ val ServerClientTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         var phoneToken: String? = null
                         val phone = KinuvoClient(url, "phone", pairingCode = server.auth.currentPairingCode(), onToken = { phoneToken = it })
                         phone.connect()
-                        val code = phone.call(Api.Pairing, PairingParams())
+                        val code = phone.call(DeviceOperations.Pairing, PairingParams())
                         assertEquals(port, code.port)
-                        val refreshed = phone.call(Api.Pairing, PairingParams(refresh = true))
+                        val refreshed = phone.call(DeviceOperations.Pairing, PairingParams(refresh = true))
                         assertTrue(code.code != refreshed.code)
                         val laptop = KinuvoClient(url, "laptop", pairingCode = refreshed.code)
                         laptop.connect()
 
-                        val devices = phone.call(Api.PairedDevices, Unit)
+                        val devices = phone.call(DeviceOperations.Paired, Unit)
                         assertEquals(listOf("phone" to true, "laptop" to false), devices.map { it.name to it.current })
                         assertTrue(devices.all { it.connected })
                         assertTrue(devices.all { it.lastSeen != null })
 
                         val changed = async(start = CoroutineStart.UNDISPATCHED) { phone.events(Api.DevicesChanged).first() }
-                        phone.call(Api.RevokeDevice, DeviceRef(devices.single { it.name == "laptop" }.id))
+                        phone.call(DeviceOperations.Revoke, DeviceRef(devices.single { it.name == "laptop" }.id))
                         changed.await()
                         assertEquals(listOf("phone"), server.auth.devices().map { it.name })
                         laptop.state.first { it is kinuvo.client.ConnectionState.Disconnected }
                         laptop.close()
 
-                        phone.call(Api.RevokeDevice, DeviceRef(devices.single { it.current }.id))
+                        phone.call(DeviceOperations.Revoke, DeviceRef(devices.single { it.current }.id))
                         phone.state.first { it is kinuvo.client.ConnectionState.Disconnected && it.rejected }
                         phone.close()
                         assertFailsWith<AuthException> { KinuvoClient(url, "phone", token = phoneToken).connect() }

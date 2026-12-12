@@ -2,6 +2,7 @@ package kinuvo.server
 
 import kinuvo.protocol.session.ChatOperations
 import kinuvo.protocol.session.SessionOperations
+import kinuvo.protocol.device.DeviceOperations
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -38,7 +39,7 @@ private class SessionInboxTestFixture {
                 val id = desktop.call(SessionOperations.Create, AgentRef(agent)).id
                 desktop.call(SessionOperations.Subscribe, SubscribeParams(agent, id))
                 val viewed = if (sameSession) id else desktop.call(SessionOperations.Create, AgentRef(agent)).id
-                desktop.call(Api.Presence, PresenceParams(active = true, viewing = viewed))
+                desktop.call(DeviceOperations.Presence, PresenceParams(active = true, viewing = viewed))
                 val finished = async(start = CoroutineStart.UNDISPATCHED) {
                     desktop.events(Api.Update).first { it.sessionId == id && (it.change as? SessionChange.Run)?.event is AgUiEvent.RunFinished }
                 }

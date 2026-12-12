@@ -1,8 +1,8 @@
 package kinuvo.app.connection
 
+import kinuvo.protocol.device.DeviceOperations
 import kinuvo.client.ConnectionState
 import kinuvo.client.KinuvoClient
-import kinuvo.protocol.Api
 import kinuvo.protocol.push.PushParams
 import kinuvo.protocol.push.PushSubscription
 import kinuvo.protocol.capability.ServerFeature
@@ -43,7 +43,7 @@ class PushRegistration(private val connection: ConnectedServer, private val chan
                 (state is ConnectionState.Connected && client.lastConnect?.capabilities.supports(ServerFeature.Push)) to subscription
             }.distinctUntilChanged().collect { (ready, subscription) ->
                 if (!ready) return@collect
-                try { client.call(Api.SubscribePush, PushParams(subscription)) }
+                try { client.call(DeviceOperations.Push, PushParams(subscription)) }
                 catch (e: CancellationException) { throw e }
                 catch (_: Exception) {} // Retried on the next connect.
             }

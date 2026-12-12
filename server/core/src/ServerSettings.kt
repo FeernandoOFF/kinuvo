@@ -36,6 +36,7 @@ interface ServerSettings {
     fun saveKnowledgeSettings(s: KnowledgeSettings): KnowledgeSetup
     suspend fun testKnowledge(s: KnowledgeSettings): KnowledgeTestResult
     fun serviceSetup(kind: ServiceKind): ServiceSetup
+    context(_: Raise<ServiceError>)
     fun saveService(kind: ServiceKind, s: ServiceSettings, secretUpdates: Map<String, SecretUpdate> = emptyMap()): ServiceSetup
     suspend fun testService(p: TestServiceParams): ServiceTestResult
     fun webSearch(): WebSearch?

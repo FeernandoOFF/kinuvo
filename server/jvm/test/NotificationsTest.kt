@@ -1,5 +1,6 @@
 package kinuvo.server.jvm
 
+import kinuvo.protocol.device.DeviceOperations
 import kinuvo.sources.system
 import kinuvo.sources.Sources
 import de.infix.testBalloon.framework.core.testSuite
@@ -101,21 +102,21 @@ val NotificationsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val phone = KinuvoClient("ws://127.0.0.1:$port/ws", "phone", server.auth.sessionToken(), timeZone = "UTC")
                 try {
                     withTimeout(10_000) { phone.connect() }
-                    assertEquals("No paired Device receives pushes yet", phone.call(Api.TestService, TestServiceParams(ServiceKind.Notifications)).error)
-                    assertEquals("Pick a provider first", phone.call(Api.TestService, TestServiceParams(ServiceKind.Notifications, ServiceSettings(push = false))).error)
-                    phone.call(Api.SaveService, SaveServiceParams(ServiceKind.Notifications, ServiceSettings("test", mapOf("topic" to "t")), mapOf("token" to SecretUpdate.Replace("tk"))))
-                    assertEquals(mapOf("token" to KnowledgeSettings.SECRET, "topic" to "t"), phone.call(Api.Service, ServiceRef(ServiceKind.Notifications)).settings.options)
-                    phone.call(Api.SaveService, SaveServiceParams(ServiceKind.Notifications, ServiceSettings("test", mapOf("topic" to "t2")), mapOf("token" to SecretUpdate.Keep)))
+                    assertEquals("No paired Device receives pushes yet", phone.call(ServiceOperations.Test, TestServiceParams(ServiceKind.Notifications)).error)
+                    assertEquals("Pick a provider first", phone.call(ServiceOperations.Test, TestServiceParams(ServiceKind.Notifications, ServiceSettings(push = false))).error)
+                    phone.call(ServiceOperations.Save, SaveServiceParams(ServiceKind.Notifications, ServiceSettings("test", mapOf("topic" to "t")), mapOf("token" to SecretUpdate.Replace("tk"))))
+                    assertEquals(mapOf("token" to KnowledgeSettings.SECRET, "topic" to "t"), phone.call(ServiceOperations.Settings, ServiceRef(ServiceKind.Notifications)).settings.options)
+                    phone.call(ServiceOperations.Save, SaveServiceParams(ServiceKind.Notifications, ServiceSettings("test", mapOf("topic" to "t2")), mapOf("token" to SecretUpdate.Keep)))
                     assertEquals(ServiceSettings("test", mapOf("token" to "tk", "topic" to "t2")), harness.files.serviceConfig(ServiceKind.Notifications))
-                    val replacement = phone.call(Api.SaveService, SaveServiceParams(ServiceKind.Notifications, ServiceSettings("test", mapOf("topic" to "t2")),
+                    val replacement = phone.call(ServiceOperations.Save, SaveServiceParams(ServiceKind.Notifications, ServiceSettings("test", mapOf("topic" to "t2")),
                         mapOf("token" to SecretUpdate.Replace("tk2"))))
                     assertEquals(setOf("token"), replacement.configuredSecrets)
                     assertEquals("Token", replacement.providers.single().schema.fields.first().label)
                     assertEquals(KnowledgeSettings.SECRET, replacement.settings.options["token"])
-                    phone.call(Api.SaveService, SaveServiceParams(ServiceKind.Notifications, ServiceSettings("test", mapOf("topic" to "t2")),
+                    phone.call(ServiceOperations.Save, SaveServiceParams(ServiceKind.Notifications, ServiceSettings("test", mapOf("topic" to "t2")),
                         mapOf("token" to SecretUpdate.Keep)))
                     assertEquals("tk2", harness.files.serviceConfig(ServiceKind.Notifications).options["token"])
-                    phone.call(Api.SaveService, SaveServiceParams(ServiceKind.Notifications, ServiceSettings("test", mapOf("topic" to "t2")),
+                    phone.call(ServiceOperations.Save, SaveServiceParams(ServiceKind.Notifications, ServiceSettings("test", mapOf("topic" to "t2")),
                         mapOf("token" to SecretUpdate.Remove)))
                     assertNull(harness.files.serviceConfig(ServiceKind.Notifications).options["token"])
                     val sessionId = phone.call(SessionOperations.Create, AgentRef(AgentId("default"))).id
@@ -128,12 +129,12 @@ val NotificationsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     turn()
                     assertNull(withTimeoutOrNull(500) { sent.receive() })
 
-                    phone.call(Api.Presence, PresenceParams(active = false))
+                    phone.call(DeviceOperations.Presence, PresenceParams(active = false))
                     turn()
                     val n = withTimeout(5_000) { sent.receive() }
                     assertEquals(listOf("Kinuvo", "All done", sessionId), listOf(n.title, n.body, n.sessionId))
 
-                    assertEquals("Sent", phone.call(Api.TestService, TestServiceParams(ServiceKind.Notifications, input = "ping")).summary)
+                    assertEquals("Sent", phone.call(ServiceOperations.Test, TestServiceParams(ServiceKind.Notifications, input = "ping")).summary)
                     assertEquals("ping", withTimeout(5_000) { sent.receive() }.body)
                 } finally {
                     phone.close()
@@ -148,7 +149,7 @@ val NotificationsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     override val definition = kinuvo.protocol.plugin.PluginDefinition("test.notificationstest.3", "Test")
                     override val notifications = listOf(provider) }
                 val harness = JvmAgentRuntime(Path(home.path), providers = ModelProviders.of(CodexProvider(CodexAuth(systemSources, PrivateFile(Path(home.path, "none.json"))))), plugins = listOf(plugin), sources = systemSources)
-                harness.saveService(ServiceKind.Notifications, ServiceSettings("test"))
+                harness.saveServiceOrThrow(ServiceKind.Notifications, ServiceSettings("test"))
                 val agent = harness.store.agents().single()
                 val session = harness.newSession(agent).id
                 harness.store.append(agent.id, session, SessionEntry.AssistantMessage("Nothing today"))
