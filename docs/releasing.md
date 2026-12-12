@@ -5,6 +5,8 @@ description: "Kinuvo releasing."
 
 Push a `v*` tag; [the release workflow](../.github/workflows/release.yml) builds everything and publishes a GitHub release. Tags with a suffix (`v0.2.0-beta.1`) become prereleases.
 
+Before tagging, record the protocol schema baseline with `./gradlew :protocol:generateSchemas -PreleaseSchemas` and commit `protocol/schema/released/` ([protocol schemas](contributing/protocol-schemas.md)).
+
 ```sh
 git tag v0.1.0 && git push origin v0.1.0
 ```

@@ -7,7 +7,7 @@ The operation catalog (`protocol/src/operation/Catalog.kt`) generates the contra
 
 | File | Contents |
 |---|---|
-| `catalog.json` | Every operation and event descriptor, with payload types over shared definitions. |
+| `catalog.json` | Every operation and event descriptor, and the envelopes around them (the WebSocket frame and the error), with payload types over shared definitions. |
 | `json-schema.json` | One JSON Schema (2020-12) bundle: each operation's payloads, error codes, capabilities and retry semantics, and each event's payload. |
 | `openapi.json` | OpenAPI 3.1 for the HTTP gateway of [ADR 0053](../adr/0053-http-gateway.md): queries and commands are `POST /operations/{name}`, views and runs answer with SSE, `GET /events` is the event stream and Device calls are webhooks. Security roles are the required capabilities. |
 | `mcp-tools.json` | MCP tool definitions for every query and command. The MCP gateway serves an Agent's tools today, so this is the catalog's tool surface, not what the gateway advertises. |
@@ -31,9 +31,11 @@ Within one protocol version, a change against the baseline may only add:
 
 - operations and events;
 - optional fields, or nullable ones, which read as null when absent;
-- enum values, where every use of the enum is an optional or nullable field (readers fall back to the default);
-- union variants, where readers have an unknown fallback (for example `SessionEntry.Unknown`).
+- enum values, where every use of the enum is an optional or nullable object field (readers fall back to the default or null) or a `KnownEnumSet` (readers drop unknown values);
+- union variants, where readers have an unknown fallback (for example `SessionEntry.Unknown`); the JSON Schema accepts unknown tags there.
 
 Anything else breaks: removing or renaming an operation, event, field, enum value or variant; changing a type or kind; adding a required field or making one required; requiring another capability; removing an error code; changing `since` or retry semantics. Types compare by shape, not Kotlin name, so renaming a class without changing its wire form passes.
 
-A break needs a protocol version bump (a `!` commit). Removals are deprecated for one release first. Enums inside lists count as intolerant, even behind `KnownEnumSet`.
+The envelopes are compared like payloads. An enum in a list, a map or a nullable list element is intolerant: unknown values coerce only at object fields. The check ignores direction, so an addition that only appears in params is still treated as one old readers must decode.
+
+A break needs a protocol version bump (a `!` commit). Removals are deprecated for one release first.
