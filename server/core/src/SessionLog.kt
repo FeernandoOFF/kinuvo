@@ -92,9 +92,10 @@ class SessionLog(
     private val changeListeners = AtomicReference(emptySet<(SessionInfo) -> Unit>())
     private val eventListeners = AtomicReference(emptySet<(AgentId, SessionId, AgentEvent) -> Unit>())
 
-    /** [listener] must not block: it's called while holding the lock. */
-    fun onChange(listener: (SessionInfo) -> Unit) {
+    /** [listener] must not block: it's called while holding the lock. Closing the result removes it. */
+    fun onChange(listener: (SessionInfo) -> Unit): AutoCloseable {
         changeListeners.update { it + listener }
+        return AutoCloseable { changeListeners.update { it - listener } }
     }
 
     /** Sees every run event; [listener] must not block: it's called while holding the lock. */

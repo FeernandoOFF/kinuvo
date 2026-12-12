@@ -11,6 +11,7 @@ kotlin {
                 api(projects.harness.api)
                 api(projects.server.pluginApi)
                 api(projects.server.storage)
+                api(projects.protocol.runtime)
                 api(libs.arrow.core)
                 implementation(libs.kotlinx.datetime)
                 implementation(libs.ktor.client.core)

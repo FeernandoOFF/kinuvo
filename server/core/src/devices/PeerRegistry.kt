@@ -8,6 +8,8 @@ import kinuvo.protocol.device.PairingCode
 import kinuvo.protocol.push.PushSubscription
 import kinuvo.protocol.device.ToolDevice
 import kinuvo.server.plugin.TailcatInvite
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
 
 interface PeerRegistry {
     val pairable: Boolean get() = false
@@ -21,6 +23,8 @@ interface PeerRegistry {
     /** What the credential [token] grants. */
     fun capabilities(token: String): Set<Capability> = if (management(token)) setOf(Capability.Device, Capability.Management) else setOf(Capability.Device)
     suspend fun rotate(token: String): String = error("Token rotation is unavailable")
+    /** Emits after each change to Devices or tokens, so holders of a credential can check it again. */
+    val credentialChanges: SharedFlow<Unit> get() = MutableSharedFlow()
     fun toolDevices(): List<ToolDevice>
     suspend fun setTools(token: String, tools: Set<DeviceToolKind>): String
 

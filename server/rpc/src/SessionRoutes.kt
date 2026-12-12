@@ -6,6 +6,7 @@ import kinuvo.protocol.session.SessionOperations
 import kinuvo.protocol.session.AttachmentOperations
 import kinuvo.protocol.session.forLegacyClient
 import kinuvo.server.MAX_PAGE
+import kinuvo.server.ViewSource
 import kinuvo.server.forAgent
 import kinuvo.server.refusing
 
@@ -26,6 +27,10 @@ internal fun RouteBuilder.sessionRoutes() {
         bind(Capabilities) { forAgent { server.execution.sessionCapabilities(it) } }
         bind(ReviewReflection) { refusing { server.reflection.respond(forAgent { server.admin.agent(it.agentId) }, it.sessionId, it.proposalId, it.approve, it.note) } }
         bind(Respond) { refusing { server.execution.respond(it, caller.management, caller.deviceId) } }
+        bind(Sessions) { params ->
+            ViewSource({ onChange -> server.log.onChange { if (it.agentId == params.agentId && it.inChats) onChange(it) } },
+                { server.log.page(params.agentId, null, params.limit.coerceIn(1, MAX_PAGE)) })
+        }
     }
     with(ChatOperations) {
         bind(Send, ordered = true) { refusing { forAgent { server.dispatch.send(it, caller.surfaceCatalogs) } } }

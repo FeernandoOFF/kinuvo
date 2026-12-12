@@ -2,6 +2,10 @@ package kinuvo.server
 
 import kinuvo.protocol.Frame
 import kinuvo.protocol.operation.Capability
+import kinuvo.protocol.runtime.Outcome
+import kinuvo.protocol.runtime.ViewUpdate
+import kotlinx.coroutines.flow.Flow
+import kotlinx.serialization.json.JsonElement
 
 /** One request being answered: the Server's services and the connection it arrived on. */
 class Call(val server: ServerServices, val caller: Caller, val requestId: String)
@@ -18,6 +22,9 @@ interface Routes {
     fun ordered(method: String): Boolean
 
     suspend fun dispatch(call: Call, request: Frame.Request): Frame.Response
+
+    /** Opens the view [operation] for [call]'s caller, checking its capabilities first. */
+    suspend fun open(call: Call, operation: String, params: JsonElement): Outcome<Flow<ViewUpdate>>
 }
 
 /** What a route needs: every capability of at least one of [options]. */

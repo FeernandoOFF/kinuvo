@@ -19,6 +19,9 @@ import kinuvo.server.storage.OwnershipStore
 import co.touchlab.stately.concurrency.Lock
 import co.touchlab.stately.concurrency.withLock
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock as withMutex
 import kotlinx.coroutines.withContext
@@ -50,6 +53,8 @@ class DeviceAuth(private val now: () -> Instant) : PeerRegistry {
     /** Runs between a command's commit and the snapshot refresh; tests cancel there. */
     internal var afterCommit: suspend () -> Unit = {}
     @Volatile private var snapshot = OwnershipSnapshot.Empty
+    private val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    override val credentialChanges = changes.asSharedFlow()
     private val sessionTokens = mutableSetOf<String>()
     /** The app's own connections to the Server it embeds, which share their Device tools like paired Devices. */
     private val sessionDevices = mutableMapOf<String, ToolDevice>()
@@ -259,6 +264,8 @@ class DeviceAuth(private val now: () -> Instant) : PeerRegistry {
             } catch (e: Throwable) {
                 snapshot = OwnershipSnapshot.Empty
                 throw e
+            } finally {
+                changes.tryEmit(Unit)
             }
             result
         }
