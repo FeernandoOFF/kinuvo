@@ -1,11 +1,11 @@
 package kinuvo.server.rpc
 
-import kinuvo.protocol.Api
+import kinuvo.protocol.routine.RoutineOperations
 
-internal fun RouteBuilder.routineRoutes() {
-    handle(Api.Routines) { server.routines.list(it.agentId) }
-    handle(Api.CreateRoutine) { server.routines.create(it) }
-    handle(Api.UpdateRoutine) { server.routines.update(it) }
-    handle(Api.RunRoutine) { server.routines.run(it) }
-    handle(Api.RemoveRoutine) { server.routines.remove(it) }
+internal fun RouteBuilder.routineRoutes() = with(RoutineOperations) {
+    bind(List) { server.routines.list(it.agentId) }
+    bind(Create) { server.routines.create(it) }
+    bind(Update) { server.routines.update(it) }
+    bind(Run) { server.routines.run(it) }
+    bind(Remove) { server.routines.remove(it) }
 }

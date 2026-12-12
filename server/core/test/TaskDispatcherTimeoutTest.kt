@@ -7,6 +7,9 @@ import kinuvo.sources.system
 import kinuvo.sources.Sources
 
 import de.infix.testBalloon.framework.core.testSuite
+import kinuvo.server.tasks.createOrThrow
+import kinuvo.server.tasks.updateOrThrow
+import kinuvo.server.tasks.getOrThrow
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
 
@@ -66,12 +69,12 @@ private class TaskDispatcherTimeoutTestFixture {
         val runs = Runs(harness.log, backgroundScope, harness.native, harness.sources.ids)
         val dispatcher = TaskDispatcher(harness, runs, backgroundScope)
         try {
-            var task = if (timeoutAtStartup) harness.tasks.create("Research", assignee = AgentId("default")) else null
+            var task = if (timeoutAtStartup) harness.tasks.createOrThrow("Research", assignee = AgentId("default")) else null
             timeoutNextRead = timeoutAtStartup
             dispatcher.start()
             runCurrent()
             if (!timeoutAtStartup) {
-                task = harness.tasks.create("Research", assignee = AgentId(if (wakeByAssignment) "" else "default"))
+                task = harness.tasks.createOrThrow("Research", assignee = AgentId(if (wakeByAssignment) "" else "default"))
                 timeoutNextRead = true
                 runCurrent()
             }
@@ -82,18 +85,18 @@ private class TaskDispatcherTimeoutTestFixture {
                 advanceTimeBy(120_000)
                 runCurrent()
                 assertEquals(readsAfterCancellation, reads)
-                assertTrue(harness.tasks.get(requireNotNull(task).id).sessionIds.isEmpty())
+                assertTrue(harness.tasks.getOrThrow(requireNotNull(task).id).sessionIds.isEmpty())
                 return@runTest
             }
             advanceTimeBy(1)
             runCurrent()
             assertEquals(1, timeouts)
             val id = requireNotNull(task).id
-            if (!timeoutAtStartup) assertTrue(harness.tasks.get(id).sessionIds.isEmpty())
-            if (wakeByAssignment) harness.tasks.update(id, assignee = AgentId("default"))
+            if (!timeoutAtStartup) assertTrue(harness.tasks.getOrThrow(id).sessionIds.isEmpty())
+            if (wakeByAssignment) harness.tasks.updateOrThrow(id, assignee = AgentId("default"))
             else advanceTimeBy(60_000)
             runCurrent()
-            assertTrue(harness.tasks.get(id).sessionIds.isNotEmpty())
+            assertTrue(harness.tasks.getOrThrow(id).sessionIds.isNotEmpty())
 
             backgroundScope.coroutineContext[Job]!!.cancelAndJoin()
             val readsAfterCancellation = reads

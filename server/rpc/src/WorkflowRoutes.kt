@@ -1,15 +1,15 @@
 package kinuvo.server.rpc
 
-import kinuvo.protocol.Api
+import kinuvo.protocol.workflow.WorkflowOperations
 
-internal fun RouteBuilder.workflowRoutes() {
-    handle(Api.Workflows) { server.workflows.list() }
-    handle(Api.Workflow) { server.workflows.get(it) }
-    handle(Api.CreateWorkflow) { server.workflows.save(it, create = true) }
-    handle(Api.UpdateWorkflow) { server.workflows.save(it, create = false) }
-    handle(Api.DeleteWorkflow) { server.workflows.delete(it) }
-    handle(Api.RunWorkflow) { server.workflows.run(it.id, it.input) }
-    handle(Api.RetryWorkflow) { server.workflows.retry(it) }
-    handle(Api.CancelWorkflow) { server.workflows.cancel(it) }
-    handle(Api.WorkflowRuns) { server.workflows.history(it) }
+internal fun RouteBuilder.workflowRoutes() = with(WorkflowOperations) {
+    bind(List) { server.workflows.list() }
+    bind(Get) { server.workflows.get(it) }
+    bind(Create) { server.workflows.save(it, create = true) }
+    bind(Update) { server.workflows.save(it, create = false) }
+    bind(Delete) { server.workflows.delete(it) }
+    bind(Run) { server.workflows.run(it.id, it.input) }
+    bind(RetryRun) { server.workflows.retry(it) }
+    bind(Cancel) { server.workflows.cancel(it) }
+    bind(Runs) { server.workflows.history(it) }
 }

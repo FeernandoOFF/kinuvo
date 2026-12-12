@@ -2,12 +2,6 @@ package kinuvo.protocol
 
 import kinuvo.protocol.workflow.*
 import kinuvo.protocol.workflow.Workflow as WorkflowValue
-import kinuvo.protocol.team.TeamId
-import kinuvo.protocol.team.TeamSnapshot
-import kinuvo.protocol.team.TeamSpec
-import kinuvo.protocol.team.UpdateTeamParams
-import kinuvo.protocol.team.TeamSendParams
-import kinuvo.protocol.team.TeamRespondParams
 import kinuvo.protocol.team.TeamChanged as TeamChangedValue
 import kinuvo.protocol.agent.*
 import kinuvo.protocol.approval.*
@@ -108,25 +102,8 @@ open class KnownEnumSet<E : Enum<E>>(element: KSerializer<E>) : JsonTransforming
 const val MAX_CONCURRENT_REQUESTS = 8
 
 object Api {
-    val Workflows = Method("workflows.list", Unit.serializer(), ListSerializer(WorkflowValue.serializer()))
-    val Workflow = Method("workflows.get", WorkflowId.serializer(), WorkflowValue.serializer())
-    val CreateWorkflow = Method("workflows.create", WorkflowValue.serializer(), WorkflowValue.serializer())
-    val UpdateWorkflow = Method("workflows.update", WorkflowValue.serializer(), WorkflowValue.serializer())
-    val DeleteWorkflow = Method("workflows.delete", WorkflowId.serializer(), Unit.serializer())
-    val RunWorkflow = Method("workflows.run", RunWorkflowParams.serializer(), WorkflowRun.serializer())
-    val RetryWorkflow = Method("workflows.retry", WorkflowRunId.serializer(), WorkflowRun.serializer())
-    val CancelWorkflow = Method("workflows.cancel", WorkflowRunId.serializer(), WorkflowRun.serializer())
-    val WorkflowRuns = Method("workflows.runs", WorkflowId.serializer(), ListSerializer(WorkflowRun.serializer()))
     val WorkflowsChanged = EventType("workflows.changed", ListSerializer(WorkflowValue.serializer()))
     val WorkflowRunChanged = EventType("workflows.runChanged", WorkflowRun.serializer())
-    val Teams = Method("teams.list", Unit.serializer(), ListSerializer(TeamSnapshot.serializer()))
-    val Team = Method("teams.get", TeamId.serializer(), TeamSnapshot.serializer())
-    val CreateTeam = Method("teams.create", TeamSpec.serializer(), TeamSnapshot.serializer())
-    val UpdateTeam = Method("teams.update", UpdateTeamParams.serializer(), TeamSnapshot.serializer())
-    val DeleteTeam = Method("teams.delete", TeamId.serializer(), Unit.serializer())
-    val TeamSend = Method("teams.send", TeamSendParams.serializer(), Unit.serializer())
-    val TeamStop = Method("teams.stop", TeamId.serializer(), Unit.serializer())
-    val TeamRespond = Method("teams.respond", TeamRespondParams.serializer(), Boolean.serializer())
     val TeamChanged = EventType("teams.changed", TeamChangedValue.serializer())
 
     val ScreenOpen = Method("screens.open", kinuvo.protocol.screen.ScreenOpen.serializer(), ScreenInfo.serializer())
@@ -247,34 +224,6 @@ object Api {
     val Stop = Method("chat.stop", StopParams.serializer(), Unit.serializer())
     val ReviewReflection = Method("reflection.review", ReviewReflectionParams.serializer(), Unit.serializer())
     val Respond = Method("session.respond", RespondParams.serializer(), Boolean.serializer())
-    /** Every Artifact, newest first. */
-    val Artifacts = Method("artifacts.list", Unit.serializer(), ListSerializer(ArtifactInfo.serializer()))
-    val Artifact = Method("artifact.get", ArtifactRef.serializer(), ArtifactData.serializer())
-    /** The files of an Artifact kept as a folder; one `index.html` for any other. */
-    val ArtifactFileList = Method("artifact.files", ArtifactRef.serializer(), ArtifactFiles.serializer())
-    /** Up to a chunk of one file of an Artifact; ask again from the next offset for the rest. */
-    val ArtifactFileRead = Method("artifact.file", ArtifactFileRef.serializer(), ArtifactFileChunk.serializer())
-    val SaveArtifact = Method("artifact.save", ArtifactSave.serializer(), ArtifactInfo.serializer())
-    val DeleteArtifact = Method("artifact.delete", ArtifactRef.serializer(), Unit.serializer())
-    /** Starts sending this connection the state of an Artifact page, and returns the latest. */
-    val WatchArtifactState = Method("artifact.state.watch", ArtifactRef.serializer(), ArtifactState.serializer())
-    val UnwatchArtifactState = Method("artifact.state.unwatch", ArtifactRef.serializer(), Unit.serializer())
-    /** Sets the state of a watched Artifact page; every other watching connection gets [ArtifactStateChanged]. */
-    val SetArtifactState = Method("artifact.state.set", ArtifactStateSet.serializer(), Unit.serializer())
-    val Routines = Method("routines.list", AgentRef.serializer(), ListSerializer(Routine.serializer()))
-    val CreateRoutine = Method("routine.create", CreateRoutineParams.serializer(), Routine.serializer())
-    val UpdateRoutine = Method("routine.update", UpdateRoutineParams.serializer(), Routine.serializer())
-    val RunRoutine = Method("routine.run", RoutineParams.serializer(), Unit.serializer())
-    val RemoveRoutine = Method("routine.remove", RoutineParams.serializer(), Unit.serializer())
-    val TaskLists = Method("tasks.lists", Unit.serializer(), ListSerializer(TaskListInfo.serializer()))
-    val Tasks = Method("tasks.list", TasksParams.serializer(), ListSerializer(TaskInfo.serializer()))
-    val CreateTask = Method("task.create", CreateTaskParams.serializer(), TaskInfo.serializer())
-    val UpdateTask = Method("task.update", UpdateTaskParams.serializer(), TaskInfo.serializer())
-    val TasksSettings = Method("tasks.settings", Unit.serializer(), TasksSetup.serializer())
-    val SaveTasksSettings = Method("tasks.saveSettings", SaveTasksParams.serializer(), TasksSetup.serializer())
-    /** Every list a task provider has, whether the Board shows it or not. */
-    val ProviderLists = Method("tasks.providerLists", TaskProviderRef.serializer(), ListSerializer(TaskListInfo.serializer()))
-    val AuthorizeTasks = Method("tasks.authorize", TaskProviderRef.serializer(), ListSerializer(TaskListInfo.serializer()))
     /** The Server's password managers for Secret references. */
     val SecretProviders = Method("secrets.status", Unit.serializer(), ListSerializer(SecretProviderStatus.serializer()))
     val ConnectSecrets = Method("secrets.connect", ConnectSecretsParams.serializer(), SecretProviderStatus.serializer())

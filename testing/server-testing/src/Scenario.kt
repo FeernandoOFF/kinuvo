@@ -15,7 +15,9 @@ import kinuvo.protocol.knowledge.Note
 import kinuvo.protocol.routine.Routine
 import kinuvo.protocol.session.SessionEntry
 import kinuvo.protocol.session.SessionInfo
+import kinuvo.protocol.board.TaskError
 import kinuvo.protocol.board.TaskInfo
+import kinuvo.server.throwing
 import kinuvo.protocol.board.TaskStatus
 import kinuvo.protocol.routine.Trigger
 import kinuvo.protocol.agent.AgentId
@@ -76,9 +78,9 @@ class Scenario internal constructor(
         title: String, list: String? = null, status: TaskStatus = TaskStatus.Todo, assignee: String? = null, due: LocalDate? = null,
         notes: String = "", sessions: List<SessionInfo> = emptyList(),
     ): TaskInfo {
-        val created = harness.tasks.create(title, list, notes, due, assignee?.let(::AgentId))
+        val created = throwing<TaskError, TaskInfo> { harness.tasks.create(title, list, notes, due, assignee?.let(::AgentId)) }
         sessions.forEach { harness.tasks.started(created.id, it.id) }
-        return if (status == TaskStatus.Todo) created else harness.tasks.update(created.id, status = status)
+        return if (status == TaskStatus.Todo) created else throwing<TaskError, TaskInfo> { harness.tasks.update(created.id, status = status) }
     }
 
     /** A Knowledge note; links in [body] read `[[title]]`. */

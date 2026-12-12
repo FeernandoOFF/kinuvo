@@ -275,13 +275,13 @@ val SubAgentsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     on("hold child") { toolCall("ask_user", """{"questions":[{"id":"ok","label":"Wait","kind":"text"}]}""") }
                 }, scenario = { agent("work") { it.copy(approvals = "full") } }).use { server ->
                     val client = server.client(token = server.auth.sessionToken()); client.connect()
-                    val workflow = client.call(Api.CreateWorkflow, Workflow(WorkflowId("w"), "Workflow",
+                    val workflow = client.call(WorkflowOperations.Create, Workflow(WorkflowId("w"), "Workflow",
                         listOf(WorkflowStep.AgentTurn(turn, agent, "first"), WorkflowStep.Approval(approval, "Continue?")),
                         listOf(WorkflowEdge(turn, approval)), agentId = agent))
-                    val run = client.call(Api.RunWorkflow, RunWorkflowParams(workflow.id))
+                    val run = client.call(WorkflowOperations.Run, RunWorkflowParams(workflow.id))
                     var session: SessionId? = null
                     untilReady {
-                        val step = client.call(Api.WorkflowRuns, workflow.id).single().steps.getValue(approval)
+                        val step = client.call(WorkflowOperations.Runs, workflow.id).single().steps.getValue(approval)
                         session = step.sessionId
                         step.status == StepStatus.WaitingApproval
                     }
@@ -290,7 +290,7 @@ val SubAgentsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val child = value { children.spawn(agent, id, ToolCallId("child"), agent, "hold child") }
                     untilReady { server.harness.log.pending(child.sessionId).isNotEmpty() }
 
-                    assertEquals(WorkflowRunStatus.Cancelled, client.call(Api.CancelWorkflow, run.id).status)
+                    assertEquals(WorkflowRunStatus.Cancelled, client.call(WorkflowOperations.Cancel, run.id).status)
                     untilReady { children.list(agent, id).getValue(child.sessionId).status == SubAgentStatus.Cancelled }
                     assertTrue(server.harness.store.entries(agent, id).filterIsInstance<SessionEntry.ToolReport>().none { it.children.isNotEmpty() })
                 }

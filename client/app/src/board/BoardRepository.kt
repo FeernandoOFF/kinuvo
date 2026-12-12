@@ -46,15 +46,15 @@ class BoardRepository(private val notifications: Notifications, internal val con
     /** Loads every Task, done ones included, so the Board can show them on request. */
     fun load() = scope.launch {
         val c = client ?: return@launch
-        val result = catching { c.call(Api.TaskLists, Unit) to c.call(Api.Tasks, TasksParams(includeDone = true)) }
+        val result = catching { c.call(TaskOperations.Lists, Unit) to c.call(TaskOperations.List, TasksParams(includeDone = true)) }
         state.update { b ->
             result.fold({ (lists, tasks) -> BoardData(lists, tasks) }, { b.copy(tasks = b.tasks ?: emptyList(), error = it.userMessage) })
         }
     }
 
-    suspend fun create(params: CreateTaskParams) = connection.run { call { it.call(Api.CreateTask, params) }.also(::put) }
+    suspend fun create(params: CreateTaskParams) = connection.run { call { it.call(TaskOperations.Create, params) }.also(::put) }
 
-    suspend fun update(params: UpdateTaskParams) = connection.run { call { it.call(Api.UpdateTask, params) }.also(::put) }
+    suspend fun update(params: UpdateTaskParams) = connection.run { call { it.call(TaskOperations.Update, params) }.also(::put) }
 
     private fun put(task: TaskInfo) {
         state.update { b -> b.copy(tasks = b.tasks?.let { all -> if (all.any { it.id == task.id }) all.map { if (it.id == task.id) task else it } else all + task }) }

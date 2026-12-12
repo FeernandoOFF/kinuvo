@@ -1,6 +1,7 @@
 package kinuvo.testing.server
 
 import de.infix.testBalloon.framework.core.testSuite
+import kinuvo.protocol.board.TaskOperations
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
 
@@ -152,10 +153,10 @@ val TestServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     server.use {
                         withContext(Dispatchers.Default) {
                             val client = server.client().also { it.connect() }
-                            assertEquals(listOf("Plan mobile tests"), client.call(Api.Tasks, TasksParams()).map { it.title })
-                            assertEquals(setOf("Plan mobile tests", "Completed fixture task"), client.call(Api.Tasks, TasksParams(includeDone = true)).map { it.title }.toSet())
+                            assertEquals(listOf("Plan mobile tests"), client.call(TaskOperations.List, TasksParams()).map { it.title })
+                            assertEquals(setOf("Plan mobile tests", "Completed fixture task"), client.call(TaskOperations.List, TasksParams(includeDone = true)).map { it.title }.toSet())
                             assertEquals(listOf("Kinuvo project"), client.call(KnowledgeOperations.Search, KnowledgeSearchParams("Kinuvo")).map { it.title })
-                            assertEquals(2, server.spy.count(Api.Tasks))
+                            assertEquals(2, server.spy.count(TaskOperations.List))
                         }
                     }
                 }

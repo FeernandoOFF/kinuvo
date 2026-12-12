@@ -1,5 +1,8 @@
 package kinuvo.server.artifacts
 
+import arrow.core.raise.Raise
+import arrow.core.raise.context.raise
+import kinuvo.protocol.artifact.ArtifactError
 import kinuvo.server.plugin.ARTIFACT_MAX_CHARS
 import kinuvo.server.plugin.sha256
 
@@ -55,11 +58,13 @@ class Artifacts(private val repo: ArtifactRepository, private val random: Random
 
     suspend fun list(): List<ArtifactInfo> = lock.withLock { repo.list() }.sortedByDescending { it.updated }
 
+    context(_: Raise<ArtifactError>)
     suspend fun get(id: String): ArtifactData = lock.withLock { find(id) }
 
     /** A bundle's content is its entry page. */
+    context(_: Raise<ArtifactError>)
     private suspend fun find(id: String): ArtifactData {
-        val data = repo.get(id) ?: error("No artifact '$id'")
+        val data = repo.get(id) ?: raise(ArtifactError.NotFound(id))
         return if (data.info.bundle) data.copy(content = repo.readFile(id, entryOf(id))?.decodeToString().orEmpty()) else data
     }
 
@@ -96,6 +101,7 @@ class Artifacts(private val repo: ArtifactRepository, private val random: Random
     }
 
     /** What [id] holds as files; an Artifact that isn't a bundle is one file. */
+    context(_: Raise<ArtifactError>)
     suspend fun files(id: String): ArtifactFiles = lock.withLock {
         val data = find(id)
         if (!data.info.bundle) {
@@ -109,30 +115,33 @@ class Artifacts(private val repo: ArtifactRepository, private val random: Random
     }
 
     /** Up to [length] bytes of one file of [id] from [offset], and never more than a chunk. */
+    context(_: Raise<ArtifactError>)
     suspend fun readFile(id: String, path: String, offset: Long = 0, length: Int = ArtifactBundle.CHUNK_BYTES): ArtifactFileChunk = lock.withLock {
         require(offset >= 0 && length > 0) { "Read a positive length from a non-negative offset" }
         val data = find(id)
         val mime = ArtifactBundle.mimeOf(path) ?: OCTET
         val take = minOf(length, ArtifactBundle.CHUNK_BYTES)
         if (!data.info.bundle) {
-            check(path == "index.${data.info.type}") { "No file '$path' in '$id'" }
+            if (path != "index.${data.info.type}") raise(ArtifactError.FileNotFound(id, path))
             val bytes = data.content.encodeToByteArray()
             val end = minOf(bytes.size.toLong(), offset + take).toInt()
             return@withLock chunk(path, mime, offset, bytes.size.toLong(), bytes.copyOfRange(offset.coerceAtMost(end.toLong()).toInt(), end))
         }
-        val size = repo.files(id)[path] ?: error("No file '$path' in '$id'")
-        chunk(path, mime, offset, size, repo.readFile(id, path, offset, take) ?: error("No file '$path' in '$id'"))
+        val size = repo.files(id)[path] ?: raise(ArtifactError.FileNotFound(id, path))
+        chunk(path, mime, offset, size, repo.readFile(id, path, offset, take) ?: raise(ArtifactError.FileNotFound(id, path)))
     }
 
     private fun chunk(path: String, mime: String, offset: Long, size: Long, bytes: ByteArray) = ArtifactFileChunk(path, offset, size, mime, Base64.encode(bytes))
 
     /** The whole of one file of a bundle. */
+    context(_: Raise<ArtifactError>)
     suspend fun fileBytes(id: String, path: String): ByteArray = lock.withLock {
         require(find(id).info.bundle) { "'$id' is not a folder; use its content" }
-        repo.readFile(id, ArtifactBundle.safePath(path)) ?: error("No file '$path' in '$id'")
+        repo.readFile(id, ArtifactBundle.safePath(path)) ?: raise(ArtifactError.FileNotFound(id, path))
     }
 
     /** Writes [files] into [id], which becomes a folder if it isn't one yet; a `manifest.json` among them must parse. */
+    context(_: Raise<ArtifactError>)
     suspend fun writeFiles(id: String, agentId: AgentId, sessionId: SessionId?, files: Map<String, ByteArray>): ArtifactInfo = lock.withLock {
         val old = find(id)
         require(old.info.type == "html") { "Only html artifacts can hold files" }
@@ -146,11 +155,12 @@ class Artifacts(private val repo: ArtifactRepository, private val random: Random
     }
 
     /** Removes [path] from the folder [id]; the entry page can be replaced but a folder can't lose it and stay openable. */
+    context(_: Raise<ArtifactError>)
     suspend fun deleteFile(id: String, agentId: AgentId, sessionId: SessionId?, path: String): ArtifactInfo = lock.withLock {
         val old = find(id)
         require(old.info.bundle) { "'$id' has no files to delete" }
         require(path != entryOf(id)) { "'$path' is the entry page; replace it instead" }
-        check(repo.deleteFile(id, ArtifactBundle.safePath(path))) { "No file '$path' in '$id'" }
+        if (!repo.deleteFile(id, ArtifactBundle.safePath(path))) raise(ArtifactError.FileNotFound(id, path))
         forget(id, setOf(path))
         touched(old.info, agentId, sessionId)
     }
@@ -204,6 +214,7 @@ class Artifacts(private val repo: ArtifactRepository, private val random: Random
     private fun hashOf(bytes: ByteArray) = sha256(bytes).joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
 
     /** Replaces [id]'s content with what [transform] makes of it, and its title when [title] is set. */
+    context(_: Raise<ArtifactError>)
     suspend fun update(id: String, agentId: AgentId, sessionId: SessionId?, title: String? = null, transform: (String) -> String): ArtifactInfo = lock.withLock {
         val old = find(id)
         val info = old.info.copy(title = title?.trim()?.ifEmpty { null } ?: old.info.title, agentId = agentId, sessionId = sessionId, updated = clock())
@@ -211,12 +222,14 @@ class Artifacts(private val repo: ArtifactRepository, private val random: Random
     }
 
     /** Replaces [id]'s content by the user, keeping the Agent and Session it was last saved from. */
+    context(_: Raise<ArtifactError>)
     suspend fun replace(id: String, content: String): ArtifactInfo = lock.withLock {
         find(id).info.copy(updated = clock()).also { saveContent(it, content) }
     }
 
+    context(_: Raise<ArtifactError>)
     suspend fun delete(id: String) = lock.withLock {
-        check(repo.delete(id)) { "No artifact '$id'" }
+        if (!repo.delete(id)) raise(ArtifactError.NotFound(id))
         hashes.keys.removeAll { it.startsWith("$id/") }
         states.clear(id)
         notify(ArtifactChange(id))

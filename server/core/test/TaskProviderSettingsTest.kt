@@ -5,6 +5,12 @@ import kinuvo.sources.system
 import kinuvo.sources.Sources
 
 import kinuvo.server.TaskProviderSettingsTestFixture.Remote
+import arrow.core.left
+import arrow.core.raise.either
+import kinuvo.protocol.board.TaskError
+import kinuvo.server.tasks.providerListsOrThrow
+import kinuvo.server.tasks.saveTasksOrThrow
+import kinuvo.server.tasks.trySaveTasks
 
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
@@ -66,26 +72,27 @@ val TaskProviderSettingsTest by testSuite(testConfig = TestConfig.testScope(fals
                     try {
                         val server = installation.settings
                         assertEquals("Remote", server.tasksSetup().providers.first { it.id == "remote" }.name)
-                        assertEquals("API token is required", assertFailsWith<IllegalArgumentException> { server.saveTasksSettings(TasksSettings("remote")) }.message)
-                        assertEquals("API token is required", assertFailsWith<IllegalArgumentException> { installation.tasks.providerLists("remote") }.message)
-                        assertEquals(listOf("draft"), server.taskProviderLists(TaskProviderRef("remote", emptyMap(), mapOf("token" to SecretUpdate.Replace("draft")))).map { it.name })
+                        assertEquals(TaskError.Invalid("API token is required").left(), server.trySaveTasks(TasksSettings("remote")).map { })
+                        assertEquals(TaskError.Invalid("API token is required").left(), either { installation.tasks.providerLists("remote") }.map { })
+                        assertEquals(TaskError.NoProvider("nope", listOf("local", "remote")).left(), either { installation.tasks.providerLists("nope") }.map { })
+                        assertEquals(listOf("draft"), server.providerListsOrThrow(TaskProviderRef("remote", emptyMap(), mapOf("token" to SecretUpdate.Replace("draft")))).map { it.name })
 
-                        server.saveTasksSettings(TasksSettings("remote"), mapOf("token" to SecretUpdate.Replace("tk_1")))
+                        server.saveTasksOrThrow(TasksSettings("remote"), mapOf("token" to SecretUpdate.Replace("tk_1")))
                         val setup = server.tasksSetup()
                         assertEquals(mapOf("token" to KnowledgeSettings.SECRET), setup.settings.options)
                         assertEquals(setOf("token"), setup.configuredSecrets)
                         assertEquals(listOf("tk_1"), installation.tasks.lists().map { it.name })
-                        assertEquals(listOf("tk_1"), server.taskProviderLists(TaskProviderRef("remote", emptyMap(), mapOf("token" to SecretUpdate.Keep))).map { it.name })
+                        assertEquals(listOf("tk_1"), server.providerListsOrThrow(TaskProviderRef("remote", emptyMap(), mapOf("token" to SecretUpdate.Keep))).map { it.name })
 
-                        server.saveTasksSettings(TasksSettings("remote", pollMinutes = 9), mapOf("token" to SecretUpdate.Keep))
+                        server.saveTasksOrThrow(TasksSettings("remote", pollMinutes = 9), mapOf("token" to SecretUpdate.Keep))
                         assertEquals("tk_1", files.tasksConfig().options["token"])
-                        server.saveTasksSettings(TasksSettings("remote"), mapOf("token" to SecretUpdate.Replace("\${op://Kinuvo/Remote/token}")))
+                        server.saveTasksOrThrow(TasksSettings("remote"), mapOf("token" to SecretUpdate.Replace("\${op://Kinuvo/Remote/token}")))
                         assertEquals(mapOf("token" to "\${op://Kinuvo/Remote/token}"), server.tasksSetup().settings.options)
-                        assertEquals("API token is required", assertFailsWith<IllegalArgumentException> {
-                            server.saveTasksSettings(TasksSettings("remote"), mapOf("token" to SecretUpdate.Remove))
+                        assertEquals("API token is required", assertFailsWith<ServerException> {
+                            server.saveTasksOrThrow(TasksSettings("remote"), mapOf("token" to SecretUpdate.Remove))
                         }.message)
-                        assertEquals("Use a secret update for sensitive settings", assertFailsWith<IllegalArgumentException> {
-                            server.saveTasksSettings(TasksSettings("remote", options = mapOf("token" to "x")))
+                        assertEquals("Use a secret update for sensitive settings", assertFailsWith<ServerException> {
+                            server.saveTasksOrThrow(TasksSettings("remote", options = mapOf("token" to "x")))
                         }.message)
                     } finally { installation.resources.close() }
                 }

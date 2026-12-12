@@ -11,6 +11,7 @@ import de.infix.testBalloon.framework.core.testScope
 import kinuvo.protocol.agent.AgentId
 import kinuvo.server.TestHome
 import kinuvo.server.artifacts.Artifacts
+import kinuvo.server.artifacts.raised
 import java.nio.file.Files
 import kotlin.io.path.Path
 import kotlin.io.path.createDirectories
@@ -36,13 +37,13 @@ val FileArtifactsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     Files.createSymbolicLink(root.resolve(id).resolve("secret.txt"), outside.resolve("secret.txt"))
                     Files.createSymbolicLink(root.resolve(id).resolve("out"), outside)
 
-                    assertEquals(listOf("index.html"), artifacts.files(id).files.map { it.path })
-                    assertFailsWith<IllegalStateException> { artifacts.readFile(id, "secret.txt") }
-                    assertFailsWith<IllegalStateException> { artifacts.readFile(id, "out/secret.txt") }
-                    assertFailsWith<IllegalArgumentException> { artifacts.writeFiles(id, AgentId("main"), null, mapOf("out/new.txt" to byteArrayOf(1))) }
+                    assertEquals(listOf("index.html"), artifacts.raised.files(id).files.map { it.path })
+                    assertFailsWith<IllegalStateException> { artifacts.raised.readFile(id, "secret.txt") }
+                    assertFailsWith<IllegalStateException> { artifacts.raised.readFile(id, "out/secret.txt") }
+                    assertFailsWith<IllegalArgumentException> { artifacts.raised.writeFiles(id, AgentId("main"), null, mapOf("out/new.txt" to byteArrayOf(1))) }
                     assertTrue(Files.notExists(outside.resolve("new.txt")))
 
-                    artifacts.delete(id)
+                    artifacts.raised.delete(id)
                     assertEquals("secret", outside.resolve("secret.txt").toFile().readText())
                 }
             }
@@ -54,8 +55,8 @@ val FileArtifactsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val single = artifacts.create(AgentId("main"), null, "Old", "html", "<p>old</p>")
                     val bundle = artifacts.createBundle(AgentId("main"), null, "New", mapOf("index.html" to "<p>new</p>".encodeToByteArray())).id
                     assertEquals(setOf(single.id, bundle), artifacts.list().map { it.id }.toSet())
-                    assertEquals("<p>old</p>", artifacts.get(single.id).content)
-                    assertEquals("<p>new</p>", artifacts.get(bundle).content)
+                    assertEquals("<p>old</p>", artifacts.raised.get(single.id).content)
+                    assertEquals("<p>new</p>", artifacts.raised.get(bundle).content)
                 }
             }
         }

@@ -52,14 +52,14 @@ val ArtifactsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertTrue(Path(home.files.artifacts, "$id.md").isFile())
 
                     call("action" to "update", "id" to id, "old" to "Day 1", "new" to "Day one")
-                    assertEquals("# Day one", artifacts.get(id).content)
+                    assertEquals("# Day one", artifacts.raised.get(id).content)
                     assertFailsWith<IllegalArgumentException> { call("action" to "update", "id" to id, "old" to "missing", "new" to "x") }
                     call("action" to "update", "id" to id, "title" to "Lisbon", "content" to "fresh")
-                    assertEquals("fresh" to "Lisbon", artifacts.get(id).let { it.content to it.info.title })
-                    assertEquals(1L, artifacts.get(id).info.created)
+                    assertEquals("fresh" to "Lisbon", artifacts.raised.get(id).let { it.content to it.info.title })
+                    assertEquals(1L, artifacts.raised.get(id).info.created)
 
                     assertTrue(id in call("action" to "list"))
-                    artifacts.delete(id)
+                    artifacts.raised.delete(id)
                     assertEquals(emptyList(), artifacts.list())
                     assertEquals(listOf(id, id, id, id), changes.map { it.id })
                     assertNull(changes.last().info)
@@ -71,12 +71,12 @@ val ArtifactsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             with(it) {
                 with(it.testScope) {
                     val created = artifacts.create(AgentId("main"), SessionId("s1"), "Page", "html", "<p>a</p>")
-                    val edited = artifacts.replace(created.id, "<p>b</p>")
-                    assertEquals("<p>b</p>", artifacts.get(created.id).content)
+                    val edited = artifacts.raised.replace(created.id, "<p>b</p>")
+                    assertEquals("<p>b</p>", artifacts.raised.get(created.id).content)
                     assertEquals(created.copy(updated = edited.updated), edited)
                     assertTrue(edited.updated > created.updated)
-                    assertFailsWith<IllegalArgumentException> { artifacts.replace(created.id, "x".repeat(Artifacts.MAX_CHARS + 1)) }
-                    assertFailsWith<IllegalStateException> { artifacts.replace("nope", "x") }
+                    assertFailsWith<IllegalArgumentException> { artifacts.raised.replace(created.id, "x".repeat(Artifacts.MAX_CHARS + 1)) }
+                    assertFailsWith<IllegalStateException> { artifacts.raised.replace("nope", "x") }
                 }
             }
         }
@@ -85,12 +85,12 @@ val ArtifactsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             with(it) {
                 with(it.testScope) {
                     val id = Json.parseToJsonElement(call("action" to "create", "title" to "Chart", "from_path" to "out/chart.html")).jsonObject.getValue("id").jsonPrimitive.content
-                    assertEquals("html" to "<svg/>", artifacts.get(id).let { it.info.type to it.content })
+                    assertEquals("html" to "<svg/>", artifacts.raised.get(id).let { it.info.type to it.content })
                     assertFailsWith<IllegalArgumentException> { call("action" to "create", "title" to "X", "type" to "exe", "content" to "x") }
                     val padded = call("action" to "create", "id" to "", "title" to "Padded", "type" to "", "content" to "", "from_path" to "out/chart.html", "old" to "", "new" to "")
-                    assertEquals("<svg/>", artifacts.get(Json.parseToJsonElement(padded).jsonObject.getValue("id").jsonPrimitive.content).content)
+                    assertEquals("<svg/>", artifacts.raised.get(Json.parseToJsonElement(padded).jsonObject.getValue("id").jsonPrimitive.content).content)
                     assertFailsWith<IllegalStateException> { call("action" to "create", "title" to "Empty", "type" to "html", "content" to "") }
-                    assertFailsWith<IllegalStateException> { artifacts.get("../agents") }
+                    assertFailsWith<IllegalStateException> { artifacts.raised.get("../agents") }
                 }
             }
         }
@@ -99,9 +99,9 @@ val ArtifactsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             with(it) {
                 with(it.testScope) {
                     val id = artifacts.create(AgentId("main"), null, "Data", "json", """{"answer":42}""").id
-                    assertEquals("""{"answer":42}""", artifacts.get(id).content)
+                    assertEquals("""{"answer":42}""", artifacts.raised.get(id).content)
                     assertEquals(listOf(id), artifacts.list().map { it.id })
-                    artifacts.delete(id)
+                    artifacts.raised.delete(id)
                     assertEquals(emptyList(), artifacts.list())
                 }
             }
@@ -116,11 +116,11 @@ val ArtifactsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertFailsWith<IllegalArgumentException> { artifacts.create(AgentId("main"), null, "D", "design", """{"artboards":[${board(" ")}]}""") }
                     assertFailsWith<IllegalArgumentException> { artifacts.create(AgentId("main"), null, "D", "design", """{"artboards":[${board("a", 0)}]}""") }
                     assertFailsWith<IllegalArgumentException> { artifacts.create(AgentId("main"), null, "D", "design", """{"artboards":[${board("a", 10, 10001)}]}""") }
-                    assertFailsWith<IllegalArgumentException> { artifacts.replace(created.id, """{"artboards":[{"id":"x"}]}""") }
-                    assertFailsWith<IllegalArgumentException> { artifacts.replace(created.id, """{"artboards":[{"id":"a","x":2000000,"html":"x"}]}""") }
-                    artifacts.replace(created.id, """{"artboards":[{"id":"a","x":-40,"y":12,"html":"x"}]}""")
-                    assertEquals(-40, Artifacts.parseDesign(artifacts.get(created.id).content).artboards.single().x)
-                    artifacts.replace(created.id, """{"artboards":[]}""")
+                    assertFailsWith<IllegalArgumentException> { artifacts.raised.replace(created.id, """{"artboards":[{"id":"x"}]}""") }
+                    assertFailsWith<IllegalArgumentException> { artifacts.raised.replace(created.id, """{"artboards":[{"id":"a","x":2000000,"html":"x"}]}""") }
+                    artifacts.raised.replace(created.id, """{"artboards":[{"id":"a","x":-40,"y":12,"html":"x"}]}""")
+                    assertEquals(-40, Artifacts.parseDesign(artifacts.raised.get(created.id).content).artboards.single().x)
+                    artifacts.raised.replace(created.id, """{"artboards":[]}""")
                 }
             }
         }
@@ -133,7 +133,7 @@ val ArtifactsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val id = artifacts.create(AgentId("main"), null, "D", "design", """{"artboards":[${board("a")}]}""").id
                     call("action" to "artboard_set", "id" to id, "artboard" to "b", "html" to "<p>new</p>")
                     call("action" to "artboard_set", "id" to id, "artboard" to "a", "name" to "Home", "width" to "320")
-                    val boards = Artifacts.parseDesign(artifacts.get(id).content).artboards
+                    val boards = Artifacts.parseDesign(artifacts.raised.get(id).content).artboards
                     assertEquals(listOf("a", "b"), boards.map { it.id })
                     assertEquals(Triple("Home", 320, 200), boards[0].let { Triple(it.name, it.width, it.height) })
                     assertEquals("<p>a</p>", boards[0].html)
@@ -141,7 +141,7 @@ val ArtifactsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertFailsWith<IllegalArgumentException> { call("action" to "artboard_set", "id" to id, "artboard" to "c") }
                     assertFailsWith<IllegalArgumentException> { call("action" to "artboard_set", "id" to id, "artboard" to "a", "height" to "0") }
                     call("action" to "artboard_remove", "id" to id, "artboard" to "a")
-                    assertEquals(listOf("b"), Artifacts.parseDesign(artifacts.get(id).content).artboards.map { it.id })
+                    assertEquals(listOf("b"), Artifacts.parseDesign(artifacts.raised.get(id).content).artboards.map { it.id })
                     assertFailsWith<IllegalArgumentException> { call("action" to "artboard_remove", "id" to id, "artboard" to "zzz") }
                     assertEquals(4, changes.size)
                 }

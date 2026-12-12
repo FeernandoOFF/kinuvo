@@ -15,7 +15,7 @@ private class WorkflowFlowTestFixture {
         WorkflowStep.AgentTurn(StepId("step-1"), agent, "Draft the plan"), *extra), edges, agentId = agent, createdAt = 1)
 
     suspend fun AppTest.seed(workflow: Workflow) {
-        server.client(token = server.auth.sessionToken()).also { it.connect() }.call(Api.CreateWorkflow, workflow)
+        server.client(token = server.auth.sessionToken()).also { it.connect() }.call(WorkflowOperations.Create, workflow)
     }
 }
 
@@ -41,7 +41,7 @@ val WorkflowFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     eventually("Done")
                     gone("No runs yet.*")
                     screenshot("run")
-                    requests(Api.RunWorkflow, 1)
+                    requests(WorkflowOperations.Run, 1)
                 }
             }
         }
@@ -89,8 +89,8 @@ val WorkflowFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     screenshot("edited")
                     tap("Save")
                     gone("Unsaved changes")
-                    requests(Api.CreateWorkflow, 1)
-                    requests(Api.UpdateWorkflow, 1)
+                    requests(WorkflowOperations.Create, 1)
+                    requests(WorkflowOperations.Update, 1)
                 }
             }
         }

@@ -211,17 +211,17 @@ val ServerClientTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         val client = KinuvoClient("ws://127.0.0.1:$port/ws", "desk", pairingCode = server.auth.currentPairingCode(), timeZone = "America/New_York")
                         client.connect()
                         assertEquals("America/New_York", server.harness.timeZone.id)
-                        val heartbeat = client.call(Api.Routines, AgentRef(AgentId("default"))).single()
+                        val heartbeat = client.call(RoutineOperations.List, AgentRef(AgentId("default"))).single()
                         assertEquals("America/New_York", heartbeat.timeZone)
 
                         val changed = async(start = CoroutineStart.UNDISPATCHED) { client.events(Api.RoutinesChanged).first() }
-                        val updated = client.call(Api.UpdateRoutine, UpdateRoutineParams(AgentId("default"), heartbeat.id, RoutineSpec(approvals = RoutineApprovals.Auto)))
+                        val updated = client.call(RoutineOperations.Update, UpdateRoutineParams(AgentId("default"), heartbeat.id, RoutineSpec(approvals = RoutineApprovals.Auto)))
                         assertEquals(RoutineApprovals.Auto, updated.approvals)
                         assertEquals(updated, changed.await().routines.single())
 
                         val routine = server.harness.routines.create(server.harness.store.agents().single(), "Greet", "Say hello", kinuvo.protocol.routine.Trigger.Every(60))
                         val ran = async(start = CoroutineStart.UNDISPATCHED) { client.events(Api.RoutineRan).first() }
-                        client.call(Api.RunRoutine, RoutineParams(AgentId("default"), routine.id))
+                        client.call(RoutineOperations.Run, RoutineParams(AgentId("default"), routine.id))
                         val result = ran.await()
                         assertEquals(RunStatus.Ok, result.status)
                         val session = client.call(Api.Session, SessionParams(AgentId("default"), result.sessionId!!))
@@ -229,8 +229,8 @@ val ServerClientTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         assertEquals(listOf(session.id), client.call(Api.Sessions, SessionsParams(AgentId("default"), routineId = routine.id)).sessions.map { it.id })
                         assertEquals(listOf(session.id), client.call(Api.Sessions, SessionsParams(AgentId("default"))).sessions.map { it.id })
 
-                        client.call(Api.RemoveRoutine, RoutineParams(AgentId("default"), routine.id))
-                        assertEquals(listOf("heartbeat"), client.call(Api.Routines, AgentRef(AgentId("default"))).map { it.id })
+                        client.call(RoutineOperations.Remove, RoutineParams(AgentId("default"), routine.id))
+                        assertEquals(listOf("heartbeat"), client.call(RoutineOperations.List, AgentRef(AgentId("default"))).map { it.id })
                         client.close()
                     }
                 } finally {
@@ -318,16 +318,16 @@ val ServerClientTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         client.call(Api.RemoveMcp, McpParams(AgentId("work"), "docs"))
                         assertEquals(listOf(ConfigScope.Shared to true), client.call(Api.McpServers, AgentRef(AgentId("work"))).map { it.scope to it.active })
 
-                        val routine = client.call(Api.CreateRoutine, CreateRoutineParams(AgentId("work"), RoutineSpec(name = "Brief", prompt = "Summarize", cron = "0 9 * * *", activeHours = "08:00-20:00")))
+                        val routine = client.call(RoutineOperations.Create, CreateRoutineParams(AgentId("work"), RoutineSpec(name = "Brief", prompt = "Summarize", cron = "0 9 * * *", activeHours = "08:00-20:00")))
                         assertEquals(Trigger.Cron("0 9 * * *"), routine.trigger)
                         assertEquals("UTC", routine.timeZone)
-                        val edited = client.call(Api.UpdateRoutine, UpdateRoutineParams(AgentId("work"), routine.id, RoutineSpec(every = "2h", activeHours = "none", enabled = false)))
+                        val edited = client.call(RoutineOperations.Update, UpdateRoutineParams(AgentId("work"), routine.id, RoutineSpec(every = "2h", activeHours = "none", enabled = false)))
                         assertEquals(Trigger.Every(120), edited.trigger)
                         assertEquals(null, edited.activeHours)
                         assertEquals(false, edited.enabled)
-                        assertFailsWith<IllegalStateException> { client.call(Api.UpdateRoutine, UpdateRoutineParams(AgentId("work"), routine.id, RoutineSpec(session = "nope"))) }
+                        assertFailsWith<IllegalStateException> { client.call(RoutineOperations.Update, UpdateRoutineParams(AgentId("work"), routine.id, RoutineSpec(session = "nope"))) }
                         // Without the Scheduler nothing would pick a "run now" up.
-                        assertFailsWith<IllegalStateException> { client.call(Api.RunRoutine, RoutineParams(AgentId("work"), routine.id)) }
+                        assertFailsWith<IllegalStateException> { client.call(RoutineOperations.Run, RoutineParams(AgentId("work"), routine.id)) }
 
                         client.call(Api.DeleteAgent, AgentRef(AgentId("work")))
                         assertEquals(listOf("default"), client.call(Api.Agents, Unit).map { it.id.value })

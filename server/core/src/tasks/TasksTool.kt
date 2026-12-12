@@ -9,7 +9,9 @@ import kinuvo.harness.Agent
 import kinuvo.protocol.tool.ToolNames
 import kinuvo.server.plugin.requireString
 import kinuvo.server.plugin.string
+import kinuvo.protocol.board.TaskError
 import kinuvo.protocol.board.TaskInfo
+import kinuvo.server.throwing
 import kinuvo.protocol.board.TaskStatus
 import kotlinx.datetime.LocalDate
 import kotlinx.serialization.json.JsonObject
@@ -50,16 +52,20 @@ class TasksTool(private val tasks: Tasks, private val agent: Agent, private val 
             require(action == "list" || a.requireString("id") == taskId) { "This run can only manage Task $taskId" }
         }
         return when (action) {
-            "list" -> (if (taskId == null) tasks.all() else listOf(tasks.get(taskId))).filter { a.string("mine") != "true" || it.assignee == agent.id }
+            "list" -> (if (taskId == null) tasks.all() else listOf(throwing<TaskError, TaskInfo> { tasks.get(taskId) })).filter { a.string("mine") != "true" || it.assignee == agent.id }
                 .joinToString("\n") { it.describe() }.ifEmpty { "No open tasks." }
-            "create" -> tasks.create(
-                a.requireString("title"), a.string("list"), a.string("notes").orEmpty(),
-                a.string("due")?.takeIf { it != "none" }?.let(::date), a.string("assignee")?.let { AgentId(if (it == "none") "" else it) },
-            ).let { "Created.\n${it.describe()}" }
-            "update" -> tasks.update(
-                a.requireString("id"), a.string("title"), a.string("status")?.let(::status),
-                a.string("assignee")?.let { AgentId(if (it == "none") "" else it) }, a.string("due")?.let { if (it == "none") "" else date(it).toString() },
-            ).let { "Updated.\n${it.describe()}" }
+            "create" -> throwing<TaskError, TaskInfo> {
+                tasks.create(
+                    a.requireString("title"), a.string("list"), a.string("notes").orEmpty(),
+                    a.string("due")?.takeIf { it != "none" }?.let(::date), a.string("assignee")?.let { AgentId(if (it == "none") "" else it) },
+                )
+            }.let { "Created.\n${it.describe()}" }
+            "update" -> throwing<TaskError, TaskInfo> {
+                tasks.update(
+                    a.requireString("id"), a.string("title"), a.string("status")?.let(::status),
+                    a.string("assignee")?.let { AgentId(if (it == "none") "" else it) }, a.string("due")?.let { if (it == "none") "" else date(it).toString() },
+                )
+            }.let { "Updated.\n${it.describe()}" }
             else -> error("Unknown action '$action'")
         }
     }

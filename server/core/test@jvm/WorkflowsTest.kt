@@ -62,12 +62,12 @@ private class WorkflowsTestFixture {
     var ticks = 0
     var flakes = 0
     fun condition(id: String, left: String, op: ConditionOp = ConditionOp.Equals, right: String = "true") = WorkflowStep.Condition(StepId(id), left, op, right)
-    suspend fun KinuvoClient.run(id: WorkflowId, input: JsonObject = JsonObject(emptyMap())) = call(Api.RunWorkflow, RunWorkflowParams(id, input))
+    suspend fun KinuvoClient.run(id: WorkflowId, input: JsonObject = JsonObject(emptyMap())) = call(WorkflowOperations.Run, RunWorkflowParams(id, input))
     suspend fun finished(c: KinuvoClient) = await(c, WorkflowId("test")) { it.status != WorkflowRunStatus.Running }
     suspend fun client(server: TestServer) = server.client(token = server.auth.sessionToken()).also { it.connect() }
     suspend fun await(client: KinuvoClient, id: WorkflowId, predicate: suspend (WorkflowRun) -> Boolean): WorkflowRun = withTimeout(10_000) {
         while (true) {
-            client.call(Api.WorkflowRuns, id).firstOrNull { predicate(it) }?.let { return@withTimeout it }
+            client.call(WorkflowOperations.Runs, id).firstOrNull { predicate(it) }?.let { return@withTimeout it }
             delay(20)
         }
         error("unreachable")
@@ -113,7 +113,7 @@ val WorkflowsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         server.harness.uiCatalogs.connect(this, listOf(catalog))
                         val c = client(server)
                         val surface = Json.parseToJsonElement("""{"surfaceId":"review","catalogId":"${catalog.catalogId}","components":[{"id":"root","component":"Text","text":"Review"}],"dataModel":{"name":"old"}}""").jsonObject
-                        c.run(c.call(Api.CreateWorkflow, workflow(WorkflowStep.Review(StepId("r"), "Check", surface = surface))).id)
+                        c.run(c.call(WorkflowOperations.Create, workflow(WorkflowStep.Review(StepId("r"), "Check", surface = surface))).id)
                         val waiting = await(c, WorkflowId("test")) { it.steps[StepId("r")]?.status == StepStatus.WaitingApproval }
                         val session = waiting.steps.getValue(StepId("r")).sessionId!!
                         val call = server.harness.store.entries(agent, session).filterIsInstance<SessionEntry.ToolCall>().single()
@@ -146,7 +146,7 @@ val WorkflowsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val combined = "Summarize\n\n<input name=\"emails\">\nmail data\n</input>"
                     TestServer.start(script = { on(combined) { reply("summary") } }, scenario = { agent("work") }).use { server ->
                         val c = client(server)
-                        val w = c.call(Api.CreateWorkflow, workflow(
+                        val w = c.call(WorkflowOperations.Create, workflow(
                             WorkflowStep.Text(StepId("data"), "mail data"),
                             turn("summarize", "Summarize").copy(inputs = mapOf("emails" to "{{steps.data.output}}")),
                             edges = listOf(edge("data", "summarize")),
@@ -168,8 +168,8 @@ val WorkflowsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 runBlocking<Unit> {
                     TestServer.start(script = { on("first") { reply("one") }; on("using one") { reply("two") } }, scenario = { agent("work") }).use { server ->
                         val c = client(server)
-                        val w = c.call(Api.CreateWorkflow, workflow(turn("first"), turn("second", "using {{steps.first.output}}"), edges = listOf(edge("first", "second"))))
-                        c.call(Api.RunWorkflow, RunWorkflowParams(w.id))
+                        val w = c.call(WorkflowOperations.Create, workflow(turn("first"), turn("second", "using {{steps.first.output}}"), edges = listOf(edge("first", "second"))))
+                        c.call(WorkflowOperations.Run, RunWorkflowParams(w.id))
                         val done = await(c, w.id) { it.status != WorkflowRunStatus.Running }
                         assertEquals(WorkflowRunStatus.Done, done.status)
                         val session = done.steps.getValue(StepId("first")).sessionId!!
@@ -180,8 +180,8 @@ val WorkflowsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         assertEquals("two", done.steps[StepId("second")]?.output)
                         assertTrue(server.prompts.inputs.any { it.text == "using one" })
                         val second = w.steps[1] as WorkflowStep.AgentTurn
-                        c.call(Api.UpdateWorkflow, w.copy(steps = listOf(w.steps[0], second.copy(session = StepSession.Continue))))
-                        val started = c.call(Api.RunWorkflow, RunWorkflowParams(w.id))
+                        c.call(WorkflowOperations.Update, w.copy(steps = listOf(w.steps[0], second.copy(session = StepSession.Continue))))
+                        val started = c.call(WorkflowOperations.Run, RunWorkflowParams(w.id))
                         val again = await(c, w.id) { it.id == started.id && it.status != WorkflowRunStatus.Running }
                         assertEquals(done.steps[second.id]?.sessionId, again.steps[second.id]?.sessionId)
                     }
@@ -194,7 +194,7 @@ val WorkflowsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 runBlocking<Unit> {
                     TestServer.start(script = { reply("reply") }, scenario = { agent("work") }).use { server ->
                         val c = client(server)
-                        val w = c.call(Api.CreateWorkflow, workflow(
+                        val w = c.call(WorkflowOperations.Create, workflow(
                             turn("a", "old context"), turn("b", "fresh context"),
                             turn("c", "continue context").copy(session = StepSession.Continue),
                             edges = listOf(edge("a", "b"), edge("b", "c")),
@@ -209,7 +209,7 @@ val WorkflowsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         assertFalse(prompts[2].contains("old context"))
                         val session = done.steps.getValue(StepId("a")).sessionId!!
                         assertEquals(1, server.harness.store.entries(agent, session).filterIsInstance<SessionEntry.ContextBreak>().size)
-                        c.call(Api.UpdateWorkflow, w.copy(name = "Renamed"))
+                        c.call(WorkflowOperations.Update, w.copy(name = "Renamed"))
                         val info = server.harness.store.session(agent, session)
                         assertEquals("Renamed", info.title)
                         assertEquals(WorkflowRef(w.id, "Renamed"), info.workflow)
@@ -224,7 +224,7 @@ val WorkflowsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     TestServer.start(plugins = listOf(FakeModels(FakeModelProvider("test", "Test", listOf(ModelInfo("override"))))), script = { on("hi") { reply("ok") } }, scenario = { agent("work") }).use { server ->
                         val c = client(server)
                         val ref = ProviderModelRef("test", "override")
-                        val w = c.call(Api.CreateWorkflow, workflow(turn("a", "hi").copy(model = ref), WorkflowStep.Model(StepId("m"), "hi", model = ref)))
+                        val w = c.call(WorkflowOperations.Create, workflow(turn("a", "hi").copy(model = ref), WorkflowStep.Model(StepId("m"), "hi", model = ref)))
                         c.run(w.id)
                         val done = finished(c)
                         assertEquals(WorkflowRunStatus.Done, done.status)
@@ -234,7 +234,7 @@ val WorkflowsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         val settings = server.harness.store.session(agent, step.sessionId!!).settings
                         assertNull(settings.model)
                         assertNull(settings.provider)
-                        c.call(Api.UpdateWorkflow, w.copy(steps = listOf(turn("a", "hi").copy(session = StepSession.Continue))))
+                        c.call(WorkflowOperations.Update, w.copy(steps = listOf(turn("a", "hi").copy(session = StepSession.Continue))))
                         val next = c.run(w.id)
                         val continued = await(c, w.id) { it.id == next.id && it.status != WorkflowRunStatus.Running }
                         assertEquals(step.sessionId, continued.steps.getValue(StepId("a")).sessionId)
@@ -249,9 +249,9 @@ val WorkflowsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 runBlocking<Unit> {
                     TestServer.start(scenario = { agent("work") }).use { server ->
                         val c = client(server)
-                        val w = c.call(Api.CreateWorkflow, workflow(WorkflowStep.Approval(StepId("a"), "A"), WorkflowStep.Approval(StepId("b"), "B"),
+                        val w = c.call(WorkflowOperations.Create, workflow(WorkflowStep.Approval(StepId("a"), "A"), WorkflowStep.Approval(StepId("b"), "B"),
                             turn("join"), edges = listOf(edge("a", "join"), edge("b", "join"))))
-                        c.call(Api.RunWorkflow, RunWorkflowParams(w.id))
+                        c.call(WorkflowOperations.Run, RunWorkflowParams(w.id))
                         val waiting = await(c, w.id) { it.steps.values.count { s -> s.status == StepStatus.WaitingApproval } == 2 }
                         suspend fun approve(s: StepRun) {
                             // Step state may arrive just before SessionLog publishes the interaction.
@@ -273,8 +273,8 @@ val WorkflowsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 runBlocking<Unit> {
                     TestServer.start(scenario = { agent("work") }).use { server ->
                         val c = client(server)
-                        val w = c.call(Api.CreateWorkflow, workflow(WorkflowStep.Approval(StepId("approval"), "Continue?"), turn("after"), edges = listOf(edge("approval", "after"))))
-                        c.call(Api.RunWorkflow, RunWorkflowParams(w.id))
+                        val w = c.call(WorkflowOperations.Create, workflow(WorkflowStep.Approval(StepId("approval"), "Continue?"), turn("after"), edges = listOf(edge("approval", "after"))))
+                        c.call(WorkflowOperations.Run, RunWorkflowParams(w.id))
                         val waiting = await(c, w.id) { it.steps[StepId("approval")]?.status == StepStatus.WaitingApproval }
                         val s = waiting.steps.getValue(StepId("approval"))
                         withTimeout(5000) { while (server.harness.log.pending(s.sessionId!!).isEmpty()) yield() }
@@ -282,9 +282,9 @@ val WorkflowsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         val failed = await(c, w.id) { it.status != WorkflowRunStatus.Running }
                         assertEquals(WorkflowRunStatus.Failed, failed.status)
                         assertEquals(StepStatus.Skipped, failed.steps[StepId("after")]?.status)
-                        c.call(Api.RunWorkflow, RunWorkflowParams(w.id))
+                        c.call(WorkflowOperations.Run, RunWorkflowParams(w.id))
                         val next = await(c, w.id) { it.id != waiting.id && it.steps[StepId("approval")]?.status == StepStatus.WaitingApproval }
-                        assertEquals(WorkflowRunStatus.Cancelled, c.call(Api.CancelWorkflow, next.id).status)
+                        assertEquals(WorkflowRunStatus.Cancelled, c.call(WorkflowOperations.Cancel, next.id).status)
                         assertTrue(server.harness.log.pending(next.steps.getValue(StepId("approval")).sessionId!!).isEmpty())
                     }
                 }
@@ -296,10 +296,10 @@ val WorkflowsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 runBlocking<Unit> {
                     TestServer.start(script = { on("wait") { toolCall("ask_user", """{"questions":[{"id":"ok","label":"Continue?","kind":"text"}]}"""); reply("later") } }, scenario = { agent("work") }).use { server ->
                         val c = client(server)
-                        val w = c.call(Api.CreateWorkflow, workflow(turn("wait")))
-                        c.call(Api.RunWorkflow, RunWorkflowParams(w.id))
+                        val w = c.call(WorkflowOperations.Create, workflow(turn("wait")))
+                        c.call(WorkflowOperations.Run, RunWorkflowParams(w.id))
                         val waiting = await(c, w.id) { r -> r.steps[StepId("wait")]?.sessionId?.let { server.harness.log.pending(it).isNotEmpty() } == true }
-                        val cancelled = c.call(Api.CancelWorkflow, waiting.id)
+                        val cancelled = c.call(WorkflowOperations.Cancel, waiting.id)
                         assertEquals(WorkflowRunStatus.Cancelled, cancelled.status)
                         assertEquals(StepStatus.Cancelled, cancelled.steps[StepId("wait")]?.status)
                         assertTrue(server.harness.log.pending(cancelled.steps.getValue(StepId("wait")).sessionId!!).isEmpty())
@@ -372,7 +372,7 @@ val WorkflowsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     }
                     TestServer.start(plugins = listOf(fakes, tools), scenario = { agent("work") }).use { server ->
                         val c = client(server)
-                        val w = c.call(Api.CreateWorkflow, workflow(tool("a", "script")))
+                        val w = c.call(WorkflowOperations.Create, workflow(tool("a", "script")))
                         c.run(w.id)
                         suspend fun approve(after: InteractionId?): StepRun {
                             val s = await(c, w.id) { it.steps[StepId("a")]?.let { a -> a.status == StepStatus.WaitingApproval && a.interactionId != after } == true }.steps.getValue(StepId("a"))
@@ -436,8 +436,8 @@ val WorkflowsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     restarted(w, mapOf("approve" to StepRun(StepStatus.WaitingApproval, placeholder, interactionId = InteractionId("old")))) { server, c, sid ->
                         val waiting = await(c, w.id) { it.steps[StepId("approve")]?.interactionId.let { id -> id != null && id != InteractionId("old") } }
                         withTimeout(5000) { while (server.harness.log.pending(sid!!).isEmpty()) yield() }
-                        assertEquals("conflict", assertFailsWith<KinuvoException> { c.call(Api.RunWorkflow, RunWorkflowParams(w.id)) }.code)
-                        val cancelled = c.call(Api.CancelWorkflow, waiting.id)
+                        assertEquals("conflict", assertFailsWith<KinuvoException> { c.call(WorkflowOperations.Run, RunWorkflowParams(w.id)) }.code)
+                        val cancelled = c.call(WorkflowOperations.Cancel, waiting.id)
                         assertEquals(WorkflowRunStatus.Cancelled, cancelled.status)
                         assertEquals(StepStatus.Cancelled, cancelled.steps[StepId("approve")]?.status)
                         assertTrue(server.harness.log.pending(sid!!).isEmpty())
@@ -456,9 +456,39 @@ val WorkflowsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                             workflow(turn("a").copy(inputs = mapOf("data" to "{{steps.missing.output}}"))),
                             workflow(turn("a").copy(inputs = mapOf("bad name" to "text"))),
                             workflow(WorkflowStep.Model(StepId("a"), "read", inputs = mapOf("data" to "{{steps.missing.output}}"))))) {
-                            val error = assertFailsWith<KinuvoException> { c.call(Api.CreateWorkflow, w) }
+                            val error = assertFailsWith<KinuvoException> { c.call(WorkflowOperations.Create, w) }
                             assertEquals("invalid_params", error.code)
                         }
+                    }
+                }
+            }
+        }
+
+        test("each declared error reaches the wire with its code and message") {
+            with(it) {
+                runBlocking<Unit> {
+                    TestServer.start(scenario = { agent("work") }).use { server ->
+                        val c = client(server)
+                        suspend fun fails(block: suspend () -> Unit) = assertFailsWith<KinuvoException> { block() }.let { e -> e.code to e.message }
+                        val missing = WorkflowId("missing")
+                        val notFound = "not_found" to "Workflow or run 'missing' not found"
+                        assertEquals(notFound, fails { c.call(WorkflowOperations.Get, missing) })
+                        assertEquals(notFound, fails { c.call(WorkflowOperations.Runs, missing) })
+                        assertEquals(notFound, fails { c.call(WorkflowOperations.Delete, missing) })
+                        assertEquals(notFound, fails { c.call(WorkflowOperations.Run, RunWorkflowParams(missing)) })
+                        assertEquals(notFound, fails { c.call(WorkflowOperations.Update, workflow(turn("a")).copy(id = missing)) })
+                        assertEquals(notFound, fails { c.call(WorkflowOperations.Cancel, WorkflowRunId("missing")) })
+                        assertEquals(notFound, fails { c.call(WorkflowOperations.RetryRun, WorkflowRunId("missing")) })
+                        val w = c.call(WorkflowOperations.Create, workflow(WorkflowStep.Approval(StepId("a"), "Continue?")))
+                        assertEquals("conflict" to "Workflow already exists", fails { c.call(WorkflowOperations.Create, w) })
+                        val run = c.run(w.id)
+                        assertEquals("conflict" to "Workflow is already running", fails { c.run(w.id) })
+                        assertEquals("conflict" to "Cancel the active run first", fails { c.call(WorkflowOperations.Delete, w.id) })
+                        c.call(WorkflowOperations.Cancel, run.id)
+                        val retried = c.call(WorkflowOperations.RetryRun, run.id)
+                        assertEquals("conflict" to "Only a failed or cancelled run can be retried", fails { c.call(WorkflowOperations.RetryRun, retried.id) })
+                        c.call(WorkflowOperations.Cancel, retried.id)
+                        assertEquals("invalid_params", assertFailsWith<KinuvoException> { c.call(WorkflowOperations.Update, w.copy(edges = listOf(edge("a", "a")))) }.code)
                     }
                 }
             }
@@ -473,7 +503,7 @@ val WorkflowsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                             WorkflowStep.AgentTurn(StepId("turn-1"), AgentId("missing-agent"), "{{steps.x.output}} {{input.missing}}"),
                             edges = listOf(edge("turn-1", "zz"), WorkflowEdge(StepId("unknown"), StepId("turn-1"), true)),
                         )
-                        val error = assertFailsWith<KinuvoException> { c.call(Api.CreateWorkflow, w) }
+                        val error = assertFailsWith<KinuvoException> { c.call(WorkflowOperations.Create, w) }
                         assertEquals("invalid_params", error.code)
                         for (problem in listOf("step turn-1: unknown Agent 'missing-agent'; known ids: ${server.harness.store.agents().take(20).joinToString { it.id.value }} (use an id from the agents action, not a name)",
                             "step turn-1: {{steps.x.output}} names x, which is not an ancestor",
@@ -493,7 +523,7 @@ val WorkflowsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     TestServer.start(scenario = { repeat(22) { agent("agent-$it") } }).use { server ->
                         val agents = server.harness.store.agents()
                         val error = assertFailsWith<KinuvoException> {
-                            client(server).call(Api.CreateWorkflow, workflow(WorkflowStep.AgentTurn(StepId("turn-1"), AgentId("missing"), "test")))
+                            client(server).call(WorkflowOperations.Create, workflow(WorkflowStep.AgentTurn(StepId("turn-1"), AgentId("missing"), "test")))
                         }
                         val hint = "known ids: ${agents.take(20).joinToString { it.id.value }}, ... (use an id from the agents action, not a name)"
                         assertContains(error.message.orEmpty(), hint)
@@ -507,7 +537,7 @@ val WorkflowsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 runBlocking<Unit> {
                     TestServer.start(plugins = listOf(fakes), scenario = { agent("work") }).use { server ->
                         val c = client(server)
-                        c.run(c.call(Api.CreateWorkflow, workflow(tool("a", "echo", buildJsonObject { put("x", 1) }))).id)
+                        c.run(c.call(WorkflowOperations.Create, workflow(tool("a", "echo", buildJsonObject { put("x", 1) }))).id)
                         val done = finished(c)
                         assertEquals(WorkflowRunStatus.Done, done.status)
                         assertEquals("""{"x":1}""", done.steps[StepId("a")]?.output)
@@ -523,7 +553,7 @@ val WorkflowsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 runBlocking<Unit> {
                     TestServer.start(plugins = listOf(fakes), scenario = { agent("work") }).use { server ->
                         val c = client(server)
-                        c.run(c.call(Api.CreateWorkflow, workflow(tool("t", ToolNames.SHOW_HTML, buildJsonObject { put("title", "T"); put("html", "<p>hi</p>") }))).id)
+                        c.run(c.call(WorkflowOperations.Create, workflow(tool("t", ToolNames.SHOW_HTML, buildJsonObject { put("title", "T"); put("html", "<p>hi</p>") }))).id)
                         val done = finished(c)
                         assertEquals(WorkflowRunStatus.Done, done.status, done.steps[StepId("t")]?.error)
                         assertNotNull(done.steps[StepId("t")]?.sessionId)
@@ -537,14 +567,14 @@ val WorkflowsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 runBlocking<Unit> {
                     TestServer.start(plugins = listOf(fakes), scenario = { agent("work") }).use { server ->
                         val c = client(server)
-                        c.run(c.call(Api.CreateWorkflow, workflow(tool("a", "boom"), tool("b", "echo"), edges = listOf(edge("a", "b")))).id)
+                        c.run(c.call(WorkflowOperations.Create, workflow(tool("a", "boom"), tool("b", "echo"), edges = listOf(edge("a", "b")))).id)
                         val failed = finished(c)
                         assertEquals(WorkflowRunStatus.Failed, failed.status)
                         assertEquals(StepStatus.Failed, failed.steps[StepId("a")]?.status)
                         assertTrue(failed.steps[StepId("a")]?.error.orEmpty().contains("kaput"))
                         assertEquals(StepStatus.Skipped, failed.steps[StepId("b")]?.status)
-                        c.call(Api.UpdateWorkflow, workflow(tool("a", "missing_tool")))
-                        c.call(Api.RunWorkflow, RunWorkflowParams(WorkflowId("test")))
+                        c.call(WorkflowOperations.Update, workflow(tool("a", "missing_tool")))
+                        c.call(WorkflowOperations.Run, RunWorkflowParams(WorkflowId("test")))
                         assertEquals(WorkflowRunStatus.Failed, await(c, WorkflowId("test")) { it.id != failed.id && it.status != WorkflowRunStatus.Running }.status)
                     }
                 }
@@ -563,7 +593,7 @@ val WorkflowsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                             put("all", "{{steps.a.output}}")
                             put("nested", buildJsonArray { add("{{steps.a.output.items.0}}") })
                         }
-                        c.run(c.call(Api.CreateWorkflow, workflow(tool("a", "make"), tool("b", "echo", args), edges = listOf(edge("a", "b")))).id)
+                        c.run(c.call(WorkflowOperations.Create, workflow(tool("a", "make"), tool("b", "echo", args), edges = listOf(edge("a", "b")))).id)
                         val done = finished(c)
                         assertEquals(WorkflowRunStatus.Done, done.status)
                         val out = Json.parseToJsonElement(done.steps.getValue(StepId("b")).output!!).jsonObject
@@ -582,7 +612,7 @@ val WorkflowsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 runBlocking<Unit> {
                     TestServer.start(plugins = listOf(fakes), scenario = { agent("work") }).use { server ->
                         val c = client(server)
-                        c.run(c.call(Api.CreateWorkflow, workflow(tool("a", "make"),
+                        c.run(c.call(WorkflowOperations.Create, workflow(tool("a", "make"),
                             tool("b", "echo", buildJsonObject { put("x", "{{steps.a.output.items.9.name}}") }), edges = listOf(edge("a", "b")))).id)
                         val failed = finished(c)
                         assertEquals(WorkflowRunStatus.Failed, failed.status)
@@ -597,7 +627,7 @@ val WorkflowsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 runBlocking<Unit> {
                     TestServer.start(plugins = listOf(fakes), script = { on("hello Bob\n\n<input name=\"count\">\n2\n</input>") { reply("greeted") } }, scenario = { agent("work") }).use { server ->
                         val c = client(server)
-                        c.run(c.call(Api.CreateWorkflow, workflow(tool("a", "make"),
+                        c.run(c.call(WorkflowOperations.Create, workflow(tool("a", "make"),
                             WorkflowStep.Model(StepId("m"), "hello {{steps.a.output.who}}", system = "Be brief for {{steps.a.output.count}}", inputs = mapOf("count" to "{{steps.a.output.count}}")), edges = listOf(edge("a", "m")))).id)
                         val done = finished(c)
                         assertEquals(WorkflowRunStatus.Done, done.status)
@@ -616,9 +646,9 @@ val WorkflowsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 runBlocking<Unit> {
                     TestServer.start(plugins = listOf(fakes), scenario = { agent("work") }).use { server ->
                         val c = client(server)
-                        val w = c.call(Api.CreateWorkflow, workflow(tool("a", "deploy")))
+                        val w = c.call(WorkflowOperations.Create, workflow(tool("a", "deploy")))
                         suspend fun answer(decision: ApprovalDecision): WorkflowRun {
-                            val started = c.call(Api.RunWorkflow, RunWorkflowParams(w.id))
+                            val started = c.call(WorkflowOperations.Run, RunWorkflowParams(w.id))
                             val waiting = await(c, w.id) { it.id == started.id && it.steps[StepId("a")]?.status == StepStatus.WaitingApproval }
                             val s = waiting.steps.getValue(StepId("a"))
                             withTimeout(5000) { while (server.harness.log.pending(s.sessionId!!).isEmpty()) yield() }
@@ -644,9 +674,9 @@ val WorkflowsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         val c = client(server)
                         val value = """{"title":"Hi","body":"line one\nline two","count":2,"ok":true,"items":[{"name":"a"}]}"""
                         val args = buildJsonObject { put("n", "{{steps.r.output.count}}"); put("ok", "{{steps.r.output.ok}}"); put("first", "{{steps.r.output.items.0.name}}") }
-                        val w = c.call(Api.CreateWorkflow, workflow(tool("a", "echo", buildJsonObject { put("x", value) }), review("r", "{{steps.a.output.x}}"), tool("b", "echo", args),
+                        val w = c.call(WorkflowOperations.Create, workflow(tool("a", "echo", buildJsonObject { put("x", value) }), review("r", "{{steps.a.output.x}}"), tool("b", "echo", args),
                             edges = listOf(edge("a", "r"), edge("r", "b"))))
-                        c.call(Api.RunWorkflow, RunWorkflowParams(w.id))
+                        c.call(WorkflowOperations.Run, RunWorkflowParams(w.id))
                         val (s, asked) = waitingReview(server, c)
                         assertEquals("Check it", asked.title)
                         assertEquals(listOf("title", "body", "count", "ok", "items"), asked.questions.map { it.id })
@@ -679,7 +709,7 @@ val WorkflowsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 runBlocking<Unit> {
                     TestServer.start(plugins = listOf(fakes), scenario = { agent("work") }).use { server ->
                         val c = client(server)
-                        c.run(c.call(Api.CreateWorkflow, workflow(review("r", "Draft: {{steps.a.output.who}}"), tool("a", "make"), edges = listOf(edge("a", "r")))).id)
+                        c.run(c.call(WorkflowOperations.Create, workflow(review("r", "Draft: {{steps.a.output.who}}"), tool("a", "make"), edges = listOf(edge("a", "r")))).id)
                         val (s, asked) = waitingReview(server, c)
                         assertEquals(listOf(QuestionKind.LongText), asked.questions.map { it.kind })
                         assertEquals(listOf("Draft: Bob"), asked.questions.single().default)
@@ -695,15 +725,15 @@ val WorkflowsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 runBlocking<Unit> {
                     TestServer.start(scenario = { agent("work") }).use { server ->
                         val c = client(server)
-                        val w = c.call(Api.CreateWorkflow, workflow(review("r", """{"a":{"b":1}}"""), turn("after"), edges = listOf(edge("r", "after"))))
-                        val first = c.call(Api.RunWorkflow, RunWorkflowParams(w.id))
+                        val w = c.call(WorkflowOperations.Create, workflow(review("r", """{"a":{"b":1}}"""), turn("after"), edges = listOf(edge("r", "after"))))
+                        val first = c.call(WorkflowOperations.Run, RunWorkflowParams(w.id))
                         val (s, _) = waitingReview(server, c, first.id)
                         assertTrue(c.call(Api.Respond, RespondParams(s.sessionId!!, s.interactionId!!, InteractionAnswer.Questions(null))))
                         val declined = finished(c)
                         assertEquals(WorkflowRunStatus.Failed, declined.status)
                         assertEquals("Review declined", declined.steps.getValue(StepId("r")).error)
                         assertEquals(StepStatus.Skipped, declined.steps[StepId("after")]?.status)
-                        val second = c.call(Api.RunWorkflow, RunWorkflowParams(w.id))
+                        val second = c.call(WorkflowOperations.Run, RunWorkflowParams(w.id))
                         val (t, _) = waitingReview(server, c, second.id)
                         assertTrue(c.call(Api.Respond, RespondParams(t.sessionId!!, t.interactionId!!, InteractionAnswer.Questions(mapOf("a" to listOf("{nope"))))))
                         val broken = await(c, w.id) { it.id == second.id && it.status != WorkflowRunStatus.Running }
@@ -740,12 +770,12 @@ val WorkflowsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 runBlocking<Unit> {
                     TestServer.start(plugins = listOf(fakes), scenario = { agent("work") }).use { server ->
                         val c = client(server)
-                        val w = c.call(Api.CreateWorkflow, workflow(tool("a", "deploy")))
-                        c.call(Api.RunWorkflow, RunWorkflowParams(w.id))
+                        val w = c.call(WorkflowOperations.Create, workflow(tool("a", "deploy")))
+                        c.call(WorkflowOperations.Run, RunWorkflowParams(w.id))
                         val waiting = await(c, w.id) { it.steps[StepId("a")]?.status == StepStatus.WaitingApproval }
                         val session = waiting.steps.getValue(StepId("a")).sessionId!!
                         withTimeout(5000) { while (server.harness.log.pending(session).isEmpty()) yield() }
-                        val cancelled = c.call(Api.CancelWorkflow, waiting.id)
+                        val cancelled = c.call(WorkflowOperations.Cancel, waiting.id)
                         assertEquals(StepStatus.Cancelled, cancelled.steps[StepId("a")]?.status)
                         assertTrue(server.harness.log.pending(session).isEmpty())
                     }
@@ -764,7 +794,7 @@ val WorkflowsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                             workflow(tool("a", "echo"), tool("b", "echo", buildJsonObject { put("x", "{{steps.a.output}}") })),
                             workflow(tool("a", "echo", buildJsonObject { put("x", buildJsonArray { add("{{steps.a.output.k}}") }) })),
                             workflow(WorkflowStep.Model(StepId("m"), "hi", system = "{{steps.m.output}}")))
-                        for (w in withoutAgent) assertEquals("invalid_params", assertFailsWith<KinuvoException> { c.call(Api.CreateWorkflow, w) }.code)
+                        for (w in withoutAgent) assertEquals("invalid_params", assertFailsWith<KinuvoException> { c.call(WorkflowOperations.Create, w) }.code)
                     }
                 }
             }
@@ -775,10 +805,30 @@ val WorkflowsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 runBlocking<Unit> {
                     TestServer.start(schedule = true, scenario = { agent("work") }).use { server ->
                         val c = client(server)
-                        val w = c.call(Api.CreateWorkflow, workflow(turn("scheduled")).copy(trigger = Trigger.Once(1)))
+                        val w = c.call(WorkflowOperations.Create, workflow(turn("scheduled")).copy(trigger = Trigger.Once(1)))
                         val done = await(c, w.id) { it.status != WorkflowRunStatus.Running }
                         assertEquals(WorkflowRunStatus.Done, done.status)
-                        assertFalse(c.call(Api.Workflow, w.id).enabled)
+                        assertFalse(c.call(WorkflowOperations.Get, w.id).enabled)
+                    }
+                }
+            }
+        }
+
+        test("replaying an update re-enables a consumed one-shot without a next run") {
+            with(it) {
+                runBlocking<Unit> {
+                    TestServer.start(scenario = { agent("work") }).use { server ->
+                        val c = client(server)
+                        val once = workflow(turn("scheduled")).copy(trigger = Trigger.Once(1))
+                        val w = c.call(WorkflowOperations.Create, once)
+                        assertTrue(w.enabled)
+                        assertNull(server.harness.workflows!!.tick())
+                        val ran = await(c, w.id) { it.status != WorkflowRunStatus.Running }
+                        assertFalse(c.call(WorkflowOperations.Get, w.id).enabled)
+                        val replayed = c.call(WorkflowOperations.Update, w)
+                        assertTrue(replayed.enabled)
+                        assertNull(server.harness.workflows!!.tick())
+                        assertEquals(listOf(ran.id), c.call(WorkflowOperations.Runs, w.id).map { it.id })
                     }
                 }
             }
@@ -828,13 +878,13 @@ val WorkflowsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     TestServer.start(plugins = listOf(fakes), scenario = { agent("work") }).use { server ->
                         val c = client(server)
                         val args = buildJsonObject { put("who", "{{input.who}}"); put("n", "{{input.n}}"); put("text", "{{input.who}} x{{input.n}} {{input.o.missing}}!"); put("deep", "{{input.o.k}}"); put("gone", "{{input.o.missing}}") }
-                        val w = c.call(Api.CreateWorkflow, workflow(tool("a", "echo", args)).copy(inputs = listOf(WorkflowInput("who", default = "Bob"), WorkflowInput("n", default = "2"), WorkflowInput("o", default = "{}"))))
+                        val w = c.call(WorkflowOperations.Create, workflow(tool("a", "echo", args)).copy(inputs = listOf(WorkflowInput("who", default = "Bob"), WorkflowInput("n", default = "2"), WorkflowInput("o", default = "{}"))))
                         val started = c.run(w.id, buildJsonObject { put("who", "Ann"); putJsonObject("o") { put("k", true) } })
                         assertEquals(JsonPrimitive(2), started.input["n"])
                         val done = finished(c)
                         assertEquals("""{"who":"Ann","n":2,"text":"Ann x2 !","deep":true,"gone":null}""", done.steps[StepId("a")]?.output)
                         assertEquals(done.steps[StepId("a")]?.output, done.output)
-                        val bad = assertFailsWith<KinuvoException> { c.call(Api.UpdateWorkflow, w.copy(inputs = listOf(WorkflowInput("a b")))) }
+                        val bad = assertFailsWith<KinuvoException> { c.call(WorkflowOperations.Update, w.copy(inputs = listOf(WorkflowInput("a b")))) }
                         assertEquals("invalid_params", bad.code)
                     }
                 }
@@ -847,7 +897,7 @@ val WorkflowsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     TestServer.start(plugins = listOf(fakes), scenario = { agent("work") }).use { server ->
                         val c = client(server)
                         val text = WorkflowStep.Text(StepId("text-1"), "{\"to\":\"{{input.who}}\",\"on\":\"{{now.date}}\"}")
-                        val w = c.call(Api.CreateWorkflow, workflow(text, tool("a", "echo", buildJsonObject { put("to", "{{steps.text-1.output.to}}"); put("now", "{{now}}") }), edges = listOf(edge("text-1", "a")))
+                        val w = c.call(WorkflowOperations.Create, workflow(text, tool("a", "echo", buildJsonObject { put("to", "{{steps.text-1.output.to}}"); put("now", "{{now}}") }), edges = listOf(edge("text-1", "a")))
                             .copy(timeZone = "Europe/Madrid", inputs = listOf(WorkflowInput("who", default = "Ann"))))
                         c.run(w.id)
                         val done = finished(c)
@@ -874,10 +924,10 @@ val WorkflowsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 runBlocking<Unit> {
                     TestServer.start(plugins = listOf(fakes), scenario = { agent("work") }).use { server ->
                         val c = client(server)
-                        c.run(c.call(Api.CreateWorkflow, workflow(tool("a", "fenced"), tool("b", "echo", buildJsonObject { put("n", "{{steps.a.output.n}}"); put("all", "{{steps.a.output}}") }),
+                        c.run(c.call(WorkflowOperations.Create, workflow(tool("a", "fenced"), tool("b", "echo", buildJsonObject { put("n", "{{steps.a.output.n}}"); put("all", "{{steps.a.output}}") }),
                             edges = listOf(edge("a", "b")))).id)
                         assertEquals("""{"n":3,"all":{"urgent":true,"n":3}}""", finished(c).steps[StepId("b")]?.output)
-                        c.call(Api.UpdateWorkflow, workflow(tool("a", "word"), tool("b", "echo", buildJsonObject { put("all", "{{steps.a.output}}") }), edges = listOf(edge("a", "b"))))
+                        c.call(WorkflowOperations.Update, workflow(tool("a", "word"), tool("b", "echo", buildJsonObject { put("all", "{{steps.a.output}}") }), edges = listOf(edge("a", "b"))))
                         val second = c.run(WorkflowId("test"))
                         assertEquals("""{"all":"hello"}""", await(c, WorkflowId("test")) { it.id == second.id && it.status != WorkflowRunStatus.Running }.steps[StepId("b")]?.output)
                     }
@@ -890,7 +940,7 @@ val WorkflowsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 runBlocking<Unit> {
                     TestServer.start(plugins = listOf(fakes), scenario = { agent("work") }).use { server ->
                         val c = client(server)
-                        val w = c.call(Api.CreateWorkflow, workflow(tool("a", "fenced"), condition("if", "{{steps.a.output.urgent}}"),
+                        val w = c.call(WorkflowOperations.Create, workflow(tool("a", "fenced"), condition("if", "{{steps.a.output.urgent}}"),
                             tool("yes", "echo", buildJsonObject { put("p", "urgent") }), tool("no", "echo", buildJsonObject { put("p", "calm") }), tool("after-no", "echo"),
                             tool("merge", "echo", buildJsonObject { put("yes", "{{steps.yes.output.p}}"); put("no", "{{steps.no.output.p}}"); put("text", "[{{steps.no.output}}]") }),
                             edges = listOf(edge("a", "if"), branch("if", "yes", true), branch("if", "no", false), edge("no", "after-no"), edge("yes", "merge"), edge("no", "merge"))))
@@ -903,7 +953,7 @@ val WorkflowsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         assertEquals(StepStatus.Skipped, done.steps[StepId("after-no")]?.status)
                         assertEquals("""{"yes":"urgent","no":null,"text":"[]"}""", done.steps[StepId("merge")]?.output)
                         assertEquals(done.steps[StepId("merge")]?.output, done.output)
-                        val bad = assertFailsWith<KinuvoException> { c.call(Api.UpdateWorkflow, w.copy(edges = listOf(branch("a", "if", true)))) }
+                        val bad = assertFailsWith<KinuvoException> { c.call(WorkflowOperations.Update, w.copy(edges = listOf(branch("a", "if", true)))) }
                         assertEquals("invalid_params", bad.code)
                     }
                 }
@@ -931,7 +981,7 @@ val WorkflowsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 runBlocking<Unit> {
                     TestServer.start(plugins = listOf(fakes), scenario = { agent("work") }).use { server ->
                         val c = client(server)
-                        c.run(c.call(Api.CreateWorkflow, workflow(tool("a", "make"), tool("b", "tick"))).id)
+                        c.run(c.call(WorkflowOperations.Create, workflow(tool("a", "make"), tool("b", "tick"))).id)
                         val out = Json.parseToJsonElement(finished(c).output!!).jsonObject
                         assertEquals(JsonPrimitive("Bob"), out.getValue("a").jsonObject["who"])
                         assertEquals(JsonPrimitive(1), out["b"])
@@ -945,17 +995,17 @@ val WorkflowsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 runBlocking<Unit> {
                     TestServer.start(scenario = { agent("work") }).use { server ->
                         val c = client(server)
-                        val w = c.call(Api.CreateWorkflow, workflow(WorkflowStep.Approval(StepId("a"), "Continue?")))
+                        val w = c.call(WorkflowOperations.Create, workflow(WorkflowStep.Approval(StepId("a"), "Continue?")))
                         val first = c.run(w.id)
                         await(c, w.id) { it.id == first.id && it.steps[StepId("a")]?.status == StepStatus.WaitingApproval }
-                        val cancelled = c.call(Api.CancelWorkflow, first.id)
+                        val cancelled = c.call(WorkflowOperations.Cancel, first.id)
                         val active = c.run(w.id)
-                        assertEquals("conflict", assertFailsWith<KinuvoException> { c.call(Api.RetryWorkflow, cancelled.id) }.code)
-                        c.call(Api.CancelWorkflow, active.id)
-                        val retry = c.call(Api.RetryWorkflow, cancelled.id)
+                        assertEquals("conflict", assertFailsWith<KinuvoException> { c.call(WorkflowOperations.RetryRun, cancelled.id) }.code)
+                        c.call(WorkflowOperations.Cancel, active.id)
+                        val retry = c.call(WorkflowOperations.RetryRun, cancelled.id)
                         assertEquals(cancelled.input, retry.input)
                         assertEquals(StepStatus.Pending, retry.steps[StepId("a")]?.status)
-                        c.call(Api.CancelWorkflow, retry.id)
+                        c.call(WorkflowOperations.Cancel, retry.id)
                     }
                 }
             }
@@ -966,22 +1016,22 @@ val WorkflowsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 runBlocking<Unit> {
                     TestServer.start(plugins = listOf(fakes), scenario = { agent("work") }).use { server ->
                         val c = client(server)
-                        val w = c.call(Api.CreateWorkflow, workflow(tool("a", "tick"), tool("b", "flaky"), tool("c", "echo", buildJsonObject { put("a", "{{steps.a.output}}"); put("b", "{{steps.b.output}}"); put("in", "{{input.v}}") }),
+                        val w = c.call(WorkflowOperations.Create, workflow(tool("a", "tick"), tool("b", "flaky"), tool("c", "echo", buildJsonObject { put("a", "{{steps.a.output}}"); put("b", "{{steps.b.output}}"); put("in", "{{input.v}}") }),
                             edges = listOf(edge("a", "b"), edge("b", "c"))).copy(inputs = listOf(WorkflowInput("v"))))
                         val first = c.run(w.id, buildJsonObject { put("v", 7) })
                         val failed = await(c, w.id) { it.id == first.id && it.status != WorkflowRunStatus.Running }
                         assertEquals(WorkflowRunStatus.Failed, failed.status)
                         assertNull(failed.output)
-                        c.call(Api.UpdateWorkflow, w.copy(steps = listOf(tool("a", "boom"))  , edges = emptyList()))
-                        val again = c.call(Api.RetryWorkflow, failed.id)
+                        c.call(WorkflowOperations.Update, w.copy(steps = listOf(tool("a", "boom"))  , edges = emptyList()))
+                        val again = c.call(WorkflowOperations.RetryRun, failed.id)
                         assertEquals(failed.id, again.retryOf)
                         assertEquals(StepStatus.Done, again.steps[StepId("a")]?.status)
                         val done = await(c, w.id) { it.id == again.id && it.status != WorkflowRunStatus.Running }
                         assertEquals(WorkflowRunStatus.Done, done.status)
                         assertEquals("""{"a":1,"b":"second try","in":7}""", done.output)
                         assertEquals(1, ticks)
-                        assertEquals("conflict", assertFailsWith<KinuvoException> { c.call(Api.RetryWorkflow, done.id) }.code)
-                        assertEquals("not_found", assertFailsWith<KinuvoException> { c.call(Api.RetryWorkflow, WorkflowRunId("nope")) }.code)
+                        assertEquals("conflict", assertFailsWith<KinuvoException> { c.call(WorkflowOperations.RetryRun, done.id) }.code)
+                        assertEquals("not_found", assertFailsWith<KinuvoException> { c.call(WorkflowOperations.RetryRun, WorkflowRunId("nope")) }.code)
                     }
                 }
             }
@@ -992,7 +1042,7 @@ val WorkflowsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 runBlocking<Unit> {
                     TestServer.start(plugins = listOf(fakes), scenario = { agent("work") }).use { server ->
                         val c = client(server)
-                        val w = c.call(Api.CreateWorkflow, workflow(WorkflowStep.Approval(StepId("one"), "First?"), WorkflowStep.Approval(StepId("two"), "Second?"), review("r", "note"),
+                        val w = c.call(WorkflowOperations.Create, workflow(WorkflowStep.Approval(StepId("one"), "First?"), WorkflowStep.Approval(StepId("two"), "Second?"), review("r", "note"),
                             edges = listOf(edge("one", "two"), edge("two", "r"))))
                         c.run(w.id)
                         suspend fun waiting(id: String) = await(c, w.id) { it.steps[StepId(id)]?.status == StepStatus.WaitingApproval }.steps.getValue(StepId(id))
@@ -1029,7 +1079,7 @@ val WorkflowsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 runBlocking<Unit> {
                     TestServer.start(plugins = listOf(fakes), scenario = { agent("work") }).use { server ->
                         val c = client(server)
-                        val w = c.call(Api.CreateWorkflow, workflow(tool("a", "make"), WorkflowStep.Approval(StepId("ok"), "Reply to {{steps.a.output.who}}?"),
+                        val w = c.call(WorkflowOperations.Create, workflow(tool("a", "make"), WorkflowStep.Approval(StepId("ok"), "Reply to {{steps.a.output.who}}?"),
                             WorkflowStep.Review(StepId("r"), "Note for {{input.team}}", "x"), edges = listOf(edge("a", "ok"), edge("ok", "r"))).copy(inputs = listOf(WorkflowInput("team"))))
                         c.run(w.id, buildJsonObject { put("team", "Support") })
                         val ok = await(c, w.id) { it.steps[StepId("ok")]?.status == StepStatus.WaitingApproval }.steps.getValue(StepId("ok"))
@@ -1038,7 +1088,7 @@ val WorkflowsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         assertTrue(c.call(Api.Respond, RespondParams(ok.sessionId!!, ok.interactionId!!, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))))
                         val (_, asked) = waitingReview(server, c)
                         assertEquals("Note for Support", asked.title)
-                        assertEquals("invalid_params", assertFailsWith<KinuvoException> { c.call(Api.UpdateWorkflow, w.copy(steps = listOf(WorkflowStep.Approval(StepId("ok"), "{{steps.zz.output}}")), edges = emptyList())) }.code)
+                        assertEquals("invalid_params", assertFailsWith<KinuvoException> { c.call(WorkflowOperations.Update, w.copy(steps = listOf(WorkflowStep.Approval(StepId("ok"), "{{steps.zz.output}}")), edges = emptyList())) }.code)
                     }
                 }
             }
@@ -1049,12 +1099,12 @@ val WorkflowsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 runBlocking<Unit> {
                     TestServer.start(plugins = listOf(fakes), scenario = { agent("work") }).use { server ->
                         val c = client(server)
-                        val w = c.call(Api.CreateWorkflow, workflow(tool("a", "echo")).copy(trigger = Trigger.Every(60)))
+                        val w = c.call(WorkflowOperations.Create, workflow(tool("a", "echo")).copy(trigger = Trigger.Every(60)))
                         val before = server.harness.store.workflows().next[w.id]
                         delay(30)
-                        c.call(Api.UpdateWorkflow, w.copy(steps = listOf(tool("a", "echo").copy(position = Position(5f, 6f)))))
+                        c.call(WorkflowOperations.Update, w.copy(steps = listOf(tool("a", "echo").copy(position = Position(5f, 6f)))))
                         assertEquals(before, server.harness.store.workflows().next[w.id])
-                        c.call(Api.UpdateWorkflow, w.copy(trigger = Trigger.Every(5)))
+                        c.call(WorkflowOperations.Update, w.copy(trigger = Trigger.Every(5)))
                         assertNotEquals(before, server.harness.store.workflows().next[w.id])
                     }
                 }

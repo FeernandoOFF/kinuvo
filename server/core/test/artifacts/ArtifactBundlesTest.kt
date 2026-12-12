@@ -65,13 +65,13 @@ val ArtifactBundlesTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val info = artifacts.create(agent, session, "Page", "html", "<p>a</p>")
                     assertTrue(Path(home.files.artifacts, "${info.id}.html").isFile())
                     assertEquals(false, info.bundle)
-                    val files = artifacts.files(info.id)
+                    val files = artifacts.raised.files(info.id)
                     assertEquals("index.html", files.entry)
                     assertEquals(listOf("index.html" to "text/html"), files.files.map { it.path to it.mime })
                     assertEquals(8L, files.files.single().size)
-                    assertEquals("<p>a</p>", Base64.decode(artifacts.readFile(info.id, "index.html").data).decodeToString())
-                    assertFailsWith<IllegalStateException> { artifacts.readFile(info.id, "other.js") }
-                    assertFailsWith<IllegalArgumentException> { artifacts.deleteFile(info.id, agent, session, "index.html") }
+                    assertEquals("<p>a</p>", Base64.decode(artifacts.raised.readFile(info.id, "index.html").data).decodeToString())
+                    assertFailsWith<IllegalStateException> { artifacts.raised.readFile(info.id, "other.js") }
+                    assertFailsWith<IllegalArgumentException> { artifacts.raised.deleteFile(info.id, agent, session, "index.html") }
                 }
             }
         }
@@ -82,13 +82,13 @@ val ArtifactBundlesTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val changes = mutableListOf<String>()
                     artifacts.onChange { changes += it.id }
                     val info = artifacts.create(agent, session, "Page", "html", "<script src=app.js></script>")
-                    val saved = artifacts.writeFiles(info.id, AgentId("other"), null, mapOf("app.js" to "run()".encodeToByteArray()))
+                    val saved = artifacts.raised.writeFiles(info.id, AgentId("other"), null, mapOf("app.js" to "run()".encodeToByteArray()))
                     assertTrue(saved.bundle)
                     assertEquals(AgentId("other"), saved.agentId)
                     assertTrue(Path(home.files.artifacts, info.id).isDirectory())
                     assertEquals(false, Path(home.files.artifacts, "${info.id}.html").isFile())
-                    assertEquals("<script src=app.js></script>", artifacts.get(info.id).content)
-                    assertEquals(listOf("app.js", "index.html"), artifacts.files(info.id).files.map { it.path })
+                    assertEquals("<script src=app.js></script>", artifacts.raised.get(info.id).content)
+                    assertEquals(listOf("app.js", "index.html"), artifacts.raised.files(info.id).files.map { it.path })
                     assertTrue(artifacts.list().single().bundle)
                     assertEquals(listOf(info.id, info.id), changes)
                 }
@@ -99,18 +99,18 @@ val ArtifactBundlesTest by testSuite(testConfig = TestConfig.testScope(false)) {
             with(it) {
                 with(it.testScope) {
                     val id = artifacts.createBundle(agent, session, "App", mapOf("index.html" to "<p/>".encodeToByteArray(), "m/a.wasm" to wasm, "d.sqlite" to byteArrayOf(1, 2), "f.woff2" to byteArrayOf(9))).id
-                    val files = artifacts.files(id).files.associateBy { it.path }
+                    val files = artifacts.raised.files(id).files.associateBy { it.path }
                     assertEquals(setOf("index.html", "m/a.wasm", "d.sqlite", "f.woff2"), files.keys)
                     assertEquals("application/wasm", files.getValue("m/a.wasm").mime)
                     assertEquals("application/vnd.sqlite3", files.getValue("d.sqlite").mime)
                     assertEquals("font/woff2", files.getValue("f.woff2").mime)
                     assertEquals(wasm.size.toLong(), files.getValue("m/a.wasm").size)
                     val single = artifacts.create(agent, session, "Page", "html", "<p/>")
-                    assertEquals(artifacts.files(single.id).files.single().hash, files.getValue("index.html").hash)
+                    assertEquals(artifacts.raised.files(single.id).files.single().hash, files.getValue("index.html").hash)
                     val before = files.getValue("d.sqlite").hash
                     assertEquals(64, before.length)
-                    artifacts.writeFiles(id, agent, session, mapOf("d.sqlite" to byteArrayOf(1, 3)))
-                    assertNotEquals(before, artifacts.files(id).files.first { it.path == "d.sqlite" }.hash)
+                    artifacts.raised.writeFiles(id, agent, session, mapOf("d.sqlite" to byteArrayOf(1, 3)))
+                    assertNotEquals(before, artifacts.raised.files(id).files.first { it.path == "d.sqlite" }.hash)
                 }
             }
         }
@@ -123,7 +123,7 @@ val ArtifactBundlesTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val read = mutableListOf<Byte>()
                     var offset = 0L
                     while (true) {
-                        val chunk = artifacts.readFile(id, "big.bin", offset)
+                        val chunk = artifacts.raised.readFile(id, "big.bin", offset)
                         assertEquals(big.size.toLong(), chunk.size)
                         val bytes = Base64.decode(chunk.data)
                         if (bytes.isEmpty()) break
@@ -132,9 +132,9 @@ val ArtifactBundlesTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         offset += bytes.size
                     }
                     assertEquals(big.toList(), read)
-                    assertEquals(3, artifacts.readFile(id, "big.bin", 0, 3).let { Base64.decode(it.data).size })
-                    assertFailsWith<IllegalStateException> { artifacts.readFile(id, "nope.bin") }
-                    assertFailsWith<IllegalStateException> { artifacts.readFile(id, "../agents.json") }
+                    assertEquals(3, artifacts.raised.readFile(id, "big.bin", 0, 3).let { Base64.decode(it.data).size })
+                    assertFailsWith<IllegalStateException> { artifacts.raised.readFile(id, "nope.bin") }
+                    assertFailsWith<IllegalStateException> { artifacts.raised.readFile(id, "../agents.json") }
                 }
             }
         }
@@ -144,12 +144,12 @@ val ArtifactBundlesTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 with(it.testScope) {
                     val id = bundle()
                     for (bad in listOf("../x.js", "/etc/x.js", "a/../../x.js", ".hidden.js", "a/.b/c.js", "a//b.js", "a\\b.js", "./x.js", "x.js/", "", "C:x.js", "a".repeat(201) + ".js", "a/b/c/d/e/f/g/h/i.js")) {
-                        assertFailsWith<IllegalArgumentException>(bad) { artifacts.writeFiles(id, agent, session, mapOf(bad to byteArrayOf(1))) }
+                        assertFailsWith<IllegalArgumentException>(bad) { artifacts.raised.writeFiles(id, agent, session, mapOf(bad to byteArrayOf(1))) }
                     }
                     assertFailsWith<IllegalArgumentException> { artifacts.createBundle(agent, session, "Bad", mapOf("../index.html" to byteArrayOf(1))) }
-                    assertEquals(listOf("index.html"), artifacts.files(id).files.map { it.path })
-                    assertFailsWith<IllegalStateException> { artifacts.readFile(id, "../../x") }
-                    assertFailsWith<IllegalArgumentException> { artifacts.fileBytes(id, "../meta.json") }
+                    assertEquals(listOf("index.html"), artifacts.raised.files(id).files.map { it.path })
+                    assertFailsWith<IllegalStateException> { artifacts.raised.readFile(id, "../../x") }
+                    assertFailsWith<IllegalArgumentException> { artifacts.raised.fileBytes(id, "../meta.json") }
                 }
             }
         }
@@ -158,18 +158,18 @@ val ArtifactBundlesTest by testSuite(testConfig = TestConfig.testScope(false)) {
             with(it) {
                 with(it.testScope) {
                     val id = bundle()
-                    assertFailsWith<IllegalArgumentException> { artifacts.writeFiles(id, agent, session, mapOf("tool.exe" to byteArrayOf(1))) }
-                    assertFailsWith<IllegalArgumentException> { artifacts.writeFiles(id, agent, session, mapOf("noext" to byteArrayOf(1))) }
-                    assertFailsWith<IllegalArgumentException> { artifacts.writeFiles(id, agent, session, mapOf("big.bin" to ByteArray(ArtifactBundle.MAX_FILE_BYTES + 1))) }
-                    artifacts.writeFiles(id, agent, session, mapOf("max.bin" to ByteArray(ArtifactBundle.MAX_FILE_BYTES)))
+                    assertFailsWith<IllegalArgumentException> { artifacts.raised.writeFiles(id, agent, session, mapOf("tool.exe" to byteArrayOf(1))) }
+                    assertFailsWith<IllegalArgumentException> { artifacts.raised.writeFiles(id, agent, session, mapOf("noext" to byteArrayOf(1))) }
+                    assertFailsWith<IllegalArgumentException> { artifacts.raised.writeFiles(id, agent, session, mapOf("big.bin" to ByteArray(ArtifactBundle.MAX_FILE_BYTES + 1))) }
+                    artifacts.raised.writeFiles(id, agent, session, mapOf("max.bin" to ByteArray(ArtifactBundle.MAX_FILE_BYTES)))
 
-                    assertFailsWith<IllegalArgumentException> { artifacts.writeFiles(id, agent, session, mapOf("A.js" to byteArrayOf(1), "a.JS" to byteArrayOf(1))) }
+                    assertFailsWith<IllegalArgumentException> { artifacts.raised.writeFiles(id, agent, session, mapOf("A.js" to byteArrayOf(1), "a.JS" to byteArrayOf(1))) }
                     val many = (1..ArtifactBundle.MAX_FILES).associate { "f$it.txt" to byteArrayOf(1) }
-                    assertFailsWith<IllegalArgumentException> { artifacts.writeFiles(id, agent, session, many) }
+                    assertFailsWith<IllegalArgumentException> { artifacts.raised.writeFiles(id, agent, session, many) }
                     assertFailsWith<IllegalArgumentException> { artifacts.createBundle(agent, session, "Many", many + ("index.html" to byteArrayOf(1))) }
                     val fill = (1..4).associate { "m$it.bin" to ByteArray(ArtifactBundle.MAX_FILE_BYTES) }
-                    assertFailsWith<IllegalArgumentException> { artifacts.writeFiles(id, agent, session, fill) }
-                    assertEquals(listOf("index.html", "max.bin"), artifacts.files(id).files.map { it.path })
+                    assertFailsWith<IllegalArgumentException> { artifacts.raised.writeFiles(id, agent, session, fill) }
+                    assertEquals(listOf("index.html", "max.bin"), artifacts.raised.files(id).files.map { it.path })
                 }
             }
         }
@@ -178,25 +178,25 @@ val ArtifactBundlesTest by testSuite(testConfig = TestConfig.testScope(false)) {
             with(it) {
                 with(it.testScope) {
                     val id = bundle()
-                    assertEquals(null, artifacts.files(id).manifest)
-                    assertFailsWith<IllegalArgumentException> { artifacts.writeFiles(id, agent, session, mapOf("manifest.json" to "nope".encodeToByteArray())) }
-                    assertFailsWith<IllegalArgumentException> { artifacts.writeFiles(id, agent, session, mapOf("manifest.json" to """{"entry":"../x.html"}""".encodeToByteArray())) }
-                    assertFailsWith<IllegalArgumentException> { artifacts.writeFiles(id, agent, session, mapOf("manifest.json" to """{"entry":"app.js"}""".encodeToByteArray())) }
+                    assertEquals(null, artifacts.raised.files(id).manifest)
+                    assertFailsWith<IllegalArgumentException> { artifacts.raised.writeFiles(id, agent, session, mapOf("manifest.json" to "nope".encodeToByteArray())) }
+                    assertFailsWith<IllegalArgumentException> { artifacts.raised.writeFiles(id, agent, session, mapOf("manifest.json" to """{"entry":"../x.html"}""".encodeToByteArray())) }
+                    assertFailsWith<IllegalArgumentException> { artifacts.raised.writeFiles(id, agent, session, mapOf("manifest.json" to """{"entry":"app.js"}""".encodeToByteArray())) }
 
-                    artifacts.writeFiles(id, agent, session, mapOf("app.html" to "<p>app</p>".encodeToByteArray(), "manifest.json" to """{"entry":"app.html","title":"My app","capabilities":{"network":["https://api.example.com"],"popups":true,"future":1},"extra":2}""".encodeToByteArray()))
-                    val files = artifacts.files(id)
+                    artifacts.raised.writeFiles(id, agent, session, mapOf("app.html" to "<p>app</p>".encodeToByteArray(), "manifest.json" to """{"entry":"app.html","title":"My app","capabilities":{"network":["https://api.example.com"],"popups":true,"future":1},"extra":2}""".encodeToByteArray()))
+                    val files = artifacts.raised.files(id)
                     assertEquals("app.html", files.entry)
                     assertEquals("My app", files.manifest?.title)
                     assertEquals(listOf("https://api.example.com"), files.manifest?.capabilities?.network)
                     assertEquals(true, files.manifest?.capabilities?.popups)
-                    assertEquals("<p>app</p>", artifacts.get(id).content)
+                    assertEquals("<p>app</p>", artifacts.raised.get(id).content)
 
-                    artifacts.replace(id, "<p>edited</p>")
-                    assertEquals("<p>edited</p>", Base64.decode(artifacts.readFile(id, "app.html").data).decodeToString())
-                    assertEquals("<p>home</p>", Base64.decode(artifacts.readFile(id, "index.html").data).decodeToString())
-                    artifacts.update(id, agent, session) { it.replace("edited", "again") }
-                    assertEquals("<p>again</p>", artifacts.get(id).content)
-                    assertFailsWith<IllegalArgumentException> { artifacts.deleteFile(id, agent, session, "app.html") }
+                    artifacts.raised.replace(id, "<p>edited</p>")
+                    assertEquals("<p>edited</p>", Base64.decode(artifacts.raised.readFile(id, "app.html").data).decodeToString())
+                    assertEquals("<p>home</p>", Base64.decode(artifacts.raised.readFile(id, "index.html").data).decodeToString())
+                    artifacts.raised.update(id, agent, session) { it.replace("edited", "again") }
+                    assertEquals("<p>again</p>", artifacts.raised.get(id).content)
+                    assertFailsWith<IllegalArgumentException> { artifacts.raised.deleteFile(id, agent, session, "app.html") }
                 }
             }
         }
@@ -216,10 +216,10 @@ val ArtifactBundlesTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 with(it.testScope) {
                     val id = bundle("a/b/c.js" to "x")
                     assertTrue(Path(home.files.artifacts, id, "a", "b").isDirectory())
-                    artifacts.deleteFile(id, agent, session, "a/b/c.js")
+                    artifacts.raised.deleteFile(id, agent, session, "a/b/c.js")
                     assertEquals(false, Path(home.files.artifacts, id, "a").isDirectory())
-                    assertFailsWith<IllegalStateException> { artifacts.deleteFile(id, agent, session, "a/b/c.js") }
-                    artifacts.delete(id)
+                    assertFailsWith<IllegalStateException> { artifacts.raised.deleteFile(id, agent, session, "a/b/c.js") }
+                    artifacts.raised.delete(id)
                     assertEquals(false, Path(home.files.artifacts, id).isDirectory())
                     assertEquals(emptyList(), artifacts.list())
                 }
@@ -234,10 +234,10 @@ val ArtifactBundlesTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val json = Json.parseToJsonElement(result).jsonObject
                     assertTrue(json.getValue("folder").jsonPrimitive.boolean)
                     assertEquals(listOf("tool.exe"), json.getValue("skipped").jsonArray.map { it.jsonPrimitive.content })
-                    assertEquals(listOf("app.js", "assets/module.wasm", "index.html"), artifacts.files(id).files.map { it.path })
-                    assertEquals("application/wasm", artifacts.files(id).files.first { it.path == "assets/module.wasm" }.mime)
-                    assertEquals(wasm.toList(), artifacts.fileBytes(id, "assets/module.wasm").toList())
-                    assertEquals("html", artifacts.get(id).info.type)
+                    assertEquals(listOf("app.js", "assets/module.wasm", "index.html"), artifacts.raised.files(id).files.map { it.path })
+                    assertEquals("application/wasm", artifacts.raised.files(id).files.first { it.path == "assets/module.wasm" }.mime)
+                    assertEquals(wasm.toList(), artifacts.raised.fileBytes(id, "assets/module.wasm").toList())
+                    assertEquals("html", artifacts.raised.get(id).info.type)
                 }
             }
         }
@@ -257,12 +257,12 @@ val ArtifactBundlesTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertEquals("${wasm.size} bytes of application/wasm, not text", call("action" to "file_read", "id" to id, "path" to "m.wasm"))
 
                     call("action" to "file_write", "id" to id, "path" to "static", "from_path" to "dist")
-                    assertEquals(listOf("app.js", "index.html", "m.wasm", "static/app.js", "static/assets/module.wasm", "static/index.html"), artifacts.files(id).files.map { it.path })
+                    assertEquals(listOf("app.js", "index.html", "m.wasm", "static/app.js", "static/assets/module.wasm", "static/index.html"), artifacts.raised.files(id).files.map { it.path })
 
                     call("action" to "file_write", "id" to id, "path" to "manifest.json", "content" to """{"capabilities":{"popups":true}}""")
                     assertTrue("manifest:" in call("action" to "files", "id" to id))
                     call("action" to "update", "id" to id, "old" to "app.js", "new" to "static/app.js")
-                    assertEquals("<script src=static/app.js></script>", artifacts.get(id).content)
+                    assertEquals("<script src=static/app.js></script>", artifacts.raised.get(id).content)
 
                     call("action" to "file_delete", "id" to id, "path" to "m.wasm")
                     assertFailsWith<IllegalArgumentException> { call("action" to "file_delete", "id" to id, "path" to "index.html") }
@@ -277,7 +277,7 @@ val ArtifactBundlesTest by testSuite(testConfig = TestConfig.testScope(false)) {
             with(it) {
                 with(it.testScope) {
                     val md = artifacts.create(agent, session, "Notes", "md", "# hi")
-                    assertFailsWith<IllegalArgumentException> { artifacts.writeFiles(md.id, agent, session, mapOf("a.js" to byteArrayOf(1))) }
+                    assertFailsWith<IllegalArgumentException> { artifacts.raised.writeFiles(md.id, agent, session, mapOf("a.js" to byteArrayOf(1))) }
                 }
             }
         }

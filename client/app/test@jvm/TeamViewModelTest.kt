@@ -10,7 +10,6 @@ import androidx.lifecycle.ViewModelStore
 import kinuvo.app.connection.*
 import kinuvo.app.device.*
 import kinuvo.app.team.TeamViewModel
-import kinuvo.protocol.Api
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.team.*
 import kinuvo.testing.server.TestServer
@@ -39,7 +38,7 @@ val TeamViewModelTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     try {
                         val client = server.client(token = server.auth.sessionToken())
                         owner.open(client, "local:test"); client.connect(); owner.activate()
-                        val team = client.call(Api.CreateTeam, TeamSpec("Work", listOf(AgentId("first"), AgentId("second")))).team
+                        val team = client.call(TeamOperations.Create, TeamSpec("Work", listOf(AgentId("first"), AgentId("second")))).team
                         val vm = TeamViewModel(owner.teams, team.id); stores.put("team", vm)
                         vm.state.first { it.members.size == 2 }
                         vm.mention(AgentId("second")); vm.draft(vm.state.value.draft + "hello")

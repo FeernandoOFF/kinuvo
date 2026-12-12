@@ -1,5 +1,6 @@
 package kinuvo.protocol.operation
 
+import kotlin.reflect.KClass
 import kinuvo.protocol.RequestType
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
@@ -30,6 +31,8 @@ enum class Retry {
     Deduplicated,
     /** The caller's idempotency key returns the first result. */
     Keyed,
+    /** No automatic resend after an uncertain outcome. */
+    Never,
 }
 
 /** An expected failure of an operation: a [kinuvo.protocol.WireErrorCode] clients branch on, a [message] for people and optional [data]. */
@@ -39,9 +42,12 @@ interface OperationError {
     val data: JsonElement? get() = null
 }
 
-/** A family's sealed error type, as its companion: the [name] and the codes its cases carry. */
-open class ErrorType<E : OperationError>(val name: String, vararg codes: String) {
+/** A family's sealed error type [type], as its companion: the [name] and the codes its cases carry. */
+open class ErrorType<E : OperationError>(private val type: KClass<E>, val name: String, vararg codes: String) {
     val descriptor = ErrorTypeDescriptor(name, codes.toSet())
+
+    /** Whether [error] is one of this type's cases, e.g. one that crossed a contract that can only throw. */
+    fun declares(error: OperationError) = type.isInstance(error)
 }
 
 @Serializable

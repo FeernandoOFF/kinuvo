@@ -1,6 +1,7 @@
 package kinuvo.server
 
 import arrow.core.raise.Raise
+import kinuvo.protocol.board.TaskError
 import kinuvo.sources.Sources
 import kinuvo.sources.system
 import kinuvo.testing.fixedSources
@@ -49,7 +50,7 @@ import kinuvo.server.providers.ModelProvider
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 
-internal class RuntimeFixture(plugins: List<ServerPlugin> = emptyList(), private val providers: List<ModelProvider> = emptyList(), closeNetwork: () -> Unit = {}, voice: VoiceProviders = VoiceProviders(), val sources: Sources = fixedSources().copy(dispatchers = Sources.system().dispatchers)) {
+internal class RuntimeFixture(plugins: List<ServerPlugin> = emptyList(), private val providers: List<ModelProvider> = emptyList(), closeNetwork: () -> Unit = {}, voice: VoiceProviders = VoiceProviders(), taskApp: TaskApp? = null, val sources: Sources = fixedSources().copy(dispatchers = Sources.system().dispatchers)) {
     private val clock: () -> Long = { sources.clock.now().toEpochMilliseconds() }
     val agent = Agent(AgentId("test"), "Test", AgentConfig(provider = "test", model = "tools", tools = emptyList()))
     val transcripts = InMemoryStore(clock)
@@ -88,8 +89,10 @@ internal class RuntimeFixture(plugins: List<ServerPlugin> = emptyList(), private
         override val reflectionPrompt = DEFAULT_REFLECTION_PROMPT
         override val integrations = mapOf(Integration.Knowledge to setOf("markdown"), Integration.Tasks to setOf("local"))
         override fun tasksSetup() = TasksSetup(TasksSettings(), listOf(SettingsProvider("local")))
+        context(_: Raise<TaskError>)
         override suspend fun saveTasksSettings(s: TasksSettings, secretUpdates: Map<String, SecretUpdate>): TasksSetup = error("Not used")
-        override suspend fun taskProviderLists(ref: TaskProviderRef): List<TaskListInfo> = error("Not used")
+        context(_: Raise<TaskError>)
+        override suspend fun taskProviderLists(ref: TaskProviderRef): List<TaskListInfo> = tasks.providerLists(ref.provider)
         override fun knowledgeSetup() = KnowledgeSetup(KnowledgeSettings(), "", emptyList())
         context(_: Raise<KnowledgeError>)
         override fun saveKnowledgeSettings(s: KnowledgeSettings): KnowledgeSetup = error("Not used")
@@ -102,9 +105,13 @@ internal class RuntimeFixture(plugins: List<ServerPlugin> = emptyList(), private
         override val pushNotifications get() = push
     }
     private var savedRoutines = emptyList<Routine>()
+    var routineStorageFailure: Exception? = null
     val routines = Routines(object : RoutineRepository {
         override suspend fun get(agentId: AgentId) = savedRoutines
-        override suspend fun update(agentId: AgentId, transform: (List<Routine>) -> List<Routine>) = transform(savedRoutines).also { savedRoutines = it }
+        override suspend fun update(agentId: AgentId, transform: (List<Routine>) -> List<Routine>): List<Routine> {
+            routineStorageFailure?.let { throw it }
+            return transform(savedRoutines).also { savedRoutines = it }
+        }
     }, docs, defaultZone = { settings.timeZone }, clock = clock, random = sources.random)
     val artifactData = mutableMapOf<String, ArtifactData>()
     val artifacts = Artifacts(object : ArtifactRepository {
@@ -123,7 +130,7 @@ internal class RuntimeFixture(plugins: List<ServerPlugin> = emptyList(), private
         override suspend fun get(id: String): KnowledgeChange? = null
         override suspend fun markUndone(id: String) = error("Not used")
     }, clock = clock)
-    val tasks = Tasks(emptyList(), object : BoardRepository {
+    val tasks = Tasks(listOfNotNull(taskApp?.let { TaskProvider.of("local", "Local", it) }), object : BoardRepository {
         override suspend fun get() = emptyMap<String, TaskState>()
         override suspend fun update(transform: (Map<String, TaskState>) -> Map<String, TaskState>) = error("Not used")
     }, { TasksConfig() }, { setOf(agent.id.value) }, { sources.clock.now().toLocalDateTime(sources.timeZone()).date })
