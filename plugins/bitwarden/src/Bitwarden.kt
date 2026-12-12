@@ -28,6 +28,7 @@ class Bitwarden internal constructor(home: File, private val env: () -> Map<Stri
     override val tokenVariable = "BWS_ACCESS_TOKEN"
     override val install = "download bws from github.com/bitwarden/sdk-sm/releases, or cargo install bws"
     override val tokenHelp = "Add a machine account access token from Secrets Manager → Machine accounts"
+    override val rejections = listOf("access token is not valid", "invalid access token", "is the wrong version")
     override val levels = 2
 
     override suspend fun resolve(uri: String, reason: String): String {

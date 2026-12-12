@@ -11,6 +11,7 @@ import kinuvo.server.plugin.SecretProvider
 import kinuvo.server.plugin.SecretReferences
 import kinuvo.protocol.secret.SecretEntry
 import kinuvo.protocol.secret.SecretProviderStatus
+import kinuvo.protocol.secret.SecretRefusal
 import kinuvo.protocol.session.ToolCallId
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -137,9 +138,40 @@ val SecretsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             with(it) {
                 with(it.testScope) {
                     val missing = assertFailsWith<IllegalStateException> { secrets.expand("\${pass://Kinuvo/None/token}", emptyMap(), "r") }
-                    assertEquals("Can't read pass://Kinuvo/None/token: Field does not exist", missing.message)
+                    assertEquals("Can't read pass://Kinuvo/None/token: the Fake provider failed (IllegalStateException)", missing.message)
                     assertFailsWith<IllegalStateException> { secrets.expand("\${op://Vault/Item/field}", emptyMap(), "r") }
                     assertFailsWith<IllegalStateException> { secrets.expand("\${UNSET}", emptyMap(), "r") }
+                }
+            }
+        }
+
+        test("a failed read never carries the provider's message or cause, even through the legacy provider route", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    val leaky = object : SecretProvider by provider {
+                        override suspend fun resolve(uri: String, reason: String): String =
+                            throw leakyFailure()
+                    }
+                    val secrets = Secrets(listOf(leaky))
+                    val reference = "\${pass://Kinuvo/GitHub/token}"
+                    val failure = assertFailsWith<IllegalStateException> { secrets.resolve("pass://Kinuvo/GitHub/token", "r") }
+                    failure.assertNoSentinel()
+                    val keys = object : kinuvo.server.plugin.Keychain {
+                        override val name = "Memory"
+                        override suspend fun read(): String? = null
+                        override suspend fun write(token: String) {}
+                        override suspend fun delete() {}
+                    }
+                    val key = kinuvo.server.plugin.StoredProviderKey("p", "Provider", "P_KEY", secrets, keys, keys, { emptyMap() })
+                    val saved = assertFailsWith<IllegalStateException> { key.save(reference) }
+                    saved.assertNoSentinel()
+                    assertFalse(SENTINEL in saved.toWireError().message)
+                    val refused = Secrets(listOf(object : SecretProvider by provider {
+                        override suspend fun resolve(uri: String, reason: String): String =
+                            throw kinuvo.server.plugin.SecretProviderRefused(SecretRefusal.NotConnected)
+                    }))
+                    assertEquals("Can't read pass://Kinuvo/GitHub/token: ${SecretRefusal.NotConnected.text}",
+                        assertFailsWith<IllegalStateException> { refused.resolve("pass://Kinuvo/GitHub/token", "r") }.message)
                 }
             }
         }

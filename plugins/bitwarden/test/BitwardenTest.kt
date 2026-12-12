@@ -9,6 +9,8 @@ import de.infix.testBalloon.framework.core.testScope
 import kinuvo.testing.harness.TemporaryDirectories
 import kinuvo.server.plugin.Keychain
 import kinuvo.protocol.secret.SecretEntry
+import kinuvo.protocol.secret.SecretRefusal
+import kinuvo.server.plugin.SecretProviderRefused
 import java.io.File
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -31,6 +33,9 @@ private class BitwardenTestFixture {
             #!/bin/bash
             echo "${'$'}BWS_SERVER_URL ${'$'}@" >> "${File(dir, "args").path}"
             [ "${'$'}1" = --version ] && { echo "bws 1.0.0"; exit 0; }
+            [ "${'$'}BWS_ACCESS_TOKEN" = offline ] && { echo "Error: error sending request: dns error (token ${'$'}BWS_ACCESS_TOKEN)" >&2; exit 1; }
+            [ "${'$'}BWS_ACCESS_TOKEN" = denied ] && { echo "Error: Unauthorized" >&2; exit 1; }
+            [ "${'$'}BWS_ACCESS_TOKEN" = wrongversion ] && { printf 'Error: \n   0: Is the wrong version\n\nLocation:\n   crates/bws/src/main.rs:67\n' >&2; exit 1; }
             [ "${'$'}BWS_ACCESS_TOKEN" = good ] || { echo "Error: Access token is not valid" >&2; exit 1; }
             case "${'$'}1 ${'$'}2" in
               "project list") echo '[{"id":"p1","name":"Kinuvo"},{"id":"p2","name":"Other"}]' ;;
@@ -78,7 +83,7 @@ val BitwardenTest by testSuite(testConfig = TestConfig.testScope(false)) {
             with(it) {
                 with(it.testScope) {
                     val bws = bws()
-                    assertEquals("Access token is not valid", assertFailsWith<IllegalStateException> { bws.connect("bad") }.message)
+                    assertEquals(SecretRefusal.TokenRejected.text, assertFailsWith<IllegalStateException> { bws.connect("bad") }.message)
                     assertNull(keychain.token)
                     bws.connect(" good ")
                     assertEquals("good", keychain.token)
@@ -102,12 +107,31 @@ val BitwardenTest by testSuite(testConfig = TestConfig.testScope(false)) {
             }
         }
 
+        test("only a confirmed refusal blames the token, and no failure echoes CLI output", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    val bws = bws()
+                    val offline = assertFailsWith<SecretProviderRefused> { bws.connect("offline") }
+                    assertEquals(SecretRefusal.CheckFailed, offline.refusal)
+                    assertEquals(SecretRefusal.CheckFailed.text, offline.message)
+                    assertNull(offline.cause)
+                    assertNull(keychain.token)
+                    assertEquals(SecretRefusal.CheckFailed, assertFailsWith<SecretProviderRefused> { bws.connect("denied") }.refusal)
+                    assertEquals(SecretRefusal.TokenRejected, assertFailsWith<SecretProviderRefused> { bws.connect("wrongversion") }.refusal)
+                    keychain.token = "offline"
+                    assertEquals(SecretRefusal.CheckFailed.text, bws.status().detail)
+                    keychain.token = "bad"
+                    assertEquals(SecretRefusal.CheckFailed.text, bws.status().detail)
+                }
+            }
+        }
+
         test("falls back to the environment without a keychain", testConfig = TestConfig.testScope(true)) {
             with(it) {
                 with(it.testScope) {
                     val bws = bws(env = mapOf("BWS_ACCESS_TOKEN" to "good"), keychain = null)
                     assertEquals("ghp_1", bws.resolve("bws://Kinuvo/GITHUB_TOKEN", "r"))
-                    assertTrue(File(dir, ".env").path in assertFailsWith<IllegalStateException> { bws.connect("good") }.message!!)
+                    assertEquals(SecretRefusal.NoKeychain, assertFailsWith<SecretProviderRefused> { bws.connect("good") }.refusal)
                 }
             }
         }
