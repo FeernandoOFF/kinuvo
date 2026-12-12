@@ -58,7 +58,7 @@ val TaskProviderSettingsTest by testSuite(testConfig = TestConfig.testScope(fals
         test("saves options masks secrets and binds them to the provider", testConfig = TestConfig.testScope(true)) {
             with(it) {
                 with(it.testScope) {
-                    val installation = ServerInstallation.assemble(files, plugins = listOf(plugin))
+                    val installation = ServerInstallation.assemble(files, plugins = listOf(plugin), database = inMemoryDatabase)
                     try {
                         val server = installation.settings
                         assertEquals("Remote", server.tasksSetup().providers.first { it.id == "remote" }.name)

@@ -14,13 +14,17 @@ import io.ktor.utils.io.readBuffer
 import kinuvo.harness.ModelPolicy
 import kinuvo.server.artifacts.Artifacts
 import kinuvo.server.routines.Routines
+import kinuvo.server.storage.KinuvoDatabase
 import kinuvo.server.store.*
 import kinuvo.server.tools.WebFetchTool
 import kinuvo.server.voice.OpenAICompatibleVoice
 import kinuvo.protocol.session.*
 import kotlin.time.Clock
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlin.uuid.Uuid
 import kotlinx.io.files.Path
+import kotlinx.io.files.SystemFileSystem
 import kotlinx.io.readByteArray
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
@@ -41,14 +45,19 @@ object ServerInstallation {
         secrets: Secrets = Secrets(),
         userHome: Path = files.home,
         clock: () -> Long = { Clock.System.now().toEpochMilliseconds() },
+        /** Opens the database file in the Server home; the runtime owns and closes it. */
+        database: suspend (Path) -> KinuvoDatabase = { KinuvoDatabase.open(it.toString(), Dispatchers.IO) },
     ): RuntimeDependencies {
+        var opened: KinuvoDatabase? = null
         var http: HttpClient? = null
         var hosts: PluginHosts? = null
         var voice: OpenAICompatibleVoice? = null
-        val resources = ServerResources(plugins) { try { voice?.close() } finally { try { hosts?.close() } finally { http?.close() } } }
+        val resources = ServerResources(plugins) { try { voice?.close() } finally { try { hosts?.close() } finally { try { http?.close() } finally { opened?.close() } } } }
         try {
             plugins.checkPluginInstances()
             checkModelSources(modelSources())
+            SystemFileSystem.createDirectories(files.home)
+            val kinuvoDatabase = database(Path(files.home, KinuvoDatabase.FILE_NAME)).also { opened = it }
             val installedStore = store ?: FileStore(files, clock)
             val docs = FileAgentDocs(files)
             val providers = object : AbstractList<ModelProvider>() {
@@ -92,7 +101,7 @@ object ServerInstallation {
                     override fun get(id: String) = attachmentFiles.get(id)
                     override fun download(id: String) = attachmentFiles.download(id)
                     override fun bytes(attachment: Attachment) = attachmentFiles.bytes(attachment)
-                }, settings, secrets, progress, serverId, resources, providers, { catalog.list(it) }, { WebFetchTool(client, reader = it) }, files.traces.takeIf { files.config().tracing }, voiceProviders, clock)
+                }, settings, secrets, progress, serverId, resources, providers, { catalog.list(it) }, { WebFetchTool(client, reader = it) }, files.traces.takeIf { files.config().tracing }, voiceProviders, clock, kinuvoDatabase)
         } catch (e: Throwable) {
             try { resources.close() } catch (cleanup: Throwable) { e.addSuppressed(cleanup) }
             throw e
