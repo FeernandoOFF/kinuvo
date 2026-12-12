@@ -16,11 +16,11 @@ import kotlinx.datetime.toInstant
 import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Instant
 
-/** Sessions in the Server's database: the log, its tombstones and summaries. Deleting a hidden Session also deletes its [archive]d copy. */
+/** Sessions in the Server's database: the log, its tombstones and summaries. Deleting a hidden Session also deletes its copies in [archives]. */
 class RoomSessions(
     private val database: KinuvoDatabase,
     private val sources: Sources,
-    private val archive: SessionArchive? = null,
+    private val archives: List<(AgentId, SessionId) -> Unit> = emptyList(),
 ) : Sessions {
     private val log get() = database.sessions
     private fun clock() = sources.clock.now().toEpochMilliseconds()
@@ -64,7 +64,7 @@ class RoomSessions(
 
     override suspend fun deleteSession(agentId: AgentId, sessionId: SessionId) {
         validateIds(agentId, sessionId)
-        if (log.summary(sessionId)?.projection?.details?.hidden == true) archive?.delete(agentId, sessionId)
+        if (log.summary(sessionId)?.projection?.details?.hidden == true) archives.forEach { it(agentId, sessionId) }
         log.delete(agentId, sessionId)
     }
 

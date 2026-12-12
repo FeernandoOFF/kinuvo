@@ -60,12 +60,14 @@ object ServerInstallation {
             checkModelSources(modelSources())
             SystemFileSystem.createDirectories(files.home)
             val kinuvoDatabase = database(Path(files.home, KinuvoDatabase.FILE_NAME)).also { opened = it }
-            InboxImport(files, kinuvoDatabase, InboxArchive(files.home), sources).run()
-            ExecutionImport(files, kinuvoDatabase, ExecutionArchive(files.home), sources).run()
+            val inboxArchive = InboxArchive(files.home)
+            val executionArchive = ExecutionArchive(files.home)
+            InboxImport(files, kinuvoDatabase, inboxArchive, sources).run()
+            ExecutionImport(files, kinuvoDatabase, executionArchive, sources).run()
             val installedStore = store ?: run {
                 val archive = SessionArchive(files.home)
                 SessionImport(files, kinuvoDatabase, archive, sources).run()
-                FileStore(files, RoomSessions(kinuvoDatabase, sources, archive))
+                FileStore(files, RoomSessions(kinuvoDatabase, sources, listOf(archive::delete, inboxArchive::delete, executionArchive::delete)))
             }
             val docs = FileAgentDocs(files)
             val providers = object : AbstractList<ModelProvider>() {

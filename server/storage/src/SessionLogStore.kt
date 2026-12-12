@@ -78,11 +78,13 @@ class SessionLogStore internal constructor(private val room: KinuvoRoomDatabase)
         summaries.put(summaryRow(agentId, sessionId, SessionProjection.of(entriesOf(log.withTombstones(sessionId.value)))))
     }
 
-    /** Deletes the Session's rows and projection at once. */
+    /** Deletes the Session's rows, projection, inbox and execution binding at once. */
     suspend fun delete(agentId: AgentId, sessionId: SessionId) = write {
         owned(agentId, sessionId) ?: return@write
         log.delete(sessionId.value)
         summaries.delete(sessionId.value)
+        room.inboxRecord().delete(sessionId.value)
+        room.executionBinding().delete(sessionId.value)
     }
 
     /** Drops the payloads of entries discarded before [before], keeping their position, type and identity; returns how many. */

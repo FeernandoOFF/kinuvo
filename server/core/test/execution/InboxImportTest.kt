@@ -6,6 +6,7 @@ import de.infix.testBalloon.framework.core.testSuite
 import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.session.SendParams
+import kinuvo.protocol.session.SessionEntry
 import kinuvo.protocol.session.SessionId
 import kinuvo.server.TestHome
 import kinuvo.server.inMemoryDatabase
@@ -13,6 +14,7 @@ import kinuvo.server.plugin.exists
 import kinuvo.server.plugin.readText
 import kinuvo.server.plugin.writeAtomically
 import kinuvo.server.storage.KinuvoDatabase
+import kinuvo.server.store.RoomSessions
 import kinuvo.sources.clockOf
 import kinuvo.testing.fixedSources
 import kotlinx.io.files.Path
@@ -106,6 +108,31 @@ val InboxImportTest by testSuite(testConfig = TestConfig.testScope(true)) {
             fixture.database().use { database ->
                 fixture.import(database).run()
                 assertTrue(database.inbox.imported())
+            }
+        }
+    }
+
+    test("deleting a Session drops its inbox and binding rows, and a hidden one its archived sidecars") {
+        with(testScope) {
+            val fixture = InboxFixture()
+            val executions = ExecutionArchive(fixture.home.files.home)
+            fixture.database().use { database ->
+                val sessions = RoomSessions(database, fixedSources().copy(clock = clockOf { 1L }), listOf(fixture.archive::delete, executions::delete))
+                val ids = listOf("hidden", "visible").associateWith { sessions.createSession(fixture.agent, "").id }
+                sessions.append(fixture.agent, ids.getValue("hidden"), SessionEntry.Details(hidden = true))
+                for (id in ids.values) {
+                    database.inbox.put(fixture.agent, id, ProtocolJson.encodeToString(InboxRecord.serializer(), InboxRecord(fixture.agent, id)))
+                    database.executionBindings.put(fixture.agent, id, "{}")
+                    writeAtomically(fixture.archive.file(fixture.agent, id), "{}")
+                    writeAtomically(executions.file(fixture.agent, id), "{}")
+                }
+                ids.values.forEach { sessions.deleteSession(fixture.agent, it) }
+                assertTrue(database.inbox.all().isEmpty())
+                assertTrue(database.executionBindings.all().isEmpty())
+                assertFalse(fixture.archive.file(fixture.agent, ids.getValue("hidden")).exists())
+                assertFalse(executions.file(fixture.agent, ids.getValue("hidden")).exists())
+                assertTrue(fixture.archive.file(fixture.agent, ids.getValue("visible")).exists())
+                assertTrue(executions.file(fixture.agent, ids.getValue("visible")).exists())
             }
         }
     }
