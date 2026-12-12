@@ -6,6 +6,25 @@ import kinuvo.protocol.mcp.*
 import kinuvo.protocol.routine.*
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.agent.ConfigScope
+
+class McpAgentNotFound(val id: AgentId) : IllegalStateException("No Agent '$id'")
+
+class McpServerNotFound(val name: String, val scope: ConfigScope? = null) : IllegalStateException("No MCP server '$name'" + scope?.let { " in ${it.name.lowercase()} config" }.orEmpty())
+
+/** A server entry that can't be saved or signed in to, worded for the user. */
+class McpInvalid(message: String) : IllegalArgumentException(message)
+
+/** The OAuth sign-in could not start or finish; the message says what to do. */
+class McpSignInFailed(message: String) : IllegalStateException(message)
+
+/** An MCP App's server, tool or resource changed since its result, or the Agent is busy; the message says what to try. */
+class McpConflict(message: String) : IllegalStateException(message)
+
+/** A server refused Kinuvo until the user signs in; the message says where to sign in. */
+open class McpSignInRequired(message: String) : Exception(message)
+
+class McpNotInstalled : IllegalStateException("MCP is not installed on this Server")
+
 /** Lists, edits, tests and signs in to the Agents' MCP servers; a Server without MCP uses [Unavailable]. */
 interface McpManagement {
     suspend fun mcpServers(agent: Agent): List<McpServerInfo>
@@ -29,7 +48,7 @@ interface McpManagement {
         override suspend fun completeMcpLogin(p: McpLoginCompleteParams): McpServerInfo = unavailable()
         override suspend fun logoutMcp(p: McpParams): Unit = unavailable()
         override suspend fun removeAgent(id: AgentId) {}
-        private fun unavailable(): Nothing = error("MCP is not installed on this Server")
+        private fun unavailable(): Nothing = throw McpNotInstalled()
     }
 }
 
