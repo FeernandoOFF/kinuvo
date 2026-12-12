@@ -1,5 +1,6 @@
 package kinuvo.plugins.executor
 
+import kinuvo.testing.fixedSources
 import kinuvo.sources.Sources
 import kinuvo.sources.system
 import kinuvo.plugins.executor.RunCodeTestFixture.FakeTool
@@ -20,6 +21,8 @@ import kinuvo.server.Approvals
 import kinuvo.server.plugin.RunContext
 import kinuvo.server.store.AgentFiles
 import kinuvo.server.store.FileStore
+import kinuvo.server.store.RoomSessions
+import kinuvo.testing.server.inMemoryDatabase
 import kinuvo.server.store.FileTrustRules
 import kinuvo.server.plugin.Tool
 import kinuvo.protocol.tool.ToolNames
@@ -46,7 +49,7 @@ import kotlin.test.assertFailsWith
 
 private class RunCodeTestFixture {
     val files = AgentFiles(Path(SystemTemporaryDirectory, "kinuvo-test-${Random.nextLong().toULong().toString(16)}"))
-    val store = FileStore(files, Sources.system())
+    suspend fun newStore() = FileStore(files, RoomSessions(inMemoryDatabase(files.home), fixedSources()))
 
     class FakeTool(name: String, override val risk: Risk, val output: (JsonObject) -> String) : Tool {
         val calls = mutableListOf<JsonObject>()
@@ -118,6 +121,7 @@ val RunCodeTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
         test("script calls two tools with approvals") {
             with(it) {
+                val store = newStore()
                 val agent = store.agents().single().let { it.copy(config = it.config.copy(tools = it.config.tools + ToolNames.RUN_CODE)) }
                 val tools = ExecutorPlugin(Sources.system()).prepare(RunContext(agent, null), activate = true).ownedBy(kinuvo.protocol.plugin.PluginInstanceId("kinuvo.executor")).tools.plus(listOf(search, save)).withModelNames()
                 val model = scriptedModel { prompt, _ ->
@@ -154,6 +158,7 @@ val RunCodeTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
         test("approved script returns only its result") {
             with(it) {
+                val store = newStore()
                 val agent = store.agents().single().let { it.copy(config = it.config.copy(tools = it.config.tools + ToolNames.RUN_CODE)) }
                 val tools = ExecutorPlugin(Sources.system()).prepare(RunContext(agent, null), activate = true).ownedBy(kinuvo.protocol.plugin.PluginInstanceId("kinuvo.executor")).tools.plus(listOf(search, save)).withModelNames()
                 var replied = ""
@@ -181,6 +186,7 @@ val RunCodeTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
         test("script persists display calls without sending them to the model") {
             with(it) {
+                val store = newStore()
                 val agent = store.agents().single()
                 val displays = listOf(ToolNames.SHOW_UI, ToolNames.SHOW_HTML).map { FakeTool(it, Risk.Low) { "shown" } }
                 val tools = ExecutorPlugin(Sources.system()).prepare(RunContext(agent, null), activate = true)
