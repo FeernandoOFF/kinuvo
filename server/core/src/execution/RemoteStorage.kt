@@ -103,13 +103,11 @@ class ExecutionStorage(private val home: Path) : ExecutionRecoveryStore {
                 val record = existing ?: ExecutionRecovery(old.agentId, id, registry.configured(old.agentId), registration,
                     "migration:$index", old.snapshot.externalSessionId, lost = true, archived = registration.archived, legacyOrder = (array.size - index - 1).toLong(), migrationId = identity,
                     checkpoint = transcript(old.snapshot).mapIndexed { seq, entry -> if (entry is SessionEntry.UserMessage) entry.copy(submissionId = "migration:$index:$seq") else entry })
-                val transcriptFile = Path(home, "agents", old.agentId.value, "sessions", "$id.jsonl")
                 if (existing == null) {
-                    require(!transcriptFile.exists()) { "Transcript destination already exists" }
-                    require(Path(home, "agents").children().none { Path(it, "sessions", "$id.jsonl").exists() }) { "Session ID collision" }
+                    require(log.entryCount(old.agentId, id) == 0) { "Transcript destination already exists" }
                     save(record)
                 }
-                if (!transcriptFile.exists()) writeAtomically(transcriptFile, ProtocolJson.encodeToString(SessionEntry.serializer(), SessionEntry.Started("")) + "\n")
+                if (log.entryCount(old.agentId, id) == 0) log.append(old.agentId, id, SessionEntry.Started(""))
                 log.appendAll(old.agentId, id, record.checkpoint)
                 save(record.copy(checkpoint = emptyList()))
                 completed += identity

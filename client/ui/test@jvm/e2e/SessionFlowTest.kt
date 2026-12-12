@@ -1,5 +1,6 @@
 package kinuvo.ui.e2e
 
+import kinuvo.protocol.device.DeviceOperations
 import kinuvo.protocol.agent.AgentOperations
 import kinuvo.protocol.screen.ScreenOperations
 import de.infix.testBalloon.framework.core.testSuite
@@ -77,16 +78,16 @@ val SessionFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
             await("Reply received while on Board")
             screenshot("returned")
             background()
-            requestsAtLeast(Api.Presence, 2)
-            assertEquals(false, server.spy.params(Api.Presence).last().active)
+            requestsAtLeast(DeviceOperations.Presence, 2)
+            assertEquals(false, server.spy.params(DeviceOperations.Presence).last().active)
             foreground()
             await("Hello from Maestro")
             await(REPLY)
             await("Reply received while on Board")
             requests(Api.CreateSession, 1)
             requestsAtLeast(TaskOperations.List)
-            until("the app to be active again") { server.spy.params(Api.Presence).last().active }
-            assertTrue(server.spy.params(Api.Presence).count { it.active } >= 2)
+            until("the app to be active again") { server.spy.params(DeviceOperations.Presence).last().active }
+            assertTrue(server.spy.params(DeviceOperations.Presence).count { it.active } >= 2)
             assertEquals(1, server.spy.params(Api.Send).count { it.text == "Hello from Maestro" })
         }
     }

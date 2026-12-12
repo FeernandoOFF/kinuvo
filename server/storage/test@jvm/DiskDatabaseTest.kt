@@ -6,6 +6,9 @@ import androidx.room.useReaderConnection
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
 import de.infix.testBalloon.framework.core.testSuite
+import kinuvo.protocol.agent.AgentId
+import kinuvo.protocol.session.SessionEntry
+import kinuvo.protocol.session.SessionId
 import kinuvo.testing.RealTime
 import kotlinx.coroutines.Dispatchers
 import java.nio.file.Files
@@ -26,6 +29,28 @@ val DiskDatabaseTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 assertEquals("wal", mode)
             }
             assertFailsWith<Exception> { database.room.sessionLog().entries("a") }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    test("projections survive a restart and still equal a rebuild from the log") {
+        val directory = Files.createTempDirectory("kinuvo-database")
+        try {
+            val file = directory.resolve(KinuvoDatabase.FILE_NAME).toString()
+            val agent = AgentId("main")
+            val session = SessionId("s1")
+            KinuvoDatabase.open(file, Dispatchers.IO).use { database ->
+                database.sessions.append(agent, session, listOf(SessionEntry.UserMessage("first", writtenAt = 1), SessionEntry.AssistantMessage("answer", "a1", writtenAt = 1), SessionEntry.UserMessage("second", writtenAt = 1)))
+                database.sessions.discard(agent, session, setOf(0, 1), at = 5)
+            }
+            KinuvoDatabase.open(file, Dispatchers.IO).use { database ->
+                database.sessions.append(agent, session, listOf(SessionEntry.Details("Named", writtenAt = 2)))
+                val summary = database.sessions.summary(session)!!.projection
+                assertEquals(database.sessions.rebuilt(session), summary)
+                assertEquals("second", summary.title)
+                assertEquals(listOf(SessionEntry.Discarded(5), SessionEntry.Discarded(5)), database.sessions.entries(session).take(2))
+            }
         } finally {
             directory.deleteRecursively()
         }

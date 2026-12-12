@@ -21,6 +21,14 @@ import kinuvo.protocol.tool.ToolNames
 import kinuvo.protocol.connection.*
 import kinuvo.protocol.device.*
 import kinuvo.protocol.execution.ExecutionRef
+import kinuvo.protocol.push.PushParams
+import kinuvo.protocol.push.PushSubscription
+import kinuvo.protocol.service.SaveServiceParams
+import kinuvo.protocol.service.ServiceKind
+import kinuvo.protocol.service.ServiceOperations
+import kinuvo.protocol.service.ServiceRef
+import kinuvo.protocol.service.ServiceSettings
+import kinuvo.protocol.service.TestServiceParams
 import kinuvo.protocol.execution.ExposureGrant
 import kinuvo.protocol.execution.JoinRemoteLink
 import kinuvo.protocol.execution.SaveRemoteLink
@@ -313,21 +321,21 @@ val WireErrorsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val presence = PresenceParams(active = true)
                 val remote = RemoteExecutionCall()
                 answers(management = false) { ask ->
-                    assertTrue(ask(Api.Presence, presence).ok)
+                    assertTrue(ask(DeviceOperations.Presence, presence).ok)
                     assertTrue(ask(KnowledgeOperations.Changes, KnowledgeChangesParams()).ok)
                     assertEquals(management, ask(KnowledgeOperations.Settings, Unit).error)
                     assertEquals(unknown(ExecutionOperations.CallRemote), ask(ExecutionOperations.CallRemote, remote).error)
                     assertEquals(management, ask(nope, Unit).error)
                 }
                 answers(management = true) { ask ->
-                    assertTrue(ask(Api.Presence, presence).ok)
+                    assertTrue(ask(DeviceOperations.Presence, presence).ok)
                     assertTrue(ask(KnowledgeOperations.Settings, Unit).ok)
                     assertEquals(WireError(WireErrorCode.NotFound, "No change 'missing'"), ask(KnowledgeOperations.Undo, KnowledgeChangeRef("missing")).error)
                     assertEquals(unknown(ExecutionOperations.CallRemote), ask(ExecutionOperations.CallRemote, remote).error)
                     assertEquals(unknown(nope), ask(nope, Unit).error)
                 }
                 answers(management = false, link = true) { ask ->
-                    assertTrue(ask(Api.Presence, presence).ok)
+                    assertTrue(ask(DeviceOperations.Presence, presence).ok)
                     assertTrue(ask(ExecutionOperations.CallRemote, remote).ok)
                     assertEquals(restricted, ask(KnowledgeOperations.Changes, KnowledgeChangesParams()).error)
                     assertEquals(restricted, ask(KnowledgeOperations.Settings, Unit).error)
@@ -419,6 +427,36 @@ val WireErrorsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertEquals(WireErrorReason.Management, ask(ExecutionOperations.Catalog, Unit).error?.reason)
                     assertEquals(WireErrorReason.Management, ask(ExecutionOperations.Grant, ExposureGrant("code", emptySet())).error?.reason)
                     assertEquals(WireError(WireErrorCode.NotFound, "Unknown Session"), ask(ExecutionOperations.Snapshot, ExecutionRef("nope")).error)
+                }
+            }
+        }
+
+        test("declared device and service errors reach the client with their code and message, keeping each credential's access") {
+            with(it) {
+                val management = WireError(WireErrorCode.Forbidden, MANAGEMENT_REQUIRED, buildJsonObject { put("reason", WireErrorReason.Management) })
+                val push = PushParams(PushSubscription("http://relay.test/x", "key", "auth"))
+                val pairing = WireError(WireErrorCode.Unavailable, "This Server can't pair Devices; pair with one started by `kinuvo serve` or the desktop app")
+                answers(management = true) { ask ->
+                    assertEquals(pairing, ask(DeviceOperations.Pairing, PairingParams()).error)
+                    assertEquals(WireError(WireErrorCode.NotFound, "No paired Device 'nobody'"), ask(DeviceOperations.Revoke, DeviceRef("nobody")).error)
+                    assertEquals(WireError(WireErrorCode.InvalidParams, "Push endpoints must use HTTPS"), ask(DeviceOperations.Push, push).error)
+                    assertTrue(ask(DeviceOperations.Paired, Unit).ok)
+                    assertEquals(WireError(WireErrorCode.InvalidParams, "Pick a provider before configuring settings"),
+                        ask(ServiceOperations.Save, SaveServiceParams(ServiceKind.Search, ServiceSettings(options = mapOf("k" to "v")))).error)
+                    assertTrue(ask(ServiceOperations.Save, SaveServiceParams(ServiceKind.Search, ServiceSettings())).ok)
+                    assertTrue(ask(ServiceOperations.Settings, ServiceRef(ServiceKind.Search)).ok)
+                    assertTrue(ask(ServiceOperations.Test, TestServiceParams(ServiceKind.Search)).ok)
+                }
+                answers(management = false) { ask ->
+                    assertEquals(management, ask(DeviceOperations.Pairing, PairingParams()).error)
+                    assertEquals(management, ask(ServiceOperations.Settings, ServiceRef(ServiceKind.Search)).error)
+                    assertEquals(management, ask(ServiceOperations.Test, TestServiceParams(ServiceKind.Search)).error)
+                    assertEquals(management, ask(DeviceOperations.Revoke, DeviceRef("someone")).error)
+                    assertTrue(ask(DeviceOperations.Paired, Unit).ok)
+                }
+                answers(management = false, link = true) { ask ->
+                    assertTrue(ask(DeviceOperations.Presence, PresenceParams(active = true)).ok)
+                    assertEquals(WireError(WireErrorCode.Forbidden, "Execution link does not allow this operation"), ask(DeviceOperations.Paired, Unit).error)
                 }
             }
         }

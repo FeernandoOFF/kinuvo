@@ -120,8 +120,8 @@ val PairingFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         methods += request.method
                         val payload = when (request.method) {
                             Api.Connect.name -> ProtocolJson.encodeToJsonElement(Api.Connect.result, ConnectResult("token", "Server", capabilities = ServerCapabilities("server"), management = true))
-                            Api.PairedDevices.name -> ProtocolJson.encodeToJsonElement(Api.PairedDevices.result, listOf(PairedDeviceInfo("device", "test", "now", current = true)))
-                            else -> ProtocolJson.encodeToJsonElement(Api.RevokeDevice.result, Unit)
+                            DeviceOperations.Paired.name -> ProtocolJson.encodeToJsonElement(DeviceOperations.Paired.result, listOf(PairedDeviceInfo("device", "test", "now", current = true)))
+                            else -> ProtocolJson.encodeToJsonElement(DeviceOperations.Revoke.result, Unit)
                         }
                         frames.send(Frame.Response(request.id, true, payload))
                     }
@@ -135,7 +135,7 @@ val PairingFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val store = ViewModelStore().also { it.put("app", app) }
                 try {
                     withTimeout(5_000) { app.forget(server).join() }
-                    assertTrue(Api.RevokeDevice.name in methods)
+                    assertTrue(DeviceOperations.Revoke.name in methods)
                     assertTrue(servers.all.isEmpty())
                     assertNull(app.state.value.notice)
                 } finally { store.clearAndJoin(); owner.close(); Dispatchers.resetMain() }
@@ -155,7 +155,7 @@ val PairingFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         val payload = if (request.method == Api.Connect.name) {
                             connects.send(ProtocolJson.decodeFromJsonElement(Api.Connect.params, request.params))
                             ProtocolJson.encodeToJsonElement(Api.Connect.result, ConnectResult("device-token", "Server", capabilities = ServerCapabilities("server"), management = false))
-                        } else ProtocolJson.encodeToJsonElement(Api.RevokeDevice.result, Unit)
+                        } else ProtocolJson.encodeToJsonElement(DeviceOperations.Revoke.result, Unit)
                         frames.send(Frame.Response(request.id, true, payload))
                     }
                     override suspend fun close() { frames.close() }

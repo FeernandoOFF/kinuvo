@@ -3,6 +3,7 @@
 package kinuvo.app
 
 import kinuvo.protocol.execution.ExecutionOperations
+import kinuvo.protocol.device.DeviceOperations
 import kinuvo.protocol.provider.ProviderOperations
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
@@ -90,7 +91,7 @@ private class StagedInteractionsTestFixture {
             methods += request.method
             when (request.method) {
                 Api.Connect.name -> reply(request, Api.Connect, ConnectResult("token", "test", capabilities = ServerCapabilities("test"), management = true))
-                Api.Presence.name -> reply(request, Api.Presence, Unit)
+                DeviceOperations.Presence.name -> reply(request, DeviceOperations.Presence, Unit)
                 AgentOperations.List.name -> reply(request, AgentOperations.List, listOf(main))
                 ProviderOperations.Models.name -> reply(request, ProviderOperations.Models, ModelsCatalog())
                 ExecutionOperations.Catalog.name -> reply(request, ExecutionOperations.Catalog, kinuvo.protocol.execution.ExecutionCatalog(emptyList(), emptyList()))

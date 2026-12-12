@@ -1,5 +1,6 @@
 package kinuvo.client
 
+import kinuvo.protocol.device.DeviceOperations
 import kinuvo.protocol.agent.AgentOperations
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
@@ -26,7 +27,7 @@ val RequestLimitTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val request = frame as Frame.Request
                 when (request.method) {
                     Api.Connect.name -> responses.send(Frame.Response(request.id, true, connected))
-                    Api.Presence.name -> responses.send(Frame.Response(request.id, true, ProtocolJson.parseToJsonElement("{}")))
+                    DeviceOperations.Presence.name -> responses.send(Frame.Response(request.id, true, ProtocolJson.parseToJsonElement("{}")))
                     else -> synchronized(held) { held += request; open++; most = maxOf(most, open) }
                 }
             }

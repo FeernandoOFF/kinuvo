@@ -60,12 +60,6 @@ sealed class ComputerError(override val code: String, override val message: Stri
     data object UseControl : ComputerError(WireErrorCode.Unavailable, "Use generation-bound screens.control")
 }
 
-sealed class DeviceError(override val code: String, override val message: String) : ServerError {
-    data class NotFound(val id: String) : DeviceError(WireErrorCode.NotFound, "No paired Device '$id'")
-    data object BrowserCredentials : DeviceError(WireErrorCode.Unavailable, "Rotate browser credentials over HTTPS")
-    data object CannotPair : DeviceError(WireErrorCode.Unavailable, "This Server can't pair Devices; pair with one started by `kinuvo serve` or the desktop app")
-}
-
 /** Who may make a request; a refusal that needs management access says so in its data. */
 sealed class AccessError(override val code: String, override val message: String, override val data: JsonElement? = null) : ServerError {
     data object ManagementRequired : AccessError(WireErrorCode.Forbidden, MANAGEMENT_REQUIRED, buildJsonObject { put("reason", WireErrorReason.Management) })

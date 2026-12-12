@@ -11,8 +11,23 @@ import kinuvo.protocol.session.SessionInfo
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.session.SessionId
 
-/** Agents and their Sessions. */
-interface Store : SessionStorage {
+/** Sessions: their log entries and the summaries derived from them. */
+interface Sessions : SessionStorage {
+    suspend fun sessions(agentId: AgentId): List<SessionInfo>
+    suspend fun session(agentId: AgentId, sessionId: SessionId): SessionInfo
+    suspend fun sessionDetails(agentId: AgentId, sessionId: SessionId): SessionEntry.Details
+    /** How many entries (positions) the Session has, validated like [entries] (unknown owner, foreign Session). */
+    suspend fun entryCount(agentId: AgentId, sessionId: SessionId): Int
+    suspend fun createSession(agentId: AgentId, instructions: String, routine: RoutineRef? = null): SessionInfo
+    /** Atomically appends missing stable identities; conflicts throw SessionCommitConflict. Returns newly saved entries. */
+    suspend fun appendAll(agentId: AgentId, sessionId: SessionId, entries: List<SessionEntry>): List<SessionEntry>
+    suspend fun deleteSession(agentId: AgentId, sessionId: SessionId)
+    /** Appends a tombstone for the entries at [positions] at time [at]; they read as [SessionEntry.Discarded] from then on. */
+    suspend fun tombstone(agentId: AgentId, sessionId: SessionId, positions: Set<Int>, at: Long)
+}
+
+/** Agents, Teams and Workflows, and their Sessions. */
+interface Store : Sessions {
     suspend fun workflows(): WorkflowData
     suspend fun saveWorkflows(data: WorkflowData)
     suspend fun teams(): List<Team>
@@ -25,17 +40,4 @@ interface Store : SessionStorage {
     /** Deletes the Agent with all its data. */
     suspend fun deleteAgent(agent: Agent)
     suspend fun saveConfig(agent: Agent, config: AgentConfig): Agent
-    suspend fun sessions(agentId: AgentId): List<SessionInfo>
-    suspend fun session(agentId: AgentId, sessionId: SessionId): SessionInfo
-    suspend fun sessionDetails(agentId: AgentId, sessionId: SessionId): SessionEntry.Details
-    /** How many entries the Session has, validated like [entries] (unknown owner, foreign Session, corrupt record) without decoding them again. */
-    suspend fun entryCount(agentId: AgentId, sessionId: SessionId): Int
-    suspend fun createSession(agentId: AgentId, instructions: String, routine: RoutineRef? = null): SessionInfo
-    /** Atomically appends missing stable identities; conflicts throw SessionCommitConflict. Returns newly saved entries. */
-    suspend fun appendAll(agentId: AgentId, sessionId: SessionId, entries: List<SessionEntry>): List<SessionEntry>
-    suspend fun deleteSession(agentId: AgentId, sessionId: SessionId)
-    /** Drops every entry from position [size] on. */
-    suspend fun truncate(agentId: AgentId, sessionId: SessionId, size: Int)
-    /** Replaces every entry from position [from] on with [tail] in one write, so a crash leaves either version. */
-    suspend fun replaceFrom(agentId: AgentId, sessionId: SessionId, from: Int, tail: List<SessionEntry>)
 }

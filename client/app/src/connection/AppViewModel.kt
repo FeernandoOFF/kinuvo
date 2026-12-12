@@ -212,7 +212,7 @@ class AppViewModel(
         val revoked = server.token == null || withTimeoutOrNull(3.seconds) {
             try {
                 val client = ready?.client?.takeIf { ready.server.key == server.key } ?: servers.endpoint(server).let { endpoint -> KinuvoClient(endpoint.url, device.name, token = endpoint.token, connection = endpoint.connection).also { temporary = it; it.connect() } }
-                client.call(Api.PairedDevices, Unit).firstOrNull { it.current }?.let { client.call(Api.RevokeDevice, DeviceRef(it.id)) }
+                client.call(DeviceOperations.Paired, Unit).firstOrNull { it.current }?.let { client.call(DeviceOperations.Revoke, DeviceRef(it.id)) }
                 true
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { false }
@@ -233,7 +233,7 @@ class AppViewModel(
         val ready = connected ?: return
         viewModelScope.launch {
             try {
-                connectedCall(ready) { it.call(Api.RevokeDevice, DeviceRef(target.id)) }
+                connectedCall(ready) { it.call(DeviceOperations.Revoke, DeviceRef(target.id)) }
                 if (target.current && ready.server is Server.Remote) {
                     val saved = servers.all.filterIsInstance<Server.Remote>().firstOrNull { it.key == ready.server.key }
                     if (saved != null && (saved.token == ready.server.token || saved.token == null)) {
@@ -327,7 +327,7 @@ class AppViewModel(
         viewModelScope.launch {
             try {
                 val endpoint = servers.endpoint(ready.server)
-                val info = pairingInfo(endpoint.url, connectedCall(ready) { it.call(Api.Pairing, PairingParams(regenerate, management)) })
+                val info = pairingInfo(endpoint.url, connectedCall(ready) { it.call(DeviceOperations.Pairing, PairingParams(regenerate, management)) })
                 if (connected?.client !== ready.client) return@launch
                 val selected = state.value.pairingBase ?: state.value.capabilities?.serverId?.let(servers::pairingBase)
                 state.update { it.copy(pairing = info, pairingBase = selected?.takeIf { it in info.bases } ?: info.bases.firstOrNull(), pairingError = null) }
