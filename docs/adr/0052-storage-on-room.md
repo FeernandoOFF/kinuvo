@@ -76,6 +76,17 @@ State is about twenty files. Readers load whole JSONL transcripts, truncation re
 - Each store (`inbox`, `execution`) imports its legacy sidecars in one transaction with its own import receipt, then archives sources by copy, verify, delete, exactly like `SessionImport`. The old sidecar corruption/identity-mismatch/duplicate-file detection that lived in the file-based `ExecutionStorage.load()` has no replacement: Room enforces one row per Session id, so that class of corruption doesn't recur the same way, and a row whose body fails to decode now surfaces as a decode error rather than a silently skipped sidecar.
 - **Known gap against "Inbox settlement" above:** a claim's ack and its durable outcome (the logged input, a `queued_message_failed` Notice, or an external acceptance) still land in two separate transactions — one against the inbox table, one against the Session log — not the single transaction the decision describes. This was true of the file-based sidecars too and is unchanged by this step; closing it needs the inbox write and the log append to share a transaction, which is follow-up work, not part of this cutover.
 
+## Ownership decisions
+
+- Three authoritative tables: `users` (id, name, role, created at), `devices` (id, user, name, paired at, last seen, tools, expiry, plus the push subscription and Tailcat phone, which belong to the Device) and `tokens` (id, the SHA-256 of the token, subject Device, capability set, created at, expiry, revoked at). Raw tokens are never stored.
+- Roles are `Owner` and `Member`. Exactly one Owner exists, created by the first import or pairing; every Device belongs to it. Members are future work.
+- A Device's token holds `{Device}`, plus `{Management}` when its pairing code was a management code (the old `management` flag). A Caller's capabilities are its token's set.
+- Pairing, rotation, revocation, last seen, tools and push are named commands in one transaction each. Rotation revokes the old token and keeps it as the Device's one revoked record; revoking a Device deletes it and its tokens.
+- The Devices file (`server-devices.json`) imports once under the import store `devices`, then is archived under `archive/devices/`, as the other stores.
+- `DeviceAuth` keeps pairing codes, the Tailcat window and session tokens in memory. It reads Devices and tokens from a snapshot that each command refreshes, so authentication stays synchronous, and loads it when the runtime starts. Its writes (`authenticate`, `rotate`, `revoke`, `setTools`, `setPush`) are `suspend`.
+- A connection's capabilities are read once at Connect. While a rotation commits the connection counts as valid, so it never sees its own credential revoked before it holds the replacement.
+- Future work: user management operations, Member permissions, execution link grants (they stay in their store until the Remote step of [0053](0053-http-gateway.md)) and scoped credentials issued over HTTP.
+
 ## Consequences
 
 Reads become range queries. Built-in delivery loses its double-delivery window; external delivery is as safe as the adapter. An export omitting discarded entries replaces plain-text transcripts.
@@ -85,7 +96,7 @@ Reads become range queries. Built-in delivery loses its double-delivery window; 
 1. **Room bring-up.** The database, schema export, the migration test and in-memory tests; no data yet.
 2. **Session log cutover** (done). The log, projections, tombstones and Session import; delete the file and memory Session stores.
 3. **Inbox and bindings cutover** (done). Settlement and imports; delete the sidecars and fakes.
-4. **Ownership model.** Users, roles, Devices and capability-scoped token records, before any transport issues scoped credentials (0053).
+4. **Ownership model** (done). Users, roles, Devices and capability-scoped token records, before any transport issues scoped credentials (0053).
 5. **Teams.**
 6. **Subscriptions.** Durable subscriptions, the outbox, interaction records, and Notifications as a consumer.
 7. **Plugin stores.** Per-store imports as plugins take ownership (0054).
