@@ -15,9 +15,11 @@ import kinuvo.protocol.knowledge.NoteRef
 import kinuvo.protocol.secret.SecretError
 import kinuvo.protocol.secret.SecretOperations
 import kinuvo.protocol.secret.SecretRefusal
+import kinuvo.protocol.screen.ScreenError
+import kinuvo.protocol.screen.ScreenOperations
+import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.artifact.ArtifactError
 import kinuvo.protocol.artifact.ArtifactOperations
-import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.team.TeamError
 import kinuvo.protocol.team.TeamId
 import kinuvo.protocol.team.TeamOperations
@@ -104,6 +106,27 @@ val CatalogTest by testSuite {
         assertTrue(errors.all { it.code in SecretError.descriptor.codes })
         assertEquals(setOf("secrets.connect"), descriptors.filterValues { it.sensitive }.keys)
         assertTrue(SecretRefusal.entries.none { it.text.isBlank() })
+    }
+
+    test("screens are Management operations and none of their commands is resent") {
+        assertEquals(
+            listOf("screens.open", "screens.list", "screens.watch", "screens.unwatch", "screens.ack", "screens.control", "screens.input", "screens.command"),
+            ScreenOperations.operations.map { it.name },
+        )
+        assertTrue(ScreenOperations.operations.all { it in Catalog.operations })
+        val descriptors = ScreenOperations.operations.associate { it.name to it.descriptor }
+        descriptors.values.forEach {
+            assertEquals(setOf(Capability.Management), it.capabilities, it.name)
+            assertEquals(ErrorTypeDescriptor("screens", setOf(WireErrorCode.NotFound, WireErrorCode.Conflict, WireErrorCode.Unavailable, WireErrorCode.InvalidParams)), it.errors, it.name)
+        }
+        assertEquals(setOf("screens.list"), descriptors.filterValues { it.kind == OperationKind.Query }.keys)
+        assertEquals(
+            (descriptors.keys - "screens.list").associateWith { Retry.Never },
+            descriptors.filterValues { it.kind == OperationKind.Command }.mapValues { it.value.retry },
+        )
+        val errors = listOf(ScreenError.NoComputer("x"), ScreenError.NoAgent(AgentId("x")), ScreenError.NoSubscription, ScreenError.Conflict("x"), ScreenError.BrowserUnavailable, ScreenError.BrowserDisabled, ScreenError.BrowserManaged, ScreenError.NoTab("x"), ScreenError.Invalid("x"))
+        assertEquals(setOf(WireErrorCode.NotFound, WireErrorCode.Conflict, WireErrorCode.Unavailable, WireErrorCode.InvalidParams), errors.map { it.code }.toSet())
+        assertTrue(errors.all { it.code in ScreenError.descriptor.codes })
     }
 
     test("tasks and routines are declared in order, Device reads apart from management") {

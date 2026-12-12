@@ -51,18 +51,18 @@ val FrameDeliveryTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val connected = responses.receive()
                 assertTrue(connected.ok)
                 assertEquals("viewer", ProtocolJson.decodeFromJsonElement(ConnectResult.serializer(), connected.payload).deviceId)
-                requests.send(Frame.Request("watch", Api.ScreenWatch.name,
+                requests.send(Frame.Request("watch", ScreenOperations.Watch.name,
                     ProtocolJson.encodeToJsonElement(ScreenWatch.serializer(), ScreenWatch(ScreenRef("computer", "source")))))
                 assertTrue(responses.receive().ok)
                 repeat(3) { index ->
                     val frame = frames.receive()
-                    requests.send(Frame.Request("ack$index", Api.ScreenAck.name,
+                    requests.send(Frame.Request("ack$index", ScreenOperations.Ack.name,
                         ProtocolJson.encodeToJsonElement(ScreenFrameAck.serializer(), ScreenFrameAck(frame.subscription, frame.epoch, frame.sequence))))
                     assertTrue(responses.receive().ok)
                     assertFalse(closed.isCompleted)
                 }
                 val frame = frames.receive()
-                requests.send(Frame.Request("excess", Api.ScreenAck.name,
+                requests.send(Frame.Request("excess", ScreenOperations.Ack.name,
                     ProtocolJson.encodeToJsonElement(ScreenFrameAck.serializer(), ScreenFrameAck(frame.subscription, frame.epoch, frame.sequence))))
                 closed.await()
             }

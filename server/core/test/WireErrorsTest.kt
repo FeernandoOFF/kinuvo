@@ -26,6 +26,30 @@ import kinuvo.protocol.secret.SecretProviderStatus
 import kinuvo.protocol.secret.SecretRefusal
 import kinuvo.server.plugin.SecretProvider
 import kinuvo.server.plugin.SecretProviderRefused
+import kinuvo.protocol.browser.BrowserOwner
+import kinuvo.protocol.execution.AgentRegistration
+import kinuvo.protocol.execution.ExecutionConnection
+import kinuvo.protocol.execution.HarnessConnection
+import kinuvo.protocol.browser.BrowserCommand
+import kinuvo.protocol.browser.BrowserFrame
+import kinuvo.protocol.browser.BrowserTab
+import kinuvo.protocol.plugin.PluginDefinition
+import kinuvo.protocol.screen.ScreenCapabilities
+import kinuvo.protocol.screen.ScreenDelivery
+import kinuvo.protocol.screen.ScreenOpen
+import kinuvo.protocol.screen.ScreenSample
+import kinuvo.server.plugin.BrowserService
+import kinuvo.server.plugin.BrowserTabNotFound
+import kinuvo.server.plugin.ScreenGate
+import kinuvo.server.plugin.ScreenSource
+import kinuvo.server.plugin.ServerPlugin
+import kotlinx.coroutines.flow.emptyFlow
+import kinuvo.protocol.screen.ScreenControlRequest
+import kinuvo.protocol.screen.ScreenFrameAck
+import kinuvo.protocol.screen.ScreenInfo
+import kinuvo.protocol.screen.ScreenOperations
+import kinuvo.protocol.screen.ScreenRef
+import kinuvo.protocol.screen.ScreenWatch
 import kinuvo.protocol.board.CreateTaskParams
 import kinuvo.protocol.board.TaskOperations
 import kinuvo.protocol.board.TaskProviderRef
@@ -101,14 +125,40 @@ private class StoredSecretProvider : SecretProvider {
     }
 }
 
+private class BrowserOfTest : BrowserService {
+    private var check: suspend (BrowserOwner) -> Unit = {}
+    private val owner = BrowserOwner(AgentId("test"))
+    override fun authorize(check: suspend (BrowserOwner) -> Unit) { this.check = check }
+    override suspend fun owners() = listOf(owner)
+    override suspend fun tabs(owner: BrowserOwner): List<BrowserTab> { check(owner); return listOf(BrowserTab("live", AgentId("test"), "Page", "about:blank")) }
+    override suspend fun gate(owner: BrowserOwner, tabId: String) = when (tabId) {
+        "live" -> ScreenGate()
+        "broken" -> error("Plugin bug")
+        else -> throw BrowserTabNotFound(tabId)
+    }
+    override fun screen(owner: BrowserOwner, tabId: String) = object : ScreenSource {
+        override val ref = ScreenRef("browser", tabId, owner)
+        override val capabilities = ScreenCapabilities(ScreenDelivery.Continuous, setOf("tap"))
+        override fun frames(thumbnail: Boolean) = emptyFlow<ScreenSample>()
+    }
+    override fun openingGate(owner: BrowserOwner) = ScreenGate()
+    override suspend fun userCommand(command: BrowserCommand): BrowserFrame? { check(command.owner); return null }
+    override suspend fun command(command: BrowserCommand, user: Boolean): BrowserFrame? = null
+}
+
+private fun browserPlugin(browser: BrowserService) = object : ServerPlugin {
+    override val definition = PluginDefinition("test.wireerrorstest.browser", "Test")
+    override val browser = browser
+}
+
 private class WireErrorsTestFixture {
-    suspend fun answers(management: Boolean, routes: Routes = serverRoutes(), link: Boolean = false, fixture: RuntimeFixture = RuntimeFixture(), block: suspend (suspend (RequestType<*, *>, Any?) -> Frame.Response) -> Unit) {
+    suspend fun answers(management: Boolean, routes: Routes = serverRoutes(), link: Boolean = false, devices: List<ToolDevice> = emptyList(), fixture: RuntimeFixture = RuntimeFixture(), block: suspend (suspend (RequestType<*, *>, Any?) -> Frame.Response) -> Unit) {
         val requests = Channel<Frame>(Channel.UNLIMITED)
         val responses = Channel<Frame.Response>(Channel.UNLIMITED)
         val auth = object : PeerRegistry {
             override fun authenticate(device: String, token: String?, pairingCode: String?) = "token"
             override fun management(token: String) = management
-            override fun toolDevices() = emptyList<ToolDevice>()
+            override fun toolDevices() = devices
             override fun setTools(token: String, tools: Set<DeviceToolKind>) = "device"
         }
         val links = RemoteLinks()
@@ -225,6 +275,43 @@ val WireErrorsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     }
                     assertEquals(WireErrorReason.Management, ask(SecretOperations.Connect, ConnectSecretsParams("pass", "tok")).error?.reason)
                     assertTrue(provider.stored == "good", "a refused connect leaves the token alone")
+                }
+            }
+        }
+
+        test("declared screen errors reach the client with their code and message") {
+            with(it) {
+                val device = ToolDevice("source", "Computer", setOf(DeviceToolKind.Computer))
+                val computer = ScreenRef("computer", "source")
+                val browser = ScreenRef("browser", "tab", BrowserOwner(AgentId("test")))
+                answers(management = true, devices = listOf(device)) { ask ->
+                    assertEquals(WireError(WireErrorCode.NotFound, "No Computer 'nope'"), ask(ScreenOperations.Control, ScreenControlRequest(ScreenRef("computer", "nope"), 0, true)).error)
+                    assertEquals(WireError(WireErrorCode.NotFound, "No Computer 'nope'"), ask(ScreenOperations.Watch, ScreenWatch(ScreenRef("computer", "nope"))).error)
+                    assertEquals(WireError(WireErrorCode.NotFound, "Unknown Screen subscription"), ask(ScreenOperations.Ack, ScreenFrameAck("gone", "e", 1)).error)
+                    assertEquals(WireError(WireErrorCode.Conflict, "Screen control changed"), ask(ScreenOperations.Control, ScreenControlRequest(computer, 9, true)).error)
+                    assertEquals(WireError(WireErrorCode.Conflict, "Screen control changed"), ask(ScreenOperations.Control, ScreenControlRequest(computer, 9, false)).error)
+                    assertEquals(WireError(WireErrorCode.NotFound, "No agent 'nobody'"), ask(ScreenOperations.List, BrowserOwner(AgentId("nobody"))).error)
+                    assertEquals(WireError(WireErrorCode.Unavailable, "Browser is unavailable on this Server"), ask(ScreenOperations.List, BrowserOwner(AgentId("test"))).error)
+                    assertEquals(WireError(WireErrorCode.Unavailable, "Browser is unavailable on this Server"), ask(ScreenOperations.Control, ScreenControlRequest(browser, 0, true)).error)
+                    assertEquals(WireErrorCode.InvalidParams, ask(ScreenOperations.Control, ScreenControlRequest(ScreenRef("other", "x"), 0, true)).error?.code)
+                    assertTrue(ask(Api.SaveHarnessConnection, HarnessConnection("harness", "Harness", ExecutionConnection.Acp(listOf("agent")))).ok)
+                    val registered = ask(Api.RegisterExternalAgent, AgentRegistration(AgentId("managed"), "Managed", "harness", cwd = "/work", remoteAgentId = "test"))
+                    assertTrue(registered.ok, registered.error.toString())
+                    assertEquals(WireError(WireErrorCode.Unavailable, "Browser is managed by this Agent's harness and isn't available in Kinuvo"), ask(ScreenOperations.List, BrowserOwner(AgentId("managed"))).error)
+                }
+            }
+        }
+
+        test("a disabled Browser is unavailable and a closed tab is not found, other plugin failures are internal") {
+            with(it) {
+                val owner = BrowserOwner(AgentId("test"))
+                val runtime = RuntimeFixture(listOf(browserPlugin(BrowserOfTest())))
+                answers(management = true, fixture = runtime) { ask ->
+                    val disabled = WireError(WireErrorCode.Unavailable, "Browser is disabled for this Agent")
+                    assertEquals(disabled, ask(ScreenOperations.List, owner).error)
+                    assertEquals(disabled, ask(ScreenOperations.Open, ScreenOpen(owner)).error)
+                    assertEquals(WireError(WireErrorCode.NotFound, "No Browser tab 'gone'"), ask(ScreenOperations.Watch, ScreenWatch(ScreenRef("browser", "gone", owner))).error)
+                    assertEquals(WireErrorCode.Internal, ask(ScreenOperations.Watch, ScreenWatch(ScreenRef("browser", "broken", owner))).error?.code)
                 }
             }
         }

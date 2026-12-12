@@ -24,6 +24,7 @@ import kinuvo.plugins.browser.browserNavigationAllowed
 import kinuvo.plugins.browser.BrowserObservation
 import kinuvo.plugins.browser.browserDeadline
 import kinuvo.server.plugin.BrowserService
+import kinuvo.server.plugin.BrowserTabNotFound
 import kinuvo.server.plugin.ScreenGate
 import kinuvo.server.plugin.ScreenSource
 import kinuvo.protocol.browser.*
@@ -70,7 +71,7 @@ class AndroidBrowserRuntime(private val context: Context) : BrowserService {
     }
     private suspend fun tab(owner: BrowserOwner, id: String): Tab {
         validate(owner)
-        return requireNotNull(tabs[id]?.takeIf { it.owner == owner }) { "No Browser tab for this Agent" }
+        return tabs[id]?.takeIf { it.owner == owner } ?: throw BrowserTabNotFound(id)
     }
     override suspend fun owners(): List<BrowserOwner> = withContext(Dispatchers.Main.immediate) { tabs.values.map { it.owner }.distinct() }
     override suspend fun tabs(owner: BrowserOwner): List<BrowserTab> = withContext(Dispatchers.Main.immediate) {
@@ -131,7 +132,7 @@ class AndroidBrowserRuntime(private val context: Context) : BrowserService {
                         }
                     } else semantic(tab, command, previousRevision)
                     BrowserAction.Type -> {
-                        require(command.text.orEmpty().length <= 16_384) { "Not performed: text is too long" }
+                        require(command.text.orEmpty().length <= BrowserTextLimit) { "Not performed: text is too long" }
                         if (user) {
                             val connection = checkNotNull(tab.surface.view.onCreateInputConnection(EditorInfo())) { "Focus a text field first" }
                             check(connection.commitText(command.text.orEmpty(), 1)) { "This field did not accept text" }
