@@ -21,6 +21,7 @@ import kinuvo.testing.harness.*
 import ai.koog.prompt.streaming.StreamFrame
 import kinuvo.client.AuthException
 import kinuvo.client.KinuvoClient
+import kinuvo.client.KinuvoException
 import kinuvo.protocol.session.AgentEvent
 import kinuvo.protocol.approval.ApprovalDecision
 import kinuvo.server.store.AgentFiles
@@ -289,17 +290,19 @@ val ServerClientTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         client.connect()
 
                         val agentsChanged = async(start = CoroutineStart.UNDISPATCHED) { client.events(Api.AgentsChanged).first() }
-                        assertEquals(AgentInfo(AgentId("work"), "Work", "none"), client.call(Api.CreateAgent, CreateAgentParams(AgentId("work"), name = "Work", cloneFrom = AgentId("default"))))
+                        assertEquals(AgentInfo(AgentId("work"), "Work", "none"), client.call(AgentOperations.Create, CreateAgentParams(AgentId("work"), name = "Work", cloneFrom = AgentId("default"))))
                         assertEquals(listOf("default", "work"), agentsChanged.await().map { it.id.value })
-                        val details = client.call(Api.UpdateAgent, UpdateAgentParams(AgentId("work"), model = "gpt-x", tools = listOf("memory"), soul = "Be brief.", avatar = "Lilac Cloud", userNotes = "Name: Alex\nOccupation: Designer"))
+                        val details = client.call(AgentOperations.Update, UpdateAgentParams(AgentId("work"), model = "gpt-x", tools = listOf("memory"), soul = "Be brief.", avatar = "Lilac Cloud", userNotes = "Name: Alex\nOccupation: Designer"))
                         assertEquals(AgentSettings("gpt-x", "medium", "default", "none", tools = listOf("memory")), details.settings)
-                        assertEquals("Be brief.", client.call(Api.Agent, AgentRef(AgentId("work"))).soul)
-                        assertEquals("Lilac Cloud", client.call(Api.Agents, Unit).first { it.id.value == "work" }.avatar)
-                        assertEquals("Name: Alex\nOccupation: Designer", client.call(Api.Agent, AgentRef(AgentId("work"))).userNotes)
-                        assertTrue(client.call(Api.Agent, AgentRef(AgentId("work"))).identity.startsWith("# Work"))
-                        assertFailsWith<IllegalStateException> { client.call(Api.UpdateAgent, UpdateAgentParams(AgentId("work"), exec = "moon")) }
+                        assertEquals("Be brief.", client.call(AgentOperations.Get, AgentRef(AgentId("work"))).soul)
+                        assertEquals("Lilac Cloud", client.call(AgentOperations.List, Unit).first { it.id.value == "work" }.avatar)
+                        assertEquals("Name: Alex\nOccupation: Designer", client.call(AgentOperations.Get, AgentRef(AgentId("work"))).userNotes)
+                        assertTrue(client.call(AgentOperations.Get, AgentRef(AgentId("work"))).identity.startsWith("# Work"))
+                        assertEquals("This Server can't run a shell on 'moon'", assertFailsWith<KinuvoException.InvalidParams> { client.call(AgentOperations.Update, UpdateAgentParams(AgentId("work"), exec = "moon")) }.message)
+                        assertFailsWith<KinuvoException.InvalidParams> { client.call(AgentOperations.Create, CreateAgentParams(AgentId("Not Valid"))) }
+                        assertEquals("Agent 'work' already exists", assertFailsWith<KinuvoException.Conflict> { client.call(AgentOperations.Create, CreateAgentParams(AgentId("work"))) }.message)
                         val renamed = async(start = CoroutineStart.UNDISPATCHED) { client.events(Api.AgentsChanged).first() }
-                        client.call(Api.UpdateAgent, UpdateAgentParams(AgentId("work"), name = "Office"))
+                        client.call(AgentOperations.Update, UpdateAgentParams(AgentId("work"), name = "Office"))
                         assertEquals("Office", renamed.await().first { it.id.value == "work" }.name)
 
                         val skill = "---\nname: notes\ndescription: Take notes\n---\nWrite them down."
@@ -332,9 +335,9 @@ val ServerClientTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         // Without the Scheduler nothing would pick a "run now" up.
                         assertFailsWith<IllegalStateException> { client.call(RoutineOperations.Run, RoutineParams(AgentId("work"), routine.id)) }
 
-                        client.call(Api.DeleteAgent, AgentRef(AgentId("work")))
-                        assertEquals(listOf("default"), client.call(Api.Agents, Unit).map { it.id.value })
-                        assertFailsWith<IllegalStateException> { client.call(Api.DeleteAgent, AgentRef(AgentId("default"))) }
+                        client.call(AgentOperations.Delete, AgentRef(AgentId("work")))
+                        assertEquals(listOf("default"), client.call(AgentOperations.List, Unit).map { it.id.value })
+                        assertEquals("Can't delete the only Agent", assertFailsWith<KinuvoException.Conflict> { client.call(AgentOperations.Delete, AgentRef(AgentId("default"))) }.message)
                         client.close()
                     }
                 } finally {
@@ -357,7 +360,7 @@ val ServerClientTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         client.connect()
                         assertEquals("test-phone", server.auth.devices().single().name)
 
-                        val agents = client.call(Api.Agents, Unit)
+                        val agents = client.call(AgentOperations.List, Unit)
                         assertEquals(listOf("default"), agents.map { it.id.value })
 
                         val sessionId = client.newSession()

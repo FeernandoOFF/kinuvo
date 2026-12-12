@@ -185,7 +185,7 @@ val EmbeddedServerHostTest by testSuite(testConfig = TestConfig.testScope(false)
                     var server = EmbeddedServerHost.create(home, listOf(provider), modelSources = { listOf(provider) })
                     var client = client(server)
                     try {
-                        assertEquals("test", client.call(Api.Agent, AgentRef(AgentId("default"))).settings.provider)
+                        assertEquals("test", client.call(AgentOperations.Get, AgentRef(AgentId("default"))).settings.provider)
                         val id = client.call(Api.CreateSession, AgentRef(AgentId("default"))).id
                         val updates = run(client, id.value, "remember tea")
                         val entries = updates.filterIsInstance<SessionChange.Entry>().map { it.entry }

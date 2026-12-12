@@ -71,12 +71,12 @@ class ConfigRepository(internal val connection: ConnectedServer) : ServerBound {
     fun loadDetails(agentId: AgentId) = scope.launch {
         edit(agentId) { it }
         val revision = revise(agentId)
-        catching { call { it.call(Api.Agent, AgentRef(agentId)) } }.onSuccess { details ->
+        catching { call { it.call(AgentOperations.Get, AgentRef(agentId)) } }.onSuccess { details ->
             if (revisions[agentId] == revision) edit(agentId) { it.copy(details = details) }
         }
     }
 
-    suspend fun details(agentId: AgentId) = call { it.call(Api.Agent, AgentRef(agentId)) }
+    suspend fun details(agentId: AgentId) = call { it.call(AgentOperations.Get, AgentRef(agentId)) }
 
     private fun offered(providers: List<ProviderInfo>) = providers.filter { connection.offers(it.id) }
 
@@ -89,24 +89,24 @@ class ConfigRepository(internal val connection: ConnectedServer) : ServerBound {
         catalog.copy(providers = catalog.providers.filter { connection.offers(it.id) })
     }
 
-    suspend fun createAgent(params: CreateAgentParams) = call { it.call(Api.CreateAgent, params) }
+    suspend fun createAgent(params: CreateAgentParams) = call { it.call(AgentOperations.Create, params) }
 
     suspend fun updateAgent(params: UpdateAgentParams) = connection.run {
-        val details = call { it.call(Api.UpdateAgent, params) }
+        val details = call { it.call(AgentOperations.Update, params) }
         revise(params.agentId)
         edit(params.agentId) { it.copy(details = details) }
     }
 
-    suspend fun testExec(params: TestExecParams) = call { it.call(Api.TestExec, params) }
+    suspend fun testExec(params: TestExecParams) = call { it.call(AgentOperations.TestExec, params) }
 
-    suspend fun agents() = call { it.call(Api.Agents, Unit) }
+    suspend fun agents() = call { it.call(AgentOperations.List, Unit) }
     suspend fun imageModel() = call { it.call(ProviderOperations.ImageModel, Unit) }
     suspend fun saveImageModel(model: ProviderModelRef?) = call { it.call(ProviderOperations.SaveImageModel, model) }
-    suspend fun serverRules() = call { it.call(Api.ServerRules, Unit) }
-    suspend fun saveServerRules(rules: TrustRules) = call { it.call(Api.SaveServerRules, rules) }
+    suspend fun serverRules() = call { it.call(AgentOperations.ServerRules, Unit) }
+    suspend fun saveServerRules(rules: TrustRules) = call { it.call(AgentOperations.SaveServerRules, rules) }
 
     suspend fun deleteAgent(agentId: AgentId) = connection.run {
-        call { it.call(Api.DeleteAgent, AgentRef(agentId)) }
+        call { it.call(AgentOperations.Delete, AgentRef(agentId)) }
         state.update { it - agentId }
     }
 

@@ -1,5 +1,6 @@
 package kinuvo.cli
 
+import kinuvo.protocol.agent.AgentOperations
 import com.github.ajalt.clikt.command.CoreSuspendingCliktCommand
 import com.github.ajalt.clikt.core.CliktError
 import com.github.ajalt.clikt.core.Context
@@ -56,7 +57,7 @@ internal class Session(private val access: ServerAccess, private val agent: Stri
 }
 
 internal class Calls(val client: KinuvoClient, private val agent: String?) {
-    suspend fun agentId(): AgentId = agent?.let(::AgentId) ?: client.call(Api.Agents, Unit).firstOrNull()?.id ?: error("The Server has no Agents")
+    suspend fun agentId(): AgentId = agent?.let(::AgentId) ?: client.call(AgentOperations.List, Unit).firstOrNull()?.id ?: error("The Server has no Agents")
 }
 
 /** A command that talks to the Server. */
