@@ -51,7 +51,7 @@ internal suspend fun finishBrowserRequest(block: suspend () -> Unit) {
     }
 }
 
-class BrowserRuntime(private val home: File) : BrowserService {
+class BrowserRuntime(private val home: File, private val io: CoroutineDispatcher) : BrowserService {
     override fun availability(): CapabilityState = try {
         if (findChromium(fallback = { defaultBrowserSearchConfig().findChromeExecutable()?.toString() }) != null) CapabilityState()
         else CapabilityState.needsSetup("Install Chrome or Chromium on the Server, or set KINUVO_BROWSER_EXECUTABLE", "guides/browser-access/")
@@ -59,7 +59,7 @@ class BrowserRuntime(private val home: File) : BrowserService {
         CapabilityState.needsSetup(e.message ?: "Check KINUVO_BROWSER_EXECUTABLE", "guides/browser-access/")
     }
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(SupervisorJob() + io)
     private val mutex = Mutex()
     private var closed = false
     private var authorizeOwner: suspend (BrowserOwner) -> Unit = {}
@@ -187,7 +187,7 @@ class BrowserRuntime(private val home: File) : BrowserService {
         }
     }
 
-    private suspend fun reap(process: Process) = withContext(NonCancellable + Dispatchers.IO) {
+    private suspend fun reap(process: Process) = withContext(NonCancellable + io) {
         process.destroy()
         if (!process.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)) {
             process.destroyForcibly()
@@ -195,7 +195,7 @@ class BrowserRuntime(private val home: File) : BrowserService {
         }
     }
 
-    private suspend fun serving(port: Int) = withContext(Dispatchers.IO) {
+    private suspend fun serving(port: Int) = withContext(io) {
         runCatching {
             (URI("http://127.0.0.1:$port/json/version").toURL().openConnection() as HttpURLConnection).run {
                 connectTimeout = 2_000; readTimeout = 2_000
@@ -512,7 +512,7 @@ class BrowserRuntime(private val home: File) : BrowserService {
 
     private suspend fun stop(profile: Profile) {
         runCatching { profile.browser.stop() }
-        withContext(Dispatchers.IO) {
+        withContext(io) {
             if (!profile.process.waitFor(5, TimeUnit.SECONDS)) {
                 profile.process.destroy()
                 if (!profile.process.waitFor(5, TimeUnit.SECONDS)) profile.process.destroyForcibly()

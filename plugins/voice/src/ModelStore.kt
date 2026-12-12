@@ -6,9 +6,9 @@ import kinuvo.protocol.voice.*
 import kotlinx.coroutines.*
 import java.io.File
 
-class ModelStore(root: File, private val preferences: VoicePreferences) {
+class ModelStore(root: File, private val preferences: VoicePreferences, io: CoroutineDispatcher) {
     val models = serverVoiceModels
-    private val files = ModelFiles(root)
+    private val files = ModelFiles(root, io)
     var language: String
         get() = preferences.get("voice.language")?.takeIf { it in VOICE_LANGUAGES } ?: "en"
         set(value) { preferences.set("voice.language", value) }

@@ -15,6 +15,7 @@ import io.ktor.http.isSuccess
 import io.ktor.http.takeFrom
 import io.ktor.utils.io.readBuffer
 import kinuvo.protocol.surface.SurfaceImage
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withTimeout
 import kotlinx.io.readByteArray
 import kotlin.io.encoding.Base64
@@ -44,7 +45,7 @@ internal fun iosImageUrl(raw: String): Url {
     return url
 }
 
-internal actual suspend fun fetchSurfaceImage(url: String): SurfaceImage = withTimeout(15_000) {
+internal actual suspend fun fetchSurfaceImage(url: String, io: CoroutineDispatcher): SurfaceImage = withTimeout(15_000) {
     var next = iosImageUrl(url)
     repeat(6) {
         val response = imageHttp.get(next) {

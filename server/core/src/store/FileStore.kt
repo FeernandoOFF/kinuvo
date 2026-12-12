@@ -29,8 +29,8 @@ import kinuvo.protocol.approval.TrustRules
 import kinuvo.protocol.session.parseTaskPrompt
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.session.SessionId
+import kinuvo.sources.Sources
 import kotlinx.datetime.LocalDateTime
-import kotlinx.datetime.TimeZone
 import kotlinx.datetime.format.char
 import kotlinx.datetime.toInstant
 import kotlinx.datetime.toLocalDateTime
@@ -39,16 +39,14 @@ import kotlinx.io.files.SystemFileSystem
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
-import kotlin.random.Random
 import kotlin.time.Instant
-import kotlin.time.Clock
 
 /** `<home>/agents/<id>/` directories, Sessions as `sessions/<id>.jsonl`. */
 class FileStore(
     private val files: AgentFiles,
-    private val clock: () -> Long = { Clock.System.now().toEpochMilliseconds() },
-    private val random: Random = Random,
+    private val sources: Sources,
 ) : Store {
+    private fun clock() = sources.clock.now().toEpochMilliseconds()
     /** Session writes go one at a time, so a truncate can't drop an append and JSONL lines don't interleave. */
     private val lock = Mutex()
     private val json = Json { ignoreUnknownKeys = true; serializersModule = SessionEntryModule }
@@ -193,11 +191,11 @@ class FileStore(
     }
 
     override suspend fun createSession(agentId: AgentId, instructions: String, routine: RoutineRef?): SessionInfo {
-        val now = Instant.fromEpochMilliseconds(clock()).toLocalDateTime(TimeZone.currentSystemDefault())
+        val now = Instant.fromEpochMilliseconds(clock()).toLocalDateTime(sources.timeZone())
         val prefix = ID_FORMAT.format(now) + "-"
         val id = lock.withLock {
             sessionDirectory(agentId).createDirectories()
-            val id = generateSequence { prefix + random.nextInt(0x1000, 0xffff).toString(16) }.first { !taken(SessionId(it)) }
+            val id = generateSequence { prefix + sources.random.nextInt(0x1000, 0xffff).toString(16) }.first { !taken(SessionId(it)) }
             val started = SessionEntry.Started(instructions, routine, writtenAt = clock())
             writeAtomically(file(agentId, SessionId(id)), encode(listOf(started)))
             remember(file(agentId, SessionId(id)), Digest() + started)
@@ -295,7 +293,7 @@ class FileStore(
     private fun createdAt(sessionId: SessionId): Long? {
         if (!NATIVE_SESSION_ID.matches(sessionId.value)) return null
         return runCatching {
-            LocalDateTime.parse(sessionId.value.take(15), ID_FORMAT).toInstant(TimeZone.currentSystemDefault()).toEpochMilliseconds()
+            LocalDateTime.parse(sessionId.value.take(15), ID_FORMAT).toInstant(sources.timeZone()).toEpochMilliseconds()
         }.getOrNull()
     }
 

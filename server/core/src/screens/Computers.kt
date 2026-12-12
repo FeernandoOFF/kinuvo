@@ -59,6 +59,8 @@ import kotlinx.serialization.builtins.ListSerializer
 class Computers(
     private val log: SessionLog,
     private val questions: () -> Broker<Map<String, List<String>>?>,
+    private val clock: () -> Long,
+    private val dispatcher: CoroutineDispatcher,
 ) : ServerPlugin {
     override val definition = PluginDefinition("kinuvo.computer", "Computer")
     var browserService: () -> BrowserService? = { null }
@@ -70,7 +72,7 @@ class Computers(
     fun gate(id: String): ScreenGate = gates.block { it.getOrPut(id) { ScreenGate() } }
     private val locks = mutableMapOf<String, Mutex>()
     private val locksLock = Mutex()
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val watchLock = co.touchlab.stately.concurrency.Lock()
 
     /** [local] when the user took over on the Computer itself, which tells when they hand it back. */
@@ -108,7 +110,7 @@ class Computers(
         }
     }
 
-    private fun now() = Clock.System.now().toEpochMilliseconds()
+    private fun now() = clock()
 
     private fun info(computer: Computer): ComputerInfo {
         val c = controls.value[computer.id] ?: Control()

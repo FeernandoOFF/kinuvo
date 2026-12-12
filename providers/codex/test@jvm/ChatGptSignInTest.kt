@@ -1,5 +1,7 @@
 package kinuvo.providers.codex
 
+import kinuvo.sources.system
+import kinuvo.sources.Sources
 import kinuvo.providers.codex.ChatGptSignInTestFixture.Store
 
 import de.infix.testBalloon.framework.core.testSuite
@@ -40,7 +42,7 @@ private class ChatGptSignInTestFixture {
     var tokenError: String? = null
     val forms = mutableListOf<Parameters>()
     val store = Store()
-    val auth = CodexAuth(store, HttpClient(MockEngine { req ->
+    val auth = CodexAuth(Sources.system(), store, HttpClient(MockEngine { req ->
         when (req.url.encodedPath) {
             "/.well-known/openid-configuration" -> respond("""{"issuer":"https://auth.openai.com","jwks_uri":"https://auth.openai.com/keys","revocation_endpoint":"https://auth.openai.com/revoke"}""")
             "/revoke" -> respond("")

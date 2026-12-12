@@ -82,7 +82,7 @@ internal class ServerAssembly(
         }
     }
     val screenBudget = ScreenBudget()
-    val runs = Runs(harness.log, scope, nativeFactory, runObservers)
+    val runs = Runs(harness.log, scope, nativeFactory, harness.sources.ids, runObservers)
     val devicePush = devicePush(auth, harness.serverId)
     val notifications = Notifications(harness, scope, runs::routine, { external.registrationOrArchived(AgentId(it))?.name }, devicePush)
     val workflows: Workflows = Workflows(harness, runs, scope, { hub.broadcast(Api.WorkflowsChanged, it) }, { hub.broadcast(Api.WorkflowRunChanged, it) }, stopSession = { dispatch.stop(it) }, wakeScheduler = { scheduler.wakeUp() }).also { harness.workflows = it }

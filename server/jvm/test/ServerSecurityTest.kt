@@ -1,5 +1,7 @@
 package kinuvo.server.jvm
 
+import kinuvo.testing.testNow
+
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -53,7 +55,7 @@ val ServerSecurityTest by testSuite(testConfig = TestConfig.testScope(false)) {
         test("rotation does not expose an invalid credential to concurrent validation") {
             with(it) {
                 val home = temporaryDirectories.create("rotation-security")
-                val auth = DeviceAuth(Path(home.resolve("devices.json").toString()))
+                val auth = DeviceAuth(Path(home.resolve("devices.json").toString())) { testNow() }
                 val token = assertNotNull(auth.authenticate("owner", null, auth.currentPairingCode()))
                 val invalidated = CompletableDeferred<String>()
                 val release = java.util.concurrent.CountDownLatch(1)

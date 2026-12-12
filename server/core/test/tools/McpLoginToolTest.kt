@@ -76,7 +76,7 @@ private class McpLoginToolTestFixture {
         val runs = Runs(harness.log, CoroutineScope(EmptyCoroutineContext), object : ExecutionFactory {
             override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope) =
                 error("Not used")
-        })
+        }, harness.sources.ids)
         val admin = Admin(harness, runs) {}
         harness.agentManagement = AgentManagement(harness, admin)
         val management = harness.agentManagement!!

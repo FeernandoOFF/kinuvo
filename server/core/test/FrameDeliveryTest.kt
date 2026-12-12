@@ -14,6 +14,8 @@ import kinuvo.protocol.screen.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.receiveAsFlow
+import kinuvo.sources.Sources
+import kinuvo.sources.system
 import kotlin.test.*
 
 val FrameDeliveryTest by testSuite(testConfig = TestConfig.testScope(false)) {
@@ -27,7 +29,7 @@ val FrameDeliveryTest by testSuite(testConfig = TestConfig.testScope(false)) {
             override fun toolDevices() = listOf(ToolDevice("source", "Computer", setOf(DeviceToolKind.Computer)))
             override fun setTools(token: String, tools: Set<DeviceToolKind>) = "viewer"
         }
-        val harness = RuntimeFixture().runtime()
+        val harness = RuntimeFixture(sources = Sources.system()).runtime()
         val runtime = ServerRuntime(harness, auth, serverRoutes(), security = ConnectionSecurity(messagesPerMinute = 2, screenAcksPerMinute = 3))
         harness.computers.connect("source") { ComputerResult(DeviceToolStatus.Ready,
             screen = ComputerScreen("capture", 10, 10, screenshot = "image")) }

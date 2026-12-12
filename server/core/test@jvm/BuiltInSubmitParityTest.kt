@@ -1,5 +1,6 @@
 package kinuvo.server
 
+import kinuvo.testing.fixedSources
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
 import de.infix.testBalloon.framework.core.testSuite
@@ -58,6 +59,7 @@ private suspend fun TestScope.start(scenario: Scenario, ported: Boolean, lane: H
     val service = ToolService(emptyList())
     val hostCalls = intArrayOf(0)
     val host = object : NativeHarnessHost {
+        override val sources = fixedSources()
         override suspend fun run(agentId: AgentId, sessionId: SessionId, input: ExecutionInput): NativeRun {
             hostCalls[0]++
             if (scenario.setupSuspends) awaitCancellation()

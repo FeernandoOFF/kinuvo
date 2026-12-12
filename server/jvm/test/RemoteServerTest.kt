@@ -1,5 +1,7 @@
 package kinuvo.server.jvm
 
+import kinuvo.sources.system
+import kinuvo.sources.Sources
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -24,12 +26,14 @@ import kotlinx.io.files.Path
 import kotlin.test.*
 import kinuvo.server.providers.ModelProviders
 
+private val systemSources = Sources.system()
+
 private class RemoteServerTestFixture {
     val temporaryDirectories = TemporaryDirectories()
 
     fun deleteTemporaryDirectories() = temporaryDirectories.close()
 
-    fun sourceHost(dir: java.io.File) = JvmServerHost(JvmAgentRuntime(home = Path(dir.resolve("source").path), providers = ModelProviders.of(CodexProvider(CodexAuth(PrivateFile(Path(dir.path, "none.json"))))), modelFactory = { scriptedModel { _, _ -> flowOf(StreamFrame.TextDelta("remote native reply"), StreamFrame.End()) } }))
+    fun sourceHost(dir: java.io.File) = JvmServerHost(JvmAgentRuntime(home = Path(dir.resolve("source").path), providers = ModelProviders.of(CodexProvider(CodexAuth(systemSources, PrivateFile(Path(dir.path, "none.json"))))), modelFactory = { scriptedModel { _, _ -> flowOf(StreamFrame.TextDelta("remote native reply"), StreamFrame.End()) } }, sources = systemSources))
 
     suspend fun resumeFixture(revoke: Boolean) {
         val dir = temporaryDirectories.create("kinuvo-remote-resume-test").toFile()
@@ -103,7 +107,7 @@ val RemoteServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         elif r.get('id') in ['p','q']: emit({'jsonrpc':'2.0','method':'session/update','params':{'sessionId':'external','update':{'sessionUpdate':'state_update','state':'idle','stopReason':'end_turn'}}})
                         elif m=='session/cancel': emit({'jsonrpc':'2.0','method':'session/update','params':{'sessionId':'external','update':{'sessionUpdate':'state_update','state':'idle','stopReason':'cancelled'}}})
                 """.trimIndent())
-                val source = JvmServerHost(JvmAgentRuntime(home = Path(dir.resolve("source").path), providers = ModelProviders.of(CodexProvider(CodexAuth(PrivateFile(Path(dir.path, "none.json"))))), modelFactory = { scriptedModel { _, _ -> flowOf(StreamFrame.TextDelta("remote native reply"), StreamFrame.End()) } }))
+                val source = JvmServerHost(JvmAgentRuntime(home = Path(dir.resolve("source").path), providers = ModelProviders.of(CodexProvider(CodexAuth(systemSources, PrivateFile(Path(dir.path, "none.json"))))), modelFactory = { scriptedModel { _, _ -> flowOf(StreamFrame.TextDelta("remote native reply"), StreamFrame.End()) } }, sources = systemSources))
                 val local = JvmServerHost(JvmAgentRuntime(home = Path(dir.resolve("local").path)))
                 val clients = mutableListOf<KinuvoClient>()
                 suspend fun manager(server: JvmServerHost, port: Int): KinuvoClient = KinuvoClient("ws://127.0.0.1:$port/ws", "manager", pairingCode = server.auth.pairing(false, true)!!.code).also { clients.add(it); it.connect() }

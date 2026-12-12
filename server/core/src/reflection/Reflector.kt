@@ -7,7 +7,6 @@ import kinuvo.protocol.session.SessionEntry
 import kinuvo.protocol.session.AgentEvent
 import kinuvo.protocol.reflection.ReflectionResult
 import kinuvo.protocol.session.SessionId
-import kotlin.time.Clock
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -67,7 +66,7 @@ class Reflector(
         } finally {
             withContext(NonCancellable) {
                 val safe = result.copy(error = result.error?.let { harness.secrets.redact(it) })
-                harness.log.append(agent.id, sessionId, SessionEntry.Reflection(id, Clock.System.now().toEpochMilliseconds(), safe))
+                harness.log.append(agent.id, sessionId, SessionEntry.Reflection(id, harness.sources.clock.now().toEpochMilliseconds(), safe))
                 if (result.error == null || result.total > 0 || result.proposals.isNotEmpty()) {
                     harness.reflectionProgress.save(done + (sessionId to entries.size))
                 }

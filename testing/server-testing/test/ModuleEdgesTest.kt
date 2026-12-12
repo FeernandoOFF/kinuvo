@@ -27,7 +27,7 @@ private class ModuleEdgesTestFixture {
     val rules = listOf(
         Rule("protocol", emptyList(), harnessTests),
         Rule("client/*", listOf("protocol", "client/*", "libs/diagnostics"), harnessTests),
-        Rule("harness/api", listOf("protocol"), harnessTests),
+        Rule("harness/api", listOf("protocol", "libs/sources"), harnessTests),
         Rule("harness/builtin", listOf("harness/api", "protocol"), harnessTests),
         Rule("harness/acp", listOf("harness/api", "protocol"), harnessTests),
         Rule("harness/remote", listOf("harness/api", "protocol", "client/sdk"), serverTests),
@@ -40,6 +40,7 @@ private class ModuleEdgesTestFixture {
         Rule("gateways/kinuvo-mcp", listOf("server/core", "harness/api", "protocol"), serverTests + "harness/acp"),
         Rule("gateways/*", listOf("client/sdk", "harness/api", "protocol"), serverTests),
         Rule("libs/diagnostics", emptyList(), harnessTests),
+        Rule("libs/sources", emptyList(), harnessTests),
         Rule("libs/tailcat", listOf("client/sdk", "server/plugin-api", "protocol"), serverTests + "server/core"),
         Rule("server/jvm", hostTo, serverTests),
         Rule("server/embedded", hostTo, serverTests),
@@ -166,8 +167,8 @@ val ModuleEdgesTest by testSuite(testConfig = TestConfig.testScope(false)) {
         test("built in harness is standalone") {
             with(it) {
                 for (module in listOf("harness/api", "harness/builtin")) {
-                    val reached = closure(module).filter { it != "protocol" && !it.startsWith("harness/") }
-                    assertEquals(emptyList(), reached, "$module reaches modules outside harness/ and protocol")
+                    val reached = closure(module).filter { it != "protocol" && it != "libs/sources" && !it.startsWith("harness/") }
+                    assertEquals(emptyList(), reached, "$module reaches modules outside harness/, protocol and libs/sources")
                 }
             }
         }

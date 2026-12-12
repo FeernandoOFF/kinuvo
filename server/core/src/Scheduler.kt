@@ -23,7 +23,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlin.time.Clock
 
 private val log = KotlinLogging.logger("kinuvo.scheduler")
 
@@ -39,7 +38,7 @@ class Scheduler(
     private val runs: Runs,
     private val scope: CoroutineScope,
     private val onRan: (RoutineRan) -> Unit = {},
-    private val clock: () -> Long = { Clock.System.now().toEpochMilliseconds() },
+    private val clock: () -> Long = { harness.sources.clock.now().toEpochMilliseconds() },
     private val workflowTick: suspend () -> Long? = { null },
 ) {
     private val wake = Channel<Unit>(Channel.CONFLATED)

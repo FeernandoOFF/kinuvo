@@ -9,30 +9,34 @@ import java.nio.file.Files
 import kinuvo.protocol.computer.ComputerRequest
 import kinuvo.protocol.device.*
 import kotlinx.coroutines.*
+import kinuvo.sources.Sources
+import kinuvo.sources.system
 import kotlin.test.*
+
+private val io = Sources.system().dispatchers.io
 
 val CuaDownloadTest by testSuite(testConfig = TestConfig.testScope(false)) {
     test("assets") {
         val home = File("unused")
         for (platform in listOf(Platform.MacOS, Platform.Windows, Platform.Linux)) for (arch in listOf(Arch.X64, Arch.Arm64)) {
-            val engine = assertNotNull(cuaDriverEngine(home, platform, arch))
+            val engine = assertNotNull(cuaDriverEngine(home, io, platform, arch))
             val target = when (platform) { Platform.MacOS -> "darwin-universal"; Platform.Windows -> "windows"; else -> "linux" }
             assertTrue(engine.download.files.single().url.contains(target))
             if (platform != Platform.MacOS) assertTrue(engine.download.id.endsWith(if (arch == Arch.X64) "x86_64" else "arm64"))
         }
-        assertNull(cuaDriverEngine(home, Platform.Android, Arch.Arm64))
-        assertNull(cuaDriverEngine(home, Platform.Windows, Arch.Unknown))
+        assertNull(cuaDriverEngine(home, io, Platform.Android, Arch.Arm64))
+        assertNull(cuaDriverEngine(home, io, Platform.Windows, Arch.Unknown))
     }
 
     test("discovery wins") {
-        val source = CuaDriverDownload(File("unused"), discover = { "installed" }, download = { error("must not download") })
+        val source = CuaDriverDownload(File("unused"), io, discover = { "installed" }, download = { error("must not download") })
         try { assertEquals("installed", source.resolve()) } finally { source.close() }
     }
 
     test("downloading and failure") {
         val gate = CompletableDeferred<Unit>()
         var calls = 0
-        val source = CuaDriverDownload(File("unused"), discover = { null }, download = { calls++; gate.await(); error("offline") })
+        val source = CuaDriverDownload(File("unused"), io, discover = { null }, download = { calls++; gate.await(); error("offline") })
         val computer = DesktopComputer(source, null)
         try {
             assertTrue(computer.ready)
@@ -53,8 +57,8 @@ val CuaDownloadTest by testSuite(testConfig = TestConfig.testScope(false)) {
     test("downloaded mac driver") {
         if (currentPlatform != Platform.MacOS || System.getenv("KINUVO_CUA_DOWNLOAD_TEST") != "1") return@test
         val home = Files.createTempDirectory("kinuvo-cua-download-").toFile()
-        val engine = assertNotNull(cuaDriverEngine(home))
-        val source = CuaDriverDownload(home, discover = { null }, engine = engine, grant = {})
+        val engine = assertNotNull(cuaDriverEngine(home, io))
+        val source = CuaDriverDownload(home, io, discover = { null }, engine = engine, grant = {})
         try {
             assertNull(source.resolve())
             val path = withTimeout(300_000) {

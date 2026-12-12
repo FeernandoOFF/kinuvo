@@ -19,14 +19,13 @@ import kotlinx.serialization.json.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlin.io.encoding.Base64
-import kotlin.time.Clock
-import kotlin.uuid.Uuid
+import kinuvo.sources.Sources
 
 /** State and PKCE remain on the Server; only the browser callback travels back from the Device. */
-internal class ChatGptSignIn(private val store: Keychain, private val http: HttpClient, private val issuer: String) {
+internal class ChatGptSignIn(private val store: Keychain, private val http: HttpClient, private val issuer: String, private val sources: Sources) {
     private data class Pending(val redirect: String, val verifier: String, val nonce: String, val client: String?, val subject: String?, val workspace: String?, val expires: Long)
     private val pending = mutableMapOf<String, Pending>()
-    private val now get() = Clock.System.now().epochSeconds
+    private val now get() = sources.clock.now().epochSeconds
 
     suspend fun root() = store.read()?.let { Json.parseToJsonElement(it).jsonObject } ?: JsonObject(emptyMap())
     suspend fun credentials() = root()["siwc"] as? JsonObject
@@ -37,7 +36,7 @@ internal class ChatGptSignIn(private val store: Keychain, private val http: Http
     suspend fun begin(redirect: String, anotherAccount: Boolean = false, requestConsent: Boolean = false): String {
         require(Regex("http://127\\.0\\.0\\.1:[0-9]+/auth/callback").matches(redirect) && Url(redirect).port in 1..65535) { "Sign-in requires a 127.0.0.1 loopback redirect at /auth/callback" }
         val root = root()
-        val host = root.str("ext_agent_host_id") ?: "urn:uuid:${Uuid.random()}".also {
+        val host = root.str("ext_agent_host_id") ?: "urn:uuid:${sources.ids.next()}".also {
             save(JsonObject(root + ("ext_agent_host_id" to JsonPrimitive(it))))
         }
         val saved = if (anotherAccount) null else root["siwc"] as? JsonObject

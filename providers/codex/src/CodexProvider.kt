@@ -17,7 +17,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kinuvo.protocol.plugin.PluginDefinition
 
 /** Builds Codex-backed [AgentModel]s sharing one authenticated client; [usage] tracks plan usage. */
-class CodexProvider(override val auth: CodexAuth = CodexAuth(), private val attachments: ((Attachment) -> ByteArray)? = null) : ModelSource, ProviderAdmin, ProviderPlugin {
+class CodexProvider(override val auth: CodexAuth, private val attachments: ((Attachment) -> ByteArray)? = null) : ModelSource, ProviderAdmin, ProviderPlugin {
     override val definition = PluginDefinition("kinuvo.codex", "ChatGPT / Codex")
     private val _usage = MutableStateFlow<Usage?>(null)
     private val executor = lazy { koogExecutor(codexLLMClient(auth, _usage)) }

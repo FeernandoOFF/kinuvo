@@ -1,5 +1,7 @@
 package kinuvo.server.jvm
 
+import kinuvo.sources.system
+import kinuvo.sources.Sources
 import kinuvo.plugins.anytype.AnytypePlugin
 import kinuvo.plugins.apple.ApplePlugin
 import kinuvo.plugins.apple.loadAppleSystem
@@ -35,20 +37,20 @@ import kinuvo.server.providers.plus
 import kinuvo.harness.builtin.plugin.ModelSource
 
 /** The model providers a JVM host offers. */
-fun jvmProviders(files: AgentFiles, secrets: Secrets = Secrets(), installed: (ServerPlugin) -> Unit = {}): ModelProviders<ModelSource> {
+fun jvmProviders(files: AgentFiles, sources: Sources, secrets: Secrets = Secrets(), installed: (ServerPlugin) -> Unit = {}): ModelProviders<ModelSource> {
     val attachments = FileAttachments(Path(files.home, "attachments"))::bytes
     val keys = ProviderKeys(files, secrets) { Keychain.system("kinuvo", it) }
-    val providers = sharedProviders(files, keys, CodexAuth(browserStore = PrivateFile(Path(files.home, "chatgpt-auth.json"))), attachments) +
-        (fmProvider()?.let { ModelProviders.of(it) } ?: ModelProviders()) + ModelProviders.of(LiteRtProvider(File(files.home.toString())))
+    val providers = sharedProviders(files, keys, CodexAuth(sources, browserStore = PrivateFile(Path(files.home, "chatgpt-auth.json"))), attachments) +
+        (fmProvider(sources.dispatchers.io)?.let { ModelProviders.of(it) } ?: ModelProviders()) + ModelProviders.of(LiteRtProvider(File(files.home.toString()), sources.dispatchers.io))
     return providers.also { it.plugins.forEach(installed) }
 }
 
 /** What a JVM host (desktop, the `kinuvo` command) runs with. */
-fun jvmPlugins(files: AgentFiles, secrets: Secrets, providers: ModelProviders<ModelSource> = jvmProviders(files, secrets), installed: (ServerPlugin) -> Unit = {}): List<ServerPlugin> =
+fun jvmPlugins(files: AgentFiles, sources: Sources, secrets: Secrets, providers: ModelProviders<ModelSource> = jvmProviders(files, sources, secrets), installed: (ServerPlugin) -> Unit = {}): List<ServerPlugin> =
     providers.plugins.onEach(installed) + listOf(
-        { BrowserPlugin(File(files.home.toString(), "browser")) },
-        { ExecPlugin(files, secrets) }, { McpPlugin(files, secrets, Keychain.system("kinuvo", "mcp-oauth")) }, { ApplePlugin(loadAppleSystem()) }, { TodoistPlugin() }, { CalDavPlugin() },
-        { AnytypePlugin(files, secrets) }, { FirecrawlPlugin() }, { NtfyPlugin() }, { ExecutorPlugin() }, { DownloadedVoice(File(files.home.toString())) },
+        { BrowserPlugin(File(files.home.toString(), "browser"), sources.dispatchers.io) },
+        { ExecPlugin(files, sources, secrets) }, { McpPlugin(files, sources, secrets, Keychain.system("kinuvo", "mcp-oauth")) }, { ApplePlugin(loadAppleSystem(), sources.dispatchers.io) }, { TodoistPlugin(sources) }, { CalDavPlugin(sources) },
+        { AnytypePlugin(files, secrets) }, { FirecrawlPlugin() }, { NtfyPlugin() }, { ExecutorPlugin(sources) }, { DownloadedVoice(File(files.home.toString()), sources) },
     ).map { it().also(installed) }
 
 /** The password managers Secret references can point into. */

@@ -1,5 +1,6 @@
 package kinuvo.plugins.todoist
 
+import kinuvo.sources.Sources
 import kinuvo.server.plugin.ServerPlugin
 import kinuvo.server.plugin.PluginHost
 import kinuvo.server.plugin.ProviderTask
@@ -28,14 +29,14 @@ import kotlinx.serialization.json.put
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
 
-class TodoistPlugin : ServerPlugin {
+class TodoistPlugin(sources: Sources) : ServerPlugin {
     override val definition = PluginDefinition("kinuvo.todoist", "Todoist")
-    override val taskProviders = listOf(TodoistProvider)
+    override val taskProviders = listOf(TodoistProvider(sources.clock))
     override val manifest get() = super.manifest.copy(discoversTools = false)
 }
 
-object TodoistProvider : TaskProvider {
-    const val DEFAULT_URL = "https://api.todoist.com"
+class TodoistProvider(private val clock: Clock) : TaskProvider {
+    companion object { const val DEFAULT_URL = "https://api.todoist.com" }
     override val id = "todoist"
     override val name = "Todoist"
     override val settings = SettingsSchema(listOf(
@@ -43,11 +44,11 @@ object TodoistProvider : TaskProvider {
         SettingsField("url", "API URL", SettingsFieldType.Url, "Only to reach Todoist through a proxy.", defaultValue = DEFAULT_URL),
     ))
     override val hostAccess = PluginAccess(network = setOf("url"), secrets = setOf("token"))
-    override fun configured(options: Map<String, String>, host: PluginHost) = Todoist(host)
+    override fun configured(options: Map<String, String>, host: PluginHost) = Todoist(host, clock)
 }
 
 /** The user's Todoist through host-bound HTTP and API token; projects are lists. */
-class Todoist(private val host: PluginHost, private val clock: Clock = Clock.System) : TaskApp {
+class Todoist(private val host: PluginHost, private val clock: Clock) : TaskApp {
     override suspend fun lists() = pages(listOf("projects")).map { TaskList(it.text("id"), it.text("name")) }
 
     override suspend fun tasks(listId: String, includeDone: Boolean): List<ProviderTask> {

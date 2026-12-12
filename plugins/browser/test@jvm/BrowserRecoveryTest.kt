@@ -1,5 +1,7 @@
 package kinuvo.plugins.browser
 
+import kinuvo.sources.system
+import kinuvo.sources.Sources
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -40,7 +42,7 @@ val BrowserRecoveryTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
         test("failed explicit navigation includes chrome error") {
             with(it) {
-                val runtime = BrowserRuntime(directories.create("browser-error-").toFile())
+                val runtime = BrowserRuntime(directories.create("browser-error-").toFile(), Sources.system().dispatchers.io)
                 val owner = BrowserOwner(AgentId("error"))
                 val port = ServerSocket(0).use { it.localPort }
                 try {
@@ -56,7 +58,7 @@ val BrowserRecoveryTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
         test("blank tab opens and lists") {
             with(it) {
-                val runtime = BrowserRuntime(directories.create("browser-blank-").toFile())
+                val runtime = BrowserRuntime(directories.create("browser-blank-").toFile(), Sources.system().dispatchers.io)
                 val owner = BrowserOwner(AgentId("blank"))
                 try {
                     withTimeout(45_000) {
@@ -73,7 +75,7 @@ val BrowserRecoveryTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val home = directories.create("browser-recovery-").toFile()
                 val port = ServerSocket(0).use { it.localPort }
                 File(home, "kdriver-tabs.json").writeText("""[{"id":"offline","owner":{"agentId":"recovery"},"url":"http://127.0.0.1:$port","control":{}}]""")
-                var runtime = BrowserRuntime(home)
+                var runtime = BrowserRuntime(home, Sources.system().dispatchers.io)
                 val owner = BrowserOwner(AgentId("recovery"))
                 try {
                     withTimeout(45_000) {
@@ -86,7 +88,7 @@ val BrowserRecoveryTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         runtime.close()
                         val saved = Json.parseToJsonElement(File(home, "kdriver-tabs.json").readText()).jsonArray
                         assertEquals("http://127.0.0.1:$port", saved.first().jsonObject["url"]!!.jsonPrimitive.content.trimEnd('/'))
-                        runtime = BrowserRuntime(home)
+                        runtime = BrowserRuntime(home, Sources.system().dispatchers.io)
                         assertEquals(2, runtime.tabs(owner).size)
                     }
                 } finally { runtime.close() }

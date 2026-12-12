@@ -36,7 +36,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.*
 import io.ktor.http.ParametersBuilder
-import kotlin.time.Clock
 
 private val log = KotlinLogging.logger("kinuvo.mcp.auth")
 
@@ -52,12 +51,12 @@ class McpAuthRequired(val server: String, scope: String? = null) : McpSignInRequ
  */
 class McpAuth(
     val signIns: McpSignInStore,
+    private val now: () -> Long,
     private val http: HttpClient = HttpClient {
         // Discovered URLs are checked before use; a redirect would skip that.
         followRedirects = false
         install(HttpTimeout) { requestTimeoutMillis = 30_000 }
     },
-    private val now: () -> Long = { Clock.System.now().epochSeconds },
 ) : AutoCloseable {
     /** [secretPost] sends the secret in the form (`client_secret_post`) instead of Basic auth. */
     private class Client(val id: String, val secret: String?, val secretPost: Boolean = false)

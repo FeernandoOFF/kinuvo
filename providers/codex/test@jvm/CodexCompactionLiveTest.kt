@@ -1,5 +1,9 @@
 package kinuvo.providers.codex
 
+import kinuvo.sources.system
+import kinuvo.sources.Sources
+import kinuvo.testing.fixedSources
+
 import kinuvo.testing.onlyIfEnv
 
 import de.infix.testBalloon.framework.core.testSuite
@@ -31,10 +35,10 @@ val CodexCompactionLiveTest by testSuite(testConfig = TestConfig.testScope(false
         test("compacts and keeps facts") {
             with(it) {
 
-                val store = FileStore(AgentFiles(Path(temporaryDirectories.create("harness-test").toFile().path)))
+                val store = FileStore(AgentFiles(Path(temporaryDirectories.create("harness-test").toFile().path)), fixedSources())
                 val base = store.agents().single()
                 val agent = base.copy(config = base.config.copy(reasoning = "low", compactAtTokens = 500))
-                val runner = AgentRun(agent, store, CodexProvider().model(agent.config), emptyList())
+                val runner = AgentRun(agent, store, CodexProvider(CodexAuth(Sources.system())).model(agent.config), emptyList())
                 val session = store.createSession(agent.id, "You are terse.")
                 runBlocking {
                     runner.run(session.id, "My project codename is BLUEFIN. Just say ok.").toList()

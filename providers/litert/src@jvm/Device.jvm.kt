@@ -1,5 +1,6 @@
 package kinuvo.providers.litert
 
+import kotlinx.coroutines.CoroutineDispatcher
 import kinuvo.protocol.device.Arch
 import kinuvo.protocol.device.Platform
 import kinuvo.protocol.device.currentArch
@@ -20,8 +21,8 @@ internal actual fun unsupportedReason(): String? {
     return if (supported) null else "On-device models need an Apple silicon Mac, or 64-bit Windows or Linux"
 }
 
-internal actual fun nativeEngine(home: File): NativeEngine = object : NativeEngine {
-    private val engine by lazy { if (unsupportedReason() == null) liteRtEngine(home) else null }
+internal actual fun nativeEngine(home: File, io: CoroutineDispatcher): NativeEngine = object : NativeEngine {
+    private val engine by lazy { if (unsupportedReason() == null) liteRtEngine(home, io) else null }
     override val bytes get() = engine?.download?.bytes ?: 0L
     override val installed get() = engine?.installed == true
     override suspend fun ensure(progress: (Long) -> Unit) = requireNotNull(engine) { unsupportedReason().orEmpty() }.ensure(progress)

@@ -1,5 +1,9 @@
 package kinuvo.server.knowledge
 
+import kinuvo.testing.testClock
+
+import kinuvo.testing.testToday
+
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -24,8 +28,8 @@ private class ReflectionLearningTestFixture {
     val home = TestHome()
     var conventions = "Keep project Notes."
     val knowledge = Knowledge({ MarkdownKnowledgeSource(Path(home.files.home, "vault")) }, FileKnowledgeChangeLog(home.files.knowledgeChanges),
-        conventions = { conventions }, updateConventions = { _, _, content -> conventions = content })
-    val reflection = Reflection(knowledge, home.docs, home.skills)
+        conventions = { conventions }, updateConventions = { _, _, content -> conventions = content }, clock = testClock)
+    val reflection = Reflection(knowledge, home.docs, home.skills) { testToday() }
     fun args(value: String) = Json.parseToJsonElement(value).jsonObject
     fun proposal() = ReflectionProposal("p", "knowledge", args("""{"action":"create","type":"place","title":"Dublin"}"""),
         "A place", "User mentioned Dublin", scope = knowledge.scope())

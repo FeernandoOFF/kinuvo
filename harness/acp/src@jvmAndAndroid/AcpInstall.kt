@@ -23,7 +23,7 @@ internal fun locateOnPath(binary: String, path: String? = System.getenv("PATH"),
  * Runs [argv] and keeps the tail of its output. On timeout or cancellation the process and its descendants are killed;
  * a reader still blocked after that is abandoned rather than awaited.
  */
-internal suspend fun runInstall(argv: List<String>, timeoutMillis: Long): HarnessInstallResult {
+internal suspend fun runInstall(argv: List<String>, timeoutMillis: Long, io: CoroutineDispatcher): HarnessInstallResult {
     // Started without suspending, so no cancellation can land between start() and the cleanup below.
     val process = try { ProcessBuilder(argv).redirectErrorStream(true).start() }
     catch (e: IOException) { return HarnessInstallResult(false, e.message ?: "Could not start the installer") }
@@ -44,9 +44,9 @@ internal suspend fun runInstall(argv: List<String>, timeoutMillis: Long): Harnes
     var code: Int? = null
     try {
         currentCoroutineContext().ensureActive()
-        code = withTimeoutOrNull(timeoutMillis) { runInterruptible(Dispatchers.IO) { process.waitFor() } }
+        code = withTimeoutOrNull(timeoutMillis) { runInterruptible(io) { process.waitFor() } }
     } finally {
-        withContext(NonCancellable + Dispatchers.IO) {
+        withContext(NonCancellable + io) {
             if (process.isAlive) killTree(process)
             reader.join(ReaderGraceMillis)
             if (reader.isAlive) runCatching { process.inputStream.close() }

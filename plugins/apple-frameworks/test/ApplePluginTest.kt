@@ -1,5 +1,6 @@
 package kinuvo.plugins.apple
 
+import kinuvo.testing.fixedSources
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -23,7 +24,7 @@ import kotlin.test.assertTrue
 
 private class ApplePluginTestFixture {
     val system = FakeAppleSystem()
-    val plugin = ApplePlugin(system, Platform.MacOS)
+    val plugin = ApplePlugin(system, fixedSources().dispatchers.io, Platform.MacOS)
 
     suspend fun tools(vararg enabled: String): Map<String, Tool> =
         plugin.prepare(RunContext(Agent(AgentId("main"), "Main", AgentConfig(tools = enabled.toList())), null), false).tools.associateBy { it.descriptor.name }
@@ -37,9 +38,9 @@ val ApplePluginTest by testSuite(testConfig = TestConfig.testScope(false)) {
             with(it) {
                 assertEquals(listOf("reminders"), plugin.taskProviders.map { it.id })
                 assertEquals(setOf("reminders", "calendar"), plugin.integrations.getValue(Integration.Tools))
-                assertEquals(listOf("reminders"), ApplePlugin(system, Platform.IOS).taskProviders.map { it.id })
+                assertEquals(listOf("reminders"), ApplePlugin(system, fixedSources().dispatchers.io, Platform.IOS).taskProviders.map { it.id })
                 Platform.entries.filter { it != Platform.MacOS && it != Platform.IOS }.forEach {
-                    assertTrue(ApplePlugin(system, it).taskProviders.isEmpty() && ApplePlugin(system, it).integrations.isEmpty(), it.displayName)
+                    assertTrue(ApplePlugin(system, fixedSources().dispatchers.io, it).taskProviders.isEmpty() && ApplePlugin(system, fixedSources().dispatchers.io, it).integrations.isEmpty(), it.displayName)
                 }
             }
         }
@@ -58,7 +59,7 @@ val ApplePluginTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertTrue(tools("reminders").keys.all { it.startsWith("reminders_") })
                     assertTrue(tools("calendar").keys.all { it.startsWith("calendar_") })
                     assertEquals(10, tools("reminders", "calendar").size)
-                    assertTrue(ApplePlugin(system, Platform.Linux).prepare(RunContext(Agent(AgentId("main"), "Main", AgentConfig(tools = listOf("reminders"))), null), false).tools.isEmpty())
+                    assertTrue(ApplePlugin(system, fixedSources().dispatchers.io, Platform.Linux).prepare(RunContext(Agent(AgentId("main"), "Main", AgentConfig(tools = listOf("reminders"))), null), false).tools.isEmpty())
                 }
             }
         }

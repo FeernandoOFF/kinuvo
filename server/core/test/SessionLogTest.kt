@@ -1,5 +1,9 @@
 package kinuvo.server
 
+import kinuvo.testing.testClock
+
+import kinuvo.sources.Sources
+import kinuvo.sources.system
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -49,7 +53,7 @@ import kotlin.test.assertFalse
 val SessionLogTest by testSuite(testConfig = TestConfig.testScope(false)) {
     test("deleting parent rescans for children created while stopping") {
         val fixture = RuntimeFixture()
-        val log = SessionLog(fixture.store)
+        val log = SessionLog(fixture.store, clock = testClock)
         val agent = fixture.agent.id
         val parent = log.createSession(agent, "")
         val deleting = CompletableDeferred<Unit>()
@@ -71,10 +75,10 @@ val SessionLogTest by testSuite(testConfig = TestConfig.testScope(false)) {
     test("inbox details survive reopening the store") {
         val home = TestHome()
         val agent = home.agent.id
-        val log = SessionLog(home.store)
+        val log = SessionLog(home.store, clock = testClock)
         val id = log.createSession(agent, "").id
         log.updateDetails(agent, id, title = "Saved", favorite = true, settled = true)
-        assertTrue(SessionLog(FileStore(home.files)).page(agent, null, 10).sessions.single().settled)
+        assertTrue(SessionLog(FileStore(home.files, Sources.system()), clock = testClock).page(agent, null, 10).sessions.single().settled)
 
         val run = RunId("run")
         log.publish(agent, id, AgentEvent.RunStarted(run))
@@ -87,18 +91,18 @@ val SessionLogTest by testSuite(testConfig = TestConfig.testScope(false)) {
         log.append(agent, id, SessionEntry.AssistantMessage("Finished"))
         log.publish(agent, id, AgentEvent.RunFinished(run))
 
-        val reopened = SessionLog(FileStore(home.files))
+        val reopened = SessionLog(FileStore(home.files, Sources.system()), clock = testClock)
         val unread = reopened.page(agent, null, 10).sessions.single()
         assertTrue(unread.unread)
         assertTrue(unread.settled)
         assertTrue(unread.favorite)
         assertEquals("Saved", unread.title)
         reopened.updateDetails(agent, id, seen = true)
-        assertFalse(SessionLog(FileStore(home.files)).page(agent, null, 10).sessions.single().unread)
+        assertFalse(SessionLog(FileStore(home.files, Sources.system()), clock = testClock).page(agent, null, 10).sessions.single().unread)
     }
 
     test("only reporting routine runs mark the session unread") {
-        val log = SessionLog(RuntimeFixture().store)
+        val log = SessionLog(RuntimeFixture().store, clock = testClock)
         val agent = AgentId("test")
         val routine = RoutineRef("routine", "Routine")
         val id = log.createSession(agent, "", routine).id
@@ -115,7 +119,7 @@ val SessionLogTest by testSuite(testConfig = TestConfig.testScope(false)) {
     }
 
     test("first chat page counts settled sessions across pages") {
-        val log = SessionLog(RuntimeFixture().store)
+        val log = SessionLog(RuntimeFixture().store, clock = testClock)
         val agent = AgentId("test")
         val routine = RoutineRef("routine", "Routine")
         repeat(2) {
@@ -140,7 +144,7 @@ val SessionLogTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
     test("a wait marker for an older child turn leaves the newest turn in live state and snapshots") {
         val fixture = RuntimeFixture()
-        val log = SessionLog(fixture.store)
+        val log = SessionLog(fixture.store, clock = testClock)
         val agent = fixture.agent.id
         val id = log.createSession(agent, "").id
         val older = SubAgentState(SessionId("child"), agent, ToolCallId("call"), "work", SubAgentStatus.Completed, "done", turnId = "old")
@@ -157,7 +161,7 @@ val SessionLogTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
     test("a page larger than one frame arrives as a snapshot then entries") {
         val fixture = RuntimeFixture()
-        val log = SessionLog(fixture.store)
+        val log = SessionLog(fixture.store, clock = testClock)
         val id = log.createSession(fixture.agent.id, "").id
         val texts = List(8) { i -> "$i".repeat(2 * 1024 * 1024) }
         texts.forEach { log.append(fixture.agent.id, id, SessionEntry.UserMessage(it)) }
@@ -175,7 +179,7 @@ val SessionLogTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
     test("an active run too large for one frame replays as snapshot then run frames") {
         val fixture = RuntimeFixture()
-        val log = SessionLog(fixture.store)
+        val log = SessionLog(fixture.store, clock = testClock)
         val agent = fixture.agent.id
         val id = log.createSession(agent, "").id
         log.publish(agent, id, AgentEvent.RunStarted(RunId("run")))
@@ -196,7 +200,7 @@ val SessionLogTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
     test("an overflow of many small items replays as a few frames entries first") {
         val fixture = RuntimeFixture()
-        val log = SessionLog(fixture.store, snapshotEntryBytes = 4 * 1024)
+        val log = SessionLog(fixture.store, snapshotEntryBytes = 4 * 1024, clock = testClock)
         val agent = fixture.agent.id
         val id = log.createSession(agent, "").id
         repeat(3000) { log.append(agent, id, SessionEntry.UserMessage("entry $it")) }
@@ -215,7 +219,7 @@ val SessionLogTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
     test("a capture does not see a run started after it") {
         val fixture = RuntimeFixture()
-        val log = SessionLog(fixture.store)
+        val log = SessionLog(fixture.store, clock = testClock)
         val agent = fixture.agent.id
         val id = log.createSession(agent, "").id
         log.append(agent, id, SessionEntry.UserMessage("hi"))
@@ -229,7 +233,7 @@ val SessionLogTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
     test("an execution snapshot counts an answer staged in the owning child session") {
         val fixture = RuntimeFixture()
-        val log = SessionLog(fixture.store)
+        val log = SessionLog(fixture.store, clock = testClock)
         val agent = fixture.agent.id
         val parent = log.createSession(agent, "").id
         val child = log.createSession(agent, "").id
@@ -248,7 +252,7 @@ val SessionLogTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
     test("an execution snapshot keeps entries past the inline budget") {
         val fixture = RuntimeFixture()
-        val log = SessionLog(fixture.store)
+        val log = SessionLog(fixture.store, clock = testClock)
         val id = log.createSession(fixture.agent.id, "").id
         val texts = List(8) { i -> "$i".repeat(2 * 1024 * 1024) }
         texts.forEach { log.append(fixture.agent.id, id, SessionEntry.UserMessage(it)) }
@@ -257,7 +261,7 @@ val SessionLogTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
     test("queued messages reach live subscribers and reconnect while idle") {
         val fixture = RuntimeFixture()
-        val log = SessionLog(fixture.store)
+        val log = SessionLog(fixture.store, clock = testClock)
         val id = log.createSession(fixture.agent.id, "").id
         val queue = listOf(QueuedMessage("q", "waiting"))
         log.publish(fixture.agent.id, id, AgentEvent.QueueChanged(queue))
@@ -275,7 +279,7 @@ val SessionLogTest by testSuite(testConfig = TestConfig.testScope(false)) {
     }
 
     test("metadata updates preserve each other") {
-        val log = SessionLog(RuntimeFixture().store)
+        val log = SessionLog(RuntimeFixture().store, clock = testClock)
         val id = log.createSession(AgentId("external"), "").id
         log.append(AgentId("external"), id, SessionEntry.UserMessage("Automatic title"))
         log.updateDetails(AgentId("external"), id, "  Saved title  ", true)
@@ -324,7 +328,7 @@ val SessionLogTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
     test("truncating never reuses positions and catch-up continues from them") {
         val fixture = RuntimeFixture()
-        val log = SessionLog(fixture.store)
+        val log = SessionLog(fixture.store, clock = testClock)
         val agent = fixture.agent.id
         val session = log.createSession(agent, "").id
         log.append(agent, session, SessionEntry.UserMessage("one"))
@@ -346,7 +350,7 @@ val SessionLogTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
     test("discarded runs keep their records and bounded windows still page back to messages") {
         val fixture = RuntimeFixture()
-        val log = SessionLog(fixture.store)
+        val log = SessionLog(fixture.store, clock = testClock)
         val agent = fixture.agent.id
         val session = log.createSession(agent, "").id
         log.append(agent, session, SessionEntry.UserMessage("keep"))
@@ -378,7 +382,7 @@ val SessionLogTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
     test("a client holding a rewritten prefix gets a replacing snapshot") {
         val fixture = RuntimeFixture()
-        val log = SessionLog(fixture.store)
+        val log = SessionLog(fixture.store, clock = testClock)
         val agent = fixture.agent.id
         val session = log.createSession(agent, "").id
         log.append(agent, session, SessionEntry.UserMessage("keep"))
@@ -405,13 +409,13 @@ val SessionLogTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
     test("startup ends runs a restart interrupted, on either path") {
         val fixture = RuntimeFixture()
-        val log = SessionLog(fixture.store)
+        val log = SessionLog(fixture.store, clock = testClock)
         val agent = fixture.agent.id
         val session = log.createSession(agent, "").id
         log.append(agent, session, SessionEntry.RunStarted("done", "user", "kinuvo"))
         log.append(agent, session, SessionEntry.RunEnded("done", kinuvo.protocol.session.RunEndOutcome.Completed))
         log.append(agent, session, SessionEntry.RunStarted("cut", "routine", "codex", nativeRef = "n"))
-        SessionLog(fixture.store).recoverOrphanedToolCalls { true }
+        SessionLog(fixture.store, clock = testClock).recoverOrphanedToolCalls { true }
         val ended = log.entries(agent, session).filterIsInstance<SessionEntry.RunEnded>().map { it.copy(writtenAt = null) }
         assertEquals(listOf("done", "cut"), ended.map { it.runId })
         assertEquals(kinuvo.protocol.session.RunEndOutcome.Failed("interrupted"), ended.last().outcome)
@@ -429,7 +433,7 @@ val SessionLogTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     files.replaceFrom(agentId, sessionId, from, tail)
                 }
             }
-            val log = SessionLog(store)
+            val log = SessionLog(store, clock = testClock)
             val agent = Agent(AgentId("test"), "Test", AgentConfig())
             val session = log.createSession(agent.id, "Instructions").id
             val before = log.entries(agent.id, session)
@@ -451,7 +455,7 @@ val SessionLogTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
     test("publishes never read transcripts again and keep per session order") {
         val home = TestHome()
-        val log = SessionLog(home.store)
+        val log = SessionLog(home.store, clock = testClock)
         val agent = home.agent.id
         val a = log.createSession(agent, "").id
         val b = log.createSession(agent, "").id
@@ -482,7 +486,7 @@ val SessionLogTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
     test("publish to another agents session fails and corruption still surfaces") {
         val home = TestHome()
-        val log = SessionLog(home.store)
+        val log = SessionLog(home.store, clock = testClock)
         val other = home.store.createAgent("other")
         val id = log.createSession(home.agent.id, "").id
         assertFailsWith<IllegalArgumentException> { log.publish(other.id, id, AgentEvent.RunStarted(RunId("x"))) }
@@ -494,7 +498,7 @@ val SessionLogTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
     test("page does not read every transcript again") {
         val home = TestHome()
-        val log = SessionLog(home.store)
+        val log = SessionLog(home.store, clock = testClock)
         repeat(30) { log.createSession(home.agent.id, "s$it") }
         log.page(home.agent.id, null, 20)
         val reads = home.store.transcriptReads
@@ -505,7 +509,7 @@ val SessionLogTest by testSuite(testConfig = TestConfig.testScope(false)) {
     test("run errors and warnings are ordered entries that survive a reconnect") {
         val home = TestHome()
         val agent = home.agent.id
-        val log = SessionLog(home.store)
+        val log = SessionLog(home.store, clock = testClock)
         val id = log.createSession(agent, "").id
         log.append(agent, id, SessionEntry.UserMessage("first"))
         log.publish(agent, id, AgentEvent.RunStarted(RunId("run")))
@@ -525,12 +529,12 @@ val SessionLogTest by testSuite(testConfig = TestConfig.testScope(false)) {
             entries.indexOfFirst { it is SessionEntry.UserMessage && it.text == "second" })
 
         // A reconnect subscribes fresh, from a Server that may even have restarted; the entries must still be there.
-        val reopened = SessionLog(FileStore(home.files))
+        val reopened = SessionLog(FileStore(home.files, Sources.system()), clock = testClock)
         assertEquals(entries.map { it.withWrittenAt(null) }, reopened.entries(agent, id).map { it.withWrittenAt(null) })
     }
 
     test("stopping a run clears running and any pending interaction it left behind") {
-        val log = SessionLog(RuntimeFixture().store)
+        val log = SessionLog(RuntimeFixture().store, clock = testClock)
         val agent = AgentId("test")
         val id = log.createSession(agent, "").id
         log.publish(agent, id, AgentEvent.RunStarted(RunId("run")))
@@ -560,7 +564,7 @@ val SessionLogTest by testSuite(testConfig = TestConfig.testScope(false)) {
     test("recover orphaned tool calls closes out calls left running by a process restart") {
         val home = TestHome()
         val agent = home.agent.id
-        val log = SessionLog(home.store)
+        val log = SessionLog(home.store, clock = testClock)
         val stuck = log.createSession(agent, "").id
         log.append(agent, stuck, SessionEntry.ToolCall(ToolCallId("mcp_login"), "mcp_login", "{}"))
         val answered = log.createSession(agent, "").id
@@ -570,7 +574,7 @@ val SessionLogTest by testSuite(testConfig = TestConfig.testScope(false)) {
         log.append(agent, external, SessionEntry.ToolCall(ToolCallId("c2"), "read", "{}"))
 
         // A fresh process: nothing can still be running, so any call still missing its result is orphaned.
-        val restarted = SessionLog(FileStore(home.files))
+        val restarted = SessionLog(FileStore(home.files, Sources.system()), clock = testClock)
         restarted.recoverOrphanedToolCalls { it == external }
 
         val stuckResult = restarted.entries(agent, stuck).filterIsInstance<SessionEntry.ToolResult>().single()
