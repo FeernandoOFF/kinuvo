@@ -19,6 +19,8 @@ import kotlinx.serialization.json.JsonNull
 import kotlin.test.assertTrue
 import kotlin.test.assertFalse
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.time.Duration.Companion.milliseconds
 
 val InteractionBatchRaceTest by testSuite(testConfig = TestConfig.testScope(false)) {
     test("a new batch can validate while a sibling broker resolution is still returning") {
@@ -86,6 +88,39 @@ val InteractionBatchRaceTest by testSuite(testConfig = TestConfig.testScope(fals
             assertFalse(settled)
             assertFalse(released)
             assertEquals(setOf(a.id, b.id), server.harness.log.pending(session).map { it.id }.toSet())
+        }
+    }
+
+    test("a timeout claimed before publication refuses the whole batch") {
+        TestServer.start(scenario = { agent("work") }).use { server ->
+            val agent = AgentId("work")
+            val session = server.startSession(agent).id
+            val timedOut = CompletableDeferred<Unit>()
+            val publish = CompletableDeferred<Unit>()
+            val broker = Broker<Map<String, List<String>>?> { id, action ->
+                server.harness.interactions.settle(id, action).also { settled ->
+                    if (settled) { timedOut.complete(Unit); publish.await() }
+                }
+            }
+            val a = broker.register()
+            val b = broker.register()
+            for (pending in listOf(a, b)) server.harness.log.publish(agent, session, AgentEvent.InteractionRequested(
+                PendingInteraction.Questions(pending.id, ToolCallId(pending.id.value), "Question", emptyList())))
+            coroutineScope {
+                val timeout = async { a.await(1.milliseconds).also { server.harness.log.publish(agent, session, AgentEvent.InteractionResolved(a.id)) } }
+                withTimeout(5_000) { timedOut.await() }
+                val answers = listOf(a, b).map { RespondParams(session, it.id, InteractionAnswer.Questions(mapOf("q" to listOf("yes")))) }
+                var released = false
+                try {
+                    assertFalse(server.harness.interactions.respondBatch(session, answers, {}) {
+                        released = true
+                        broker.respond(it.requestId, (it.answer as InteractionAnswer.Questions).answers)
+                    })
+                    assertFalse(released)
+                    assertTrue(broker.waiting(b.id))
+                } finally { publish.complete(Unit) }
+                assertNull(withTimeout(5_000) { timeout.await() })
+            }
         }
     }
 

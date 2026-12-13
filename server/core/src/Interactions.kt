@@ -26,7 +26,7 @@ class InteractionSets(private val log: SessionLog, dispatcher: CoroutineDispatch
 
     private val lock = Mutex()
     private val staged = LinkedHashMap<InteractionId, Staged>()
-    private val claimed = mutableMapOf<InteractionId, SessionId>()
+    private val claimed = mutableMapOf<InteractionId, SessionId?>()
     private val stopped = mutableMapOf<SessionId, MutableSet<InteractionId>>()
 
     init {
@@ -84,7 +84,11 @@ class InteractionSets(private val log: SessionLog, dispatcher: CoroutineDispatch
     }
 
     /** Runs [action] to settle [id] without an answer, e.g. a timeout; false when an answer is staged or [action] lost the race. */
-    suspend fun settle(id: InteractionId, action: () -> Boolean): Boolean = lock.withLock { id !in staged && id !in claimed && action() }
+    suspend fun settle(id: InteractionId, action: () -> Boolean): Boolean = lock.withLock {
+        if (id in staged || id in claimed || !action()) return@withLock false
+        claimed[id] = null // The resolution publishes its Session later.
+        true
+    }
 
     /** Whether [sessionId] has an interaction that nobody has settled yet. */
     suspend fun open(sessionId: SessionId): Boolean = log.open(sessionId).isNotEmpty()
