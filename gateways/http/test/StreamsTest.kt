@@ -151,6 +151,23 @@ val StreamsTest by testSuite(testConfig = TestConfig.testScope(false)) {
         }
     }
 
+    test("a resumed connection replays the stream's updates but never a Device call sent before the drop", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            val runtime = ScriptedRuntime()
+            val streams = streams(runtime)
+            val first = streams.attach(credential, emptyList(), null)
+            streams.detach(first)
+            runtime.publish(ServerEvent("session.update", JsonPrimitive(1)))
+            runtime.publish(ServerEvent(StreamEvents.DeviceCall, JsonPrimitive("call")))
+            runtime.publish(ServerEvent("session.update", JsonPrimitive(2)))
+            runCurrent()
+            val resumed = streams.attach(credential, emptyList(), StreamPosition("stream", 0))
+            assertTrue(resumed.resumed)
+            assertEquals(listOf(StreamEvents.Event, StreamEvents.Event), resumed.replay.map { it.event })
+            assertEquals(listOf(1L, 3L), resumed.replay.map { it.sequence })
+        }
+    }
+
     test("events of the stream's families are buffered and replayed; a failing event flow ends the stream", testConfig = TestConfig.testScope(true)) {
         with(testScope) {
             val runtime = ScriptedRuntime()

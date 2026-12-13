@@ -31,7 +31,10 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /** One event of a stream, at its transport [sequence]. */
-internal class Sent(val sequence: Long, val event: String, val data: String)
+internal class Sent(val sequence: Long, val event: String, val data: String) {
+    /** Device calls never replay: one sent before a drop may have failed since, and its Device mustn't act on it. */
+    val replays get() = event != StreamEvents.DeviceCall
+}
 
 /** A connection on [stream]: what it replays after [resumed], then the live events, until [ended]. */
 internal class Connection(val stream: Stream, val resumed: Boolean, val replay: List<Sent>, val live: Channel<Sent>) {
@@ -87,7 +90,7 @@ internal class Stream(val id: String, val credential: Credential, val events: Se
             detach()
             throw e
         }
-        val replay = if (last != null) buffer.filter { it.sequence > last } else emptyList()
+        val replay = if (last != null) buffer.filter { it.sequence > last && it.replays } else emptyList()
         views.keys.filter { id -> requests.none { it.id == id } }.forEach { views.remove(it)?.second?.cancel() }
         requests.filter { views[it.id]?.first != it }.forEach { request ->
             views.remove(request.id)?.second?.cancel()
