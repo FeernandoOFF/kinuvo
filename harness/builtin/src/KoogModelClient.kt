@@ -16,6 +16,7 @@ import kinuvo.harness.builtin.tools.toDescriptor
 import kinuvo.protocol.model.ModelInfo
 import kinuvo.protocol.tool.ToolNames
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
@@ -36,7 +37,10 @@ class KoogModelClient(private val model: AgentModel, private val list: suspend (
         val tools = request.tools.map { it.toDescriptor() }
         // As Koog's agents do by default: calls and results of tools this request doesn't offer are sent as text, which every provider accepts.
         val frames = flow { emitAll(model.executor.executeStreaming(missingTools.convertPrompt(prompt(request), tools), llModel(request.model), tools)) }
+        val capture = currentCoroutineContext()[TokenUsageCapture]
         emitAll(frames.transformWhile { frame ->
+            // Raw frames time the first token, e.g. a tool call's first delta, before a complete call is assembled.
+            capture?.recordFrame?.invoke(frame)
             when (frame) {
                 is StreamFrame.TextDelta -> if (frame.text.isNotEmpty()) emit(ModelEvent.TextDelta(frame.text))
                 is StreamFrame.ReasoningDelta -> (frame.summary ?: frame.text)?.let { emit(ModelEvent.ReasoningDelta(it)) }
