@@ -98,7 +98,7 @@ prompt-executor-model = { module = "ai.koog:prompt-executor-model", version.ref 
 prompt-executor-clients = { module = "ai.koog:prompt-executor-clients", version.ref = "koog" }
 prompt-model = { module = "ai.koog:prompt-model", version.ref = "koog" }
 prompt-llm = { module = "ai.koog:prompt-llm", version.ref = "koog" }
-agents-features-opentelemetry = { module = "ai.koog:agents-features-opentelemetry", version.ref = "koog" }
+opentelemetry-sdk = { module = "io.opentelemetry:opentelemetry-sdk", version = "1.61.0" }
 opentelemetry-exporter-logging-otlp = { module = "io.opentelemetry:opentelemetry-exporter-logging-otlp", version = "1.61.0" }
 ktor-client-mock = { module = "io.ktor:ktor-client-mock", version.ref = "ktor" }
 stately-concurrency = { module = "co.touchlab:stately-concurrency", version.ref = "stately" }

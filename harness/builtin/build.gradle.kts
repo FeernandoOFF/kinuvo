@@ -1,4 +1,4 @@
-// The built-in harness: Koog agent loop, model building, compaction and the native execution session.
+// The built-in harness: the ModelClient loop, model building, compaction and the native execution session.
 // Standalone: depends on protocol and the execution contracts only, never on Server modules.
 plugins {
     id("kinuvo.kmp-lib")
@@ -28,7 +28,7 @@ kotlin {
             }
         }
         getByName("jvmAndAndroidMain").dependencies {
-            implementation(libs.agents.features.opentelemetry)
+            implementation(libs.opentelemetry.sdk)
             implementation(libs.opentelemetry.exporter.logging.otlp)
         }
         commonTest {

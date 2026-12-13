@@ -26,7 +26,7 @@ import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.withContext
 import kotlin.uuid.Uuid
 
-/** One turn of an Agent, with a fresh Koog graph and a durable Session. */
+/** One turn of an Agent, run on the [ChatLoop] and a durable Session. */
 class AgentRun(
     private val agent: Agent,
     private val store: SessionStorage,
