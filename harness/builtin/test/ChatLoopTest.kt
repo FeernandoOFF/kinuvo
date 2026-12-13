@@ -23,6 +23,9 @@ import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.model.ModelInfo
 import kinuvo.protocol.model.ModelTier
 import kinuvo.harness.SCREENSHOT_PREFIX
+import kinuvo.harness.RoutineTurn
+import kinuvo.protocol.routine.Routine
+import kinuvo.protocol.routine.RoutineRef
 import kinuvo.protocol.session.AgentEvent
 import kinuvo.protocol.session.Attachment
 import kinuvo.protocol.session.ToolCallId
@@ -83,6 +86,23 @@ private fun calls(usage: ModelUsage? = null) = ModelEvent.Finished(FinishReason.
 private fun run(client: ScriptedClient, store: MemoryStore, tools: Tools, profile: ModelProfile = ModelProfile.of(ModelTier.Frontier), steering: suspend () -> List<SessionEntry> = { emptyList() }) =
     AgentRun(agent, store, scriptedModel { _, _ -> error("The loop must use its ModelClient") }, tools, tools, fixedSources(), client = client, profile = profile)
         .run(session, "go", runId = RunId("run"), steering = steering)
+
+/** A Routine that reports its closing reply, unless the reply says there is nothing to report. */
+private class FakeRoutine : RoutineTurn {
+    override val routine: Routine get() = error("Unused")
+    override val ref = RoutineRef("daily", "Daily")
+    override var outcome: SessionEntry.Outcome? = null
+    override val skipped = mutableListOf<String>()
+    val decided = mutableListOf<String>()
+    val notified = mutableListOf<SessionEntry.Outcome>()
+    override fun message(prompt: String) = "Routine Daily: $prompt"
+    override fun decide(reply: String) { decided += reply; outcome = SessionEntry.Outcome(report = reply != "Nothing new", summary = reply) }
+    override suspend fun notify(outcome: SessionEntry.Outcome) { notified += outcome }
+}
+
+private fun routineRun(client: ScriptedClient, store: MemoryStore, tools: Tools, routine: FakeRoutine) =
+    AgentRun(agent, store, scriptedModel { _, _ -> error("The loop must use its ModelClient") }, tools, tools, fixedSources(), routine = routine, client = client)
+        .run(session, "check the inbox", runId = RunId("run"))
 
 private fun ok(call: SessionEntry.ToolCall) = SessionEntry.ToolResult(call.id, call.name, "contents of ${call.args}")
 
@@ -273,6 +293,46 @@ val ChatLoopTest by testSuite(testConfig = TestConfig.testScope(true)) {
         assertIs<AgentEvent.RunFinished>(events.last())
         assertEquals(1, client.requests.size)
         assertTrue(store.log.none { it is SessionEntry.Compaction })
+    }
+
+    test("a Routine gathers its message, works through its tools, decides from the closing reply and delivers") {
+        val store = MemoryStore()
+        val tools = Tools(::ok)
+        val routine = FakeRoutine()
+        val client = ScriptedClient(
+            { flowOf(call("a", "inbox"), calls()) },
+            { flowOf(ModelEvent.TextDelta("Two new invoices"), stop()) },
+        )
+        val events = routineRun(client, store, tools, routine).toList()
+
+        assertIs<AgentEvent.RunFinished>(events.last())
+        val gathered = client.requests.first().history.filterIsInstance<SessionEntry.UserMessage>().single()
+        assertEquals("Routine Daily: check the inbox", gathered.text)
+        assertEquals(RoutineRef("daily", "Daily"), gathered.routine)
+        assertEquals(listOf("a"), tools.called)
+        assertEquals(listOf("Two new invoices"), routine.decided)
+        val outcome = SessionEntry.Outcome(report = true, summary = "Two new invoices")
+        assertEquals(outcome, store.log.last())
+        assertEquals(listOf(outcome), routine.notified)
+    }
+
+    test("a quiet Routine run logs its outcome without notifying") {
+        val store = MemoryStore()
+        val routine = FakeRoutine()
+        routineRun(ScriptedClient({ flowOf(ModelEvent.TextDelta("Nothing new"), stop()) }), store, Tools(::ok), routine).toList()
+
+        assertEquals(SessionEntry.Outcome(report = false, summary = "Nothing new"), store.log.last())
+        assertEquals(emptyList(), routine.notified)
+    }
+
+    test("a Routine whose model fails decides nothing and delivers nothing") {
+        val store = MemoryStore()
+        val routine = FakeRoutine()
+        val events = routineRun(ScriptedClient({ flowOf(ModelEvent.Failed(ModelError.Unavailable("Service unavailable"))) }), store, Tools(::ok), routine).toList()
+
+        assertEquals("Service unavailable", assertIs<AgentEvent.RunError>(events.last()).message)
+        assertEquals(emptyList(), routine.decided)
+        assertTrue(store.log.none { it is SessionEntry.Outcome })
     }
 
     test("each request's usage is measured once, with its provider and model") {
