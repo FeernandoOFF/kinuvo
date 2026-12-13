@@ -191,7 +191,7 @@ class TestServer private constructor(
             val modelScript = ModelScript().apply(script)
             var database: KinuvoDatabase? = null
             val dependencies = ServerInstallation.assemble(files, plugins = plugins, modelSources = { plugins.filterIsInstance<FakeModels>().flatMap { it.modelSources } }, userHome = directory, sources = sources,
-                database = { path -> (if (diskDatabase) KinuvoDatabase.open(path.toString(), Dispatchers.IO) else if (home == null) memoryDatabase() else restartable.getOrPut(path.toString()) { memoryDatabase() }).also { database = it }.retained() })
+                database = { path -> (if (diskDatabase) KinuvoDatabase.open(path.toString(), sources.dispatchers.io) else if (home == null) memoryDatabase() else restartable.getOrPut(path.toString()) { memoryDatabase() }).also { database = it }.retained() })
             val prompts = PromptLog()
             val models = { plugins.filterIsInstance<FakeModels>().flatMap { it.modelSources } }
             fun model(): AgentModel = modelScript.model.let { m -> if (modelDelayMillis <= 0) m else m.copy(executor = DelayedExecutor(m.executor, modelDelayMillis)) }
