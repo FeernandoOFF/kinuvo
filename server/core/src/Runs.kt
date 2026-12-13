@@ -37,7 +37,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
+import kotlinx.coroutines.withTimeoutOrNull
 import kinuvo.sources.IdSource
 
 private val logger = KotlinLogging.logger("kinuvo.runs")
@@ -67,6 +71,8 @@ class Runs(private val log: SessionLog, private val scope: CoroutineScope, priva
         var cancelled = false
         /** [stopAll], not a Stop of its own, cancelled it. */
         var interrupted = false
+        /** Its run has ended, so clients see the Session idle, and only its cleanup is left. */
+        var ending = false
         /** Its setup while that runs, then its run. */
         var job: Job? = null
         fun cancel() { cancelled = true; job?.cancel() }
@@ -95,6 +101,28 @@ class Runs(private val log: SessionLog, private val scope: CoroutineScope, priva
     fun routine(sessionId: SessionId): RoutineRef? = routines[sessionId]
 
     /**
+     * Waits, for up to [ENDING_WAIT], until a run in [sessionId] that has ended finishes its cleanup, so a send made once
+     * the Session shows idle starts after it rather than being refused. Returns at once inside that run's own cleanup.
+     */
+    suspend fun awaitEnded(sessionId: SessionId) {
+        if (currentCoroutineContext()[EndingRun]?.sessionId == sessionId) return
+        withTimeoutOrNull(ENDING_WAIT) {
+            while (true) {
+                val ending = active.block { it[sessionId]?.takeIf(Slot::ending) } ?: break
+                awaitingEnd(sessionId)
+                ending.done.join()
+            }
+        }
+    }
+
+    /** Told when [awaitEnded] starts waiting, for tests. */
+    internal var awaitingEnd: (SessionId) -> Unit = {}
+
+    private class EndingRun(val sessionId: SessionId) : AbstractCoroutineContextElement(EndingRun) {
+        companion object Key : CoroutineContext.Key<EndingRun>
+    }
+
+    /**
      * Starts a run of [input] in [sessionId], or fails when one is already active there. [onEvent] sees every event of the
      * run; [onDone] runs once it ends, [stopped] or not, while the Session is still reserved, in the caller's coroutine
      * when the run is stopped before it starts, so it must not wait on a lock the caller holds. [reserved] runs once the
@@ -115,6 +143,7 @@ class Runs(private val log: SessionLog, private val scope: CoroutineScope, priva
         onDone: suspend (stopped: Boolean) -> Unit = {},
         onInterrupted: suspend (RunId) -> Unit = {},
     ): Run {
+        if (!queued) awaitEnded(sessionId)
         // Reserve the Session before anything suspends, so two sends can't both start a run in it.
         val reservation = Slot()
         while (true) {
@@ -138,6 +167,8 @@ class Runs(private val log: SessionLog, private val scope: CoroutineScope, priva
             val sink = object : ExecutionSink {
                 override suspend fun publish(event: AgentEvent) {
                     if (event is AgentEvent.RunError) error = event.message
+                    // Before it's logged: once a client sees the Session idle, its next send waits out this cleanup.
+                    if (event is AgentEvent.RunFinished || event is AgentEvent.RunError) active.block { reservation.ending = true }
                     onEvent(event); log.publish(agent.id, sessionId, event); activity.update { a -> a.copy(steps = a.steps + 1) }
                 }
                 override suspend fun commit(entries: List<SessionEntry>) { log.appendAll(agent.id, sessionId, entries) }
@@ -170,9 +201,8 @@ class Runs(private val log: SessionLog, private val scope: CoroutineScope, priva
                 true
             }
             val installed = CompletableDeferred<Unit>()
-            val routineRef = (input.kind as? RunKind.Routine)?.turn?.ref
             val job = if (admitted && session != null) {
-                routineRef?.let { routines[sessionId] = it }
+                (input.kind as? RunKind.Routine)?.let { routines[sessionId] = it.turn.ref }
                 // Cancellation before dispatch must still enter the cleanup block.
                 scope.launch(start = CoroutineStart.ATOMIC) {
                     var stopped = false
@@ -203,13 +233,10 @@ class Runs(private val log: SessionLog, private val scope: CoroutineScope, priva
                         val took = began.elapsedNow().inWholeMilliseconds
                         if (failure != null) logger.warn { "run.failed session=${sessionId.value} run=${runId.value} duration=${took}ms error=${failure::class.simpleName}: ${failure.message?.take(200)}" }
                         else logger.info { "run.finish session=${sessionId.value} run=${runId.value} stopped=$stopped duration=${took}ms" }
-                        withContext(NonCancellable) {
+                        active.block { reservation.ending = true }
+                        // The Session stays reserved until all of this is done, so the next run never overlaps it.
+                        withContext(NonCancellable + EndingRun(sessionId)) {
                             try { session.close() } finally {
-                                // Freed before the run's end is logged, so a client told the Session is idle can send
-                                // again without racing this cleanup's remaining notifications and inbox bookkeeping.
-                                // Only this run's own entry, by identity: a next run may already have set its own.
-                                routineRef?.let { routines.removeIfSame(sessionId, it) }
-                                active.removeExact(sessionId, reservation)
                                 runCatching {
                                     val outcome = when {
                                         stopped -> RunEndOutcome.Cancelled
@@ -236,14 +263,7 @@ class Runs(private val log: SessionLog, private val scope: CoroutineScope, priva
                     // A cancel that came after the admission check stops the run, which still ends through its cleanup.
                     active.block { reservation.job = job; if (reservation.cancelled) job.cancel() }
                     installed.complete(Unit)
-                    // A backstop for a path that skipped the cleanup above, e.g. a cancellation before it: harmless
-                    // when already removed, since removeExact and removeIfSame are no-ops on an entry that isn't theirs.
-                    job.invokeOnCompletion {
-                        routineRef?.let { routines.removeIfSame(sessionId, it) }
-                        active.removeExact(sessionId, reservation)
-                        counted.complete()
-                        reservation.done.complete()
-                    }
+                    job.invokeOnCompletion { routines.remove(sessionId); active.removeExact(sessionId, reservation); counted.complete(); reservation.done.complete() }
                 }
             } else withContext(NonCancellable) {
                 val closing = opened.also { opened = null }
@@ -287,8 +307,7 @@ class Runs(private val log: SessionLog, private val scope: CoroutineScope, priva
     }
 }
 
+private val ENDING_WAIT = 30.seconds
+
 /** Removes [key] only while it still maps to [value]. */
 internal fun <K, V> ConcurrentMutableMap<K, V>.removeExact(key: K, value: V) = block { map -> (map[key] == value).also { if (it) map.remove(key) } }
-
-/** Removes [key] only while it still maps to the very [value] instance, not merely an equal one. */
-internal fun <K, V : Any> ConcurrentMutableMap<K, V>.removeIfSame(key: K, value: V) = block { map -> (map[key] === value).also { if (it) map.remove(key) } }

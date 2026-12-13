@@ -11,8 +11,11 @@ import kinuvo.harness.*
 import kinuvo.protocol.approval.InteractionAnswer
 import kinuvo.protocol.approval.InteractionId
 import kinuvo.protocol.execution.*
-import kinuvo.protocol.routine.Routine
-import kinuvo.protocol.routine.RoutineRef
+import kinuvo.protocol.session.AgentEvent
+import kinuvo.protocol.session.RunUsage
+import kinuvo.protocol.session.SessionStatus
+import kinuvo.protocol.usage.RequestKind
+import kinuvo.protocol.usage.RequestMetrics
 import kinuvo.protocol.session.RunEndOutcome
 import kinuvo.protocol.session.RunId
 import kinuvo.protocol.session.SessionEntry
@@ -367,54 +370,68 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
         }
     }
 
-    test("a Routine run started during the last one's cleanup keeps its own routine entry", testConfig = TestConfig.testScope(true)) {
+    test("a run started once the last one ended waits out its cleanup, which keeps to its own usage", testConfig = TestConfig.testScope(true)) {
         with(testScope) {
             val fixture = RuntimeFixture()
             val session = fixture.store.createSession(fixture.agent.id, "")
-            val refA = RoutineRef("a", "Routine A")
-            val refB = RoutineRef("b", "Routine B")
-            fun turn(ref: RoutineRef) = object : RoutineTurn {
-                override val routine: Routine get() = error("Not needed by this test")
-                override val ref = ref
-                override var outcome: SessionEntry.Outcome? = null
-                override val skipped = mutableListOf<String>()
-                override fun message(prompt: String) = prompt
-                override fun decide(reply: String) {}
-                override suspend fun notify(outcome: SessionEntry.Outcome) {}
-            }
-            var runBStarted = false
-            lateinit var runs: Runs
-            lateinit var runB: Runs.Run
+            val closing = CompletableDeferred<Unit>()
+            val order = mutableListOf<String>()
             val factory = object : ExecutionFactory {
                 override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope) = object : ExecutionSession {
                     override val capabilities = ExecutionCapabilities()
                     override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance {
-                        // Run A finishes right away; run B stays open so its entry can be inspected.
-                        if (!runBStarted) return ExecutionAcceptance()
-                        awaitCancellation()
+                        val tokens = if (input.text == "a") 1 else 10
+                        state.boundSink().commit(listOf(SessionEntry.Measurement(RequestMetrics(input.text, 0, RequestKind.Chat, "test", "tools", "", 0, inputTokens = tokens))))
+                        state.boundSink().publish(AgentEvent.RunFinished(requireNotNull(input.runId)))
+                        return ExecutionAcceptance()
                     }
+                    // Run "a" holds its cleanup here, after clients already saw the Session idle.
+                    override suspend fun close() { if (order.isEmpty()) closing.await() }
                     override suspend fun cancel() {}
                     override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
                 }
             }
-            val observers = RunObservers().apply { register(object : RunObserver {
-                // Fires once run A has freed its Session slot and logged its own RunEnded, but before its Job completes:
-                // exactly the window a next run can now start in.
-                override suspend fun ended(agent: AgentId, session: SessionId, cancelled: Boolean, error: String?) {
-                    if (!runBStarted) {
-                        runBStarted = true
-                        runB = runs.start(fixture.agent, session, ExecutionInput("b", kind = RunKind.Routine(turn(refB))))
-                    }
+            val log = SessionLog(fixture.store, clock = testClock)
+            val runs = Runs(log, this, factory, fixedSources().ids)
+            runs.start(fixture.agent, session.id, ExecutionInput("a"), onDone = { order += "a done" })
+            testScheduler.runCurrent()
+            assertEquals(SessionStatus.Idle, log.status(session.id))
+            val b = async { runs.start(fixture.agent, session.id, ExecutionInput("b"), reserved = { order += "b reserved" }, onDone = { order += "b done" }) }
+            try {
+                testScheduler.runCurrent()
+                assertFalse(b.isCompleted)
+            } finally { closing.complete(Unit) }
+            b.await().job.join()
+            assertEquals(listOf("a done", "b reserved", "b done"), order)
+            val ended = fixture.store.entries(fixture.agent.id, session.id).filterIsInstance<SessionEntry.RunEnded>()
+            assertEquals(listOf(RunUsage(inputTokens = 1), RunUsage(inputTokens = 10)), ended.map { it.usage })
+        }
+    }
+
+    test("a run started after the last one ended is refused once its cleanup outlasts the wait", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            val fixture = RuntimeFixture()
+            val session = fixture.store.createSession(fixture.agent.id, "")
+            val closing = CompletableDeferred<Unit>()
+            val factory = object : ExecutionFactory {
+                override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope) = object : ExecutionSession {
+                    override val capabilities = ExecutionCapabilities()
+                    override suspend fun prompt(input: ExecutionInput) = ExecutionAcceptance()
+                    override suspend fun close() { closing.await() }
+                    override suspend fun cancel() {}
+                    override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
                 }
-            }) }
-            runs = Runs(SessionLog(fixture.store, clock = testClock), this, factory, fixedSources().ids, observers)
-            val runA = runs.start(fixture.agent, session.id, ExecutionInput("a", kind = RunKind.Routine(turn(refA))))
-            runA.job.join()
-            testScheduler.advanceUntilIdle()
-            assertTrue(runBStarted)
-            assertEquals(refB, runs.routine(session.id))
-            runs.stop(session.id)
-            runB.job.join()
+            }
+            val runs = Runs(SessionLog(fixture.store, clock = testClock), this, factory, fixedSources().ids)
+            val a = runs.start(fixture.agent, session.id, ExecutionInput("a"))
+            testScheduler.runCurrent()
+            val b = async { runCatching { runs.start(fixture.agent, session.id, ExecutionInput("b")) } }
+            try {
+                testScheduler.advanceTimeBy(31_000)
+                testScheduler.runCurrent()
+                assertEquals("A run is already active in this session", b.await().exceptionOrNull()?.message)
+            } finally { closing.complete(Unit) }
+            a.job.join()
         }
     }
 
