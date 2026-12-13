@@ -24,6 +24,8 @@ object StreamEvents {
     const val ViewsParameter = "views"
     /** The query parameter listing the event families to receive, a JSON array of event names. */
     const val EventsParameter = "events"
+    /** The request header naming the caller's own stream, so per-instance state such as presence binds to that SDK instance. */
+    const val StreamHeader = "Kinuvo-Stream"
 }
 
 /** One Server event, such as `devices.changed`, by its catalog [name]. */

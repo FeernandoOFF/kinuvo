@@ -23,6 +23,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -51,6 +52,7 @@ internal class Connection(val stream: Stream, val resumed: Boolean, val replay: 
 internal class Stream(val id: String, val credential: Credential, val events: Set<String>, private val runtime: OperationRuntime, private val parent: CoroutineScope, private val limits: StreamLimits, private val ended: (Stream) -> Unit) {
     private val lock = Mutex()
     private var attachment: Attachment? = null
+    private var listening = false
     private val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext[Job]))
     private val buffer = ArrayDeque<Sent>()
     private val views = HashMap<String, Pair<ViewRequest, Job>>()
@@ -65,7 +67,6 @@ internal class Stream(val id: String, val credential: Credential, val events: Se
             runtime.awaitInvalid(credential)
             close(ProtocolJson.encodeToString(WireError.serializer(), Unauthenticated))
         }
-        if (events.isNotEmpty()) scope.launch { serveEvents() }
     }
 
     /** Attaches a connection that last saw [last], or a fresh one when null; null when the buffer no longer covers [last]. */
@@ -73,7 +74,19 @@ internal class Stream(val id: String, val credential: Credential, val events: Se
         if (closed || last != null && (last > sequence.value || last < sequence.value - buffer.size)) return null
         expiry?.cancel()
         current?.end(null)
-        if (attachment == null) attachment = runtime.attach(credential)
+        try {
+            if (!listening && events.isNotEmpty()) {
+                // Opened before the connection writes its opening, so the client misses nothing after it.
+                val opened = runtime.events(events, credential)
+                listening = true
+                scope.launch { serveEvents(opened) }
+            }
+            if (attachment == null) attachment = runtime.attach(credential, id)
+        } catch (e: Throwable) {
+            // Left without a connection, the stream expires like a dropped one.
+            detach()
+            throw e
+        }
         val replay = if (last != null) buffer.filter { it.sequence > last } else emptyList()
         views.keys.filter { id -> requests.none { it.id == id } }.forEach { views.remove(it)?.second?.cancel() }
         requests.filter { views[it.id]?.first != it }.forEach { request ->
@@ -106,9 +119,9 @@ internal class Stream(val id: String, val credential: Credential, val events: Se
      * Sends the event families the stream asked for. When the Server's flow fails, its holder fell behind, so the stream closes:
      * the client's next connection starts a new stream and knows it missed events.
      */
-    private suspend fun serveEvents() {
+    private suspend fun serveEvents(opened: Outcome<Flow<ServerEvent>>) {
         try {
-            (runtime.events(events, credential) as? Outcome.Ok)?.value?.collect { append(StreamEvents.Event, ProtocolJson.encodeToString(ServerEvent.serializer(), it)) }
+            (opened as? Outcome.Ok)?.value?.collect { append(StreamEvents.Event, ProtocolJson.encodeToString(ServerEvent.serializer(), it)) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

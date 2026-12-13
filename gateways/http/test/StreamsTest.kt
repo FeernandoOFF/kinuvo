@@ -50,7 +50,13 @@ private class ScriptedRuntime : OperationRuntime {
     var watching = false
     var viewOpen = false
     var attached = 0
-    val events = Channel<ServerEvent>(Channel.UNLIMITED)
+    private val events = Channel<ServerEvent>(Channel.UNLIMITED)
+    private var listening = false
+
+    /** Publishes [event] as a Server does: only listeners already open receive it. */
+    fun publish(event: ServerEvent) { if (listening) events.trySend(event) }
+
+    fun failEvents() = events.close(IllegalStateException("fell behind"))
     override val epoch = "e1"
     override val catalog get() = Catalog.descriptors
     override suspend fun capabilities(credential: Credential) = setOf(Capability.Device)
@@ -59,8 +65,11 @@ private class ScriptedRuntime : OperationRuntime {
         viewOpen = true
         return Outcome.Ok(updates.receiveAsFlow().onCompletion { viewOpen = false })
     }
-    override suspend fun events(names: Set<String>, credential: Credential): Outcome<Flow<ServerEvent>> = Outcome.Ok(events.receiveAsFlow())
-    override suspend fun attach(credential: Credential): Attachment {
+    override suspend fun events(names: Set<String>, credential: Credential): Outcome<Flow<ServerEvent>> {
+        listening = true
+        return Outcome.Ok(events.receiveAsFlow())
+    }
+    override suspend fun attach(credential: Credential, stream: String): Attachment {
         attached++
         return Attachment { attached-- }
     }
@@ -128,6 +137,20 @@ val StreamsTest by testSuite(testConfig = TestConfig.testScope(false)) {
         }
     }
 
+    test("an event published as soon as the opening is written reaches the connection", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            val runtime = ScriptedRuntime()
+            val streams = streams(runtime)
+            val connection = streams.attach(credential, emptyList(), null, setOf("devices.changed"))
+            // Nothing has been dispatched yet: the listener must already be open once the connection exists.
+            runtime.publish(ServerEvent("devices.changed", JsonPrimitive(1)))
+            val written = Written(backgroundScope, connection)
+            assertEquals("event: ${StreamEvents.Opened}", written.out.readUTF8Line())
+            runCurrent()
+            assertEquals(1, written.text().count(StreamEvents.Event))
+        }
+    }
+
     test("events of the stream's families are buffered and replayed; a failing event flow ends the stream", testConfig = TestConfig.testScope(true)) {
         with(testScope) {
             val runtime = ScriptedRuntime()
@@ -135,12 +158,12 @@ val StreamsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             val family = setOf("devices.changed")
             val first = streams.attach(credential, emptyList(), null, family)
             streams.detach(first)
-            runtime.events.trySend(ServerEvent("devices.changed", JsonPrimitive(1)))
+            runtime.publish(ServerEvent("devices.changed", JsonPrimitive(1)))
             runCurrent()
             val resumed = streams.attach(credential, emptyList(), StreamPosition("stream", 0), family)
             assertEquals(listOf(StreamEvents.Event), resumed.replay.map { it.event })
             assertTrue(resumed.resumed)
-            runtime.events.close(IllegalStateException("fell behind"))
+            runtime.failEvents()
             runCurrent()
             assertTrue(resumed.ended.isCompleted)
             assertNull(streams["stream"], "the client's next connection starts a new stream")

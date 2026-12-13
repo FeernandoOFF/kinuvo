@@ -54,6 +54,12 @@ interface OperationRuntime {
     suspend fun invoke(operation: String, params: JsonElement, credential: Credential): Outcome<JsonElement>
 
     /**
+     * Invokes [operation] for the SDK instance holding [stream], an attached stream's id or null; per-instance state such as presence
+     * and Surface catalogs binds to it.
+     */
+    suspend fun invoke(operation: String, params: JsonElement, credential: Credential, stream: String?): Outcome<JsonElement> = invoke(operation, params, credential)
+
+    /**
      * Opens the view [operation] for [credential]: a [ViewUpdate.Snapshot] first, then deltas from the same cutoff. The flow
      * never completes on its own; it fails if the view can no longer be served.
      */
@@ -66,10 +72,10 @@ interface OperationRuntime {
     suspend fun events(names: Set<String>, credential: Credential): Outcome<Flow<ServerEvent>> = Outcome.Ok(emptyFlow())
 
     /**
-     * Marks [credential]'s SDK instance connected, presence's first signal, until the returned [Attachment] detaches. A stream holds
-     * one while a connection is attached.
+     * Marks the SDK instance holding [stream] connected, presence's first signal, until the returned [Attachment] detaches. A stream
+     * holds one while a connection is attached.
      */
-    suspend fun attach(credential: Credential): Attachment = Attachment {}
+    suspend fun attach(credential: Credential, stream: String): Attachment = Attachment {}
 
     /** Returns once [credential] is revoked, expires, is rotated or loses a capability; immediately when it is already invalid. */
     suspend fun awaitInvalid(credential: Credential)

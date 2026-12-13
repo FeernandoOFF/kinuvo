@@ -37,8 +37,10 @@ internal class KernelRuntime(
 
     override suspend fun capabilities(credential: Credential) = credential.value.takeIf(auth::valid)?.let(auth::capabilities)
 
-    override suspend fun invoke(operation: String, params: JsonElement, credential: Credential): Outcome<JsonElement> {
-        val caller = caller(credential) ?: return Unauthenticated
+    override suspend fun invoke(operation: String, params: JsonElement, credential: Credential) = invoke(operation, params, credential, null)
+
+    override suspend fun invoke(operation: String, params: JsonElement, credential: Credential, stream: String?): Outcome<JsonElement> {
+        val caller = caller(credential, stream) ?: return Unauthenticated
         val id = requestIds()
         val response = routes.dispatch(Call(services(), caller, id), Frame.Request(id, operation, params))
         return if (response.ok) Outcome.Ok(response.payload) else Outcome.Failed(response.error ?: WireError(WireErrorCode.Internal, "The Server failed"))
@@ -54,8 +56,8 @@ internal class KernelRuntime(
         return Outcome.Ok(gateway.events(names, Capability.Management in granted))
     }
 
-    override suspend fun attach(credential: Credential): Attachment =
-        if (capabilities(credential) == null) Attachment {} else gateway.attach(credential)
+    override suspend fun attach(credential: Credential, stream: String): Attachment =
+        if (capabilities(credential) == null) Attachment {} else gateway.attach(credential, stream)
 
     override suspend fun awaitInvalid(credential: Credential) {
         val granted = auth.capabilities(credential.value)
@@ -63,7 +65,7 @@ internal class KernelRuntime(
         while (!invalid()) withTimeoutOrNull(validationInterval) { auth.credentialChanges.onSubscription { emit(Unit) }.first { invalid() } }
     }
 
-    private suspend fun caller(credential: Credential) = capabilities(credential)?.let { gateway.caller(credential, it) }
+    private suspend fun caller(credential: Credential, stream: String? = null) = capabilities(credential)?.let { gateway.caller(credential, it, stream) }
 
     private companion object {
         val Unauthenticated = Outcome.Failed(WireError(WireErrorCode.Unauthenticated, "Invalid or expired Device credential"))

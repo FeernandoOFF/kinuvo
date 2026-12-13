@@ -20,6 +20,7 @@ import kinuvo.protocol.runtime.Credential
 import kinuvo.protocol.runtime.ServerEvent
 import kinuvo.protocol.session.SessionId
 import kinuvo.protocol.session.SessionUpdate
+import kinuvo.protocol.surface.SurfaceError
 import kinuvo.protocol.surface.UiCatalog
 import kinuvo.protocol.voice.LiveCallAnswer
 import kinuvo.protocol.voice.LiveCallParams
@@ -29,12 +30,15 @@ import kinuvo.server.devices.PeerRegistry
 import kinuvo.server.screens.Screens
 import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.consumeAsFlow
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kinuvo.protocol.runtime.StreamEvents
 import kotlinx.serialization.json.JsonElement
 
 /** What gateway callers need from the Server around them. */
@@ -54,43 +58,65 @@ internal interface GatewayHost {
 }
 
 /**
- * Gateway callers by credential (ADR 0053 step 4): their Device identity, presence and the Server's event families. Presence is held
- * per credential: *connected* while a stream connection is attached, *foreground* as `client.presence` reports it (true until it says
- * otherwise, as on the WebSocket), *watching* a Session only while both hold. The last connection ending drops it all.
+ * Gateway callers (ADR 0053 step 4): their Device identity, presence and the Server's event families. Presence is held per SDK instance,
+ * one per stream: it exists while the stream has a connection attached (*connected*), is *foreground* as the instance's
+ * `client.presence` reports say (true until one says otherwise, as on the WebSocket), and watches a Session only in the foreground. A
+ * Device watches when any of its instances does. Detaching, or the credential going invalid, drops the instance's state.
  */
 internal class GatewayClients(private val host: GatewayHost, private val eventBuffer: Int = 256) {
     private val lock = Lock()
-    private val holders = HashMap<Credential, Presence>()
+    private val instances = HashMap<Instance, Presence>()
     private val changes = Mutex()
     private val listeners = ConcurrentMutableSet<Listener>()
 
+    private data class Instance(val credential: Credential, val stream: String)
+
     private class Presence(val deviceId: String?) : SessionLog.Subscriber {
-        var connections = 0
         var foreground = true
         var viewing: SessionId? = null
         override fun offer(update: SessionUpdate) = false
-        override val watching get() = connections > 0 && foreground
+        override val watching get() = foreground
     }
 
     private class Listener(val names: Set<String>, val management: Boolean, val channel: Channel<ServerEvent>)
 
-    fun caller(credential: Credential, capabilities: Set<Capability>): Caller = GatewayCaller(credential, capabilities, host.auth.deviceOf(credential.value))
+    fun caller(credential: Credential, capabilities: Set<Capability>, stream: String? = null): Caller =
+        GatewayCaller(credential, capabilities, host.auth.deviceOf(credential.value), stream?.let { Instance(credential, it) })
 
-    /** Whether any gateway holder is watching. */
-    val watching: Boolean get() = lock.withLock { holders.values.any { it.watching } }
+    /** Whether any gateway instance is watching. */
+    val watching: Boolean get() = lock.withLock { instances.values.any { it.watching } }
 
-    fun connectedDevices(): Set<String> = lock.withLock { holders.values.filter { it.connections > 0 }.mapNotNullTo(HashSet()) { it.deviceId } }
+    fun connectedDevices(): Set<String> = lock.withLock { instances.values.mapNotNullTo(HashSet()) { it.deviceId } }
 
-    /** The presence of [credential], for tests and diagnostics: connected, foreground and the Session it watches. */
-    fun presence(credential: Credential): Triple<Boolean, Boolean, SessionId?>? =
-        lock.withLock { holders[credential]?.let { Triple(it.connections > 0, it.foreground, it.viewing.takeIf { _ -> it.watching }) } }
+    /** The presence of the instance holding [stream], for tests and diagnostics: foreground, and the Session it watches; null when not connected. */
+    fun presence(credential: Credential, stream: String): Pair<Boolean, SessionId?>? =
+        lock.withLock { instances[Instance(credential, stream)]?.let { it.foreground to it.viewing.takeIf { _ -> it.watching } } }
 
+    /** Connects the instance holding [stream]. A cancelled attach leaves nothing connected. */
     @OptIn(ExperimentalAtomicApi::class)
-    suspend fun attach(credential: Credential): Attachment {
+    suspend fun attach(credential: Credential, stream: String): Attachment {
+        val instance = Instance(credential, stream)
         val deviceId = host.auth.deviceOf(credential.value)
-        update(credential, deviceId) { connections++ }
         val released = AtomicBoolean(false)
-        return Attachment { if (released.compareAndSet(expectedValue = false, newValue = true)) update(credential, deviceId) { connections-- } }
+        val attachment = Attachment { if (released.compareAndSet(expectedValue = false, newValue = true)) change { drop(instance) } }
+        try {
+            change {
+                lock.withLock { instances[instance] = Presence(deviceId) }
+                host.devicesChanged()
+                host.capabilitiesChanged()
+                true
+            }
+        } catch (e: Throwable) {
+            attachment.detach()
+            throw e
+        }
+        return attachment
+    }
+
+    /** Drops every instance whose credential is no longer valid; the Server calls it after each change to Devices or tokens. */
+    suspend fun invalidate() {
+        val stale = lock.withLock { instances.keys.filterNot { host.auth.valid(it.credential.value) } }
+        stale.forEach { change { drop(it) } }
     }
 
     /** Sends [payload] of event [name] to every listener for it; one that can't take it fails, so its stream starts over. */
@@ -108,47 +134,50 @@ internal class GatewayClients(private val host: GatewayHost, private val eventBu
         return listener.channel.consumeAsFlow().onCompletion { listeners.remove(listener) }
     }
 
-    private fun catalogs(credential: Credential, deviceId: String?): Presence =
-        lock.withLock { holders.getOrPut(credential) { Presence(deviceId) } }
+    private fun connected(instance: Instance?): Presence? = instance?.let { lock.withLock { instances[it] } }
 
-    private suspend fun update(credential: Credential, deviceId: String?, change: Presence.() -> Unit) {
-        val watchingChanged = changes.withLock {
-            var wasWatching = false
-            var wasConnected = false
-            val holder = lock.withLock {
-                holders.getOrPut(credential) { Presence(deviceId) }.also { holder ->
-                    wasWatching = holder.watching
-                    wasConnected = holder.connections > 0
-                    holder.change()
-                    if (wasConnected && holder.connections == 0) holders.remove(credential)
-                }
-            }
-            host.setViewing(holder, holder.viewing.takeIf { holder.watching })
-            val connected = holder.connections > 0
-            if (connected != wasConnected) {
-                if (!connected) host.surfaces.disconnect(holder)
-                host.devicesChanged()
-            }
-            (holder.watching != wasWatching).also { if (it) host.capabilitiesChanged() }
-        }
+    /** Removes [instance]; true when it was watching. */
+    private suspend fun drop(instance: Instance): Boolean {
+        val holder = lock.withLock { instances.remove(instance) } ?: return false
+        host.setViewing(holder, null)
+        host.surfaces.disconnect(holder)
+        host.devicesChanged()
+        return holder.watching.also { if (it) host.capabilitiesChanged() }
+    }
+
+    /** Runs one presence change to the end even if its caller is cancelled; [block] answers whether watching changed. */
+    private suspend fun change(block: suspend () -> Boolean) {
+        val watchingChanged = withContext(NonCancellable) { changes.withLock { block() } }
         if (watchingChanged) host.watchingChanged()
     }
 
     /** A caller over the gateway: the Device its token belongs to and that credential's presence; screens, voice and run events come later. */
-    private inner class GatewayCaller(private val credential: Credential, override val capabilities: Set<Capability>, override val deviceId: String?) : Caller {
+    private inner class GatewayCaller(private val credential: Credential, override val capabilities: Set<Capability>, override val deviceId: String?,
+        private val instance: Instance?) : Caller {
         private val token get() = credential.value
         override val linked = false
         override val browser = false
         override val subscriber = SessionLog.Subscriber { false }
         override val screens: Screens get() = unsupported()
-        override val surfaceCatalogs: List<UiCatalog> get() = host.surfaces.forRun(catalogs(credential, deviceId))
+        override val surfaceCatalogs: List<UiCatalog> get() = connected(instance)?.let(host.surfaces::forRun).orEmpty()
         override fun <T> offer(type: EventStream<T>, payload: T) = false
         override fun requireDevice(): String = requireNotNull(deviceId) { "This credential has no Device" }
-        override fun setSurfaceCatalogs(catalogs: List<UiCatalog>) = host.surfaces.connect(catalogs(credential, deviceId), catalogs)
+        context(_: Raise<SurfaceError>)
+        override fun setSurfaceCatalogs(catalogs: List<UiCatalog>) =
+            host.surfaces.connect(connected(instance) ?: raise(SurfaceError.Invalid(NotConnected)), catalogs)
 
+        context(_: Raise<DeviceError>)
         override suspend fun presence(active: Boolean, viewing: SessionId?) {
             if (Capability.Device !in capabilities) return
-            update(credential, deviceId) { foreground = active; this.viewing = viewing }
+            val holder = connected(instance) ?: raise(DeviceError.Invalid(NotConnected))
+            change {
+                val was = holder.watching
+                holder.foreground = active
+                holder.viewing = viewing
+                // A holder dropped meanwhile has nothing left to mark.
+                if (connected(instance) === holder) host.setViewing(holder, viewing.takeIf { holder.watching })
+                (holder.watching != was).also { if (it) host.capabilitiesChanged() }
+            }
         }
 
         override suspend fun setDeviceTools(tools: Set<DeviceToolKind>) {
@@ -197,3 +226,5 @@ internal class GatewayClients(private val host: GatewayHost, private val eventBu
         private fun unsupported(): Nothing = error("This operation is not served over the HTTP gateway yet")
     }
 }
+
+private val NotConnected = "Send this with the ${StreamEvents.StreamHeader} header of a connected event stream"

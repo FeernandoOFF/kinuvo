@@ -149,6 +149,7 @@ class ServerRuntime(
     }
     init {
         auth.onTailcatChanged(::changedCapabilities)
+        scope.launch { auth.credentialChanges.collect { gateway.invalidate() } }
         if (foregroundOnly) harness.log.onChange { info ->
             if (info.status == SessionStatus.Waiting && unwatched()) scope.launch { if (!connecting(info.id)) assembly.dispatch.stop(info.id) }
         }
@@ -325,8 +326,10 @@ class ServerRuntime(
 
         override fun requireDevice() = requireNotNull(deviceId)
 
+        context(_: Raise<SurfaceError>)
         override fun setSurfaceCatalogs(catalogs: List<UiCatalog>) = harness.uiCatalogs.connect(this, catalogs)
 
+        context(_: Raise<DeviceError>)
         override suspend fun presence(active: Boolean, viewing: SessionId?) {
             if (linked) return
             harness.log.setViewing(this, viewing.takeIf { active })

@@ -35,12 +35,14 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.readByteArray
 import kotlinx.serialization.builtins.ListSerializer
@@ -89,13 +91,14 @@ fun Route.httpGateway(admit: suspend ApplicationCall.() -> Boolean = { true }, g
         val params = if (bytes.isEmpty()) JsonObject(emptyMap()) else runCatching { ProtocolJson.parseToJsonElement(bytes.decodeToString()) }.getOrNull()
             ?: return@post call.fail(WireError(WireErrorCode.InvalidParams, "The body is not JSON"))
         val descriptor = runtime.catalog.firstOrNull { it.name == name }
-        val outcome = if (descriptor?.retry != Retry.Keyed) runtime.invoke(name, params, credential) else {
+        val stream = call.request.header(StreamEvents.StreamHeader)?.trim()?.takeIf { it.isNotEmpty() }
+        val outcome = if (descriptor?.retry != Retry.Keyed) runtime.invoke(name, params, credential, stream) else {
             // A stored outcome replays only to a caller that is still authorised, so check before consulting the store.
             val granted = runtime.capabilities(credential) ?: return@post call.fail(Unauthenticated)
             if (!descriptor.permits(granted)) return@post call.fail(WireError(WireErrorCode.Forbidden, "$name is not permitted for this credential"))
             val key = call.request.header(IdempotencyKeyHeader)?.trim()?.takeIf { it.isNotEmpty() }
                 ?: return@post call.fail(WireError(WireErrorCode.InvalidParams, "$name needs an $IdempotencyKeyHeader header"))
-            gw.keyedRetries.resolve(credential, name, key, KeyedRetries.fingerprint(bytes)) { runtime.invoke(name, params, credential) }
+            gw.keyedRetries.resolve(credential, name, key, KeyedRetries.fingerprint(bytes)) { runtime.invoke(name, params, credential, stream) }
         }
         when (outcome) {
             is Outcome.Ok -> call.respondText(ProtocolJson.encodeToString(outcome.value), ContentType.Application.Json)
@@ -116,9 +119,14 @@ fun Route.httpGateway(admit: suspend ApplicationCall.() -> Boolean = { true }, g
                 ?: return@get call.fail(WireError(WireErrorCode.InvalidParams, "Invalid events"))
         }.orEmpty()
         val connection = gateway.streams.attach(credential, views, StreamPosition.parse(call.request.header(HttpHeaders.LastEventID)), events)
-        call.response.header(HttpHeaders.CacheControl, "no-store")
-        call.respondBytesWriter(ContentType.Text.EventStream) {
-            try { connection.write(this, gateway.runtime.epoch, gateway.heartbeat) } finally { gateway.streams.detach(connection) }
+        try {
+            call.response.header(HttpHeaders.CacheControl, "no-store")
+            call.respondBytesWriter(ContentType.Text.EventStream) {
+                try { connection.write(this, gateway.runtime.epoch, gateway.heartbeat) } finally { gateway.streams.detach(connection) }
+            }
+        } finally {
+            // The writer may never run, e.g. when the client leaves first; detaching twice is harmless.
+            withContext(NonCancellable) { gateway.streams.detach(connection) }
         }
     }
 }

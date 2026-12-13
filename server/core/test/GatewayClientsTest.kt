@@ -1,6 +1,17 @@
 package kinuvo.server
 
+import arrow.core.Either
+import arrow.core.raise.context.either
 import de.infix.testBalloon.framework.core.testSuite
+import kinuvo.protocol.device.DeviceError
+import kinuvo.protocol.operation.Capability
+import kinuvo.protocol.surface.SurfaceError
+import kinuvo.protocol.surface.UiCatalog
+import kotlin.test.assertIs
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kinuvo.protocol.device.DeviceToolKind
 import kinuvo.protocol.device.PairedDeviceInfo
 import kinuvo.protocol.device.ToolDevice
@@ -19,7 +30,9 @@ import kotlinx.serialization.json.JsonPrimitive
 private val phone = Credential("phone-token")
 
 /** Records what gateway callers asked of the Server. */
-private class RecordingHost : GatewayHost {
+private class RecordingHost(private val watchingGate: CompletableDeferred<Unit>? = null) : GatewayHost {
+    val revoked = mutableSetOf<String>()
+    val waiting = CompletableDeferred<Unit>()
     val viewing = HashMap<SessionLog.Subscriber, SessionId>()
     var devicesChanged = 0
     var capabilitiesChanged = 0
@@ -30,6 +43,7 @@ private class RecordingHost : GatewayHost {
         override suspend fun authenticate(device: String, token: String?, pairingCode: String?) = token
         override fun toolDevices() = emptyList<ToolDevice>()
         override suspend fun setTools(token: String, tools: Set<DeviceToolKind>) = "phone"
+        override fun valid(token: String) = token !in revoked
         override fun paired(token: String) = listOf(PairedDeviceInfo("phone", "Phone", "2026-01-01", current = token == phone.value))
     }
     override suspend fun setViewing(holder: SessionLog.Subscriber, sessionId: SessionId?) {
@@ -39,7 +53,10 @@ private class RecordingHost : GatewayHost {
     override fun disconnect(id: String) { disconnected += id }
     override fun devicesChanged() { devicesChanged++ }
     override fun capabilitiesChanged() { capabilitiesChanged++ }
-    override suspend fun watchingChanged() { watchingChanged++ }
+    override suspend fun watchingChanged() {
+        watchingChanged++
+        watchingGate?.let { waiting.complete(Unit); it.await() }
+    }
 }
 
 val GatewayClientsTest by testSuite {
@@ -49,56 +66,81 @@ val GatewayClientsTest by testSuite {
         assertNull(clients.caller(Credential("other"), emptySet()).deviceId)
     }
 
-    test("presence is connected while a connection is attached, and watches a Session only in the foreground") {
+    test("presence is per stream: a Device watches while any of its streams watches in the foreground") {
         val host = RecordingHost()
         val clients = GatewayClients(host)
-        val caller = clients.caller(phone, setOf(kinuvo.protocol.operation.Capability.Device))
         val session = SessionId("s1")
+        fun caller(stream: String?) = clients.caller(phone, setOf(Capability.Device), stream)
+        suspend fun report(stream: String?, active: Boolean, viewing: SessionId?) = either<DeviceError, Unit> { caller(stream).presence(active, viewing) }
 
-        caller.presence(active = true, viewing = session)
-        assertEquals(Triple(false, true, null), clients.presence(phone), "a report without a stream isn't watching")
-        assertTrue(host.viewing.isEmpty() && !clients.watching)
+        assertIs<Either.Left<DeviceError>>(report(null, true, session), "a report names its stream")
+        assertIs<Either.Left<DeviceError>>(report("a", true, session), "a stream that isn't connected can't report")
 
-        val attached = clients.attach(phone)
-        assertEquals(Triple(true, true, session), clients.presence(phone))
+        val a = clients.attach(phone, "a")
+        val b = clients.attach(phone, "b")
         assertEquals(setOf("phone"), clients.connectedDevices())
-        assertEquals(listOf(session), host.viewing.values.toList())
-        assertEquals(1, host.devicesChanged)
-        assertEquals(1, host.watchingChanged)
+        assertEquals(true to null, clients.presence(phone, "b"), "a new stream starts in the foreground, watching nothing")
+        report("a", true, session)
+        report("b", false, null)
+        assertEquals(true to session, clients.presence(phone, "a"))
+        assertEquals(false to null, clients.presence(phone, "b"))
+        assertTrue(clients.watching && session in host.viewing.values, "a backgrounded stream doesn't override a watching one")
 
-        caller.presence(active = false, viewing = session)
-        assertEquals(Triple(true, false, null), clients.presence(phone))
+        report("a", false, session)
+        assertTrue(!clients.watching && host.viewing.isEmpty())
+        assertTrue(host.watchingChanged > 0)
+
+        report("a", true, session)
+        a.detach()
+        a.detach()
+        assertNull(clients.presence(phone, "a"))
         assertTrue(host.viewing.isEmpty() && !clients.watching)
-        assertEquals(2, host.watchingChanged)
-        assertEquals(2, host.capabilitiesChanged)
-
-        caller.presence(active = true, viewing = session)
-        val second = clients.attach(phone)
-        attached.detach()
-        attached.detach()
-        assertEquals(Triple(true, true, session), clients.presence(phone), "a second connection keeps it, and detaching twice counts once")
-
-        second.detach()
-        assertNull(clients.presence(phone), "the last connection drops presence")
-        assertTrue(host.viewing.isEmpty() && clients.connectedDevices().isEmpty())
-        assertEquals(2, host.devicesChanged)
-        assertEquals(4, host.watchingChanged)
-
-        val again = clients.attach(phone)
-        assertEquals(Triple(true, true, null), clients.presence(phone), "a new connection starts in the foreground, watching nothing")
-        again.detach()
+        assertEquals(setOf("phone"), clients.connectedDevices(), "stream b keeps the Device connected")
+        b.detach()
+        assertTrue(clients.connectedDevices().isEmpty())
     }
 
-    test("Surface catalogs belong to the credential and go with its last connection") {
+    test("a cancelled attach leaves nothing connected") {
+        val gate = CompletableDeferred<Unit>()
+        val host = RecordingHost(watchingGate = gate)
+        val clients = GatewayClients(host)
+        coroutineScope {
+            val attaching = launch { clients.attach(phone, "a") }
+            host.waiting.await()
+            attaching.cancelAndJoin()
+        }
+        assertNull(clients.presence(phone, "a"))
+        assertTrue(clients.connectedDevices().isEmpty() && !clients.watching)
+    }
+
+    test("Surface catalogs need a connected stream and go when it detaches") {
         val host = RecordingHost()
         val clients = GatewayClients(host)
-        val caller = clients.caller(phone, emptySet())
-        val attached = clients.attach(phone)
-        val catalogs = listOf(kinuvo.protocol.surface.UiCatalog("c1"))
-        caller.setSurfaceCatalogs(catalogs)
-        assertEquals(catalogs, clients.caller(phone, emptySet()).surfaceCatalogs)
+        val catalogs = listOf(UiCatalog("c1"))
+        assertIs<Either.Left<SurfaceError>>(either { clients.caller(phone, emptySet()).setSurfaceCatalogs(catalogs) })
+        val attached = clients.attach(phone, "a")
+        either<SurfaceError, Unit> { clients.caller(phone, emptySet(), "a").setSurfaceCatalogs(catalogs) }
+        assertEquals(catalogs, clients.caller(phone, emptySet(), "a").surfaceCatalogs)
+        assertEquals(emptyList(), clients.caller(phone, emptySet()).surfaceCatalogs, "a call without the stream doesn't see them")
         attached.detach()
-        assertEquals(emptyList(), clients.caller(phone, emptySet()).surfaceCatalogs)
+        assertEquals(emptyList(), host.surfaces.forRun())
+    }
+
+    test("a credential that goes invalid loses its streams' presence and Surface catalogs") {
+        val host = RecordingHost()
+        val clients = GatewayClients(host)
+        val attached = clients.attach(phone, "a")
+        val caller = clients.caller(phone, setOf(Capability.Device), "a")
+        either<SurfaceError, Unit> { caller.setSurfaceCatalogs(listOf(UiCatalog("c1"))) }
+        either<DeviceError, Unit> { caller.presence(true, SessionId("s1")) }
+        clients.invalidate()
+        assertEquals(true to SessionId("s1"), clients.presence(phone, "a"), "a valid credential keeps them")
+        host.revoked += phone.value
+        clients.invalidate()
+        assertNull(clients.presence(phone, "a"))
+        assertTrue(host.viewing.isEmpty() && host.surfaces.forRun().isEmpty() && clients.connectedDevices().isEmpty())
+        attached.detach()
+        assertTrue(clients.connectedDevices().isEmpty())
     }
 
     test("events reach listeners of their family, and Management-only families only Management") {
