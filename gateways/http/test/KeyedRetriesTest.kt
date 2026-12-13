@@ -9,13 +9,19 @@ import kinuvo.protocol.runtime.Credential
 import kinuvo.protocol.runtime.Outcome
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.serialization.json.JsonPrimitive
+
+private class ManualClock(var now: Instant = Instant.fromEpochSeconds(1_000)) : Clock {
+    override fun now() = now
+}
 
 private val credential = Credential("token")
 private val other = Credential("other-token")
@@ -25,7 +31,7 @@ private val bodyB = KeyedRetries.fingerprint("b".encodeToByteArray())
 val KeyedRetriesTest by testSuite(testConfig = TestConfig.testScope(false)) {
     test("a replay with the same key and body returns the stored outcome without recomputing", testConfig = TestConfig.testScope(true)) {
         with(testScope) {
-            val retries = KeyedRetries(backgroundScope)
+            val retries = KeyedRetries()
             var calls = 0
             suspend fun compute() = Outcome.Ok(JsonPrimitive(++calls))
             val first = retries.resolve(credential, "op", "k1", bodyA, ::compute)
@@ -38,7 +44,7 @@ val KeyedRetriesTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
     test("the same key with a different body is a conflict, and the first result is untouched", testConfig = TestConfig.testScope(true)) {
         with(testScope) {
-            val retries = KeyedRetries(backgroundScope)
+            val retries = KeyedRetries()
             var calls = 0
             suspend fun compute() = Outcome.Ok(JsonPrimitive(++calls))
             val first = retries.resolve(credential, "op", "k1", bodyA, ::compute)
@@ -54,7 +60,7 @@ val KeyedRetriesTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
     test("different credentials or operations with the same key don't collide", testConfig = TestConfig.testScope(true)) {
         with(testScope) {
-            val retries = KeyedRetries(backgroundScope)
+            val retries = KeyedRetries()
             var calls = 0
             suspend fun compute() = Outcome.Ok(JsonPrimitive(++calls))
             assertEquals(Outcome.Ok(JsonPrimitive(1)), retries.resolve(credential, "op", "k1", bodyA, ::compute))
@@ -66,7 +72,7 @@ val KeyedRetriesTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
     test("two concurrent requests for the same key run the command exactly once", testConfig = TestConfig.testScope(true)) {
         with(testScope) {
-            val retries = KeyedRetries(backgroundScope)
+            val retries = KeyedRetries()
             var entered = 0
             val release = CompletableDeferred<Unit>()
             suspend fun compute(): Outcome<JsonPrimitive> { entered++; release.await(); return Outcome.Ok(JsonPrimitive(1)) }
@@ -85,7 +91,7 @@ val KeyedRetriesTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
     test("a command that fails with an internal error isn't cached, and a retry runs it again", testConfig = TestConfig.testScope(true)) {
         with(testScope) {
-            val retries = KeyedRetries(backgroundScope)
+            val retries = KeyedRetries()
             var calls = 0
             suspend fun compute() = if (++calls == 1) Outcome.Failed(WireError(WireErrorCode.Internal, "boom")) else Outcome.Ok(JsonPrimitive(calls))
             val first = retries.resolve(credential, "op", "k1", bodyA, ::compute)
@@ -97,7 +103,7 @@ val KeyedRetriesTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
     test("a cancelled command releases its key, and a concurrent waiter gets a retryable failure instead of that cancellation", testConfig = TestConfig.testScope(true)) {
         with(testScope) {
-            val retries = KeyedRetries(backgroundScope)
+            val retries = KeyedRetries()
             var entered = 0
             val hang = CompletableDeferred<Unit>()
             suspend fun compute(): Outcome<JsonPrimitive> { entered++; hang.await(); error("unreachable: cancelled first") }
@@ -117,14 +123,14 @@ val KeyedRetriesTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
     test("an entry expires after its retention and a later call recomputes", testConfig = TestConfig.testScope(true)) {
         with(testScope) {
-            val retries = KeyedRetries(backgroundScope, RetryLimits(retention = 30.seconds))
+            val clock = ManualClock()
+            val retries = KeyedRetries(clock, RetryLimits(retention = 30.seconds))
             var calls = 0
             suspend fun compute() = Outcome.Ok(JsonPrimitive(++calls))
             retries.resolve(credential, "op", "k1", bodyA, ::compute)
             runCurrent()
             assertEquals(1, calls)
-            advanceTimeBy(31.seconds)
-            runCurrent()
+            clock.now += 31.seconds
             assertEquals(Outcome.Ok(JsonPrimitive(2)), retries.resolve(credential, "op", "k1", bodyA, ::compute))
             assertEquals(2, calls)
         }
@@ -132,7 +138,7 @@ val KeyedRetriesTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
     test("the oldest key is dropped once more than the capacity is held", testConfig = TestConfig.testScope(true)) {
         with(testScope) {
-            val retries = KeyedRetries(backgroundScope, RetryLimits(capacity = 2))
+            val retries = KeyedRetries(limits = RetryLimits(capacity = 2))
             var calls = 0
             suspend fun compute() = Outcome.Ok(JsonPrimitive(++calls))
             retries.resolve(credential, "op", "k1", bodyA, ::compute)
@@ -144,6 +150,49 @@ val KeyedRetriesTest by testSuite(testConfig = TestConfig.testScope(false)) {
             assertEquals(Outcome.Ok(JsonPrimitive(3)), retries.resolve(credential, "op", "k3", bodyA, ::compute))
             // k1 was evicted, so its key now recomputes instead of replaying the first call's stored outcome
             assertEquals(Outcome.Ok(JsonPrimitive(4)), retries.resolve(credential, "op", "k1", bodyA, ::compute))
+        }
+    }
+
+    test("memory stays bounded by the capacity however many keys pass through", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            val retries = KeyedRetries(limits = RetryLimits(capacity = 2))
+            repeat(1_000) { n -> retries.resolve(credential, "op", "k$n", bodyA) { Outcome.Ok(JsonPrimitive(n)) } }
+            assertEquals(2, retries.size())
+            // No retention task is left behind per entry.
+            assertEquals(0, backgroundScope.coroutineContext[Job]!!.children.count())
+        }
+    }
+
+    test("expired entries are dropped when another key is touched, without waiting for their own access", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            val clock = ManualClock()
+            val retries = KeyedRetries(clock, RetryLimits(retention = 30.seconds))
+            repeat(5) { n -> retries.resolve(credential, "op", "k$n", bodyA) { Outcome.Ok(JsonPrimitive(n)) } }
+            assertEquals(5, retries.size())
+            clock.now += 31.seconds
+            retries.resolve(credential, "op", "fresh", bodyA) { Outcome.Ok(JsonPrimitive(0)) }
+            assertEquals(1, retries.size())
+        }
+    }
+
+    test("a cancelled owner still frees its key and releases the waiter while the lock is contended", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            val retries = KeyedRetries()
+            val hang = CompletableDeferred<Unit>()
+            suspend fun compute(): Outcome<JsonPrimitive> { hang.await(); error("unreachable: cancelled first") }
+            val owner = backgroundScope.launch { retries.resolve(credential, "op", "k1", bodyA, ::compute) }
+            val waiter = backgroundScope.async { retries.resolve(credential, "op", "k1", bodyA, ::compute) }
+            runCurrent()
+            retries.lock.lock()
+            owner.cancel()
+            runCurrent()
+            // The owner is parked on the contended lock, not gone: it must finish its cleanup once the lock frees.
+            assertEquals(false, owner.isCompleted)
+            retries.lock.unlock()
+            runCurrent()
+            assertEquals(WireErrorCode.Internal, assertIs<Outcome.Failed>(waiter.await()).error.code)
+            assertEquals(0, retries.size())
+            assertEquals(Outcome.Ok(JsonPrimitive(2)), retries.resolve(credential, "op", "k1", bodyA) { Outcome.Ok(JsonPrimitive(2)) })
         }
     }
 }
