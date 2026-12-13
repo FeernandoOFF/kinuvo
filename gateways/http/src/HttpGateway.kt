@@ -58,7 +58,7 @@ data class StreamLimits(val buffer: Int = 256, val retention: Duration = 60.seco
 
 /**
  * The HTTP gateway over [runtime]: `POST /operations/{name}` for queries and commands, and `GET /events`, one SSE stream per SDK
- * instance carrying its views. It holds no per-operation code; [runtime] authorises every call. Streams run in [scope].
+ * instance carrying its views and the event families it asked for. It holds no per-operation code; [runtime] authorises every call. Streams run in [scope].
  */
 class HttpGateway(
     val runtime: OperationRuntime,

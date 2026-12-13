@@ -8,6 +8,17 @@ import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
 import de.infix.testBalloon.framework.core.testSuite
 import io.ktor.client.HttpClient
+import io.ktor.client.plugins.sse.SSE
+import io.ktor.client.plugins.sse.sse
+import io.ktor.client.request.parameter
+import kinuvo.protocol.runtime.StreamEvents
+import kinuvo.protocol.runtime.ViewEvent
+import kinuvo.protocol.runtime.ViewFailed
+import kinuvo.protocol.runtime.ViewRequest
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.builtins.ListSerializer
 import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
@@ -41,6 +52,9 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
+/** Operations that end the caller's own credential, so the sweep runs them last. */
+private val EndsCredential = setOf("device.rotateToken")
+
 /** Operations a stateless gateway call can't serve yet, each with why (ADR 0053 step 4 lists them); the sweep skips them. */
 private val NotServedYet: Map<String, String> = buildMap {
     val screens = "Screen watch, acknowledgement and control state is bound to one connection; a stateless call has none"
@@ -48,10 +62,6 @@ private val NotServedYet: Map<String, String> = buildMap {
     val voice = "Live calls and ordered voice requests are bound to one connection; a stateless call has none"
     listOf("voice.call.start", "voice.call.peer", "voice.call.pause", "voice.call.resume", "voice.call.end").forEach { put(it, voice) }
     put("voice.cancel", "It answers from ServerRuntime, cancelling a job tracked on one WebSocket connection, and never reaches the route table")
-    val device = "It reads or changes the calling Device's own connection state, and a gateway caller has no Device id yet"
-    listOf("device.tools", "device.push", "device.rotateToken", "client.presence", "surfaces.catalogs").forEach { put(it, device) }
-    val devices = "It lists or revokes paired Devices through the caller's connection, which a gateway caller doesn't have yet"
-    listOf("devices.list", "devices.revoke").forEach { put(it, devices) }
 }
 
 /** The smallest JSON [shape] accepts: required fields only, the first case of an enum or union, empty collections. */
@@ -75,6 +85,62 @@ private fun minimal(shape: TypeShape, definitions: Map<String, TypeDefinition>, 
 }
 
 val CatalogReachabilityTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    test("every catalog view opens on the event stream, and Management is enforced") {
+        val scope = CoroutineScope(currentCoroutineContext() + SupervisorJob(currentCoroutineContext()[Job]))
+        val server = TestServer.start()
+        val gateway = HttpGateway(server.runtime.operations, scope, clock = fixedSources().clock)
+        val listener = embeddedServer(CIO, port = 0, host = "127.0.0.1") { routing { httpGateway { gateway } } }.startSuspend()
+        val http = HttpClient(ClientCIO) { install(SSE) }
+        try {
+            val url = "http://127.0.0.1:${listener.engine.resolvedConnectors().first().port}"
+            val management = server.pairDevice("manager")
+            val device = server.pairDevice("phone")
+            val views = Catalog.operations.map { it.descriptor }.filter { it.kind == OperationKind.View }
+            assertTrue(views.isNotEmpty())
+
+            /** Each view's first answer on one stream: null for a snapshot, otherwise the error it failed with. */
+            suspend fun open(token: String): Map<String, WireError?> {
+                val requests = views.map { view ->
+                    val params = (view.payloads as Payloads.View).params
+                    ViewRequest(view.name, view.name, minimal(params.root, params.definitions, 0))
+                }
+                val answers = HashMap<String, WireError?>()
+                withTimeout(10.seconds) {
+                    http.sse("$url/events", request = {
+                        bearerAuth(token)
+                        parameter(StreamEvents.ViewsParameter, ProtocolJson.encodeToString(ListSerializer(ViewRequest.serializer()), requests))
+                    }) {
+                        incoming.first { event ->
+                            val data = event.data.orEmpty()
+                            when (event.event) {
+                                StreamEvents.Snapshot -> answers.getOrPut(ProtocolJson.decodeFromString(ViewEvent.serializer(), data).view) { null }
+                                StreamEvents.ViewFailed -> ProtocolJson.decodeFromString(ViewFailed.serializer(), data).let { answers.getOrPut(it.view) { it.error } }
+                            }
+                            answers.size == views.size
+                        }
+                    }
+                }
+                return answers
+            }
+
+            val opened = open(management)
+            val failed = views.mapNotNull { view ->
+                val error = opened[view.name]
+                "${view.name}: $error".takeUnless { error == null || error.code == WireErrorCode.InvalidParams || error.code in view.errors.codes }
+            }
+            assertTrue(failed.isEmpty(), "Views that don't open on the stream:\n" + failed.joinToString("\n"))
+            val refused = open(device)
+            views.filter { Capability.Management in it.capabilities }.forEach { view ->
+                assertTrue(refused[view.name]?.code == WireErrorCode.Forbidden, "${view.name} needs Management, but a Device-only caller got ${refused[view.name]}")
+            }
+        } finally {
+            http.close()
+            scope.cancel()
+            listener.stopSuspend(0, 0)
+            server.stop()
+        }
+    }
+
     test("every catalog query and command is reachable through the gateway, and Management is enforced") {
         val scope = CoroutineScope(currentCoroutineContext() + SupervisorJob(currentCoroutineContext()[Job]))
         val server = TestServer.start()
@@ -100,6 +166,7 @@ val CatalogReachabilityTest by testSuite(testConfig = TestConfig.testScope(false
             val requests = Catalog.operations.map { it.descriptor }.filter { it.kind == OperationKind.Query || it.kind == OperationKind.Command }
                 .filter { it.name !in NotServedYet }
                 .filter { it.capabilities.isEmpty() || Capability.Device in it.capabilities || Capability.Management in it.capabilities }
+                .sortedBy { it.name in EndsCredential }
             assertTrue(requests.isNotEmpty())
 
             // Reachable is a result, a typed error the operation declares, or params its validation refuses; never an
