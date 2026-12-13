@@ -71,6 +71,26 @@ val PolicyTest by testSuite {
             }
         }
 
+        test("paths and git global options don't hide a command from a Deny rule") {
+            with(it) {
+                trustRules.update(agent.id) { r -> r.copy(deny = DenyRules(shell = listOf("git push *"))) }
+                for (line in listOf("/usr/bin/git push origin main", "git -C . push origin main", "git -C. push origin main", "git -c user.name=x push origin main",
+                    "git --git-dir=.git --work-tree . push origin main", "git --no-pager push origin main", "git --frobnicate push origin main", "env /usr/bin/git push origin main"))
+                    assertIs<Verdict.Block>(policy(Tolerance.Full).decide(HarnessToolCall("Run", line)), line)
+                assertEquals(Verdict.Run, policy(Tolerance.Full).decide(HarnessToolCall("Run", "/usr/bin/git -C . status")))
+            }
+        }
+
+        test("other shells and inline interpreters never run unasked") {
+            with(it) {
+                val lines = listOf("cmd.exe /c \"git push origin main\"", "cmd /c dir", "powershell.exe -Command git push origin main", "pwsh -c ls",
+                    "python3.12 -c 'import os'", "python -c 'print(1)'", "node -e 'x'", "perl -e 'x'", "ruby -e 'x'", "source ./x.sh", ". ./x.sh", "eval ls")
+                for (line in lines) assertIs<Verdict.Ask>(policy(Tolerance.Full).decide(HarnessToolCall("Run", line)), line)
+                trustRules.update(agent.id) { r -> r.copy(deny = DenyRules(shell = listOf("git push *"))) }
+                for (line in lines) assertIs<Verdict.Block>(policy(Tolerance.Full).decide(HarnessToolCall("Run", line)), line)
+            }
+        }
+
         test("verdicts map to harness verdicts") {
             with(it) {
                 assertEquals(HarnessVerdict.Allow, Verdict.Run.toHarness())

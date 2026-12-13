@@ -19,6 +19,22 @@ private class ShellCommandTestFixture {
 
 val ShellCommandTest by testSuite(testConfig = TestConfig.testScope(false)) {
     testFixture { ShellCommandTestFixture() } asContextForEach {
+        test("deny globs match a program by name and git without its global options") {
+            with(it) {
+                for (line in listOf("/usr/bin/git push origin main", "git -C . push origin main", "git -c a=b --no-pager push origin main", "git --git-dir=.git push origin main", "timeout 5 /usr/bin/git push x"))
+                    assertTrue(ShellCommand.parse(line).matches("git push *"), line)
+                assertFalse(ShellCommand.parse("git --frobnicate push origin main").matches("git push *"))
+                assertFalse(ShellCommand.parse("git -C . status").matches("git push *"))
+            }
+        }
+
+        test("other shells and versioned interpreters can't be trusted") {
+            with(it) {
+                for (line in listOf("cmd.exe /c dir", "powershell -Command ls", "pwsh.exe -c ls", "python3.12 -c 'x'", "/usr/bin/node -e 'x'"))
+                    assertFalse(ShellCommand.parse(line).assess(roots).actions.all { a -> a.trustable }, line)
+            }
+        }
+
         test("parses quotes operators and redirects") {
             with(it) {
                 val c = ShellCommand.parse("""FOO=1 grep -r "a b" 'c;d' src 2>&1 | wc -l && echo done > out.txt; ls""")

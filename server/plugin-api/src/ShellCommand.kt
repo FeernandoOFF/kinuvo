@@ -33,12 +33,18 @@ class ShellCommand private constructor(val text: String, val parts: List<Part>, 
         return BLOCKED.firstOrNull { (re, _) -> lines.any(re::containsMatchIn) }?.second
     }
 
-    /** Whether a Deny rule glob matches one of the commands, with or without wrappers like `env`, or the whole line. */
+    /**
+     * Whether a Deny rule glob matches one of the commands, with or without wrappers like `env`, by its program's name
+     * rather than path and, for git, without its global options; or the whole line.
+     */
     fun matches(glob: String): Boolean {
         val re = globRegex(glob)
         if (re.matches(text.trim())) return true
         if (unparseable != null) return Regex("""(^|[\s;&|(`{])""" + re.pattern).containsMatchIn(text)
-        return parts.any { p -> re.matches(p.words.joinToString(" ")) || ShellRisk.unwrap(p.words)?.let { re.matches(it.joinToString(" ")) } == true }
+        return parts.any { p ->
+            val unwrapped = ShellRisk.unwrap(p.words)
+            listOfNotNull(p.words, unwrapped, unwrapped?.let(ShellRisk::canonical)).any { re.matches(it.joinToString(" ")) }
+        }
     }
 
     companion object {
@@ -180,8 +186,9 @@ internal object ShellRisk {
     fun classify(part: ShellCommand.Part, roots: List<String>): Action {
         val words = unwrap(part.words) ?: return Action(Risk.High, part.words, "Wrapper options can't be checked", trustable = false)
         val program = words.firstOrNull() ?: return Action(Risk.Medium, part.words, "Only redirects output", trustable = false)
-        val name = program.substringAfterLast('/')
+        val name = program(program)
         fun untrusted(reason: String) = Action(Risk.High, words, reason, trustable = false)
+        if (name in OTHER_SHELLS) return untrusted("$name runs commands that can't be checked")
         if (part.expanded) return untrusted("Uses variables or expansions, which can't be checked")
         if (name in ShellCommand.EVAL) return untrusted("$name runs code it builds")
         if (name == "git" && gitSubcommand(words) == null) return untrusted("git's global options can change execution or can't be checked")
@@ -215,6 +222,28 @@ internal object ShellRisk {
         val sub = words.drop(1).firstOrNull { !it.startsWith("-") }
         val keyed = program in SUBCOMMANDS || program.startsWith("./") || name in SHELLS || name in INTERPRETERS
         return if (sub != null && keyed) listOf(program, sub) else listOf(program)
+    }
+
+    /** [program]'s name without its folder or `.exe`, and a versioned interpreter such as `python3.12` by its family. */
+    fun program(program: String): String = program.substringAfterLast('/').substringAfterLast('\\').removeSuffix(".exe").let { name ->
+        VERSIONED.matchEntire(name)?.groupValues?.get(1) ?: name
+    }
+
+    /** [words] with the program by name and, for git, its subcommand right after it; null when git's options hide it. */
+    fun canonical(words: List<String>): List<String>? {
+        val name = program(words.firstOrNull() ?: return null)
+        if (name != "git") return listOf(name) + words.drop(1)
+        var i = 1
+        while (i < words.size && words[i].startsWith("-")) {
+            val option = words[i]
+            when {
+                option in GIT_VALUED -> i++
+                option in GIT_FLAGS || GIT_VALUED.any { it.startsWith("--") && option.startsWith("$it=") } || (option.startsWith("-C") && option.length > 2) -> Unit
+                else -> return null
+            }
+            i++
+        }
+        return if (i < words.size) listOf("git") + words.drop(i) else null
     }
 
     /** Drops wrappers that run the rest, e.g. `time make`, `timeout 5 ls` or `env X=1 make`; null when one hides it. */
@@ -355,6 +384,11 @@ internal object ShellRisk {
     }
 
     private val SHELLS = setOf("bash", "sh", "zsh", "dash", "fish", "ksh")
+    private val OTHER_SHELLS = setOf("cmd", "powershell", "pwsh", "csh", "tcsh", "wsl")
+    private val VERSIONED = Regex("(python|ruby|perl|node|php|lua)[0-9.]*")
+    private val GIT_VALUED = setOf("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env", "--super-prefix")
+    private val GIT_FLAGS = setOf("-P", "-p", "--paginate", "--no-pager", "--bare", "--no-optional-locks", "--no-replace-objects",
+        "--literal-pathspecs", "--glob-pathspecs", "--noglob-pathspecs", "--icase-pathspecs", "--no-lazy-fetch", "--no-advice")
     private val INTERPRETERS = setOf("python", "python3", "node", "ruby", "perl", "php", "deno", "bun", "osascript", "lua", "Rscript")
     private val AWK = setOf("awk", "gawk", "mawk", "nawk")
     private val XARGS_VALUES = setOf(
