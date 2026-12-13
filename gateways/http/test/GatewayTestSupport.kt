@@ -132,10 +132,10 @@ internal suspend fun assertCode(code: String, message: String? = null, block: su
 
 internal suspend fun <T> within(block: suspend () -> T): T = withTimeout(10.seconds) { block() }
 
-internal suspend fun gateway(limits: StreamLimits = StreamLimits(), block: suspend Gateway.() -> Unit) {
+internal suspend fun gateway(limits: StreamLimits = StreamLimits(), start: suspend () -> TestServer = { TestServer.start() }, block: suspend Gateway.() -> Unit) {
     val scope = CoroutineScope(currentCoroutineContext() + SupervisorJob(currentCoroutineContext()[Job]))
     val http = HttpClient(ClientCIO) { install(SSE) }
-    val server = TestServer.start()
+    val server = start()
     val gateway = HttpGateway(server.runtime.operations, scope, limits, clock = fixedSources().clock)
     val listener = embeddedServer(CIO, port = 0, host = "127.0.0.1") { routing { httpGateway { gateway } } }.startSuspend()
     try {
