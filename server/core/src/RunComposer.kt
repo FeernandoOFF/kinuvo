@@ -16,13 +16,14 @@ import kinuvo.protocol.session.attachmentInput
 
 import kinuvo.harness.AgentRunner
 import kinuvo.harness.ModelProfile
+import kinuvo.harness.ModelPurpose
 import kinuvo.harness.ModelSelection
+import kinuvo.harness.ModelUse
 import kinuvo.harness.NativeHarnessHost
 import kinuvo.harness.NativeReflection
 import kinuvo.harness.NativeRun
 import kinuvo.harness.PromptStyle
 import kinuvo.harness.ResultLimits
-import kinuvo.harness.SessionStorage
 import kinuvo.harness.inferTier
 import kinuvo.server.tools.GenerateImageTool
 import kinuvo.server.tools.ShowUiTool
@@ -94,12 +95,6 @@ import kotlin.time.TimeSource
 
 private val logger = KotlinLogging.logger("kinuvo.runs")
 
-private class ScratchStorage : SessionStorage {
-    private val entries = mutableListOf<SessionEntry>()
-    override suspend fun entries(agentId: AgentId, sessionId: SessionId) = entries.toList()
-    override suspend fun append(agentId: AgentId, sessionId: SessionId, entry: SessionEntry) { entries += entry }
-}
-
 /** Composes what a run needs from the Agent, its Session and the Server's tools, models and instructions: the built-in harness's host. */
 class RunComposer internal constructor(
     private val harness: AgentRuntime,
@@ -130,7 +125,6 @@ class RunComposer internal constructor(
     private val agentManagement get() = harness.agentManagement
     private val timeZone get() = harness.timeZone
     private val imageModel get() = harness.imageModel
-    private val reflectionModel get() = harness.reflectionModel
     private val reflectionPrompt get() = harness.reflectionPrompt
     private val memoryCap get() = harness.memoryCap
     private val userCap get() = harness.userCap
@@ -142,7 +136,7 @@ class RunComposer internal constructor(
     /** [agent] as a Session's Reflection reads it: with the Session's own settings. */
     suspend fun reflectedAgent(agent: Agent, sessionId: SessionId): Agent = reflected(agent, sessionId).agent
 
-    private fun selection(e: Effective) = ModelSelection(e.agent.config, e.info)
+    internal fun selection(e: Effective) = ModelSelection(e.agent.config, e.info)
 
     override suspend fun run(agentId: AgentId, sessionId: SessionId, input: ExecutionInput): NativeRun {
         val agent = store.agents().firstOrNull { it.id == agentId } ?: throw ServerException(AgentError.NotFound(agentId))
@@ -154,36 +148,22 @@ class RunComposer internal constructor(
     }
 
     /** [agent] as a Session's Reflection reads it: with the Session's own settings. */
-    private suspend fun reflected(agent: Agent, sessionId: SessionId): Effective {
+    internal suspend fun reflected(agent: Agent, sessionId: SessionId): Effective {
         val resolved = try { agent.with(store.session(agent.id, sessionId).settings) }
         catch (e: CancellationException) { throw e } catch (_: Exception) { agent }
         return effective(resolved, null)
     }
 
-    override suspend fun reflection(agentId: AgentId, sessionId: SessionId): NativeReflection {
-        val chat = reflected(store.agents().firstOrNull { it.id == agentId } ?: throw ServerException(AgentError.NotFound(agentId)), sessionId)
-        val own = NativeReflection(chat.agent, selection(chat), dependencies.traces)
-        val chosen = try {
-            val selected = reflectionModel
-            val provider = providers[providerId(selected.provider ?: chat.agent.config.provider)]
-            val catalog = modelCatalog().providers.firstOrNull { it.id == provider?.id }?.models.orEmpty()
-            val id = selected.model
-            val info = catalog.firstOrNull { it.id == id && it.tools != false && it.state.actionable }
-            if (provider != null && info != null && provider.availability(info.id).actionable) {
-                val reflected = chat.agent.copy(config = chat.agent.config.copy(provider = provider.id, model = info.id))
-                NativeReflection(reflected, selection(Effective(reflected, info, provider, chat.profile, chat.memoryCap, chat.userCap)), dependencies.traces, fallback = own)
-            } else null
-        } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
-        return chosen ?: own
-    }
+    override suspend fun reflection(agentId: AgentId, sessionId: SessionId): NativeReflection =
+        NativeReflection(harness.models.choose(ModelUse(ModelPurpose.Reflection, agentId, sessionId)), dependencies.traces)
 
     /**
      * The Agent as a Session runs it: its settings applied, tool groups this Server lacks dropped, and compaction and
      * Memory limits fitted to the model's context window, and its [profile] resolved once. Capabilities, instructions and runs all start from this.
      */
-    private class Effective(val agent: Agent, val info: ModelInfo?, val provider: ModelProvider?, val profile: ModelProfile, val memoryCap: Int, val userCap: Int)
+    internal class Effective(val agent: Agent, val info: ModelInfo?, val provider: ModelProvider?, val profile: ModelProfile, val memoryCap: Int, val userCap: Int)
 
-    private suspend fun effective(agent: Agent, sessionId: SessionId?, settings: SessionSettings? = null, requireModel: Boolean = true): Effective {
+    internal suspend fun effective(agent: Agent, sessionId: SessionId?, settings: SessionSettings? = null, requireModel: Boolean = true): Effective {
         val configured = supported(agent.with(settings ?: sessionId?.let { store.session(agent.id, it).settings } ?: SessionSettings()))
             .let { it.copy(config = it.config.copy(provider = providerId(it.config.provider))) }
         if (!requireModel) return Effective(configured, null, null, ModelProfile.of(ModelTier.Frontier), memoryCap, userCap)
@@ -359,15 +339,6 @@ class RunComposer internal constructor(
             routine = routine,
             profile = e.profile,
         )
-    }
-
-    /** One model request of [agent], or of [model] instead, with [system] as its only context, no tools and a throwaway transcript; nothing of the Agent's own context is sent. */
-    suspend fun completion(agent: Agent, system: String?, model: ProviderModelRef?): NativeRun {
-        val e = effective(agent, null, model?.let { SessionSettings(model = it.model, provider = it.provider) })
-        (if (unmanagedModels) CapabilityState() else e.provider?.availability(e.agent.config.model)
-            ?: CapabilityState.unsupported("No model provider '${e.agent.config.provider}'; this model provider is not installed")).requireReady()
-        val none = ToolService(emptyList())
-        return NativeRun(e.agent, ScratchStorage(), selection(e), none, none, context = secrets.redact(system.orEmpty()), contextTokens = e.info?.context, profile = e.profile)
     }
 
     suspend fun autoApproveHarness(agent: Agent, sessionId: SessionId, kind: RunKind): Boolean {

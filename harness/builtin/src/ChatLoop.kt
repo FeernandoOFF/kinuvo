@@ -198,14 +198,9 @@ internal class ChatLoop(
 
     private suspend fun refusal(call: SessionEntry.ToolCall): String? = if (call.name == ToolNames.MEMORY && memoryUnasked()) MEMORY_UNASKED else null
 
-    private fun chatAttributes() = mapOf<String, Any>("gen_ai.operation.name" to "chat", "gen_ai.provider.name" to provider, "gen_ai.request.model" to model)
+    private fun chatAttributes() = chatAttributes(provider, model)
 
-    private fun TraceSpan.finished(event: ModelEvent.Finished) {
-        set("gen_ai.response.model", model)
-        set("gen_ai.response.finish_reasons", listOf(event.reason.name.lowercase()))
-        event.usage?.inputTokens?.let { set("gen_ai.usage.input_tokens", it) }
-        event.usage?.outputTokens?.let { set("gen_ai.usage.output_tokens", it) }
-    }
+    private fun TraceSpan.finished(event: ModelEvent.Finished) = finished(model, event)
 }
 
 /** Small models save facts they were asked about; they may write Memory only when the user asks them to remember something. */

@@ -1,7 +1,5 @@
 package kinuvo.harness.builtin
 
-import ai.koog.agents.core.agent.GraphAIAgent
-import ai.koog.agents.features.opentelemetry.feature.OpenTelemetry
 import io.opentelemetry.api.common.AttributeKey
 import io.opentelemetry.api.common.Attributes
 import io.opentelemetry.api.trace.Span
@@ -11,10 +9,6 @@ import io.opentelemetry.sdk.resources.Resource
 import io.opentelemetry.sdk.trace.SdkTracerProvider
 import io.opentelemetry.sdk.trace.export.SimpleSpanProcessor
 import java.util.concurrent.TimeUnit
-import io.opentelemetry.kotlin.export.OperationResultCode
-import io.opentelemetry.kotlin.tracing.export.batchSpanProcessor
-import io.opentelemetry.kotlin.tracing.export.SpanProcessor
-import io.opentelemetry.kotlin.tracing.export.toOtelKotlinSpanExporter
 import io.opentelemetry.exporter.logging.otlp.internal.traces.OtlpStdoutSpanExporterBuilder
 import io.opentelemetry.sdk.common.CompletableResultCode
 import io.opentelemetry.sdk.trace.data.SpanData
@@ -24,8 +18,6 @@ import kinuvo.protocol.usage.RequestKind
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.session.SessionId
 import kinuvo.protocol.session.RunId
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.withContext
 import kotlinx.io.files.Path
 import java.nio.file.Files
 import java.nio.file.Paths
@@ -39,7 +31,6 @@ import java.util.logging.Filter
 
 actual fun localTracing(traces: Path): AgentTracing = FileTracing(traces)
 
-@OptIn(io.opentelemetry.kotlin.ExperimentalApi::class)
 class FileTracing(private val traces: Path, private val limit: Int = 4 * 1024 * 1024) : AgentTracing {
     private var sink: FileHandler? = null
     private var exporter: SpanExporter? = null
@@ -125,26 +116,6 @@ class FileTracing(private val traces: Path, private val limit: Int = 4 * 1024 * 
                 span.setStatus(StatusCode.ERROR)
             }
             span.end()
-        }
-    }
-
-    override fun install(context: GraphAIAgent.FeatureContext, agentId: AgentId, sessionId: SessionId, runId: RunId, kind: RequestKind) {
-        val privateExporter = privateExporter()
-        context.install(OpenTelemetry) {
-            setServiceInfo("kinuvo", "unknown")
-            setVerbose(false)
-            setShutdownOnAgentClose(true)
-            addResourceAttributes(mapOf("kinuvo.agent.id" to agentId, "kinuvo.session.id" to sessionId,
-                "kinuvo.run.id" to runId, "kinuvo.request.kind" to kind.name))
-            addSpanProcessor {
-                val processor = batchSpanProcessor(privateExporter.toOtelKotlinSpanExporter())
-                object : SpanProcessor by processor {
-                    // OTel Kotlin 0.3.0 cancels the batch worker at shutdown without draining it.
-                    override suspend fun shutdown(): OperationResultCode = withContext(NonCancellable) {
-                        try { processor.forceFlush() } finally { processor.shutdown() }
-                    }
-                }
-            }
         }
     }
 

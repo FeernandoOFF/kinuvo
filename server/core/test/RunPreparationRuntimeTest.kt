@@ -210,7 +210,6 @@ val RunPreparationRuntimeTest by testSuite(testConfig = TestConfig.testScope(fal
                     assertFalse("## First session" in context(RunKind.Chat(discovery = true, report = SessionEntry.ToolReport("tool", null, "Done"))))
                     val routine = RoutineRun(Routine("r", agent.id, "Routine", "Check", Trigger.Every(60), "UTC"), testClock) {}
                     assertFalse("## First session" in context(RunKind.Routine(routine)))
-                    assertFalse("## First session" in harness.composer.completion(agent, null, null).context)
                     harness.composer.runner(agent, session.id).run(session.id, "Background").toList()
                     assertTrue(prompts.isNotEmpty())
                     assertTrue(prompts.none { "## First session" in it })
