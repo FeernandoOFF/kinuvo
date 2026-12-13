@@ -13,6 +13,8 @@ import kinuvo.protocol.team.TeamId
 import kinuvo.harness.ExecutionInput
 import kinuvo.harness.ModelProfile
 import kinuvo.harness.RunKind
+import kinuvo.harness.HarnessToolCall
+import kinuvo.harness.HarnessVerdict
 import kinuvo.harness.ToolSpec
 import kinuvo.harness.requiredNames
 import kinuvo.server.plugin.toolSpec
@@ -403,10 +405,10 @@ val RunPreparationRuntimeTest by testSuite(testConfig = TestConfig.testScope(fal
                 try {
                     val agent = fixture.agent.copy(config = fixture.agent.config.copy(approvals = "full"))
                     val session = runtime.newSession(agent)
-                    assertTrue(runtime.composer.autoApproveHarness(agent, session.id, RunKind.Chat()))
+                    assertEquals(HarnessVerdict.Allow, runtime.composer.decideHarnessCall(agent, session.id, RunKind.Chat(), HarnessToolCall("Edit")))
                     for (tolerance in listOf("strict", "default", "relaxed", "full")) {
                         runtime.configure(agent, session.id, SessionSettings(approvals = tolerance))
-                        assertEquals(tolerance == "full", runtime.composer.autoApproveHarness(agent, session.id, RunKind.Chat()))
+                        assertEquals(if (tolerance == "full") HarnessVerdict.Allow else HarnessVerdict.Ask, runtime.composer.decideHarnessCall(agent, session.id, RunKind.Chat(), HarnessToolCall("Edit")))
                     }
                 } finally { runtime.close() }
             }

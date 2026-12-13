@@ -64,7 +64,7 @@ class ReflectionRun internal constructor(
 ) : ReflectionTurn {
     private var transcript = ""
     private lateinit var changes: ReflectionChanges
-    private lateinit var policy: ApprovalPolicy
+    private lateinit var policy: Policy
     private val memoryChanges = mutableListOf<ReflectionMemoryChange>()
     private var memory = 0
     private var userNotes = 0
@@ -87,7 +87,7 @@ class ReflectionRun internal constructor(
         } }.toMap()
         changes = ReflectionChanges(agent, knowledge, skills, evidence + (review?.let { mapOf("review-note" to it.note, "proposal" to it.proposal.evidence) } ?: emptyMap()), review)
         val deny = denied(agent)
-        policy = ApprovalPolicy(agent, object : TrustRulesRepository {
+        policy = Policy(agent, object : TrustRulesRepository {
             override suspend fun get(agentId: AgentId) = TrustRules(deny = deny)
             override suspend fun update(agentId: AgentId, transform: (TrustRules) -> TrustRules) = error("Reflection can't save Trust rules")
         }, Tolerance.Full)

@@ -60,6 +60,8 @@ import kinuvo.server.tools.ToolService
 import kinuvo.harness.ExecutionInput
 import kinuvo.harness.RoutineTurn
 import kinuvo.harness.RunKind
+import kinuvo.harness.HarnessToolCall
+import kinuvo.harness.HarnessVerdict
 import kinuvo.protocol.tool.ToolNames
 import kinuvo.server.tools.ToolCatalog
 import kinuvo.server.plugin.WebSearch
@@ -312,10 +314,10 @@ class RunComposer internal constructor(
             advertisedTools = advertised.mapNotNull { it.descriptor.simplified(e.profile.tools.schema) },
             approvals = sessionId?.let(sessionTrust::scope).let { session ->
                 when (routine?.routine?.approvals) {
-                    null -> Approvals(ApprovalPolicy(agent, trustRules, session = session, scope = scope), approvals)
-                    RoutineApprovals.Auto -> Approvals(ApprovalPolicy(agent, trustRules, Tolerance.Full, session, scope), approvals)
-                    RoutineApprovals.Deny -> Approvals(ApprovalPolicy(agent, trustRules, routineTolerance(agent), session, scope), approvals, ApprovalDecision.Deny(UNATTENDED_DENIAL))
-                    RoutineApprovals.Inherit -> Approvals(ApprovalPolicy(agent, trustRules, routineTolerance(agent), session, scope), approvals, wait = routineApprovalWait, skipped = { routine.skipped += it })
+                    null -> Approvals(Policy(agent, trustRules, session = session, scope = scope), approvals)
+                    RoutineApprovals.Auto -> Approvals(Policy(agent, trustRules, Tolerance.Full, session, scope), approvals)
+                    RoutineApprovals.Deny -> Approvals(Policy(agent, trustRules, routineTolerance(agent), session, scope), approvals, ApprovalDecision.Deny(UNATTENDED_DENIAL))
+                    RoutineApprovals.Inherit -> Approvals(Policy(agent, trustRules, routineTolerance(agent), session, scope), approvals, wait = routineApprovalWait, skipped = { routine.skipped += it })
                 }
             },
             questions = questions,
@@ -341,11 +343,15 @@ class RunComposer internal constructor(
         )
     }
 
-    suspend fun autoApproveHarness(agent: Agent, sessionId: SessionId, kind: RunKind): Boolean {
+    /** [call] from an external harness's run of [kind], decided by the [Policy] a built-in run of the same Session would use. */
+    suspend fun decideHarnessCall(agent: Agent, sessionId: SessionId, kind: RunKind, call: HarnessToolCall): HarnessVerdict {
         val configured = agent.with(store.session(agent.id, sessionId).settings)
-        val routine = (kind as? RunKind.Routine)?.turn
-        return if (routine == null) Tolerance.of(configured.config.approvals) == Tolerance.Full
-        else routine.routine.approvals == RoutineApprovals.Auto || routineTolerance(configured) == Tolerance.Full
+        val tolerance = when ((kind as? RunKind.Routine)?.turn?.routine?.approvals) {
+            null -> Tolerance.of(configured.config.approvals)
+            RoutineApprovals.Auto -> Tolerance.Full
+            else -> routineTolerance(configured)
+        }
+        return Policy(configured, trustRules, tolerance, sessionTrust.scope(sessionId)).decide(call).toHarness()
     }
 
     /** Routines run Relaxed, so only High-risk calls wait or are denied, unless the Agent never asks. */

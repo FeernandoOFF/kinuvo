@@ -16,7 +16,7 @@ import java.io.IOException
 
 class AcpExecutionFactory(private val sources: Sources, private val probeTimeoutMillis: Long = 15_000, private val launcher: AcpLauncher = DefaultAcpLauncher,
     private val persistAttachment: suspend (ExecutionState, AttachmentData) -> Attachment = { _, _ -> error("Output attachment persistence is unavailable") },
-    private val autoApprove: suspend (AgentRegistration, SessionId, RunKind) -> Boolean = { _, _, _ -> false },
+    private val policy: HarnessPolicy = HarnessPolicy.Ask,
 ) : ExecutionFactory {
     override fun locate(binary: String) = locateOnPath(binary)
 
@@ -73,18 +73,7 @@ class AcpExecutionFactory(private val sources: Sources, private val probeTimeout
         }, { reducer.lost(broker::lost) }, cwd = registration.cwd, launcher = launcher, io = sources.dispatchers.io)
         try {
             val operations = object : ClientSessionOperations {
-                override suspend fun requestPermission(request: RequestPermissionRequest): RequestPermissionResponse {
-                    val prompt = decodePrompt(sources.ids.next(), AcpRequestKind.Approval,
-                        ProtocolJson.encodeToJsonElement(RequestPermissionRequest.serializer(), request), request.options.map {
-                            ExternalApprovalOption(it.optionId.toString(), it.name, ProtocolJson.encodeToJsonElement(PermissionOptionKind.serializer(), it.kind).jsonPrimitive.content)
-                        })
-                    val allow = request.options.firstOrNull { it.kind == PermissionOptionKind.AllowOnce }
-                    val active = state.snapshot().phase in setOf(ExecutionPhase.Running, ExecutionPhase.RequiresAction)
-                    val answer = if (allow != null && active && kind.value?.let { autoApprove(registration, state.sessionId, it) } == true)
-                        buildJsonObject { put("optionId", allow.optionId.toString()) }
-                    else requests.ask(prompt)
-                    return ProtocolJson.decodeFromJsonElement(RequestPermissionResponse.serializer(), prompt.encodeAnswer(answer))
-                }
+                override suspend fun requestPermission(request: RequestPermissionRequest) = permission(request, registration, state, requests, kind.value)
             }
             val previous = state.snapshot().externalSessionId
             val session = if (connection.supportsMcp()) null else if (previous == null) connection.newSession(requireNotNull(registration.cwd), operations)
@@ -132,18 +121,7 @@ class AcpExecutionFactory(private val sources: Sources, private val probeTimeout
         }, { reducer.lost(broker::lost) }, cwd = registration.cwd, launcher = launcher, io = sources.dispatchers.io) } catch (e: Throwable) { lane.close(); throw e }
         try {
             val operations = object : ClientSessionOperations {
-                override suspend fun requestPermission(request: RequestPermissionRequest): RequestPermissionResponse {
-                    val prompt = decodePrompt(sources.ids.next(), AcpRequestKind.Approval,
-                        ProtocolJson.encodeToJsonElement(RequestPermissionRequest.serializer(), request), request.options.map {
-                            ExternalApprovalOption(it.optionId.toString(), it.name, ProtocolJson.encodeToJsonElement(PermissionOptionKind.serializer(), it.kind).jsonPrimitive.content)
-                        })
-                    val allow = request.options.firstOrNull { it.kind == PermissionOptionKind.AllowOnce }
-                    val active = state.snapshot().phase in setOf(ExecutionPhase.Running, ExecutionPhase.RequiresAction)
-                    val answer = if (allow != null && active && kind.value?.let { autoApprove(registration, state.sessionId, it) } == true)
-                        buildJsonObject { put("optionId", allow.optionId.toString()) }
-                    else requests.ask(prompt)
-                    return ProtocolJson.decodeFromJsonElement(RequestPermissionResponse.serializer(), prompt.encodeAnswer(answer))
-                }
+                override suspend fun requestPermission(request: RequestPermissionRequest) = permission(request, registration, state, requests, kind.value)
             }
             val previous = state.snapshot().externalSessionId
             val session = if (connection.supportsMcp()) null else if (previous == null) connection.newSession(requireNotNull(registration.cwd), operations)
@@ -162,5 +140,23 @@ class AcpExecutionFactory(private val sources: Sources, private val probeTimeout
                 override suspend fun close() { try { collecting.cancelAndJoin(); connection.close() } finally { lane.close() } }
             }
         } catch(e: Throwable) { try { connection.close(); reducer.lost(broker::lost) } finally { lane.finish() }; throw e }
+    }
+
+    /** Answers [request] by the kernel's policy: allowed once, rejected once, or asked of the user. */
+    private suspend fun permission(request: RequestPermissionRequest, registration: AgentRegistration, state: ExecutionState, requests: AcpRequests, kind: RunKind?): RequestPermissionResponse {
+        val raw = ProtocolJson.encodeToJsonElement(RequestPermissionRequest.serializer(), request)
+        val prompt = decodePrompt(sources.ids.next(), AcpRequestKind.Approval, raw, request.options.map {
+            ExternalApprovalOption(it.optionId.toString(), it.name, ProtocolJson.encodeToJsonElement(PermissionOptionKind.serializer(), it.kind).jsonPrimitive.content)
+        })
+        fun choose(option: PermissionOption?) = option?.let { buildJsonObject { put("optionId", it.optionId.toString()) } } ?: JsonNull
+        val active = state.snapshot().phase in setOf(ExecutionPhase.Running, ExecutionPhase.RequiresAction)
+        val verdict = kind?.let { policy.decide(registration, state.sessionId, it, harnessCall(raw.jsonObject, prompt)) } ?: HarnessVerdict.Ask
+        val allow = request.options.firstOrNull { it.kind == PermissionOptionKind.AllowOnce }
+        val answer = when {
+            verdict is HarnessVerdict.Deny -> choose(request.options.firstOrNull { it.kind == PermissionOptionKind.RejectOnce })
+            verdict == HarnessVerdict.Allow && allow != null && active -> choose(allow)
+            else -> requests.ask(prompt)
+        }
+        return ProtocolJson.decodeFromJsonElement(RequestPermissionResponse.serializer(), prompt.encodeAnswer(answer))
     }
 }

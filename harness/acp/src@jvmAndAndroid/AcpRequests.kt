@@ -5,6 +5,7 @@ import kinuvo.protocol.approval.*
 import kinuvo.protocol.execution.*
 import kinuvo.protocol.session.ToolCallId
 import kinuvo.harness.ExecutionBroker
+import kinuvo.harness.HarnessToolCall
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -148,4 +149,14 @@ internal class AcpRequests(private val broker: ExecutionBroker) {
         jobs.forEach { it.cancel() }
         jobs.forEach { it.join() }
     }
+}
+
+/** What the kernel's policy sees of a permission request: its shown title and the shell command its raw input names, if any. */
+internal fun harnessCall(request: JsonObject, prompt: AcpPrompt): HarnessToolCall {
+    val subject = request["subject"] as? JsonObject
+    val call = (subject?.get("toolCall") ?: request["toolCall"]) as? JsonObject
+    val command = (subject?.get("command") ?: (call?.get("rawInput") as? JsonObject)?.get("command"))?.let { c ->
+        (c as? JsonArray)?.mapNotNull { it.text() }?.let { argv -> argv.getOrNull(2)?.takeIf { argv.size == 3 && argv[1] in setOf("-c", "-lc") } ?: argv.joinToString(" ") } ?: c.text()
+    }?.takeIf { it.isNotBlank() }
+    return HarnessToolCall((prompt.interaction as? PendingInteraction.HarnessApproval)?.title ?: "Wants to act", command)
 }

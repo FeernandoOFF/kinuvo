@@ -1,15 +1,5 @@
 package kinuvo.server
 
-import kinuvo.harness.Agent
-import kinuvo.server.plugin.ShellCommand
-import kinuvo.server.plugin.Action
-import kinuvo.server.plugin.Assessment
-import kinuvo.server.plugin.Tool
-import kinuvo.server.tools.ToolScope
-import kinuvo.server.plugin.ToolKind
-import kinuvo.server.plugin.string
-import kinuvo.server.plugin.policyKey
-import kinuvo.server.plugin.withToolKey
 import kinuvo.protocol.approval.ApprovalDecision
 import kinuvo.protocol.approval.InteractionId
 import kinuvo.protocol.approval.Risk
@@ -17,9 +7,6 @@ import kinuvo.protocol.approval.TrustRules
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.jsonObject
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.time.Duration
@@ -57,74 +44,6 @@ suspend fun TrustRulesRepository.effective(agentId: AgentId): TrustRules {
     fun join(x: List<String>, y: List<String>) = (x + y).distinct()
     return TrustRules(join(a.trusted, s.trusted), join(a.shell, s.shell), DenyRules(join(a.deny.tools, s.deny.tools), join(a.deny.shell, s.deny.shell)))
 }
-
-/** What happens to a tool call: it runs, waits for an Approval, or is refused by a Deny rule. */
-sealed interface Verdict {
-    data object Run : Verdict
-    /** [trustKeys] are what "Always allow" would save; empty when it can't be offered. */
-    data class Ask(val assessment: Assessment, val trustKeys: List<String>) : Verdict
-    data class Block(val reason: String) : Verdict
-}
-
-/**
- * Decides which tool calls of one Agent run, need an Approval or are blocked, from the call's [Assessment], the
- * risk [tolerance] and the Agent's Trust and Deny rules. Deterministic: the model has no say.
- */
-class ApprovalPolicy(
-    private val agent: Agent,
-    private val rules: TrustRulesRepository,
-    val tolerance: Tolerance = Tolerance.of(agent.config.approvals),
-    private val session: SessionTrust.Scope? = null,
-    private val scope: ToolScope = ToolScope.All,
-) {
-    suspend fun decide(tool: Tool, args: String = "{}"): Verdict {
-        val key = tool.policyKey
-        val rules = rules().let { r -> session?.get()?.let { s -> r.copy(trusted = (r.trusted + s.trusted).distinct(), shell = (r.shell + s.shell).distinct()) } ?: r }
-        val json = runCatching { Json.parseToJsonElement(args).jsonObject }.getOrElse { JsonObject(emptyMap()) }
-        val command = if (tool.kind == ToolKind.Shell) json.string("command")?.let(ShellCommand::parse) else null
-        blocked(tool, command, rules)?.let { return Verdict.Block(it) }
-        if (!scope.allows(tool)) return Verdict.Block("Tool is outside this run’s scope.")
-        if (tool.kind == ToolKind.AskUser) return Verdict.Run
-        val assessment = tool.assess(json).let { if (tool.kind == ToolKind.Shell) it else it.withToolKey(tool.descriptor.name, key) }
-        if (scope.mustAsk(tool) || assessment.actions.any { it.alwaysAsk }) return ask(assessment, emptyList())
-        val limit = scope.tolerance(tolerance).autoUpTo ?: return ask(assessment, emptyList())
-        val saved = if (tool.kind == ToolKind.Shell) rules.shell.map(ShellCommand::words) else rules.trusted.map { it.split(' ') }
-        fun trusted(a: Action) = saved.any(a::matches)
-        val pending = assessment.actions.filter { a -> a.risk > limit && !(a.floor <= limit && trusted(a)) }
-        return if (pending.isEmpty()) Verdict.Run else ask(assessment, pending.takeIf { p -> p.none { !it.trustable || trusted(it) } }.orEmpty())
-    }
-
-    /** Whether a Deny rule or the run's scope refuses [tool] whatever its arguments, e.g. to leave it out of what a run offers. */
-    suspend fun refuses(tool: Tool): Boolean = blocked(tool, null, rules()) != null || !scope.allows(tool)
-
-    private fun ask(assessment: Assessment, pending: List<Action>) = Verdict.Ask(assessment, pending.map { ShellCommand.quote(it.key) }.distinct())
-
-    private fun blocked(tool: Tool, command: ShellCommand?, rules: TrustRules): String? {
-        rules.deny.blockedTool(tool.identity)
-            ?.let { return "Blocked by the Deny rule for $it." }
-        if (command == null) return null
-        command.blocked()?.let { return "Blocked: this command $it." }
-        return rules.deny.shell.firstOrNull(command::matches)?.let { "Blocked by the Deny rule `$it`." }
-    }
-
-    /** Saves [Verdict.Ask.trustKeys] so the same calls run without asking. */
-    suspend fun trust(tool: Tool, keys: List<String>) {
-        if (keys.isNotEmpty()) rules.update(agent.id) { it.trusting(tool, keys) }
-    }
-
-    /** Like [trust], but only for this Session; returns false when the run has no Session to remember it in. */
-    fun trustForSession(tool: Tool, keys: List<String>): Boolean {
-        val session = session ?: return false
-        if (keys.isNotEmpty()) session.update { it.trusting(tool, keys) }
-        return true
-    }
-
-    suspend fun rules(): TrustRules = rules.effective(agent.id)
-}
-
-private fun TrustRules.trusting(tool: Tool, keys: List<String>) =
-    if (tool.kind == ToolKind.Shell) copy(shell = (shell + keys).distinct())
-    else copy(trusted = (trusted + if (tool.kind == ToolKind.ComputerAction) keys else listOf(tool.policyKey)).distinct())
 
 /** Trust rules from "Allow for this Session", per Session; kept in memory, so they end when the Server restarts. */
 @OptIn(ExperimentalAtomicApi::class)
@@ -178,7 +97,7 @@ typealias ApprovalBroker = Broker<ApprovalDecision>
  * set, a call nobody answers in time is skipped and reported to [skipped] by tool name.
  */
 class Approvals(
-    val policy: ApprovalPolicy?,
+    val policy: Policy?,
     val broker: ApprovalBroker,
     val unattended: ApprovalDecision? = null,
     val wait: Duration? = null,
