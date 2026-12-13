@@ -34,9 +34,8 @@ internal class KernelModels(
 ) : Models {
     override suspend fun choose(use: ModelUse): ModelChoice {
         val agent = harness.store.agents().firstOrNull { it.id == use.agent } ?: throw ServerException(AgentError.NotFound(use.agent))
-        val session = use.sessionId?.let { id ->
-            try { harness.store.session(agent.id, id) } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
-        }
+        // A Session that can't be read might be Hidden, so its content goes nowhere.
+        val session = use.sessionId?.let { harness.store.session(agent.id, it) }
         val own = composer.effective(session?.let { agent.with(it.settings) } ?: agent, null)
         val explicit = use.model
         if (session?.hidden == true) {

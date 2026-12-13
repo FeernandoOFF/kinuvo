@@ -31,18 +31,19 @@ import kotlin.test.assertTrue
 /** Each model answers with its own ID, unless it is [failing]; [unavailable] models report themselves offline. */
 private class ScriptedModels(private val unavailable: Set<String> = emptySet(), private val failing: Set<String> = emptySet()) : TestModelProvider {
     val requests = mutableListOf<ModelRequest>()
+    var clients = 0
     override val id = "test"
     override suspend fun models() = listOf(ModelInfo("tools"), ModelInfo("small"), ModelInfo("custom"))
     override suspend fun availability(model: String) = if (model in unavailable) CapabilityState.unavailable("offline") else CapabilityState()
     override fun model(config: AgentConfig): AgentModel = error("Requests go through the client")
-    override fun client(config: AgentConfig, info: ModelInfo?) = object : ModelClient {
+    override fun client(config: AgentConfig, info: ModelInfo?) = also { clients++ }.let { object : ModelClient {
         override suspend fun models() = emptyList<ModelInfo>()
         override fun stream(request: ModelRequest): Flow<ModelEvent> {
             requests += request
             return if (request.model in failing) flowOf(ModelEvent.Failed(ModelError.Auth("Signed out")))
             else flowOf(ModelEvent.TextDelta(request.model), ModelEvent.Finished(FinishReason.Stop, ModelUsage(7, 1)))
         }
-    }
+    } }
 }
 
 val KernelModelsTest by testSuite(testConfig = TestConfig.testScope(true)) {
@@ -80,6 +81,23 @@ val KernelModelsTest by testSuite(testConfig = TestConfig.testScope(true)) {
             assertFailsWith<IllegalStateException> {
                 harness.models.choose(ModelUse(ModelPurpose.Title, fixture.agent.id, hidden.id, ProviderModelRef("test", "small")))
             }
+        } finally { harness.close() }
+    }
+
+    test("a Session that can't be read fails closed: no client is built and nothing streams") {
+        val provider = ScriptedModels()
+        val fixture = RuntimeFixture(providers = listOf(provider))
+        val harness = fixture.runtime()
+        try {
+            fixture.reflectionConfig = ReflectionConfig("test", "small")
+            val unreadable = harness.store.createSession(fixture.agent.id, "").id
+            fixture.unreadable = setOf(unreadable)
+            assertFailsWith<Exception> { harness.models.choose(ModelUse(ModelPurpose.Reflection, fixture.agent.id, unreadable)) }
+            assertTrue(either { assertFailsWith<Exception> {
+                harness.models.complete(ModelUse(ModelPurpose.Title, fixture.agent.id, unreadable), "", listOf(SessionEntry.UserMessage("secret")))
+            } }.isRight())
+            assertEquals(0, provider.clients)
+            assertTrue(provider.requests.isEmpty())
         } finally { harness.close() }
     }
 
