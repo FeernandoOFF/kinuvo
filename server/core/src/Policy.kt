@@ -33,7 +33,8 @@ typealias ApprovalPolicy = Policy
 /**
  * Decides which tool calls of one Agent run, need an Approval or are blocked, for any harness, in ADR 0055's order:
  * Deny rules, the Tool scope, mandatory asks, Strict, then each action's Risk against the [tolerance] as the scope caps
- * it, which Trust rules lift only down to an action's floor. Deterministic: the model has no say.
+ * it, which Trust rules lift only down to an action's floor. A shell command that can't be fully checked is always
+ * asked about, or refused when any shell Deny rule exists. Deterministic: the model has no say.
  */
 class Policy(
     private val agent: Agent,
@@ -51,6 +52,7 @@ class Policy(
         if (!scope.allows(tool)) return Verdict.Block(OUTSIDE_SCOPE)
         if (tool.kind == ToolKind.AskUser) return Verdict.Run
         val assessment = tool.assess(json).let { if (tool.kind == ToolKind.Shell) it else it.withToolKey(tool.descriptor.name, key) }
+        if (tool.kind == ToolKind.Shell && assessment.actions.any { !it.trustable }) return unchecked(assessment, rules)
         val saved = if (tool.kind == ToolKind.Shell) rules.shell.map(ShellCommand::words) else rules.trusted.map { it.split(' ') }
         return judge(assessment, scope.mustAsk(tool), saved)
     }
@@ -67,16 +69,16 @@ class Policy(
         blocked(null, command, rules)?.let { return Verdict.Block(it) }
         if (scope.restricted) return Verdict.Block(OUTSIDE_SCOPE)
         val assessment = Assessment(listOf(Action(Risk.High, listOf(call.title), trustable = false, floor = Risk.High)))
-        // A command that can't be fully checked, e.g. one running inline shell code, never runs unasked.
-        if (call.executes && command?.assess(emptyList())?.actions?.all { it.trustable } != true) {
-            if (rules.deny.shell.isNotEmpty()) return Verdict.Block("Blocked: this command can't be checked against the Deny rules.")
-            return ask(assessment, emptyList())
-        }
+        if (call.executes && command?.assess(emptyList())?.actions?.all { it.trustable } != true) return unchecked(assessment, rules)
         return judge(assessment, mustAsk = false, saved = emptyList())
     }
 
     /** Whether a Deny rule or the run's scope refuses [tool] whatever its arguments, e.g. to leave it out of what a run offers. */
     suspend fun refuses(tool: Tool): Boolean = blocked(tool.identity, null, rules()) != null || !scope.allows(tool)
+
+    /** A command that can't be fully checked, e.g. one running inline code, never runs unasked under any tolerance. */
+    private fun unchecked(assessment: Assessment, rules: TrustRules) =
+        if (rules.deny.shell.isNotEmpty()) Verdict.Block("Blocked: this command can't be checked against the Deny rules.") else ask(assessment, emptyList())
 
     private fun judge(assessment: Assessment, mustAsk: Boolean, saved: List<List<String>>): Verdict {
         if (mustAsk || assessment.actions.any { it.alwaysAsk }) return ask(assessment, emptyList())
