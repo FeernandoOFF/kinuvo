@@ -3,11 +3,11 @@ package kinuvo.server
 import co.touchlab.stately.collections.ConcurrentMutableMap
 import kinuvo.protocol.surface.UiCatalog
 
-class SurfaceCatalogs {
+open class SurfaceCatalogs {
     private val connections = ConcurrentMutableMap<Any, List<UiCatalog>>()
     private val order = mutableListOf<Any>()
 
-    fun connect(connection: Any, catalogs: List<UiCatalog>) = connections.block {
+    open fun connect(connection: Any, catalogs: List<UiCatalog>) = connections.block {
         order.remove(connection)
         order.add(connection)
         it[connection] = catalogs

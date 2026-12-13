@@ -27,10 +27,10 @@ import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.serialization.json.JsonPrimitive
 
-private val phone = Credential("phone-token")
+internal val phone = Credential("phone-token")
 
 /** Records what gateway callers asked of the Server. */
-private class RecordingHost(private val watchingGate: CompletableDeferred<Unit>? = null) : GatewayHost {
+internal class RecordingHost(private val watchingGate: CompletableDeferred<Unit>? = null, override val surfaces: SurfaceCatalogs = SurfaceCatalogs()) : GatewayHost {
     val revoked = mutableSetOf<String>()
     val waiting = CompletableDeferred<Unit>()
     val viewing = HashMap<SessionLog.Subscriber, SessionId>()
@@ -38,7 +38,6 @@ private class RecordingHost(private val watchingGate: CompletableDeferred<Unit>?
     var capabilitiesChanged = 0
     var watchingChanged = 0
     val disconnected = mutableListOf<String>()
-    override val surfaces = SurfaceCatalogs()
     override val auth = object : PeerRegistry {
         override suspend fun authenticate(device: String, token: String?, pairingCode: String?) = token
         override fun toolDevices() = emptyList<ToolDevice>()
@@ -98,6 +97,22 @@ val GatewayClientsTest by testSuite {
         assertEquals(setOf("phone"), clients.connectedDevices(), "stream b keeps the Device connected")
         b.detach()
         assertTrue(clients.connectedDevices().isEmpty())
+    }
+
+    test("a resumed stream that re-attaches before its dropped connection lets go keeps its presence") {
+        val host = RecordingHost()
+        val clients = GatewayClients(host)
+        val session = SessionId("s1")
+        val dropped = clients.attach(phone, "a")
+        either<DeviceError, Unit> { clients.caller(phone, setOf(Capability.Device), "a").presence(true, session) }
+        val resumed = clients.attach(phone, "a")
+        dropped.detach()
+        assertEquals(true to session, clients.presence(phone, "a"))
+        assertTrue(session in host.viewing.values)
+        assertIs<Either.Right<Unit>>(either<SurfaceError, Unit> { clients.caller(phone, emptySet(), "a").setSurfaceCatalogs(listOf(UiCatalog("c1"))) })
+        resumed.detach()
+        assertNull(clients.presence(phone, "a"))
+        assertTrue(host.viewing.isEmpty() && host.surfaces.forRun().isEmpty())
     }
 
     test("a cancelled attach leaves nothing connected") {

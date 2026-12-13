@@ -72,6 +72,8 @@ internal class GatewayClients(private val host: GatewayHost, private val eventBu
     private data class Instance(val credential: Credential, val stream: String)
 
     private class Presence(val deviceId: String?) : SessionLog.Subscriber {
+        /** Connections holding it: a resumed stream re-attaches before its dropped connection's release runs. */
+        var attachments = 0
         var foreground = true
         var viewing: SessionId? = null
         override fun offer(update: SessionUpdate) = false
@@ -98,13 +100,23 @@ internal class GatewayClients(private val host: GatewayHost, private val eventBu
         val instance = Instance(credential, stream)
         val deviceId = host.auth.deviceOf(credential.value)
         val released = AtomicBoolean(false)
-        val attachment = Attachment { if (released.compareAndSet(expectedValue = false, newValue = true)) change { drop(instance) } }
+        var acquired: Presence? = null
+        val attachment = Attachment {
+            val holder = acquired
+            if (holder != null && released.compareAndSet(expectedValue = false, newValue = true)) change { release(instance, holder) }
+        }
         try {
             change {
-                lock.withLock { instances[instance] = Presence(deviceId) }
-                host.devicesChanged()
-                host.capabilitiesChanged()
-                true
+                val (holder, fresh) = lock.withLock {
+                    val existing = instances[instance]
+                    (existing ?: Presence(deviceId).also { instances[instance] = it }).also { it.attachments++ } to (existing == null)
+                }
+                acquired = holder
+                if (fresh) {
+                    host.devicesChanged()
+                    host.capabilitiesChanged()
+                }
+                fresh
             }
         } catch (e: Throwable) {
             attachment.detach()
@@ -117,6 +129,12 @@ internal class GatewayClients(private val host: GatewayHost, private val eventBu
     suspend fun invalidate() {
         val stale = lock.withLock { instances.keys.filterNot { host.auth.valid(it.credential.value) } }
         stale.forEach { change { drop(it) } }
+    }
+
+    /** Lets go of one attachment of [holder]; the last one drops it, unless [instance] already holds another. */
+    private suspend fun release(instance: Instance, holder: Presence): Boolean {
+        val last = lock.withLock { --holder.attachments == 0 && instances[instance] === holder }
+        return last && drop(instance, holder)
     }
 
     /** Sends [payload] of event [name] to every listener for it; one that can't take it fails, so its stream starts over. */
@@ -136,11 +154,18 @@ internal class GatewayClients(private val host: GatewayHost, private val eventBu
 
     private fun connected(instance: Instance?): Presence? = instance?.let { lock.withLock { instances[it] } }
 
-    /** Removes [instance]; true when it was watching. */
-    private suspend fun drop(instance: Instance): Boolean {
-        val holder = lock.withLock { instances.remove(instance) } ?: return false
+    /**
+     * Removes [instance], or only [expected] when given; true when it was watching. Catalogs go under [lock], which registering them
+     * also holds, so none outlive their holder.
+     */
+    private suspend fun drop(instance: Instance, expected: Presence? = null): Boolean {
+        val holder = lock.withLock {
+            val current = instances[instance]?.takeIf { expected == null || it === expected } ?: return false
+            instances.remove(instance)
+            host.surfaces.disconnect(current)
+            current
+        }
         host.setViewing(holder, null)
-        host.surfaces.disconnect(holder)
         host.devicesChanged()
         return holder.watching.also { if (it) host.capabilitiesChanged() }
     }
@@ -163,8 +188,10 @@ internal class GatewayClients(private val host: GatewayHost, private val eventBu
         override fun <T> offer(type: EventStream<T>, payload: T) = false
         override fun requireDevice(): String = requireNotNull(deviceId) { "This credential has no Device" }
         context(_: Raise<SurfaceError>)
-        override fun setSurfaceCatalogs(catalogs: List<UiCatalog>) =
-            host.surfaces.connect(connected(instance) ?: raise(SurfaceError.Invalid(NotConnected)), catalogs)
+        override fun setSurfaceCatalogs(catalogs: List<UiCatalog>) = lock.withLock {
+            val holder = instance?.let(instances::get) ?: raise(SurfaceError.Invalid(NotConnected))
+            host.surfaces.connect(holder, catalogs)
+        }
 
         context(_: Raise<DeviceError>)
         override suspend fun presence(active: Boolean, viewing: SessionId?) {
