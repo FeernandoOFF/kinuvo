@@ -187,8 +187,7 @@ class RunComposer internal constructor(
         val configured = supported(agent.with(settings ?: sessionId?.let { store.session(agent.id, it).settings } ?: SessionSettings()))
             .let { it.copy(config = it.config.copy(provider = providerId(it.config.provider))) }
         if (!requireModel) return Effective(configured, null, null, ModelProfile.of(ModelTier.Frontier), memoryCap, userCap)
-        // Unmanaged (e.g. scripted test) models have no registered provider to catalog; a lookup would only reach the network for nothing.
-        val info = if (unmanagedModels) null else modelCatalog().providers.firstOrNull { it.id == configured.config.provider }?.models?.firstOrNull { it.id == configured.config.model }
+        val info = modelCatalog().providers.firstOrNull { it.id == configured.config.provider }?.models?.firstOrNull { it.id == configured.config.model }
         val context = info?.context
         val provider = providers[configured.config.provider]
         val base = ModelProfile.of(configured.config.tier ?: inferTier(info ?: ModelInfo(configured.config.model)))
@@ -390,8 +389,7 @@ class RunComposer internal constructor(
     private suspend fun toolsFor(e: Effective, sessionId: SessionId?, routine: RoutineTurn?, catalogs: List<UiCatalog>, scope: ToolScope = ToolScope.All): List<Tool> {
         val agent = e.agent
         val search = if (ToolNames.WEB_FETCH in agent.config.tools) harness.webSearch() else null
-        // Unmanaged (e.g. scripted test) models have no registered provider to catalog; a lookup would only reach the network for nothing.
-        val available = if (unmanagedModels) emptyList() else modelCatalog().imageModels().filter { ref ->
+        val available = modelCatalog().imageModels().filter { ref ->
             val candidate = providers[ref.provider]
             candidate?.images != null && candidate.availability(ref.model).actionable
         }
