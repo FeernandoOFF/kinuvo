@@ -3,6 +3,7 @@
 
 package kinuvo.gateways.http
 
+import kinuvo.testing.fixedSources
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
 import de.infix.testBalloon.framework.core.testSuite
@@ -77,7 +78,7 @@ val CatalogReachabilityTest by testSuite(testConfig = TestConfig.testScope(false
     test("every catalog query and command is reachable through the gateway, and Management is enforced") {
         val scope = CoroutineScope(currentCoroutineContext() + SupervisorJob(currentCoroutineContext()[Job]))
         val server = TestServer.start()
-        val gateway = HttpGateway(server.runtime.operations, scope)
+        val gateway = HttpGateway(server.runtime.operations, scope, clock = fixedSources().clock)
         val listener = embeddedServer(CIO, port = 0, host = "127.0.0.1") { routing { httpGateway { gateway } } }.startSuspend()
         val http = HttpClient(ClientCIO)
         try {

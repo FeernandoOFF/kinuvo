@@ -50,7 +50,7 @@ class JvmServerHost(val harness: JvmAgentRuntime, val auth: DeviceAuth = DeviceA
         }), harness, mcpAccess, { mcpListener.url }), executionStorage = executionRecovery, inboxJournal = RoomInboxJournal(database))
     private suspend fun persistExecutionAttachment(state: ExecutionState, data: AttachmentData) = runtime.persistExecutionAttachment(state, data)
     private val gatewayScope = CoroutineScope(SupervisorJob() + harness.sources.dispatchers.default)
-    private val gateway = if (httpGateway) HttpGateway(runtime.operations, gatewayScope) else null
+    private val gateway = if (httpGateway) HttpGateway(runtime.operations, gatewayScope, clock = harness.sources.clock) else null
     private val listener = NetworkListener(runtime, auth, network, gateway = gateway?.let { mounted -> { admit -> httpGateway(admit) { mounted } } })
     private var tailcatListener: NetworkListener? = null
 
