@@ -1,0 +1,179 @@
+package kinuvo.harness.builtin
+
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+import de.infix.testBalloon.framework.core.testSuite
+import kinuvo.harness.Agent
+import kinuvo.harness.AgentConfig
+import kinuvo.harness.FinishReason
+import kinuvo.harness.ModelClient
+import kinuvo.harness.ModelError
+import kinuvo.harness.ModelEvent
+import kinuvo.harness.ModelRequest
+import kinuvo.harness.ModelUsage
+import kinuvo.harness.SessionStorage
+import kinuvo.harness.ToolGate
+import kinuvo.harness.ToolProvider
+import kinuvo.harness.ToolSpec
+import kinuvo.harness.ToolTurn
+import kinuvo.protocol.agent.AgentId
+import kinuvo.protocol.model.ModelInfo
+import kinuvo.protocol.session.AgentEvent
+import kinuvo.protocol.session.RunId
+import kinuvo.protocol.session.SessionEntry
+import kinuvo.protocol.session.SessionId
+import kinuvo.protocol.usage.RequestKind
+import kinuvo.testing.fixedSources
+import kinuvo.testing.harness.scriptedModel
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.toList
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
+
+/** A [ModelClient] that plays one scripted response per request, recording each request. */
+private class ScriptedClient(private vararg val responses: () -> Flow<ModelEvent>) : ModelClient {
+    val requests = mutableListOf<ModelRequest>()
+    override suspend fun models() = emptyList<ModelInfo>()
+    override fun stream(request: ModelRequest): Flow<ModelEvent> {
+        requests += request
+        return responses[requests.size - 1]()
+    }
+}
+
+private class MemoryStore : SessionStorage {
+    val log = mutableListOf<SessionEntry>()
+    override suspend fun entries(agentId: AgentId, sessionId: SessionId) = log.toList()
+    override suspend fun append(agentId: AgentId, sessionId: SessionId, entry: SessionEntry) { log += entry }
+}
+
+/** Runs every call through [result], counting it against the Tool-call budget as the real gate does. */
+private class Tools(private val result: (SessionEntry.ToolCall) -> SessionEntry.ToolResult) : ToolProvider, ToolGate {
+    val called = mutableListOf<String>()
+    override val tools = listOf(ToolSpec("read", "Read a file", Json.parseToJsonElement("""{"type":"object","properties":{"path":{"type":"string"}}}""").jsonObject))
+    override val advertised get() = tools
+    override suspend fun invoke(call: SessionEntry.ToolCall, turn: ToolTurn): SessionEntry.ToolResult {
+        called += call.id.value
+        turn.executedCalls++
+        turn.emit(AgentEvent.ToolCallStart(call.id, call.name, call.args, call.identity))
+        return result(call)
+    }
+}
+
+private val agent = Agent(AgentId("loop"), "Loop", AgentConfig(provider = "scripted-provider", model = "scripted"))
+private val session = SessionId("s")
+
+private fun call(id: String, path: String) = ModelEvent.ToolCall(id, "read", """{"path":"$path"}""")
+private fun stop(usage: ModelUsage? = null) = ModelEvent.Finished(FinishReason.Stop, usage)
+private fun calls(usage: ModelUsage? = null) = ModelEvent.Finished(FinishReason.ToolCalls, usage)
+
+private fun run(client: ScriptedClient, store: MemoryStore, tools: Tools, steering: suspend () -> List<SessionEntry> = { emptyList() }) =
+    AgentRun(agent, store, scriptedModel { _, _ -> error("The loop must use its ModelClient") }, tools, tools, fixedSources(), client = client)
+        .run(session, "go", runId = RunId("run"), steering = steering)
+
+private fun ok(call: SessionEntry.ToolCall) = SessionEntry.ToolResult(call.id, call.name, "contents of ${call.args}")
+
+val ChatLoopTest by testSuite(testConfig = TestConfig.testScope(true)) {
+    test("a multi-tool turn runs each call in order and sends every result back") {
+        val store = MemoryStore()
+        val tools = Tools(::ok)
+        val client = ScriptedClient(
+            { flowOf(call("a", "one"), call("b", "two"), calls()) },
+            { flowOf(call("c", "three"), calls()) },
+            { flowOf(ModelEvent.TextDelta("Read "), ModelEvent.TextDelta("all three"), stop()) },
+        )
+        val events = run(client, store, tools).toList()
+
+        assertIs<AgentEvent.RunFinished>(events.last())
+        assertEquals(listOf("a", "b", "c"), tools.called)
+        assertEquals(listOf("a", "b", "c"), events.filterIsInstance<AgentEvent.ToolCallResult>().map { it.toolCallId.value })
+        assertEquals(3, client.requests.size)
+        val last = client.requests.last().history
+        assertEquals(listOf("a", "b", "c"), last.filterIsInstance<SessionEntry.ToolResult>().map { it.id.value })
+        assertEquals(listOf("read"), client.requests.first().tools.map { it.name })
+        // Each call is logged before its result, and results before the next request.
+        val log = store.log.filter { it is SessionEntry.ToolCall || it is SessionEntry.ToolResult }.map { "${it::class.simpleName}:${(it as? SessionEntry.ToolCall)?.id?.value ?: (it as SessionEntry.ToolResult).id.value}" }
+        assertEquals(listOf("ToolCall:a", "ToolCall:b", "ToolResult:a", "ToolResult:b", "ToolCall:c", "ToolResult:c"), log)
+        assertEquals("Read all three", store.log.filterIsInstance<SessionEntry.AssistantMessage>().single().text)
+        assertEquals("Read all three", events.filterIsInstance<AgentEvent.TextMessageEnd>().single().text)
+    }
+
+    test("a tool error goes back to the model, and repeating the failed call is refused") {
+        val store = MemoryStore()
+        val tools = Tools { SessionEntry.ToolResult(it.id, it.name, "No such file", isError = true) }
+        val client = ScriptedClient(
+            { flowOf(call("a", "missing"), calls()) },
+            { flowOf(call("b", "missing"), calls()) },
+            { flowOf(ModelEvent.TextDelta("It doesn't exist"), stop()) },
+        )
+        val events = run(client, store, tools).toList()
+
+        assertIs<AgentEvent.RunFinished>(events.last())
+        assertEquals(listOf("a"), tools.called)
+        val results = store.log.filterIsInstance<SessionEntry.ToolResult>()
+        assertEquals("No such file", results[0].output)
+        assertTrue(results[1].isError && "already failed" in results[1].output)
+        assertEquals(listOf(true, true), client.requests.last().history.filterIsInstance<SessionEntry.ToolResult>().map { it.isError })
+    }
+
+    test("a steer joins the turn before its next model request") {
+        val store = MemoryStore()
+        val tools = Tools(::ok)
+        var steered = false
+        val client = ScriptedClient(
+            { flowOf(call("a", "one"), calls()) },
+            { flowOf(ModelEvent.TextDelta("Adjusted"), stop()) },
+        )
+        run(client, store, tools, steering = { if (tools.called.isNotEmpty() && !steered) listOf(SessionEntry.UserMessage("also check two")).also { steered = true } else emptyList() }).toList()
+
+        assertTrue(client.requests.first().history.none { it is SessionEntry.UserMessage && it.text == "also check two" })
+        assertEquals("also check two", (client.requests.last().history.last() as SessionEntry.UserMessage).text)
+    }
+
+    test("cancelling mid-stream keeps the partial reply and answers the turn's calls") {
+        val store = MemoryStore()
+        val tools = Tools(::ok)
+        val client = ScriptedClient({ flow { emit(call("a", "one")); emit(ModelEvent.TextDelta("Halfway")); awaitCancellation() } })
+        run(client, store, tools).first { it is AgentEvent.TextMessageContent }
+
+        assertEquals("Halfway\n\n[interrupted]", store.log.filterIsInstance<SessionEntry.AssistantMessage>().single().text)
+        val result = store.log.filterIsInstance<SessionEntry.ToolResult>().single()
+        assertEquals("a", result.id.value)
+        assertTrue(result.isError)
+        assertEquals(emptyList(), tools.called)
+        assertEquals(listOf(false), store.log.filterIsInstance<SessionEntry.Measurement>().map { it.metrics.success })
+    }
+
+    for ((name, error) in listOf("quota" to ModelError.Quota("You exceeded your current quota"), "rate limit" to ModelError.RateLimited("Too many requests"))) {
+        test("a $name failure ends the turn with its message, without another request") {
+            val store = MemoryStore()
+            val client = ScriptedClient({ flowOf(ModelEvent.TextDelta("Let me"), ModelEvent.Failed(error)) })
+            val events = run(client, store, Tools(::ok)).toList()
+
+            assertEquals(error.message, assertIs<AgentEvent.RunError>(events.last()).message)
+            assertEquals(1, client.requests.size)
+            assertEquals("Let me\n\n[interrupted]", store.log.filterIsInstance<SessionEntry.AssistantMessage>().single().text)
+            assertEquals(listOf(false), store.log.filterIsInstance<SessionEntry.Measurement>().map { it.metrics.success })
+        }
+    }
+
+    test("each request's usage is measured once, with its provider and model") {
+        val store = MemoryStore()
+        val client = ScriptedClient(
+            { flowOf(call("a", "one"), calls(ModelUsage(inputTokens = 120, outputTokens = 8, totalTokens = 128))) },
+            { flowOf(ModelEvent.TextDelta("Done"), stop(ModelUsage(inputTokens = 150, outputTokens = 3))) },
+        )
+        run(client, store, Tools(::ok)).toList()
+
+        val metrics = store.log.filterIsInstance<SessionEntry.Measurement>().map { it.metrics }
+        assertEquals(listOf(120 to 8, 150 to 3), metrics.map { it.inputTokens to it.outputTokens })
+        assertTrue(metrics.all { it.success && it.kind == RequestKind.Chat && it.provider == "scripted-provider" && it.model == "scripted" })
+        assertTrue(metrics.all { it.firstTokenMs != null })
+    }
+}
