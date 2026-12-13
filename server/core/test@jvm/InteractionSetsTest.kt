@@ -10,6 +10,8 @@ import arrow.core.raise.context.either
 import kinuvo.harness.Agent
 import kinuvo.protocol.Api
 import kinuvo.protocol.agent.AgentId
+import kinuvo.protocol.agui.AgUiEvent
+import kinuvo.protocol.agui.RunOutcome
 import kinuvo.protocol.approval.*
 import kinuvo.protocol.execution.ExecutionPhase
 import kinuvo.protocol.execution.ExecutionRef
@@ -20,11 +22,14 @@ import kinuvo.protocol.team.TeamRespondParams
 import kinuvo.protocol.team.TeamSendParams
 import kinuvo.protocol.team.TeamSpec
 import kinuvo.testing.server.FakeHarness
+import kinuvo.testing.server.FakeTool
+import kinuvo.testing.server.FakeTools
 import kinuvo.testing.server.TestServer
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonNull
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.test.*
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -62,6 +67,37 @@ private class InteractionSetsTestFixture {
 
 val InteractionSetsTest by testSuite(testConfig = TestConfig.testScope(false)) {
     testFixture { InteractionSetsTestFixture() } asContextForEach {
+        test("a single answer resumes a parked approval in a continuation run") {
+            with(it) {
+                lateinit var agent: Agent
+                val deploy = FakeTool("deploy", Risk.High) { "deployed" }
+                TestServer.start(plugins = listOf(FakeTools(deploy)), script = {
+                    on("deploy") { toolCall("deploy"); reply("done") }
+                }, scenario = { agent = agent("work") }).use { server ->
+                    val session = server.startSession(agent.id)
+                    val events = CopyOnWriteArrayList<AgUiEvent>()
+                    server.harness.log.subscribe(agent.id, session.id, null, 100, SessionLog.Subscriber { update ->
+                        (update.change as? SessionChange.Run)?.let { events += it.event }
+                        true
+                    })
+                    val client = server.client().also { it.connect() }
+                    client.call(ChatOperations.Send, SendParams(agent.id, session.id, "deploy"))
+                    untilReady { events.lastOrNull() is AgUiEvent.RunFinished }
+                    val parked = assertIs<AgUiEvent.RunFinished>(events.last())
+                    val interrupt = assertIs<RunOutcome.Interrupted>(parked.outcome).interrupts.single()
+                    val approval = server.harness.log.pending(session.id).single()
+                    assertEquals(approval.id.value, interrupt.id)
+                    assertTrue(server.harness.approvals.waiting(approval.id))
+                    assertTrue(client.call(SessionOperations.Respond, RespondParams(session.id, approval.id, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))))
+                    untilReady { (events.lastOrNull() as? AgUiEvent.RunFinished)?.outcome is RunOutcome.Success }
+                    assertEquals(listOf(parked.runId, "${parked.runId}~1"), events.filterIsInstance<AgUiEvent.RunStarted>().map { it.runId })
+                    assertEquals("deployed", events.filterIsInstance<AgUiEvent.ToolCallResult>().single().content)
+                    assertTrue(server.harness.log.pending(session.id).isEmpty())
+                    assertFalse(client.call(SessionOperations.Respond, RespondParams(session.id, approval.id, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))))
+                }
+            }
+        }
+
         test("an answer waits for every open interaction of the run") {
             with(it) {
                 lateinit var agent: Agent

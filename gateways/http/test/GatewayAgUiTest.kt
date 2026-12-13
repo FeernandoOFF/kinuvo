@@ -26,6 +26,7 @@ import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.agui.AgUiEvent
 import kinuvo.protocol.agui.RunOutcome
 import kinuvo.protocol.approval.Risk
+import kinuvo.protocol.approval.InteractionId
 import kinuvo.protocol.approval.Question
 import kinuvo.protocol.approval.PendingInteraction
 import kinuvo.protocol.session.SessionChange
@@ -194,10 +195,12 @@ val GatewayAgUiTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
             val objectDecision = run(token, input(session, "run-2", resume = resume(interrupt.id, buildJsonObject { put("decision", buildJsonObject {}) })))
             assertEquals(WireErrorCode.InvalidParams, objectDecision.error?.code)
+            assertTrue(server.harness.approvals.waiting(InteractionId(interrupt.id)))
             val second = run(token, input(session, "run-2", resume = resume(interrupt.id, buildJsonObject { put("decision", "allow_once") }))).all()
             assertEquals("${(first.first() as AgUiEvent.RunStarted).runId}~1", (second.first() as AgUiEvent.RunStarted).runId)
             assertEquals("deployed", second.filterIsInstance<AgUiEvent.ToolCallResult>().single().content)
             assertEquals(RunOutcome.Success(), assertIs<AgUiEvent.RunFinished>(second.last()).outcome)
+            assertTrue(server.harness.log.pending(session.id).isEmpty())
 
             val stale = run(token, input(session, "run-3", resume = resume(interrupt.id, null, status = "cancelled")))
             assertEquals(WireErrorCode.Conflict, stale.error?.code, "an interrupt answered already is no longer open")
