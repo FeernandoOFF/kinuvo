@@ -48,6 +48,7 @@ import kinuvo.server.store.knowledgeRoot
 import kinuvo.server.store.Store
 import kinuvo.server.plugin.writeAtomically
 import kinuvo.server.plugin.WebSearch
+import kinuvo.protocol.service.ServiceAccess
 import kinuvo.protocol.service.ServiceError
 import kinuvo.protocol.service.ServiceKind
 import kinuvo.protocol.service.ServiceSettings
@@ -67,7 +68,6 @@ import kinuvo.server.plugins.ServiceContribution
 import kinuvo.server.plugins.Installations
 import kinuvo.server.plugins.InstallationStore
 import kinuvo.server.store.PluginsConfig
-import kinuvo.protocol.plugin.PluginAccess
 import kinuvo.protocol.reflection.DEFAULT_REFLECTION_PROMPT
 import kotlin.concurrent.Volatile
 
@@ -234,7 +234,8 @@ internal class FileServerSettings(
         val provider = serviceProviders(kind).firstOrNull { it.id == c.provider }
         return ServiceSetup(kind, c.copy(options = maskedOptions(provider?.settings?.fields.orEmpty(), c.options)),
             serviceProviders(kind).map { p -> SettingsProvider(p.id, p.name, p.settings, p.instance) },
-            provider?.configuredSecrets(c.options).orEmpty())
+            provider?.configuredSecrets(c.options).orEmpty(),
+            serviceProviders(kind).associate { p -> p.id to ServiceAccess(p.instance, p.hostAccess, installations.approved(p.instance)) })
     }
 
     /** Saves [s] once its provider accepts its options; unchanged secret options are kept. */
@@ -242,7 +243,7 @@ internal class FileServerSettings(
     override fun saveService(kind: ServiceKind, s: ServiceSettings, secretUpdates: Map<String, SecretUpdate>): ServiceSetup {
         val settings = checked(kind, s, secretUpdates)
         val provider = serviceProviders(kind).firstOrNull { it.id == settings.provider }
-        if (provider != null) installations.saveFromService(provider.instance, settings.options)
+        if (provider != null) either { installations.saveFromService(provider.instance, s.options, secretUpdates) }.getOrElse { raise(ServiceError.Invalid(it.message)) }
         files.saveServiceConfig(kind, settings.copy(options = if (provider != null) emptyMap() else settings.options))
         return serviceSetup(kind)
     }
@@ -260,11 +261,11 @@ internal class FileServerSettings(
         when (p.kind) {
             ServiceKind.Search -> {
                 val query = p.input?.ifBlank { null } ?: "Kinuvo personal assistant"
-                val results = (configure(p.kind, provider, s.options, draft = true) as WebSearch).search(query, 3, news = false)
+                val results = (configure(p.kind, provider, s.options) as WebSearch).search(query, 3, news = false)
                 ServiceTestResult("${results.size} results for \"$query\"" + (results.firstOrNull()?.let { ", first: ${it.title}" } ?: ""))
             }
             ServiceKind.Notifications -> {
-                (configure(p.kind, provider, s.options, draft = true) as Notifier).send(Notification("Kinuvo", p.input?.ifBlank { null } ?: "Notifications from Kinuvo work."))
+                (configure(p.kind, provider, s.options) as Notifier).send(Notification("Kinuvo", p.input?.ifBlank { null } ?: "Notifications from Kinuvo work."))
                 ServiceTestResult("Sent")
             }
         }
@@ -287,14 +288,11 @@ internal class FileServerSettings(
         return c.provider?.let { runCatching { configure(kind, it, c.options) }.getOrNull() }
     }
 
-    /**
-     * [provider] with [options], reaching what its installation is approved for. A [draft] of a provider that isn't
-     * installed yet is tried with what its manifest requests, which its first save approves.
-     */
-    private fun configure(kind: ServiceKind, provider: String, options: Map<String, String>, draft: Boolean = false): Any {
+    /** [provider] with [options], reaching only what an admin approved for its installation; testing a draft is no exception. */
+    private fun configure(kind: ServiceKind, provider: String, options: Map<String, String>): Any {
         val definition = serviceProviders(kind).firstOrNull { it.id == provider } ?: error("No provider '$provider'")
         definition.checkOptions(options)
-        val approved = { installations.installed(definition.instance)?.approved ?: if (draft) definition.hostAccess else PluginAccess() }
+        val approved = { installations.approved(definition.instance) }
         return when (kind) {
             ServiceKind.Search -> definition.webSearch(options, hosts, approved)
             ServiceKind.Notifications -> definition.notifier(options, hosts, approved)
@@ -323,7 +321,8 @@ internal class FileServerSettings(
         }
         val definition = serviceProviders(kind).firstOrNull { it.id == provider }
             ?: raise(ServiceError.Invalid("No provider '$provider'; available: ${providerIds(kind).joinToString()}"))
-        val old = serviceConfig(kind).takeIf { it.provider == provider }?.options.orEmpty()
+        // Kept secrets come from the picked provider's own installation, whichever provider was saved before.
+        val old = installations.installed(definition.instance)?.options.orEmpty()
         // A provider's merged is a plugin edge that rejects options with require.
         val options = try { definition.merged(old, s.options, updates) } catch (e: IllegalArgumentException) { raise(ServiceError.Invalid(e.message ?: "Invalid $provider settings")) }
         return ServiceSettings(provider, options, s.push)

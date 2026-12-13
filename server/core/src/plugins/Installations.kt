@@ -33,6 +33,11 @@ interface InstallationStore {
  * reaches is the intersection of what its manifest requests, what an admin approved and the [tier]'s host policy.
  */
 class Installations(private val tier: InProcessPlugins, private val store: InstallationStore) {
+    private companion object {
+        /** Instance names never contain `/`, which separates them from the service in a provider ID. */
+        val INSTANCE = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+    }
+
     fun installed(instance: PluginInstanceId): InstallationConfig? = store.read().installations.firstOrNull { it.instance == instance }
 
     /** What an admin approved for [instance]; nothing when it isn't installed. */
@@ -49,44 +54,69 @@ class Installations(private val tier: InProcessPlugins, private val store: Insta
     context(_: Raise<PluginError>)
     fun install(p: InstallPluginParams): PluginInstallation {
         val plugin = plugin(p.instance.pluginId)
+        checkInstance(p.instance)
         val options = merged(plugin, emptyMap(), p.values, p.secretUpdates)
         checkApproval(plugin, p.approved)
         var exists = false
+        var collision: String? = null
         store.update { config ->
             exists = config.installations.any { it.instance == p.instance }
-            if (exists) config else config.copy(installations = config.installations + InstallationConfig(p.instance, options, p.approved))
+            collision = if (exists) null else collision(config, p.instance)
+            if (exists || collision != null) config else config.copy(installations = config.installations + InstallationConfig(p.instance, options, p.approved))
         }
         ensure(!exists) { PluginError.Installed(p.instance) }
+        collision?.let { raise(PluginError.Invalid("Another service already has the ID '$it'")) }
         return get(p.instance)
     }
 
+    /** Saves [p]'s settings, merged with the installation's current ones in the same update so a concurrent change isn't lost. */
     context(_: Raise<PluginError>)
     fun configure(p: ConfigurePluginParams): PluginInstallation {
         val plugin = plugin(p.instance.pluginId)
-        val saved = installed(p.instance) ?: raise(PluginError.NotInstalled(p.instance))
-        val options = merged(plugin, saved.options, p.values, p.secretUpdates)
-        change(p.instance) { it.copy(options = options) }
+        var failure: String? = null
+        change(p.instance) { current ->
+            mergedOrNull(plugin, current.options, p.values, p.secretUpdates) { failure = it }?.let { current.copy(options = it) } ?: current
+        }
+        failure?.let { raise(PluginError.Invalid(it)) }
         return get(p.instance)
     }
 
+    /** Replaces what an admin approved; approving an instance that isn't installed yet installs it without settings. */
     context(_: Raise<PluginError>)
     fun approve(p: ApprovePluginParams): PluginInstallation {
-        checkApproval(plugin(p.instance.pluginId), p.approved)
-        change(p.instance) { it.copy(approved = p.approved) }
+        val plugin = plugin(p.instance.pluginId)
+        checkInstance(p.instance)
+        checkApproval(plugin, p.approved)
+        var collision: String? = null
+        store.update { config ->
+            if (config.installations.any { it.instance == p.instance })
+                config.copy(installations = config.installations.map { if (it.instance == p.instance) it.copy(approved = p.approved) else it })
+            else {
+                collision = collision(config, p.instance)
+                if (collision != null) config else config.copy(installations = config.installations + InstallationConfig(p.instance, approved = p.approved))
+            }
+        }
+        collision?.let { raise(PluginError.Invalid("Another service already has the ID '$it'")) }
         return get(p.instance)
     }
 
     fun uninstall(instance: PluginInstanceId) = store.update { config -> config.copy(installations = config.installations.filterNot { it.instance == instance }) }
 
     /**
-     * Saves [options] for [instance] from a service's settings. A first save installs it, approving what its manifest
-     * requests: the settings form shows each field that binds that access. A later save never widens an approval.
+     * Saves a service's settings into [instance], merged with its current ones in the same update. A first save installs
+     * it with nothing approved: an admin allows its access with [approve].
      */
-    fun saveFromService(instance: PluginInstanceId, options: Map<String, String>) = store.update { config ->
-        val plugin = requireNotNull(tier.plugin(instance.pluginId)) { "No plugin ${instance.pluginId}" }
-        val existing = config.installations.firstOrNull { it.instance == instance }
-        config.copy(installations = if (existing == null) config.installations + InstallationConfig(instance, options, plugin.manifest.access)
-            else config.installations.map { if (it.instance == instance) it.copy(options = options) else it })
+    context(_: Raise<PluginError>)
+    fun saveFromService(instance: PluginInstanceId, values: Map<String, String>, updates: Map<String, SecretUpdate>) {
+        val plugin = plugin(instance.pluginId)
+        var failure: String? = null
+        store.update { config ->
+            val current = config.installations.firstOrNull { it.instance == instance }
+            val options = mergedOrNull(plugin, current?.options.orEmpty(), values, updates) { failure = it } ?: return@update config
+            config.copy(installations = if (current == null) config.installations + InstallationConfig(instance, options)
+                else config.installations.map { if (it.instance == instance) it.copy(options = options) else it })
+        }
+        failure?.let { raise(PluginError.Invalid(it)) }
     }
 
     /** Each [kind] service: the default instance of every plugin, installed or not, and every other installed instance. */
@@ -133,8 +163,22 @@ class Installations(private val tier: InProcessPlugins, private val store: Insta
 
     context(_: Raise<PluginError>)
     private fun merged(plugin: Plugin, saved: Map<String, String>, values: Map<String, String>, updates: Map<String, SecretUpdate>) =
+        mergedOrNull(plugin, saved, values, updates) { raise(PluginError.Invalid(it)) }!!
+
+    /** [values] and [updates] over [saved], or null after telling [invalid] why they were turned down. */
+    private inline fun mergedOrNull(plugin: Plugin, saved: Map<String, String>, values: Map<String, String>, updates: Map<String, SecretUpdate>, invalid: (String) -> Unit) =
         // A provider's merged is a plugin edge that rejects options with require.
-        try { settings(plugin).merged(saved, values, updates) } catch (e: IllegalArgumentException) { raise(PluginError.Invalid(e.message ?: "Invalid settings")) }
+        try { settings(plugin).merged(saved, values, updates) } catch (e: IllegalArgumentException) { invalid(e.message ?: "Invalid settings"); null }
+
+    context(_: Raise<PluginError>)
+    private fun checkInstance(instance: PluginInstanceId) =
+        ensure(INSTANCE.matches(instance.instanceId)) { PluginError.Invalid("Name an instance with letters, digits, '.', '_' or '-'") }
+
+    /** A service ID that installing [instance] alongside [config]'s installations would give twice. */
+    private fun collision(config: PluginsConfig, instance: PluginInstanceId): String? {
+        val installed = config.installations.map { it.instance } + instance
+        return tier.serviceCollision { plugin -> (listOf(plugin.instance) + installed.filter { it.pluginId == plugin.instance.pluginId }).distinct() }
+    }
 
     private fun view(plugin: Plugin, config: InstallationConfig): PluginInstallation {
         val settings = settings(plugin)

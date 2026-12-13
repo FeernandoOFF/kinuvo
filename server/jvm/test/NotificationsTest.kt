@@ -18,7 +18,6 @@ import kinuvo.server.plugin.McpManagement
 import kinuvo.server.store.saveServiceConfig
 import kinuvo.server.plugin.Notification
 import kinuvo.server.plugin.format2.*
-import kinuvo.protocol.plugin.PluginOperations
 import kinuvo.server.store.config
 import kinuvo.server.store.serviceConfig
 import kinuvo.protocol.*
@@ -109,7 +108,11 @@ val NotificationsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertEquals(mapOf("token" to "tk", "topic" to "t2"), harness.files.config().plugins.installations.single().options)
                     val installed = phone.call(PluginOperations.Installations, Unit).installations.single()
                     assertEquals(mapOf("token" to KnowledgeSettings.SECRET, "topic" to "t2"), installed.values)
-                    assertEquals(installed.requested, installed.approved)
+                    assertEquals(PluginAccess(), installed.approved)
+                    assertEquals(installed.requested, phone.call(ServiceOperations.Settings, ServiceRef(ServiceKind.Notifications)).access.getValue("test").pending)
+                    val approved = phone.call(PluginOperations.Approve, ApprovePluginParams(installed.instance, installed.requested))
+                    assertEquals(installed.requested, approved.approved)
+                    assertEquals(PluginAccess(), phone.call(ServiceOperations.Settings, ServiceRef(ServiceKind.Notifications)).access.getValue("test").pending)
                     val replacement = phone.call(ServiceOperations.Save, SaveServiceParams(ServiceKind.Notifications, ServiceSettings("test", mapOf("topic" to "t2")),
                         mapOf("token" to SecretUpdate.Replace("tk2"))))
                     assertEquals(setOf("token"), replacement.configuredSecrets)

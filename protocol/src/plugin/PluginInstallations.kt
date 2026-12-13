@@ -24,12 +24,11 @@ data class PluginInstallation(
     val effective: PluginAccess = PluginAccess(),
 ) {
     /** Requested access not yet approved, e.g. after the plugin starts declaring more. */
-    val pending get() = PluginAccess(
-        requested.network - approved.network,
-        requested.files.filterKeys { it !in approved.files },
-        requested.secrets - approved.secrets,
-    )
+    val pending get() = requested without approved
 }
+
+/** This access without what [other] already allows. */
+infix fun PluginAccess.without(other: PluginAccess) = PluginAccess(network - other.network, files.filterKeys { it !in other.files }, secrets - other.secrets)
 
 @Serializable
 data class PluginInstallations(val available: List<AvailablePlugin> = emptyList(), val installations: List<PluginInstallation> = emptyList())

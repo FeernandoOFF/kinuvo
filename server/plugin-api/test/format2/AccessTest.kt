@@ -5,8 +5,10 @@ import kinuvo.protocol.plugin.PluginAccess
 import kinuvo.protocol.plugin.PluginFileAccess.Read
 import kinuvo.protocol.plugin.PluginFileAccess.ReadWrite
 import kinuvo.protocol.plugin.PluginInstanceId
+import kinuvo.protocol.service.ServiceKind
 import kinuvo.server.plugin.PluginGrants
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -27,5 +29,11 @@ val AccessTest by testSuite {
         assertFalse(PluginAccess(files = mapOf("notes" to ReadWrite)) in PluginAccess(files = mapOf("notes" to Read)))
         val grants = PluginGrants(instance, mapOf("api" to "https://a", "files" to "https://f"), secrets = mapOf("key" to "k", "token" to "t"))
         assertEquals(PluginGrants(instance, mapOf("api" to "https://a"), secrets = mapOf("key" to "k")), grants.within(PluginAccess(setOf("api"), secrets = setOf("key"))))
+    }
+}
+
+val ServiceIdTest by testSuite {
+    test("service IDs reserve the separator of installation instances") {
+        assertFailsWith<IllegalArgumentException> { Contribution.Service(ServiceKind.Search, "a/b") }
     }
 }

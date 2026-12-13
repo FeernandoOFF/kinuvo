@@ -26,6 +26,7 @@ object PluginOperations : OperationFamily<PluginError>(PluginError, since = 9) {
     val Install = command("plugin.install", InstallPluginParams.serializer(), PluginInstallation.serializer(), Retry.Never, Management, sensitive = true)
     /** Saves the same settings again on a resend. */
     val Configure = command("plugin.configure", ConfigurePluginParams.serializer(), PluginInstallation.serializer(), Retry.Idempotent, Management, sensitive = true)
+    /** Approving an instance that isn't installed yet installs it without settings, so its access can be allowed before the first save. */
     val Approve = command("plugin.approve", ApprovePluginParams.serializer(), PluginInstallation.serializer(), Retry.Idempotent, Management)
     /** Removing a missing installation succeeds, so a resend leaves the same state. */
     val Uninstall = command("plugin.uninstall", PluginInstanceRef.serializer(), Unit.serializer(), Retry.Idempotent, Management)

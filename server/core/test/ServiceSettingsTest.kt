@@ -55,8 +55,18 @@ private class ServiceSettingsTestFixture {
 
     fun cleanup() = deleteTree(files.home)
 
-    suspend fun settings(block: suspend (ServerSettings) -> Unit) {
-        val installation = ServerInstallation.assemble(files, inProcess = listOf(plugin), sources = Sources.system(), database = inMemoryDatabase)
+    val other = PluginFixture("test.servicesettingstest.2", "third")
+
+    /** The options [pluginId]'s default installation holds. */
+    fun options(pluginId: String) = files.config().plugins.installations.firstOrNull { it.instance == PluginInstanceId(pluginId) }?.options.orEmpty()
+
+    /** Allows [plugin]'s default installation what it requests, as an admin does before the first test. */
+    fun approve(server: ServerSettings) = either<PluginError, PluginInstallation> {
+        server.installations.approve(ApprovePluginParams(PluginInstanceId(plugin.manifest.plugin.id), plugin.manifest.access))
+    }.getOrNull()!!
+
+    suspend fun settings(plugins: List<Plugin> = listOf(plugin), block: suspend (ServerSettings) -> Unit) {
+        val installation = ServerInstallation.assemble(files, inProcess = plugins, sources = Sources.system(), database = inMemoryDatabase)
         try { block(installation.settings) } finally { installation.resources.close() }
     }
 }
@@ -100,6 +110,7 @@ val ServiceSettingsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 with(it.testScope) {
                     val kind = ServiceKind.Notifications
                     settings { server ->
+                        approve(server)
                         fun save(update: SecretUpdate) = server.saveServiceOrThrow(kind, ServiceSettings("first", mapOf("topic" to "news")), mapOf("password" to update))
                         save(SecretUpdate.Replace("initial"))
                         save(SecretUpdate.Keep)
@@ -141,18 +152,39 @@ val ServiceSettingsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             }
         }
 
-        test("credentials cannot move between providers", testConfig = TestConfig.testScope(true)) {
+        test("credentials cannot move between installations, and kept ones come from the picked one", testConfig = TestConfig.testScope(true)) {
             with(it) {
                 with(it.testScope) {
                     val kind = ServiceKind.Notifications
                     files.saveServiceConfig(kind, ServiceSettings("first", mapOf("topic" to "news", "password" to "first-only")))
-                    settings { server ->
-                        val draft = ServiceSettings("second", mapOf("topic" to "news"))
+                    settings(listOf(plugin, other)) { server ->
+                        val draft = ServiceSettings("third", mapOf("topic" to "news"))
                         server.saveServiceOrThrow(kind, draft, mapOf("password" to SecretUpdate.Keep))
-                        assertFalse("password" in options())
-                        server.saveServiceOrThrow(kind, ServiceSettings("first", mapOf("topic" to "news")), mapOf("password" to SecretUpdate.Replace("first-only")))
+                        assertFalse("password" in options(other.manifest.plugin.id))
                         assertFailsWith<IllegalArgumentException> { server.saveServiceOrThrow(kind, draft.copy(options = draft.options + ("password" to KnowledgeSettings.SECRET))) }
-                        assertEquals("first-only", options()["password"])
+                        server.saveServiceOrThrow(kind, ServiceSettings("second", mapOf("topic" to "news")), mapOf("password" to SecretUpdate.Keep))
+                        assertEquals("first-only", options(plugin.manifest.plugin.id)["password"])
+                        assertEquals("second", files.serviceConfig(kind).provider)
+                    }
+                }
+            }
+        }
+
+        test("testing needs approval, even for a draft of a provider that isn't installed", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    val kind = ServiceKind.Notifications
+                    settings { server ->
+                        val draft = TestServiceParams(kind, ServiceSettings("first", mapOf("topic" to "news")), secretUpdates = mapOf("password" to SecretUpdate.Replace("pw")))
+                        assertEquals(ServiceAccess(PluginInstanceId(plugin.manifest.plugin.id), plugin.manifest.access), server.serviceSetup(kind).access["first"])
+                        assertEquals("No access to secret password", server.testService(draft).error)
+                        server.saveServiceOrThrow(kind, draft.settings!!, draft.secretUpdates)
+                        assertEquals(PluginAccess(), server.installations.approved(PluginInstanceId(plugin.manifest.plugin.id)))
+                        assertEquals("No access to secret password", server.testService(TestServiceParams(kind)).error)
+                        approve(server)
+                        assertEquals(PluginAccess(), server.serviceSetup(kind).access.getValue("first").pending)
+                        assertEquals("Sent", server.testService(TestServiceParams(kind)).summary)
+                        assertEquals("pw", sentOptions["password"])
                     }
                 }
             }
@@ -206,6 +238,7 @@ val ServiceSettingsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 with(it.testScope) {
                     val kind = ServiceKind.Notifications
                     settings { server ->
+                        approve(server)
                         for (url in listOf("\${SERVICE_URL}/proxy", "https://\${SERVICE_HOST}/proxy", "\${pass://Kinuvo/Notifications/url}/proxy")) {
                             val draft = ServiceSettings("first", mapOf("topic" to "news", "url" to url))
                             server.saveServiceOrThrow(kind, draft)
@@ -224,6 +257,7 @@ val ServiceSettingsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 with(it.testScope) {
                     val kind = ServiceKind.Notifications
                     settings { server ->
+                        approve(server)
                         val draft = ServiceSettings("first", mapOf("topic" to "news", "url" to ""))
                         server.saveServiceOrThrow(kind, draft)
                         assertFalse("url" in options())

@@ -80,20 +80,55 @@ val InstallationsTest by testSuite {
         val (installations, _) = installations()
         assertEquals(Either.Left(PluginError.NoPlugin("nope")), attempt { installations.install(InstallPluginParams(PluginInstanceId("nope"))) })
         assertEquals(Either.Left(PluginError.NotInstalled(work)), attempt { installations.get(work) })
-        assertEquals(Either.Left(PluginError.NotInstalled(work)), attempt { installations.approve(ApprovePluginParams(work, all)) })
+        assertEquals(Either.Left(PluginError.NoPlugin("nope")), attempt { installations.approve(ApprovePluginParams(PluginInstanceId("nope"), all)) })
+        assertEquals(Either.Left(PluginError.Invalid("Name an instance with letters, digits, '.', '_' or '-'")),
+            attempt { installations.approve(ApprovePluginParams(PluginInstanceId("test.notify", "a/b"), all)) })
         assertEquals(Either.Left(PluginError.Invalid("Token is required")), attempt { installations.install(InstallPluginParams(home)) })
         val install = InstallPluginParams(home, secretUpdates = mapOf("token" to SecretUpdate.Replace("t")))
         attempt { installations.install(install) }.getOrNull()!!
         assertEquals(Either.Left(PluginError.Installed(home)), attempt { installations.install(install) })
     }
 
-    test("a service's first save installs and approves what it requests; later saves don't widen approval") {
+    test("approving an instance that isn't installed installs it without settings") {
         val (installations, _) = installations()
-        installations.saveFromService(home, mapOf("token" to "t"))
-        assertEquals(InstallationConfig(home, mapOf("token" to "t"), all), installations.installed(home))
+        val approved = attempt { installations.approve(ApprovePluginParams(work, all)) }.getOrNull()!!
+        assertEquals(all, approved.approved)
+        assertEquals(InstallationConfig(work, approved = all), installations.installed(work))
+    }
+
+    test("a service's save installs with nothing approved and never changes approval") {
+        val (installations, _) = installations()
+        attempt { installations.saveFromService(home, emptyMap(), mapOf("token" to SecretUpdate.Replace("t"))) }.getOrNull()!!
+        assertEquals(InstallationConfig(home, mapOf("token" to "t")), installations.installed(home))
         attempt { installations.approve(ApprovePluginParams(home, PluginAccess(setOf("url")))) }.getOrNull()!!
-        installations.saveFromService(home, mapOf("token" to "u"))
+        attempt { installations.saveFromService(home, emptyMap(), mapOf("token" to SecretUpdate.Replace("u"))) }.getOrNull()!!
         assertEquals(InstallationConfig(home, mapOf("token" to "u"), PluginAccess(setOf("url"))), installations.installed(home))
+        assertEquals(Either.Left(PluginError.Invalid("Token is required")), attempt { installations.saveFromService(home, emptyMap(), mapOf("token" to SecretUpdate.Remove)) })
+        assertEquals(mapOf("token" to "u"), installations.installed(home)!!.options)
+    }
+
+    test("keeping a secret merges with the current settings, not a stale read") {
+        val store = InstallationStore.Memory(PluginsConfig(listOf(InstallationConfig(home, mapOf("token" to "old"), all))))
+        // Another admin rotates the token between this request's read and its write.
+        val racing = object : InstallationStore by store {
+            override fun update(transform: (PluginsConfig) -> PluginsConfig) = store.update { config ->
+                transform(config.copy(installations = config.installations.map { it.copy(options = mapOf("token" to "rotated")) }))
+            }
+        }
+        val installations = Installations(InProcessPlugins(listOf(Notifying())), racing)
+        attempt { installations.configure(ConfigurePluginParams(home, mapOf("url" to "https://a.example"), mapOf("token" to SecretUpdate.Keep))) }.getOrNull()!!
+        assertEquals(mapOf("url" to "https://a.example", "token" to "rotated"), installations.installed(home)!!.options)
+        attempt { installations.saveFromService(home, emptyMap(), mapOf("token" to SecretUpdate.Keep)) }.getOrNull()!!
+        assertEquals(mapOf("token" to "rotated"), installations.installed(home)!!.options)
+    }
+
+    test("rejects an instance whose provider ID another service already has") {
+        val other = object : Plugin by Notifying() {
+            override val manifest = Manifest(PluginDefinition("test.other", "Other"), listOf(Contribution.Service(ServiceKind.Notifications, "notify")))
+        }
+        val installations = Installations(InProcessPlugins(listOf(Notifying(), other)), InstallationStore.Memory())
+        assertEquals(Either.Left(PluginError.Invalid("Another service already has the ID 'notify'")), attempt { installations.install(InstallPluginParams(PluginInstanceId("test.other", "x"))) })
+        assertEquals(emptyList(), installations.list().installations)
     }
 
     test("moves a format-2 provider's service options into an approved installation once") {

@@ -16,6 +16,7 @@ import kinuvo.plugins.firecrawl.FirecrawlPlugin
 import kinuvo.plugins.ntfy.NtfyPlugin
 import kinuvo.protocol.capability.*
 import kinuvo.protocol.knowledge.*
+import arrow.core.raise.either
 import kinuvo.protocol.plugin.*
 import kinuvo.protocol.service.*
 import kinuvo.protocol.settings.*
@@ -61,6 +62,7 @@ val ServicePluginSettingsTest by testSuite(testConfig = TestConfig.testScope(fal
                         ServiceSettings("ntfy", mapOf("topic" to "\${TOPIC}", "url" to "\${NOTIFY_URL}/notify")),
                         mapOf("token" to SecretUpdate.Replace("\${NOTIFY_TOKEN}")))
                     assertNotNull(settings.notifier())
+                    either<PluginError, PluginInstallation> { settings.installations.approve(ApprovePluginParams(PluginInstanceId("kinuvo.ntfy"), NtfyPlugin().manifest.access)) }
                     val port = http.engine.resolvedConnectors().single().port
                     writeAtomically(files.sharedEnv, "NOTIFY_URL=http://127.0.0.1:$port\nTOPIC=host-bound-topic\nNOTIFY_TOKEN=host-bound-token\n", private = true)
                     withTimeout(10_000) {
