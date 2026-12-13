@@ -48,8 +48,15 @@ class InProcessPlugins(val plugins: List<Plugin> = emptyList()) {
         failure?.let { throw it }
     }
 
-    suspend fun shutdown() = plugins.forEach { plugin ->
-        try { send(plugin, Envelope.LIFECYCLE, Shutdown) } catch (e: CancellationException) { throw e } catch (e: Exception) { log.warn(e) { "${plugin.instance} failed to shut down" } }
+    /** Sends every plugin [Shutdown], even after one fails or is cancelled; a cancellation is rethrown once all have been sent. */
+    suspend fun shutdown() {
+        var cancelled: CancellationException? = null
+        plugins.forEach { plugin ->
+            try { send(plugin, Envelope.LIFECYCLE, Shutdown) } catch (e: CancellationException) {
+                if (cancelled == null) cancelled = e else cancelled.addSuppressed(e)
+            } catch (e: Exception) { log.warn(e) { "${plugin.instance} failed to shut down" } }
+        }
+        cancelled?.let { throw it }
     }
 
     /** Sends [payload] to [plugin]'s [target] and returns its result; [call] holds the ports the invocation may use. */

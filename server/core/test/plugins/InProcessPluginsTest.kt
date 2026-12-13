@@ -17,6 +17,8 @@ import kinuvo.protocol.settings.SettingsFieldType
 import kinuvo.protocol.settings.SettingsSchema
 import kinuvo.server.plugin.Notification
 import kinuvo.server.plugin.PluginHosts
+import kinuvo.server.ServerResources
+import kotlinx.coroutines.CancellationException
 import kinuvo.server.plugin.format2.*
 import kotlin.test.*
 
@@ -82,6 +84,20 @@ val InProcessPluginsTest by testSuite(testConfig = TestConfig.testScope(false)) 
                         message.result(Done).also { Ports(call).http(PluginHttpRequest("url")) }
                 }
                 assertFailsWith<PortRefused> { InProcessPlugins(listOf(failing)).activate() }
+            }
+        }
+
+        test("shutdown reaches every plugin and the closer when one is cancelled", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                val cancelling = object : Plugin by Recorder("test.cancelling") {
+                    override suspend fun handle(message: Envelope, call: Call): Envelope =
+                        if (message.payload == Shutdown) throw CancellationException("cancelled") else message.result(Done)
+                }
+                var closed = false
+                val resources = ServerResources(emptyList(), InProcessPlugins(listOf(cancelling, plugin))) { closed = true }
+                assertFailsWith<CancellationException> { resources.close() }
+                assertEquals(listOf<Message>(Shutdown), plugin.received)
+                assertTrue(closed)
             }
         }
 

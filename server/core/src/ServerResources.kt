@@ -27,7 +27,6 @@ class ServerResources(val plugins: List<ServerPlugin>, val inProcess: InProcessP
         if (closed) return@withLock
         closed = true
         plugins.distinct().forEach { runCatching { it.close() } }
-        inProcess.shutdown()
-        closeNetwork()
+        try { inProcess.shutdown() } finally { closeNetwork() }
     } }
 }
