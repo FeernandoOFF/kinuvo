@@ -97,6 +97,7 @@ class ServerRuntime(
         override fun changedCapabilities() = this@ServerRuntime.changedCapabilities()
         override suspend fun notifyVoice(sessionId: SessionId, text: String) {
             clients.block { it.toList() }.filter { it.voiceSessionId == sessionId }.forEach { it.liveCall?.notify(text) }
+            gateway.notifyVoice(sessionId, text)
         }
     }
     private val assembly = ServerAssembly(harness, auth, name, scope, hub, executionRegistry, executionFactory, nativeFactory, executionStorage, inboxJournal, remoteLinks, remoteHarness, prepareAttachment)
@@ -125,7 +126,10 @@ class ServerRuntime(
             harness.devices.disconnect(id, read)
             harness.computers.disconnect(id, act)
         }
-    }, { harness.sources.clock.now().toEpochMilliseconds() }, { harness.sources.ids.next() })
+        context(_: Raise<VoiceError>)
+        override suspend fun startLiveCall(params: LiveCallParams, scope: CoroutineScope, emit: (LiveCallUpdate) -> Boolean, attach: (LiveCallSession) -> Unit) =
+            voiceCalls.start(params, scope, emit, attach)
+    }, scope, { harness.sources.clock.now().toEpochMilliseconds() }, { harness.sources.ids.next() })
     val operations: OperationRuntime = KernelRuntime(routes, { services }, auth, gateway, Uuid.random().toString(), security.validationIntervalMillis.milliseconds) { Uuid.random().toString() }
     private val voiceCalls = LiveCallBridge(harness, assembly.voice, executions, assembly.execution, assembly.admin, assembly.dispatch, runs, keepAwake)
     private var scheduling = false

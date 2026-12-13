@@ -57,7 +57,7 @@ private class Phone(val clients: GatewayClients, val host: RecordingHost, scope:
 }
 
 private suspend fun TestScope.connectedPhone(host: RecordingHost = RecordingHost()): Phone {
-    val clients = GatewayClients(host, { 0L }, ids())
+    val clients = GatewayClients(host, backgroundScope, { 0L }, ids())
     return Phone(clients, host, backgroundScope).also {
         clients.attach(phone, it.stream)
         it.caller().setDeviceTools(setOf(DeviceToolKind.Contacts))
@@ -87,7 +87,7 @@ val GatewayDeviceCallsTest by testSuite(testConfig = TestConfig.testScope(true))
     test("a declaration without a stream records the tools but elects nothing") {
         with(testScope) {
             val host = RecordingHost()
-            val clients = GatewayClients(host, { 0L }, ids())
+            val clients = GatewayClients(host, backgroundScope, { 0L }, ids())
             clients.caller(phone, setOf(Capability.Device)).setDeviceTools(setOf(DeviceToolKind.Contacts))
             assertTrue(host.receivers.isEmpty())
             assertNull(clients.electedStream("phone"))
@@ -120,7 +120,7 @@ val GatewayDeviceCallsTest by testSuite(testConfig = TestConfig.testScope(true))
     test("the elected stream disconnecting mid-call fails the call and takes the Device's tools offline") {
         with(testScope) {
             val host = RecordingHost()
-            val clients = GatewayClients(host, { 0L }, ids())
+            val clients = GatewayClients(host, backgroundScope, { 0L }, ids())
             val device = Phone(clients, host, backgroundScope)
             val attached = clients.attach(phone, "a")
             device.caller().setDeviceTools(setOf(DeviceToolKind.Contacts))
@@ -172,7 +172,7 @@ val GatewayDeviceCallsTest by testSuite(testConfig = TestConfig.testScope(true))
     test("a receiver captured before its stream detaches sends nothing after it") {
         with(testScope) {
             val host = RecordingHost()
-            val clients = GatewayClients(host, { 0L }, ids())
+            val clients = GatewayClients(host, backgroundScope, { 0L }, ids())
             val device = Phone(clients, host, backgroundScope)
             val attachment = clients.attach(phone, device.stream)
             device.caller().setDeviceTools(setOf(DeviceToolKind.Contacts))
@@ -212,7 +212,7 @@ val GatewayDeviceCallsTest by testSuite(testConfig = TestConfig.testScope(true))
     test("a stream's outbox ending ends its subscriptions and pending calls") {
         with(testScope) {
             val host = RecordingHost()
-            val clients = GatewayClients(host, { 0L }, ids(), eventBuffer = 1)
+            val clients = GatewayClients(host, backgroundScope, { 0L }, ids(), eventBuffer = 1)
             val device = Phone(clients, host, backgroundScope)
             clients.attach(phone, "a")
             device.caller().setDeviceTools(setOf(DeviceToolKind.Contacts))

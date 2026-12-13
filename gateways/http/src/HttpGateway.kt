@@ -94,13 +94,14 @@ fun Route.httpGateway(admit: suspend ApplicationCall.() -> Boolean = { true }, g
             ?: return@post call.fail(WireError(WireErrorCode.InvalidParams, "The body is not JSON"))
         val descriptor = runtime.catalog.firstOrNull { it.name == name }
         val stream = call.request.header(StreamEvents.StreamHeader)?.trim()?.takeIf { it.isNotEmpty() }
-        val outcome = if (descriptor?.retry != Retry.Keyed) runtime.invoke(name, params, credential, stream) else {
+        val request = call.request.header(StreamEvents.RequestHeader)?.trim()?.takeIf { it.isNotEmpty() }
+        val outcome = if (descriptor?.retry != Retry.Keyed) runtime.invoke(name, params, credential, stream, request) else {
             // A stored outcome replays only to a caller that is still authorised, so check before consulting the store.
             val granted = runtime.capabilities(credential) ?: return@post call.fail(Unauthenticated)
             if (!descriptor.permits(granted)) return@post call.fail(WireError(WireErrorCode.Forbidden, "$name is not permitted for this credential"))
             val key = call.request.header(IdempotencyKeyHeader)?.trim()?.takeIf { it.isNotEmpty() }
                 ?: return@post call.fail(WireError(WireErrorCode.InvalidParams, "$name needs an $IdempotencyKeyHeader header"))
-            gw.keyedRetries.resolve(credential, name, key, KeyedRetries.fingerprint(bytes)) { runtime.invoke(name, params, credential, stream) }
+            gw.keyedRetries.resolve(credential, name, key, KeyedRetries.fingerprint(bytes)) { runtime.invoke(name, params, credential, stream, request) }
         }
         when (outcome) {
             is Outcome.Ok -> call.respondText(ProtocolJson.encodeToString(outcome.value), ContentType.Application.Json)

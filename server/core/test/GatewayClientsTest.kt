@@ -1,6 +1,13 @@
 package kinuvo.server
 
 import arrow.core.Either
+import arrow.core.raise.Raise
+import arrow.core.raise.context.raise
+import kinuvo.protocol.voice.LiveCallAnswer
+import kinuvo.protocol.voice.LiveCallParams
+import kinuvo.protocol.voice.LiveCallUpdate
+import kinuvo.protocol.voice.VoiceError
+import kotlinx.coroutines.CoroutineScope
 import arrow.core.raise.context.either
 import de.infix.testBalloon.framework.core.testSuite
 import kinuvo.protocol.device.DeviceError
@@ -64,6 +71,9 @@ internal class RecordingHost(private val watchingGate: CompletableDeferred<Unit>
         receiverActive[id] = active
     }
     override fun disconnectDevice(id: String, read: DeviceRead, act: ComputerAct) { if (receivers[id]?.first === read) receivers.remove(id) }
+    context(_: Raise<VoiceError>)
+    override suspend fun startLiveCall(params: LiveCallParams, scope: CoroutineScope, emit: (LiveCallUpdate) -> Boolean, attach: (LiveCallSession) -> Unit): LiveCallAnswer =
+        raise(VoiceError.NoLiveVoice)
     override suspend fun watchingChanged() {
         watchingChanged++
         watchingGate?.let { waiting.complete(Unit); it.await() }
@@ -72,14 +82,14 @@ internal class RecordingHost(private val watchingGate: CompletableDeferred<Unit>
 
 val GatewayClientsTest by testSuite {
     test("a gateway caller is the Device its token belongs to") {
-        val clients = GatewayClients(RecordingHost(), { 0L }, ids())
+        val clients = GatewayClients(RecordingHost(), this, { 0L }, ids())
         assertEquals("phone", clients.caller(phone, emptySet()).deviceId)
         assertNull(clients.caller(Credential("other"), emptySet()).deviceId)
     }
 
     test("presence is per stream: a Device watches while any of its streams watches in the foreground") {
         val host = RecordingHost()
-        val clients = GatewayClients(host, { 0L }, ids())
+        val clients = GatewayClients(host, this, { 0L }, ids())
         val session = SessionId("s1")
         fun caller(stream: String?) = clients.caller(phone, setOf(Capability.Device), stream)
         suspend fun report(stream: String?, active: Boolean, viewing: SessionId?) = either<DeviceError, Unit> { caller(stream).presence(active, viewing) }
@@ -113,7 +123,7 @@ val GatewayClientsTest by testSuite {
 
     test("a resumed stream that re-attaches before its dropped connection lets go keeps its presence") {
         val host = RecordingHost()
-        val clients = GatewayClients(host, { 0L }, ids())
+        val clients = GatewayClients(host, this, { 0L }, ids())
         val session = SessionId("s1")
         val dropped = clients.attach(phone, "a")
         either<DeviceError, Unit> { clients.caller(phone, setOf(Capability.Device), "a").presence(true, session) }
@@ -130,7 +140,7 @@ val GatewayClientsTest by testSuite {
     test("a cancelled attach leaves nothing connected") {
         val gate = CompletableDeferred<Unit>()
         val host = RecordingHost(watchingGate = gate)
-        val clients = GatewayClients(host, { 0L }, ids())
+        val clients = GatewayClients(host, this, { 0L }, ids())
         coroutineScope {
             val attaching = launch { clients.attach(phone, "a") }
             host.waiting.await()
@@ -142,7 +152,7 @@ val GatewayClientsTest by testSuite {
 
     test("Surface catalogs need a connected stream and go when it detaches") {
         val host = RecordingHost()
-        val clients = GatewayClients(host, { 0L }, ids())
+        val clients = GatewayClients(host, this, { 0L }, ids())
         val catalogs = listOf(UiCatalog("c1"))
         assertIs<Either.Left<SurfaceError>>(either { clients.caller(phone, emptySet()).setSurfaceCatalogs(catalogs) })
         val attached = clients.attach(phone, "a")
@@ -155,7 +165,7 @@ val GatewayClientsTest by testSuite {
 
     test("a credential that goes invalid loses its streams' presence and Surface catalogs") {
         val host = RecordingHost()
-        val clients = GatewayClients(host, { 0L }, ids())
+        val clients = GatewayClients(host, this, { 0L }, ids())
         val attached = clients.attach(phone, "a")
         val caller = clients.caller(phone, setOf(Capability.Device), "a")
         either<SurfaceError, Unit> { caller.setSurfaceCatalogs(listOf(UiCatalog("c1"))) }
@@ -171,7 +181,7 @@ val GatewayClientsTest by testSuite {
     }
 
     test("events reach listeners of their family, and Management-only families only Management") {
-        val clients = GatewayClients(RecordingHost(), { 0L }, ids())
+        val clients = GatewayClients(RecordingHost(), this, { 0L }, ids())
         val device = clients.events(setOf("devices.changed", "screens.changed"), management = false, phone, "a")
         val manager = clients.events(setOf("screens.changed"), management = true, phone, "b")
         clients.publish("agents.changed", JsonPrimitive(0), managementOnly = false)
@@ -182,7 +192,7 @@ val GatewayClientsTest by testSuite {
     }
 
     test("a listener that falls behind fails instead of skipping events") {
-        val clients = GatewayClients(RecordingHost(), { 0L }, ids(), eventBuffer = 2)
+        val clients = GatewayClients(RecordingHost(), this, { 0L }, ids(), eventBuffer = 2)
         val events = clients.events(setOf("devices.changed"), management = false, phone, "a")
         repeat(3) { clients.publish("devices.changed", JsonPrimitive(it), managementOnly = false) }
         assertFailsWith<IllegalStateException> { events.toList() }

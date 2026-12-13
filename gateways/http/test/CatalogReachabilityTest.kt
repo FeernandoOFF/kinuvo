@@ -59,9 +59,6 @@ private val EndsCredential = setOf("device.rotateToken")
 private val NotServedYet: Map<String, String> = buildMap {
     val screens = "Screen watch, acknowledgement and control state is bound to one connection; a stateless call has none"
     listOf("screens.open", "screens.list", "screens.watch", "screens.unwatch", "screens.ack", "screens.control", "screens.input", "screens.command").forEach { put(it, screens) }
-    val voice = "Live calls and ordered voice requests are bound to one connection; a stateless call has none"
-    listOf("voice.call.start", "voice.call.peer", "voice.call.pause", "voice.call.resume", "voice.call.end").forEach { put(it, voice) }
-    put("voice.cancel", "It answers from ServerRuntime, cancelling a job tracked on one WebSocket connection, and never reaches the route table")
 }
 
 /** The smallest JSON [shape] accepts: required fields only, the first case of an enum or union, empty collections. */
