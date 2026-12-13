@@ -14,6 +14,8 @@ import kinuvo.harness.Agent
 import kinuvo.harness.AgentConfig
 import kinuvo.harness.AgentDoc
 import kinuvo.harness.AgentDocs
+import kinuvo.harness.ModelChoice
+import kinuvo.harness.ModelSelection
 import kinuvo.server.plugin.ServerPlugin
 import kinuvo.server.plugin.Notifier
 import kinuvo.harness.builtin.plugin.*
@@ -174,6 +176,6 @@ internal fun testRuntime(
 /** [Reflection.turn] run on the built-in harness's Reflection graph with [model]. */
 internal suspend fun Reflection.reflect(agent: Agent, model: AgentModel, sessionId: SessionId, entries: List<SessionEntry>, prompt: String = DEFAULT_REFLECTION_PROMPT, review: ReflectionRevision? = null, tracing: AgentTracing? = null): ReflectionResult {
     val run = turn(agent, sessionId, entries, prompt, review)
-    runReflection(run, agent, model, sessionId, tracing, fixedSources())
+    runReflection(run, ModelChoice(agent, ModelSelection(agent.config.copy(model = model.model.id), null), model.modelClient()), sessionId, tracing, fixedSources())
     return run.finish()
 }

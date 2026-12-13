@@ -1,10 +1,6 @@
 package kinuvo.harness.builtin.knowledge
 
-import kinuvo.harness.Agent
 import kinuvo.harness.ModelChoice
-import kinuvo.harness.ModelSelection
-import kinuvo.harness.builtin.AgentModel
-import kinuvo.harness.builtin.modelClient
 import kinuvo.harness.ModelError
 import kinuvo.harness.ModelEvent
 import kinuvo.harness.ModelRequest
@@ -38,7 +34,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 
-/** Requests and tool calls one Reflection stage may make, as Koog's default iteration limit counted them. */
+/** Requests plus tool calls one Reflection stage may make; bounded like Koog's iterations, not counted the same. */
 internal const val STAGE_ITERATIONS = 50
 
 /** Runs each of [turn]'s stages as its own run on [model]; the Server owns what each stage may call. */
@@ -62,10 +58,6 @@ suspend fun runReflection(turn: ReflectionTurn, model: ModelChoice, sessionId: S
         }
     }
 }
-
-/** [runReflection] as [agent] on [model] directly, without a [kinuvo.harness.Models] choice. */
-suspend fun runReflection(turn: ReflectionTurn, agent: Agent, model: AgentModel, sessionId: SessionId, tracing: AgentTracing?, sources: Sources) =
-    runReflection(turn, ModelChoice(agent, ModelSelection(agent.config.copy(model = model.model.id), null), model.modelClient()), sessionId, tracing, sources)
 
 internal class StageLimitReached : IllegalStateException()
 
