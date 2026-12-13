@@ -17,7 +17,7 @@ const val SUBMISSION_RECEIPT_RETENTION_MILLIS = 24 * 60 * 60 * 1000L
 /** Admission identity and outcome, independent of the Session transcript. */
 class SubmissionReceipt(val sessionId: String, val submissionId: String, val inputHash: String, val runId: String, val queued: Boolean, val writtenAt: Long)
 
-@Entity(tableName = "submission_receipt", indices = [Index(value = ["session_id", "submission_id"], unique = true)])
+@Entity(tableName = "submission_receipt", indices = [Index(value = ["session_id", "submission_id"], unique = true), Index(value = ["written_at"]), Index(value = ["session_id", "position"])])
 internal data class SubmissionReceiptRow(
     @PrimaryKey(autoGenerate = true) val position: Long = 0,
     @ColumnInfo(name = "session_id") val sessionId: String,
@@ -50,10 +50,8 @@ class SubmissionReceiptStore internal constructor(private val room: KinuvoRoomDa
     private val dao = room.submissionReceipt()
     private suspend fun <T> write(block: suspend () -> T): T = room.useWriterConnection { it.immediateTransaction { block() } }
 
-    suspend fun get(session: String, submission: String, now: Long): SubmissionReceipt? = write {
-        dao.expire(now - SUBMISSION_RECEIPT_RETENTION_MILLIS)
-        dao.get(session, submission)?.let { SubmissionReceipt(it.sessionId, it.submissionId, it.inputHash, it.runId, it.queued, it.writtenAt) }
-    }
+    suspend fun get(session: String, submission: String, now: Long): SubmissionReceipt? =
+        dao.get(session, submission)?.takeIf { it.writtenAt > now - SUBMISSION_RECEIPT_RETENTION_MILLIS }?.let { SubmissionReceipt(it.sessionId, it.submissionId, it.inputHash, it.runId, it.queued, it.writtenAt) }
 
     suspend fun put(receipt: SubmissionReceipt) = write {
         dao.expire(receipt.writtenAt - SUBMISSION_RECEIPT_RETENTION_MILLIS)

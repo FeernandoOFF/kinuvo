@@ -16,6 +16,7 @@ import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.deleteRecursively
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
 
 /** Real files and threads: WAL and closing need the disk database. */
 @OptIn(ExperimentalPathApi::class)
@@ -76,6 +77,24 @@ val DiskDatabaseTest by testSuite(testConfig = TestConfig.testScope(false)) {
             }
         } finally {
             directory.deleteRecursively()
+        }
+    }
+
+    test("receipt cleanup uses expiry and per Session indexes") {
+        KinuvoDatabase.inMemory(Dispatchers.IO).use { database ->
+            suspend fun plan(sql: String) = database.room.useReaderConnection { connection ->
+                connection.usePrepared("EXPLAIN QUERY PLAN $sql") { statement ->
+                    buildList { while (statement.step()) add(statement.getText(3)) }
+                }
+            }
+            val expiry = plan("DELETE FROM submission_receipt WHERE written_at <= 1")
+            assertTrue(expiry.any { it.contains("USING INDEX index_submission_receipt_written_at") }, expiry.toString())
+            val trim = plan("DELETE FROM submission_receipt WHERE session_id = 's' AND position NOT IN (SELECT position FROM submission_receipt WHERE session_id = 's' ORDER BY position DESC LIMIT 256)")
+            assertTrue(trim.any { it.contains("index_submission_receipt_session_id_position") }, trim.toString())
+            assertTrue(trim.none { it.contains("SCAN submission_receipt") || it.contains("TEMP B-TREE") }, trim.toString())
+            database.submissions.put(SubmissionReceipt("s", "id", "hash", "run", false, 1))
+            assertEquals(null, database.submissions.get("s", "id", 1 + SUBMISSION_RECEIPT_RETENTION_MILLIS))
+            assertEquals(1, database.room.submissionReceipt().get("s", "id")?.writtenAt?.toInt(), "reads leave expiry cleanup to writes")
         }
     }
 
