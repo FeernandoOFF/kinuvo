@@ -153,7 +153,10 @@ class AcpExecutionFactory(private val sources: Sources, private val probeTimeout
         val verdict = kind?.let { policy.decide(registration, state.sessionId, it, harnessCall(raw.jsonObject, prompt)) } ?: HarnessVerdict.Ask
         val allow = request.options.firstOrNull { it.kind == PermissionOptionKind.AllowOnce }
         val answer = when {
-            verdict is HarnessVerdict.Deny -> choose(request.options.firstOrNull { it.kind == PermissionOptionKind.RejectOnce })
+            verdict is HarnessVerdict.Deny -> {
+                state.boundSink().commit(listOf(SessionEntry.Notice("harness-call-denied:${sources.ids.next()}", "harness_call_denied", "Refused a tool call: ${verdict.reason}")))
+                choose(request.options.firstOrNull { it.kind == PermissionOptionKind.RejectOnce })
+            }
             verdict == HarnessVerdict.Allow && allow != null && active -> choose(allow)
             else -> requests.ask(prompt)
         }

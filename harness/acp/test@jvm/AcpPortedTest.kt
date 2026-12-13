@@ -25,9 +25,10 @@ def update(v): emit({'jsonrpc':'2.0','method':'session/update','params':{'sessio
 private class Ported(script: String, val dir: java.nio.file.Path, lane: HarnessSink? = null, publish: suspend (AgentEvent) -> Unit = {}) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val seen = mutableListOf<HarnessEvent>()
+    val committed = mutableListOf<SessionEntry>()
     val sink = object : ExecutionSink {
         override suspend fun publish(event: AgentEvent) { publish(event) }
-        override suspend fun commit(entries: List<SessionEntry>) {}
+        override suspend fun commit(entries: List<SessionEntry>) { synchronized(committed) { committed += entries } }
     }
     val binding = SessionBinding.of(SessionId("s"), sink, lane ?: HarnessSink { synchronized(seen) { seen += it } }, { _, _ -> }, scope)
     val file = dir.resolve("mock.py").also { Files.writeString(it, HEAD + script) }
@@ -392,6 +393,8 @@ elif r.get('id')=='p1':
             assertEquals(listOf(HarnessToolCall("Push", "git push origin main")), synchronized(calls) { calls.toList() })
             assertTrue(rig.snapshot().toString().contains("chose:$chosen"))
             assertTrue(rig.binding.state.snapshot().pending.isEmpty())
+            val notices = synchronized(rig.committed) { rig.committed.filterIsInstance<SessionEntry.Notice>().filter { it.code == "harness_call_denied" } }
+            assertEquals(if (verdict is HarnessVerdict.Deny) listOf("Refused a tool call: denied") else emptyList(), notices.map { it.message })
         } finally { session.close(); rig.scope.cancel() }
     }
 }
