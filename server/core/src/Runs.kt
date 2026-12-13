@@ -204,6 +204,10 @@ class Runs(private val log: SessionLog, private val scope: CoroutineScope, priva
                         else logger.info { "run.finish session=${sessionId.value} run=${runId.value} stopped=$stopped duration=${took}ms" }
                         withContext(NonCancellable) {
                             try { session.close() } finally {
+                                // Freed before the run's end is logged, so a client told the Session is idle can send
+                                // again without racing this cleanup's remaining notifications and inbox bookkeeping.
+                                routines.remove(sessionId)
+                                active.removeExact(sessionId, reservation)
                                 runCatching {
                                     val outcome = when {
                                         stopped -> RunEndOutcome.Cancelled
@@ -230,6 +234,8 @@ class Runs(private val log: SessionLog, private val scope: CoroutineScope, priva
                     // A cancel that came after the admission check stops the run, which still ends through its cleanup.
                     active.block { reservation.job = job; if (reservation.cancelled) job.cancel() }
                     installed.complete(Unit)
+                    // A backstop for a path that skipped the cleanup above, e.g. a cancellation before it: harmless
+                    // when already removed, since removeExact and remove are no-ops on a key that's no longer theirs.
                     job.invokeOnCompletion { routines.remove(sessionId); active.removeExact(sessionId, reservation); counted.complete(); reservation.done.complete() }
                 }
             } else withContext(NonCancellable) {
