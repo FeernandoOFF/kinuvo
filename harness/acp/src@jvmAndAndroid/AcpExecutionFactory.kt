@@ -73,7 +73,7 @@ class AcpExecutionFactory(private val sources: Sources, private val probeTimeout
         }, { reducer.lost(broker::lost) }, cwd = registration.cwd, launcher = launcher, io = sources.dispatchers.io)
         try {
             val operations = object : ClientSessionOperations {
-                override suspend fun requestPermission(request: RequestPermissionRequest) = permission(request, registration, state, requests, kind.value)
+                override suspend fun requestPermission(request: RequestPermissionRequest) = permission(request, registration, state, requests, reducer, kind.value)
             }
             val previous = state.snapshot().externalSessionId
             val session = if (connection.supportsMcp()) null else if (previous == null) connection.newSession(requireNotNull(registration.cwd), operations)
@@ -121,7 +121,7 @@ class AcpExecutionFactory(private val sources: Sources, private val probeTimeout
         }, { reducer.lost(broker::lost) }, cwd = registration.cwd, launcher = launcher, io = sources.dispatchers.io) } catch (e: Throwable) { lane.close(); throw e }
         try {
             val operations = object : ClientSessionOperations {
-                override suspend fun requestPermission(request: RequestPermissionRequest) = permission(request, registration, state, requests, kind.value)
+                override suspend fun requestPermission(request: RequestPermissionRequest) = permission(request, registration, state, requests, reducer, kind.value)
             }
             val previous = state.snapshot().externalSessionId
             val session = if (connection.supportsMcp()) null else if (previous == null) connection.newSession(requireNotNull(registration.cwd), operations)
@@ -143,14 +143,14 @@ class AcpExecutionFactory(private val sources: Sources, private val probeTimeout
     }
 
     /** Answers [request] by the kernel's policy: allowed once, rejected once, or asked of the user. */
-    private suspend fun permission(request: RequestPermissionRequest, registration: AgentRegistration, state: ExecutionState, requests: AcpRequests, kind: RunKind?): RequestPermissionResponse {
+    private suspend fun permission(request: RequestPermissionRequest, registration: AgentRegistration, state: ExecutionState, requests: AcpRequests, reducer: AcpReducer, kind: RunKind?): RequestPermissionResponse {
         val raw = ProtocolJson.encodeToJsonElement(RequestPermissionRequest.serializer(), request)
         val prompt = decodePrompt(sources.ids.next(), AcpRequestKind.Approval, raw, request.options.map {
             ExternalApprovalOption(it.optionId.toString(), it.name, ProtocolJson.encodeToJsonElement(PermissionOptionKind.serializer(), it.kind).jsonPrimitive.content)
         })
         fun choose(option: PermissionOption?) = option?.let { buildJsonObject { put("optionId", it.optionId.toString()) } } ?: JsonNull
         val active = state.snapshot().phase in setOf(ExecutionPhase.Running, ExecutionPhase.RequiresAction)
-        val verdict = kind?.let { policy.decide(registration, state.sessionId, it, harnessCall(raw.jsonObject, prompt)) } ?: HarnessVerdict.Ask
+        val verdict = kind?.let { policy.decide(registration, state.sessionId, it, harnessCall(raw.jsonObject, prompt, reported(raw.jsonObject, reducer))) } ?: HarnessVerdict.Ask
         val allow = request.options.firstOrNull { it.kind == PermissionOptionKind.AllowOnce }
         val answer = when {
             verdict is HarnessVerdict.Deny -> {
@@ -161,5 +161,10 @@ class AcpExecutionFactory(private val sources: Sources, private val probeTimeout
             else -> requests.ask(prompt)
         }
         return ProtocolJson.decodeFromJsonElement(RequestPermissionResponse.serializer(), prompt.encodeAnswer(answer))
+    }
+
+    private suspend fun reported(request: JsonObject, reducer: AcpReducer): JsonObject? {
+        val call = ((request["subject"] as? JsonObject)?.get("toolCall") ?: request["toolCall"]) as? JsonObject
+        return (call?.get("toolCallId") as? JsonPrimitive)?.contentOrNull?.let { reducer.reported(it) }
     }
 }

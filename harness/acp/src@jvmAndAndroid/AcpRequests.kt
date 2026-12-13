@@ -151,23 +151,29 @@ internal class AcpRequests(private val broker: ExecutionBroker) {
     }
 }
 
-/** What the kernel's policy sees of a permission request: its shown title and the command it runs, decoded only when that is certain. */
-internal fun harnessCall(request: JsonObject, prompt: AcpPrompt): HarnessToolCall {
+/**
+ * What the kernel's policy sees of a permission request: its shown title and the command it runs, decoded only when that
+ * is certain. Fields the request leaves out come from the call as the harness [reported] it earlier. A call executes when
+ * its kind says so or its input looks like a command (`command`, `cmd` or an argv), whatever its kind.
+ */
+internal fun harnessCall(request: JsonObject, prompt: AcpPrompt, reported: JsonObject? = null): HarnessToolCall {
     val subject = request["subject"] as? JsonObject
     val call = (subject?.get("toolCall") ?: request["toolCall"]) as? JsonObject
-    val raw = subject?.get("command") ?: (call?.get("rawInput") as? JsonObject)?.get("command")
+    val input = call?.get("rawInput") ?: reported?.get("rawInput")
+    val raw = subject?.get("command") ?: (input as? JsonObject)?.let { it["command"] ?: it["cmd"] } ?: input as? JsonArray
     val command = when (raw) {
         is JsonArray -> raw.map { it.text() }.takeIf { null !in it }?.let { commandLine(it.filterNotNull()) }
         else -> raw.text()
     }?.takeIf { it.isNotBlank() }
-    val executes = raw != null || subject?.get("type").text() == "command" || call?.get("kind").text() == "execute"
+    val kind = call?.get("kind").text() ?: reported?.get("kind").text()
+    val executes = raw != null || subject?.get("type").text() == "command" || kind == "execute"
     return HarnessToolCall((prompt.interaction as? PendingInteraction.HarnessApproval)?.title ?: "Wants to act", command, executes)
 }
 
-private val SHELLS = setOf("bash", "sh", "zsh", "dash", "fish", "ksh", "csh", "tcsh", "pwsh", "powershell")
+private val SHELLS = setOf("bash", "sh", "zsh", "dash", "fish", "ksh", "csh", "tcsh", "pwsh", "powershell", "cmd", "wsl")
 private val SHELL_FLAGS = setOf("--login", "--noprofile", "--norc")
 
-private fun program(arg: String) = arg.substringAfterLast('/')
+private fun program(arg: String) = arg.substringAfterLast('/').substringAfterLast('\\').removeSuffix(".exe")
 
 /**
  * The command line [argv] runs: the script of `sh`, `bash` or `zsh` with `-c` (alone or combined with login and error

@@ -31,6 +31,11 @@ val AcpCommandLineTest by testSuite {
         listOf("sudo", "bash", "-c", "git push origin main"),
         listOf("env", "-i", "bash", "-c", "git push origin main"),
         listOf("xargs", "sh", "-c", "git push origin main"),
+        listOf("cmd.exe", "/c", "git push origin main"),
+        listOf("C:\\Windows\\System32\\cmd.exe", "/c", "git push origin main"),
+        listOf("powershell.exe", "-Command", "git push origin main"),
+        listOf("pwsh", "-c", "git push origin main"),
+        listOf("bash.exe", "-o", "x", "-c", "git push origin main"),
         emptyList(),
     )) test("refuses to guess $argv") { assertNull(commandLine(argv)) }
 
@@ -41,5 +46,19 @@ val AcpCommandLineTest by testSuite {
         assertEquals(HarnessToolCall("Run", null, executes = true), call("""{"subject":{"type":"tool_call","toolCall":{"rawInput":{"command":["fish","-c","x"]}}}}"""))
         assertEquals(HarnessToolCall("Run", "ls"), call("""{"subject":{"type":"command","command":"ls"}}"""))
         assertEquals(HarnessToolCall("Run"), call("""{"subject":{"type":"tool_call","toolCall":{"kind":"edit","rawInput":{"path":"a"}}}}"""))
+    }
+
+    test("an input shaped like a command executes whatever its kind") {
+        val prompt = AcpPrompt(PendingInteraction.HarnessApproval(InteractionId("i"), "Run", null, emptyList()))
+        fun call(json: String, reported: String? = null) =
+            harnessCall(ProtocolJson.parseToJsonElement(json).jsonObject, prompt, reported?.let { ProtocolJson.parseToJsonElement(it).jsonObject })
+        assertEquals(HarnessToolCall("Run", "git push origin main"), call("""{"toolCall":{"toolCallId":"t1","rawInput":{"cmd":"git push origin main"}}}"""))
+        assertEquals(HarnessToolCall("Run", "git push origin main"), call("""{"toolCall":{"toolCallId":"t1","rawInput":{"cmd":["bash","-lc","git push origin main"]}}}"""))
+        assertEquals(HarnessToolCall("Run", "git push origin main"), call("""{"toolCall":{"toolCallId":"t1","rawInput":["git","push","origin","main"]}}"""))
+        assertEquals(HarnessToolCall("Run", null, executes = true), call("""{"toolCall":{"toolCallId":"t1","rawInput":{"cmd":5}}}"""))
+        assertEquals(HarnessToolCall("Run", null, executes = true), call("""{"toolCall":{"toolCallId":"t1","rawInput":["cmd.exe","/c","git push"]}}"""))
+        assertEquals(HarnessToolCall("Run", null, executes = true), call("""{"toolCall":{"toolCallId":"t1"}}""", """{"kind":"execute"}"""))
+        assertEquals(HarnessToolCall("Run", "git push origin main"), call("""{"toolCall":{"toolCallId":"t1"}}""", """{"kind":"other","rawInput":{"command":"git push origin main"}}"""))
+        assertEquals(HarnessToolCall("Run"), call("""{"toolCall":{"toolCallId":"t1","rawInput":{"path":"a"}}}""", """{"kind":"edit"}"""))
     }
 }

@@ -77,6 +77,9 @@ internal class AcpReducer(private val state: ExecutionState,
         return true
     }
 
+    /** The tool call [toolCallId] as the harness has reported it so far. */
+    suspend fun reported(toolCallId: String): JsonObject? = queue.withLock { tools[toolCallId] }
+
     suspend fun update(raw: JsonObject) = queue.withLock {
         if (lost) return@withLock
         val kind = raw.string("sessionUpdate") ?: return@withLock
