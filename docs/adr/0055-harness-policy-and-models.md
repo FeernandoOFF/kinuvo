@@ -67,7 +67,7 @@ Every harness gets the same decisions and records, or doesn't run tools it can't
    - Reflection runs each stage on its own small loop over the chosen client, with the graph's guards: canonical repeated failures, similar searches, 50 requests and calls per stage. The Workflow model step completes through `Models` with its system text as a `Context` entry. `ToolLoop`, the Reflection strategy, Koog tracing and the scratch-Session completion are gone.
    - One-shot usage goes to a log line naming its use; no title is model-made yet.
    - The Reflection fallback to the Agent's own model and the Hidden Session branch skip the readiness check, as before.
-5. **Graph removal.** Delete the graph strategies, Koog's features in `harness/builtin` and the scratch-Session completion.
+5. **Graph removal** (done). Delete the graph strategies, Koog's features in `harness/builtin` and the scratch-Session completion. The graph, its strategies and Koog's agent features were already gone by step 4; this step dropped the unused `agents-features-opentelemetry` dependency, stale doc comments naming the graph, and added a Konsist rule confining `ai.koog.agents` graph, strategy and feature imports to `KoogModelClient` and the provider modules.
 6. **Policy engine.** Add `Policy` with today's `ApprovalPolicy` tests unchanged; route ACP requests through it; add gate declarations, admission checks and derived modes.
 7. **Runner ownership.** Cut built-in and external terminal ownership over to the `SessionRunner` (ADR 0049 5b–5c), then its 5d convergences, and only then remove `prompt()`.
 8. **Native adapters.** Claude Code, then Codex, each behind the conformance suite, then remove its preset.
