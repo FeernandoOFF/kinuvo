@@ -3,12 +3,16 @@ package kinuvo.gateways.http
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
 import de.infix.testBalloon.framework.core.testSuite
+import kinuvo.protocol.WireError
 import kinuvo.protocol.WireErrorCode
 import kinuvo.protocol.runtime.Credential
 import kinuvo.protocol.runtime.Outcome
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.serialization.json.JsonPrimitive
@@ -57,6 +61,57 @@ val KeyedRetriesTest by testSuite(testConfig = TestConfig.testScope(false)) {
             assertEquals(Outcome.Ok(JsonPrimitive(2)), retries.resolve(other, "op", "k1", bodyA, ::compute))
             assertEquals(Outcome.Ok(JsonPrimitive(3)), retries.resolve(credential, "other.op", "k1", bodyA, ::compute))
             assertEquals(3, calls)
+        }
+    }
+
+    test("two concurrent requests for the same key run the command exactly once", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            val retries = KeyedRetries(backgroundScope)
+            var entered = 0
+            val release = CompletableDeferred<Unit>()
+            suspend fun compute(): Outcome<JsonPrimitive> { entered++; release.await(); return Outcome.Ok(JsonPrimitive(1)) }
+            val first = backgroundScope.async { retries.resolve(credential, "op", "k1", bodyA, ::compute) }
+            val second = backgroundScope.async { retries.resolve(credential, "op", "k1", bodyA, ::compute) }
+            runCurrent()
+            // Both requests arrived while the command was still running, so only the first entered it.
+            assertEquals(1, entered)
+            release.complete(Unit)
+            runCurrent()
+            assertEquals(Outcome.Ok(JsonPrimitive(1)), first.await())
+            assertEquals(first.await(), second.await())
+            assertEquals(1, entered)
+        }
+    }
+
+    test("a command that fails with an internal error isn't cached, and a retry runs it again", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            val retries = KeyedRetries(backgroundScope)
+            var calls = 0
+            suspend fun compute() = if (++calls == 1) Outcome.Failed(WireError(WireErrorCode.Internal, "boom")) else Outcome.Ok(JsonPrimitive(calls))
+            val first = retries.resolve(credential, "op", "k1", bodyA, ::compute)
+            assertEquals(WireErrorCode.Internal, assertIs<Outcome.Failed>(first).error.code)
+            assertEquals(Outcome.Ok(JsonPrimitive(2)), retries.resolve(credential, "op", "k1", bodyA, ::compute))
+            assertEquals(2, calls)
+        }
+    }
+
+    test("a cancelled command releases its key, and a concurrent waiter gets a retryable failure instead of that cancellation", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            val retries = KeyedRetries(backgroundScope)
+            var entered = 0
+            val hang = CompletableDeferred<Unit>()
+            suspend fun compute(): Outcome<JsonPrimitive> { entered++; hang.await(); error("unreachable: cancelled first") }
+            val first = backgroundScope.launch { retries.resolve(credential, "op", "k1", bodyA, ::compute) }
+            val second = backgroundScope.async { retries.resolve(credential, "op", "k1", bodyA, ::compute) }
+            runCurrent()
+            assertEquals(1, entered)
+            first.cancel()
+            runCurrent()
+            val waiterResult = assertIs<Outcome.Failed>(second.await())
+            assertEquals(WireErrorCode.Internal, waiterResult.error.code)
+            // The key was released, so a later call for it recomputes instead of replaying anything.
+            suspend fun recompute() = Outcome.Ok(JsonPrimitive(2))
+            assertEquals(Outcome.Ok(JsonPrimitive(2)), retries.resolve(credential, "op", "k1", bodyA, ::recompute))
         }
     }
 

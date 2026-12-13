@@ -7,6 +7,7 @@ import kinuvo.protocol.runtime.Outcome
 import java.security.MessageDigest
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -20,30 +21,62 @@ data class RetryLimits(val retention: Duration = 24.hours, val capacity: Int = 1
 }
 
 private data class RetryKey(val operation: String, val credential: String, val key: String)
-private class RetryEntry(val fingerprint: ByteArray, val outcome: Outcome<JsonElement>)
+
+/** One idempotency key's slot: the fingerprint that reserved it, and its in-flight or settled outcome. */
+private class Slot(val fingerprint: ByteArray, val outcome: CompletableDeferred<Outcome<JsonElement>> = CompletableDeferred())
 
 /**
- * Stores a [kinuvo.protocol.operation.Retry.Keyed] command's result by the caller's idempotency key: a replay with the same
- * [fingerprint] returns the stored [Outcome], a different one is a [WireErrorCode.Conflict]. Bounded in memory: an entry expires
- * after [RetryLimits.retention], and the oldest is dropped once more than [RetryLimits.capacity] keys are held.
+ * Stores a [kinuvo.protocol.operation.Retry.Keyed] command's result by the caller's idempotency key (ADR 0053). The first
+ * arrival for a key reserves it and runs [compute]; a concurrent or later request for the same key awaits that same
+ * [Slot.outcome] instead of running [compute] again, so the command executes exactly once. A request whose [fingerprint]
+ * doesn't match the reservation's is a [WireErrorCode.Conflict], checked immediately without waiting on [compute].
+ *
+ * A result settles into the slot (and replays for [RetryLimits.retention]) only when [compute] returns a usable outcome: an
+ * [Outcome.Ok], or an [Outcome.Failed] with a declared business code. [WireErrorCode.Internal] (an unexpected exception the
+ * dispatcher caught) and a thrown exception (cancellation: the caller disconnected, or compute() never got to finish) are
+ * both uncertain outcomes, so the reservation is released instead of cached, and the next request for that key runs
+ * [compute] again. A concurrent waiter still gets an answer in that case — a retryable [WireErrorCode.Internal] — rather than
+ * inheriting the first caller's own cancellation.
+ *
+ * Bounded in memory, not Room: an entry expires after [RetryLimits.retention], and past [RetryLimits.capacity] held keys the
+ * oldest *settled* one is dropped to make room; an in-flight reservation is never evicted.
  */
 internal class KeyedRetries(private val scope: CoroutineScope, private val limits: RetryLimits = RetryLimits()) {
     private val lock = Mutex()
-    private val entries = LinkedHashMap<RetryKey, RetryEntry>()
+    private val slots = LinkedHashMap<RetryKey, Slot>()
 
     suspend fun resolve(credential: Credential, operation: String, key: String, fingerprint: ByteArray, compute: suspend () -> Outcome<JsonElement>): Outcome<JsonElement> {
         val retryKey = RetryKey(operation, credential.value, key)
-        lock.withLock { entries[retryKey] }?.let { stored ->
-            return if (stored.fingerprint.contentEquals(fingerprint)) stored.outcome
-            else Outcome.Failed(WireError(WireErrorCode.Conflict, "$operation was already called with idempotency key '$key' and a different request"))
+        val reservation = Slot(fingerprint)
+        val slot = lock.withLock { slots.getOrPut(retryKey) { reservation } }
+        if (slot !== reservation) {
+            if (!slot.fingerprint.contentEquals(fingerprint)) return Outcome.Failed(WireError(WireErrorCode.Conflict, "$operation was already called with idempotency key '$key' and a different request"))
+            return slot.outcome.await()
         }
-        val outcome = compute()
+
+        val outcome = try {
+            compute()
+        } catch (e: Throwable) {
+            lock.withLock { if (slots[retryKey] === slot) slots.remove(retryKey) }
+            // The real exception (often cancellation) is this caller's own; a concurrent waiter gets a retryable answer instead.
+            slot.outcome.complete(Outcome.Failed(WireError(WireErrorCode.Internal, "$operation was interrupted before it finished; retry it")))
+            throw e
+        }
+        val cacheable = outcome !is Outcome.Failed || outcome.error.code != WireErrorCode.Internal
         lock.withLock {
-            entries[retryKey] = RetryEntry(fingerprint, outcome)
-            while (entries.size > limits.capacity) entries.remove(entries.keys.first())
+            if (cacheable) evictSettled() else slots.remove(retryKey)
         }
-        scope.launch { delay(limits.retention); lock.withLock { entries.remove(retryKey) } }
+        slot.outcome.complete(outcome)
+        if (cacheable) scope.launch { delay(limits.retention); lock.withLock { if (slots[retryKey] === slot) slots.remove(retryKey) } }
         return outcome
+    }
+
+    /** Called while holding [lock]: drops the oldest settled slot until at or under capacity, never an in-flight one. */
+    private fun evictSettled() {
+        while (slots.size > limits.capacity) {
+            val oldest = slots.entries.firstOrNull { it.value.outcome.isCompleted } ?: return
+            slots.remove(oldest.key)
+        }
     }
 
     companion object {
