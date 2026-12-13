@@ -28,6 +28,7 @@ import kinuvo.protocol.session.AgentEvent
 import kinuvo.protocol.session.ChatOperations
 import kinuvo.protocol.session.SendDelivery
 import kinuvo.protocol.session.SendParams
+import kinuvo.protocol.session.SessionEntry
 import kinuvo.protocol.session.SessionChange
 import kinuvo.protocol.session.SessionId
 import kinuvo.protocol.session.SessionOperations
@@ -55,7 +56,7 @@ import kotlinx.serialization.json.contentOrNull
 /** What an accepted AG-UI run request streams back. */
 internal sealed interface AgUiPlan {
     /** The run with [runId], or for a resume (null) the next run the Session starts. */
-    data class Follow(val runId: String?) : AgUiPlan
+    data class Follow(val runId: String?, val buffered: List<SessionChange> = emptyList()) : AgUiPlan
     /** A queued message: a complete run with no content. */
     data object Contentless : AgUiPlan
 }
@@ -73,7 +74,8 @@ internal class AgUiRun(private val runtime: OperationRuntime, private val creden
         // The caller watches the Session while its run streams, so a foreground-only Server doesn't stop it as unwatched.
         call(DeviceOperations.Presence, PresenceParams(true, session))
         call(SessionOperations.Subscribe, SubscribeParams(agent, session, limit = 1)).onFailure { return Result.failure(it) }
-        val state = (updates.receive().change as? SessionChange.Snapshot)?.snapshot?.state ?: return refused(WireErrorCode.Internal, "The Session sent no snapshot")
+        val snapshot = (updates.receive().change as? SessionChange.Snapshot)?.snapshot ?: return refused(WireErrorCode.Internal, "The Session sent no snapshot")
+        val state = snapshot.state
         val open = state.pending.filter { it.id !in state.interactionChildren }.associateBy { it.id.value }
         if (input.resume.isNotEmpty()) {
             if (open.isEmpty()) return refused(WireErrorCode.Conflict, "No interrupt is open")
@@ -87,7 +89,29 @@ internal class AgUiRun(private val runtime: OperationRuntime, private val creden
         if (open.isNotEmpty()) return refused(WireErrorCode.Conflict, "Answer the open interrupts with resume: ${open.keys}")
         val text = userText() ?: return refused(WireErrorCode.InvalidParams, "The last message must be the new user message, as text")
         val sent = call(ChatOperations.Send, SendParams(agent, session, text, submissionId = input.runId, delivery = SendDelivery.QueueIfBusy)).getOrElse { return Result.failure(it) }
-        return Result.success(if (sent.queued) AgUiPlan.Contentless else AgUiPlan.Follow(sent.runId.value))
+        if (sent.queued) return Result.success(AgUiPlan.Contentless)
+        // A second snapshot is an ordered cutoff after admission, including an already completed retry.
+        call(SessionOperations.Subscribe, SubscribeParams(agent, session, limit = 1)).onFailure { return Result.failure(it) }
+        val buffered = mutableListOf<SessionChange>(SessionChange.Continued(run = snapshot.run))
+        while (true) {
+            val change = updates.receive().change
+            if (change is SessionChange.Snapshot) break
+            buffered += change
+        }
+        val started = buffered.flatMap { change ->
+            when (change) {
+                is SessionChange.Run -> listOf(change.event)
+                is SessionChange.Continued -> change.run
+                else -> emptyList()
+            }
+        }.filterIsInstance<AgUiEvent.RunStarted>().firstOrNull {
+            it.runId == sent.runId.value || it.runId.removePrefix("${sent.runId.value}~").toIntOrNull() != null && it.runId.startsWith("${sent.runId.value}~")
+        }
+        val admitted = buffered.any { change ->
+            change is SessionChange.Entry && (change.entry as? SessionEntry.RunStarted)?.runId == sent.runId.value ||
+                change is SessionChange.Item && (change.event as? AgentEvent.RunError)?.runId == sent.runId
+        }
+        return Result.success(if (started != null || admitted) AgUiPlan.Follow(started?.runId ?: sent.runId.value, buffered) else AgUiPlan.Contentless)
     }
 
     /** Writes [plan]'s events to [out] as AG-UI SSE, until its run ends; a comment every [heartbeat] keeps the connection alive. */
@@ -114,18 +138,21 @@ internal class AgUiRun(private val runtime: OperationRuntime, private val creden
             emit(if (end is AgUiEvent.RunFinished) end.copy(runId = input.runId) else end)
         }
         if (plan is AgUiPlan.Contentless) return alone(AgUiEvent.RunFinished(input.threadId, "", RunOutcome.Success()))
-        val runId = (plan as AgUiPlan.Follow).runId
+        val follow = plan as AgUiPlan.Follow
+        val runId = follow.runId
+        val buffered = ArrayDeque(follow.buffered)
         var started = false
         while (true) {
-            val next = withTimeoutOrNull(heartbeat) { updates.receiveCatching() }
-            if (next == null) { out.writeStringUtf8(":\n\n"); out.flush(); continue }
-            val change = next.getOrNull()?.change ?: run {
+            val next = if (buffered.isEmpty()) withTimeoutOrNull(heartbeat) { updates.receiveCatching() } else null
+            val saved = buffered.removeFirstOrNull()
+            if (next == null && saved == null) { out.writeStringUtf8(":\n\n"); out.flush(); continue }
+            val change = saved ?: next?.getOrNull()?.change ?: run {
                 val error = AgUiEvent.RunError("The Session's event stream ended", "kinuvo:stream_ended")
                 return if (started) emit(error) else alone(error)
             }
             val events = when (change) {
                 is SessionChange.Run -> listOf(change.event)
-                is SessionChange.Continued -> change.run
+                is SessionChange.Continued -> if (saved != null || runId == null) change.run else emptyList()
                 is SessionChange.Item -> {
                     if (!started) when (val event = change.event) {
                         // Failed before it opened, or a resumed run that ended without reopening (stopped while waiting).

@@ -303,6 +303,34 @@ val GatewayAgUiTest by testSuite(testConfig = TestConfig.testScope(false)) {
         }
     }
 
+    test("HTTP retries follow an active run and finish completed and queued receipts without content") {
+        val sessions = mutableListOf<SessionInfo>()
+        val hold = CompletableDeferred<Unit>()
+        gateway(start = server(hold, sessions)) {
+            val token = server.pairDevice("client")
+            val session = sessions.single()
+            val body = input(session, "active-retry", "please wait")
+            val first = run(token, body)
+            assertIs<AgUiEvent.RunStarted>(within { first.events.receive() })
+            val active = run(token, body)
+            assertEquals("active-retry", assertIs<AgUiEvent.RunStarted>(within { active.events.receive() }).runId)
+            val queuedBody = input(session, "queued-retry", "please look")
+            val queued = run(token, queuedBody).all()
+            assertEquals(queued, run(token, queuedBody).all())
+            assertEquals(2, queued.size)
+            hold.complete(Unit)
+            val firstRest = within { buildList { for (event in first.events) add(event) } }
+            val activeRest = within { buildList { for (event in active.events) add(event) } }
+            assertEquals(firstRest, activeRest)
+            assertEquals("Waited", activeRest.filterIsInstance<AgUiEvent.TextMessageContent>().joinToString("") { it.delta })
+            assertIs<AgUiEvent.RunFinished>(activeRest.last())
+            val completed = run(token, body).all()
+            assertEquals(2, completed.size)
+            assertEquals("active-retry", (completed.first() as AgUiEvent.RunStarted).runId)
+            assertEquals(1, server.harness.store.entries(work, session.id).filterIsInstance<SessionEntry.UserMessage>().count { it.submissionId == "active-retry" })
+        }
+    }
+
     test("two idle snapshots racing admission start one run and queue the other") {
         val sessions = mutableListOf<SessionInfo>()
         val hold = CompletableDeferred<Unit>()
