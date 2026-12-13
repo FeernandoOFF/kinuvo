@@ -13,6 +13,8 @@ import io.ktor.client.statement.bodyAsChannel
 import io.ktor.utils.io.readBuffer
 import kinuvo.harness.ModelPolicy
 import kinuvo.server.artifacts.Artifacts
+import kinuvo.server.devices.DevicesArchive
+import kinuvo.server.devices.DevicesImport
 import kinuvo.server.execution.ExecutionArchive
 import kinuvo.server.execution.ExecutionImport
 import kinuvo.server.execution.InboxArchive
@@ -64,6 +66,7 @@ object ServerInstallation {
             val executionArchive = ExecutionArchive(files.home)
             InboxImport(files, kinuvoDatabase, inboxArchive, sources).run()
             ExecutionImport(files, kinuvoDatabase, executionArchive, sources).run()
+            DevicesImport(Path(files.home, DevicesImport.FILE), kinuvoDatabase, DevicesArchive(files.home), sources).run()
             val installedStore = store ?: run {
                 val archive = SessionArchive(files.home)
                 SessionImport(files, kinuvoDatabase, archive, sources).run()

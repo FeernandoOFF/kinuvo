@@ -91,7 +91,7 @@ class TestServer private constructor(
     val pairingCode: String get() = auth.currentPairingCode()
 
     /** Pairs a Device and returns its token, for clients that start already authenticated. */
-    fun pairDevice(name: String = "test-device"): String =
+    suspend fun pairDevice(name: String = "test-device"): String =
         requireNotNull(auth.authenticate(name, null, pairingCode)) { "Pairing was refused" }
 
     /** A connection wired straight to the runtime; the Server sees what [spy] records. */
@@ -199,7 +199,7 @@ class TestServer private constructor(
             val recoveryStore = recovery(RoomExecutionRecoveryStore(requireNotNull(database)))
             try {
                 Scenario(harness, directory, registry, recoveryStore).scenario()
-                val auth = DeviceAuth(Path(directory, "server-devices.json")) { dependencies.sources.clock.now() }
+                val auth = DeviceAuth { dependencies.sources.clock.now() }
                 val links = RemoteLinks()
                 val runtime = ServerRuntime(harness, auth, serverRoutes(), "Test Server", remoteLinks = links, remoteHarness = { RemoteExecutionFactory(links::link, harness.serverId, it) }, executionRegistry = registry, executionStorage = recoveryStore, inboxJournal = RoomInboxJournal(requireNotNull(database)),
                     executionFactory = executionFactory?.invoke(harness) ?: harnesses.takeIf { it.isNotEmpty() }?.let(::FakeHarnesses))

@@ -25,6 +25,7 @@ import kinuvo.protocol.agent.*
 import kinuvo.protocol.approval.*
 import kinuvo.protocol.browser.*
 import kinuvo.protocol.capability.*
+import kinuvo.protocol.operation.Capability
 import kinuvo.protocol.computer.*
 import kinuvo.protocol.connection.*
 import kinuvo.protocol.device.*
@@ -139,6 +140,8 @@ class ServerRuntime(
         }
     }
 
+    private val toolRegistration = Mutex()
+
     private fun unwatched() = clients.block { it.none { c -> c.watching } }
 
     suspend fun start(schedule: Boolean = false) = lifecycle.withLock {
@@ -146,6 +149,7 @@ class ServerRuntime(
         check(!started) { "Server already started" }
         started = true
         try {
+            harness.database?.let { auth.load(it) }
             assembly.workflows.recover()
             external.reload()
             external.recover()
@@ -214,7 +218,7 @@ class ServerRuntime(
 
     private inner class Client(private val connection: FrameConnection) : SessionLog.Subscriber, Caller {
         override val subscriber: SessionLog.Subscriber get() = this
-        override val management get() = authenticated(auth::management)
+        @Volatile override var capabilities: Set<Capability> = emptySet()
         override val surfaceCatalogs get() = harness.uiCatalogs.forRun(this)
         var liveCall: LiveCallSession? = null
         var voiceSessionId: SessionId? = null
@@ -229,7 +233,9 @@ class ServerRuntime(
         @Volatile var token: String? = null
         private val credentialLock = Lock()
         override var linked = false
-        fun valid() = credentialLock.withLock { token?.let { if (linked) remoteLinks.exposure(it) != null else auth.valid(it) } != false }
+        /** Held from before a rotation commits until the connection holds its replacement, so the credential never reads as revoked in between. */
+        @Volatile private var rotating = false
+        fun valid() = rotating || credentialLock.withLock { token?.let { if (linked) remoteLinks.exposure(it) != null else auth.valid(it) } != false }
         fun <T> authenticated(block: (String) -> T): T = credentialLock.withLock { block(requireNotNull(token)) }
         override var deviceId: String? = null
         var tools: Set<DeviceToolKind> = emptySet()
@@ -266,22 +272,31 @@ class ServerRuntime(
         private var detached = false
 
         /** Records the Device's tools without offering them to runs; [registerTools] does that once the Connect answer is queued. */
-        fun recordTools(tools: Set<DeviceToolKind>) {
+        suspend fun recordTools(tools: Set<DeviceToolKind>) {
             this.tools = tools
             deviceId = auth.setTools(requireNotNull(token), tools)
         }
 
-        fun registerTools() = harness.devices.lock.withLock {
-            if (detached) return@withLock
-            val id = requireNotNull(deviceId)
-            harness.devices.connect(id, tools, watching, readDevice)
-            if (DeviceToolKind.Computer in tools) harness.computers.connect(id, actComputer) else harness.computers.disconnect(id, actComputer)
+        /** Persists this connection's tools and makes it the Device's one connection; registrations are serialized, so a replaced connection can't take the Device back. */
+        private suspend fun publishTools() {
+            if (detached) return
+            try { deviceId = auth.setTools(requireNotNull(token), tools) }
+            catch (e: CancellationException) { throw e }
+            catch (e: IllegalStateException) { return }
+            harness.devices.lock.withLock {
+                if (detached) return@withLock
+                val id = requireNotNull(deviceId)
+                harness.devices.connect(id, tools, watching, readDevice)
+                if (DeviceToolKind.Computer in tools) harness.computers.connect(id, actComputer) else harness.computers.disconnect(id, actComputer)
+            }
         }
 
-        fun refreshTools(tools: Set<DeviceToolKind> = this.tools) = harness.devices.lock.withLock {
+        suspend fun registerTools() = toolRegistration.withLock { publishTools() }
+
+        suspend fun refreshTools(tools: Set<DeviceToolKind> = this.tools) = toolRegistration.withLock {
             if (deviceId?.let { harness.devices.owns(it, readDevice) } != true) return@withLock
-            recordTools(tools)
-            registerTools()
+            this.tools = tools
+            publishTools()
         }
 
         fun detachTools() {
@@ -313,9 +328,9 @@ class ServerRuntime(
         }
 
         context(_: Raise<DeviceError>)
-        override fun setPush(subscription: PushSubscription?) {
+        override suspend fun setPush(subscription: PushSubscription?) {
             ensure(subscription == null || subscription.endpoint.startsWith("https://")) { DeviceError.Invalid("Push endpoints must use HTTPS") }
-            authenticated { auth.setPush(it, subscription) }
+            auth.setPush(authenticated { it }, subscription)
             broadcast(Api.DevicesChanged, Unit)
         }
 
@@ -325,8 +340,8 @@ class ServerRuntime(
         }
 
         context(_: Raise<DeviceError>)
-        override fun revokeDevice(id: String, requestId: String) {
-            if (!authenticated(auth::management) && deviceId != id) raise(DeviceError.ManagementRequired)
+        override suspend fun revokeDevice(id: String, requestId: String) {
+            if (!management && deviceId != id) raise(DeviceError.ManagementRequired)
             if (deviceId == id) closeAfterResponse = requestId
             if (!auth.revoke(id)) raise(DeviceError.NotFound(id))
             clients.block { it.filter { c -> c.deviceId == id && c !== this } }.forEach { it.disconnect() }
@@ -335,9 +350,12 @@ class ServerRuntime(
         }
 
         context(_: Raise<DeviceError>)
-        override fun rotateToken(): String {
+        override suspend fun rotateToken(): String {
             if (browser) raise(DeviceError.BrowserCredentials)
-            val replacement = authenticated { auth.rotate(it).also { replacement -> token = replacement } }
+            rotating = true
+            val replacement = try {
+                auth.rotate(authenticated { it }).also { replacement -> credentialLock.withLock { token = replacement } }
+            } finally { rotating = false }
             clients.block { it.filter { c -> c.deviceId == deviceId && c !== this } }.forEach { it.disconnect() }
             return replacement
         }
@@ -431,7 +449,7 @@ class ServerRuntime(
         try { serving.await() } finally { withContext(NonCancellable) { serving.cancelAndJoin() } }
     }
 
-    fun rotateBrowserToken(token: String): String {
+    suspend fun rotateBrowserToken(token: String): String {
         val replacement = auth.rotate(token)
         clients.block { it.filter { c -> !c.valid() } }.forEach { it.disconnect() }
         return replacement
@@ -493,6 +511,7 @@ class ServerRuntime(
                         val token = (if (client.linked) supplied else auth.authenticate(p.device, supplied, if (connection.credential == null) p.pairingCode else null, tailcatPeer))
                             ?: raise(if (p.token != null) ConnectError.Unpaired else ConnectError.InvalidPairing)
                         client.token = token
+                        client.capabilities = if (client.linked) setOf(Capability.Link) else auth.capabilities(token)
                         client.tolerantEntries = p.tolerantEntries
                         if (client.linked) assembly.execution.linkedConnected(token, tailcatPeer)
                         if (!client.linked && p.registerDeviceTools) client.recordTools(p.deviceTools)
@@ -549,7 +568,7 @@ class ServerRuntime(
     private fun <T> broadcast(type: EventStream<T>, payload: T) {
         val text = frame(type, payload)
         val managementOnly = type.name in setOf(Api.ExecutionCatalogChanged.name, Api.ScreensChanged.name, Api.BrowserChanged.name, Api.ComputersChanged.name)
-        clients.block { it.toList() }.filter { !managementOnly || it.authenticated(auth::management) }.forEach { it.offer(text) }
+        clients.block { it.toList() }.filter { !managementOnly || it.management }.forEach { it.offer(text) }
     }
 
     private fun <T> frame(type: EventStream<T>, payload: T): Frame.Event = Frame.Event(type.name, ProtocolJson.encodeToJsonElement(type.payload, payload), seq.incrementAndFetch())

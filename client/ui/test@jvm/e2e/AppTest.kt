@@ -83,8 +83,8 @@ internal fun appTest(
     try {
         runApp({ server.connect() }, AppTest(this, server, flow), block, if (desktop) InteractionMode.Pointer else InteractionMode.Touch, dark = dark,
             embedded = if (onboarding) object : EmbeddedServer {
-                private val token = server.pairDevice()
-                override suspend fun endpoint() = Endpoint("memory://test-server", token) { server.connect() }
+                private var token: String? = null
+                override suspend fun endpoint() = Endpoint("memory://test-server", token ?: server.pairDevice().also { token = it }) { server.connect() }
             } else null, logSharing = logSharing)
     } finally {
         withContext(Dispatchers.Default + NonCancellable) { server.stop() }

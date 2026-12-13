@@ -35,9 +35,9 @@ val HarnessRestartTest by testSuite(testConfig = TestConfig.testScope(false)) {
             override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession = error("Check must not start a Session")
         }
         val peers = object : PeerRegistry {
-            override fun authenticate(device: String, token: String?, pairingCode: String?) = "token"
+            override suspend fun authenticate(device: String, token: String?, pairingCode: String?) = "token"
             override fun toolDevices() = emptyList<ToolDevice>()
-            override fun setTools(token: String, tools: Set<DeviceToolKind>) = "device"
+            override suspend fun setTools(token: String, tools: Set<DeviceToolKind>) = "device"
         }
         repeat(2) {
             val registry = ExecutionRegistry(catalog)

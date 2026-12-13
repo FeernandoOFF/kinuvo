@@ -48,7 +48,7 @@ val SharedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
         test("other devices pair over the network while the app keeps its own connection") {
             with(it) {
                 withTimeout(10_000) {
-                    val auth = DeviceAuth(Path(home, "server-devices.json")) { testNow() }
+                    val auth = DeviceAuth { testNow() }
                     val server = EmbeddedServerHost.create(home, listOf(provider), continuous = true, peers = { SharedPeers(it, auth) }, modelSources = { listOf(provider) })
                     val listener = NetworkListener(server.runtime, auth)
                     val port = listener.start("127.0.0.1", listOf(0))

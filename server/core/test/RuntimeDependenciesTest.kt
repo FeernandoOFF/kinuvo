@@ -141,9 +141,9 @@ val RuntimeDependenciesTest by testSuite(testConfig = TestConfig.testScope(false
                     }
                     val fixture = RuntimeFixture(providers = listOf(provider), closeNetwork = { actions += "resources closed" })
                     val peers = object : PeerRegistry {
-                        override fun authenticate(device: String, token: String?, pairingCode: String?) = "token"
+                        override suspend fun authenticate(device: String, token: String?, pairingCode: String?) = "token"
                         override fun toolDevices() = emptyList<ToolDevice>()
-                        override fun setTools(token: String, tools: Set<DeviceToolKind>) = "test"
+                        override suspend fun setTools(token: String, tools: Set<DeviceToolKind>) = "test"
                     }
                     val requests = kotlinx.coroutines.channels.Channel<Frame>(kotlinx.coroutines.channels.Channel.UNLIMITED)
                     val responses = kotlinx.coroutines.channels.Channel<Frame>(kotlinx.coroutines.channels.Channel.UNLIMITED)
@@ -186,9 +186,9 @@ val RuntimeDependenciesTest by testSuite(testConfig = TestConfig.testScope(false
                     }
                     val fixture = RuntimeFixture(providers = listOf(provider), closeNetwork = { actions += "resources closed" })
                     val peers = object : PeerRegistry {
-                        override fun authenticate(device: String, token: String?, pairingCode: String?): String? = null
+                        override suspend fun authenticate(device: String, token: String?, pairingCode: String?): String? = null
                         override fun toolDevices() = emptyList<ToolDevice>()
-                        override fun setTools(token: String, tools: Set<DeviceToolKind>) = "test"
+                        override suspend fun setTools(token: String, tools: Set<DeviceToolKind>) = "test"
                     }
                     val server = ServerRuntime(fixture.runtime(), peers, serverRoutes(), executionStorage = testExecutionRecovery(), inboxJournal = testInboxJournal())
                     server.start()
@@ -214,9 +214,9 @@ val RuntimeDependenciesTest by testSuite(testConfig = TestConfig.testScope(false
                     }
                     val fixture = RuntimeFixture(listOf(plugin), closeNetwork = { closes++ })
                     val server = ServerRuntime(fixture.runtime(), object : PeerRegistry {
-                        override fun authenticate(device: String, token: String?, pairingCode: String?): String? = null
+                        override suspend fun authenticate(device: String, token: String?, pairingCode: String?): String? = null
                         override fun toolDevices() = emptyList<ToolDevice>()
-                        override fun setTools(token: String, tools: Set<DeviceToolKind>) = "test"
+                        override suspend fun setTools(token: String, tools: Set<DeviceToolKind>) = "test"
                     }, serverRoutes(), executionStorage = testExecutionRecovery(), inboxJournal = testInboxJournal())
                     assertFailsWith<IllegalStateException> { server.start() }
                     server.close()

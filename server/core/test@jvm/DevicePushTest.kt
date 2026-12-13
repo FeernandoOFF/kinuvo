@@ -30,18 +30,19 @@ private class DevicePushTestFixture {
 
     fun deleteTemporaryDirectories() = temporaryDirectories.close()
 
-    val auth = DeviceAuth(Path(temporaryDirectories.create("device-push").resolve("devices.json").toString())) { testNow() }
+    val auth = DeviceAuth { testNow() }
     val keys = WebPush.newKeyPair()
     val secret = WebPush.newAuthSecret()
 
-    fun pair(name: String) = assertNotNull(auth.authenticate(name, null, auth.currentPairingCode()))
+    suspend fun open() = apply { auth.load(inMemoryDatabase(Path("unused"))) }
+    suspend fun pair(name: String) = assertNotNull(auth.authenticate(name, null, auth.currentPairingCode()))
     fun subscription(endpoint: String) = PushSubscription(endpoint, WebPush.base64(WebPush.encode(keys.public as ECPublicKey)), WebPush.base64(secret))
 }
 
 val DevicePushTest by testSuite(testConfig = TestConfig.testScope(false)) {
     testFixture { DevicePushTestFixture() } closeWith { deleteTemporaryDirectories() } asContextForEach {
         test("subscribed Devices get an encrypted Notification", testConfig = TestConfig.testScope(true)) {
-            with(it) {
+            with(open()) {
                 with(it.testScope) {
                     auth.setPush(pair("phone"), subscription("https://relay.test/v1/fcm/a"))
                     pair("laptop")
@@ -62,7 +63,7 @@ val DevicePushTest by testSuite(testConfig = TestConfig.testScope(false)) {
         }
 
         test("a gone endpoint is forgotten", testConfig = TestConfig.testScope(true)) {
-            with(it) {
+            with(open()) {
                 with(it.testScope) {
                     auth.setPush(pair("phone"), subscription("https://relay.test/v1/apns/production/b"))
                     assertEquals(0, WebPushDevices(auth, "server-1", HttpClient(MockEngine { respond("", HttpStatusCode.Gone) })).send(Notification("t", "b")).delivered)
@@ -72,7 +73,7 @@ val DevicePushTest by testSuite(testConfig = TestConfig.testScope(false)) {
         }
 
         test("endpoints must be https and belong to one Device") {
-            with(it) {
+            with(open()) {
                 val phone = pair("phone")
                 assertFailsWith<IllegalArgumentException> { auth.setPush(phone, subscription("http://relay.test/x")) }
                 auth.setPush(phone, subscription("https://relay.test/x"))

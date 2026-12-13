@@ -25,9 +25,9 @@ val FrameDeliveryTest by testSuite(testConfig = TestConfig.testScope(false)) {
         val frames = Channel<ScreenFrame>(Channel.UNLIMITED)
         val closed = CompletableDeferred<Unit>()
         val auth = object : PeerRegistry {
-            override fun authenticate(device: String, token: String?, pairingCode: String?) = "token"
+            override suspend fun authenticate(device: String, token: String?, pairingCode: String?) = "token"
             override fun toolDevices() = listOf(ToolDevice("source", "Computer", setOf(DeviceToolKind.Computer)))
-            override fun setTools(token: String, tools: Set<DeviceToolKind>) = "viewer"
+            override suspend fun setTools(token: String, tools: Set<DeviceToolKind>) = "viewer"
         }
         val harness = RuntimeFixture(sources = Sources.system()).runtime()
         val runtime = ServerRuntime(harness, auth, serverRoutes(), security = ConnectionSecurity(messagesPerMinute = 2, screenAcksPerMinute = 3), executionStorage = testExecutionRecovery(), inboxJournal = testInboxJournal())
@@ -77,9 +77,9 @@ val FrameDeliveryTest by testSuite(testConfig = TestConfig.testScope(false)) {
             val response = CompletableDeferred<Frame.Response>()
             var authenticated = false
             val auth = object : PeerRegistry {
-                override fun authenticate(device: String, token: String?, pairingCode: String?): String? { authenticated = true; return null }
+                override suspend fun authenticate(device: String, token: String?, pairingCode: String?): String? { authenticated = true; return null }
                 override fun toolDevices() = emptyList<ToolDevice>()
-                override fun setTools(token: String, tools: Set<DeviceToolKind>) = "device"
+                override suspend fun setTools(token: String, tools: Set<DeviceToolKind>) = "device"
             }
             val runtime = ServerRuntime(RuntimeFixture().runtime(), auth, serverRoutes(), executionStorage = testExecutionRecovery(), inboxJournal = testInboxJournal())
             val connection = object : FrameConnection {
@@ -103,9 +103,9 @@ val FrameDeliveryTest by testSuite(testConfig = TestConfig.testScope(false)) {
         val requests = Channel<Frame>(Channel.UNLIMITED)
         val response = CompletableDeferred<Frame.Response>()
         val auth = object : PeerRegistry {
-            override fun authenticate(device: String, token: String?, pairingCode: String?) = "token"
+            override suspend fun authenticate(device: String, token: String?, pairingCode: String?) = "token"
             override fun toolDevices() = emptyList<ToolDevice>()
-            override fun setTools(token: String, tools: Set<DeviceToolKind>) = "device"
+            override suspend fun setTools(token: String, tools: Set<DeviceToolKind>) = "device"
         }
         val runtime = ServerRuntime(RuntimeFixture().runtime(), auth, serverRoutes(), executionStorage = testExecutionRecovery(), inboxJournal = testInboxJournal())
         val connection = object : FrameConnection {
@@ -127,9 +127,9 @@ val FrameDeliveryTest by testSuite(testConfig = TestConfig.testScope(false)) {
         val requests = Channel<Frame>(Channel.UNLIMITED)
         val closed = CompletableDeferred<Unit>()
         val auth = object : PeerRegistry {
-            override fun authenticate(device: String, token: String?, pairingCode: String?) = "token"
+            override suspend fun authenticate(device: String, token: String?, pairingCode: String?) = "token"
             override fun toolDevices() = emptyList<ToolDevice>()
-            override fun setTools(token: String, tools: Set<DeviceToolKind>) = "device"
+            override suspend fun setTools(token: String, tools: Set<DeviceToolKind>) = "device"
         }
         val runtime = ServerRuntime(RuntimeFixture().runtime(), auth, serverRoutes(), executionStorage = testExecutionRecovery(), inboxJournal = testInboxJournal())
         val connection = object : FrameConnection {
