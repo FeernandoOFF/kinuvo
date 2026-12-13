@@ -62,7 +62,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import kotlinx.io.files.Path
 
-private val Default = AgentId("default")
 
 /** The gateway mounted in a test application over a real in-process Server; [gateway] can be swapped, as a restart does. */
 private class Harness(val http: HttpClient, var server: TestServer, val scope: CoroutineScope, var gateway: HttpGateway) {
@@ -81,7 +80,6 @@ private class Harness(val http: HttpClient, var server: TestServer, val scope: C
     }
 }
 
-private suspend fun <T> within(block: suspend () -> T): T = withTimeout(10.seconds) { block() }
 
 private suspend fun WatchedView<SessionPage>.holds(vararg sessions: SessionInfo) = within {
     state.first { page -> page != null && sessions.all { s -> page.sessions.any { it.id == s.id } } }

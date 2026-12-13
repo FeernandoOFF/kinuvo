@@ -116,7 +116,16 @@ class ServerRuntime(
         override fun devicesChanged() = broadcast(Api.DevicesChanged, Unit)
         override fun capabilitiesChanged() = changedCapabilities()
         override suspend fun watchingChanged() { if (foregroundOnly && unwatched()) stopWaiting() }
-    })
+        override suspend fun unsubscribe(subscriber: SessionLog.Subscriber) = harness.log.unsubscribeAll(subscriber)
+        override fun connectDevice(id: String, tools: Set<DeviceToolKind>, active: Boolean, read: DeviceRead, act: ComputerAct) = harness.devices.lock.withLock {
+            harness.devices.connect(id, tools, active, read)
+            if (DeviceToolKind.Computer in tools) harness.computers.connect(id, act) else harness.computers.disconnect(id, act)
+        }
+        override fun disconnectDevice(id: String, read: DeviceRead, act: ComputerAct) = harness.devices.lock.withLock {
+            harness.devices.disconnect(id, read)
+            harness.computers.disconnect(id, act)
+        }
+    }, { harness.sources.clock.now().toEpochMilliseconds() }, { harness.sources.ids.next() })
     val operations: OperationRuntime = KernelRuntime(routes, { services }, auth, gateway, Uuid.random().toString(), security.validationIntervalMillis.milliseconds) { Uuid.random().toString() }
     private val voiceCalls = LiveCallBridge(harness, assembly.voice, executions, assembly.execution, assembly.admin, assembly.dispatch, runs, keepAwake)
     private var scheduling = false
@@ -225,13 +234,6 @@ class ServerRuntime(
         }
     }
 
-    private fun SessionChange.forLegacyClient(): SessionChange = when (this) {
-        is SessionChange.Entry -> copy(entry = entry.forLegacyClient())
-        is SessionChange.Snapshot -> copy(snapshot = snapshot.copy(entries = snapshot.entries.map { it.forLegacyClient() }, state = snapshot.state.copy(entries = snapshot.state.entries.map { it.forLegacyClient() })))
-        is SessionChange.Continued -> copy(entries = entries.map { it.forLegacyClient() })
-        is SessionChange.Item -> (event as? AgentEvent.ExecutionEntryChanged)?.let { copy(event = it.copy(entry = it.entry.forLegacyClient())) } ?: this
-        else -> this
-    }
 
     private inner class Client(private val connection: FrameConnection) : SessionLog.Subscriber, Caller {
         override val subscriber: SessionLog.Subscriber get() = this
@@ -396,44 +398,7 @@ class ServerRuntime(
         context(_: Raise<ExecutionError>)
         override suspend fun remoteExecution(call: RemoteExecutionCall) = assembly.execution.remoteExecution(requireNotNull(token), call)
 
-        private fun approvalForClient(interaction: PendingInteraction): PendingInteraction {
-            if (interaction !is PendingInteraction.Approval || interaction.toolCallName != ToolNames.AGENTS_WAIT)
-                return interaction
-            val preview = interaction.preview ?: return interaction
-            return if (preview.body == null || management) interaction else interaction.copy(preview = preview.copy(body = null))
-        }
-
-        private fun interruptForClient(interrupt: Interrupt): Interrupt {
-            val metadata = interrupt.metadata ?: return interrupt
-            val extra = metadata["kinuvo"] as? JsonObject ?: return interrupt
-            if (management || extra["toolCallName"]?.jsonPrimitive?.contentOrNull != ToolNames.AGENTS_WAIT) return interrupt
-            val preview = extra["preview"] as? JsonObject ?: return interrupt
-            if ("body" !in preview) return interrupt
-            return interrupt.copy(metadata = JsonObject(metadata + ("kinuvo" to JsonObject(extra + ("preview" to JsonObject(preview - "body"))))))
-        }
-
-        private fun runEventForClient(event: AgUiEvent): AgUiEvent {
-            val outcome = (event as? AgUiEvent.RunFinished)?.outcome as? RunOutcome.Interrupted
-            return if (event is AgUiEvent.RunFinished && outcome != null)
-                event.copy(outcome = RunOutcome.Interrupted(outcome.interrupts.map(::interruptForClient)))
-            else event
-        }
-
-        override fun offer(update: SessionUpdate): Boolean {
-            val change = when (val change = update.change.let { if (tolerantEntries) it else it.forLegacyClient() }) {
-                is SessionChange.Item -> {
-                    val event = change.event
-                    if (event is AgentEvent.InteractionRequested)
-                        change.copy(event = event.copy(interaction = approvalForClient(event.interaction)))
-                    else change
-                }
-                is SessionChange.Snapshot -> change.copy(snapshot = change.snapshot.copy(state = change.snapshot.state.copy(pending = change.snapshot.state.pending.map(::approvalForClient))))
-                is SessionChange.Run -> change.copy(event = runEventForClient(change.event))
-                is SessionChange.Continued -> change.copy(run = change.run.map(::runEventForClient))
-                else -> change
-            }
-            return offer(frame(Api.Update, update.copy(change = change)))
-        }
+        override fun offer(update: SessionUpdate): Boolean = offer(frame(Api.Update, update.forCaller(management, tolerantEntries)))
 
         fun offer(text: Frame): Boolean {
             if (linked && text is Frame.Event) return true

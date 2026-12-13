@@ -1,6 +1,9 @@
 package kinuvo.server.rpc
 
+import arrow.core.raise.context.ensure
 import kinuvo.protocol.Api
+import kinuvo.protocol.runtime.StreamEvents
+import kinuvo.protocol.session.SessionError
 import kinuvo.protocol.session.ChatOperations
 import kinuvo.protocol.session.SessionOperations
 import kinuvo.protocol.session.SessionPage
@@ -15,7 +18,10 @@ internal fun RouteBuilder.sessionRoutes() {
     with(SessionOperations) {
         bind(List) { server.log.page(it.agentId, it.before?.value, it.limit.coerceIn(1, MAX_PAGE), it.routineId) }
         bind(Get) { server.log.session(it.agentId, it.sessionId) }
-        bind(Subscribe, ordered = true) { server.log.subscribe(it.agentId, it.sessionId, it.after, it.limit.coerceIn(1, MAX_PAGE), caller.subscriber, it.rewrite) }
+        bind(Subscribe, ordered = true) {
+            ensure(caller.subscribes) { SessionError.Invalid("Subscribe with the ${StreamEvents.StreamHeader} header of a connected event stream") }
+            server.log.subscribe(it.agentId, it.sessionId, it.after, it.limit.coerceIn(1, MAX_PAGE), caller.subscriber, it.rewrite)
+        }
         bind(Unsubscribe, ordered = true) { server.log.unsubscribe(it.sessionId, caller.subscriber) }
         bind(History) {
             server.log.history(it.agentId, it.sessionId, it.before, it.limit.coerceIn(1, MAX_PAGE))

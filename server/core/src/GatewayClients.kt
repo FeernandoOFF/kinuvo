@@ -3,10 +3,28 @@ package kinuvo.server
 import arrow.core.raise.Raise
 import arrow.core.raise.context.ensure
 import arrow.core.raise.context.raise
-import co.touchlab.stately.collections.ConcurrentMutableSet
 import co.touchlab.stately.concurrency.Lock
 import co.touchlab.stately.concurrency.withLock
+import kinuvo.protocol.Api
 import kinuvo.protocol.EventStream
+import kinuvo.protocol.ProtocolJson
+import kinuvo.protocol.WireError
+import kinuvo.protocol.WireErrorCode
+import kinuvo.protocol.computer.ComputerOperations
+import kinuvo.protocol.computer.ComputerRequest
+import kinuvo.protocol.computer.ComputerResult
+import kinuvo.protocol.device.DeviceOperations
+import kinuvo.protocol.device.DeviceToolRequest
+import kinuvo.protocol.device.DeviceToolResult
+import kinuvo.protocol.operation.DeviceCall
+import kinuvo.protocol.runtime.DeviceCallAnswer
+import kinuvo.protocol.runtime.Outcome
+import kinuvo.protocol.runtime.DeviceCall as RuntimeDeviceCall
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.JsonNull
 import kinuvo.protocol.device.DeviceError
 import kinuvo.protocol.device.DeviceToolKind
 import kinuvo.protocol.device.PairedDeviceInfo
@@ -55,7 +73,16 @@ internal interface GatewayHost {
     fun capabilitiesChanged()
     /** A gateway holder stopped or started watching; a foreground-only Server stops runs nobody watches. */
     suspend fun watchingChanged()
+    /** Ends every Session subscription of [subscriber]. */
+    suspend fun unsubscribe(subscriber: SessionLog.Subscriber)
+    /** Makes [read] and [act] Device [id]'s receiver of Device calls, replacing any other. */
+    fun connectDevice(id: String, tools: Set<DeviceToolKind>, active: Boolean, read: DeviceRead, act: ComputerAct)
+    /** Removes [read] and [act] as Device [id]'s receiver, if they still are. */
+    fun disconnectDevice(id: String, read: DeviceRead, act: ComputerAct)
 }
+
+internal typealias DeviceRead = suspend (DeviceToolRequest) -> DeviceToolResult
+internal typealias ComputerAct = suspend (ComputerRequest) -> ComputerResult
 
 /**
  * Gateway callers (ADR 0053 step 4): their Device identity, presence and the Server's event families. Presence is held per SDK instance,
@@ -63,11 +90,21 @@ internal interface GatewayHost {
  * `client.presence` reports say (true until one says otherwise, as on the WebSocket), and watches a Session only in the foreground. A
  * Device watches when any of its instances does. Detaching, or the credential going invalid, drops the instance's state.
  */
-internal class GatewayClients(private val host: GatewayHost, private val eventBuffer: Int = 256) {
+internal class GatewayClients(
+    private val host: GatewayHost,
+    private val now: () -> Long,
+    private val ids: () -> String,
+    private val eventBuffer: Int = 256,
+    private val callTimeout: Duration = 60.seconds,
+) {
     private val lock = Lock()
     private val instances = HashMap<Instance, Presence>()
+    private val streams = HashMap<Instance, Listener>()
+    /** Each Device's elected stream: the one that last declared its tools with `device.tools`. */
+    private val elected = HashMap<String, Elected>()
+    private val pending = HashMap<String, Pending>()
+    private var generations = 0L
     private val changes = Mutex()
-    private val listeners = ConcurrentMutableSet<Listener>()
 
     private data class Instance(val credential: Credential, val stream: String)
 
@@ -76,11 +113,28 @@ internal class GatewayClients(private val host: GatewayHost, private val eventBu
         var attachments = 0
         var foreground = true
         var viewing: SessionId? = null
+        var election: Election? = null
         override fun offer(update: SessionUpdate) = false
         override val watching get() = foreground
     }
 
-    private class Listener(val names: Set<String>, val management: Boolean, val channel: Channel<ServerEvent>)
+    /** A Device's receiving stream at [generation], with the receivers it registered. */
+    private class Election(val deviceId: String, val generation: Long, val tools: Set<DeviceToolKind>, val read: DeviceRead, val act: ComputerAct)
+
+    private data class Elected(val instance: Instance, val generation: Long)
+    private class Pending(val instance: Instance, val deviceId: String, val generation: Long, val deadline: Long, val answer: CompletableDeferred<DeviceCallAnswer>)
+
+    /** One stream's outbox, and the subscriber its Session subscriptions deliver to. */
+    private inner class Listener(val instance: Instance, val names: Set<String>, val management: Boolean, val channel: Channel<ServerEvent>) : SessionLog.Subscriber {
+        override fun offer(update: SessionUpdate) =
+            send(ServerEvent(Api.Update.name, ProtocolJson.encodeToJsonElement(SessionUpdate.serializer(), update.forCaller(management, tolerantEntries = true))))
+        override val watching get() = lock.withLock { instances[instance]?.watching } == true
+
+        /** False, and the stream starts over, when it can't take [event]. */
+        fun send(event: ServerEvent): Boolean = channel.trySend(event).isSuccess.also { sent ->
+            if (!sent) channel.close(IllegalStateException("The event stream fell behind"))
+        }
+    }
 
     fun caller(credential: Credential, capabilities: Set<Capability>, stream: String? = null): Caller =
         GatewayCaller(credential, capabilities, host.auth.deviceOf(credential.value), stream?.let { Instance(credential, it) })
@@ -140,16 +194,93 @@ internal class GatewayClients(private val host: GatewayHost, private val eventBu
     /** Sends [payload] of event [name] to every listener for it; one that can't take it fails, so its stream starts over. */
     fun publish(name: String, payload: JsonElement, managementOnly: Boolean) {
         val event = ServerEvent(name, payload)
-        listeners.block { it.toList() }.filter { name in it.names && (!managementOnly || it.management) }.forEach {
-            if (it.channel.trySend(event).isFailure) it.channel.close(IllegalStateException("The event stream fell behind"))
+        lock.withLock { streams.values.toList() }.filter { name in it.names && (!managementOnly || it.management) }.forEach { it.send(event) }
+    }
+
+    /**
+     * The outbox of the stream [stream]: listens from now on, so a stream that opened it misses nothing after its opening. Its end
+     * ends the stream's Session subscriptions and fails its pending Device calls.
+     */
+    fun events(names: Set<String>, management: Boolean, credential: Credential, stream: String): Flow<ServerEvent> {
+        val instance = Instance(credential, stream)
+        val listener = Listener(instance, names, management, Channel(eventBuffer))
+        lock.withLock { streams[instance] = listener }
+        return listener.channel.consumeAsFlow().onCompletion {
+            withContext(NonCancellable) {
+                lock.withLock { if (streams[instance] === listener) streams.remove(instance) }
+                host.unsubscribe(listener)
+                failCalls(instance)
+            }
         }
     }
 
-    /** Listens from now on, so a stream that opened it misses nothing after its opening. */
-    fun events(names: Set<String>, management: Boolean): Flow<ServerEvent> {
-        val listener = Listener(names, management, Channel(eventBuffer))
-        listeners.add(listener)
-        return listener.channel.consumeAsFlow().onCompletion { listeners.remove(listener) }
+    /** Answers a pending Device call: it must come from the stream it was sent on, name its generation and arrive before its deadline. */
+    fun answer(call: String, answer: DeviceCallAnswer, credential: Credential, stream: String?): Outcome<Unit> {
+        val waiting = lock.withLock { pending[call] } ?: return Outcome.Failed(WireError(WireErrorCode.NotFound, "No pending Device call $call"))
+        if (stream == null || waiting.instance != Instance(credential, stream))
+            return Outcome.Failed(WireError(WireErrorCode.Forbidden, "Answer a Device call from the stream it was sent on"))
+        if (answer.generation != waiting.generation || !lock.withLock { current(waiting.deviceId, waiting.instance, waiting.generation) })
+            return Outcome.Failed(WireError(WireErrorCode.Conflict, "The call belongs to another election"))
+        if (now() > waiting.deadline) return Outcome.Failed(WireError(WireErrorCode.Conflict, "The call is past its deadline"))
+        if (!waiting.answer.complete(answer)) return Outcome.Failed(WireError(WireErrorCode.Conflict, "The call was already answered"))
+        return Outcome.Ok(Unit)
+    }
+
+    /** The pending Device call ids, for tests. */
+    fun pendingCalls(): Set<String> = lock.withLock { pending.keys.toSet() }
+
+    /** The stream Device [deviceId] elected, for tests. */
+    fun electedStream(deviceId: String): String? = lock.withLock { elected[deviceId]?.instance?.stream }
+
+    /** Whether [instance] is attached and holds Device [deviceId]'s election at [generation]; call under [lock]. */
+    private fun current(deviceId: String, instance: Instance, generation: Long) = elected[deviceId] == Elected(instance, generation) && instance in instances
+
+    /** Sends [operation] to [instance] and waits for its answer; fails when the stream ends, the deadline passes or the Device fails it. */
+    private suspend fun <P, R> call(instance: Instance, deviceId: String, generation: Long, operation: DeviceCall<P, R, *>, params: P): R {
+        val id = ids()
+        val waiting = Pending(instance, deviceId, generation, now() + callTimeout.inWholeMilliseconds, CompletableDeferred())
+        // A receiver captured before a detach or re-election finds its election gone here, and nothing is sent.
+        val listener = lock.withLock { streams[instance]?.takeIf { current(deviceId, instance, generation) }?.also { pending[id] = waiting } } ?: error("Device disconnected")
+        try {
+            val call = RuntimeDeviceCall(id, operation.name, generation, waiting.deadline, ProtocolJson.encodeToJsonElement(operation.params, params))
+            check(listener.send(ServerEvent(StreamEvents.DeviceCall, ProtocolJson.encodeToJsonElement(RuntimeDeviceCall.serializer(), call)))) { "Device disconnected" }
+            val answer = withTimeoutOrNull(callTimeout) { waiting.answer.await() } ?: error("The Device didn't answer in time")
+            answer.error?.let { error(it.message) }
+            return ProtocolJson.decodeFromJsonElement(operation.reply, answer.result ?: JsonNull)
+        } finally {
+            lock.withLock { pending.remove(id) }
+        }
+    }
+
+    private fun failCalls(instance: Instance) = lock.withLock {
+        pending.values.filter { it.instance == instance }.forEach { it.answer.completeExceptionally(IllegalStateException("Device disconnected")) }
+    }
+
+    /** Makes [instance] its Device's receiving stream for [tools], at a new generation; the stream it replaces stops receiving. */
+    private suspend fun elect(instance: Instance, holder: Presence, deviceId: String, tools: Set<DeviceToolKind>) = change {
+        val (generation, previous) = lock.withLock {
+            val generation = ++generations
+            // Calls of every earlier election, this stream's own included, fail with it, so none can still be answered.
+            pending.values.filter { it.deviceId == deviceId }.forEach { it.answer.completeExceptionally(IllegalStateException("The Device elected another stream")) }
+            generation to elected.put(deviceId, Elected(instance, generation))?.instance
+        }
+        if (previous != null && previous != instance) connected(previous)?.let(::unelect)
+        holder.election?.let { host.disconnectDevice(it.deviceId, it.read, it.act) }
+        val election = Election(deviceId, generation, tools, { call(instance, deviceId, generation, DeviceOperations.Read, it) }, { call(instance, deviceId, generation, ComputerOperations.Act, it) })
+        holder.election = election
+        if (connected(instance) === holder) register(election, holder) else unelect(holder)
+        false
+    }
+
+    private fun register(election: Election, holder: Presence) =
+        host.connectDevice(election.deviceId, election.tools, holder.watching, election.read, election.act)
+
+    private fun unelect(holder: Presence) {
+        val election = holder.election ?: return
+        holder.election = null
+        val instance = lock.withLock { elected.entries.firstOrNull { it.key == election.deviceId && instances[it.value.instance] === holder }?.also { elected.remove(it.key) }?.value?.instance }
+        host.disconnectDevice(election.deviceId, election.read, election.act)
+        instance?.let(::failCalls)
     }
 
     private fun connected(instance: Instance?): Presence? = instance?.let { lock.withLock { instances[it] } }
@@ -162,8 +293,14 @@ internal class GatewayClients(private val host: GatewayHost, private val eventBu
         val holder = lock.withLock {
             val current = instances[instance]?.takeIf { expected == null || it === expected } ?: return false
             instances.remove(instance)
+            current.election?.let { if (elected[it.deviceId]?.instance == instance) elected.remove(it.deviceId) }
             host.surfaces.disconnect(current)
             current
+        }
+        if (holder.election != null) {
+            host.disconnectDevice(holder.election!!.deviceId, holder.election!!.read, holder.election!!.act)
+            holder.election = null
+            failCalls(instance)
         }
         host.setViewing(holder, null)
         host.devicesChanged()
@@ -182,7 +319,9 @@ internal class GatewayClients(private val host: GatewayHost, private val eventBu
         private val token get() = credential.value
         override val linked = false
         override val browser = false
-        override val subscriber = SessionLog.Subscriber { false }
+        private val listener get() = instance?.let { lock.withLock { streams[it] } }
+        override val subscriber: SessionLog.Subscriber get() = listener ?: SessionLog.Subscriber { false }
+        override val subscribes get() = listener != null
         override val screens: Screens get() = unsupported()
         override val surfaceCatalogs: List<UiCatalog> get() = connected(instance)?.let(host.surfaces::forRun).orEmpty()
         override fun <T> offer(type: EventStream<T>, payload: T) = false
@@ -202,13 +341,18 @@ internal class GatewayClients(private val host: GatewayHost, private val eventBu
                 holder.foreground = active
                 holder.viewing = viewing
                 // A holder dropped meanwhile has nothing left to mark.
-                if (connected(instance) === holder) host.setViewing(holder, viewing.takeIf { holder.watching })
+                if (connected(instance) === holder) {
+                    host.setViewing(holder, viewing.takeIf { holder.watching })
+                    if (holder.watching != was) holder.election?.let { register(it, holder) }
+                }
                 (holder.watching != was).also { if (it) host.capabilitiesChanged() }
             }
         }
 
         override suspend fun setDeviceTools(tools: Set<DeviceToolKind>) {
             host.auth.setTools(token, tools)
+            val holder = connected(instance)
+            if (holder != null && deviceId != null) elect(instance!!, holder, deviceId, tools)
             host.capabilitiesChanged()
             host.devicesChanged()
         }
