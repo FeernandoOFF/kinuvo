@@ -31,6 +31,9 @@ class ExecutionBroker(private val state: ExecutionState) {
         finally { if (lock.withLock { pending.remove(id); validators.remove(id); sourceIds.remove(request.id); !closed }) state.resolve(id) }
     }
 
+    /** Checks an answer before a caller claims a batch; leaves the request open. */
+    suspend fun validate(id: InteractionId, value: JsonElement) = lock.withLock { validators[id]?.invoke(value) }
+
     suspend fun answer(id: InteractionId, value: JsonElement): Boolean = lock.withLock {
         val answer = pending[id] ?: return@withLock false
         validators[id]?.invoke(value)

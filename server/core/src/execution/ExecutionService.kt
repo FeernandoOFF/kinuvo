@@ -138,6 +138,10 @@ class ExecutionService internal constructor(
         return dispatch.answer(answer.copy(answeredBy = deviceId))
     }
 
+    context(_: Raise<SessionError>)
+    suspend fun respondBatch(params: RespondBatchParams, management: Boolean, deviceId: String? = null) =
+        dispatch.answerBatch(params, management, deviceId)
+
     context(_: Raise<ExecutionError>)
     suspend fun grant(grant: ExposureGrant): String = guarded {
         require(grant.agentIds.all { id -> if (registry.registration(id) != null) registry.configured(id).connection !is ExecutionConnection.Remote else harness.store.agents().any { it.id == id } }) { "Only installed source execution Agents may be exposed" }

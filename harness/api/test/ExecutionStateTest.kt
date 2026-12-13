@@ -10,6 +10,7 @@ import kinuvo.protocol.session.*
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
 import kotlin.test.*
 
 val ExecutionStateTest by testSuite(testConfig = TestConfig.testScope(false)) {
@@ -48,6 +49,24 @@ val ExecutionStateTest by testSuite(testConfig = TestConfig.testScope(false)) {
             state.message(ExecutionMessage("local:one", "user", "same"))
             state.message(ExecutionMessage("source", "user", "same"))
             assertEquals(2, state.snapshot().messages.size)
+        }
+    }
+
+    test("broker validation leaves every request open", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            val state = ExecutionState(SessionId("s"))
+            val broker = ExecutionBroker(state)
+            val request = async { broker.ask(PendingInteraction.Unsupported(InteractionId("source"), "Wait")) { require(it != JsonNull) } }
+            runCurrent()
+            val id = state.snapshot().pending.single().id
+            assertFailsWith<IllegalArgumentException> { broker.validate(id, JsonNull) }
+            assertEquals(id, state.snapshot().pending.single().id)
+            assertFalse(request.isCompleted)
+            val value = JsonPrimitive("yes")
+            broker.validate(id, value)
+            assertFalse(request.isCompleted)
+            assertTrue(broker.answer(id, value))
+            assertEquals(value, request.await())
         }
     }
 

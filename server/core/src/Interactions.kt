@@ -63,6 +63,23 @@ class InteractionSets(private val log: SessionLog, dispatcher: CoroutineDispatch
         return scope.async { releaseAll(batch, answer.requestId) }.await()
     }
 
+    /** Validates and claims the complete set under the same lock as single answers, timeouts and Stop. */
+    suspend fun respondBatch(session: SessionId, answers: List<RespondParams>, validate: suspend (List<PendingInteraction>) -> Unit, release: suspend (RespondParams) -> Boolean): Boolean {
+        val batch = withContext(NonCancellable) {
+            lock.withLock {
+                val open = unclaimed(session)
+                val ids = answers.map { it.requestId }
+                if (ids.isEmpty() || ids.size != ids.toSet().size || ids.toSet() != open.map { it.id }.toSet() ||
+                    ids.any { it in staged || it in stopped[session].orEmpty() }) return@withLock null
+                validate(open)
+                answers.map { Staged(it, release) }.also { batch ->
+                    batch.forEach { claimed[it.answer.requestId] = session }
+                }
+            }
+        } ?: return false
+        return scope.async { releaseAll(batch, null) }.await()
+    }
+
     /** Runs [action] to settle [id] without an answer, e.g. a timeout; false when an answer is staged or [action] lost the race. */
     suspend fun settle(id: InteractionId, action: () -> Boolean): Boolean = lock.withLock { id !in staged && id !in claimed && action() }
 
@@ -127,7 +144,7 @@ class InteractionSets(private val log: SessionLog, dispatcher: CoroutineDispatch
             }
             if (!ok) {
                 unclaim(listOf(item))
-                if (item.answer.requestId == own) released = false
+                if (own == null || item.answer.requestId == own) released = false
             }
         }
         failure?.let { throw it }

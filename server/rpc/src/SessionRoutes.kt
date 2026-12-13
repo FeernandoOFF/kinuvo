@@ -33,6 +33,7 @@ internal fun RouteBuilder.sessionRoutes() {
         bind(SetHarnessOption) { refusing { server.sessions.setHarnessOption(it) } }
         bind(Capabilities) { forAgent { server.execution.sessionCapabilities(it) } }
         bind(ReviewReflection) { refusing { server.reflection.respond(forAgent { server.admin.agent(it.agentId) }, it.sessionId, it.proposalId, it.approve, it.note) } }
+        bind(RespondBatch) { refusing { server.execution.respondBatch(it, caller.management, caller.deviceId) } }
         bind(Respond) { refusing { server.execution.respond(it, caller.management, caller.deviceId) } }
         bind(Sessions) { params ->
             ViewSource({ onChange ->

@@ -55,6 +55,7 @@ class NativeExecution(
     /** [params] is what a client sent, for the journal; null for runs the Server starts itself. */
     private data class Pending(val agent: Agent, val session: SessionId, val input: ExecutionInput, val message: QueuedMessage, val onEvent: suspend (AgentEvent) -> Unit, val kind: Runs.Kind, val unsteered: (suspend () -> Unit)? = null, val params: SendParams? = null)
     private val deliveryLock = Mutex()
+    private val receipts = mutableMapOf<Pair<SessionId, String>, Pair<SendParams, SendResult>>()
     private class ChildReport(val agent: Agent, val take: suspend () -> SubAgentWake?, val restore: suspend (SubAgentWake, Exception?) -> Boolean)
     private val inbox = RunInbox<Pending, ChildReport>(journal)
     internal var takeRetryWakes: suspend (SessionId) -> List<SubAgentWake> = { emptyList() }
@@ -128,7 +129,11 @@ class NativeExecution(
 
     internal suspend fun delivered(sessionId: SessionId, children: Collection<String>) = inbox.delivered(sessionId, children)
 
-    internal suspend fun forget(agent: AgentId, sessionId: SessionId) = delivering { blocked -= sessionId; inbox.forget(agent, sessionId) }
+    internal suspend fun forget(agent: AgentId, sessionId: SessionId) = delivering {
+        blocked -= sessionId
+        receipts.keys.removeAll { it.first == sessionId }
+        inbox.forget(agent, sessionId)
+    }
 
     internal fun quarantine(sessionId: SessionId) = inbox.quarantine(sessionId)
 
@@ -244,7 +249,7 @@ class NativeExecution(
 
     /** Starts [p]; callers hold [deliveryLock]. */
     private suspend fun start(p: Pending, wake: SubAgentWake? = null): Runs.Run {
-        check(!runs.isActive(p.session)) { "A run is already active in this session" }
+        if (runs.isActive(p.session)) throw Runs.Busy()
         inbox.openSteering(p.agent.id, p.session)
         var startingWake = wake
         try {
@@ -337,11 +342,43 @@ class NativeExecution(
 
     context(_: Raise<AgentError>, _: Raise<SessionError>)
     private suspend fun send(p: SendParams, requested: List<UiCatalog>?, onEvent: suspend (AgentEvent) -> Unit, runKind: Runs.Kind, unsteered: (suspend () -> Unit)?, steerAllowed: suspend () -> Boolean = { true }): SendResult? {
-        val (pending, activation) = prepare(p, requested, onEvent, runKind, unsteered, RunId(Uuid.random().toString()))
-        val sessionId = pending.session
-        val agent = pending.agent
         return deliveryLock.withLock {
+            val known = p.sessionId?.let { session -> p.submissionId?.let { session to it } }
+            known?.let { receipts[it] }?.let { (prior, result) ->
+                if (prior != p) raise(SessionError.Conflict("Submission identity reused with different content"))
+                return@withLock result
+            }
+            val (pending, activation) = prepare(p, requested, onEvent, runKind, unsteered, RunId(p.submissionId ?: Uuid.random().toString()), p.submissionId)
+            val sessionId = pending.session
+            val agent = pending.agent
+            val key = p.submissionId?.let { sessionId to it }
+            val normalized = p.copy(sessionId = sessionId)
+            if (key != null) {
+                val waiting = (inbox.queued(sessionId) + inbox.claims(sessionId)).firstOrNull { it.message.id == key.second }
+                if (waiting != null) {
+                    if (waiting.message.params != normalized) raise(SessionError.Conflict("Submission identity reused with different content"))
+                    return@withLock SendResult(sessionId, waiting.payload?.input?.runId ?: RunId(key.second), waiting.display.text, activation, queued = true)
+                }
+                val entries = harness.store.entries(agent.id, sessionId)
+                val index = entries.indexOfFirst { it is SessionEntry.UserMessage && it.submissionId == key.second }
+                if (index >= 0) {
+                    val prior = entries[index] as SessionEntry.UserMessage
+                    if (prior.text != pending.input.text || prior.attachments != pending.message.attachments || prior.voice != p.voice || prior.action != p.action)
+                        raise(SessionError.Conflict("Submission identity reused with different content"))
+                    val run = entries.take(index).filterIsInstance<SessionEntry.RunStarted>().last()
+                    return@withLock SendResult(sessionId, RunId(run.runId), prior.text, activation)
+                }
+            }
             if (unsteered != null && (inbox.paused(sessionId) || !inbox.steerable(sessionId) || !runs.isActive(sessionId) || !steerAllowed())) return@withLock null
+            var queued = p.delivery == SendDelivery.Queue ||
+                p.delivery == SendDelivery.QueueIfBusy && (runs.isActive(sessionId) || harness.interactions.open(sessionId)) ||
+                p.delivery == SendDelivery.Turn && harness.interactions.open(sessionId)
+            suspend fun enqueue() {
+                blocked -= sessionId
+                inbox.enqueue(agent.id, sessionId, pending.queued())
+                publishQueue(agent.id, sessionId)
+                pump(sessionId)
+            }
             when {
                 p.delivery == SendDelivery.Steer && runs.isActive(sessionId) -> {
                     check(inbox.steerable(sessionId)) { "This run cannot take steering input" }
@@ -349,19 +386,21 @@ class NativeExecution(
                     harness.log.updateDetails(agent.id, sessionId, settled = false)
                     inbox.steer(sessionId, pending)
                 }
-                p.delivery == SendDelivery.Queue || p.delivery == SendDelivery.Turn && harness.interactions.open(sessionId) -> {
-                    blocked -= sessionId
-                    inbox.enqueue(agent.id, sessionId, pending.queued())
-                    publishQueue(agent.id, sessionId)
-                    pump(sessionId)
-                }
+                queued -> enqueue()
                 else -> {
                     inbox.resume(sessionId)
                     blocked -= sessionId
-                    start(pending)
+                    try { start(pending) }
+                    catch (e: Runs.Busy) {
+                        if (p.delivery != SendDelivery.QueueIfBusy) throw e
+                        queued = true
+                        enqueue()
+                    }
                 }
             }
-            SendResult(sessionId, requireNotNull(pending.input.runId), pending.message.text, activation)
+            SendResult(sessionId, requireNotNull(pending.input.runId), pending.message.text, activation, queued).also { result ->
+                if (key != null) receipts[key] = normalized to result
+            }
         }
     }
 
