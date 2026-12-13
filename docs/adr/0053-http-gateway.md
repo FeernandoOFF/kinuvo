@@ -62,6 +62,13 @@ One WebSocket carries requests, events with a global sequence, Device calls, ord
 - The JVM Server mounts it beside the WebSocket only with `KINUVO_HTTP_GATEWAY=1`, behind the listener's origin and trusted-proxy rules. Bearer tokens only; the web app's cookie and client header, keyed retries, the run inbox's per-connection operations (subscriptions, presence, Device tools, voice, screens) and a Device id for gateway callers come with the later steps.
 - The gateway's tests use loopback sockets (`@RealTime`): Ktor's test engine hands its client a response only once the response completes.
 
+## Request/response decisions
+
+- Every catalog query and command was already served by `KernelRuntime`/`routes.dispatch`, the proof's single dispatch point: `gateways/http`'s `POST /operations/{name}` dispatches any operation name generically, with no per-operation code to add. Step 3 is mainly proving that and adding keyed retries. A `CatalogReachabilityTest` sweeps the whole catalog over a real Server, posting every declared query and command and asserting none answers `Unknown method`, and that a Device-only credential is refused `forbidden` wherever an operation declares `Management`. `voice.cancel` is excluded: it answers from `ServerRuntime` itself, cancelling a job tracked on that one WebSocket connection, and isn't servable from a stateless gateway call until step 4 (ordered voice requests).
+- A keyed command's idempotency key travels on the `Idempotency-Key` request header (`IdempotencyKeyHeader`, `protocol/runtime`); a request without one is `invalid_params`. `gateways/http` stores the result keyed by (operation, credential, key) against a SHA-256 fingerprint of the raw request body: a replay with a matching fingerprint returns the stored outcome without invoking the operation again, and a different body is `conflict`.
+- Keys are held in memory only, bounded by count and by a retention window (`RetryLimits`, default 10,000 keys for 24 hours), not in Room: no catalog command declares `Retry.Keyed` yet, so there is no durable-storage requirement to design against. The mechanism is proven against a synthetic command descriptor in `gateways/http`'s tests; picking the first real `Retry.Keyed` candidates (and any reclassification of today's `Retry.Never` commands) is follow-up work.
+- `client/sdk`'s `HttpTransport.call` never retries automatically, for any retry kind, so `Retry.Never` commands are already never auto-resent; nothing changed there. Generating an idempotency key and deciding when to retry a `Retry.Keyed` command is left to the caller for now.
+
 ## Consequences
 
 Screens subscribe to views instead of re-fetching. Stock HTTP and AG-UI clients can reach a Server. Old apps stop connecting, as 0050 accepts.
