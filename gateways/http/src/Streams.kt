@@ -3,9 +3,11 @@ package kinuvo.gateways.http
 import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.WireError
 import kinuvo.protocol.WireErrorCode
+import kinuvo.protocol.runtime.Attachment
 import kinuvo.protocol.runtime.Credential
 import kinuvo.protocol.runtime.OperationRuntime
 import kinuvo.protocol.runtime.Outcome
+import kinuvo.protocol.runtime.ServerEvent
 import kinuvo.protocol.runtime.StreamEvents
 import kinuvo.protocol.runtime.StreamPosition
 import kinuvo.protocol.runtime.ViewEvent
@@ -46,8 +48,9 @@ internal class Connection(val stream: Stream, val resumed: Boolean, val replay: 
  * One SDK instance's event stream. Its views run whether or not a connection is attached, so a dropped connection replays from
  * [StreamLimits.buffer] events; one that fell further behind starts a new stream, and every view resets with a snapshot.
  */
-internal class Stream(val id: String, val credential: Credential, private val runtime: OperationRuntime, parent: CoroutineScope, private val limits: StreamLimits, private val ended: (Stream) -> Unit) {
+internal class Stream(val id: String, val credential: Credential, val events: Set<String>, private val runtime: OperationRuntime, private val parent: CoroutineScope, private val limits: StreamLimits, private val ended: (Stream) -> Unit) {
     private val lock = Mutex()
+    private var attachment: Attachment? = null
     private val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext[Job]))
     private val buffer = ArrayDeque<Sent>()
     private val views = HashMap<String, Pair<ViewRequest, Job>>()
@@ -62,6 +65,7 @@ internal class Stream(val id: String, val credential: Credential, private val ru
             runtime.awaitInvalid(credential)
             close(ProtocolJson.encodeToString(WireError.serializer(), Unauthenticated))
         }
+        if (events.isNotEmpty()) scope.launch { serveEvents() }
     }
 
     /** Attaches a connection that last saw [last], or a fresh one when null; null when the buffer no longer covers [last]. */
@@ -69,6 +73,7 @@ internal class Stream(val id: String, val credential: Credential, private val ru
         if (closed || last != null && (last > sequence.value || last < sequence.value - buffer.size)) return null
         expiry?.cancel()
         current?.end(null)
+        if (attachment == null) attachment = runtime.attach(credential)
         val replay = if (last != null) buffer.filter { it.sequence > last } else emptyList()
         views.keys.filter { id -> requests.none { it.id == id } }.forEach { views.remove(it)?.second?.cancel() }
         requests.filter { views[it.id]?.first != it }.forEach { request ->
@@ -86,7 +91,30 @@ internal class Stream(val id: String, val credential: Credential, private val ru
     /** Leaves the stream without a connection, ending it once [StreamLimits.retention] passes. */
     private fun detach() {
         current = null
+        release()
         expiry = scope.launch { delay(limits.retention); close(null) }
+    }
+
+    /** Ends presence's Connected signal for this stream; it runs in [parent], which outlives the stream. */
+    private fun release() {
+        val held = attachment ?: return
+        attachment = null
+        parent.launch { held.detach() }
+    }
+
+    /**
+     * Sends the event families the stream asked for. When the Server's flow fails, its holder fell behind, so the stream closes:
+     * the client's next connection starts a new stream and knows it missed events.
+     */
+    private suspend fun serveEvents() {
+        try {
+            (runtime.events(events, credential) as? Outcome.Ok)?.value?.collect { append(StreamEvents.Event, ProtocolJson.encodeToString(ServerEvent.serializer(), it)) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Falling behind ends the subscription; closing below makes the client start over.
+        }
+        close(null)
     }
 
     private suspend fun serve(request: ViewRequest) {
@@ -136,6 +164,7 @@ internal class Stream(val id: String, val credential: Credential, private val ru
             expiry?.cancel()
             current?.end(reason)
             current = null
+            release()
         }
         ended(this)
         scope.cancel()
@@ -149,12 +178,13 @@ internal class Streams(private val runtime: OperationRuntime, private val scope:
     operator fun get(id: String): Stream? = streams[id]
 
     /** Resumes the stream [position] names when it belongs to [credential] and its buffer covers the gap; otherwise opens a new one. */
-    suspend fun attach(credential: Credential, views: List<ViewRequest>, position: StreamPosition?): Connection {
-        if (position != null) streams[position.stream]?.takeIf { it.credential == credential }?.let { existing ->
+    suspend fun attach(credential: Credential, views: List<ViewRequest>, position: StreamPosition?, events: Set<String> = emptySet()): Connection {
+        // Events have no revisions to reset from, so asking for other families starts a new stream.
+        if (position != null) streams[position.stream]?.takeIf { it.credential == credential && it.events == events }?.let { existing ->
             existing.connect(views, position.sequence)?.let { return it }
             existing.close(null)
         }
-        val stream = Stream(ids(), credential, runtime, scope, limits) { streams.remove(it.id) }.also { streams[it.id] = it }
+        val stream = Stream(ids(), credential, events, runtime, scope, limits) { streams.remove(it.id) }.also { streams[it.id] = it }
         return requireNotNull(stream.connect(views, last = null))
     }
 

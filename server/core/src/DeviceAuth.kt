@@ -186,6 +186,9 @@ class DeviceAuth(private val now: () -> Instant) : PeerRegistry {
             tools = it.tools, management = it.management, expiresAt = it.expiresAt, push = it.push != null) }
     }
 
+    override fun deviceOf(token: String): String? =
+        snapshot.find(sha256(token))?.device?.id ?: lock.withLock { sessionDevices[token]?.id }
+
     override suspend fun revoke(id: String): Boolean {
         val device = command { store -> snapshot.device(id)?.also { store.revoke(id) } } ?: return false
         device.tailcatPhone?.let(::tailcatRevoke)

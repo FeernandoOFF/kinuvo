@@ -107,7 +107,17 @@ class ServerRuntime(
     private val services = assembly.services
     suspend fun persistExecutionAttachment(state: ExecutionState, data: AttachmentData): Attachment = assembly.persistExecutionAttachment(state, data)
     /** This Server through the gateway contract of `protocol/runtime`; its epoch changes with every runtime. */
-    val operations: OperationRuntime = KernelRuntime(routes, { services }, auth, Uuid.random().toString(), security.validationIntervalMillis.milliseconds) { Uuid.random().toString() }
+    private val gateway: GatewayClients = GatewayClients(object : GatewayHost {
+        override val auth get() = this@ServerRuntime.auth
+        override suspend fun setViewing(holder: SessionLog.Subscriber, sessionId: SessionId?) = harness.log.setViewing(holder, sessionId)
+        override val surfaces get() = harness.uiCatalogs
+        override fun connectedDevices() = this@ServerRuntime.connectedDevices()
+        override fun disconnect(id: String) = clients.block { it.filter { c -> c.deviceId == id } }.forEach { it.disconnect() }
+        override fun devicesChanged() = broadcast(Api.DevicesChanged, Unit)
+        override fun capabilitiesChanged() = changedCapabilities()
+        override suspend fun watchingChanged() { if (foregroundOnly && unwatched()) stopWaiting() }
+    })
+    val operations: OperationRuntime = KernelRuntime(routes, { services }, auth, gateway, Uuid.random().toString(), security.validationIntervalMillis.milliseconds) { Uuid.random().toString() }
     private val voiceCalls = LiveCallBridge(harness, assembly.voice, executions, assembly.execution, assembly.admin, assembly.dispatch, runs, keepAwake)
     private var scheduling = false
     private var started = false
@@ -146,7 +156,9 @@ class ServerRuntime(
 
     private val toolRegistration = Mutex()
 
-    private fun unwatched() = clients.block { it.none { c -> c.watching } }
+    private fun unwatched(): Boolean = clients.block { it.none { c -> c.watching } } && !gateway.watching
+
+    private fun connectedDevices(): Set<String> = clients.block { c -> c.mapNotNull { it.deviceId }.toSet() } + gateway.connectedDevices()
 
     suspend fun start(schedule: Boolean = false) = lifecycle.withLock {
         check(!closed) { "Server is closed" }
@@ -339,7 +351,7 @@ class ServerRuntime(
         }
 
         override fun pairedDevices(): List<PairedDeviceInfo> {
-            val connected = clients.block { c -> c.mapNotNull { it.deviceId }.toSet() }
+            val connected = connectedDevices()
             return authenticated(auth::paired).map { it.copy(connected = it.id in connected) }
         }
 
@@ -573,6 +585,7 @@ class ServerRuntime(
         val text = frame(type, payload)
         val managementOnly = type.name in setOf(Api.ExecutionCatalogChanged.name, Api.ScreensChanged.name, Api.BrowserChanged.name, Api.ComputersChanged.name)
         clients.block { it.toList() }.filter { !managementOnly || it.management }.forEach { it.offer(text) }
+        gateway.publish(text.event, text.payload, managementOnly)
     }
 
     private fun <T> frame(type: EventStream<T>, payload: T): Frame.Event = Frame.Event(type.name, ProtocolJson.encodeToJsonElement(type.payload, payload), seq.incrementAndFetch())

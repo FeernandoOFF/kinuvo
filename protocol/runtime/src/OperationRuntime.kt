@@ -5,12 +5,18 @@ import kinuvo.protocol.operation.Capability
 import kinuvo.protocol.operation.OperationDescriptor
 import kotlin.jvm.JvmInline
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.serialization.json.JsonElement
 
 /** A caller's credential as the gateway received it, such as a bearer token. Only the Server reads it. */
 @JvmInline
 value class Credential(val value: String) {
     override fun toString() = "Credential(…)"
+}
+
+/** A held [OperationRuntime.attach]; [detach] releases it, once. */
+fun interface Attachment {
+    suspend fun detach()
 }
 
 /** What invoking an operation gave: its encoded result or a [WireError]. */
@@ -52,6 +58,18 @@ interface OperationRuntime {
      * never completes on its own; it fails if the view can no longer be served.
      */
     suspend fun open(operation: String, params: JsonElement, credential: Credential): Outcome<Flow<ViewUpdate>>
+
+    /**
+     * The Server's events among [names] that [credential] may receive, as they happen. Names this Server lacks are ignored. The flow
+     * fails when its holder fell behind, so a stream that misses events starts over instead of skipping them.
+     */
+    suspend fun events(names: Set<String>, credential: Credential): Outcome<Flow<ServerEvent>> = Outcome.Ok(emptyFlow())
+
+    /**
+     * Marks [credential]'s SDK instance connected, presence's first signal, until the returned [Attachment] detaches. A stream holds
+     * one while a connection is attached.
+     */
+    suspend fun attach(credential: Credential): Attachment = Attachment {}
 
     /** Returns once [credential] is revoked, expires, is rotated or loses a capability; immediately when it is already invalid. */
     suspend fun awaitInvalid(credential: Credential)

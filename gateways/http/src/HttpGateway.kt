@@ -44,6 +44,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.readByteArray
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.SetSerializer
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.JsonObject
 
 /**
@@ -109,7 +111,11 @@ fun Route.httpGateway(admit: suspend ApplicationCall.() -> Boolean = { true }, g
                 ?: return@get call.fail(WireError(WireErrorCode.InvalidParams, "Invalid views"))
         }.orEmpty()
         if (views.size > gateway.streams.limits.views || views.map { it.id }.toSet().size != views.size) return@get call.fail(WireError(WireErrorCode.InvalidParams, "Invalid views"))
-        val connection = gateway.streams.attach(credential, views, StreamPosition.parse(call.request.header(HttpHeaders.LastEventID)))
+        val events = call.request.queryParameters[StreamEvents.EventsParameter]?.let {
+            runCatching { ProtocolJson.decodeFromString(SetSerializer(String.serializer()), it) }.getOrNull()?.takeIf { names -> names.size <= MAX_EVENTS }
+                ?: return@get call.fail(WireError(WireErrorCode.InvalidParams, "Invalid events"))
+        }.orEmpty()
+        val connection = gateway.streams.attach(credential, views, StreamPosition.parse(call.request.header(HttpHeaders.LastEventID)), events)
         call.response.header(HttpHeaders.CacheControl, "no-store")
         call.respondBytesWriter(ContentType.Text.EventStream) {
             try { connection.write(this, gateway.runtime.epoch, gateway.heartbeat) } finally { gateway.streams.detach(connection) }
@@ -187,5 +193,6 @@ fun status(code: String): HttpStatusCode = when (code) {
 }
 
 internal val Unauthenticated = WireError(WireErrorCode.Unauthenticated, "Invalid or expired Device credential")
+private const val MAX_EVENTS = 64
 private const val MAX_BODY = 15L * 1024 * 1024
 private val STOP_GRACE = 1.seconds
