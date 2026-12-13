@@ -15,6 +15,8 @@ Refines the plugin part of [ADR 0050](0050-target-architecture.md), replacing ar
 
 **Contributions.** Tools with declared Risk, operations (descriptors, named after the plugin), model providers, harness adapters, triggers, a settings schema, and UI surfaces.
 
+A configurable provider the Server picks in its own settings (web search, notifications and similar services) is contributed as `Contribution.Service(kind, id, name)`. It is not a catalog operation: clients reach it only through the kernel's own operations for that kind (for example the service settings and test operations), which send it plugin messages.
+
 **Ports** are the only way into the kernel: Sessions (submit, create), log reads in scope, own storage, named secrets, allow-listed HTTP, events, `Models`, timers, confined files, attachment staging, and Browser and Live voice access. The lifecycle covers activation, per-Agent release and shutdown. Each exists before the callers that need it move.
 
 **Installations.** A manifest declares:
@@ -75,6 +77,7 @@ The kernel loses most feature code. WASM plugins run alike wherever Chasm runs. 
 ## Migration
 
 1. **Format 2 and in-process tier.** Ports for what plugins use today, including confined files, attachments, Browser, Live voice and per-Agent release. Move today's plugins onto it a few per PR, and delete each `ServerPlugin` member after its last user moves.
+   Still open from this step: the forced-CBOR test mode, and HTTP calls that return a pending handle, can be cancelled and settle with a terminal outcome.
 2. **Grants and settings.** Installation instances, approval, intersection enforcement, the native settings renderer.
 3. **Storage and events.** The storage port (0052 step 7), durable and live events, `sessions`, `log`, `timers`.
 4. **First slice.** Board and Tasks, end to end.
