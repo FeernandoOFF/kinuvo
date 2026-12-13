@@ -63,15 +63,18 @@ class InteractionSets(private val log: SessionLog, dispatcher: CoroutineDispatch
         return scope.async { releaseAll(batch, answer.requestId) }.await()
     }
 
-    /** Validates and claims the complete set under the same lock as single answers, timeouts and Stop. */
+    /** Validates outside the interaction lock, then claims only if the complete set is unchanged. */
     suspend fun respondBatch(session: SessionId, answers: List<RespondParams>, validate: suspend (List<PendingInteraction>) -> Unit, release: suspend (RespondParams) -> Boolean): Boolean {
+        val ids = answers.map { it.requestId }
+        fun eligible(open: List<PendingInteraction>) = ids.isNotEmpty() && ids.size == ids.toSet().size &&
+            ids.toSet() == open.map { it.id }.toSet() && ids.none { it in staged || it in stopped[session].orEmpty() }
+        val open = lock.withLock { unclaimed(session).takeIf(::eligible) } ?: return false
+        // Broker callbacks take this lock; never take a broker lock while holding it.
+        validate(open)
         val batch = withContext(NonCancellable) {
             lock.withLock {
-                val open = unclaimed(session)
-                val ids = answers.map { it.requestId }
-                if (ids.isEmpty() || ids.size != ids.toSet().size || ids.toSet() != open.map { it.id }.toSet() ||
-                    ids.any { it in staged || it in stopped[session].orEmpty() }) return@withLock null
-                validate(open)
+                val current = unclaimed(session)
+                if (current != open || !eligible(current)) return@withLock null
                 answers.map { Staged(it, release) }.also { batch ->
                     batch.forEach { claimed[it.answer.requestId] = session }
                 }
