@@ -18,7 +18,10 @@ import kinuvo.harness.ToolSpec
 import kinuvo.harness.ToolTurn
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.model.ModelInfo
+import kinuvo.harness.SCREENSHOT_PREFIX
 import kinuvo.protocol.session.AgentEvent
+import kinuvo.protocol.session.Attachment
+import kinuvo.protocol.session.ToolCallId
 import kinuvo.protocol.session.RunId
 import kinuvo.protocol.session.SessionEntry
 import kinuvo.protocol.session.SessionId
@@ -161,6 +164,24 @@ val ChatLoopTest by testSuite(testConfig = TestConfig.testScope(true)) {
             assertEquals("Let me\n\n[interrupted]", store.log.filterIsInstance<SessionEntry.AssistantMessage>().single().text)
             assertEquals(listOf(false), store.log.filterIsInstance<SessionEntry.Measurement>().map { it.metrics.success })
         }
+    }
+
+    test("images a text-only model is not sent don't count towards Compaction") {
+        val store = MemoryStore()
+        store.log += SessionEntry.UserMessage("look at the screen")
+        repeat(3) { n ->
+            store.log += SessionEntry.ToolCall(ToolCallId("shot-$n"), "read", "{}")
+            store.log += SessionEntry.ToolResult(ToolCallId("shot-$n"), "read", "Screen $n", attachments = listOf(Attachment("shot-$n", "${SCREENSHOT_PREFIX}$n.png", "image/png", 100)))
+        }
+        store.log += SessionEntry.AssistantMessage("Seen")
+        val textOnly = scriptedModel { _, _ -> error("The loop must use its ModelClient") }.copy(attachments = null)
+        val small = agent.copy(config = agent.config.copy(compactAtTokens = 2_000))
+        val client = ScriptedClient({ flowOf(ModelEvent.TextDelta("Fine"), stop()) })
+        val events = AgentRun(small, store, textOnly, Tools(::ok), Tools(::ok), fixedSources(), client = client).run(session, "go", runId = RunId("run")).toList()
+
+        assertIs<AgentEvent.RunFinished>(events.last())
+        assertEquals(1, client.requests.size)
+        assertTrue(store.log.none { it is SessionEntry.Compaction })
     }
 
     test("each request's usage is measured once, with its provider and model") {

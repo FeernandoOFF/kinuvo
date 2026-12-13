@@ -216,8 +216,9 @@ internal class RunSession(
     }
 
     private suspend fun estimate(request: ChatRequest): Int {
-        val history = request.history
-        val size = model.estimateTokens?.invoke(messages.request(request.instructions, history), tools) ?: history.estimatedTokens(request.instructions, tools)
+        // What the provider is sent: e.g. tool-result images are dropped for a model without an attachment reader.
+        val prompt = messages.request(request.instructions, request.history)
+        val size = model.estimateTokens?.invoke(prompt, tools) ?: messages.estimatedEntries(prompt.messages).estimatedTokens(request.instructions, tools)
         logger.debug { diagnostics(request.items.map { it.original }, size) }
         return size
     }
