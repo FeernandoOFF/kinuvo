@@ -86,9 +86,8 @@ internal class AgUiRun(private val runtime: OperationRuntime, private val creden
                 .onFailure { return Result.failure(it) }
             return Result.success(AgUiPlan.Follow(null))
         }
-        if (open.isNotEmpty()) return refused(WireErrorCode.Conflict, "Answer the open interrupts with resume: ${open.keys}")
         val text = userText() ?: return refused(WireErrorCode.InvalidParams, "The last message must be the new user message, as text")
-        val sent = call(ChatOperations.Send, SendParams(agent, session, text, submissionId = input.runId, delivery = SendDelivery.QueueIfBusy)).getOrElse { return Result.failure(it) }
+        val sent = call(ChatOperations.Send, SendParams(agent, session, text, submissionId = input.runId, delivery = SendDelivery.QueueIfBusy, requireNoInterrupts = true)).getOrElse { return Result.failure(it) }
         if (sent.queued) return Result.success(AgUiPlan.Contentless)
         // A second snapshot is an ordered cutoff after admission, including an already completed retry.
         call(SessionOperations.Subscribe, SubscribeParams(agent, session, limit = 1)).onFailure { return Result.failure(it) }

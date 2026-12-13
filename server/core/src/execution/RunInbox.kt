@@ -146,7 +146,7 @@ class RunInbox<T, W>(private val journal: InboxJournal) {
      * Runs [change] on [session]'s box and journals the record if it changed, outside [lock]. A failed write puts the
      * journalled state back and throws. No-op once the Session is deleted.
      */
-    private suspend fun <R> change(agent: AgentId?, session: SessionId, create: Boolean = true, change: Box<T, W>.() -> R): R? = writing.withLock {
+    private suspend fun <R> change(agent: AgentId?, session: SessionId, create: Boolean = true, commit: (suspend (suspend () -> Unit) -> Unit)? = null, change: Box<T, W>.() -> R): R? = writing.withLock {
         val (box, result, write, undo) = lock.withLock {
             if (session in deleted) return@withLock null
             val box = (if (create) box(agent, session) else boxes[session]) ?: return@withLock null
@@ -156,7 +156,8 @@ class RunInbox<T, W>(private val journal: InboxJournal) {
             Step(box, result, record, undo)
         } ?: return@withLock null
         if (write != null) try {
-            if (write.empty) journal.delete(write.agentId, session) else journal.save(write)
+            val save: suspend () -> Unit = { if (write.empty) journal.delete(write.agentId, session) else journal.save(write) }
+            if (commit == null) save() else commit(save)
         } catch (e: Exception) {
             lock.withLock { undo(); if (box.idle && boxes[session] === box) boxes.remove(session) }
             throw e
@@ -213,9 +214,9 @@ class RunInbox<T, W>(private val journal: InboxJournal) {
     fun sessions(): List<SessionId> = lock.withLock { boxes.filterValues { it.queued.isNotEmpty() || it.wake != null }.keys.toList() }
 
     /** Queues [item]; if its journal write fails nothing is queued and this throws, so a client may send it again. */
-    suspend fun enqueue(agent: AgentId, session: SessionId, item: Queued<T>) {
+    suspend fun enqueue(agent: AgentId, session: SessionId, item: Queued<T>, commit: (suspend (suspend () -> Unit) -> Unit)? = null) {
         check(lock.withLock { session !in failed }) { "This Session's queue couldn't be restored after a restart; send it as a new turn instead" }
-        change(agent, session) { queued += item }
+        change(agent, session, commit = commit) { queued += item }
     }
 
     /** Puts [items] back at the front, in order, e.g. steering a run never took. */

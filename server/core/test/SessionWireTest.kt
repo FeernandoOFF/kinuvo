@@ -112,7 +112,7 @@ val SessionWireTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val interrupt = assertIs<RunOutcome.Interrupted>(assertIs<AgUiEvent.RunFinished>(tape.runEvents.last()).outcome)
                 assertEquals("tool_call", interrupt.interrupts.single().reason)
                 val parked = Tape().also { log.subscribe(agent, id, null, 100, it) }
-                assertTrue(parked.snapshot.run.isEmpty())
+                assertEquals(tape.runEvents, parked.snapshot.run.thread())
                 assertEquals(listOf(approval()), parked.snapshot.state.pending)
                 assertEquals(SessionStatus.Waiting, log.status(id))
 

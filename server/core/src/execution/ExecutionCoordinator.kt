@@ -162,9 +162,9 @@ class ExecutionCoordinator(
         recovery.save(record)
         lock.withLock { records[record.sessionId] = record }
     }
-    private suspend fun mutate(id: SessionId, change: (ExecutionRecovery) -> ExecutionRecovery): ExecutionRecovery = journal.withLock {
+    private suspend fun mutate(id: SessionId, commit: suspend (suspend () -> Unit) -> Unit = { it() }, change: (ExecutionRecovery) -> ExecutionRecovery): ExecutionRecovery = journal.withLock {
         val next = change(lock.withLock { records.getValue(id) })
-        recovery.save(next)
+        commit { recovery.save(next) }
         lock.withLock { records[id] = next }
         next
     }
@@ -358,6 +358,7 @@ class ExecutionCoordinator(
         kind: Runs.Kind = if (report != null) Runs.Kind.Wake else Runs.Kind.User,
         onRejected: suspend (ExecutionRejected) -> Unit = {},
         onStopped: suspend () -> Unit = {},
+        commit: suspend (SendResult, suspend () -> Unit) -> Unit = { _, write -> write() },
     ): SendResult {
         require(p.delivery == SendDelivery.Turn) { "This external harness does not support Queue or Steer" }
         require(p.text.isNotBlank() || p.attachments.isNotEmpty())
@@ -401,7 +402,7 @@ class ExecutionCoordinator(
             withContext(NonCancellable) {
                 lock.withLock { turn.runId = runId }
                 val batch = listOf(SessionEntry.RunStarted(runId, kind.name.lowercase(), r.connection.id, nativeRef = r.externalSessionId), input)
-                mutate(id) { current -> current.copy(submissions = current.submissions + (submission to null), admission = batch) }
+                mutate(id, commit = { write -> commit(SendResult(id, RunId(submission), p.text), write) }) { current -> current.copy(submissions = current.submissions + (submission to null), admission = batch) }
                 log.appendAll(p.agentId, id, batch)
                 mutate(id) { it.copy(admission = emptyList()) }
                 handoff?.takeIf { it.text.isNotEmpty() }?.let { h -> log.appendAll(p.agentId, id, listOf(SessionEntry.ContextHandoff("handoff:$submission", r.connection.id, r.connection.name,

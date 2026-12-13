@@ -6,9 +6,9 @@ import kinuvo.protocol.surface.SurfaceAction
 import kinuvo.protocol.agent.AgentId
 import kotlinx.serialization.Serializable
 
-/** [voice] marks [text] as transcribed from voice chat. */
+/** [voice] marks [text] as transcribed from voice chat; [requireNoInterrupts] checks open interrupts only for new submissions. */
 @Serializable
-data class SendParams(val agentId: AgentId, val sessionId: SessionId? = null, val text: String, val attachments: List<String> = emptyList(), val voice: Boolean = false, val submissionId: String? = null, val action: SurfaceAction? = null, val delivery: SendDelivery = SendDelivery.Turn, val discovery: Boolean = false)
+data class SendParams(val agentId: AgentId, val sessionId: SessionId? = null, val text: String, val attachments: List<String> = emptyList(), val voice: Boolean = false, val submissionId: String? = null, val action: SurfaceAction? = null, val delivery: SendDelivery = SendDelivery.Turn, val discovery: Boolean = false, val requireNoInterrupts: Boolean = false)
 
 /** [QueueIfBusy] starts a turn or queues it at admission, without steering. */
 @Serializable

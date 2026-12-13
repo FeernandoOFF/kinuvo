@@ -9,6 +9,8 @@ import de.infix.testBalloon.framework.core.testSuite
 import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.WireErrorCode
 import kinuvo.protocol.agent.AgentId
+import kinuvo.protocol.execution.ExecutionOperations
+import kinuvo.protocol.execution.ExecutionRef
 import kinuvo.protocol.runtime.Credential
 import kinuvo.protocol.runtime.Outcome
 import kotlinx.serialization.json.JsonElement
@@ -25,6 +27,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withTimeout
 import kotlinx.io.files.Path
 import java.nio.file.Files
+import kotlin.io.path.deleteRecursively
+import kotlin.io.path.ExperimentalPathApi
 import kotlin.test.*
 
 private val receiptAgent = AgentId("work")
@@ -74,6 +78,52 @@ val SubmissionReceiptsTest by testSuite(testConfig = TestConfig.testScope(false)
             val before = third.harness.store.entries(receiptAgent, session)
             assertEquals(original, third.sendReceipt(params))
             assertEquals(before, third.harness.store.entries(receiptAgent, session))
+        }
+    }
+
+    for (external in listOf(false, true)) for (queue in listOf(false, true)) {
+        test("a disk crash between ${if (queue) "queue" else "start"} admission and receipt rolls back for ${if (external) "external" else "built in"} runs") {
+            val directory = Files.createTempDirectory("kinuvo-receipt-crash")
+            val home = Path(directory.toString())
+            val fake = FakeHarness { reply("done") }
+            try {
+                val first = TestServer.start(home = home, diskDatabase = true, harnesses = if (external) listOf(fake) else emptyList(),
+                    scenario = { if (external) externalAgent(fake, "work") else agent("work") })
+                val session = first.startSession(receiptAgent).id
+                val params = SendParams(receiptAgent, session, "hello", submissionId = "crash", delivery = if (queue) SendDelivery.Queue else SendDelivery.QueueIfBusy)
+                var reachedWrite = false
+                first.harness.submissionReceipts.admissionWritten = { reachedWrite = true; throw RuntimeException("simulated crash before receipt") }
+                try {
+                    val failure = assertIs<Outcome.Failed>(first.submit(params))
+                    assertEquals(WireErrorCode.Internal, failure.error.code)
+                    assertTrue(reachedWrite)
+                    assertNull(first.harness.database!!.submissions.get(session.value, "crash", System.currentTimeMillis()))
+                } finally {
+                    first.harness.submissionReceipts.admissionWritten = {}
+                    first.stop()
+                }
+                TestServer.start(home = home, diskDatabase = true, harnesses = if (external) listOf(fake) else emptyList(),
+                    scenario = { if (external) externalAgent(fake, "work") }, script = { on("hello") { reply("done") } }).use { restarted ->
+                    assertTrue(restarted.harness.store.entries(receiptAgent, session).filterIsInstance<SessionEntry.UserMessage>().none { it.submissionId == "crash" })
+                    if (external) assertIs<Outcome.Ok<JsonElement>>(restarted.runtime.operations.invoke(ExecutionOperations.Resume.name,
+                        ProtocolJson.encodeToJsonElement(ExecutionRef.serializer(), ExecutionRef(session.value)), Credential(restarted.auth.sessionToken())))
+                    val completed = CompletableDeferred<Unit>()
+                    restarted.harness.log.onEvent { _, id, event -> if (id == session && event is AgentEvent.RunFinished) completed.complete(Unit) }
+                    val result = restarted.sendReceipt(params)
+                    assertEquals(queue, result.queued)
+                    assertEquals(result, restarted.sendReceipt(params))
+                    assertNotNull(restarted.harness.database!!.submissions.get(session.value, "crash", System.currentTimeMillis()))
+                    withTimeout(5_000) { completed.await() }
+                    assertEquals(1, restarted.harness.store.entries(receiptAgent, session).filterIsInstance<SessionEntry.UserMessage>().count { it.submissionId == "crash" })
+                }
+                TestServer.start(home = home, diskDatabase = true, harnesses = if (external) listOf(fake) else emptyList(),
+                    scenario = { if (external) externalAgent(fake, "work") }).use { restarted ->
+                    assertEquals(queue, restarted.sendReceipt(params).queued)
+                    assertEquals(1, restarted.harness.store.entries(receiptAgent, session).filterIsInstance<SessionEntry.UserMessage>().count { it.submissionId == "crash" })
+                }
+            } finally {
+                @OptIn(ExperimentalPathApi::class) directory.deleteRecursively()
+            }
         }
     }
 

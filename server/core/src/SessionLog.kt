@@ -25,6 +25,7 @@ import kinuvo.protocol.session.SessionSnapshot
 import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.agui.AgUiEvent
 import kinuvo.protocol.agui.AgUiOutput
+import kinuvo.protocol.agui.RunOutcome
 import kinuvo.protocol.agui.AgUiRunTranslator
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.session.SessionId
@@ -286,9 +287,13 @@ class SessionLog(
         metadata(agentId, sessionId, listOf(stamped))
     }
 
-    override suspend fun appendAll(agentId: AgentId, sessionId: SessionId, entries: List<SessionEntry>): List<SessionEntry> = lock.withLock {
+    override suspend fun appendAll(agentId: AgentId, sessionId: SessionId, entries: List<SessionEntry>): List<SessionEntry> =
+        appendCommitted(agentId, sessionId, entries) { it() }
+
+    internal suspend fun appendCommitted(agentId: AgentId, sessionId: SessionId, entries: List<SessionEntry>, commit: suspend (suspend () -> Unit) -> Unit): List<SessionEntry> = lock.withLock {
         val seq = count(agentId, sessionId)
-        val added = store.appendAll(agentId, sessionId, entries.map { it.withWrittenAt(it.writtenAt ?: clock()) })
+        var added = emptyList<SessionEntry>()
+        commit { added = store.appendAll(agentId, sessionId, entries.map { it.withWrittenAt(it.writtenAt ?: clock()) }) }
         added.forEachIndexed { index, entry -> saved(agentId, sessionId, seq + index, entry) }
         metadata(agentId, sessionId, added)
         added
@@ -459,7 +464,7 @@ class SessionLog(
         if (after != null && from != after) logger.info { "session.resync session=${sessionId.value} after=$after entries=${entries.size} from=$from" }
         val children = entries.filterIsInstance<SessionEntry.Notice>().mapNotNull { it.currentChild?.forClient() }.associateBy { it.sessionId }
         val state = (live[sessionId] ?: LiveState()).let { it.copy(children = children + it.children) }.forSnapshot()
-        val run = if (translators[sessionId]?.active == true) runEvents[sessionId].orEmpty().toList() else emptyList()
+        val run = runEvents[sessionId].orEmpty().toList()
         val page = entries.drop(from).map { it.forClient() }
         var size = 0
         val inline = page.takeWhile { size += ProtocolJson.encodeToString(SessionEntry.serializer(), it).encodeToByteArray().size; size <= snapshotEntryBytes }
@@ -506,10 +511,11 @@ class SessionLog(
         val buffer = runEvents.getOrPut(sessionId) { mutableListOf() }
         for (output in translators.getOrPut(sessionId) { AgUiRunTranslator(sessionId) }.on(event)) when (output) {
             is AgUiOutput.Run -> {
-                if (output.event is AgUiEvent.RunStarted) buffer.clear()
-                buffer += output.event
-                deliver(SessionUpdate(agentId, sessionId, SessionChange.Run(output.event)))
-                if (output.event is AgUiEvent.RunFinished || output.event is AgUiEvent.RunError) buffer.clear()
+                val emitted = output.event
+                if (emitted is AgUiEvent.RunStarted) buffer.clear()
+                buffer += emitted
+                deliver(SessionUpdate(agentId, sessionId, SessionChange.Run(emitted)))
+                if (emitted is AgUiEvent.RunFinished && emitted.outcome !is RunOutcome.Interrupted || emitted is AgUiEvent.RunError) buffer.clear()
             }
             is AgUiOutput.Item -> {
                 val item = output.event
@@ -517,6 +523,8 @@ class SessionLog(
                     deliver(SessionUpdate(agentId, sessionId, SessionChange.Item(item)))
             }
         }
+        if (event is AgentEvent.RunFinished || event is AgentEvent.RunError || event is AgentEvent.Idle ||
+            event is AgentEvent.ExecutionPhaseChanged && event.phase in setOf(ExecutionPhase.Idle, ExecutionPhase.Lost)) buffer.clear()
     }
 
     suspend fun unsubscribe(sessionId: SessionId, subscriber: Subscriber) = lock.withLock {

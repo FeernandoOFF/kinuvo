@@ -73,7 +73,7 @@ class TestServer private constructor(
     val harnesses: List<FakeHarness>,
     val prompts: PromptLog,
     private val temporary: TemporaryDirectories,
-    /** The in-memory database of a fresh home, kept open until [stop] so late writes after the runtime closed still land. */
+    /** Kept open until [stop] so late writes after the runtime closed still land. */
     private val database: KinuvoDatabase? = null,
 ) : AutoCloseable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -167,7 +167,7 @@ class TestServer private constructor(
         /**
          * Starts a Server on a fresh temporary home (or [home]), seeded by [scenario] before it serves. [script] sets up the
          * model's answers, [plugins] adds what a test needs beyond the built-in tools, Tasks and Knowledge, and [harnesses]
-         * are the external harnesses the Server can run Agents on, once [scenario] registers them. With [schedule] the Server also
+         * are the external harnesses the Server can run Agents on, once [scenario] registers them. [diskDatabase] uses SQLite files across restarts. With [schedule] the Server also
          * runs Routines and Tasks; [prompts] records what the built-in harness is asked to run. [sources] replaces the real clock, ids and dispatchers (a virtual-time bundle makes timers deterministic); [modelDelayMillis] delays
          * every streamed frame, to widen a run's live window for tests of events while a run is still in progress.
          */
@@ -182,6 +182,7 @@ class TestServer private constructor(
             modelDelayMillis: Long = 0,
             recovery: (ExecutionRecoveryStore) -> ExecutionRecoveryStore = { it },
             sources: Sources = Sources.system(),
+            diskDatabase: Boolean = false,
         ): TestServer {
             val temporary = TemporaryDirectories()
             val directory = home ?: Path(temporary.create("kinuvo-test-server").toString())
@@ -190,7 +191,7 @@ class TestServer private constructor(
             val modelScript = ModelScript().apply(script)
             var database: KinuvoDatabase? = null
             val dependencies = ServerInstallation.assemble(files, plugins = plugins, modelSources = { plugins.filterIsInstance<FakeModels>().flatMap { it.modelSources } }, userHome = directory, sources = sources,
-                database = { path -> (if (home == null) memoryDatabase() else restartable.getOrPut(path.toString()) { memoryDatabase() }).also { database = it }.retained() })
+                database = { path -> (if (diskDatabase) KinuvoDatabase.open(path.toString(), Dispatchers.IO) else if (home == null) memoryDatabase() else restartable.getOrPut(path.toString()) { memoryDatabase() }).also { database = it }.retained() })
             val prompts = PromptLog()
             val models = { plugins.filterIsInstance<FakeModels>().flatMap { it.modelSources } }
             fun model(): AgentModel = modelScript.model.let { m -> if (modelDelayMillis <= 0) m else m.copy(executor = DelayedExecutor(m.executor, modelDelayMillis)) }
@@ -207,10 +208,10 @@ class TestServer private constructor(
                 withContext(sources.dispatchers.default) {
                     withTimeout(5_000) { while (registry.catalog().connections.any { it.readiness.reasonCode == "checking" }) delay(10) }
                 }
-                return TestServer(directory, harness, runtime, auth, modelScript, harnesses, prompts, temporary = temporary, database = database.takeIf { home == null })
+                return TestServer(directory, harness, runtime, auth, modelScript, harnesses, prompts, temporary = temporary, database = database.takeIf { home == null || diskDatabase })
             } catch (e: Throwable) {
                 try { harness.close() } catch (cleanup: Throwable) { e.addSuppressed(cleanup) }
-                try { database.takeIf { home == null }?.close() } catch (cleanup: Throwable) { e.addSuppressed(cleanup) }
+                try { database.takeIf { home == null || diskDatabase }?.close() } catch (cleanup: Throwable) { e.addSuppressed(cleanup) }
                 try { temporary.close() } catch (cleanup: Throwable) { e.addSuppressed(cleanup) }
                 throw e
             }

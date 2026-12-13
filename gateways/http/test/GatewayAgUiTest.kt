@@ -180,6 +180,13 @@ val GatewayAgUiTest by testSuite(testConfig = TestConfig.testScope(false)) {
             assertEquals("tool_call", interrupt.reason)
             assertEquals(first.filterIsInstance<AgUiEvent.ToolCallStart>().single().toolCallId, interrupt.toolCallId)
 
+            val retry = run(token, input(session, "run-1", "please deploy")).all()
+            assertEquals("run-1", (retry.first() as AgUiEvent.RunStarted).runId)
+            assertEquals(interrupt.id, assertIs<RunOutcome.Interrupted>((retry.last() as AgUiEvent.RunFinished).outcome).interrupts.single().id)
+            assertEquals(WireErrorCode.Conflict, run(token, input(session, "run-1", "different")).error?.code)
+            assertEquals(WireErrorCode.Conflict, run(token, input(session, "new", "please look")).error?.code)
+            assertEquals(1, server.harness.store.entries(work, session.id).filterIsInstance<SessionEntry.UserMessage>().size)
+
             val unknown = run(token, input(session, "run-2", resume = resume("not-open", buildJsonObject { put("decision", "allow_once") })))
             assertEquals(WireErrorCode.InvalidParams, unknown.error?.code, "every open interrupt, and only those, is answered")
             val malformed = run(token, input(session, "run-2", resume = resume(interrupt.id, buildJsonObject { put("decision", "maybe") })))
@@ -194,6 +201,25 @@ val GatewayAgUiTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
             val stale = run(token, input(session, "run-3", resume = resume(interrupt.id, null, status = "cancelled")))
             assertEquals(WireErrorCode.Conflict, stale.error?.code, "an interrupt answered already is no longer open")
+        }
+    }
+
+    test("a matching external retry streams an open question and a new submission conflicts") {
+        val fake = FakeHarness { askQuestions("Question", Question("q", "Continue?")); reply("done") }
+        gateway(start = { TestServer.start(harnesses = listOf(fake), scenario = { externalAgent(fake, "work") }) }) {
+            val token = server.pairDevice("client")
+            val session = server.startSession(work)
+            val body = input(session, "question-retry", "ask")
+            val original = run(token, body).all()
+            val interrupt = assertIs<RunOutcome.Interrupted>((original.last() as AgUiEvent.RunFinished).outcome).interrupts.single()
+            val retry = run(token, body).all()
+            assertEquals("question-retry", (retry.first() as AgUiEvent.RunStarted).runId)
+            assertEquals(interrupt.id, assertIs<RunOutcome.Interrupted>((retry.last() as AgUiEvent.RunFinished).outcome).interrupts.single().id)
+            assertEquals(WireErrorCode.Conflict, run(token, input(session, "new", "ask")).error?.code)
+            assertEquals(WireErrorCode.Conflict, run(token, input(session, "question-retry", "different")).error?.code)
+            assertEquals(1, server.harness.store.entries(work, session.id).filterIsInstance<SessionEntry.UserMessage>().size)
+            run(token, input(session, "answer", resume = resume(interrupt.id, buildJsonObject { put("q", "yes") }))).all()
+            assertEquals(2, run(token, body).all().size)
         }
     }
 

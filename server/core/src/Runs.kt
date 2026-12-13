@@ -110,6 +110,7 @@ class Runs(private val log: SessionLog, private val scope: CoroutineScope, priva
         queued: Boolean = false,
         kind: Kind = Kind.User,
         reserved: suspend () -> Unit = {},
+        commit: suspend (suspend () -> Unit) -> Unit = { it() },
         onEvent: suspend (AgentEvent) -> Unit = {},
         onDone: suspend (stopped: Boolean) -> Unit = {},
         onInterrupted: suspend (RunId) -> Unit = {},
@@ -164,7 +165,7 @@ class Runs(private val log: SessionLog, private val scope: CoroutineScope, priva
             val admitted = session != null && withContext(NonCancellable) {
                 if (active.block { reservation.cancelled }) return@withContext false
                 val model = log.storedSettings(agent.id, sessionId).model ?: agent.config.model
-                log.appendAll(agent.id, sessionId, listOf(SessionEntry.RunStarted(runId.value, kind.name.lowercase(), BUILT_IN_HARNESS.id, model = model)) + input.admission())
+                log.appendCommitted(agent.id, sessionId, listOf(SessionEntry.RunStarted(runId.value, kind.name.lowercase(), BUILT_IN_HARNESS.id, model = model)) + input.admission(), commit)
                 log.meterRun(sessionId)
                 true
             }

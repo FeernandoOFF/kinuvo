@@ -6,6 +6,8 @@ import androidx.room.Database
 import androidx.room.RoomDatabase
 import androidx.room.RoomDatabaseConstructor
 import androidx.room.migration.Migration
+import androidx.room.immediateTransaction
+import androidx.room.useWriterConnection
 import androidx.room.useReaderConnection
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import kotlin.coroutines.CoroutineContext
@@ -17,6 +19,8 @@ class KinuvoDatabase internal constructor(internal val room: KinuvoRoomDatabase,
     val executionBindings = ExecutionBindingStore(room)
     val ownership = OwnershipStore(room)
     val submissions = SubmissionReceiptStore(room)
+
+    suspend fun <T> transaction(block: suspend () -> T): T = room.useWriterConnection { it.immediateTransaction { block() } }
 
     var isOpen = true
         private set
