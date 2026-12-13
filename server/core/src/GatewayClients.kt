@@ -101,7 +101,7 @@ internal class GatewayClients(
     private val instances = HashMap<Instance, Presence>()
     private val streams = HashMap<Instance, Listener>()
     /** Each Device's elected stream: the one that last declared its tools with `device.tools`. */
-    private val elected = HashMap<String, Instance>()
+    private val elected = HashMap<String, Elected>()
     private val pending = HashMap<String, Pending>()
     private var generations = 0L
     private val changes = Mutex()
@@ -121,7 +121,8 @@ internal class GatewayClients(
     /** A Device's receiving stream at [generation], with the receivers it registered. */
     private class Election(val deviceId: String, val generation: Long, val tools: Set<DeviceToolKind>, val read: DeviceRead, val act: ComputerAct)
 
-    private class Pending(val instance: Instance, val generation: Long, val deadline: Long, val answer: CompletableDeferred<DeviceCallAnswer>)
+    private data class Elected(val instance: Instance, val generation: Long)
+    private class Pending(val instance: Instance, val deviceId: String, val generation: Long, val deadline: Long, val answer: CompletableDeferred<DeviceCallAnswer>)
 
     /** One stream's outbox, and the subscriber its Session subscriptions deliver to. */
     private inner class Listener(val instance: Instance, val names: Set<String>, val management: Boolean, val channel: Channel<ServerEvent>) : SessionLog.Subscriber {
@@ -218,7 +219,8 @@ internal class GatewayClients(
         val waiting = lock.withLock { pending[call] } ?: return Outcome.Failed(WireError(WireErrorCode.NotFound, "No pending Device call $call"))
         if (stream == null || waiting.instance != Instance(credential, stream))
             return Outcome.Failed(WireError(WireErrorCode.Forbidden, "Answer a Device call from the stream it was sent on"))
-        if (answer.generation != waiting.generation) return Outcome.Failed(WireError(WireErrorCode.Conflict, "The call belongs to another election"))
+        if (answer.generation != waiting.generation || !lock.withLock { current(waiting.deviceId, waiting.instance, waiting.generation) })
+            return Outcome.Failed(WireError(WireErrorCode.Conflict, "The call belongs to another election"))
         if (now() > waiting.deadline) return Outcome.Failed(WireError(WireErrorCode.Conflict, "The call is past its deadline"))
         if (!waiting.answer.complete(answer)) return Outcome.Failed(WireError(WireErrorCode.Conflict, "The call was already answered"))
         return Outcome.Ok(Unit)
@@ -228,13 +230,17 @@ internal class GatewayClients(
     fun pendingCalls(): Set<String> = lock.withLock { pending.keys.toSet() }
 
     /** The stream Device [deviceId] elected, for tests. */
-    fun electedStream(deviceId: String): String? = lock.withLock { elected[deviceId]?.stream }
+    fun electedStream(deviceId: String): String? = lock.withLock { elected[deviceId]?.instance?.stream }
+
+    /** Whether [instance] is attached and holds Device [deviceId]'s election at [generation]; call under [lock]. */
+    private fun current(deviceId: String, instance: Instance, generation: Long) = elected[deviceId] == Elected(instance, generation) && instance in instances
 
     /** Sends [operation] to [instance] and waits for its answer; fails when the stream ends, the deadline passes or the Device fails it. */
-    private suspend fun <P, R> call(instance: Instance, generation: Long, operation: DeviceCall<P, R, *>, params: P): R {
+    private suspend fun <P, R> call(instance: Instance, deviceId: String, generation: Long, operation: DeviceCall<P, R, *>, params: P): R {
         val id = ids()
-        val waiting = Pending(instance, generation, now() + callTimeout.inWholeMilliseconds, CompletableDeferred())
-        val listener = lock.withLock { streams[instance]?.also { pending[id] = waiting } } ?: error("Device disconnected")
+        val waiting = Pending(instance, deviceId, generation, now() + callTimeout.inWholeMilliseconds, CompletableDeferred())
+        // A receiver captured before a detach or re-election finds its election gone here, and nothing is sent.
+        val listener = lock.withLock { streams[instance]?.takeIf { current(deviceId, instance, generation) }?.also { pending[id] = waiting } } ?: error("Device disconnected")
         try {
             val call = RuntimeDeviceCall(id, operation.name, generation, waiting.deadline, ProtocolJson.encodeToJsonElement(operation.params, params))
             check(listener.send(ServerEvent(StreamEvents.DeviceCall, ProtocolJson.encodeToJsonElement(RuntimeDeviceCall.serializer(), call)))) { "Device disconnected" }
@@ -246,17 +252,21 @@ internal class GatewayClients(
         }
     }
 
-    private fun failCalls(instance: Instance) {
-        val failed = lock.withLock { pending.values.filter { it.instance == instance } }
-        failed.forEach { it.answer.completeExceptionally(IllegalStateException("Device disconnected")) }
+    private fun failCalls(instance: Instance) = lock.withLock {
+        pending.values.filter { it.instance == instance }.forEach { it.answer.completeExceptionally(IllegalStateException("Device disconnected")) }
     }
 
     /** Makes [instance] its Device's receiving stream for [tools], at a new generation; the stream it replaces stops receiving. */
     private suspend fun elect(instance: Instance, holder: Presence, deviceId: String, tools: Set<DeviceToolKind>) = change {
-        val (generation, previous) = lock.withLock { ++generations to elected.put(deviceId, instance) }
+        val (generation, previous) = lock.withLock {
+            val generation = ++generations
+            // Calls of every earlier election, this stream's own included, fail with it, so none can still be answered.
+            pending.values.filter { it.deviceId == deviceId }.forEach { it.answer.completeExceptionally(IllegalStateException("The Device elected another stream")) }
+            generation to elected.put(deviceId, Elected(instance, generation))?.instance
+        }
         if (previous != null && previous != instance) connected(previous)?.let(::unelect)
         holder.election?.let { host.disconnectDevice(it.deviceId, it.read, it.act) }
-        val election = Election(deviceId, generation, tools, { call(instance, generation, DeviceOperations.Read, it) }, { call(instance, generation, ComputerOperations.Act, it) })
+        val election = Election(deviceId, generation, tools, { call(instance, deviceId, generation, DeviceOperations.Read, it) }, { call(instance, deviceId, generation, ComputerOperations.Act, it) })
         holder.election = election
         if (connected(instance) === holder) register(election, holder) else unelect(holder)
         false
@@ -268,7 +278,7 @@ internal class GatewayClients(
     private fun unelect(holder: Presence) {
         val election = holder.election ?: return
         holder.election = null
-        val instance = lock.withLock { elected.entries.firstOrNull { it.key == election.deviceId && instances[it.value] === holder }?.also { elected.remove(it.key) }?.value }
+        val instance = lock.withLock { elected.entries.firstOrNull { it.key == election.deviceId && instances[it.value.instance] === holder }?.also { elected.remove(it.key) }?.value?.instance }
         host.disconnectDevice(election.deviceId, election.read, election.act)
         instance?.let(::failCalls)
     }
@@ -283,11 +293,11 @@ internal class GatewayClients(
         val holder = lock.withLock {
             val current = instances[instance]?.takeIf { expected == null || it === expected } ?: return false
             instances.remove(instance)
+            current.election?.let { if (elected[it.deviceId]?.instance == instance) elected.remove(it.deviceId) }
             host.surfaces.disconnect(current)
             current
         }
         if (holder.election != null) {
-            lock.withLock { if (elected[holder.election!!.deviceId] == instance) elected.remove(holder.election!!.deviceId) }
             host.disconnectDevice(holder.election!!.deviceId, holder.election!!.read, holder.election!!.act)
             holder.election = null
             failCalls(instance)

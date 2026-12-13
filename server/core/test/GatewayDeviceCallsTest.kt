@@ -34,6 +34,7 @@ import kotlinx.coroutines.flow.produceIn
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.currentTime
 import kotlinx.serialization.json.JsonPrimitive
 
 private val contacts = DeviceToolRequest(DeviceToolKind.Contacts, query = "Ada")
@@ -138,17 +139,49 @@ val GatewayDeviceCallsTest by testSuite(testConfig = TestConfig.testScope(true))
             val device = connectedPhone()
             val oldRead = device.read
             val reading = async { runCatching { oldRead(contacts) } }
-            device.nextCall()
+            val oldCall = device.nextCall()
             val other = Phone(device.clients, device.host, backgroundScope, "b")
             device.clients.attach(phone, "b")
             other.caller().setDeviceTools(setOf(DeviceToolKind.Contacts))
             assertEquals("b", device.clients.electedStream("phone"))
-            assertTrue(reading.await().isFailure)
+            runCurrent()
+            assertTrue(reading.isCompleted && reading.getCompleted().isFailure, "failed at once, not at its deadline")
+            assertEquals(0L, currentTime)
+            assertIs<Outcome.Failed>(device.answer(oldCall), "the old stream's late answer is refused")
             val newReading = async { other.read(contacts) }
             val call = other.nextCall()
             assertEquals(WireErrorCode.Forbidden, (device.answer(call) as Outcome.Failed).error.code, "the replaced stream can't answer")
             assertIs<Outcome.Ok<Unit>>(other.answer(call))
             assertEquals(found, newReading.await())
+        }
+    }
+
+    test("declaring the tools again on the same stream fails its earlier calls at once") {
+        with(testScope) {
+            val device = connectedPhone()
+            val reading = async { runCatching { device.read(contacts) } }
+            val oldCall = device.nextCall()
+            device.caller().setDeviceTools(setOf(DeviceToolKind.Contacts))
+            runCurrent()
+            assertTrue(reading.isCompleted && reading.getCompleted().isFailure)
+            assertEquals(0L, currentTime)
+            assertEquals(WireErrorCode.NotFound, (device.answer(oldCall) as Outcome.Failed).error.code)
+        }
+    }
+
+    test("a receiver captured before its stream detaches sends nothing after it") {
+        with(testScope) {
+            val host = RecordingHost()
+            val clients = GatewayClients(host, { 0L }, ids())
+            val device = Phone(clients, host, backgroundScope)
+            val attachment = clients.attach(phone, device.stream)
+            device.caller().setDeviceTools(setOf(DeviceToolKind.Contacts))
+            val captured = device.read
+            attachment.detach()
+            assertTrue(runCatching { captured(contacts) }.isFailure)
+            assertTrue(clients.pendingCalls().isEmpty())
+            runCurrent()
+            assertTrue(device.outbox.isEmpty, "the surviving stream received no call")
         }
     }
 
