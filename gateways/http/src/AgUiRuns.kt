@@ -17,7 +17,8 @@ import kinuvo.protocol.approval.ApprovalDecision
 import kinuvo.protocol.approval.InteractionAnswer
 import kinuvo.protocol.approval.InteractionId
 import kinuvo.protocol.approval.PendingInteraction
-import kinuvo.protocol.approval.RespondParams
+import kinuvo.protocol.approval.RespondBatchParams
+import kinuvo.protocol.approval.InteractionResponse
 import kinuvo.protocol.connection.PresenceParams
 import kinuvo.protocol.device.DeviceOperations
 import kinuvo.protocol.runtime.Credential
@@ -33,9 +34,15 @@ import kinuvo.protocol.session.SessionOperations
 import kinuvo.protocol.session.SessionUpdate
 import kinuvo.protocol.session.SubscribeParams
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.channels.ReceiveChannel
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -43,10 +50,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonPrimitive
 
 /** What an accepted AG-UI run request streams back. */
 internal sealed interface AgUiPlan {
@@ -59,10 +63,10 @@ internal sealed interface AgUiPlan {
 /**
  * One AG-UI run request on a Session, through [runtime] alone: a private stream subscribes to the Session, then the new user message
  * is sent, or the interrupts named in `resume` are answered, and the Session's AG-UI events of that run are streamed back. The run is
- * reported under the client's run id when [adopted], otherwise under its Kinuvo id, or [minted] when it has none.
+ * reported under its admitted id, including the translator's continuation suffix.
  */
 internal class AgUiRun(private val runtime: OperationRuntime, private val credential: Credential, private val agent: AgentId,
-    private val session: SessionId, val stream: String, private val input: RunAgentInput, private val adopted: Boolean, private val minted: String) {
+    private val session: SessionId, val stream: String, private val input: RunAgentInput) {
 
     /** Subscribes on [stream], whose updates arrive in [updates], then starts the run; a refusal is the error to answer with. */
     suspend fun start(updates: ReceiveChannel<SessionUpdate>): Result<AgUiPlan> {
@@ -76,22 +80,38 @@ internal class AgUiRun(private val runtime: OperationRuntime, private val creden
             val named = input.resume.map { it.interruptId }
             if (named.toSet() != open.keys || named.size != open.size) return refused(WireErrorCode.InvalidParams, "Answer every open interrupt once: ${open.keys}")
             val answers = input.resume.map { entry -> entry to (answer(open.getValue(entry.interruptId), entry) ?: return refused(WireErrorCode.InvalidParams, "Invalid answer to ${entry.interruptId}")) }
-            for ((entry, answer) in answers) call(SessionOperations.Respond, RespondParams(session, InteractionId(entry.interruptId), answer)).onFailure { return Result.failure(it) }
+            call(SessionOperations.RespondBatch, RespondBatchParams(session, answers.map { (entry, answer) -> InteractionResponse(InteractionId(entry.interruptId), answer) }))
+                .onFailure { return Result.failure(it) }
             return Result.success(AgUiPlan.Follow(null))
         }
         if (open.isNotEmpty()) return refused(WireErrorCode.Conflict, "Answer the open interrupts with resume: ${open.keys}")
         val text = userText() ?: return refused(WireErrorCode.InvalidParams, "The last message must be the new user message, as text")
-        val delivery = if (state.running) SendDelivery.Queue else SendDelivery.Turn
-        val sent = call(ChatOperations.Send, SendParams(agent, session, text, submissionId = input.runId, delivery = delivery)).getOrElse { return Result.failure(it) }
-        return Result.success(if (delivery == SendDelivery.Queue) AgUiPlan.Contentless else AgUiPlan.Follow(sent.runId.value))
+        val sent = call(ChatOperations.Send, SendParams(agent, session, text, submissionId = input.runId, delivery = SendDelivery.QueueIfBusy)).getOrElse { return Result.failure(it) }
+        return Result.success(if (sent.queued) AgUiPlan.Contentless else AgUiPlan.Follow(sent.runId.value))
     }
 
     /** Writes [plan]'s events to [out] as AG-UI SSE, until its run ends; a comment every [heartbeat] keeps the connection alive. */
-    suspend fun write(plan: AgUiPlan, updates: ReceiveChannel<SessionUpdate>, out: ByteWriteChannel, heartbeat: Duration) {
-        suspend fun emit(event: AgUiEvent) = out.event(event.relabel())
+    suspend fun write(plan: AgUiPlan, updates: ReceiveChannel<SessionUpdate>, out: ByteWriteChannel, heartbeat: Duration, invalid: Deferred<Unit>) = coroutineScope {
+        val writer = async { writeEvents(plan, updates, out, heartbeat, invalid) }
+        try {
+            select {
+                invalid.onAwait {
+                    writer.cancelAndJoin()
+                    withTimeout(1.seconds) { out.event(AgUiEvent.RunError("Invalid or expired Device credential", WireErrorCode.Unauthenticated)) }
+                }
+                writer.onAwait {}
+            }
+        } finally { writer.cancel() }
+    }
+
+    private suspend fun writeEvents(plan: AgUiPlan, updates: ReceiveChannel<SessionUpdate>, out: ByteWriteChannel, heartbeat: Duration, invalid: Deferred<Unit>) {
+        suspend fun emit(event: AgUiEvent) {
+            if (invalid.isCompleted || runtime.capabilities(credential) == null) awaitCancellation()
+            out.event(event)
+        }
         suspend fun alone(end: AgUiEvent) {
-            emit(AgUiEvent.RunStarted(input.threadId, reported(null)))
-            emit(if (end is AgUiEvent.RunFinished) end.copy(runId = reported(null)) else end)
+            emit(AgUiEvent.RunStarted(input.threadId, input.runId))
+            emit(if (end is AgUiEvent.RunFinished) end.copy(runId = input.runId) else end)
         }
         if (plan is AgUiPlan.Contentless) return alone(AgUiEvent.RunFinished(input.threadId, "", RunOutcome.Success()))
         val runId = (plan as AgUiPlan.Follow).runId
@@ -130,23 +150,16 @@ internal class AgUiRun(private val runtime: OperationRuntime, private val creden
         }
     }
 
-    private fun reported(real: String?) = if (adopted) input.runId else real ?: minted
-
-    /** The followed run under its reported id; a RUN_STARTED that renames it keeps the Kinuvo id in its metadata. */
-    private fun AgUiEvent.relabel(): AgUiEvent = when (this) {
-        is AgUiEvent.RunStarted -> if (reported(runId) == runId) this
-            else copy(runId = reported(runId), metadata = buildJsonObject { put("kinuvo", buildJsonObject { put("runId", runId) }) })
-        is AgUiEvent.RunFinished -> copy(runId = reported(runId))
-        else -> this
-    }
-
     private fun userText(): String? {
         val last = input.messages.lastOrNull() ?: return null
-        if (last["role"]?.jsonPrimitive?.contentOrNull != "user") return null
+        if ((last["role"] as? JsonPrimitive)?.contentOrNull != "user") return null
         return when (val content = last["content"]) {
             is JsonPrimitive -> content.contentOrNull
-            is JsonArray -> content.mapNotNull { part -> (part as? JsonObject)?.takeIf { it["type"]?.jsonPrimitive?.contentOrNull == "text" }?.get("text")?.jsonPrimitive?.contentOrNull }
-                .takeIf { it.size == content.size }?.joinToString("\n")
+            is JsonArray -> content.map { part ->
+                val text = part as? JsonObject ?: return null
+                if ((text["type"] as? JsonPrimitive)?.contentOrNull != "text") return null
+                (text["text"] as? JsonPrimitive)?.contentOrNull ?: return null
+            }.joinToString("\n")
             else -> null
         }?.takeIf { it.isNotBlank() }
     }
@@ -160,19 +173,6 @@ internal class AgUiRun(private val runtime: OperationRuntime, private val creden
     private fun refused(code: String, message: String) = Result.failure<AgUiPlan>(AgUiRefusal(WireError(code, message)))
 }
 
-/** The client run ids reported per Session, the newest [capacity] in memory: a reused one is not adopted again. */
-internal class AdoptedRuns(private val capacity: Int = 4096) {
-    private val lock = Mutex()
-    private val ids = LinkedHashSet<Pair<SessionId, String>>()
-
-    /** True when [runId] is new on [session], which then holds it. */
-    suspend fun claim(session: SessionId, runId: String): Boolean = lock.withLock {
-        ids.add(session to runId).also { if (it && ids.size > capacity) ids.remove(ids.first()) }
-    }
-
-    suspend fun release(session: SessionId, runId: String) = lock.withLock { ids.remove(session to runId) }
-}
-
 /** A run request the Server refused before anything was streamed. */
 internal class AgUiRefusal(val error: WireError) : Exception(error.message)
 
@@ -181,11 +181,11 @@ internal fun answer(interaction: PendingInteraction, entry: ResumeEntry): Intera
     val cancelled = entry.status == ResumeStatus.Cancelled
     val payload = entry.payload as? JsonObject
     return when (interaction) {
-        is PendingInteraction.Approval -> InteractionAnswer.Approval(if (cancelled) ApprovalDecision.Deny() else when (payload?.get("decision")?.jsonPrimitive?.contentOrNull) {
+        is PendingInteraction.Approval -> InteractionAnswer.Approval(if (cancelled) ApprovalDecision.Deny() else when ((payload?.get("decision") as? JsonPrimitive)?.contentOrNull) {
             "allow_once" -> ApprovalDecision.AllowOnce
             "allow_session" -> ApprovalDecision.AllowForSession
             "always_allow" -> ApprovalDecision.AlwaysAllow
-            "deny" -> ApprovalDecision.Deny(payload["note"]?.jsonPrimitive?.contentOrNull)
+            "deny" -> ApprovalDecision.Deny((payload["note"] as? JsonPrimitive)?.contentOrNull)
             else -> return null
         })
         is PendingInteraction.Questions -> InteractionAnswer.Questions(if (cancelled) null else (payload ?: return null).mapValues { (_, value) ->
@@ -196,7 +196,7 @@ internal fun answer(interaction: PendingInteraction, entry: ResumeEntry): Intera
             }
         })
         is PendingInteraction.Connect -> if (cancelled) InteractionAnswer.Connect(false)
-            else InteractionAnswer.Connect(payload?.get("connected")?.jsonPrimitive?.booleanOrNull ?: return null, payload["error"]?.jsonPrimitive?.contentOrNull)
+            else InteractionAnswer.Connect((payload?.get("connected") as? JsonPrimitive)?.booleanOrNull ?: return null, (payload["error"] as? JsonPrimitive)?.contentOrNull)
         is PendingInteraction.HarnessApproval, is PendingInteraction.OpenLink, is PendingInteraction.Unsupported ->
             InteractionAnswer.Harness(if (cancelled) JsonNull else entry.payload ?: JsonNull)
     }

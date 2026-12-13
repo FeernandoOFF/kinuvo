@@ -26,10 +26,20 @@ import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.agui.AgUiEvent
 import kinuvo.protocol.agui.RunOutcome
 import kinuvo.protocol.approval.Risk
+import kinuvo.protocol.approval.Question
+import kinuvo.protocol.approval.PendingInteraction
+import kinuvo.protocol.session.SessionChange
+import kinuvo.protocol.session.SessionOperations
+import kinuvo.protocol.session.SendParams
+import kinuvo.protocol.session.SessionEntry
+import kinuvo.protocol.runtime.OperationRuntime
+import kinuvo.protocol.runtime.Credential
+import kinuvo.protocol.runtime.Outcome
 import kinuvo.protocol.session.ChatOperations
 import kinuvo.protocol.session.SessionInfo
 import kinuvo.protocol.session.StopParams
 import kinuvo.testing.RealTime
+import kinuvo.testing.server.FakeHarness
 import kinuvo.testing.server.FakeTool
 import kinuvo.testing.server.FakeTools
 import kinuvo.testing.server.TestServer
@@ -39,6 +49,12 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.selects.select
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.channels.Channel
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -107,7 +123,10 @@ private suspend fun Gateway.run(token: String?, body: JsonObject, agent: AgentId
 }
 
 /** Every event until the response ends, which a conforming stream does right after its terminal event. */
-private suspend fun Response.all(): List<AgUiEvent> = within { buildList { for (event in events) add(event) } }.also { events ->
+private suspend fun Response.all(): List<AgUiEvent> = within {
+    assertEquals(HttpStatusCode.OK, status, error.toString())
+    buildList { for (event in events) add(event) }
+}.also { events ->
     assertIs<AgUiEvent.RunStarted>(events.first())
     assertTrue(events.last() is AgUiEvent.RunFinished || events.last() is AgUiEvent.RunError, "${events.last()}")
     assertEquals(1, events.count { it is AgUiEvent.RunStarted || it is AgUiEvent.RunFinished || it is AgUiEvent.RunError } - 1, "one run: $events")
@@ -166,6 +185,8 @@ val GatewayAgUiTest by testSuite(testConfig = TestConfig.testScope(false)) {
             val malformed = run(token, input(session, "run-2", resume = resume(interrupt.id, buildJsonObject { put("decision", "maybe") })))
             assertEquals(WireErrorCode.InvalidParams, malformed.error?.code)
 
+            val objectDecision = run(token, input(session, "run-2", resume = resume(interrupt.id, buildJsonObject { put("decision", buildJsonObject {}) })))
+            assertEquals(WireErrorCode.InvalidParams, objectDecision.error?.code)
             val second = run(token, input(session, "run-2", resume = resume(interrupt.id, buildJsonObject { put("decision", "allow_once") }))).all()
             assertEquals("${(first.first() as AgUiEvent.RunStarted).runId}~1", (second.first() as AgUiEvent.RunStarted).runId)
             assertEquals("deployed", second.filterIsInstance<AgUiEvent.ToolCallResult>().single().content)
@@ -218,6 +239,10 @@ val GatewayAgUiTest by testSuite(testConfig = TestConfig.testScope(false)) {
             val failed = run(token, input(session, "run-1", "please fail")).all()
             assertIs<AgUiEvent.RunError>(failed.last())
 
+            val malformed = input(session, "bad-role", "hello").toMutableMap().also { body ->
+                body["messages"] = buildJsonArray { add(buildJsonObject { put("role", buildJsonObject {}); put("content", "hello") }) }
+            }
+            assertEquals(WireErrorCode.InvalidParams, run(token, JsonObject(malformed)).error?.code)
             assertEquals(HttpStatusCode.Unauthorized, run(null, input(session, "run-2", "hello")).status)
             assertEquals(HttpStatusCode.Unauthorized, run("not-a-token", input(session, "run-2", "hello")).status)
             assertEquals(WireErrorCode.InvalidParams, run(token, input(session, "run-2", "hello"), session = "another-session").error?.code, "the thread is the route's Session")
@@ -226,4 +251,162 @@ val GatewayAgUiTest by testSuite(testConfig = TestConfig.testScope(false)) {
             assertEquals(WireErrorCode.Conflict, run(token, input(session, "run-2", resume = resume("i1", JsonPrimitive(true)))).error?.code, "nothing is waiting")
         }
     }
+
+    test("revoking a credential ends its run stream before later output") {
+        val sessions = mutableListOf<SessionInfo>()
+        val hold = CompletableDeferred<Unit>()
+        gateway(start = server(hold, sessions)) {
+            val token = server.pairDevice("client")
+            val response = run(token, input(sessions.single(), "revoked", "please wait"))
+            assertIs<AgUiEvent.RunStarted>(within { response.events.receive() })
+            server.auth.revoke(server.auth.devices().single { it.name == "client" }.id)
+            val rest = within { buildList { for (event in response.events) add(event) } }
+            assertEquals(WireErrorCode.Unauthenticated, assertIs<AgUiEvent.RunError>(rest.single()).code)
+            hold.complete(Unit)
+            assertTrue(response.events.receiveCatching().isClosed)
+        }
+    }
+
+    test("an external harness streams the admitted run through its terminal event") {
+        val fake = FakeHarness { reply("External answer") }
+        val sessions = mutableListOf<SessionInfo>()
+        gateway(start = {
+            TestServer.start(harnesses = listOf(fake), scenario = { externalAgent(fake, "work", "Work") }).also { sessions += it.startSession(work) }
+        }) {
+            val token = server.pairDevice("client")
+            val events = run(token, input(sessions.single(), "external-run", "hello")).all()
+            assertEquals("external-run", (events.first() as AgUiEvent.RunStarted).runId)
+            assertEquals("external-run", (events.last() as AgUiEvent.RunFinished).runId)
+            assertEquals("External answer", server.harness.store.entries(work, sessions.single().id).filterIsInstance<SessionEntry.AssistantMessage>().single().text)
+            assertEquals(1, fake.sessions.single().prompts.size)
+        }
+    }
+
+    test("concurrent retries admit one built in submission and return the original result") {
+        val sessions = mutableListOf<SessionInfo>()
+        val hold = CompletableDeferred<Unit>()
+        gateway(start = server(hold, sessions)) {
+            val token = server.pairDevice("client")
+            val second = server.pairDevice("second")
+            val params = SendParams(work, sessions.single().id, "please wait", submissionId = "retry")
+            val results = coroutineScope {
+                val a = async { transport(token).call(ChatOperations.Send, params) }
+                val b = async { transport(second).call(ChatOperations.Send, params) }
+                listOf(a.await(), b.await())
+            }
+            assertEquals(results.first(), results.last())
+            val entries = server.harness.store.entries(work, sessions.single().id)
+            assertEquals(1, entries.filterIsInstance<SessionEntry.UserMessage>().count { it.submissionId == "retry" })
+            assertEquals(1, entries.filterIsInstance<SessionEntry.RunStarted>().size)
+            assertCode(WireErrorCode.Conflict) { transport(token).call(ChatOperations.Send, params.copy(text = "different")) }
+            hold.complete(Unit)
+        }
+    }
+
+    test("two idle snapshots racing admission start one run and queue the other") {
+        val sessions = mutableListOf<SessionInfo>()
+        val hold = CompletableDeferred<Unit>()
+        val atSend = AtomicInteger()
+        val both = CompletableDeferred<Unit>()
+        gateway(runtime = { delegate -> object : OperationRuntime by delegate {
+            override suspend fun invoke(operation: String, params: JsonElement, credential: Credential, stream: String?, request: String?): Outcome<JsonElement> {
+                if (operation == ChatOperations.Send.name) {
+                    if (atSend.incrementAndGet() == 2) both.complete(Unit)
+                    both.await()
+                }
+                return delegate.invoke(operation, params, credential, stream, request)
+            }
+        } }, start = server(hold, sessions)) {
+            val token = server.pairDevice("client")
+            val (a, b) = coroutineScope {
+                val a = async { run(token, input(sessions.single(), "race-a", "please wait")) }
+                val b = async { run(token, input(sessions.single(), "race-b", "please wait")) }
+                a.await() to b.await()
+            }
+            assertEquals(HttpStatusCode.OK, a.status)
+            assertEquals(HttpStatusCode.OK, b.status)
+            assertIs<AgUiEvent.RunStarted>(within { a.events.receive() })
+            assertIs<AgUiEvent.RunStarted>(within { b.events.receive() })
+            val queued = within { select { a.events.onReceive { it }; b.events.onReceive { it } } }
+            assertIs<AgUiEvent.RunFinished>(queued)
+            hold.complete(Unit)
+            within { for (event in a.events) {}; for (event in b.events) {} }
+        }
+    }
+
+
+    test("conflicting concurrent resumes claim one complete answer set") {
+        val answers = CopyOnWriteArrayList<JsonElement>()
+        val fake = FakeHarness {
+            coroutineScope {
+                launch { answers += askQuestions("A", Question("q", "A")) }
+                launch { answers += askQuestions("B", Question("q", "B")) }
+            }
+            reply("Both answered")
+        }
+        val atResume = AtomicInteger()
+        val both = CompletableDeferred<Unit>()
+        gateway(runtime = { delegate -> object : OperationRuntime by delegate {
+            override suspend fun invoke(operation: String, params: JsonElement, credential: Credential, stream: String?, request: String?): Outcome<JsonElement> {
+                if (operation == SessionOperations.RespondBatch.name) {
+                    if (atResume.incrementAndGet() == 2) both.complete(Unit)
+                    both.await()
+                }
+                return delegate.invoke(operation, params, credential, stream, request)
+            }
+        } }, start = { TestServer.start(harnesses = listOf(fake), scenario = { externalAgent(fake, "work") }) }) {
+            val token = server.pairDevice("client")
+            val session = server.startSession(work)
+            run(token, input(session, "questions", "ask")).all()
+            within { while (server.harness.log.pending(session.id).size != 2) delay(10) }
+            val ids = server.harness.log.pending(session.id).map { it.id.value }
+            fun batch(value: String) = buildJsonArray {
+                ids.forEach { id -> add(buildJsonObject {
+                    put("interruptId", id); put("status", "resolved"); putJsonObject("payload") { put("q", value) }
+                }) }
+            }
+            val responses = coroutineScope {
+                val a = async { run(token, input(session, "resume-a", resume = batch("left"))) }
+                val b = async { run(token, input(session, "resume-b", resume = batch("right"))) }
+                listOf(a.await(), b.await())
+            }
+            assertEquals(1, responses.count { it.status == HttpStatusCode.OK })
+            assertEquals(WireErrorCode.Conflict, responses.single { it.status != HttpStatusCode.OK }.error?.code)
+            responses.single { it.status == HttpStatusCode.OK }.all()
+            assertEquals(2, answers.size)
+            assertEquals(1, answers.toSet().size, "both answers belong to the same resume")
+        }
+    }
+
+    test("a forbidden approval in a resume leaves the authorized question unstaged") {
+        val fake = FakeHarness {
+            coroutineScope {
+                launch { askQuestions("Question", Question("q", "Question")) }
+                launch { askApproval("Approval") }
+            }
+            reply("Both answered")
+        }
+        gateway(start = { TestServer.start(harnesses = listOf(fake), scenario = { externalAgent(fake, "work") }) }) {
+            val manager = server.pairDevice("manager")
+            val device = server.pairDevice("device")
+            val session = server.startSession(work)
+            run(manager, input(session, "mixed", "ask")).all()
+            within { while (server.harness.log.pending(session.id).size != 2) delay(10) }
+            val pending = server.harness.log.pending(session.id).sortedBy { it !is PendingInteraction.Questions }
+            val batch = buildJsonArray {
+                pending.forEach { interaction -> add(buildJsonObject {
+                    put("interruptId", interaction.id.value); put("status", "resolved")
+                    putJsonObject("payload") { if (interaction is PendingInteraction.Questions) put("q", "yes") else put("optionId", "allow") }
+                }) }
+            }
+            val refused = run(device, input(session, "forbidden", resume = batch))
+            assertEquals(WireErrorCode.Forbidden, refused.error?.code)
+            val snapshot = server.harness.log.capture(work, session.id).filterIsInstance<SessionChange.Snapshot>().single().snapshot
+            assertTrue(snapshot.state.staged.isEmpty())
+            assertEquals(2, snapshot.state.pending.size)
+            val events = run(manager, input(session, "authorized", resume = batch)).all()
+            assertIs<AgUiEvent.RunFinished>(events.last())
+        }
+    }
+
 }
