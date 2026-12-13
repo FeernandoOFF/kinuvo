@@ -7,6 +7,7 @@ import io.ktor.http.appendPathSegments
 import kinuvo.protocol.board.*
 import kinuvo.protocol.knowledge.*
 import kinuvo.protocol.service.*
+import kinuvo.protocol.plugin.PluginAccess
 import kinuvo.protocol.settings.*
 import kotlin.uuid.Uuid
 
@@ -81,6 +82,16 @@ data class ProviderSettingsForm(
         require(fields.any { it.key == key && it.sensitive }) { "Not a sensitive setting" }
         return copy(changes = changes + (id to (changes[id].orEmpty() + (key to update))))
     }
+}
+
+/** What [provider]'s installation requests that an admin hasn't allowed yet, or null when nothing is waiting. */
+fun ServiceSetup.pendingAccess(provider: String?): ServiceAccess? = access[provider]?.takeIf { it.pending != PluginAccess() }
+
+/** [access] in words, one title and subtitle per resource: the host it connects to, or the secret it reads. */
+fun ProviderSettingsForm.accessRows(access: PluginAccess): List<Pair<String, String>> {
+    fun label(key: String) = fields.firstOrNull { it.key == key }?.label ?: key
+    return access.network.map { key -> "Connects to " + effectiveValue(key).ifBlank { label(key) } to label(key) } +
+        access.secrets.map { key -> "Reads ${label(key)}" to "Secret" }
 }
 
 fun ProviderSettingsForm.saveParams(kind: ServiceKind) = SaveServiceParams(kind, settings(), secretUpdates())

@@ -7,6 +7,8 @@ import de.infix.testBalloon.framework.core.testScope
 import kinuvo.app.settings.*
 import kinuvo.protocol.knowledge.*
 import kinuvo.protocol.service.*
+import kinuvo.protocol.plugin.PluginAccess
+import kinuvo.protocol.plugin.PluginInstanceId
 import kinuvo.protocol.settings.*
 import kotlin.test.*
 
@@ -34,6 +36,21 @@ val ProviderSettingsFormTest by testSuite(testConfig = TestConfig.testScope(fals
                 assertEquals(SecretUpdate.Replace("new"), form.change("password", "new").saveParams(ServiceKind.Notifications).secretUpdates["password"])
                 assertEquals(SecretUpdate.Remove, form.removeSecret("password").testParams(ServiceKind.Notifications).secretUpdates["password"])
                 assertEquals(SecretUpdate.Keep, form.removeSecret("password").keepSecret("password").saveParams(ServiceKind.Notifications).secretUpdates["password"])
+            }
+        }
+
+        test("pending access names the host and secrets the picked provider still needs allowed") {
+            with(it) {
+                val instance = PluginInstanceId("test.plugin")
+                val requested = PluginAccess(setOf("url"), secrets = setOf("password"))
+                val waiting = setup.copy(access = mapOf("first" to ServiceAccess(instance, requested, PluginAccess(setOf("url"))), "second" to ServiceAccess(instance, requested, requested)))
+                val access = assertNotNull(waiting.pendingAccess("first"))
+                assertEquals(PluginAccess(secrets = setOf("password")), access.pending)
+                assertNull(waiting.pendingAccess("second"))
+                assertNull(waiting.pendingAccess(null))
+                val form = ProviderSettingsForm(waiting)
+                assertEquals(listOf("Connects to https://example.org" to "URL", "Reads Password" to "Secret"), form.accessRows(requested))
+                assertEquals(listOf("Connects to https://self.example" to "URL"), form.change("url", "https://self.example").accessRows(PluginAccess(setOf("url"))))
             }
         }
 

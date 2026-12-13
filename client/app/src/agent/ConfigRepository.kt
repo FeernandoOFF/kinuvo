@@ -14,6 +14,8 @@ import kinuvo.protocol.mcp.*
 import kinuvo.protocol.model.*
 import kinuvo.protocol.secret.*
 import kinuvo.protocol.service.*
+import kinuvo.protocol.plugin.ApprovePluginParams
+import kinuvo.protocol.plugin.PluginOperations
 import kinuvo.protocol.skill.*
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -163,6 +165,7 @@ class ConfigRepository(internal val connection: ConnectedServer) : ServerBound {
     suspend fun service(kind: ServiceKind) = call { it.call(ServiceOperations.Settings, ServiceRef(kind)) }
     suspend fun saveService(params: SaveServiceParams) = call { it.call(ServiceOperations.Save, params) }
     suspend fun testService(params: TestServiceParams) = call { it.call(ServiceOperations.Test, params) }
+    suspend fun approvePlugin(params: ApprovePluginParams) = call { it.call(PluginOperations.Approve, params) }
 
     suspend fun signInProvider(id: String, redirectUri: String, anotherAccount: Boolean = false, requestConsent: Boolean = false) = call { it.call(ProviderOperations.SignIn, ProviderSignInParams(id, redirectUri, anotherAccount, requestConsent)) }
     suspend fun cancelProviderSignIn(id: String) = call { it.call(ProviderOperations.SignInCancel, ProviderRef(id)) }
