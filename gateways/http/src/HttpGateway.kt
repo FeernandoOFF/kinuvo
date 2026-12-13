@@ -35,15 +35,19 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.readByteArray
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.SetSerializer
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.JsonObject
 
 /**
@@ -56,7 +60,7 @@ data class StreamLimits(val buffer: Int = 256, val retention: Duration = 60.seco
 
 /**
  * The HTTP gateway over [runtime]: `POST /operations/{name}` for queries and commands, and `GET /events`, one SSE stream per SDK
- * instance carrying its views. It holds no per-operation code; [runtime] authorises every call. Streams run in [scope].
+ * instance carrying its views and the event families it asked for. It holds no per-operation code; [runtime] authorises every call. Streams run in [scope].
  */
 class HttpGateway(
     val runtime: OperationRuntime,
@@ -87,13 +91,14 @@ fun Route.httpGateway(admit: suspend ApplicationCall.() -> Boolean = { true }, g
         val params = if (bytes.isEmpty()) JsonObject(emptyMap()) else runCatching { ProtocolJson.parseToJsonElement(bytes.decodeToString()) }.getOrNull()
             ?: return@post call.fail(WireError(WireErrorCode.InvalidParams, "The body is not JSON"))
         val descriptor = runtime.catalog.firstOrNull { it.name == name }
-        val outcome = if (descriptor?.retry != Retry.Keyed) runtime.invoke(name, params, credential) else {
+        val stream = call.request.header(StreamEvents.StreamHeader)?.trim()?.takeIf { it.isNotEmpty() }
+        val outcome = if (descriptor?.retry != Retry.Keyed) runtime.invoke(name, params, credential, stream) else {
             // A stored outcome replays only to a caller that is still authorised, so check before consulting the store.
             val granted = runtime.capabilities(credential) ?: return@post call.fail(Unauthenticated)
             if (!descriptor.permits(granted)) return@post call.fail(WireError(WireErrorCode.Forbidden, "$name is not permitted for this credential"))
             val key = call.request.header(IdempotencyKeyHeader)?.trim()?.takeIf { it.isNotEmpty() }
                 ?: return@post call.fail(WireError(WireErrorCode.InvalidParams, "$name needs an $IdempotencyKeyHeader header"))
-            gw.keyedRetries.resolve(credential, name, key, KeyedRetries.fingerprint(bytes)) { runtime.invoke(name, params, credential) }
+            gw.keyedRetries.resolve(credential, name, key, KeyedRetries.fingerprint(bytes)) { runtime.invoke(name, params, credential, stream) }
         }
         when (outcome) {
             is Outcome.Ok -> call.respondText(ProtocolJson.encodeToString(outcome.value), ContentType.Application.Json)
@@ -109,10 +114,19 @@ fun Route.httpGateway(admit: suspend ApplicationCall.() -> Boolean = { true }, g
                 ?: return@get call.fail(WireError(WireErrorCode.InvalidParams, "Invalid views"))
         }.orEmpty()
         if (views.size > gateway.streams.limits.views || views.map { it.id }.toSet().size != views.size) return@get call.fail(WireError(WireErrorCode.InvalidParams, "Invalid views"))
-        val connection = gateway.streams.attach(credential, views, StreamPosition.parse(call.request.header(HttpHeaders.LastEventID)))
-        call.response.header(HttpHeaders.CacheControl, "no-store")
-        call.respondBytesWriter(ContentType.Text.EventStream) {
-            try { connection.write(this, gateway.runtime.epoch, gateway.heartbeat) } finally { gateway.streams.detach(connection) }
+        val events = call.request.queryParameters[StreamEvents.EventsParameter]?.let {
+            runCatching { ProtocolJson.decodeFromString(SetSerializer(String.serializer()), it) }.getOrNull()?.takeIf { names -> names.size <= MAX_EVENTS }
+                ?: return@get call.fail(WireError(WireErrorCode.InvalidParams, "Invalid events"))
+        }.orEmpty()
+        val connection = gateway.streams.attach(credential, views, StreamPosition.parse(call.request.header(HttpHeaders.LastEventID)), events)
+        try {
+            call.response.header(HttpHeaders.CacheControl, "no-store")
+            call.respondBytesWriter(ContentType.Text.EventStream) {
+                try { connection.write(this, gateway.runtime.epoch, gateway.heartbeat) } finally { gateway.streams.detach(connection) }
+            }
+        } finally {
+            // The writer may never run, e.g. when the client leaves first; detaching twice is harmless.
+            withContext(NonCancellable) { gateway.streams.detach(connection) }
         }
     }
 }
@@ -187,5 +201,6 @@ fun status(code: String): HttpStatusCode = when (code) {
 }
 
 internal val Unauthenticated = WireError(WireErrorCode.Unauthenticated, "Invalid or expired Device credential")
+private const val MAX_EVENTS = 64
 private const val MAX_BODY = 15L * 1024 * 1024
 private val STOP_GRACE = 1.seconds

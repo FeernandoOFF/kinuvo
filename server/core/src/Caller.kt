@@ -12,6 +12,7 @@ import kinuvo.protocol.execution.RemoteExecutionResult
 import kinuvo.protocol.operation.Capability
 import kinuvo.protocol.push.PushSubscription
 import kinuvo.protocol.session.SessionId
+import kinuvo.protocol.surface.SurfaceError
 import kinuvo.protocol.surface.UiCatalog
 import kinuvo.protocol.voice.LiveCallAnswer
 import kinuvo.protocol.voice.LiveCallParams
@@ -38,7 +39,9 @@ interface Caller {
     /** Sends this connection an event; false when it can no longer take one. */
     fun <T> offer(type: EventStream<T>, payload: T): Boolean
     fun requireDevice(): String
+    context(_: Raise<SurfaceError>)
     fun setSurfaceCatalogs(catalogs: List<UiCatalog>)
+    context(_: Raise<DeviceError>)
     suspend fun presence(active: Boolean, viewing: SessionId?)
     suspend fun setDeviceTools(tools: Set<DeviceToolKind>)
     context(_: Raise<DeviceError>)

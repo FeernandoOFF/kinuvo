@@ -113,6 +113,9 @@ class SessionLog(
     /** Whether a client in the foreground is subscribed to [sessionId]. */
     suspend fun watched(sessionId: SessionId): Boolean = lock.withLock { subscribers[sessionId].orEmpty().any { it.watching } }
 
+    /** Whether any client is watching [sessionId]. */
+    suspend fun viewed(sessionId: SessionId): Boolean = lock.withLock { sessionId in viewing.values }
+
     suspend fun setViewing(client: Subscriber, sessionId: SessionId?) = lock.withLock {
         if (sessionId == null) viewing.remove(client) else viewing[client] = sessionId
         Unit

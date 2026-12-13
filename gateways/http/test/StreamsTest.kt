@@ -11,9 +11,11 @@ import kinuvo.protocol.WireError
 import kinuvo.protocol.WireErrorCode
 import kinuvo.protocol.operation.Capability
 import kinuvo.protocol.operation.Catalog
+import kinuvo.protocol.runtime.Attachment
 import kinuvo.protocol.runtime.Credential
 import kinuvo.protocol.runtime.OperationRuntime
 import kinuvo.protocol.runtime.Outcome
+import kinuvo.protocol.runtime.ServerEvent
 import kinuvo.protocol.runtime.StreamEvents
 import kinuvo.protocol.runtime.StreamPosition
 import kinuvo.protocol.runtime.ViewRequest
@@ -47,6 +49,14 @@ private class ScriptedRuntime : OperationRuntime {
     private var revision = 0L
     var watching = false
     var viewOpen = false
+    var attached = 0
+    private val events = Channel<ServerEvent>(Channel.UNLIMITED)
+    private var listening = false
+
+    /** Publishes [event] as a Server does: only listeners already open receive it. */
+    fun publish(event: ServerEvent) { if (listening) events.trySend(event) }
+
+    fun failEvents() = events.close(IllegalStateException("fell behind"))
     override val epoch = "e1"
     override val catalog get() = Catalog.descriptors
     override suspend fun capabilities(credential: Credential) = setOf(Capability.Device)
@@ -54,6 +64,14 @@ private class ScriptedRuntime : OperationRuntime {
     override suspend fun open(operation: String, params: JsonElement, credential: Credential): Outcome<Flow<ViewUpdate>> {
         viewOpen = true
         return Outcome.Ok(updates.receiveAsFlow().onCompletion { viewOpen = false })
+    }
+    override suspend fun events(names: Set<String>, credential: Credential): Outcome<Flow<ServerEvent>> {
+        listening = true
+        return Outcome.Ok(events.receiveAsFlow())
+    }
+    override suspend fun attach(credential: Credential, stream: String): Attachment {
+        attached++
+        return Attachment { attached-- }
     }
     override suspend fun awaitInvalid(credential: Credential) {
         watching = true
@@ -97,6 +115,61 @@ private class Written(scope: CoroutineScope, connection: Connection) {
 private fun String.count(event: String) = lineSequence().count { it == "event: $event" }
 
 val StreamsTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    test("a stream holds presence while a connection is attached, and releases it on a drop or a close", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            val runtime = ScriptedRuntime()
+            val streams = streams(runtime)
+            val first = streams.attach(credential, views, null)
+            assertEquals(1, runtime.attached)
+            val second = streams.attach(credential, views, StreamPosition("stream", 0))
+            assertEquals(1, runtime.attached, "a replacing connection keeps the one attachment")
+            streams.detach(first)
+            runCurrent()
+            assertEquals(1, runtime.attached, "a replaced connection leaving doesn't release it")
+            streams.detach(second)
+            runCurrent()
+            assertEquals(0, runtime.attached)
+            streams.attach(credential, views, StreamPosition("stream", 0))
+            assertEquals(1, runtime.attached)
+            runtime.revoke()
+            runCurrent()
+            assertEquals(0, runtime.attached)
+        }
+    }
+
+    test("an event published as soon as the opening is written reaches the connection", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            val runtime = ScriptedRuntime()
+            val streams = streams(runtime)
+            val connection = streams.attach(credential, emptyList(), null, setOf("devices.changed"))
+            // Nothing has been dispatched yet: the listener must already be open once the connection exists.
+            runtime.publish(ServerEvent("devices.changed", JsonPrimitive(1)))
+            val written = Written(backgroundScope, connection)
+            assertEquals("event: ${StreamEvents.Opened}", written.out.readUTF8Line())
+            runCurrent()
+            assertEquals(1, written.text().count(StreamEvents.Event))
+        }
+    }
+
+    test("events of the stream's families are buffered and replayed; a failing event flow ends the stream", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            val runtime = ScriptedRuntime()
+            val streams = streams(runtime)
+            val family = setOf("devices.changed")
+            val first = streams.attach(credential, emptyList(), null, family)
+            streams.detach(first)
+            runtime.publish(ServerEvent("devices.changed", JsonPrimitive(1)))
+            runCurrent()
+            val resumed = streams.attach(credential, emptyList(), StreamPosition("stream", 0), family)
+            assertEquals(listOf(StreamEvents.Event), resumed.replay.map { it.event })
+            assertTrue(resumed.resumed)
+            runtime.failEvents()
+            runCurrent()
+            assertTrue(resumed.ended.isCompleted)
+            assertNull(streams["stream"], "the client's next connection starts a new stream")
+        }
+    }
+
     test("revocation during a replay stops it, even while the client reads slowly", testConfig = TestConfig.testScope(true)) {
         with(testScope) {
             val runtime = ScriptedRuntime()

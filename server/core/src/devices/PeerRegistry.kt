@@ -34,6 +34,9 @@ interface PeerRegistry {
     /** The paired Devices, marking the one holding [token]. */
     fun paired(token: String): List<PairedDeviceInfo> = emptyList()
 
+    /** The Device holding [token], or null when none does. */
+    fun deviceOf(token: String): String? = paired(token).firstOrNull { it.current }?.id
+
     /** Unpairs the Device with [id]; false when there's none. */
     suspend fun revoke(id: String): Boolean = false
 

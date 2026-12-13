@@ -17,10 +17,20 @@ object StreamEvents {
     const val ViewFailed = "kinuvo:viewFailed"
     /** A [WireError]: the stream closes after it, e.g. because its credential was revoked. */
     const val Closed = "kinuvo:closed"
+    /** A [ServerEvent] of a family the connection asked for. Events carry no revision: a stream that didn't resume missed some. */
+    const val Event = "kinuvo:event"
 
     /** The query parameter listing the views to attach, a JSON array of [ViewRequest]. */
     const val ViewsParameter = "views"
+    /** The query parameter listing the event families to receive, a JSON array of event names. */
+    const val EventsParameter = "events"
+    /** The request header naming the caller's own stream, so per-instance state such as presence binds to that SDK instance. */
+    const val StreamHeader = "Kinuvo-Stream"
 }
+
+/** One Server event, such as `devices.changed`, by its catalog [name]. */
+@Serializable
+data class ServerEvent(val name: String, val payload: JsonElement)
 
 /** A view to attach to the stream: the client's [id] for it, the view [operation] and its [params]. */
 @Serializable
