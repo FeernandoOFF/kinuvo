@@ -55,7 +55,7 @@ class NativeExecution(
     /** [params] is what a client sent, for the journal; null for runs the Server starts itself. */
     private data class Pending(val agent: Agent, val session: SessionId, val input: ExecutionInput, val message: QueuedMessage, val onEvent: suspend (AgentEvent) -> Unit, val kind: Runs.Kind, val unsteered: (suspend () -> Unit)? = null, val params: SendParams? = null)
     private val deliveryLock = Mutex()
-    private val receipts = mutableMapOf<Pair<SessionId, String>, Pair<SendParams, SendResult>>()
+    private val receipts = SubmissionReceipts(harness.database?.submissions) { harness.sources.clock.now().toEpochMilliseconds() }
     private class ChildReport(val agent: Agent, val take: suspend () -> SubAgentWake?, val restore: suspend (SubAgentWake, Exception?) -> Boolean)
     private val inbox = RunInbox<Pending, ChildReport>(journal)
     internal var takeRetryWakes: suspend (SessionId) -> List<SubAgentWake> = { emptyList() }
@@ -131,7 +131,7 @@ class NativeExecution(
 
     internal suspend fun forget(agent: AgentId, sessionId: SessionId) = delivering {
         blocked -= sessionId
-        receipts.keys.removeAll { it.first == sessionId }
+        receipts.delete(sessionId)
         inbox.forget(agent, sessionId)
     }
 
@@ -343,32 +343,22 @@ class NativeExecution(
     context(_: Raise<AgentError>, _: Raise<SessionError>)
     private suspend fun send(p: SendParams, requested: List<UiCatalog>?, onEvent: suspend (AgentEvent) -> Unit, runKind: Runs.Kind, unsteered: (suspend () -> Unit)?, steerAllowed: suspend () -> Boolean = { true }): SendResult? {
         return deliveryLock.withLock {
-            val known = p.sessionId?.let { session -> p.submissionId?.let { session to it } }
-            known?.let { receipts[it] }?.let { (prior, result) ->
-                if (prior != p) raise(SessionError.Conflict("Submission identity reused with different content"))
-                return@withLock result
+            receipts.get(p)?.let { receipt ->
+                if (!receipts.matches(receipt, p)) raise(SessionError.Conflict("Submission identity reused with different content"))
+                val agent = agent(p.agentId)
+                if (harness.store.sessions(agent.id).none { it.id == p.sessionId }) raise(SessionError.NotOfAgent(requireNotNull(p.sessionId), agent.id))
+                val activation = if (ServerFeature.Skills in capabilities().features) harness.slashActivation(agent, p.text) else null
+                return@withLock receipts.result(receipt, p).copy(message = activation?.second ?: p.text, activation = activation?.first)
             }
-            val (pending, activation) = prepare(p, requested, onEvent, runKind, unsteered, RunId(p.submissionId ?: Uuid.random().toString()), p.submissionId)
+            val submission = p.submissionId?.let { id ->
+                val session = p.sessionId
+                val used = session != null && ((inbox.queued(session) + inbox.claims(session)).any { it.message.id == id } ||
+                    harness.store.entries(p.agentId, session).any { it is SessionEntry.UserMessage && it.submissionId == id })
+                if (used) Uuid.random().toString() else id
+            }
+            val (pending, activation) = prepare(p, requested, onEvent, runKind, unsteered, RunId(submission ?: Uuid.random().toString()), submission)
             val sessionId = pending.session
             val agent = pending.agent
-            val key = p.submissionId?.let { sessionId to it }
-            val normalized = p.copy(sessionId = sessionId)
-            if (key != null) {
-                val waiting = (inbox.queued(sessionId) + inbox.claims(sessionId)).firstOrNull { it.message.id == key.second }
-                if (waiting != null) {
-                    if (waiting.message.params != normalized) raise(SessionError.Conflict("Submission identity reused with different content"))
-                    return@withLock SendResult(sessionId, waiting.payload?.input?.runId ?: RunId(key.second), waiting.display.text, activation, queued = true)
-                }
-                val entries = harness.store.entries(agent.id, sessionId)
-                val index = entries.indexOfFirst { it is SessionEntry.UserMessage && it.submissionId == key.second }
-                if (index >= 0) {
-                    val prior = entries[index] as SessionEntry.UserMessage
-                    if (prior.text != pending.input.text || prior.attachments != pending.message.attachments || prior.voice != p.voice || prior.action != p.action)
-                        raise(SessionError.Conflict("Submission identity reused with different content"))
-                    val run = entries.take(index).filterIsInstance<SessionEntry.RunStarted>().last()
-                    return@withLock SendResult(sessionId, RunId(run.runId), prior.text, activation)
-                }
-            }
             if (unsteered != null && (inbox.paused(sessionId) || !inbox.steerable(sessionId) || !runs.isActive(sessionId) || !steerAllowed())) return@withLock null
             var queued = p.delivery == SendDelivery.Queue ||
                 p.delivery == SendDelivery.QueueIfBusy && (runs.isActive(sessionId) || harness.interactions.open(sessionId)) ||
@@ -399,7 +389,7 @@ class NativeExecution(
                 }
             }
             SendResult(sessionId, requireNotNull(pending.input.runId), pending.message.text, activation, queued).also { result ->
-                if (key != null) receipts[key] = normalized to result
+                withContext(NonCancellable) { receipts.put(p, result) }
             }
         }
     }

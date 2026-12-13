@@ -16,6 +16,7 @@ class KinuvoDatabase internal constructor(internal val room: KinuvoRoomDatabase,
     val inbox = InboxStore(room)
     val executionBindings = ExecutionBindingStore(room)
     val ownership = OwnershipStore(room)
+    val submissions = SubmissionReceiptStore(room)
 
     var isOpen = true
         private set
@@ -56,8 +57,8 @@ private fun RoomDatabase.Builder<KinuvoRoomDatabase>.configure(queryContext: Cor
 internal expect fun roomBuilder(file: String?): RoomDatabase.Builder<KinuvoRoomDatabase>
 
 @Database(
-    entities = [SessionLogRow::class, SessionSummaryRow::class, ImportReceiptRow::class, InboxRecordRow::class, ExecutionBindingEntity::class, UserRow::class, DeviceRow::class, TokenRow::class], version = 4,
-    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4)],
+    entities = [SessionLogRow::class, SessionSummaryRow::class, ImportReceiptRow::class, InboxRecordRow::class, ExecutionBindingEntity::class, UserRow::class, DeviceRow::class, TokenRow::class, SubmissionReceiptRow::class], version = 5,
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5)],
 )
 @ConstructedBy(KinuvoRoomDatabaseConstructor::class)
 internal abstract class KinuvoRoomDatabase : RoomDatabase() {
@@ -69,6 +70,7 @@ internal abstract class KinuvoRoomDatabase : RoomDatabase() {
     abstract fun users(): UserDao
     abstract fun devices(): DeviceDao
     abstract fun tokens(): TokenDao
+    abstract fun submissionReceipt(): SubmissionReceiptDao
 }
 
 @Suppress("KotlinNoActualForExpect")

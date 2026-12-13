@@ -55,4 +55,28 @@ val DiskDatabaseTest by testSuite(testConfig = TestConfig.testScope(false)) {
             directory.deleteRecursively()
         }
     }
+    test("submission receipts survive closing independently of transcript rewrites") {
+        val directory = Files.createTempDirectory("kinuvo-receipt-database")
+        try {
+            val file = directory.resolve(KinuvoDatabase.FILE_NAME).toString()
+            val agent = AgentId("main")
+            val session = SessionId("s1")
+            KinuvoDatabase.open(file, Dispatchers.IO).use { database ->
+                database.sessions.append(agent, session, listOf(SessionEntry.UserMessage("private text", writtenAt = 1)))
+                database.submissions.put(SubmissionReceipt(session.value, "submission", "hash", "run", true, 1))
+                database.sessions.discard(agent, session, setOf(0), at = 2)
+            }
+            KinuvoDatabase.open(file, Dispatchers.IO).use { database ->
+                val receipt = requireNotNull(database.submissions.get(session.value, "submission", 3))
+                assertEquals("hash", receipt.inputHash)
+                assertEquals("run", receipt.runId)
+                assertEquals(true, receipt.queued)
+                database.sessions.delete(agent, session)
+                assertEquals(null, database.submissions.get(session.value, "submission", 3))
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
 }
