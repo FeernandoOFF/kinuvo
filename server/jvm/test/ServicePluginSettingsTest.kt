@@ -38,6 +38,9 @@ private class ServicePluginSettingsTestFixture {
     fun deleteTemporaryDirectories() = temporaryDirectories.close()
 }
 
+/** The options [pluginId]'s default installation holds, where service settings save them. */
+private fun AgentFiles.installed(pluginId: String) = config().plugins.installations.single { it.instance == PluginInstanceId(pluginId) }.options
+
 val ServicePluginSettingsTest by testSuite(testConfig = TestConfig.testScope(false)) {
     testFixture { ServicePluginSettingsTestFixture() } closeWith { deleteTemporaryDirectories() } asContextForEach {
         test("native notifications use host bound configuration without eager resolution") {
@@ -66,7 +69,7 @@ val ServicePluginSettingsTest by testSuite(testConfig = TestConfig.testScope(fal
                         assertEquals("Bearer host-bound-token", token)
                         assertContains(body, "host-bound-topic")
                         assertContains(body, "hello")
-                        assertFalse(files.serviceConfig(ServiceKind.Notifications).options.values.any { "host-bound" in it })
+                        assertFalse(files.installed("kinuvo.ntfy").values.any { "host-bound" in it })
                     }
                 } finally { installation.resources.close(); http.stop(0, 1000); home.deleteRecursively() }
             }
@@ -88,10 +91,10 @@ val ServicePluginSettingsTest by testSuite(testConfig = TestConfig.testScope(fal
                         assertEquals(KnowledgeSettings.SECRET, setup.settings.options["token"])
                         assertEquals(setOf("token"), setup.configuredSecrets)
                         assertFalse(setup.providers.single().schema.fields.first { it.key == "topic" }.sensitive)
-                        assertNull(files.serviceConfig(ServiceKind.Notifications).options["url"])
+                        assertEquals(mapOf("topic" to "kinuvo-subscribe", "token" to "private-token"), files.installed("kinuvo.ntfy"))
 
                         server.saveServiceOrThrow(ServiceKind.Search, ServiceSettings("firecrawl"), mapOf("apiKey" to SecretUpdate.Replace("private-key")))
-                        assertNull(files.serviceConfig(ServiceKind.Search).options["url"])
+                        assertEquals(mapOf("apiKey" to "private-key"), files.installed("kinuvo.firecrawl"))
                         val search = server.serviceSetup(ServiceKind.Search)
                         assertEquals(KnowledgeSettings.SECRET, search.settings.options["apiKey"])
                         assertEquals(setOf("apiKey"), search.configuredSecrets)

@@ -15,6 +15,8 @@ import kinuvo.protocol.approval.TrustRules
 import kotlinx.serialization.Serializable
 import kinuvo.server.plugin.ModelProviderConfig
 import kinuvo.protocol.model.ProviderModelRef
+import kinuvo.protocol.plugin.PluginAccess
+import kinuvo.protocol.plugin.PluginInstanceId
 
 /** `config.yaml` in the home folder: everything set up for the whole Server. [rules] are its Trust and Deny rules, for every Agent. */
 @Serializable
@@ -31,10 +33,19 @@ data class ServerConfig(
     val rules: TrustRules = TrustRules(),
     val providers: Map<String, ModelProviderConfig> = emptyMap(),
     val voice: VoiceConfig = VoiceConfig(),
+    val plugins: PluginsConfig = PluginsConfig(),
 ) {
     fun service(kind: ServiceKind) = if (kind == ServiceKind.Search) search else notifications
     fun service(kind: ServiceKind, settings: ServiceSettings) = if (kind == ServiceKind.Search) copy(search = settings) else copy(notifications = settings)
 }
+
+/** Plugin installation instances; [migrated] records the one-time move of service options into installations. */
+@Serializable
+data class PluginsConfig(val installations: List<InstallationConfig> = emptyList(), val migrated: Boolean = false)
+
+/** One installation instance: its settings [options] (values may hold `${'$'}{…}` references) and the access an admin [approved]. */
+@Serializable
+data class InstallationConfig(val instance: PluginInstanceId, val options: Map<String, String> = emptyMap(), val approved: PluginAccess = PluginAccess())
 
 @Serializable
 data class ReflectionConfig(val provider: String? = null, val model: String? = null)

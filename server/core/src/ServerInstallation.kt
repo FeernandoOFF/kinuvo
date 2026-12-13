@@ -4,6 +4,7 @@ import kinuvo.server.plugin.ServerPlugin
 import kinuvo.server.plugin.PluginHosts
 import kinuvo.server.plugin.checkPluginInstances
 import kinuvo.server.plugin.format2.Plugin
+import kinuvo.server.plugin.format2.PluginPolicy
 import kinuvo.server.plugins.InProcessPlugins
 import kinuvo.server.plugin.readTextOrNull
 import kinuvo.server.plugin.writeAtomically
@@ -48,6 +49,8 @@ object ServerInstallation {
         plugins: List<ServerPlugin> = emptyList(),
         /** Format-2 plugins, run in process. */
         inProcess: List<Plugin> = emptyList(),
+        /** What this host lets any plugin installation reach, whatever is approved. */
+        policy: PluginPolicy = PluginPolicy.Unrestricted,
         modelProviders: List<ModelProvider> = emptyList(),
         modelSources: () -> List<ModelPolicy> = { emptyList() },
         secrets: Secrets = Secrets(),
@@ -63,7 +66,7 @@ object ServerInstallation {
         var http: HttpClient? = null
         var hosts: PluginHosts? = null
         var voice: OpenAICompatibleVoice? = null
-        val tier = try { InProcessPlugins(inProcess) } catch (e: Throwable) {
+        val tier = try { InProcessPlugins(inProcess, policy) } catch (e: Throwable) {
             ServerResources(plugins).close()
             throw e
         }

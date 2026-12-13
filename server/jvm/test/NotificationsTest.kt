@@ -18,6 +18,8 @@ import kinuvo.server.plugin.McpManagement
 import kinuvo.server.store.saveServiceConfig
 import kinuvo.server.plugin.Notification
 import kinuvo.server.plugin.format2.*
+import kinuvo.protocol.plugin.PluginOperations
+import kinuvo.server.store.config
 import kinuvo.server.store.serviceConfig
 import kinuvo.protocol.*
 import kinuvo.protocol.agent.*
@@ -103,7 +105,11 @@ val NotificationsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     phone.call(ServiceOperations.Save, SaveServiceParams(ServiceKind.Notifications, ServiceSettings("test", mapOf("topic" to "t")), mapOf("token" to SecretUpdate.Replace("tk"))))
                     assertEquals(mapOf("token" to KnowledgeSettings.SECRET, "topic" to "t"), phone.call(ServiceOperations.Settings, ServiceRef(ServiceKind.Notifications)).settings.options)
                     phone.call(ServiceOperations.Save, SaveServiceParams(ServiceKind.Notifications, ServiceSettings("test", mapOf("topic" to "t2")), mapOf("token" to SecretUpdate.Keep)))
-                    assertEquals(ServiceSettings("test", mapOf("token" to "tk", "topic" to "t2")), harness.files.serviceConfig(ServiceKind.Notifications))
+                    assertEquals(ServiceSettings("test"), harness.files.serviceConfig(ServiceKind.Notifications))
+                    assertEquals(mapOf("token" to "tk", "topic" to "t2"), harness.files.config().plugins.installations.single().options)
+                    val installed = phone.call(PluginOperations.Installations, Unit).installations.single()
+                    assertEquals(mapOf("token" to KnowledgeSettings.SECRET, "topic" to "t2"), installed.values)
+                    assertEquals(installed.requested, installed.approved)
                     val replacement = phone.call(ServiceOperations.Save, SaveServiceParams(ServiceKind.Notifications, ServiceSettings("test", mapOf("topic" to "t2")),
                         mapOf("token" to SecretUpdate.Replace("tk2"))))
                     assertEquals(setOf("token"), replacement.configuredSecrets)
@@ -111,10 +117,10 @@ val NotificationsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertEquals(KnowledgeSettings.SECRET, replacement.settings.options["token"])
                     phone.call(ServiceOperations.Save, SaveServiceParams(ServiceKind.Notifications, ServiceSettings("test", mapOf("topic" to "t2")),
                         mapOf("token" to SecretUpdate.Keep)))
-                    assertEquals("tk2", harness.files.serviceConfig(ServiceKind.Notifications).options["token"])
+                    assertEquals("tk2", harness.files.config().plugins.installations.single().options["token"])
                     phone.call(ServiceOperations.Save, SaveServiceParams(ServiceKind.Notifications, ServiceSettings("test", mapOf("topic" to "t2")),
                         mapOf("token" to SecretUpdate.Remove)))
-                    assertNull(harness.files.serviceConfig(ServiceKind.Notifications).options["token"])
+                    assertNull(harness.files.config().plugins.installations.single().options["token"])
                     val sessionId = phone.call(SessionOperations.Create, AgentRef(AgentId("default"))).id
                     phone.call(SessionOperations.Subscribe, SubscribeParams(AgentId("default"), sessionId))
                     suspend fun turn() = coroutineScope {

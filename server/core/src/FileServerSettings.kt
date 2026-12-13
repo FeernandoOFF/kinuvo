@@ -64,6 +64,10 @@ import kotlinx.datetime.TimeZone
 import kotlinx.io.files.Path
 import kinuvo.server.plugins.InProcessPlugins
 import kinuvo.server.plugins.ServiceContribution
+import kinuvo.server.plugins.Installations
+import kinuvo.server.plugins.InstallationStore
+import kinuvo.server.store.PluginsConfig
+import kinuvo.protocol.plugin.PluginAccess
 import kinuvo.protocol.reflection.DEFAULT_REFLECTION_PROMPT
 import kotlin.concurrent.Volatile
 
@@ -116,8 +120,12 @@ internal class FileServerSettings(
         today = { sources.clock.todayIn(timeZone) },
         host = { p, options -> external.firstOrNull { p in it.taskProviders }?.let { host(it, p, options) } ?: NoPluginHost },
     )
-    private val searchProviders = inProcess.services(ServiceKind.Search)
-    private val notificationProviders = inProcess.services(ServiceKind.Notifications)
+    override val installations = Installations(inProcess, object : InstallationStore {
+        override fun read() = files.config().plugins
+        override fun update(transform: (PluginsConfig) -> PluginsConfig) = files.updateConfig { it.copy(plugins = transform(it.plugins)) }
+    }).also { installations -> files.updateConfig(installations::migrate) }
+    private val searchProviders get() = installations.services(ServiceKind.Search)
+    private val notificationProviders get() = installations.services(ServiceKind.Notifications)
     override val integrations: Map<Integration, Set<String>> get() {
         val own = mapOf(
             Integration.Secrets to secrets.providers.map { it.scheme }.toSet(),
@@ -214,8 +222,15 @@ internal class FileServerSettings(
     private fun known(id: String) = knowledgeSources.firstOrNull { it.id == id }
         ?: raise(KnowledgeError.InvalidSettings("No knowledge provider '$id'; available: ${knowledgeSources.joinToString { it.id }}"))
 
-    override fun serviceSetup(kind: ServiceKind): ServiceSetup {
+    /** [kind]'s saved settings, with the options its provider's installation holds. */
+    private fun serviceConfig(kind: ServiceKind): ServiceSettings {
         val c = files.serviceConfig(kind)
+        val provider = serviceProviders(kind).firstOrNull { it.id == c.provider } ?: return c
+        return c.copy(options = installations.installed(provider.instance)?.options.orEmpty())
+    }
+
+    override fun serviceSetup(kind: ServiceKind): ServiceSetup {
+        val c = serviceConfig(kind)
         val provider = serviceProviders(kind).firstOrNull { it.id == c.provider }
         return ServiceSetup(kind, c.copy(options = maskedOptions(provider?.settings?.fields.orEmpty(), c.options)),
             serviceProviders(kind).map { p -> SettingsProvider(p.id, p.name, p.settings, p.instance) },
@@ -226,13 +241,15 @@ internal class FileServerSettings(
     context(_: Raise<ServiceError>)
     override fun saveService(kind: ServiceKind, s: ServiceSettings, secretUpdates: Map<String, SecretUpdate>): ServiceSetup {
         val settings = checked(kind, s, secretUpdates)
-        files.saveServiceConfig(kind, settings)
+        val provider = serviceProviders(kind).firstOrNull { it.id == settings.provider }
+        if (provider != null) installations.saveFromService(provider.instance, settings.options)
+        files.saveServiceConfig(kind, settings.copy(options = if (provider != null) emptyMap() else settings.options))
         return serviceSetup(kind)
     }
 
     /** Tries [p]'s settings (the saved ones when null) without saving them. */
     override suspend fun testService(p: TestServiceParams): ServiceTestResult = try {
-        val saved = p.settings ?: files.serviceConfig(p.kind)
+        val saved = p.settings ?: serviceConfig(p.kind)
         val updates = if (p.settings == null) {
             val fields = serviceProviders(p.kind).firstOrNull { it.id == saved.provider }?.settings?.fields.orEmpty()
             fields.filter { it.sensitive && it.key in saved.options }.associate { it.key to SecretUpdate.Keep } + p.secretUpdates
@@ -243,11 +260,11 @@ internal class FileServerSettings(
         when (p.kind) {
             ServiceKind.Search -> {
                 val query = p.input?.ifBlank { null } ?: "Kinuvo personal assistant"
-                val results = (configure(p.kind, provider, s.options) as WebSearch).search(query, 3, news = false)
+                val results = (configure(p.kind, provider, s.options, draft = true) as WebSearch).search(query, 3, news = false)
                 ServiceTestResult("${results.size} results for \"$query\"" + (results.firstOrNull()?.let { ", first: ${it.title}" } ?: ""))
             }
             ServiceKind.Notifications -> {
-                (configure(p.kind, provider, s.options) as Notifier).send(Notification("Kinuvo", p.input?.ifBlank { null } ?: "Notifications from Kinuvo work."))
+                (configure(p.kind, provider, s.options, draft = true) as Notifier).send(Notification("Kinuvo", p.input?.ifBlank { null } ?: "Notifications from Kinuvo work."))
                 ServiceTestResult("Sent")
             }
         }
@@ -266,16 +283,21 @@ internal class FileServerSettings(
     override val pushNotifications get() = files.serviceConfig(ServiceKind.Notifications).push
 
     private fun configured(kind: ServiceKind): Any? {
-        val c = files.serviceConfig(kind)
+        val c = serviceConfig(kind)
         return c.provider?.let { runCatching { configure(kind, it, c.options) }.getOrNull() }
     }
 
-    private fun configure(kind: ServiceKind, provider: String, options: Map<String, String>): Any {
+    /**
+     * [provider] with [options], reaching what its installation is approved for. A [draft] of a provider that isn't
+     * installed yet is tried with what its manifest requests, which its first save approves.
+     */
+    private fun configure(kind: ServiceKind, provider: String, options: Map<String, String>, draft: Boolean = false): Any {
         val definition = serviceProviders(kind).firstOrNull { it.id == provider } ?: error("No provider '$provider'")
         definition.checkOptions(options)
+        val approved = { installations.installed(definition.instance)?.approved ?: if (draft) definition.hostAccess else PluginAccess() }
         return when (kind) {
-            ServiceKind.Search -> definition.webSearch(options, hosts)
-            ServiceKind.Notifications -> definition.notifier(options, hosts)
+            ServiceKind.Search -> definition.webSearch(options, hosts, approved)
+            ServiceKind.Notifications -> definition.notifier(options, hosts, approved)
         }
     }
 
@@ -301,7 +323,7 @@ internal class FileServerSettings(
         }
         val definition = serviceProviders(kind).firstOrNull { it.id == provider }
             ?: raise(ServiceError.Invalid("No provider '$provider'; available: ${providerIds(kind).joinToString()}"))
-        val old = files.serviceConfig(kind).takeIf { it.provider == provider }?.options.orEmpty()
+        val old = serviceConfig(kind).takeIf { it.provider == provider }?.options.orEmpty()
         // A provider's merged is a plugin edge that rejects options with require.
         val options = try { definition.merged(old, s.options, updates) } catch (e: IllegalArgumentException) { raise(ServiceError.Invalid(e.message ?: "Invalid $provider settings")) }
         return ServiceSettings(provider, options, s.push)

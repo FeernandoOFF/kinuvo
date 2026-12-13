@@ -35,6 +35,11 @@ import kinuvo.protocol.screen.ScreenError
 import kinuvo.protocol.screen.ScreenOperations
 import kinuvo.protocol.service.ServiceError
 import kinuvo.protocol.service.ServiceOperations
+import kinuvo.protocol.plugin.PluginAccess
+import kinuvo.protocol.plugin.PluginError
+import kinuvo.protocol.plugin.PluginInstallation
+import kinuvo.protocol.plugin.PluginInstanceId
+import kinuvo.protocol.plugin.PluginOperations
 import kinuvo.protocol.agent.AgentError
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.agent.AgentOperations
@@ -454,6 +459,23 @@ val CatalogTest by testSuite {
         assertEquals(setOf("service.save", "service.test"), descriptors.filterValues { it.sensitive }.keys)
         assertEquals(WireErrorCode.InvalidParams, ServiceError.Invalid("x").code)
         assertTrue(ServiceError.Invalid("x").code in ServiceError.descriptor.codes)
+    }
+
+    test("plugin installations are Management operations, and installing is never resent") {
+        assertEquals(listOf("plugin.installations", "plugin.installation", "plugin.install", "plugin.configure", "plugin.approve", "plugin.uninstall"), PluginOperations.operations.map { it.name })
+        assertTrue(PluginOperations.operations.all { it in Catalog.operations })
+        val descriptors = PluginOperations.operations.associate { it.name to it.descriptor }
+        descriptors.values.forEach {
+            assertEquals(setOf(Capability.Management), it.capabilities, it.name)
+            assertEquals(ErrorTypeDescriptor("plugins", setOf(WireErrorCode.NotFound, WireErrorCode.Conflict, WireErrorCode.InvalidParams)), it.errors, it.name)
+        }
+        assertEquals(mapOf("plugin.install" to Retry.Never, "plugin.configure" to Retry.Idempotent, "plugin.approve" to Retry.Idempotent, "plugin.uninstall" to Retry.Idempotent),
+            descriptors.filterValues { it.kind == OperationKind.Command }.mapValues { it.value.retry })
+        assertEquals(setOf("plugin.install", "plugin.configure"), descriptors.filterValues { it.sensitive }.keys)
+        val errors = listOf(PluginError.NoPlugin("x"), PluginError.NotInstalled(PluginInstanceId("x")), PluginError.Installed(PluginInstanceId("x")), PluginError.Invalid("x"))
+        assertEquals(PluginError.descriptor.codes, errors.map { it.code }.toSet())
+        val pending = PluginInstallation(PluginInstanceId("x"), "x", requested = PluginAccess(setOf("url"), secrets = setOf("token")), approved = PluginAccess(setOf("url")))
+        assertEquals(PluginAccess(secrets = setOf("token")), pending.pending)
     }
 
     test("tasks and routines are declared in order, Device reads apart from management") {

@@ -20,6 +20,7 @@ fun serverRoutes(): Routes = routes {
     secretRoutes()
     mcpRoutes()
     settingsRoutes()
+    pluginRoutes()
     providerRoutes()
     deviceRoutes()
     pushRoutes()
