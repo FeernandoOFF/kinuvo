@@ -18,13 +18,18 @@ import io.ktor.utils.io.writeStringUtf8
 import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.WireError
 import kinuvo.protocol.WireErrorCode
+import kinuvo.protocol.operation.Capability
+import kinuvo.protocol.operation.OperationDescriptor
+import kinuvo.protocol.operation.Retry
 import kinuvo.protocol.runtime.Credential
+import kinuvo.protocol.runtime.IdempotencyKeyHeader
 import kinuvo.protocol.runtime.OperationRuntime
 import kinuvo.protocol.runtime.Outcome
 import kinuvo.protocol.runtime.StreamEvents
 import kinuvo.protocol.runtime.StreamOpened
 import kinuvo.protocol.runtime.StreamPosition
 import kinuvo.protocol.runtime.ViewRequest
+import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.Uuid
@@ -57,9 +62,12 @@ class HttpGateway(
     val runtime: OperationRuntime,
     scope: CoroutineScope,
     limits: StreamLimits = StreamLimits(),
+    retries: RetryLimits = RetryLimits(),
+    clock: Clock,
     streamIds: () -> String = { Uuid.random().toString() },
 ) {
     internal val streams = Streams(runtime, scope, limits, streamIds)
+    internal val keyedRetries = KeyedRetries(clock, retries)
     internal val heartbeat = limits.heartbeat
 }
 
@@ -70,14 +78,24 @@ class HttpGateway(
 fun Route.httpGateway(admit: suspend ApplicationCall.() -> Boolean = { true }, gateway: () -> HttpGateway) {
     post("/operations/{name}") {
         if (!call.admit()) return@post call.respondText("Forbidden", status = HttpStatusCode.Forbidden)
-        val runtime = gateway().runtime
+        val gw = gateway()
+        val runtime = gw.runtime
         val credential = call.bearer() ?: return@post call.fail(Unauthenticated)
         val name = call.parameters["name"].orEmpty()
         val bytes = call.receiveChannel().readBuffer(MAX_BODY + 1).readByteArray()
         if (bytes.size > MAX_BODY) return@post call.fail(WireError(WireErrorCode.InvalidParams, "The request is too large"))
         val params = if (bytes.isEmpty()) JsonObject(emptyMap()) else runCatching { ProtocolJson.parseToJsonElement(bytes.decodeToString()) }.getOrNull()
             ?: return@post call.fail(WireError(WireErrorCode.InvalidParams, "The body is not JSON"))
-        when (val outcome = runtime.invoke(name, params, credential)) {
+        val descriptor = runtime.catalog.firstOrNull { it.name == name }
+        val outcome = if (descriptor?.retry != Retry.Keyed) runtime.invoke(name, params, credential) else {
+            // A stored outcome replays only to a caller that is still authorised, so check before consulting the store.
+            val granted = runtime.capabilities(credential) ?: return@post call.fail(Unauthenticated)
+            if (!descriptor.permits(granted)) return@post call.fail(WireError(WireErrorCode.Forbidden, "$name is not permitted for this credential"))
+            val key = call.request.header(IdempotencyKeyHeader)?.trim()?.takeIf { it.isNotEmpty() }
+                ?: return@post call.fail(WireError(WireErrorCode.InvalidParams, "$name needs an $IdempotencyKeyHeader header"))
+            gw.keyedRetries.resolve(credential, name, key, KeyedRetries.fingerprint(bytes)) { runtime.invoke(name, params, credential) }
+        }
+        when (outcome) {
             is Outcome.Ok -> call.respondText(ProtocolJson.encodeToString(outcome.value), ContentType.Application.Json)
             is Outcome.Failed -> call.fail(outcome.error)
         }
@@ -146,6 +164,10 @@ private suspend fun ByteWriteChannel.send(event: String, data: String, id: Strea
     })
     flush()
 }
+
+/** Mirrors the route table's requirement: all declared capabilities, or a Device or Link when none are declared. */
+private fun OperationDescriptor.permits(granted: Set<Capability>) =
+    if (capabilities.isEmpty()) Capability.Device in granted || Capability.Link in granted else granted.containsAll(capabilities)
 
 private fun ApplicationCall.bearer(): Credential? =
     request.header(HttpHeaders.Authorization)?.takeIf { it.startsWith("Bearer ", ignoreCase = true) }?.substring(7)?.trim()?.takeIf { it.isNotEmpty() }?.let(::Credential)

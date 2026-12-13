@@ -3,6 +3,7 @@
 
 package kinuvo.gateways.http
 
+import kinuvo.testing.fixedSources
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
 import de.infix.testBalloon.framework.core.testSuite
@@ -90,7 +91,7 @@ private suspend fun gatewayTest(limits: StreamLimits = StreamLimits(), home: Pat
     val scope = CoroutineScope(currentCoroutineContext() + SupervisorJob(currentCoroutineContext()[Job]))
     val http = HttpClient(ClientCIO)
     val server = TestServer.start(home = home)
-    val harness = Harness(http, server, scope, HttpGateway(server.runtime.operations, scope, limits))
+    val harness = Harness(http, server, scope, HttpGateway(server.runtime.operations, scope, limits, clock = fixedSources().clock))
     val listener = embeddedServer(CIO, port = 0, host = "127.0.0.1") { routing { httpGateway { harness.gateway } } }.startSuspend()
     try {
         harness.url = "http://127.0.0.1:${listener.engine.resolvedConnectors().first().port}"
@@ -124,7 +125,7 @@ private class GappedRuntime(private val session: SessionInfo) : OperationRuntime
 val HttpGatewayTest by testSuite(testConfig = TestConfig.testScope(false)) {
     test("a delta off its view's revision starts a new stream that resets the view") {
         val scope = CoroutineScope(currentCoroutineContext() + SupervisorJob(currentCoroutineContext()[Job]))
-        val gateway = HttpGateway(GappedRuntime(SessionInfo(SessionId("s1"), Default, "Lost")), scope)
+        val gateway = HttpGateway(GappedRuntime(SessionInfo(SessionId("s1"), Default, "Lost")), scope, clock = fixedSources().clock)
         val listener = embeddedServer(CIO, port = 0, host = "127.0.0.1") { routing { httpGateway { gateway } } }.startSuspend()
         val http = HttpClient(ClientCIO)
         try {
@@ -262,7 +263,7 @@ val HttpGatewayTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 stream.cancelAndJoin()
                 server.stop()
                 server = TestServer.start(home = home)
-                gateway = HttpGateway(server.runtime.operations, scope)
+                gateway = HttpGateway(server.runtime.operations, scope, clock = fixedSources().clock)
                 val afterRestart = created(transport)
                 stream = stream(transport)
                 within { transport.stream.first { it != opened } }
