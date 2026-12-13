@@ -62,7 +62,10 @@ Every harness gets the same decisions and records, or doesn't run tools it can't
    - Usage is measured per request from the stream and `TokenUsageCapture`. Spans come from a `RunTrace` the tracer opens per run: `invoke_agent`, `chat` and `execute_tool`, without payloads.
 3. **Routines** (done). Move Routine turns, gated on parity in Routine tests: gather, decide, deliver, quiet runs.
    - A Routine turn logs its message, runs `ChatLoop`, decides its outcome from the closing reply and delivers it. The graph chat and Routine strategies, the Session feature and graph Compaction are gone; Reflection still runs `ToolLoop` on the graph.
-4. **Reflection and `Models`.** Add the `Models` service; move Reflection and the Workflow model step, override included, onto it with parity gates.
+4. **Reflection and `Models`** (done). Add the `Models` service; move Reflection and the Workflow model step, override included, onto it with parity gates.
+   - `Models` in `harness/api` chooses a `ModelChoice` (Agent, selection, client) for a `ModelUse` (purpose, Agent, Session, explicit model) and completes one request without tools. `KernelModels` in the Server serves it: explicit model, else the Reflection model the owner set, else the Agent's own; a Hidden Session keeps its pinned model.
+   - Reflection runs each stage on its own small loop over the chosen client, with the graph's guards: canonical repeated failures, similar searches, 50 requests and calls per stage. The Workflow model step completes through `Models` with its system text as a `Context` entry. `ToolLoop`, the Reflection strategy, Koog tracing and the scratch-Session completion are gone.
+   - One-shot usage goes to a log line naming its use; no title is model-made yet.
 5. **Graph removal.** Delete the graph strategies, Koog's features in `harness/builtin` and the scratch-Session completion.
 6. **Policy engine.** Add `Policy` with today's `ApprovalPolicy` tests unchanged; route ACP requests through it; add gate declarations, admission checks and derived modes.
 7. **Runner ownership.** Cut built-in and external terminal ownership over to the `SessionRunner` (ADR 0049 5b–5c), then its 5d convergences, and only then remove `prompt()`.
