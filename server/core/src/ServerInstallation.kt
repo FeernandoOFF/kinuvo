@@ -12,6 +12,7 @@ import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.utils.io.readBuffer
 import kinuvo.harness.ModelPolicy
+import kinuvo.protocol.model.ModelsCatalog
 import kinuvo.server.artifacts.Artifacts
 import kinuvo.server.devices.DevicesArchive
 import kinuvo.server.devices.DevicesImport
@@ -50,6 +51,8 @@ object ServerInstallation {
         sources: Sources,
         /** Opens the database file in the Server home; the runtime owns and closes it. */
         database: suspend (Path) -> KinuvoDatabase = { KinuvoDatabase.open(it.toString(), sources.dispatchers.io) },
+        /** Overrides the real, network-backed model catalog; a Server host leaves this null. */
+        modelCatalog: (suspend (refresh: Boolean) -> ModelsCatalog)? = null,
     ): RuntimeDependencies {
         val clock = { sources.clock.now().toEpochMilliseconds() }
         var opened: KinuvoDatabase? = null
@@ -114,7 +117,7 @@ object ServerInstallation {
                     override fun get(id: String) = attachmentFiles.get(id)
                     override fun download(id: String) = attachmentFiles.download(id)
                     override fun bytes(attachment: Attachment) = attachmentFiles.bytes(attachment)
-                }, settings, secrets, progress, serverId, resources, providers, { catalog.list(it) }, { WebFetchTool(client, reader = it) }, files.traces.takeIf { files.config().tracing }, voiceProviders, sources, kinuvoDatabase)
+                }, settings, secrets, progress, serverId, resources, providers, modelCatalog ?: { catalog.list(it) }, { WebFetchTool(client, reader = it) }, files.traces.takeIf { files.config().tracing }, voiceProviders, sources, kinuvoDatabase)
         } catch (e: Throwable) {
             try { resources.close() } catch (cleanup: Throwable) { e.addSuppressed(cleanup) }
             throw e
