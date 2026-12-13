@@ -25,15 +25,15 @@ val ResultLimitsTest by testSuite(testConfig = TestConfig.testScope(false)) {
         assertEquals(2457, ResultLimits.of(ModelTier.Frontier).maxTokens)
     }
 
-    test("prompt limits preserve stored results", testConfig = TestConfig.testScope(true)) {
+    test("request limits keep the stored results", testConfig = TestConfig.testScope(true)) {
         with(testScope) {
             val full = "HEAD" + "😀".repeat(4000) + "TAIL"
             val old = SessionEntry.ToolResult(ToolCallId("old"), "read_file", full, isError = true)
             val current = old.copy(id = ToolCallId("new"))
             val history = listOf(old, SessionEntry.UserMessage("continue"), current)
             val messages = SessionMessages(scriptedModel { _, _ -> emptyFlow() })
-            val prompt = messages.limitedPrompt("", history, ResultLimits(400, 3), setOf("read_file"))
-            val outputs = prompt.messages.flatMap { it.parts }.filterIsInstance<MessagePart.Tool.Result>().map { it.output }
+            val items = messages.limited(history, ResultLimits(400, 3), setOf("read_file"))
+            val outputs = items.map { it.sent }.filterIsInstance<SessionEntry.ToolResult>().map { it.output }
             assertTrue(outputs[0].length < outputs[1].length)
             outputs.forEach { output ->
                 assertTrue(output.startsWith("HEAD"))
@@ -41,7 +41,7 @@ val ResultLimitsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 assertTrue("chars omitted" in output && "offset/limit" in output)
                 assertFalse(output.indices.any { output[it].isHighSurrogate() && (it + 1 == output.length || !output[it + 1].isLowSurrogate()) })
             }
-            assertEquals(history, messages.entries(prompt.messages))
+            assertEquals(history, items.map { it.original })
             assertEquals(full, old.output)
             val normal = "normal result"
             assertEquals(normal, normal.limitResult(25000, false) { it.length / 4 })
@@ -59,8 +59,7 @@ val ResultLimitsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 prompt.messages.sumOf { message -> message.parts.filterIsInstance<MessagePart.Text>().sumOf { it.text.length } }
             })
             val result = SessionEntry.ToolResult(ToolCallId("id"), "search", "HEAD" + "x".repeat(4000) + "TAIL")
-            val prompt = SessionMessages(model).limitedPrompt("", listOf(result), ResultLimits(400, 3), emptySet())
-            val output = prompt.messages.flatMap { it.parts }.filterIsInstance<MessagePart.Tool.Result>().single().output
+            val output = (SessionMessages(model).limited(listOf(result), ResultLimits(400, 3), emptySet()).single().sent as SessionEntry.ToolResult).output
             assertTrue(estimates > 1)
             assertTrue(output.length <= 400)
             assertFalse("offset/limit" in output)
