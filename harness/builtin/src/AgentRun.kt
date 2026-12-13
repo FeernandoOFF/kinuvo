@@ -6,14 +6,8 @@ import kinuvo.harness.Agent
 import kinuvo.harness.AgentRunner
 import kinuvo.harness.ModelProfile
 import kinuvo.harness.ModelClient
-import ai.koog.agents.core.agent.AIAgent
-import ai.koog.agents.core.agent.config.AIAgentConfig
-import ai.koog.agents.core.agent.exception.AIAgentMaxNumberOfIterationsReachedException
-import ai.koog.prompt.Prompt
-import kinuvo.harness.builtin.routines.routineStrategy
 import kinuvo.harness.RoutineTurn
 import kinuvo.harness.SessionStorage
-import kinuvo.harness.builtin.tools.toDescriptor
 import kinuvo.harness.ToolGate
 import kinuvo.harness.ToolProvider
 import kinuvo.harness.ToolTurn
@@ -104,7 +98,7 @@ class AgentRun(
             AgentEvent.RunError(runId, "This took too long and stopped; send another message to try again.")
         } catch (e: Exception) {
             stopped = "Stopped before this call could run"
-            val message = if (e is AIAgentMaxNumberOfIterationsReachedException || e is RequestLimitReached)
+            val message = if (e is RequestLimitReached)
                 "The work is unfinished; send another message to continue."
             else if (e is ModelFailure) e.error.message
             else model.failure(e).message ?: e.toString()

@@ -195,8 +195,6 @@ internal class ToolLoopFeature private constructor() {
     class Config : FeatureConfig() {
         lateinit var requests: ModelRequests
         lateinit var response: StreamResponse
-        var starting: suspend () -> Unit = {}
-        var saveResponse: suspend () -> Unit = {}
     }
 
     companion object : AIAgentGraphFeature<Config, ToolLoopFeature> {
@@ -206,7 +204,7 @@ internal class ToolLoopFeature private constructor() {
         override fun install(config: Config, pipeline: AIAgentGraphPipeline): ToolLoopFeature {
             val response = config.response
             val requests = config.requests
-            pipeline.interceptLLMCallStarting(this) { requests.start(); config.starting() }
+            pipeline.interceptLLMCallStarting(this) { requests.start() }
             pipeline.interceptLLMCallCompleted(this) {
                 it.response?.let { response -> requests.metadata(response) }
                 requests.finish(true)
@@ -220,7 +218,6 @@ internal class ToolLoopFeature private constructor() {
             pipeline.interceptLLMStreamingFailed(this) { response.failure = it.error }
             pipeline.interceptLLMStreamingCompleted(this) {
                 withContext(NonCancellable) {
-                    config.saveResponse()
                     if (response.success) pipeline.onLLMCallCompleted(it.eventId, it.executionInfo, it.context, it.runId, it.prompt, it.model, it.tools,
                         Message.Assistant(response.text.toString(), response.end!!.metaInfo))
                     else pipeline.onLLMCallFailed(it.eventId, it.executionInfo, it.context, it.runId, it.prompt, it.model, it.tools,
