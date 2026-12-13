@@ -99,6 +99,31 @@ val InProcessPluginsTest by testSuite(testConfig = TestConfig.testScope(false)) 
             }
         }
 
+        test("revoking approval while a reference resolves refuses that call and the rest of the invocation", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                val revoking = PluginHosts(http) { _, value -> approved = PluginAccess(); value }
+                plugin.probe = { ports ->
+                    plugin.outcomes += assertFailsWith<PortRefused> { ports.secret("token") }.resource
+                    plugin.outcomes += assertFailsWith<PortRefused> { ports.http(PluginHttpRequest("url")) }.resource
+                }
+                notifier.notifier(mapOf("url" to "https://example.org", "token" to "t"), revoking) { approved }.send(Notification("Hi", ""))
+                assertEquals(listOf("secret token", "network url"), plugin.outcomes)
+                assertEquals(emptyList(), requests)
+                revoking.close()
+            }
+        }
+
+        test("revoking approval while the endpoint resolves stops the request", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                val revoking = PluginHosts(http) { _, value -> if (value.startsWith("https://")) approved = PluginAccess(); value }
+                plugin.probe = { ports -> plugin.outcomes += assertFailsWith<PortRefused> { ports.http(PluginHttpRequest("url")) }.resource }
+                notifier.notifier(mapOf("url" to "https://example.org"), revoking) { approved }.send(Notification("Hi", ""))
+                assertEquals(listOf("network url"), plugin.outcomes)
+                assertEquals(emptyList(), requests)
+                revoking.close()
+            }
+        }
+
         test("each instance is its own service with its own grants", testConfig = TestConfig.testScope(true)) {
             with(it) {
                 val work = PluginInstanceId("test.recorder", "work")
