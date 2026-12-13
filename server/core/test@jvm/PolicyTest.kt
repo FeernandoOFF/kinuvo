@@ -59,6 +59,18 @@ val PolicyTest by testSuite {
             }
         }
 
+        test("an external command that can't be checked never runs unasked") {
+            with(it) {
+                for (call in listOf(HarnessToolCall("Run", null, executes = true), HarnessToolCall("Run", "bash -lc 'git push origin main'"), HarnessToolCall("Run", "\$GIT push origin main")))
+                    assertIs<Verdict.Ask>(policy(Tolerance.Full).decide(call), call.toString())
+                trustRules.update(agent.id) { r -> r.copy(deny = DenyRules(shell = listOf("git push *"))) }
+                for (call in listOf(HarnessToolCall("Run", null, executes = true), HarnessToolCall("Run", "bash -lc 'git push origin main'"), HarnessToolCall("Run", "eval \"git push origin main\"")))
+                    assertIs<Verdict.Block>(policy(Tolerance.Full).decide(call), call.toString())
+                assertEquals(Verdict.Run, policy(Tolerance.Full).decide(HarnessToolCall("Run", "git status")))
+                assertEquals(Verdict.Run, policy(Tolerance.Full).decide(HarnessToolCall("Edit file")))
+            }
+        }
+
         test("verdicts map to harness verdicts") {
             with(it) {
                 assertEquals(HarnessVerdict.Allow, Verdict.Run.toHarness())

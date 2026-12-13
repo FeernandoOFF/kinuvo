@@ -151,12 +151,46 @@ internal class AcpRequests(private val broker: ExecutionBroker) {
     }
 }
 
-/** What the kernel's policy sees of a permission request: its shown title and the shell command its raw input names, if any. */
+/** What the kernel's policy sees of a permission request: its shown title and the command it runs, decoded only when that is certain. */
 internal fun harnessCall(request: JsonObject, prompt: AcpPrompt): HarnessToolCall {
     val subject = request["subject"] as? JsonObject
     val call = (subject?.get("toolCall") ?: request["toolCall"]) as? JsonObject
-    val command = (subject?.get("command") ?: (call?.get("rawInput") as? JsonObject)?.get("command"))?.let { c ->
-        (c as? JsonArray)?.mapNotNull { it.text() }?.let { argv -> argv.getOrNull(2)?.takeIf { argv.size == 3 && argv[1] in setOf("-c", "-lc") } ?: argv.joinToString(" ") } ?: c.text()
+    val raw = subject?.get("command") ?: (call?.get("rawInput") as? JsonObject)?.get("command")
+    val command = when (raw) {
+        is JsonArray -> raw.map { it.text() }.takeIf { null !in it }?.let { commandLine(it.filterNotNull()) }
+        else -> raw.text()
     }?.takeIf { it.isNotBlank() }
-    return HarnessToolCall((prompt.interaction as? PendingInteraction.HarnessApproval)?.title ?: "Wants to act", command)
+    val executes = raw != null || subject?.get("type").text() == "command" || call?.get("kind").text() == "execute"
+    return HarnessToolCall((prompt.interaction as? PendingInteraction.HarnessApproval)?.title ?: "Wants to act", command, executes)
 }
+
+private val SHELLS = setOf("bash", "sh", "zsh", "dash", "fish", "ksh", "csh", "tcsh", "pwsh", "powershell")
+private val SHELL_FLAGS = setOf("--login", "--noprofile", "--norc")
+
+private fun program(arg: String) = arg.substringAfterLast('/')
+
+/**
+ * The command line [argv] runs: the script of `sh`, `bash` or `zsh` with `-c` (alone or combined with login and error
+ * flags), else the arguments quoted. Null when that isn't certain, e.g. another shell, other options, or a script that
+ * reads its trailing arguments.
+ */
+internal fun commandLine(argv: List<String>): String? {
+    val args = if (argv.size > 1 && program(argv[0]) == "env" && !argv[1].startsWith("-") && '=' !in argv[1]) argv.drop(1) else argv
+    val name = program(args.firstOrNull() ?: return null)
+    if (name !in setOf("sh", "bash", "zsh")) return if (args.any { program(it) in SHELLS }) null else args.joinToString(" ", transform = ::quoted)
+    var i = 1
+    var inline = false
+    while (i < args.size) {
+        val a = args[i]
+        if (a == "--") { i++; break }
+        if (a in SHELL_FLAGS) { i++; continue }
+        if (!a.startsWith("-") || a.length < 2) break
+        if (a.drop(1).any { it !in "lciexu" }) return null
+        inline = inline || 'c' in a
+        i++
+    }
+    val script = args.getOrNull(i)?.takeIf { inline } ?: return null
+    return script.takeIf { i == args.lastIndex || '$' !in script }
+}
+
+private fun quoted(arg: String) = if (arg.isNotEmpty() && arg.all { it.isLetterOrDigit() || it in "_@%+=:,./-" }) arg else "'" + arg.replace("'", "'\\''") + "'"

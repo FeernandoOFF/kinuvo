@@ -3,8 +3,11 @@ package kinuvo.harness
 import kinuvo.protocol.execution.AgentRegistration
 import kinuvo.protocol.session.SessionId
 
-/** A tool call an external harness asks permission for: its shown [title], and the shell [command] when it runs one. */
-data class HarnessToolCall(val title: String, val command: String? = null)
+/**
+ * A tool call an external harness asks permission for: its shown [title], and whether it [executes] a command, with the
+ * [command] line when it could be decoded. An executing call without one can't be checked against the Deny rules.
+ */
+data class HarnessToolCall(val title: String, val command: String? = null, val executes: Boolean = command != null)
 
 /** The kernel's answer to a [HarnessToolCall]. */
 sealed interface HarnessVerdict {

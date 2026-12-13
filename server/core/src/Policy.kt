@@ -58,13 +58,21 @@ class Policy(
     /**
      * A call an external harness asks about. Its category and risk are the harness's own claims, so it is assessed as
      * High risk with no Trust rule lifting it: it runs only under Full, as before this engine. Its shell command, when it
-     * names one, still meets the Deny rules; a narrowed Tool scope, which names only Kinuvo's tools, refuses it.
+     * names one, still meets the Deny rules, and one that can't be checked is asked about, or refused when Deny rules
+     * exist; a narrowed Tool scope, which names only Kinuvo's tools, refuses it.
      */
     suspend fun decide(call: HarnessToolCall): Verdict {
+        val rules = sessionRules()
         val command = call.command?.let(ShellCommand::parse)
-        blocked(null, command, sessionRules())?.let { return Verdict.Block(it) }
+        blocked(null, command, rules)?.let { return Verdict.Block(it) }
         if (scope.restricted) return Verdict.Block(OUTSIDE_SCOPE)
-        return judge(Assessment(listOf(Action(Risk.High, listOf(call.title), trustable = false, floor = Risk.High))), mustAsk = false, saved = emptyList())
+        val assessment = Assessment(listOf(Action(Risk.High, listOf(call.title), trustable = false, floor = Risk.High)))
+        // A command that can't be fully checked, e.g. one running inline shell code, never runs unasked.
+        if (call.executes && command?.assess(emptyList())?.actions?.all { it.trustable } != true) {
+            if (rules.deny.shell.isNotEmpty()) return Verdict.Block("Blocked: this command can't be checked against the Deny rules.")
+            return ask(assessment, emptyList())
+        }
+        return judge(assessment, mustAsk = false, saved = emptyList())
     }
 
     /** Whether a Deny rule or the run's scope refuses [tool] whatever its arguments, e.g. to leave it out of what a run offers. */
