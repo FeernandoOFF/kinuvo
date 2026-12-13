@@ -30,7 +30,7 @@ val ShellCommandTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
         test("other shells and versioned interpreters can't be trusted") {
             with(it) {
-                for (line in listOf("cmd.exe /c dir", "powershell -Command ls", "pwsh.exe -c ls", "python3.12 -c 'x'", "/usr/bin/node -e 'x'"))
+                for (line in listOf("cmd.exe /c dir", "CMD.EXE /c dir", "powershell -Command ls", "PowerShell.exe -Command ls", "pwsh.exe -c ls", "python3.12 -c 'x'", "Python3 -c 'x'", "/usr/bin/node -e 'x'"))
                     assertFalse(ShellCommand.parse(line).assess(roots).actions.all { a -> a.trustable }, line)
             }
         }

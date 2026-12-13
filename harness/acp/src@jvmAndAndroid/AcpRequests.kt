@@ -173,7 +173,7 @@ internal fun harnessCall(request: JsonObject, prompt: AcpPrompt, reported: JsonO
 private val SHELLS = setOf("bash", "sh", "zsh", "dash", "fish", "ksh", "csh", "tcsh", "pwsh", "powershell", "cmd", "wsl")
 private val SHELL_FLAGS = setOf("--login", "--noprofile", "--norc")
 
-private fun program(arg: String) = arg.substringAfterLast('/').substringAfterLast('\\').removeSuffix(".exe")
+private fun program(arg: String) = arg.substringAfterLast('/').substringAfterLast('\\').lowercase().removeSuffix(".exe")
 
 /**
  * The command line [argv] runs: the script of `sh`, `bash` or `zsh` with `-c` (alone or combined with login and error

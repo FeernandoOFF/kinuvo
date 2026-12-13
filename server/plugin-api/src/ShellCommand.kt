@@ -224,8 +224,8 @@ internal object ShellRisk {
         return if (sub != null && keyed) listOf(program, sub) else listOf(program)
     }
 
-    /** [program]'s name without its folder or `.exe`, and a versioned interpreter such as `python3.12` by its family. */
-    fun program(program: String): String = program.substringAfterLast('/').substringAfterLast('\\').removeSuffix(".exe").let { name ->
+    /** [program]'s name in lower case, without its folder or `.exe`, and a versioned interpreter such as `python3.12` by its family. */
+    fun program(program: String): String = program.substringAfterLast('/').substringAfterLast('\\').lowercase().removeSuffix(".exe").let { name ->
         VERSIONED.matchEntire(name)?.groupValues?.get(1) ?: name
     }
 

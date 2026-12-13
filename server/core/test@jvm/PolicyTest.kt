@@ -83,7 +83,7 @@ val PolicyTest by testSuite {
 
         test("other shells and inline interpreters never run unasked") {
             with(it) {
-                val lines = listOf("cmd.exe /c \"git push origin main\"", "cmd /c dir", "powershell.exe -Command git push origin main", "pwsh -c ls",
+                val lines = listOf("cmd.exe /c \"git push origin main\"", "cmd /c dir", "CMD.EXE /c dir", "PowerShell.exe -Command ls", "powershell.exe -Command git push origin main", "pwsh -c ls",
                     "python3.12 -c 'import os'", "python -c 'print(1)'", "node -e 'x'", "perl -e 'x'", "ruby -e 'x'", "source ./x.sh", ". ./x.sh", "eval ls")
                 for (line in lines) assertIs<Verdict.Ask>(policy(Tolerance.Full).decide(HarnessToolCall("Run", line)), line)
                 trustRules.update(agent.id) { r -> r.copy(deny = DenyRules(shell = listOf("git push *"))) }
