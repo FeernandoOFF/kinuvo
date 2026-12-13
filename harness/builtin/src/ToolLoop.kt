@@ -25,6 +25,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.*
 import kotlin.uuid.Uuid
 import kinuvo.harness.queryWords
+import kinuvo.harness.ModelEvent
 
 internal class StreamResponse(private val identity: (String) -> ToolIdentity? = { null }) {
     var messageId: String? = null
@@ -34,10 +35,22 @@ internal class StreamResponse(private val identity: (String) -> ToolIdentity? = 
     val calls get() = entries.filterIsInstance<SessionEntry.ToolCall>()
     var end: StreamFrame.End? = null
         private set
+    private var finished = false
     var failure: Throwable? = null
-    val success get() = end != null && failure == null
+    val success get() = (end != null || finished) && failure == null
 
-    fun reset() { text.clear(); entries.clear(); end = null; failure = null }
+    fun reset() { text.clear(); entries.clear(); end = null; finished = false; failure = null }
+
+    fun event(event: ModelEvent) {
+        when (event) {
+            is ModelEvent.TextDelta -> text.append(event.text)
+            is ModelEvent.Reasoning -> entries += SessionEntry.Reasoning(event.text, event.id, event.encrypted, messageId)
+            is ModelEvent.ToolCall -> entries += SessionEntry.ToolCall(ToolCallId(event.id), event.name, event.arguments, identity(event.name))
+            is ModelEvent.Finished -> finished = true
+            is ModelEvent.Failed -> failure = ModelFailure(event.error)
+            is ModelEvent.ReasoningDelta -> Unit
+        }
+    }
 
     fun frame(frame: StreamFrame) {
         when (frame) {

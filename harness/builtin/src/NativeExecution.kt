@@ -57,8 +57,12 @@ class NativeExecutionFactory(
     override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession =
         NativeExecutionSession(this, host, registration.id, binding.state, binding.events)
 
-    override fun runner(run: NativeRun): AgentRunner =
-        AgentRun(run.agent, run.store, model(run.model), run.tools, run.gate, host.sources, run.warnings, run.context, run.contextTokens, tracing = tracing(run.traces), routine = run.routine, profile = run.profile)
+    override fun runner(run: NativeRun): AgentRunner {
+        val model = model(run.model)
+        val client = if (modelFactory != null) model.modelClient() else KoogModelClient(model, source(run.model)::models)
+        return AgentRun(run.agent, run.store, model, run.tools, run.gate, host.sources, run.warnings, run.context, run.contextTokens,
+            tracing = tracing(run.traces), routine = run.routine, profile = run.profile, client = client)
+    }
 
     internal fun model(selection: ModelSelection): AgentModel = modelFactory?.invoke(selection.config)
         ?: source(selection).model(selection.config, selection.info)
