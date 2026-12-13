@@ -63,7 +63,7 @@ class HttpGateway(
     scope: CoroutineScope,
     limits: StreamLimits = StreamLimits(),
     retries: RetryLimits = RetryLimits(),
-    clock: Clock = Clock.System,
+    clock: Clock,
     streamIds: () -> String = { Uuid.random().toString() },
 ) {
     internal val streams = Streams(runtime, scope, limits, streamIds)

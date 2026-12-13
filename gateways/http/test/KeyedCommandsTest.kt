@@ -3,6 +3,7 @@
 
 package kinuvo.gateways.http
 
+import kinuvo.testing.fixedSources
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
 import de.infix.testBalloon.framework.core.testSuite
@@ -74,7 +75,7 @@ private class KeyedRuntime : OperationRuntime {
 private suspend fun keyedTest(block: suspend (url: String, http: HttpClient, runtime: KeyedRuntime) -> Unit) {
     val scope = CoroutineScope(currentCoroutineContext() + SupervisorJob(currentCoroutineContext()[Job]))
     val runtime = KeyedRuntime()
-    val gateway = HttpGateway(runtime, scope)
+    val gateway = HttpGateway(runtime, scope, clock = fixedSources().clock)
     val listener = embeddedServer(CIO, port = 0, host = "127.0.0.1") { routing { httpGateway { gateway } } }.startSuspend()
     val http = HttpClient(ClientCIO)
     try {

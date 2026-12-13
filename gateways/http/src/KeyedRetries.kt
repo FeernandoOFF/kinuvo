@@ -50,7 +50,7 @@ private fun Slot.expired(now: Instant, retention: Duration) = settledAt?.let { n
  * expires lazily, checked against [clock] and [RetryLimits.retention] on every access or insert; past [RetryLimits.capacity]
  * held keys the oldest *settled* one is dropped to make room, and an in-flight reservation is never evicted.
  */
-internal class KeyedRetries(private val clock: Clock = Clock.System, private val limits: RetryLimits = RetryLimits()) {
+internal class KeyedRetries(private val clock: Clock, private val limits: RetryLimits = RetryLimits()) {
     /** Guards [slots]; exposed so a test can hold it directly to force contention on the settlement path. */
     internal val lock = Mutex()
     private val slots = LinkedHashMap<RetryKey, Slot>()
