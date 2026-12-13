@@ -358,7 +358,6 @@ class ExecutionCoordinator(
         kind: Runs.Kind = if (report != null) Runs.Kind.Wake else Runs.Kind.User,
         onRejected: suspend (ExecutionRejected) -> Unit = {},
         onStopped: suspend () -> Unit = {},
-        deduplicate: Boolean = true,
     ): SendResult {
         require(p.delivery == SendDelivery.Turn) { "This external harness does not support Queue or Steer" }
         require(p.text.isNotBlank() || p.attachments.isNotEmpty())
@@ -370,7 +369,7 @@ class ExecutionCoordinator(
         val id = p.sessionId ?: retry ?: create(p.agentId).id
         session(p.agentId, id)
         val saved = record(id)
-        if (deduplicate && submission in saved.submissions) {
+        if (submission in saved.submissions) {
             val prior = log.entries(p.agentId, id).filterIsInstance<SessionEntry.UserMessage>().firstOrNull { it.submissionId == submission }
             require(prior == null || prior.copy(writtenAt = null) == SessionEntry.UserMessage(p.text, attachments = attachments.map { it.attachment }, voice = p.voice, submissionId = submission, action = p.action)) { "Submission identity reused with different content" }
             return SendResult(id, RunId(submission), p.text)

@@ -191,7 +191,7 @@ class AgentExecution(
                         admission.withLock {
                             val next = delivery.withLock { inbox.take(id)?.also { publishQueue(agent, id) } } ?: return@withLock false
                             val message = next.message
-                            try { external.send(message.params.copy(delivery = SendDelivery.Turn, submissionId = message.id), null, kind = Runs.Kind.entries.firstOrNull { it.name == message.kind } ?: Runs.Kind.User, deduplicate = false) }
+                            try { external.send(message.params.copy(delivery = SendDelivery.Turn, submissionId = message.id), null, kind = Runs.Kind.entries.firstOrNull { it.name == message.kind } ?: Runs.Kind.User) }
                             catch (e: CancellationException) {
                                 withContext(NonCancellable) { delivery.withLock { inbox.unclaim(id, message.id); publishQueue(agent, id) } }
                                 currentCoroutineContext().ensureActive()
@@ -320,7 +320,7 @@ class AgentExecution(
                 return@withLock receipts.result(receipt, params)
             }
             val turn = params.copy(delivery = if (params.delivery == SendDelivery.QueueIfBusy) SendDelivery.Turn else params.delivery)
-            if (session == null && params.delivery != SendDelivery.Queue) return@withLock external.send(turn, null, kind = kind, deduplicate = false).also {
+            if (session == null && params.delivery != SendDelivery.Queue) return@withLock external.send(turn, null, kind = kind).also {
                 withContext(NonCancellable) { receipts.put(params, it) }
             }
             val id = session ?: external.create(params.agentId).id
@@ -343,7 +343,7 @@ class AgentExecution(
             }
             val result = if (queued) enqueue() else {
                 delivery.withLock { inbox.resume(id) }
-                try { external.send(turn.copy(sessionId = id, submissionId = submission), null, kind = kind, deduplicate = false) }
+                try { external.send(turn.copy(sessionId = id, submissionId = submission), null, kind = kind) }
                 catch (e: Runs.Busy) {
                     if (params.delivery != SendDelivery.QueueIfBusy) throw e
                     enqueue()
