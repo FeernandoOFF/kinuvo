@@ -60,7 +60,8 @@ private class KeyedRuntime : OperationRuntime {
     var calls = 0
     override val epoch = "e1"
     override val catalog = listOf(KeyedEcho)
-    override suspend fun capabilities(credential: Credential) = setOf(Capability.Device)
+    var revoked = false
+    override suspend fun capabilities(credential: Credential) = setOf(Capability.Device).takeUnless { revoked }
     override suspend fun invoke(operation: String, params: JsonElement, credential: Credential): Outcome<JsonElement> {
         calls++
         return Outcome.Ok(params)
@@ -126,6 +127,18 @@ val KeyedCommandsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             post("k1")
             post("k2")
             assertEquals(2, runtime.calls)
+        }
+    }
+
+    test("a replay is refused once the credential is revoked, even though its outcome is stored") {
+        keyedTest { url, http, runtime ->
+            suspend fun post() = http.post("$url/operations/test.echo") { bearerAuth("token"); header(IdempotencyKeyHeader, "k1"); setBody("""{"n":1}""") }
+            assertEquals(HttpStatusCode.OK, post().status)
+            runtime.revoked = true
+            val replay = post()
+            assertEquals(HttpStatusCode.Unauthorized, replay.status)
+            assertEquals(WireErrorCode.Unauthenticated, ProtocolJson.decodeFromString(WireError.serializer(), replay.bodyAsText()).code)
+            assertEquals(1, runtime.calls)
         }
     }
 }
