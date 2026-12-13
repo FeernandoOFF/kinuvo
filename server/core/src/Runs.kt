@@ -170,8 +170,9 @@ class Runs(private val log: SessionLog, private val scope: CoroutineScope, priva
                 true
             }
             val installed = CompletableDeferred<Unit>()
+            val routineRef = (input.kind as? RunKind.Routine)?.turn?.ref
             val job = if (admitted && session != null) {
-                (input.kind as? RunKind.Routine)?.let { routines[sessionId] = it.turn.ref }
+                routineRef?.let { routines[sessionId] = it }
                 // Cancellation before dispatch must still enter the cleanup block.
                 scope.launch(start = CoroutineStart.ATOMIC) {
                     var stopped = false
@@ -206,7 +207,8 @@ class Runs(private val log: SessionLog, private val scope: CoroutineScope, priva
                             try { session.close() } finally {
                                 // Freed before the run's end is logged, so a client told the Session is idle can send
                                 // again without racing this cleanup's remaining notifications and inbox bookkeeping.
-                                routines.remove(sessionId)
+                                // Only this run's own entry, by identity: a next run may already have set its own.
+                                routineRef?.let { routines.removeIfSame(sessionId, it) }
                                 active.removeExact(sessionId, reservation)
                                 runCatching {
                                     val outcome = when {
@@ -235,8 +237,13 @@ class Runs(private val log: SessionLog, private val scope: CoroutineScope, priva
                     active.block { reservation.job = job; if (reservation.cancelled) job.cancel() }
                     installed.complete(Unit)
                     // A backstop for a path that skipped the cleanup above, e.g. a cancellation before it: harmless
-                    // when already removed, since removeExact and remove are no-ops on a key that's no longer theirs.
-                    job.invokeOnCompletion { routines.remove(sessionId); active.removeExact(sessionId, reservation); counted.complete(); reservation.done.complete() }
+                    // when already removed, since removeExact and removeIfSame are no-ops on an entry that isn't theirs.
+                    job.invokeOnCompletion {
+                        routineRef?.let { routines.removeIfSame(sessionId, it) }
+                        active.removeExact(sessionId, reservation)
+                        counted.complete()
+                        reservation.done.complete()
+                    }
                 }
             } else withContext(NonCancellable) {
                 val closing = opened.also { opened = null }
@@ -282,3 +289,6 @@ class Runs(private val log: SessionLog, private val scope: CoroutineScope, priva
 
 /** Removes [key] only while it still maps to [value]. */
 internal fun <K, V> ConcurrentMutableMap<K, V>.removeExact(key: K, value: V) = block { map -> (map[key] == value).also { if (it) map.remove(key) } }
+
+/** Removes [key] only while it still maps to the very [value] instance, not merely an equal one. */
+internal fun <K, V : Any> ConcurrentMutableMap<K, V>.removeIfSame(key: K, value: V) = block { map -> (map[key] === value).also { if (it) map.remove(key) } }
