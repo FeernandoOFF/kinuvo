@@ -29,6 +29,9 @@ import kotlinx.serialization.json.JsonPrimitive
 
 internal val phone = Credential("phone-token")
 
+/** Call ids c1, c2, … */
+internal fun ids(): () -> String { var next = 0; return { "c${++next}" } }
+
 /** Records what gateway callers asked of the Server. */
 internal class RecordingHost(private val watchingGate: CompletableDeferred<Unit>? = null, override val surfaces: SurfaceCatalogs = SurfaceCatalogs()) : GatewayHost {
     val revoked = mutableSetOf<String>()
@@ -52,6 +55,15 @@ internal class RecordingHost(private val watchingGate: CompletableDeferred<Unit>
     override fun disconnect(id: String) { disconnected += id }
     override fun devicesChanged() { devicesChanged++ }
     override fun capabilitiesChanged() { capabilitiesChanged++ }
+    val subscribers = mutableListOf<SessionLog.Subscriber>()
+    val receivers = HashMap<String, Pair<DeviceRead, ComputerAct>>()
+    val receiverActive = HashMap<String, Boolean>()
+    override suspend fun unsubscribe(subscriber: SessionLog.Subscriber) { subscribers -= subscriber }
+    override fun connectDevice(id: String, tools: Set<DeviceToolKind>, active: Boolean, read: DeviceRead, act: ComputerAct) {
+        receivers[id] = read to act
+        receiverActive[id] = active
+    }
+    override fun disconnectDevice(id: String, read: DeviceRead, act: ComputerAct) { if (receivers[id]?.first === read) receivers.remove(id) }
     override suspend fun watchingChanged() {
         watchingChanged++
         watchingGate?.let { waiting.complete(Unit); it.await() }
@@ -60,14 +72,14 @@ internal class RecordingHost(private val watchingGate: CompletableDeferred<Unit>
 
 val GatewayClientsTest by testSuite {
     test("a gateway caller is the Device its token belongs to") {
-        val clients = GatewayClients(RecordingHost())
+        val clients = GatewayClients(RecordingHost(), { 0L }, ids())
         assertEquals("phone", clients.caller(phone, emptySet()).deviceId)
         assertNull(clients.caller(Credential("other"), emptySet()).deviceId)
     }
 
     test("presence is per stream: a Device watches while any of its streams watches in the foreground") {
         val host = RecordingHost()
-        val clients = GatewayClients(host)
+        val clients = GatewayClients(host, { 0L }, ids())
         val session = SessionId("s1")
         fun caller(stream: String?) = clients.caller(phone, setOf(Capability.Device), stream)
         suspend fun report(stream: String?, active: Boolean, viewing: SessionId?) = either<DeviceError, Unit> { caller(stream).presence(active, viewing) }
@@ -101,7 +113,7 @@ val GatewayClientsTest by testSuite {
 
     test("a resumed stream that re-attaches before its dropped connection lets go keeps its presence") {
         val host = RecordingHost()
-        val clients = GatewayClients(host)
+        val clients = GatewayClients(host, { 0L }, ids())
         val session = SessionId("s1")
         val dropped = clients.attach(phone, "a")
         either<DeviceError, Unit> { clients.caller(phone, setOf(Capability.Device), "a").presence(true, session) }
@@ -118,7 +130,7 @@ val GatewayClientsTest by testSuite {
     test("a cancelled attach leaves nothing connected") {
         val gate = CompletableDeferred<Unit>()
         val host = RecordingHost(watchingGate = gate)
-        val clients = GatewayClients(host)
+        val clients = GatewayClients(host, { 0L }, ids())
         coroutineScope {
             val attaching = launch { clients.attach(phone, "a") }
             host.waiting.await()
@@ -130,7 +142,7 @@ val GatewayClientsTest by testSuite {
 
     test("Surface catalogs need a connected stream and go when it detaches") {
         val host = RecordingHost()
-        val clients = GatewayClients(host)
+        val clients = GatewayClients(host, { 0L }, ids())
         val catalogs = listOf(UiCatalog("c1"))
         assertIs<Either.Left<SurfaceError>>(either { clients.caller(phone, emptySet()).setSurfaceCatalogs(catalogs) })
         val attached = clients.attach(phone, "a")
@@ -143,7 +155,7 @@ val GatewayClientsTest by testSuite {
 
     test("a credential that goes invalid loses its streams' presence and Surface catalogs") {
         val host = RecordingHost()
-        val clients = GatewayClients(host)
+        val clients = GatewayClients(host, { 0L }, ids())
         val attached = clients.attach(phone, "a")
         val caller = clients.caller(phone, setOf(Capability.Device), "a")
         either<SurfaceError, Unit> { caller.setSurfaceCatalogs(listOf(UiCatalog("c1"))) }
@@ -159,9 +171,9 @@ val GatewayClientsTest by testSuite {
     }
 
     test("events reach listeners of their family, and Management-only families only Management") {
-        val clients = GatewayClients(RecordingHost())
-        val device = clients.events(setOf("devices.changed", "screens.changed"), management = false)
-        val manager = clients.events(setOf("screens.changed"), management = true)
+        val clients = GatewayClients(RecordingHost(), { 0L }, ids())
+        val device = clients.events(setOf("devices.changed", "screens.changed"), management = false, phone, "a")
+        val manager = clients.events(setOf("screens.changed"), management = true, phone, "b")
         clients.publish("agents.changed", JsonPrimitive(0), managementOnly = false)
         clients.publish("screens.changed", JsonPrimitive(1), managementOnly = true)
         clients.publish("devices.changed", JsonPrimitive(2), managementOnly = false)
@@ -170,8 +182,8 @@ val GatewayClientsTest by testSuite {
     }
 
     test("a listener that falls behind fails instead of skipping events") {
-        val clients = GatewayClients(RecordingHost(), eventBuffer = 2)
-        val events = clients.events(setOf("devices.changed"), management = false)
+        val clients = GatewayClients(RecordingHost(), { 0L }, ids(), eventBuffer = 2)
+        val events = clients.events(setOf("devices.changed"), management = false, phone, "a")
         repeat(3) { clients.publish("devices.changed", JsonPrimitive(it), managementOnly = false) }
         assertFailsWith<IllegalStateException> { events.toList() }
     }

@@ -17,8 +17,13 @@ object StreamEvents {
     const val ViewFailed = "kinuvo:viewFailed"
     /** A [WireError]: the stream closes after it, e.g. because its credential was revoked. */
     const val Closed = "kinuvo:closed"
-    /** A [ServerEvent] of a family the connection asked for. Events carry no revision: a stream that didn't resume missed some. */
+    /**
+     * A [ServerEvent]: one of a family the connection asked for, or an update of a Session this stream subscribed to. Events carry no
+     * revision: a stream that didn't resume missed some, and its subscriptions ended with the old stream.
+     */
     const val Event = "kinuvo:event"
+    /** A [DeviceCall] for the Device whose elected stream this is; it answers with `POST /device-calls/{id}`. */
+    const val DeviceCall = "kinuvo:deviceCall"
 
     /** The query parameter listing the views to attach, a JSON array of [ViewRequest]. */
     const val ViewsParameter = "views"
@@ -27,6 +32,17 @@ object StreamEvents {
     /** The request header naming the caller's own stream, so per-instance state such as presence binds to that SDK instance. */
     const val StreamHeader = "Kinuvo-Stream"
 }
+
+/**
+ * A call the Server makes to the Device that elected this stream: the device call [operation] with [params]. Its answer must name the
+ * same [generation] and arrive before [deadline] (epoch milliseconds); only the first answer counts.
+ */
+@Serializable
+data class DeviceCall(val id: String, val operation: String, val generation: Long, val deadline: Long, val params: JsonElement)
+
+/** A Device's answer to a [DeviceCall]: its encoded [result], or the [error] it failed with. */
+@Serializable
+data class DeviceCallAnswer(val generation: Long, val result: JsonElement? = null, val error: WireError? = null)
 
 /** One Server event, such as `devices.changed`, by its catalog [name]. */
 @Serializable

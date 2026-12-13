@@ -75,9 +75,9 @@ internal class Stream(val id: String, val credential: Credential, val events: Se
         expiry?.cancel()
         current?.end(null)
         try {
-            if (!listening && events.isNotEmpty()) {
+            if (!listening) {
                 // Opened before the connection writes its opening, so the client misses nothing after it.
-                val opened = runtime.events(events, credential)
+                val opened = runtime.events(events, credential, id)
                 listening = true
                 scope.launch { serveEvents(opened) }
             }
@@ -121,7 +121,10 @@ internal class Stream(val id: String, val credential: Credential, val events: Se
      */
     private suspend fun serveEvents(opened: Outcome<Flow<ServerEvent>>) {
         try {
-            (opened as? Outcome.Ok)?.value?.collect { append(StreamEvents.Event, ProtocolJson.encodeToString(ServerEvent.serializer(), it)) }
+            (opened as? Outcome.Ok)?.value?.collect {
+                if (it.name == StreamEvents.DeviceCall) append(StreamEvents.DeviceCall, ProtocolJson.encodeToString(it.payload))
+                else append(StreamEvents.Event, ProtocolJson.encodeToString(ServerEvent.serializer(), it))
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

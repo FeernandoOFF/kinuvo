@@ -5,7 +5,9 @@ import kinuvo.protocol.operation.Capability
 import kinuvo.protocol.operation.OperationDescriptor
 import kotlin.jvm.JvmInline
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.emptyFlow
+import kinuvo.protocol.WireErrorCode
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.flow
 import kotlinx.serialization.json.JsonElement
 
 /** A caller's credential as the gateway received it, such as a bearer token. Only the Server reads it. */
@@ -66,10 +68,15 @@ interface OperationRuntime {
     suspend fun open(operation: String, params: JsonElement, credential: Credential): Outcome<Flow<ViewUpdate>>
 
     /**
-     * The Server's events among [names] that [credential] may receive, as they happen. Names this Server lacks are ignored. The flow
-     * fails when its holder fell behind, so a stream that misses events starts over instead of skipping them.
+     * What the stream [stream] receives: the Server's events among [names] that [credential] may receive, updates of the Sessions it
+     * subscribes to, and Device calls once it is its Device's elected stream. Names the Server lacks are ignored. The flow fails when
+     * its holder fell behind, so a stream that misses events starts over instead of skipping them; it never completes on its own.
      */
-    suspend fun events(names: Set<String>, credential: Credential): Outcome<Flow<ServerEvent>> = Outcome.Ok(emptyFlow())
+    suspend fun events(names: Set<String>, credential: Credential, stream: String): Outcome<Flow<ServerEvent>> = Outcome.Ok(flow { awaitCancellation() })
+
+    /** Answers the pending Device call [call] for the stream [stream]; `not_found` when it's no longer pending, `conflict` when [answer] names another generation. */
+    suspend fun answer(call: String, answer: DeviceCallAnswer, credential: Credential, stream: String?): Outcome<Unit> =
+        Outcome.Failed(WireError(WireErrorCode.NotFound, "No pending Device call $call"))
 
     /**
      * Marks the SDK instance holding [stream] connected, presence's first signal, until the returned [Attachment] detaches. A stream

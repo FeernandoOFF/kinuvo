@@ -27,7 +27,7 @@ private class PausedSurfaces : SurfaceCatalogs() {
 val GatewayCatalogRaceTest by testSuite {
     test("a detach during a catalog registration waits for it, so no catalogs outlive their stream") {
         val surfaces = PausedSurfaces()
-        val clients = GatewayClients(RecordingHost(surfaces = surfaces))
+        val clients = GatewayClients(RecordingHost(surfaces = surfaces), { 0L }, ids())
         val attached = clients.attach(phone, "a")
         val registering = thread { either<SurfaceError, Unit> { clients.caller(phone, emptySet(), "a").setSurfaceCatalogs(listOf(UiCatalog("c1"))) } }
         surfaces.entered.await()

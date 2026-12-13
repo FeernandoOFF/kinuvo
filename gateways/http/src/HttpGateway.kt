@@ -22,6 +22,7 @@ import kinuvo.protocol.operation.Capability
 import kinuvo.protocol.operation.OperationDescriptor
 import kinuvo.protocol.operation.Retry
 import kinuvo.protocol.runtime.Credential
+import kinuvo.protocol.runtime.DeviceCallAnswer
 import kinuvo.protocol.runtime.IdempotencyKeyHeader
 import kinuvo.protocol.runtime.OperationRuntime
 import kinuvo.protocol.runtime.Outcome
@@ -60,7 +61,8 @@ data class StreamLimits(val buffer: Int = 256, val retention: Duration = 60.seco
 
 /**
  * The HTTP gateway over [runtime]: `POST /operations/{name}` for queries and commands, and `GET /events`, one SSE stream per SDK
- * instance carrying its views and the event families it asked for. It holds no per-operation code; [runtime] authorises every call. Streams run in [scope].
+ * instance carrying its views, the event families it asked for, its Session subscriptions and Device calls; `POST /device-calls/{id}`
+ * answers a Device call. It holds no per-operation code; [runtime] authorises every call. Streams run in [scope].
  */
 class HttpGateway(
     val runtime: OperationRuntime,
@@ -102,6 +104,20 @@ fun Route.httpGateway(admit: suspend ApplicationCall.() -> Boolean = { true }, g
         }
         when (outcome) {
             is Outcome.Ok -> call.respondText(ProtocolJson.encodeToString(outcome.value), ContentType.Application.Json)
+            is Outcome.Failed -> call.fail(outcome.error)
+        }
+    }
+    post("/device-calls/{id}") {
+        if (!call.admit()) return@post call.respondText("Forbidden", status = HttpStatusCode.Forbidden)
+        val runtime = gateway().runtime
+        val credential = call.bearer() ?: return@post call.fail(Unauthenticated)
+        val bytes = call.receiveChannel().readBuffer(MAX_BODY + 1).readByteArray()
+        if (bytes.size > MAX_BODY) return@post call.fail(WireError(WireErrorCode.InvalidParams, "The answer is too large"))
+        val answer = runCatching { ProtocolJson.decodeFromString(DeviceCallAnswer.serializer(), bytes.decodeToString()) }.getOrNull()
+            ?: return@post call.fail(WireError(WireErrorCode.InvalidParams, "Invalid Device call answer"))
+        val stream = call.request.header(StreamEvents.StreamHeader)?.trim()?.takeIf { it.isNotEmpty() }
+        when (val outcome = runtime.answer(call.parameters["id"].orEmpty(), answer, credential, stream)) {
+            is Outcome.Ok -> call.respondText("{}", ContentType.Application.Json)
             is Outcome.Failed -> call.fail(outcome.error)
         }
     }

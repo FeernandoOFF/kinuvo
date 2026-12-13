@@ -65,7 +65,7 @@ private class ScriptedRuntime : OperationRuntime {
         viewOpen = true
         return Outcome.Ok(updates.receiveAsFlow().onCompletion { viewOpen = false })
     }
-    override suspend fun events(names: Set<String>, credential: Credential): Outcome<Flow<ServerEvent>> {
+    override suspend fun events(names: Set<String>, credential: Credential, stream: String): Outcome<Flow<ServerEvent>> {
         listening = true
         return Outcome.Ok(events.receiveAsFlow())
     }

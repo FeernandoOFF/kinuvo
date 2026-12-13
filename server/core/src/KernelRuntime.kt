@@ -7,6 +7,7 @@ import kinuvo.protocol.operation.Capability
 import kinuvo.protocol.operation.Catalog
 import kinuvo.protocol.runtime.Attachment
 import kinuvo.protocol.runtime.Credential
+import kinuvo.protocol.runtime.DeviceCallAnswer
 import kinuvo.protocol.runtime.OperationRuntime
 import kinuvo.protocol.runtime.Outcome
 import kinuvo.protocol.runtime.ServerEvent
@@ -51,10 +52,13 @@ internal class KernelRuntime(
         return routes.open(Call(services(), caller, requestIds()), operation, params)
     }
 
-    override suspend fun events(names: Set<String>, credential: Credential): Outcome<Flow<ServerEvent>> {
+    override suspend fun events(names: Set<String>, credential: Credential, stream: String): Outcome<Flow<ServerEvent>> {
         val granted = capabilities(credential) ?: return Unauthenticated
-        return Outcome.Ok(gateway.events(names, Capability.Management in granted))
+        return Outcome.Ok(gateway.events(names, Capability.Management in granted, credential, stream))
     }
+
+    override suspend fun answer(call: String, answer: DeviceCallAnswer, credential: Credential, stream: String?): Outcome<Unit> =
+        if (capabilities(credential) == null) Unauthenticated else gateway.answer(call, answer, credential, stream)
 
     override suspend fun attach(credential: Credential, stream: String): Attachment =
         if (capabilities(credential) == null) Attachment {} else gateway.attach(credential, stream)
