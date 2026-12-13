@@ -9,6 +9,7 @@ dependencies {
     implementation(projects.server.rpc)
     implementation(projects.server.embedded)
     implementation(projects.gateways.kinuvoMcp)
+    implementation(projects.gateways.http)
     implementation(projects.harness.acp)
     implementation(projects.harness.remote)
     implementation(projects.plugins.browser)

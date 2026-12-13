@@ -52,7 +52,7 @@ suspend fun serve(options: ServeOptions, tailcat: TailcatServing? = null, forwar
     val behindProxy = options.behindProxy || env("KINUVO_BEHIND_PROXY")?.lowercase() in listOf("1", "true")
     val trusted = (options.trustedProxy?.trim()?.takeIf { it.isNotEmpty() } ?: env("KINUVO_TRUSTED_PROXIES"))?.split(',')?.map(String::trim)?.toSet()
     val network = NetworkSecurity(route?.url ?: publicUrl(options.publicUrl), trusted, behindProxy, if (behindProxy) coolifyOrigin(env("COOLIFY_URL")) else null)
-    val server = JvmServerHost(JvmAgentRuntime(), network = network, tailcat = tailcat, forwarder = forwarder)
+    val server = JvmServerHost(JvmAgentRuntime(), network = network, tailcat = tailcat, forwarder = forwarder, httpGateway = env("KINUVO_HTTP_GATEWAY") == "1")
     var extension: AutoCloseable? = null
     var ready = false
     val shutdown = Thread { try { server.stop() } finally { extension?.close() } }

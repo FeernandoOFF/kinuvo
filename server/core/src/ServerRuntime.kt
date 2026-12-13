@@ -59,6 +59,8 @@ import kinuvo.protocol.agui.Interrupt
 import kinuvo.protocol.agui.RunOutcome
 import kotlin.concurrent.Volatile
 import kotlin.uuid.Uuid
+import kotlin.time.Duration.Companion.milliseconds
+import kinuvo.protocol.runtime.OperationRuntime
 
 private val log = KotlinLogging.logger("kinuvo.server")
 
@@ -104,6 +106,8 @@ class ServerRuntime(
     private val external = assembly.external
     private val services = assembly.services
     suspend fun persistExecutionAttachment(state: ExecutionState, data: AttachmentData): Attachment = assembly.persistExecutionAttachment(state, data)
+    /** This Server through the gateway contract of `protocol/runtime`; its epoch changes with every runtime. */
+    val operations: OperationRuntime = KernelRuntime(routes, { services }, auth, Uuid.random().toString(), security.validationIntervalMillis.milliseconds) { Uuid.random().toString() }
     private val voiceCalls = LiveCallBridge(harness, assembly.voice, executions, assembly.execution, assembly.admin, assembly.dispatch, runs, keepAwake)
     private var scheduling = false
     private var started = false

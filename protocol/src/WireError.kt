@@ -17,6 +17,8 @@ data class WireError(val code: String, val message: String, val data: JsonElemen
 /** The codes a Server sends. Clients treat any other code as a generic failure. */
 object WireErrorCode {
     const val InvalidParams = "invalid_params"
+    /** No valid credential: missing, unknown, expired, revoked or rotated. */
+    const val Unauthenticated = "unauthenticated"
     const val NotFound = "not_found"
     const val Forbidden = "forbidden"
     const val Conflict = "conflict"

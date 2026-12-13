@@ -1,6 +1,8 @@
 package kinuvo.server.jvm
 
 import kinuvo.server.rpc.serverRoutes
+import kinuvo.gateways.http.HttpGateway
+import kinuvo.gateways.http.httpGateway
 import kinuvo.gateways.mcp.McpAccess
 import kinuvo.gateways.mcp.McpListener
 import kinuvo.gateways.mcp.McpExecutionFactory
@@ -31,7 +33,9 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 
 private val log = KotlinLogging.logger("kinuvo.server")
 
-class JvmServerHost(val harness: JvmAgentRuntime, val auth: DeviceAuth = DeviceAuth { harness.sources.clock.now() }, private val name: String = machineName(), val network: NetworkSecurity = NetworkSecurity(), security: ConnectionSecurity = ConnectionSecurity(), private val tailcat: TailcatServing? = null, forwarder: TailcatForwarder = UnsupportedTailcatForwarder) {
+class JvmServerHost(val harness: JvmAgentRuntime, val auth: DeviceAuth = DeviceAuth { harness.sources.clock.now() }, private val name: String = machineName(), val network: NetworkSecurity = NetworkSecurity(), security: ConnectionSecurity = ConnectionSecurity(), private val tailcat: TailcatServing? = null, forwarder: TailcatForwarder = UnsupportedTailcatForwarder,
+    /** Mounts the HTTP gateway (ADR 0053) beside the WebSocket; a proof, off by default. */
+    httpGateway: Boolean = false) {
     private val mcpAccess = McpAccess()
     private val mcpListener = McpListener(mcpAccess)
     private val executionStorage = ExecutionStorage(harness.files.home)
@@ -45,7 +49,9 @@ class JvmServerHost(val harness: JvmAgentRuntime, val auth: DeviceAuth = DeviceA
             harness.composer.autoApproveHarness(registration.serverToolAgent(), session, kind)
         }), harness, mcpAccess, { mcpListener.url }), executionStorage = executionRecovery, inboxJournal = RoomInboxJournal(database))
     private suspend fun persistExecutionAttachment(state: ExecutionState, data: AttachmentData) = runtime.persistExecutionAttachment(state, data)
-    private val listener = NetworkListener(runtime, auth, network)
+    private val gatewayScope = CoroutineScope(SupervisorJob() + harness.sources.dispatchers.default)
+    private val gateway = if (httpGateway) HttpGateway(runtime.operations, gatewayScope) else null
+    private val listener = NetworkListener(runtime, auth, network, gateway = gateway?.let { mounted -> { admit -> httpGateway(admit) { mounted } } })
     private var tailcatListener: NetworkListener? = null
 
     private val tailcatLock = Mutex()
@@ -129,6 +135,7 @@ class JvmServerHost(val harness: JvmAgentRuntime, val auth: DeviceAuth = DeviceA
             tailcatListener = null
             mcpListener.stop()
             listener.stop()
+            gatewayScope.cancel()
         } finally {
             runtime.close()
         }

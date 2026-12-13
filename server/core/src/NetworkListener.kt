@@ -3,6 +3,8 @@ package kinuvo.server
 import kinuvo.protocol.*
 import kinuvo.protocol.connection.*
 import io.ktor.server.application.install
+import io.ktor.server.application.ApplicationCall
+import io.ktor.server.routing.Route
 import io.ktor.server.application.call
 import io.ktor.server.request.receiveChannel
 import io.ktor.server.request.header
@@ -31,8 +33,12 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
 
-/** Serves [runtime] over WebSockets to Devices on the network, which pair and authenticate through [auth]. */
-class NetworkListener(private val runtime: ServerRuntime, private val auth: DeviceAuth, val network: NetworkSecurity = NetworkSecurity(), private val remoteOnly: Boolean = false) {
+/**
+ * Serves [runtime] over WebSockets to Devices on the network, which pair and authenticate through [auth]. [gateway] mounts more
+ * routes, the HTTP gateway's, behind the same origin and proxy rules as the WebSocket; it gets those rules as its `admit` check.
+ */
+class NetworkListener(private val runtime: ServerRuntime, private val auth: DeviceAuth, val network: NetworkSecurity = NetworkSecurity(), private val remoteOnly: Boolean = false,
+    private val gateway: (Route.(admit: suspend ApplicationCall.() -> Boolean) -> Unit)? = null) {
     init { require(!remoteOnly || !network.behindProxy && network.publicUrl == null && !network.secureProxy("127.0.0.1", "https")) }
     private val limits = NetworkLimits()
     private var engine: EmbeddedServer<*, *>? = null
@@ -138,6 +144,15 @@ class NetworkListener(private val runtime: ServerRuntime, private val auth: Devi
                         }
                         runtime.serve(connection, tailcatPeer)
                     } finally { limits.close(source) }
+                }
+                gateway?.invoke(this) {
+                    val peer = request.local.remoteAddress
+                    val origin = request.header("Origin")
+                    val proto = request.header("X-Forwarded-Proto")
+                    val hosts = (lanAddresses() + listOf("127.0.0.1", "localhost", "::1", host)).toSet()
+                    val admitted = !(remoteOnly && origin != null) && network.acceptsBrowser(origin, request.header("Host").orEmpty(), hosts, peer, proto, request.header("X-Forwarded-Host")) &&
+                        !(network.publicUrl != null && origin != null && !network.secureProxy(peer, proto))
+                    admitted.also { if (!it) limits.audit(peer, "gateway_origin_or_transport") }
                 }
                 webApp()
             }

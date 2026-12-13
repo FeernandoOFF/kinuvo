@@ -91,10 +91,18 @@ class SessionLog(
     private val viewing = HashMap<Subscriber, SessionId>()
     private val changeListeners = AtomicReference(emptySet<(SessionInfo) -> Unit>())
     private val eventListeners = AtomicReference(emptySet<(AgentId, SessionId, AgentEvent) -> Unit>())
+    private val deleteListeners = AtomicReference(emptySet<(AgentId, SessionId) -> Unit>())
 
-    /** [listener] must not block: it's called while holding the lock. */
-    fun onChange(listener: (SessionInfo) -> Unit) {
+    /** [listener] must not block: it's called while holding the lock. Closing the result removes it. */
+    fun onChange(listener: (SessionInfo) -> Unit): AutoCloseable {
         changeListeners.update { it + listener }
+        return AutoCloseable { changeListeners.update { it - listener } }
+    }
+
+    /** Sees every deleted Session; [listener] must not block: it's called while holding the lock. Closing the result removes it. */
+    fun onDeleted(listener: (AgentId, SessionId) -> Unit): AutoCloseable {
+        deleteListeners.update { it + listener }
+        return AutoCloseable { deleteListeners.update { it - listener } }
     }
 
     /** Sees every run event; [listener] must not block: it's called while holding the lock. */
@@ -190,6 +198,7 @@ class SessionLog(
             children.forEach { deleteChildIfPresent(it.agentId, it.id) }
             lock.withLock {
                 store.deleteSession(agent, id)
+                deleteListeners.load().forEach { it(agent, id) }
                 counts -= id
                 live -= id
                 translators -= id
