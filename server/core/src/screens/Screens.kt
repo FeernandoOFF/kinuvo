@@ -30,9 +30,10 @@ class Screens internal constructor(
     private val budget: ScreenBudget,
     private val emit: (ScreenFrame) -> Unit,
     private val status: (ScreenStreamStatus) -> Unit,
+    watchable: Boolean = true,
 ) {
     private val lock = Mutex()
-    private var closed = false
+    private var closed = !watchable
     private val failures = co.touchlab.stately.collections.ConcurrentMutableMap<ScreenRef, String>()
     private data class Watch(val ref: ScreenRef, val view: ScreenView, val job: Job)
     private val watches = mutableMapOf<String, Watch>()

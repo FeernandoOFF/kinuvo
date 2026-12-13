@@ -1,5 +1,6 @@
 package kinuvo.gateways.http
 
+import kinuvo.protocol.Api
 import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.WireError
 import kinuvo.protocol.WireErrorCode
@@ -29,12 +30,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
 
 /** One event of a stream, at its transport [sequence]. */
-internal class Sent(val sequence: Long, val event: String, val data: String) {
-    /** Device calls never replay: one sent before a drop may have failed since, and its Device mustn't act on it. */
-    val replays get() = event != StreamEvents.DeviceCall
-}
+internal class Sent(val sequence: Long, val event: String, val data: String, val supersedes: String? = null)
 
 /** A connection on [stream]: what it replays after [resumed], then the live events, until [ended]. */
 internal class Connection(val stream: Stream, val resumed: Boolean, val replay: List<Sent>, val live: Channel<Sent>) {
@@ -58,6 +59,8 @@ internal class Stream(val id: String, val credential: Credential, val events: Se
     private var listening = false
     private val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext[Job]))
     private val buffer = ArrayDeque<Sent>()
+    /** The last buffered event dropped for space; a connection that hadn't seen it can't resume. */
+    private var evicted = 0L
     private val views = HashMap<String, Pair<ViewRequest, Job>>()
     private var current: Connection? = null
     private var expiry: Job? = null
@@ -74,7 +77,7 @@ internal class Stream(val id: String, val credential: Credential, val events: Se
 
     /** Attaches a connection that last saw [last], or a fresh one when null; null when the buffer no longer covers [last]. */
     suspend fun connect(requests: List<ViewRequest>, last: Long?): Connection? = lock.withLock {
-        if (closed || last != null && (last > sequence.value || last < sequence.value - buffer.size)) return null
+        if (closed || last != null && (last > sequence.value || last < evicted)) return null
         expiry?.cancel()
         current?.end(null)
         try {
@@ -90,7 +93,7 @@ internal class Stream(val id: String, val credential: Credential, val events: Se
             detach()
             throw e
         }
-        val replay = if (last != null) buffer.filter { it.sequence > last && it.replays } else emptyList()
+        val replay = if (last != null) buffer.filter { it.sequence > last } else emptyList()
         views.keys.filter { id -> requests.none { it.id == id } }.forEach { views.remove(it)?.second?.cancel() }
         requests.filter { views[it.id]?.first != it }.forEach { request ->
             views.remove(request.id)?.second?.cancel()
@@ -125,8 +128,14 @@ internal class Stream(val id: String, val credential: Credential, val events: Se
     private suspend fun serveEvents(opened: Outcome<Flow<ServerEvent>>) {
         try {
             (opened as? Outcome.Ok)?.value?.collect {
-                if (it.name == StreamEvents.DeviceCall) append(StreamEvents.DeviceCall, ProtocolJson.encodeToString(it.payload))
-                else append(StreamEvents.Event, ProtocolJson.encodeToString(ServerEvent.serializer(), it))
+                when (it.name) {
+                    // Never replayed: a call sent before a drop may have failed since, and its Device mustn't act on it.
+                    StreamEvents.DeviceCall -> append(StreamEvents.DeviceCall, ProtocolJson.encodeToString(it.payload), replays = false)
+                    // Only a subscription's latest frame replays; it is the one awaiting acknowledgement.
+                    Api.ScreenFrame.name -> append(StreamEvents.Event, ProtocolJson.encodeToString(ServerEvent.serializer(), it),
+                        supersedes = "frame:" + (it.payload as? JsonObject)?.get("subscription")?.jsonPrimitive?.contentOrNull)
+                    else -> append(StreamEvents.Event, ProtocolJson.encodeToString(ServerEvent.serializer(), it))
+                }
             }
         } catch (e: CancellationException) {
             throw e
@@ -162,11 +171,14 @@ internal class Stream(val id: String, val credential: Credential, val events: Se
     private suspend fun failed(request: ViewRequest, error: WireError) =
         append(StreamEvents.ViewFailed, ProtocolJson.encodeToString(ViewFailed.serializer(), ViewFailed(request.id, error)))
 
-    private suspend fun append(event: String, data: String) = lock.withLock {
+    private suspend fun append(event: String, data: String, replays: Boolean = true, supersedes: String? = null) = lock.withLock {
         if (closed) return@withLock
-        val sent = Sent(sequence.value + 1, event, data)
-        buffer.addLast(sent)
-        while (buffer.size > limits.buffer) buffer.removeFirst()
+        val sent = Sent(sequence.value + 1, event, data, supersedes)
+        if (replays) {
+            if (supersedes != null) buffer.removeAll { it.supersedes == supersedes }
+            buffer.addLast(sent)
+            while (buffer.size > limits.buffer) evicted = buffer.removeFirst().sequence
+        }
         sequence.value = sent.sequence
         val connection = current ?: return@withLock
         if (connection.live.trySend(sent).isFailure) {

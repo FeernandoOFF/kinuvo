@@ -1,6 +1,9 @@
 package kinuvo.server
 
 import arrow.core.Either
+import kinuvo.protocol.screen.ScreenFrame
+import kinuvo.protocol.screen.ScreenStreamStatus
+import kinuvo.server.screens.Screens
 import arrow.core.raise.Raise
 import arrow.core.raise.context.raise
 import kinuvo.protocol.voice.LiveCallAnswer
@@ -74,6 +77,8 @@ internal class RecordingHost(private val watchingGate: CompletableDeferred<Unit>
     context(_: Raise<VoiceError>)
     override suspend fun startLiveCall(params: LiveCallParams, scope: CoroutineScope, emit: (LiveCallUpdate) -> Boolean, attach: (LiveCallSession) -> Unit): LiveCallAnswer =
         raise(VoiceError.NoLiveVoice)
+    override fun screens(scope: CoroutineScope, device: () -> String, emit: (ScreenFrame) -> Unit, status: (ScreenStreamStatus) -> Unit, watchable: Boolean): Screens =
+        error("No screens in these tests")
     override suspend fun watchingChanged() {
         watchingChanged++
         watchingGate?.let { waiting.complete(Unit); it.await() }

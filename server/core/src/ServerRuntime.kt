@@ -129,6 +129,8 @@ class ServerRuntime(
         context(_: Raise<VoiceError>)
         override suspend fun startLiveCall(params: LiveCallParams, scope: CoroutineScope, emit: (LiveCallUpdate) -> Boolean, attach: (LiveCallSession) -> Unit) =
             voiceCalls.start(params, scope, emit, attach)
+        override fun screens(scope: CoroutineScope, device: () -> String, emit: (ScreenFrame) -> Unit, status: (ScreenStreamStatus) -> Unit, watchable: Boolean) =
+            Screens(harness.computers, { harness.browser }, { owner -> assembly.browserAccess.validateScreen(owner) }, scope, device, assembly.screenBudget, emit, status, watchable)
     }, scope, { harness.sources.clock.now().toEpochMilliseconds() }, { harness.sources.ids.next() })
     val operations: OperationRuntime = KernelRuntime(routes, { services }, auth, gateway, Uuid.random().toString(), security.validationIntervalMillis.milliseconds) { Uuid.random().toString() }
     private val voiceCalls = LiveCallBridge(harness, assembly.voice, executions, assembly.execution, assembly.admin, assembly.dispatch, runs, keepAwake)

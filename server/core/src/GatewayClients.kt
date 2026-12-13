@@ -46,6 +46,8 @@ import kinuvo.protocol.voice.LivePeerParams
 import kinuvo.protocol.voice.VoiceError
 import kinuvo.server.devices.PeerRegistry
 import kinuvo.server.screens.Screens
+import kinuvo.protocol.screen.ScreenFrame
+import kinuvo.protocol.screen.ScreenStreamStatus
 import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kinuvo.protocol.voice.LiveCallUpdate
@@ -95,6 +97,8 @@ internal interface GatewayHost {
     /** Starts a live call in [scope], sending its updates through [emit]; [attach] receives it before it runs. */
     context(_: Raise<VoiceError>)
     suspend fun startLiveCall(params: LiveCallParams, scope: CoroutineScope, emit: (LiveCallUpdate) -> Boolean, attach: (LiveCallSession) -> Unit): LiveCallAnswer
+    /** Screen subscriptions and control claims for one stream, or, when not [watchable], for a call without one. */
+    fun screens(scope: CoroutineScope, device: () -> String, emit: (ScreenFrame) -> Unit, status: (ScreenStreamStatus) -> Unit, watchable: Boolean): Screens
 }
 
 internal typealias DeviceRead = suspend (DeviceToolRequest) -> DeviceToolResult
@@ -149,10 +153,24 @@ internal class GatewayClients(
         override val watching get() = lock.withLock { instances[instance]?.watching } == true
 
         /** Where the stream's live call and voice requests run; it ends with the stream. */
+        val deviceId = host.auth.deviceOf(instance.credential.value)
         val work = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]))
         @Volatile var liveCall: LiveCallSession? = null
         @Volatile var voiceSessionId: SessionId? = null
         val voiceRequests = HashMap<String, Job>()
+        private var screens: Screens? = null
+        private var ended = false
+
+        /** The stream's Screens, made on first use; after the stream ends, one that refuses watches and control. */
+        fun screens(): Screens = lock.withLock {
+            screens ?: host.screens(work, { requireNotNull(deviceId) { "This credential has no Device" } },
+                { send(ServerEvent(Api.ScreenFrame.name, ProtocolJson.encodeToJsonElement(ScreenFrame.serializer(), it))) },
+                { send(ServerEvent(Api.ScreenStatus.name, ProtocolJson.encodeToJsonElement(ScreenStreamStatus.serializer(), it))) }, !ended)
+                .also { if (!ended) screens = it }
+        }
+
+        /** Marks the stream ended and hands back its Screens to close. */
+        fun end(): Screens? = lock.withLock { ended = true; screens }
 
         /** False, and the stream starts over, when it can't take [event]. */
         fun send(event: ServerEvent): Boolean = channel.trySend(event).isSuccess.also { sent ->
@@ -235,6 +253,7 @@ internal class GatewayClients(
                 host.unsubscribe(listener)
                 failCalls(instance)
                 listener.liveCall?.close()
+                listener.end()?.let { screens -> listener.deviceId?.let { screens.close(it) } }
                 listener.work.cancel()
             }
         }
@@ -386,7 +405,7 @@ internal class GatewayClients(
         private val listener get() = instance?.let { lock.withLock { streams[it] } }
         override val subscriber: SessionLog.Subscriber get() = listener ?: SessionLog.Subscriber { false }
         override val subscribes get() = listener != null
-        override val screens: Screens get() = unsupported()
+        override val screens: Screens get() = listener?.screens() ?: host.screens(scope, ::requireDevice, {}, {}, watchable = false)
         override val surfaceCatalogs: List<UiCatalog> get() = connected(instance)?.let(host.surfaces::forRun).orEmpty()
         override fun <T> offer(type: EventStream<T>, payload: T) = false
         override fun requireDevice(): String = requireNotNull(deviceId) { "This credential has no Device" }
@@ -448,7 +467,7 @@ internal class GatewayClients(
             return replacement
         }
 
-        override fun unwatchScreen(id: String) = unsupported()
+        override fun unwatchScreen(id: String) {}
         context(_: Raise<VoiceError>)
         override suspend fun startLiveCall(params: LiveCallParams): LiveCallAnswer {
             val listener = listener ?: raise(VoiceError.Invalid(NotConnected))
