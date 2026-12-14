@@ -53,10 +53,12 @@ import kotlinx.serialization.json.JsonObject
 
 /**
  * How a gateway's event streams behave: each keeps its last [buffer] events to replay a dropped connection, lives [retention]
- * after its connection drops, and sends a comment every [heartbeat] so a dead connection is noticed.
+ * after its connection drops, and sends a comment every [heartbeat] so a dead connection is noticed. Its buffered screen frames
+ * and statuses hold at most [screenBytes] UTF-8 bytes.
  */
-data class StreamLimits(val buffer: Int = 256, val retention: Duration = 60.seconds, val heartbeat: Duration = 15.seconds, val views: Int = 32) {
-    init { require(buffer > 0 && views > 0) }
+data class StreamLimits(val buffer: Int = 256, val retention: Duration = 60.seconds, val heartbeat: Duration = 15.seconds, val views: Int = 32,
+    val screenBytes: Long = 8L * 1024 * 1024) {
+    init { require(buffer > 0 && views > 0 && screenBytes > 0) }
 }
 
 /**
@@ -94,13 +96,14 @@ fun Route.httpGateway(admit: suspend ApplicationCall.() -> Boolean = { true }, g
             ?: return@post call.fail(WireError(WireErrorCode.InvalidParams, "The body is not JSON"))
         val descriptor = runtime.catalog.firstOrNull { it.name == name }
         val stream = call.request.header(StreamEvents.StreamHeader)?.trim()?.takeIf { it.isNotEmpty() }
-        val outcome = if (descriptor?.retry != Retry.Keyed) runtime.invoke(name, params, credential, stream) else {
+        val request = call.request.header(StreamEvents.RequestHeader)?.trim()?.takeIf { it.isNotEmpty() }
+        val outcome = if (descriptor?.retry != Retry.Keyed) runtime.invoke(name, params, credential, stream, request) else {
             // A stored outcome replays only to a caller that is still authorised, so check before consulting the store.
             val granted = runtime.capabilities(credential) ?: return@post call.fail(Unauthenticated)
             if (!descriptor.permits(granted)) return@post call.fail(WireError(WireErrorCode.Forbidden, "$name is not permitted for this credential"))
             val key = call.request.header(IdempotencyKeyHeader)?.trim()?.takeIf { it.isNotEmpty() }
                 ?: return@post call.fail(WireError(WireErrorCode.InvalidParams, "$name needs an $IdempotencyKeyHeader header"))
-            gw.keyedRetries.resolve(credential, name, key, KeyedRetries.fingerprint(bytes)) { runtime.invoke(name, params, credential, stream) }
+            gw.keyedRetries.resolve(credential, name, key, KeyedRetries.fingerprint(bytes)) { runtime.invoke(name, params, credential, stream, request) }
         }
         when (outcome) {
             is Outcome.Ok -> call.respondText(ProtocolJson.encodeToString(outcome.value), ContentType.Application.Json)

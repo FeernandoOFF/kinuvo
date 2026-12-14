@@ -97,6 +97,7 @@ class ServerRuntime(
         override fun changedCapabilities() = this@ServerRuntime.changedCapabilities()
         override suspend fun notifyVoice(sessionId: SessionId, text: String) {
             clients.block { it.toList() }.filter { it.voiceSessionId == sessionId }.forEach { it.liveCall?.notify(text) }
+            gateway.notifyVoice(sessionId, text)
         }
     }
     private val assembly = ServerAssembly(harness, auth, name, scope, hub, executionRegistry, executionFactory, nativeFactory, executionStorage, inboxJournal, remoteLinks, remoteHarness, prepareAttachment)
@@ -125,7 +126,12 @@ class ServerRuntime(
             harness.devices.disconnect(id, read)
             harness.computers.disconnect(id, act)
         }
-    }, { harness.sources.clock.now().toEpochMilliseconds() }, { harness.sources.ids.next() })
+        context(_: Raise<VoiceError>)
+        override suspend fun startLiveCall(params: LiveCallParams, scope: CoroutineScope, emit: (LiveCallUpdate) -> Boolean, attach: (LiveCallSession) -> Boolean) =
+            voiceCalls.start(params, scope, emit, attach)
+        override fun screens(scope: CoroutineScope, device: () -> String, emit: (ScreenFrame) -> Unit, status: (ScreenStreamStatus) -> Unit, watchable: Boolean) =
+            Screens(harness.computers, { harness.browser }, { owner -> assembly.browserAccess.validateScreen(owner) }, scope, device, assembly.screenBudget, emit, status, watchable)
+    }, scope, { harness.sources.clock.now().toEpochMilliseconds() }, { harness.sources.ids.next() }, security = security)
     val operations: OperationRuntime = KernelRuntime(routes, { services }, auth, gateway, Uuid.random().toString(), security.validationIntervalMillis.milliseconds) { Uuid.random().toString() }
     private val voiceCalls = LiveCallBridge(harness, assembly.voice, executions, assembly.execution, assembly.admin, assembly.dispatch, runs, keepAwake)
     private var scheduling = false
@@ -386,7 +392,7 @@ class ServerRuntime(
         context(_: Raise<VoiceError>)
         override suspend fun startLiveCall(params: LiveCallParams): LiveCallAnswer {
             if (liveCall?.active == true) raise(VoiceError.CallActive)
-            return voiceCalls.start(params, callScope, { offer(frame(VoiceOperations.CallUpdate, it)) }) { voiceSessionId = params.sessionId; liveCall = it }
+            return voiceCalls.start(params, callScope, { offer(frame(VoiceOperations.CallUpdate, it)) }) { voiceSessionId = params.sessionId; liveCall = it; true }
         }
 
         override suspend fun liveCallPeer(params: LivePeerParams) { call(params.callId)?.peer(params.state) }

@@ -30,9 +30,10 @@ class Screens internal constructor(
     private val budget: ScreenBudget,
     private val emit: (ScreenFrame) -> Unit,
     private val status: (ScreenStreamStatus) -> Unit,
+    watchable: Boolean = true,
 ) {
     private val lock = Mutex()
-    private var closed = false
+    private var closed = !watchable
     private val failures = co.touchlab.stately.collections.ConcurrentMutableMap<ScreenRef, String>()
     private data class Watch(val ref: ScreenRef, val view: ScreenView, val job: Job)
     private val watches = mutableMapOf<String, Watch>()
@@ -177,6 +178,8 @@ class Screens internal constructor(
 
     context(_: Raise<ScreenError>)
     suspend fun open(holder: String, p: ScreenOpen): ScreenInfo = guarded {
+        // Checked before the tab opens, so a refused open leaves nothing behind.
+        if (lock.withLock { closed }) raise(ScreenError.Conflict("Screen connection closed"))
         validate(p.owner)
         val browser = service()
         val opening = browser.openingGate(p.owner)

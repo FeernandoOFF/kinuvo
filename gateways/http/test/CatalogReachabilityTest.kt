@@ -55,15 +55,6 @@ import kotlinx.serialization.json.JsonPrimitive
 /** Operations that end the caller's own credential, so the sweep runs them last. */
 private val EndsCredential = setOf("device.rotateToken")
 
-/** Operations a stateless gateway call can't serve yet, each with why (ADR 0053 step 4 lists them); the sweep skips them. */
-private val NotServedYet: Map<String, String> = buildMap {
-    val screens = "Screen watch, acknowledgement and control state is bound to one connection; a stateless call has none"
-    listOf("screens.open", "screens.list", "screens.watch", "screens.unwatch", "screens.ack", "screens.control", "screens.input", "screens.command").forEach { put(it, screens) }
-    val voice = "Live calls and ordered voice requests are bound to one connection; a stateless call has none"
-    listOf("voice.call.start", "voice.call.peer", "voice.call.pause", "voice.call.resume", "voice.call.end").forEach { put(it, voice) }
-    put("voice.cancel", "It answers from ServerRuntime, cancelling a job tracked on one WebSocket connection, and never reaches the route table")
-}
-
 /** The smallest JSON [shape] accepts: required fields only, the first case of an enum or union, empty collections. */
 private fun minimal(shape: TypeShape, definitions: Map<String, TypeDefinition>, depth: Int = 0): JsonElement = when (shape) {
     TypeShape.Text -> JsonPrimitive("x")
@@ -162,9 +153,7 @@ val CatalogReachabilityTest by testSuite(testConfig = TestConfig.testScope(false
             // A Device without Management hears "Unknown method" for anything outside its reach (ADR 0051's refusal rule),
             // so only operations a Management or Device credential can legitimately name are swept here; the lone
             // Link-only operation (execution.remote.call) is exercised with a Link credential in WireErrorsTest instead.
-            assertTrue(NotServedYet.keys.all { name -> Catalog.operations.any { it.name == name } }, "NotServedYet names an operation the catalog lacks")
             val requests = Catalog.operations.map { it.descriptor }.filter { it.kind == OperationKind.Query || it.kind == OperationKind.Command }
-                .filter { it.name !in NotServedYet }
                 .filter { it.capabilities.isEmpty() || Capability.Device in it.capabilities || Capability.Management in it.capabilities }
                 .sortedBy { it.name in EndsCredential }
             assertTrue(requests.isNotEmpty())

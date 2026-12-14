@@ -1,6 +1,10 @@
 package kinuvo.server
 
 import kinuvo.protocol.Frame
+import kinuvo.protocol.ProtocolJson
+import kinuvo.protocol.screen.ScreenOperations
+import kinuvo.protocol.voice.VoiceOperations
+import kotlinx.coroutines.CancellationException
 import kinuvo.protocol.WireError
 import kinuvo.protocol.WireErrorCode
 import kinuvo.protocol.operation.Capability
@@ -38,13 +42,37 @@ internal class KernelRuntime(
 
     override suspend fun capabilities(credential: Credential) = credential.value.takeIf(auth::valid)?.let(auth::capabilities)
 
-    override suspend fun invoke(operation: String, params: JsonElement, credential: Credential) = invoke(operation, params, credential, null)
+    override suspend fun invoke(operation: String, params: JsonElement, credential: Credential) = invoke(operation, params, credential, null, null)
 
-    override suspend fun invoke(operation: String, params: JsonElement, credential: Credential, stream: String?): Outcome<JsonElement> {
+    override suspend fun invoke(operation: String, params: JsonElement, credential: Credential, stream: String?, request: String?): Outcome<JsonElement> {
         val caller = caller(credential, stream) ?: return Unauthenticated
-        val id = requestIds()
-        val response = routes.dispatch(Call(services(), caller, id), Frame.Request(id, operation, params))
-        return if (response.ok) Outcome.Ok(response.payload) else Outcome.Failed(response.error ?: WireError(WireErrorCode.Internal, "The Server failed"))
+        // As on the WebSocket, cancelling a voice request is answered here and never reaches the route table.
+        if (operation == VoiceOperations.Cancel.name) return cancelVoice(caller, params, credential, stream)
+        suspend fun dispatch(): Outcome<JsonElement> {
+            val id = requestIds()
+            val response = routes.dispatch(Call(services(), caller, id), Frame.Request(id, operation, params))
+            return if (response.ok) Outcome.Ok(response.payload) else Outcome.Failed(response.error ?: WireError(WireErrorCode.Internal, "The Server failed"))
+        }
+        val voice = operation == VoiceOperations.Transcribe.name || operation == VoiceOperations.Synthesize.name
+        suspend fun run() = when {
+            voice -> gateway.voiceRequest(credential, stream, request, ::dispatch)
+            operation == ScreenOperations.Ack.name -> gateway.screenAck(credential, stream, ::dispatch)
+            else -> dispatch()
+        }
+        return if (routes.ordered(operation)) gateway.ordered(caller.deviceId ?: credential.value) { run() } else run()
+    }
+
+    private suspend fun cancelVoice(caller: Caller, params: JsonElement, credential: Credential, stream: String?): Outcome<JsonElement> {
+        refusal(caller.capabilities, VoiceOperations.Cancel.name, Requirement.of(VoiceOperations.Cancel.capabilities))?.let { return Outcome.Failed(it.toWireError()) }
+        val cancel = try {
+            ProtocolJson.decodeFromJsonElement(VoiceOperations.Cancel.params, params)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return Outcome.Failed(WireError(WireErrorCode.InvalidParams, "Invalid params for ${VoiceOperations.Cancel.name}"))
+        }
+        gateway.cancelVoice(credential, stream, cancel.requestId)
+        return Outcome.Ok(ProtocolJson.encodeToJsonElement(VoiceOperations.Cancel.result, Unit))
     }
 
     override suspend fun open(operation: String, params: JsonElement, credential: Credential): Outcome<Flow<ViewUpdate>> {

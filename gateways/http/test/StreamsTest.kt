@@ -7,6 +7,7 @@ import io.ktor.utils.io.ByteChannel
 import io.ktor.utils.io.readRemaining
 import io.ktor.utils.io.readUTF8Line
 import io.ktor.utils.io.ByteWriteChannel
+import kinuvo.protocol.Api
 import kinuvo.protocol.WireError
 import kinuvo.protocol.WireErrorCode
 import kinuvo.protocol.operation.Capability
@@ -40,6 +41,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.io.readString
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
 /** A Server whose view sends what the test pushes and whose credential stays valid until [revoke]. */
@@ -165,6 +167,73 @@ val StreamsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             assertTrue(resumed.resumed)
             assertEquals(listOf(StreamEvents.Event, StreamEvents.Event), resumed.replay.map { it.event })
             assertEquals(listOf(1L, 3L), resumed.replay.map { it.sequence })
+        }
+    }
+
+    test("a resumed connection replays only each screen subscription's latest frame", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            val runtime = ScriptedRuntime()
+            val streams = streams(runtime)
+            val first = streams.attach(credential, emptyList(), null)
+            streams.detach(first)
+            fun frame(subscription: String) = ServerEvent(Api.ScreenFrame.name, JsonObject(mapOf("subscription" to JsonPrimitive(subscription))))
+            listOf(frame("s1"), frame("s2"), ServerEvent("session.update", JsonPrimitive(1)), frame("s1")).forEach(runtime::publish)
+            runCurrent()
+            val resumed = streams.attach(credential, emptyList(), StreamPosition("stream", 0))
+            assertEquals(listOf(2L, 3L, 4L), resumed.replay.map { it.sequence })
+        }
+    }
+
+    test("a screen subscription's end replaces its frame in the replay buffer, so watch cycles retain nothing", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            val runtime = ScriptedRuntime()
+            val streams = streams(runtime)
+            streams.detach(streams.attach(credential, emptyList(), null))
+            fun subscription(id: String) = JsonObject(mapOf("subscription" to JsonPrimitive(id), "image" to JsonPrimitive("x".repeat(LARGE))))
+            repeat(100) { cycle ->
+                runtime.publish(ServerEvent(Api.ScreenFrame.name, subscription("s$cycle")))
+                runtime.publish(ServerEvent(Api.ScreenStatus.name, JsonObject(mapOf("subscription" to JsonPrimitive("s$cycle")))))
+            }
+            runCurrent()
+            val resumed = streams.attach(credential, emptyList(), StreamPosition("stream", 0))
+            assertTrue(resumed.replay.none { it.data.contains("\"${Api.ScreenFrame.name}\"") }, "no ended subscription's frame is retained")
+            assertEquals(100, resumed.replay.size)
+        }
+    }
+
+    test("buffered screen frames are bounded in bytes; a connection that missed an evicted one starts a new stream", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            val runtime = ScriptedRuntime()
+            val streams = streams(runtime, StreamLimits(heartbeat = 1.days, screenBytes = 3L * LARGE))
+            streams.detach(streams.attach(credential, emptyList(), null))
+            fun frame(id: String) = ServerEvent(Api.ScreenFrame.name, JsonObject(mapOf("subscription" to JsonPrimitive(id), "image" to JsonPrimitive("x".repeat(LARGE)))))
+            runtime.publish(ServerEvent("session.update", JsonPrimitive(1)))
+            (1..4).forEach { runtime.publish(frame("s$it")) }
+            runCurrent()
+            val resumed = streams.attach(credential, emptyList(), StreamPosition("stream", 3))
+            assertTrue(resumed.resumed)
+            assertEquals(listOf(4L, 5L), resumed.replay.map { it.sequence })
+            assertTrue(resumed.replay.sumOf { it.data.encodeToByteArray().size.toLong() } <= 3L * LARGE)
+            assertTrue(streams.attach(credential, emptyList(), StreamPosition("stream", 0)).resumed.not(), "the first frame was evicted")
+        }
+    }
+
+    test("a single oversized screen event is delivered live but cannot be replayed", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            val runtime = ScriptedRuntime()
+            val streams = streams(runtime, StreamLimits(heartbeat = 1.days, screenBytes = 180))
+            val connection = streams.attach(credential, emptyList(), null)
+            val status = JsonObject(mapOf("subscription" to JsonPrimitive("s1"), "message" to JsonPrimitive("é".repeat(60))))
+            runtime.publish(ServerEvent(Api.ScreenStatus.name, status))
+            runCurrent()
+            val sent = connection.live.receive()
+            assertEquals(1L, sent.sequence)
+            assertTrue(sent.data.length <= 180)
+            assertTrue(sent.data.encodeToByteArray().size > 180)
+            val resumed = streams.attach(credential, emptyList(), StreamPosition("stream", 1))
+            assertTrue(resumed.resumed)
+            assertTrue(resumed.replay.isEmpty())
+            assertTrue(!streams.attach(credential, emptyList(), StreamPosition("stream", 0)).resumed)
         }
     }
 

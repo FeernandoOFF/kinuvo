@@ -57,9 +57,10 @@ interface OperationRuntime {
 
     /**
      * Invokes [operation] for the SDK instance holding [stream], an attached stream's id or null; per-instance state such as presence
-     * and Surface catalogs binds to it.
+     * and Surface catalogs binds to it. [request] is the caller's own id for the call, which `voice.cancel` names.
      */
-    suspend fun invoke(operation: String, params: JsonElement, credential: Credential, stream: String?): Outcome<JsonElement> = invoke(operation, params, credential)
+    suspend fun invoke(operation: String, params: JsonElement, credential: Credential, stream: String?, request: String? = null): Outcome<JsonElement> =
+        invoke(operation, params, credential)
 
     /**
      * Opens the view [operation] for [credential]: a [ViewUpdate.Snapshot] first, then deltas from the same cutoff. The flow

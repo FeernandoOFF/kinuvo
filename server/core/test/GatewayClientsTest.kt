@@ -1,6 +1,16 @@
 package kinuvo.server
 
 import arrow.core.Either
+import kinuvo.protocol.screen.ScreenFrame
+import kinuvo.protocol.screen.ScreenStreamStatus
+import kinuvo.server.screens.Screens
+import arrow.core.raise.Raise
+import arrow.core.raise.context.raise
+import kinuvo.protocol.voice.LiveCallAnswer
+import kinuvo.protocol.voice.LiveCallParams
+import kinuvo.protocol.voice.LiveCallUpdate
+import kinuvo.protocol.voice.VoiceError
+import kotlinx.coroutines.CoroutineScope
 import arrow.core.raise.context.either
 import de.infix.testBalloon.framework.core.testSuite
 import kinuvo.protocol.device.DeviceError
@@ -12,6 +22,17 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.produceIn
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.withContext
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+import kinuvo.protocol.agent.AgentId
+import kinuvo.server.plugin.LiveCall
+import kinuvo.server.plugin.LiveCallEvent
+import kinuvo.server.plugin.ReplyKind
 import kinuvo.protocol.device.DeviceToolKind
 import kinuvo.protocol.device.PairedDeviceInfo
 import kinuvo.protocol.device.ToolDevice
@@ -64,6 +85,12 @@ internal class RecordingHost(private val watchingGate: CompletableDeferred<Unit>
         receiverActive[id] = active
     }
     override fun disconnectDevice(id: String, read: DeviceRead, act: ComputerAct) { if (receivers[id]?.first === read) receivers.remove(id) }
+    var startCall: (suspend (CoroutineScope, (LiveCallSession) -> Boolean) -> LiveCallAnswer)? = null
+    context(_: Raise<VoiceError>)
+    override suspend fun startLiveCall(params: LiveCallParams, scope: CoroutineScope, emit: (LiveCallUpdate) -> Boolean, attach: (LiveCallSession) -> Boolean): LiveCallAnswer =
+        startCall?.invoke(scope, attach) ?: raise(VoiceError.NoLiveVoice)
+    override fun screens(scope: CoroutineScope, device: () -> String, emit: (ScreenFrame) -> Unit, status: (ScreenStreamStatus) -> Unit, watchable: Boolean): Screens =
+        error("No screens in these tests")
     override suspend fun watchingChanged() {
         watchingChanged++
         watchingGate?.let { waiting.complete(Unit); it.await() }
@@ -72,14 +99,14 @@ internal class RecordingHost(private val watchingGate: CompletableDeferred<Unit>
 
 val GatewayClientsTest by testSuite {
     test("a gateway caller is the Device its token belongs to") {
-        val clients = GatewayClients(RecordingHost(), { 0L }, ids())
+        val clients = GatewayClients(RecordingHost(), this, { 0L }, ids())
         assertEquals("phone", clients.caller(phone, emptySet()).deviceId)
         assertNull(clients.caller(Credential("other"), emptySet()).deviceId)
     }
 
     test("presence is per stream: a Device watches while any of its streams watches in the foreground") {
         val host = RecordingHost()
-        val clients = GatewayClients(host, { 0L }, ids())
+        val clients = GatewayClients(host, this, { 0L }, ids())
         val session = SessionId("s1")
         fun caller(stream: String?) = clients.caller(phone, setOf(Capability.Device), stream)
         suspend fun report(stream: String?, active: Boolean, viewing: SessionId?) = either<DeviceError, Unit> { caller(stream).presence(active, viewing) }
@@ -113,7 +140,7 @@ val GatewayClientsTest by testSuite {
 
     test("a resumed stream that re-attaches before its dropped connection lets go keeps its presence") {
         val host = RecordingHost()
-        val clients = GatewayClients(host, { 0L }, ids())
+        val clients = GatewayClients(host, this, { 0L }, ids())
         val session = SessionId("s1")
         val dropped = clients.attach(phone, "a")
         either<DeviceError, Unit> { clients.caller(phone, setOf(Capability.Device), "a").presence(true, session) }
@@ -130,7 +157,7 @@ val GatewayClientsTest by testSuite {
     test("a cancelled attach leaves nothing connected") {
         val gate = CompletableDeferred<Unit>()
         val host = RecordingHost(watchingGate = gate)
-        val clients = GatewayClients(host, { 0L }, ids())
+        val clients = GatewayClients(host, this, { 0L }, ids())
         coroutineScope {
             val attaching = launch { clients.attach(phone, "a") }
             host.waiting.await()
@@ -142,7 +169,7 @@ val GatewayClientsTest by testSuite {
 
     test("Surface catalogs need a connected stream and go when it detaches") {
         val host = RecordingHost()
-        val clients = GatewayClients(host, { 0L }, ids())
+        val clients = GatewayClients(host, this, { 0L }, ids())
         val catalogs = listOf(UiCatalog("c1"))
         assertIs<Either.Left<SurfaceError>>(either { clients.caller(phone, emptySet()).setSurfaceCatalogs(catalogs) })
         val attached = clients.attach(phone, "a")
@@ -155,7 +182,7 @@ val GatewayClientsTest by testSuite {
 
     test("a credential that goes invalid loses its streams' presence and Surface catalogs") {
         val host = RecordingHost()
-        val clients = GatewayClients(host, { 0L }, ids())
+        val clients = GatewayClients(host, this, { 0L }, ids())
         val attached = clients.attach(phone, "a")
         val caller = clients.caller(phone, setOf(Capability.Device), "a")
         either<SurfaceError, Unit> { caller.setSurfaceCatalogs(listOf(UiCatalog("c1"))) }
@@ -171,7 +198,7 @@ val GatewayClientsTest by testSuite {
     }
 
     test("events reach listeners of their family, and Management-only families only Management") {
-        val clients = GatewayClients(RecordingHost(), { 0L }, ids())
+        val clients = GatewayClients(RecordingHost(), this, { 0L }, ids())
         val device = clients.events(setOf("devices.changed", "screens.changed"), management = false, phone, "a")
         val manager = clients.events(setOf("screens.changed"), management = true, phone, "b")
         clients.publish("agents.changed", JsonPrimitive(0), managementOnly = false)
@@ -182,9 +209,48 @@ val GatewayClientsTest by testSuite {
     }
 
     test("a listener that falls behind fails instead of skipping events") {
-        val clients = GatewayClients(RecordingHost(), { 0L }, ids(), eventBuffer = 2)
+        val clients = GatewayClients(RecordingHost(), this, { 0L }, ids(), eventBuffer = 2)
         val events = clients.events(setOf("devices.changed"), management = false, phone, "a")
         repeat(3) { clients.publish("devices.changed", JsonPrimitive(it), managementOnly = false) }
         assertFailsWith<IllegalStateException> { events.toList() }
     }
+
+    test("a live call whose stream ended during its startup isn't attached, and the start fails", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            val host = RecordingHost()
+            val clients = GatewayClients(host, backgroundScope, { 0L }, ids())
+            val events = clients.events(emptySet(), management = false, phone, "a").produceIn(backgroundScope)
+            runCurrent()
+            val provided = CompletableDeferred<Unit>()
+            var attached: Boolean? = null
+            // A provider that finishes its startup even though the stream's end cancelled it.
+            host.startCall = { scope, attach ->
+                withContext(NonCancellable) {
+                    provided.await()
+                    attached = attach(LiveCallSession(IdleCall, scope, { true }, { _, _ -> "" }, wallClock = { 0L }))
+                }
+                LiveCallAnswer("call", "answer")
+            }
+            val starting = async {
+                either<VoiceError, LiveCallAnswer> { clients.caller(phone, setOf(Capability.Device), "a").startLiveCall(LiveCallParams(AgentId("agent"), SessionId("s1"), "offer")) }
+            }
+            runCurrent()
+            events.cancel()
+            runCurrent()
+            provided.complete(Unit)
+            runCurrent()
+            assertEquals(false, attached)
+            assertIs<VoiceError.CallFailed>(starting.await().leftOrNull())
+        }
+    }
+}
+
+private object IdleCall : LiveCall {
+    override suspend fun run(onEvent: suspend (LiveCallEvent) -> Unit) {}
+    override suspend fun reply(id: String, text: String, kind: ReplyKind) {}
+    override suspend fun notify(text: String) {}
+    override suspend fun pause() {}
+    override suspend fun resume() {}
+    override suspend fun end() {}
+    override suspend fun dispose() {}
 }
