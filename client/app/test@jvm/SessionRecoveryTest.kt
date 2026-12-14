@@ -1,0 +1,442 @@
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+
+package kinuvo.app
+
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+import de.infix.testBalloon.framework.core.testSuite
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.client.engine.mock.toByteArray
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
+import io.ktor.utils.io.ByteChannel
+import io.ktor.utils.io.writeStringUtf8
+import kinuvo.app.connection.*
+import kinuvo.app.device.DeviceAccess
+import kinuvo.app.device.DeviceReader
+import kinuvo.app.session.*
+import kinuvo.client.HttpTransport
+import kinuvo.client.KinuvoClient
+import kinuvo.testing.server.TestServer
+import java.util.concurrent.Executors
+import kotlinx.coroutines.flow.first
+import kinuvo.protocol.*
+import kinuvo.protocol.agent.AgentId
+import kinuvo.protocol.agui.AgUiEvent
+import kinuvo.protocol.capability.ServerCapabilities
+import kinuvo.protocol.capability.ServerFeature
+import kinuvo.protocol.connection.*
+import kinuvo.protocol.operation.Capability
+import kinuvo.protocol.runtime.StreamOpened
+import kinuvo.protocol.runtime.ViewEvent
+import kinuvo.protocol.runtime.ViewRequest
+import kinuvo.protocol.session.*
+import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.test.*
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.JsonElement
+import kotlin.test.*
+import kotlin.time.Duration.Companion.seconds
+
+private class SessionRecoveryFixture(val scope: TestScope, backgroundScoped: Boolean = false) {
+    val agent = AgentId("agent")
+    val session = SessionId("session")
+    val dispatcher = StandardTestDispatcher(scope.testScheduler)
+    val bodies = Channel<Pair<ByteChannel, List<ViewRequest>>>(Channel.UNLIMITED)
+    val subscriptions = mutableListOf<SubscribeParams>()
+    val ranges = mutableListOf<HistoryRangeParams>()
+    val history = mutableListOf<SessionEntry>()
+    var rewrite: Long? = null
+    var rangeGate: CompletableDeferred<Unit>? = null
+    var bootstrapGate: CompletableDeferred<Unit>? = null
+    var getGate: CompletableDeferred<Unit>? = null
+    var gets = 0
+    var rangeSize = 2
+    var views = false
+    var body: ByteChannel? = null
+    var stream = 0
+    var sequence = 0
+    val description get() = ConnectionDescription(
+        serverName = "Test", events = emptyList(), granted = setOf(Capability.Device), operations = if (views) listOf(SessionOperations.Sessions.descriptor) else emptyList(),
+        capabilities = ServerCapabilities("server", setOf(ServerFeature.SessionInbox)),
+    )
+    val http = HttpClient(MockEngine) {
+        engine {
+            dispatcher = this@SessionRecoveryFixture.dispatcher
+            addHandler { request ->
+                val name = request.url.encodedPath.substringAfterLast('/')
+                if (name == "events") {
+                    val body = ByteChannel(autoFlush = true)
+                    val registered = request.url.parameters["views"]?.let { ProtocolJson.decodeFromString(ListSerializer(ViewRequest.serializer()), it) }.orEmpty()
+                    bodies.send(body to registered)
+                    respond(body, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "text/event-stream"))
+                } else if (name == "device") {
+                    bootstrapGate?.await()
+                    respond(ProtocolJson.encodeToString(BootstrapResult.serializer(), BootstrapResult("token", description)))
+                } else if (name == SessionOperations.List.name) {
+                    respond(ProtocolJson.encodeToString(SessionPage.serializer(), SessionPage(emptyList(), false)))
+                } else if (name == SessionOperations.Subscribe.name) {
+                    subscriptions += ProtocolJson.decodeFromString(SessionOperations.Subscribe.params, request.body.toByteArray().decodeToString())
+                    respond("{}")
+                } else if (name == SessionOperations.HistoryRange.name) {
+                    val params = ProtocolJson.decodeFromString(HistoryRangeParams.serializer(), request.body.toByteArray().decodeToString())
+                    ranges += params
+                    rangeGate?.await()
+                    if (params.rewrite != rewrite) respond(ProtocolJson.encodeToString(WireError.serializer(), WireError(WireErrorCode.Conflict, "Rewritten")), HttpStatusCode.Conflict)
+                    else {
+                        val next = minOf(params.after + rangeSize, params.cutoff)
+                        val entries = (params.after until next).map { SessionChange.Entry(it, history[it]) }
+                        respond(ProtocolJson.encodeToString(HistoryRangePage.serializer(), HistoryRangePage(entries, next, rewrite)))
+                    }
+                } else if (name == SessionOperations.Get.name) {
+                    gets++
+                    getGate?.await()
+                    respond(ProtocolJson.encodeToString(SessionInfo.serializer(), SessionInfo(session, agent, "Chat")))
+                } else respond("{}")
+            }
+        }
+    }
+    val transport = HttpTransport("https://test", "token", http, idleTimeout = 3600.seconds, reconnectDelay = { 0.seconds }, backgroundScoped = backgroundScoped)
+    val client = KinuvoClient("https://test", "Test", transport = transport, dispatcher = dispatcher)
+    val access = DeviceAccess(MemoryPreferences(), object : DeviceReader {
+        override val kinds = emptyList<String>()
+        override fun authorize(kind: String, completion: (String?) -> Unit) = completion(null)
+        override fun read(requestJson: String, completion: (String) -> Unit) = error("Unused")
+    })
+    val owner = ConnectedServer(Notifications(emptyList()), access)
+    val repository get() = owner.sessions
+
+    suspend fun start() {
+        owner.open(client, "https://test")
+        val connecting = scope.async { client.connect() }
+        open()
+        connecting.await()
+        repository.attach(client)
+        scope.runCurrent()
+    }
+
+    suspend fun open(resumed: Boolean = false): List<ViewRequest> {
+        scope.runCurrent()
+        val (next, requests) = bodies.receive()
+        body = next
+        if (!resumed) { stream++; sequence = 0 }
+        val opened = StreamOpened("stream-$stream", "epoch", resumed)
+        next.writeStringUtf8("event: kinuvo:stream\ndata: ${ProtocolJson.encodeToString(StreamOpened.serializer(), opened)}\n\n")
+        scope.runCurrent()
+        return requests
+    }
+
+    suspend fun reset(resumed: Boolean = false): List<ViewRequest> {
+        body!!.close()
+        return open(resumed)
+    }
+
+    suspend fun change(change: SessionChange, agentId: AgentId = agent) {
+        val update = ProtocolJson.encodeToJsonElement(Api.Update.payload, SessionUpdate(agentId, session, change))
+        val payload = "{\"name\":\"${Api.Update.name}\",\"payload\":$update}"
+        body!!.writeStringUtf8("event: kinuvo:event\nid: stream-$stream:${++sequence}\ndata: $payload\n\n")
+        scope.runCurrent()
+    }
+
+    suspend fun page(request: ViewRequest, page: SessionPage, base: Long? = null, revision: Long = 1, payload: JsonElement? = null) {
+        val event = ViewEvent(request.id, "view-epoch", revision, base,
+            payload ?: ProtocolJson.encodeToJsonElement(SessionPage.serializer(), page))
+        body!!.writeStringUtf8("event: kinuvo:${if (base == null) "snapshot" else "delta"}\nid: stream-$stream:${++sequence}\ndata: ${ProtocolJson.encodeToString(ViewEvent.serializer(), event)}\n\n")
+        scope.runCurrent()
+    }
+
+    fun seed(count: Int) { repeat(count) { history += SessionEntry.UserMessage("$it") } }
+    fun data() = repository.state.value.sessions.getValue(session)
+    suspend fun watch() { repository.view(agent, session).join(); scope.runCurrent() }
+    suspend fun snapshot(first: Int, cutoff: Int = history.size, inline: Int = cutoff - first) =
+        change(SessionChange.Snapshot(SessionSnapshot(first, cutoff, history.drop(first).take(inline), rewrite = rewrite)))
+    suspend fun close() {
+        val work = owner.scope.coroutineContext.job
+        owner.close(); client.dispose(); work.join(); http.close()
+    }
+}
+
+private suspend fun recovery(scope: TestScope, block: suspend SessionRecoveryFixture.() -> Unit) {
+    Dispatchers.setMain(StandardTestDispatcher(scope.testScheduler))
+    val fixture = SessionRecoveryFixture(scope)
+    try { fixture.block() } finally { fixture.close(); Dispatchers.resetMain() }
+}
+
+val SessionRecoveryTest by testSuite(testConfig = TestConfig.testScope(true)) {
+    test("resume retains subscriptions and reset uses only applied entries of a partial continuation") {
+        recovery(testScope) {
+            start(); watch(); seed(8)
+            snapshot(0, inline = 2)
+            assertEquals(2, data().seen)
+            reset(resumed = true)
+            assertEquals(1, subscriptions.size)
+            change(SessionChange.Continued(2, history.subList(2, 4)))
+            reset()
+            assertEquals(4, subscriptions.last().after)
+            snapshot(4, inline = 1)
+            change(SessionChange.Continued(5, history.drop(5)))
+            snapshot(4, inline = 1)
+            assertEquals(history, data().entries)
+            change(SessionChange.Continued(5, history.drop(5)))
+            assertEquals(history, data().entries)
+            assertEquals(2, subscriptions.size)
+        }
+    }
+
+    test("a gap beyond the window recovers to a fixed cutoff before draining live commits") {
+        recovery(testScope) {
+            start(); watch(); seed(3); snapshot(0)
+            seed(9)
+            rangeGate = CompletableDeferred()
+            reset(); snapshot(9, inline = 1)
+            assertEquals(3, data().seen)
+            assertEquals(12, ranges.single().cutoff)
+            change(SessionChange.Continued(10, history.drop(10)))
+            history += SessionEntry.UserMessage("live")
+            change(SessionChange.Entry(12, history.last()))
+            rangeGate!!.complete(Unit); testScope.runCurrent()
+            assertEquals(history, data().entries)
+            assertEquals(listOf(3, 5, 7, 9, 11), ranges.map { it.after })
+            assertTrue(ranges.all { it.cutoff == 12 && it.rewrite == null })
+        }
+    }
+
+    test("repeated resets cancel partial recovery while new commits keep arriving") {
+        recovery(testScope) {
+            start(); watch(); seed(2); snapshot(0)
+            repeat(3) {
+                seed(5)
+                rangeGate = CompletableDeferred()
+                reset(); snapshot(history.size - 2)
+                assertEquals(2, data().seen)
+            }
+            rangeGate!!.complete(Unit); testScope.runCurrent()
+            assertEquals(history, data().entries)
+            assertTrue(subscriptions.drop(1).all { it.after == 2 })
+        }
+    }
+
+    test("rewriting history during range recovery discards partial results and resubscribes") {
+        recovery(testScope) {
+            start(); watch(); seed(2); snapshot(0)
+            seed(6); reset()
+            rangeGate = CompletableDeferred()
+            snapshot(6)
+            rewrite = 42
+            history[0] = SessionEntry.UserMessage("rewritten")
+            rangeGate!!.complete(Unit); testScope.runCurrent()
+            assertEquals(2, data().seen)
+            assertEquals(3, subscriptions.size)
+            snapshot(0)
+            assertEquals(history, data().entries)
+            assertEquals(42L, data().rewrite)
+        }
+    }
+
+    test("offline cache retains only applied history and reconnect recovers an older gap") {
+        recovery(testScope) {
+            seed(3)
+            owner.open(client, "https://test")
+            repository.restore(emptyMap(), mapOf(session to CachedSession(agent, 0, history.toList())), null)
+            val connecting = testScope.async { client.connect() }; open(); connecting.await()
+            repository.attach(client); testScope.runCurrent()
+            assertEquals(3, subscriptions.single().after)
+            seed(7); snapshot(8)
+            assertEquals(history, data().entries)
+            assertEquals(history, repository.saved().getValue(session).entries)
+            close()
+            assertTrue(repository.state.value.sessions.isEmpty())
+            assertNull(client.lastConnect)
+            assertNull(transport.opening.value)
+        }
+    }
+
+    test("Agent changes ignore foreign updates and each Agent owns its page view") {
+        recovery(testScope) {
+            views = true; start(); watch(); seed(1); snapshot(0)
+            change(SessionChange.Entry(1, SessionEntry.UserMessage("foreign")), AgentId("other"))
+            assertEquals(1, data().seen)
+            repository.loadSessions(agent).join()
+            val first = open().single()
+            val info = SessionInfo(session, agent, "Chat")
+            val initial = SessionPage(listOf(info), true, settledCount = 0)
+            page(first, initial)
+            val favorite = info.copy(favorite = true, settled = true)
+            val next = SessionPage(emptyList(), false, favorites = listOf(favorite), settledCount = 7)
+            page(first, next, 1, 2, ProtocolJson.encodeToJsonElement(ListSerializer(SessionPageChange.serializer()), initial.diff(next)!!))
+            assertEquals(listOf(favorite), repository.state.value.lists.getValue(agent).sessions)
+            assertEquals(7, repository.state.value.lists.getValue(agent).settledCount)
+            repository.loadSessions(AgentId("other")).join()
+            assertEquals(2, open().size)
+        }
+    }
+
+    test("growing a page releases its prior view and keeps favorites and counts") {
+        recovery(testScope) {
+            views = true; start()
+            repository.loadSessions(agent).join()
+            val first = open().single()
+            page(first, SessionPage(listOf(SessionInfo(session, agent, "Chat")), true))
+            repository.loadSessions(agent, more = true).join()
+            val second = open().single()
+            assertNotEquals(first.id, second.id)
+            assertEquals(60, ProtocolJson.decodeFromJsonElement(SessionListParams.serializer(), second.params).limit)
+            assertEquals(30, ProtocolJson.decodeFromJsonElement(SessionListParams.serializer(), first.params).limit)
+        }
+    }
+    test("reset during connect invalidates the first opening and subscribes the replacement") {
+        recovery(testScope) {
+            owner.open(client, "https://test")
+            repository.restore(emptyMap(), mapOf(session to CachedSession(agent, 0, listOf(SessionEntry.UserMessage("cached")))), null)
+            repository.attach(client)
+            val connecting = testScope.async { client.connect(retry = true) }
+            testScope.runCurrent()
+            bodies.receive().first.close()
+            open()
+            connecting.await(); testScope.runCurrent()
+            assertEquals(1, subscriptions.single().after)
+        }
+    }
+
+    test("foreground and background SDK instances keep independent positions and subscriptions") {
+        recovery(testScope) {
+            val background = SessionRecoveryFixture(testScope, backgroundScoped = true)
+            try {
+                start(); watch(); seed(2); snapshot(0)
+                background.start(); background.watch(); background.seed(1); background.snapshot(0)
+                client.setActive(false); background.client.setActive(false); testScope.runCurrent()
+                assertNull(transport.connectedStream.value)
+                assertNotNull(background.transport.connectedStream.value)
+                assertEquals(1, background.subscriptions.size)
+                client.setActive(true); open()
+                assertEquals(2, subscriptions.last().after)
+                assertEquals(2, subscriptions.size)
+                assertEquals(1, background.data().seen)
+                assertEquals(1, background.subscriptions.size)
+                close()
+                background.change(SessionChange.Entry(1, SessionEntry.UserMessage("still here")))
+                assertEquals(2, background.data().seen)
+            } finally { background.close() }
+        }
+    }
+
+    test("family models refresh after a reset while resume preserves their reads") {
+        recovery(testScope) {
+            start()
+            var reads = 0
+            val collector = testScope.launch { client.refreshes { reads++ } }
+            testScope.runCurrent()
+            assertEquals(1, reads)
+            reset(resumed = true)
+            assertEquals(1, reads)
+            reset()
+            assertEquals(2, reads)
+            collector.cancelAndJoin()
+        }
+    }
+
+    test("run attribution survives caching and foreign commits cannot erase current run text") {
+        recovery(testScope) {
+            start(); watch(); snapshot(0)
+            change(SessionChange.Run(AgUiEvent.RunStarted(session.value, "current"), "current", 0))
+            change(SessionChange.Run(AgUiEvent.TextMessageContent("message", "live"), "current", 1))
+            change(SessionChange.Entry(0, SessionEntry.AssistantMessage("older", "message"), "previous"))
+            assertEquals("live", data().run.messages.single().text)
+            assertEquals(listOf("previous"), repository.saved().getValue(session).entryRunIds)
+        }
+    }
+
+    test("a run whose start follows in Continued keeps snapshot commits out of live items") {
+        recovery(testScope) {
+            start(); watch()
+            change(SessionChange.Snapshot(SessionSnapshot(0, 1, listOf(SessionEntry.AssistantMessage("saved", "message")),
+                state = LiveState(running = true), entryRunIds = listOf("run"))))
+            change(SessionChange.Continued(run = listOf(
+                SessionChange.Run(AgUiEvent.RunStarted(session.value, "run"), "run", 0),
+                SessionChange.Run(AgUiEvent.TextMessageContent("message", "saved"), "run", 1),
+            )))
+            assertTrue(data().run.messages.isEmpty())
+            assertEquals(1, data().run.position?.index)
+        }
+    }
+
+    test("a list requested before discovery becomes a view once connected") {
+        recovery(testScope) {
+            views = true
+            bootstrapGate = CompletableDeferred()
+            owner.open(client, "https://test")
+            val connecting = testScope.async { client.connect() }
+            testScope.runCurrent()
+            val loading = repository.loadSessions(agent)
+            testScope.runCurrent()
+            assertFalse(loading.isCompleted)
+            repository.attach(client)
+            bootstrapGate!!.complete(Unit)
+            open()
+            connecting.await(); loading.join()
+            val requests = open()
+            assertEquals(agent, ProtocolJson.decodeFromJsonElement(SessionListParams.serializer(), requests.single().params).agentId)
+        }
+    }
+
+    test("read results from a replaced stream cannot reach its connection owner") {
+        recovery(testScope) {
+            start()
+            getGate = CompletableDeferred()
+            val reading = testScope.async { runCatching { owner.call { it.call(SessionOperations.Get, SessionParams(agent, session)) } } }
+            testScope.runCurrent()
+            assertEquals(1, gets)
+            reset()
+            getGate!!.complete(Unit); testScope.runCurrent()
+            assertIs<CancellationException>(reading.await().exceptionOrNull())
+        }
+    }
+
+    test("real direct views grow beyond a single query page", testConfig = TestConfig.testScope(false)) {
+        runBlocking {
+            Executors.newSingleThreadExecutor().asCoroutineDispatcher().use { main ->
+                Dispatchers.setMain(main)
+                try {
+                    withContext(main) {
+                        withTimeout(20_000) {
+                            TestServer.start(scenario = {
+                                val agent = agent("many")
+                                repeat(205) { session(agent, "Chat $it") }
+                            }).use { server ->
+                                val access = DeviceAccess(MemoryPreferences(), object : DeviceReader {
+                                    override val kinds = emptyList<String>()
+                                    override fun authorize(kind: String, completion: (String?) -> Unit) = completion(null)
+                                    override fun read(requestJson: String, completion: (String) -> Unit) = error("Unused")
+                                })
+                                val owner = ConnectedServer(Notifications(emptyList()), access)
+                                val client = server.client()
+                                try {
+                                    owner.open(client, "local://test")
+                                    client.connect()
+                                    owner.sessions.attach(client)
+                                    val agent = AgentId("many")
+                                    owner.sessions.loadSessions(agent).join()
+                                    owner.sessions.state.first { it.lists[agent]?.sessions?.size == 30 }
+                                    repeat(6) { index ->
+                                        owner.sessions.loadSessions(agent, more = true).join()
+                                        owner.sessions.state.first { it.lists[agent]?.sessions?.size == minOf(60 + index * 30, 205) }
+                                    }
+                                    assertFalse(owner.sessions.state.value.lists.getValue(agent).hasMore)
+                                    assertEquals(205, owner.sessions.state.value.lists.getValue(agent).sessions.distinctBy { it.id }.size)
+                                } finally {
+                                    val work = owner.scope.coroutineContext.job
+                                    owner.close(); client.dispose(); work.join()
+                                }
+                            }
+                        }
+                    }
+                } finally { Dispatchers.resetMain() }
+            }
+        }
+    }
+
+}

@@ -10,14 +10,14 @@ import kotlinx.coroutines.withTimeout
 
 /** Records the requests clients send to a [TestServer], for call-count assertions. */
 class RequestSpy {
-    data class Request(val method: String, val params: JsonElement)
+    data class Request(val method: String, val params: JsonElement, val stream: String? = null)
     private val seen = MutableStateFlow(emptyList<Request>())
 
     val requests: List<Request> get() = seen.value
     val methods: List<String> get() = requests.map { it.method }
 
-    internal fun record(operation: String, params: JsonElement) {
-        seen.update { it + Request(operation, params) }
+    internal fun record(operation: String, params: JsonElement, stream: String? = null) {
+        seen.update { it + Request(operation, params, stream) }
     }
 
     fun count(method: String) = requests.count { it.method == method }

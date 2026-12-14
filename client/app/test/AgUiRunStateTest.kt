@@ -9,6 +9,7 @@ import kinuvo.app.session.ChatItem
 import kinuvo.app.session.SessionData
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.session.SessionEntry
+import kinuvo.protocol.session.SessionChange
 import kinuvo.protocol.session.ToolCallId
 import kinuvo.protocol.agui.AgUiEvent
 import kinuvo.protocol.agui.Interrupt
@@ -32,6 +33,26 @@ private class AgUiRunStateTestFixture {
 }
 
 val AgUiRunStateTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    test("run envelopes reject duplicate foreign and gapped events") {
+        fun event(index: Int, event: AgUiEvent, run: String = "run") = SessionChange.Run(event, run, index)
+        val started = event(0, AgUiEvent.RunStarted("thread", "run"))
+        val initial = AgUiRunState().expect("run").on(started)
+        val text = event(1, AgUiEvent.TextMessageContent("m", "hello"))
+        val state = initial.on(text)
+        assertEquals(state, state.on(text))
+        assertEquals(state, state.on(started))
+        assertEquals(state, state.on(event(2, AgUiEvent.TextMessageContent("m", "foreign"), "other")))
+        assertEquals(state, state.on(event(3, AgUiEvent.TextMessageContent("m", "gap"))))
+        assertEquals(state, state.on(event(0, AgUiEvent.RunStarted("thread", "other"), "other")))
+        val finished = state.on(event(2, AgUiEvent.RunFinished("thread", "run")))
+        assertEquals("hello", finished.messages.single().text)
+        val newRun = event(0, AgUiEvent.RunStarted("thread", "next"), "next")
+        assertEquals(finished, finished.on(newRun))
+        val next = finished.expect("next").on(newRun)
+        assertEquals("next", next.runId)
+        assertEquals(next, next.on(text))
+    }
+
     testFixture { AgUiRunStateTestFixture() } asContextForEach {
         test("streams text and uses final text on end") {
             with(it) {

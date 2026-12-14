@@ -66,7 +66,7 @@ internal abstract class ScriptRuntime(val frames: Channel<ServerEvent> = Channel
         val ended = CompletableDeferred<Unit>().also { disconnected = it }
         return Attachment { ended.complete(Unit); close() }
     }
-    override suspend fun awaitInvalid(credential: Credential): Nothing = awaitCancellation()
+    override suspend fun awaitInvalid(credential: Credential): Unit = awaitCancellation()
 }
 
 internal fun scriptTransport(open: suspend () -> ScriptRuntime): SdkTransport {

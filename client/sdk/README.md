@@ -3,8 +3,14 @@
 The app uses WebSocket unless a caller explicitly supplies an SDK stream transport
 to `KinuvoClient`. Each HTTP instance owns its credential, catalog and stream. Run
 `HttpTransport.run` once; its callbacks accept events by returning. Repositories
-can use `streamOpenings` to re-read after a reset and reattach stream operations
-on each opening. Release a `WatchedView` with `close` when its owner leaves.
+use `streamOpenings` to re-read family read models and subscribe again after a
+fresh stream or reset. A resumed stream retains its subscriptions and positions.
+`KinuvoClient.watch` exposes catalog views; release each `WatchedView` with `close`
+when its owner leaves. The app owns one growing `sessions.view` per loaded Agent,
+folds pages with `SessionPage.apply`, and uses fixed-cutoff `session.historyRange`
+queries to recover commits older than the subscription window before applying
+buffered live updates. Offline caches store only applied entries and their rewrite
+marker, never active run events or stream credentials.
 
 `DirectTransport` implements the same `SdkTransport` port over `OperationRuntime`
 and `BootstrapRuntime`, running Server work on an injected dispatcher, with no

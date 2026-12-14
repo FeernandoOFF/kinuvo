@@ -48,12 +48,10 @@ class ConfigRepository(internal val connection: ConnectedServer) : ServerBound {
         clear()
         attached = scope.launch {
             launch { client.events(Api.ProvidersChanged).collect { providers.value = offered(it) } }
-            client.state.collect {
-                connected.value = it is ConnectionState.Connected
-                if (it is ConnectionState.Connected) {
-                    state.value.keys.forEach(::load)
-                    catching { client.call(ProviderOperations.List, Unit) }.onSuccess { providers.value = offered(it) }
-                }
+            launch { client.state.collect { connected.value = it is ConnectionState.Connected } }
+            client.refreshes {
+                state.value.keys.forEach(::load)
+                catching { client.call(ProviderOperations.List, Unit) }.onSuccess { providers.value = offered(it) }
             }
         }
     }

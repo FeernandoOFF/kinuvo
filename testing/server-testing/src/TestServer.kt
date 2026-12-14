@@ -94,7 +94,7 @@ class TestServer private constructor(
         val operations = runtime.operations
         val port = object : OperationRuntime by operations, BootstrapRuntime by (operations as BootstrapRuntime) {
             override suspend fun invoke(operation: String, params: JsonElement, credential: Credential, stream: String?, request: String?): Outcome<JsonElement> {
-                if (record) spy.record(operation, params)
+                if (record) spy.record(operation, params, stream)
                 return operations.invoke(operation, params, credential, stream, request)
             }
         }

@@ -19,6 +19,7 @@ import kinuvo.app.session.*
 import androidx.lifecycle.ViewModelStore
 import kinuvo.protocol.*
 import kinuvo.protocol.runtime.Outcome
+import kinuvo.protocol.runtime.Credential
 import kinuvo.protocol.agent.*
 import kinuvo.protocol.capability.*
 import kinuvo.protocol.connection.*
@@ -77,6 +78,8 @@ private class ClientCacheTestFixture {
 
         val reachable = CompletableDeferred<Unit>()
         val catchUpAfter = CompletableDeferred<Int?>()
+        val revoked = CompletableDeferred<Unit>()
+        override suspend fun awaitInvalid(credential: Credential) { revoked.await() }
 
         override suspend fun handle(request: ScriptRequest) {
             when (request.method) {
@@ -114,6 +117,8 @@ val ClientCacheTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertEquals(2_000, cache.read("ws://other/ws")?.syncedAt)
                     cache.write(url, cached.copy(protocol = ProtocolVersion.Current - 1))
                     assertNull(cache.read(url))
+                    cache.write(url, cached.copy(schema = 0))
+                    assertNull(cache.read(url))
                     cache.clear()
                     assertNull(cache.read("ws://other/ws"))
                     assertTrue(dir.listFiles().isNullOrEmpty())
@@ -142,6 +147,23 @@ val ClientCacheTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         val saved = cache.writes.first { all -> all.any { it.agents.firstOrNull()?.name == "Live" } }.last()
                         assertTrue(saved.syncedAt > 1_000)
                         assertEquals(2, saved.sessions[SessionId("session")]?.entries?.size)
+                    }
+                }
+            }
+        }
+
+        test("a revoked credential removes the cache and clears the connection") {
+            with(it) {
+                val server = FakeServer()
+                withApp(transport = { server }) { app, cache ->
+                    withTimeout(10_000) {
+                        app.state.first { it.online }
+                        server.revoked.complete(Unit)
+                        val state = app.state.first { it.connection is Connection.Unpaired }
+                        assertFalse(state.online)
+                        assertTrue(state.sessions.sessions.isEmpty())
+                        assertNull(cache.snapshots[url])
+                        assertNull((state.connection as Connection.Unpaired).server?.token)
                     }
                 }
             }

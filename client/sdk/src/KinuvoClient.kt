@@ -10,6 +10,7 @@ import arrow.core.Either
 import kinuvo.protocol.*
 import kinuvo.protocol.computer.*
 import kinuvo.protocol.connection.*
+import kinuvo.protocol.operation.View
 import kinuvo.protocol.runtime.DeviceCallAnswer
 import kinuvo.protocol.runtime.DeviceCall
 import kinuvo.protocol.device.*
@@ -121,6 +122,11 @@ class KinuvoClient(
     val state: StateFlow<ConnectionState> = _state
     val events: SharedFlow<Frame.Event> = _events
     val streamOpenings get() = transport?.opening
+
+    fun servesView(name: String): Boolean = transport?.catalog?.value?.operations?.any { it.name == name } == true
+
+    suspend fun <P, S, D> watch(view: View<P, S, D, *>, params: P, apply: (S, D) -> S): WatchedView<S> =
+        requireNotNull(transport).watch(view, params, apply)
     var lastConnect: ConnectResult? = null; private set
 
     /** Replaces this Device's credential while keeping its identity. */
@@ -265,6 +271,8 @@ class KinuvoClient(
     fun acquireConnectionLease(): ConnectionLease = transport?.acquireConnectionLease() ?: ConnectionLease {}
 
     fun close() {
+        token = null
+        lastConnect = null
         transport?.close()
         loop?.cancel()
         scope.launch { runCatching { session?.close() } }.invokeOnCompletion { scope.cancel(); if (connection == null && transport == null) http.close() }

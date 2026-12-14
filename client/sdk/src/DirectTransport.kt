@@ -182,7 +182,11 @@ class DirectTransport(
         check(owner.tryLock()) { "This SDK instance already owns a stream" }
         ownerJob = currentCoroutineContext()[Job]
         try { checkOpen(); return withContext(dispatcher) { block() } }
-        finally { ownerJob = null; owner.unlock() }
+        finally {
+            if (lifecycle.value.closed) clearRegistration()
+            ownerJob = null
+            owner.unlock()
+        }
     }
 
     private suspend fun attempt(onEvent: suspend (ServerEvent) -> Unit, onOpened: suspend (StreamOpening) -> Unit,
@@ -264,11 +268,24 @@ class DirectTransport(
         } finally { connectedStream.value = null }
     }
 
-    override fun close() { lifecycle.update { it.copy(closed = true) }; ownerJob?.cancel() }
+    override fun close() { lifecycle.update { it.copy(closed = true) }; credential = ""; ownerJob?.cancel() }
     override suspend fun dispose() {
         val job = ownerJob
         close()
         if (job != currentCoroutineContext()[Job]) job?.cancelAndJoin()
+        clearRegistration()
+    }
+
+    private suspend fun clearRegistration() = withContext(NonCancellable) {
+        lock.withLock {
+            views.clear()
+            families = emptySet()
+            credential = ""
+            stream.value = null
+            opening.value = null
+            catalog.value = null
+            connectedStream.value = null
+        }
     }
     private fun checkOpen() = check(!lifecycle.value.closed) { "Direct transport is closed" }
     private fun changed(reason: StreamReset) { reset = reason; lifecycle.update { it.copy(version = it.version + 1) } }

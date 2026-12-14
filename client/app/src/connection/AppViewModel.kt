@@ -481,6 +481,7 @@ class AppViewModel(
             launch { client.events(Api.AgentsChanged).collect(::setAgents) }
             launch { client.events(Api.DevicesChanged).collect { state.update { it.copy(pairing = null) } } }
             launch { save(cacheFor(server)) }
+            launch { client.refreshes { refreshAgents() } }
             client.state.collect {
                 state.update { s -> s.copy(online = it is ConnectionState.Connected) }
                 if (it is ConnectionState.Disconnected && it.rejected) {
@@ -497,7 +498,6 @@ class AppViewModel(
                     val remembered = servers.remember(current, result.token, result.capabilities.serverId, result.serverName)
                     state.update { s -> s.copy(connection = Connection.Ready(client, remembered), servers = servers.all, capabilities = result.capabilities, usage = s.usage ?: result.usage) }
                 }
-                refreshAgents()
             }
         }
     }

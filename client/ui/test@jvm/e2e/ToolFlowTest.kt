@@ -65,7 +65,7 @@ val ToolFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     await("Fixture file contents")
                     screenshot("tool-result")
                     requests(ChatOperations.Send, 1)
-                    requests(SessionOperations.Subscribe, 1)
+                    requestsPerStream(SessionOperations.Subscribe)
                 }
             }
         }
@@ -81,7 +81,7 @@ val ToolFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     tap("read_file")
                     await(".*Fixture permission denied for locked.txt.*")
                     screenshot("tool-error")
-                    requests(SessionOperations.Subscribe, 1)
+                    requestsPerStream(SessionOperations.Subscribe)
                 }
             }
         }
@@ -121,10 +121,10 @@ val ToolFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     await("Action was denied")
                     gone("Allow once")
                     screenshot("denied")
-                    requests(DeviceOperations.Tools, 1)
+                    requestsPerStream(DeviceOperations.Tools)
                     requests(SessionOperations.Create, 1)
                     requests(ChatOperations.Send, 1)
-                    requests(SessionOperations.Subscribe, 1)
+                    requestsPerStream(SessionOperations.Subscribe)
                     requests(SessionOperations.Respond, 1)
                     assertEquals(ApprovalDecision.Deny("Do not run this command"), (server.spy.params(SessionOperations.Respond).single().answer as InteractionAnswer.Approval).decision)
                 }

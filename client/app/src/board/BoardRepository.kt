@@ -3,7 +3,6 @@ package kinuvo.app.board
 import kinuvo.client.userMessage
 import kinuvo.app.connection.*
 
-import kinuvo.client.ConnectionState
 import kinuvo.client.KinuvoClient
 import kinuvo.protocol.*
 import kinuvo.protocol.board.*
@@ -22,7 +21,6 @@ class BoardRepository(private val notifications: Notifications, internal val con
         field = MutableStateFlow(BoardData())
 
     private val scope get() = connection.scope
-    private val client get() = connection.client
     private var attached: Job? = null
 
     override fun attach(client: KinuvoClient) {
@@ -35,7 +33,7 @@ class BoardRepository(private val notifications: Notifications, internal val con
                     state.update { b -> b.copy(tasks = b.tasks?.let { all -> if (old == null) all + task else all.map { if (it.id == task.id) task else it } }) }
                 }
             }
-            client.state.collect { if (it is ConnectionState.Connected && state.value.tasks != null) load() }
+            client.refreshes { if (state.value.tasks != null) load() }
         }
     }
 
@@ -45,8 +43,7 @@ class BoardRepository(private val notifications: Notifications, internal val con
 
     /** Loads every Task, done ones included, so the Board can show them on request. */
     fun load() = scope.launch {
-        val c = client ?: return@launch
-        val result = catching { c.call(TaskOperations.Lists, Unit) to c.call(TaskOperations.List, TasksParams(includeDone = true)) }
+        val result = catching { connection.call { it.call(TaskOperations.Lists, Unit) to it.call(TaskOperations.List, TasksParams(includeDone = true)) } }
         state.update { b ->
             result.fold({ (lists, tasks) -> BoardData(lists, tasks) }, { b.copy(tasks = b.tasks ?: emptyList(), error = it.userMessage) })
         }

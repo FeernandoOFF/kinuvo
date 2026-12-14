@@ -46,7 +46,7 @@ internal fun RouteBuilder.sessionRoutes() {
                 val deletions = server.log.onDeleted { agent, _ -> if (agent == params.agentId) onChange() }
                 AutoCloseable { changes.close(); deletions.close() }
             },
-                { server.log.page(params.agentId, null, params.limit.coerceIn(1, MAX_PAGE)) }, SessionPage::diff)
+                { server.log.page(params.agentId, null, params.limit.coerceAtLeast(1)) }, SessionPage::diff)
         }
     }
     with(ChatOperations) {

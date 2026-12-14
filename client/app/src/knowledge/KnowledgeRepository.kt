@@ -2,7 +2,6 @@ package kinuvo.app.knowledge
 
 import kinuvo.app.connection.*
 
-import kinuvo.client.ConnectionState
 import kinuvo.client.KinuvoClient
 import kinuvo.protocol.*
 import kinuvo.protocol.knowledge.*
@@ -18,21 +17,20 @@ class KnowledgeRepository(internal val connection: ConnectedServer) : ServerBoun
         field = MutableStateFlow(null)
 
     private val scope get() = connection.scope
-    private val client get() = connection.client
     private var attached: Job? = null
 
     override fun attach(client: KinuvoClient) {
         clear()
         attached = scope.launch {
             launch { client.events(Api.KnowledgeChanged).collect(::put) }
-            client.state.collect { if (it is ConnectionState.Connected && changes.value != null) load() }
+            client.refreshes { if (changes.value != null) load() }
         }
     }
 
     override fun detach() { clear() }
 
     fun load() = scope.launch {
-        val loaded = catching { client?.call(KnowledgeOperations.Changes, KnowledgeChangesParams(LIMIT)) }.getOrNull() ?: return@launch
+        val loaded = catching { connection.call { it.call(KnowledgeOperations.Changes, KnowledgeChangesParams(LIMIT)) } }.getOrNull() ?: return@launch
         changes.value = loaded
     }
 

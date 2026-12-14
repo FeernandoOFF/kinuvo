@@ -6,6 +6,10 @@ import kinuvo.app.connection.*
 
 import kinuvo.client.ConnectionState
 import kinuvo.client.KinuvoClient
+import kinuvo.client.WatchedView
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.withContext
 import kinuvo.protocol.*
 import kinuvo.protocol.agent.*
 import kinuvo.protocol.agui.AgUiEvent
@@ -52,6 +56,7 @@ data class SessionData(
     val receivedAt: Map<String, Long> = emptyMap(),
     /** The Server's [SessionSnapshot.rewrite] these entries match. */
     val rewrite: Long? = null,
+    val entryRunIds: List<String?> = emptyList(),
 ) {
     val children: Map<SessionId, SubAgentState> get() = entries.filterIsInstance<SessionEntry.Notice>().mapNotNull { it.currentChild }.associateBy { it.sessionId } + live.children
     val seen get() = firstSeq + entries.size
@@ -98,7 +103,7 @@ class SessionRepository(private val notifications: Notifications, internal val c
     private val statuses = mutableMapOf<SessionId, SessionStatus>()
     /** Cached Sessions, least recently viewed first. */
     private val recent = mutableListOf<SessionId>()
-    private val catchingUp = mutableSetOf<SessionId>()
+    private val catchingUp = mutableMapOf<SessionId, Any>()
     private val loadingLists = mutableSetOf<AgentId>()
     private val listChanges = mutableMapOf<AgentId, MutableMap<SessionId, SessionInfo>>()
     private val countRevisions = mutableMapOf<AgentId, Int>()
@@ -106,6 +111,13 @@ class SessionRepository(private val notifications: Notifications, internal val c
     private val replies = mutableSetOf<SessionId>()
     private val completions = mutableSetOf<String>()
     private var viewing: SessionId? = null
+    private val views = mutableMapOf<AgentId, WatchedView<SessionPage>>()
+    private val viewJobs = mutableMapOf<AgentId, Job>()
+    private val viewLimits = mutableMapOf<AgentId, Int>()
+    private val recoveries = mutableMapOf<SessionId, Job>()
+    private val buffered = mutableMapOf<SessionId, MutableList<SessionUpdate>>()
+    private val subscribeAgain = mutableSetOf<SessionId>()
+    private var streamRevision = 0L
 
     override fun attach(client: KinuvoClient) {
         attached?.cancel()
@@ -117,15 +129,13 @@ class SessionRepository(private val notifications: Notifications, internal val c
                 client.foreground.collect { inboxInfo[viewing]?.let(::recordInbox) }
             }
             var migration: Job? = null
-            client.state.collect {
+            client.refreshes {
                 migration?.cancel()
-                if (it is ConnectionState.Connected) {
-                    val capabilities = client.lastConnect?.capabilities
-                    capabilities?.let(::configureInbox)
-                    resync()
-                    if (serverInbox && capabilities != null)
-                        migration = launch { catching { migrateSettled(client, "sessions.settled.${capabilities.serverId}") } }
-                }
+                val capabilities = client.lastConnect?.capabilities
+                capabilities?.let(::configureInbox)
+                resync()
+                if (serverInbox && capabilities != null)
+                    migration = launch { catching { migrateSettled(client, "sessions.settled.${capabilities.serverId}") } }
             }
         }
     }
@@ -172,7 +182,7 @@ class SessionRepository(private val notifications: Notifications, internal val c
                 settleWrites.withLock {
                     if (!serverInbox || pendingSettles[sessionId] !== params) return@withLock
                     val original = inboxInfo[sessionId]
-                    val saved = catching { client.call(SessionOperations.Update, params) }.getOrNull()
+                    val saved = catching { connection.call { it.call(SessionOperations.Update, params) } }.getOrNull()
                     if (saved != null)
                         client.lastConnect?.capabilities?.serverId?.let { runCatching { forgetMigrated("sessions.settled.$it", sessionId) } }
                     if (pendingSettles[sessionId] === params) pendingSettles -= sessionId
@@ -222,7 +232,7 @@ class SessionRepository(private val notifications: Notifications, internal val c
     internal fun restore(lists: Map<AgentId, SessionList>, sessions: Map<SessionId, CachedSession>, capabilities: ServerCapabilities?) {
         recent += sessions.keys
         state.update { it.copy(lists = lists,
-            sessions = sessions.mapValues { (_, s) -> SessionData(s.agentId, s.firstSeq, s.entries, loaded = true, receivedAt = s.receivedAt, rewrite = s.rewrite) }) }
+            sessions = sessions.mapValues { (_, s) -> SessionData(s.agentId, s.firstSeq, s.entries, loaded = true, receivedAt = s.receivedAt, rewrite = s.rewrite, entryRunIds = s.entries.indices.map { s.entryRunIds.getOrNull(it) }) }) }
         capabilities?.let(::configureInbox)
         if (!serverInbox) state.update { it.withLocalSettled(it.settled) }
     }
@@ -230,7 +240,7 @@ class SessionRepository(private val notifications: Notifications, internal val c
     /** The cached Sessions, each with up to its last [MAX_SAVED] entries. */
     internal fun saved(): Map<SessionId, CachedSession> = state.value.sessions.filterValues { it.loaded }.mapValues { (_, d) ->
         val drop = (d.entries.size - MAX_SAVED).coerceAtLeast(0)
-        CachedSession(d.agentId, d.firstSeq + drop, d.entries.drop(drop), d.receivedAt, d.rewrite)
+        CachedSession(d.agentId, d.firstSeq + drop, d.entries.drop(drop), d.receivedAt, d.rewrite, d.entryRunIds.drop(drop))
     }
 
     /** [sessionId] is on screen (null: a new Session): keeps it cached and subscribed, and clears its finished mark. */
@@ -262,20 +272,25 @@ class SessionRepository(private val notifications: Notifications, internal val c
         val known = inboxInfo[id]
         if (known != null && !refresh) recordInbox(known)
         else {
-            val info = catching { client?.call(SessionOperations.Get, SessionParams(agentId, id)) }.getOrNull() ?: return
+            val info = catching { connection.call { it.call(SessionOperations.Get, SessionParams(agentId, id)) } }.getOrNull() ?: return
             if (serverInbox && inboxInfo[id] === known) recordInbox(info)
         }
     }
 
     /** Loads the first page of [agentId]'s Sessions, or with [more] the next one. */
-    fun loadSessions(agentId: AgentId, more: Boolean = false) = scope.launch {
+    fun loadSessions(agentId: AgentId, more: Boolean = false): Job = scope.launch {
         val client = client ?: return@launch
         val list = state.value.lists[agentId] ?: SessionList()
+        if (client.servesView(SessionOperations.Sessions.name)) {
+            if (more && !list.hasMore) return@launch
+            watchSessions(client, agentId, more)
+            return@launch
+        }
         if ((more && !list.hasMore) || !loadingLists.add(agentId)) return@launch
         listChanges[agentId] = mutableMapOf()
         try {
             val revision = countRevisions[agentId]
-            val page = client.call(SessionOperations.List, SessionsParams(agentId, before = list.nextBefore.takeIf { more }))
+            val page = connection.call { it.call(SessionOperations.List, SessionsParams(agentId, before = list.nextBefore.takeIf { more })) }
             currentCoroutineContext().ensureActive()
             val staleCount = revision != countRevisions[agentId]
             val changes = listChanges.remove(agentId).orEmpty()
@@ -298,32 +313,59 @@ class SessionRepository(private val notifications: Notifications, internal val c
             if (connection.isCurrent()) {
                 listChanges -= agentId
                 loadingLists -= agentId
+                if (client.servesView(SessionOperations.Sessions.name) && agentId !in views) loadSessions(agentId)
             }
         }
     }
 
+    private suspend fun watchSessions(client: KinuvoClient, agent: AgentId, more: Boolean) {
+        if (!more && agent in views) return
+        if (!loadingLists.add(agent)) return
+        try {
+            val limit = (viewLimits[agent] ?: maxOf(30, state.value.lists[agent]?.sessions?.size ?: 0)) + if (more) 30 else 0
+            viewJobs.remove(agent)?.cancel()
+            views.remove(agent)?.close()
+            val view = client.watch(SessionOperations.Sessions, SessionListParams(agent, limit), SessionPage::apply)
+            currentCoroutineContext().ensureActive()
+            views[agent] = view
+            viewLimits[agent] = limit
+            viewJobs[agent] = scope.launch {
+                view.state.collect { page ->
+                    if (page == null) return@collect
+                    val sessions = (page.favorites + page.sessions).distinctBy { it.id }.sortedWith(SessionOrder)
+                    sessions.forEach { recordStatus(it, fromPage = true) }
+                    state.update { state -> state.copy(lists = state.lists + (agent to SessionList(
+                        sessions, page.hasMore, page.sessions.lastOrNull()?.id.takeIf { page.hasMore },
+                        if (serverInbox) page.settledCount else sessions.localSettledCount(state.settled),
+                    ))) }
+                }
+            }
+        } finally { if (connection.isCurrent()) loadingLists -= agent }
+    }
+
     fun loadSkills(agentId: AgentId) = scope.launch {
-        val skills = catching { client?.call(SkillOperations.List, AgentRef(agentId)) }.getOrNull() ?: return@launch
+        val skills = catching { connection.call { it.call(SkillOperations.List, AgentRef(agentId)) } }.getOrNull() ?: return@launch
         state.update { it.copy(skills = it.skills + (agentId to skills)) }
     }
 
     /** Prepends the page of entries before the cached window. */
     fun loadOlder(sessionId: SessionId) = scope.launch {
-        val client = client ?: return@launch
+        if (client == null) return@launch
         val data = state.value.sessions[sessionId]?.takeIf { it.hasOlder && !it.loadingOlder } ?: return@launch
+        val revision = streamRevision
         put(sessionId, data.copy(loadingOlder = true))
         var before = data.firstSeq
         val older = mutableListOf<SessionChange.Entry>()
         // Pages the chat shows nothing of (discarded runs, records, settings) would leave nothing new to see, so keep going back.
         while (before > 0 && SessionData(data.agentId, entries = older.map { it.entry }).items.all { it is ChatItem.Measurement }) {
-            val page = catching { client.call(SessionOperations.History, HistoryParams(data.agentId, sessionId, before = before)) }.getOrNull()
+            val page = catching { connection.call { it.call(SessionOperations.History, HistoryParams(data.agentId, sessionId, before = before)) } }.getOrNull()
             if (page.isNullOrEmpty()) break
             older.addAll(0, page)
             before = page.first().seq
         }
         val now = state.value.sessions[sessionId] ?: return@launch
-        put(sessionId, if (older.isEmpty() || now.firstSeq != data.firstSeq) now.copy(loadingOlder = false)
-            else now.copy(firstSeq = older.first().seq, entries = older.map { it.entry } + now.entries, loadingOlder = false))
+        put(sessionId, if (revision != streamRevision || data.rewrite != now.rewrite || older.isEmpty() || now.firstSeq != data.firstSeq) now.copy(loadingOlder = false)
+            else now.copy(firstSeq = older.first().seq, entries = older.map { it.entry } + now.entries, entryRunIds = older.map { it.runId } + now.entryRunIds, loadingOlder = false))
     }
 
     suspend fun createSession(agentId: AgentId): SessionInfo = call { it.call(SessionOperations.Create, AgentRef(agentId)) }
@@ -360,10 +402,23 @@ class SessionRepository(private val notifications: Notifications, internal val c
 
     private fun onUpdate(update: SessionUpdate) {
         val id = update.sessionId
-        val data = state.value.sessions[id] ?: return
+        var data = state.value.sessions[id]?.takeIf { it.agentId == update.agentId } ?: return
+        buffered[id]?.let { it += update; return }
         val change = update.change
+        if (change is SessionChange.Snapshot && data.loaded && data.rewrite == change.snapshot.rewrite && data.seen < change.snapshot.firstSeq) {
+            recover(update, data, change.snapshot)
+            return
+        }
+        if (change is SessionChange.Run && change.event is AgUiEvent.RunStarted && change.index == 0 &&
+            !data.run.running && data.run.position?.runId != change.runId)
+            data = data.copy(run = data.run.expect(change.runId))
+        if (change is SessionChange.Run && !data.run.accepts(change)) {
+            if (data.run.position?.let { it.runId == change.runId && change.index > it.index + 1 } == true)
+                scope.launch { subscribe(id) }
+            return
+        }
         if (change is SessionChange.Continued) {
-            change.entries.forEachIndexed { i, entry -> onUpdate(update.copy(change = SessionChange.Entry(change.firstSeq + i, entry))) }
+            change.entries.forEachIndexed { i, entry -> onUpdate(update.copy(change = SessionChange.Entry(change.firstSeq + i, entry, change.entryRunIds.getOrNull(i)))) }
             change.run.forEach { onUpdate(update.copy(change = it)) }
             return
         }
@@ -387,12 +442,23 @@ class SessionRepository(private val notifications: Notifications, internal val c
         when (change) {
             is SessionChange.Snapshot -> {
                 val snapshot = change.snapshot
-                val continuing = data.loaded && snapshot.firstSeq == data.seen
-                val entries = if (continuing) data.entries + snapshot.entries else snapshot.entries
-                val committed = entries.flatMapTo(mutableSetOf()) { it.runIds() }
-                val run = snapshot.run.fold(AgUiRunState()) { run, item -> run.on(item.event, committed) }
+                val continuing = data.loaded && data.rewrite == snapshot.rewrite && snapshot.firstSeq in data.firstSeq..data.seen && snapshot.seq >= data.seen
+                val entries = if (continuing) {
+                    val prefix = data.entries.take(snapshot.firstSeq - data.firstSeq)
+                    val covered = prefix + snapshot.entries
+                    covered + data.entries.drop(covered.size)
+                } else snapshot.entries
+                val snapshotIds = snapshot.entries.indices.map { snapshot.entryRunIds.getOrNull(it) }
+                val entryRunIds = if (continuing) {
+                    val covered = data.entryRunIds.take(snapshot.firstSeq - data.firstSeq) + snapshotIds
+                    covered + data.entryRunIds.drop(covered.size)
+                } else snapshotIds
+                val active = snapshot.run.firstOrNull()?.runId
+                val committed = committedIds(entries, entryRunIds, active)
+                val initial = snapshot.run.firstOrNull()?.let { AgUiRunState().expect(it.runId) } ?: AgUiRunState()
+                val run = snapshot.run.fold(initial) { run, item -> run.on(item, committed) }
                     .let { if (it.running) it.copy(done = committed) else it }
-                put(id, data.copy(firstSeq = if (continuing) data.firstSeq else snapshot.firstSeq, entries = entries, live = snapshot.state, run = run, loaded = true, rewrite = snapshot.rewrite))
+                put(id, data.copy(firstSeq = if (continuing) data.firstSeq else snapshot.firstSeq, entries = entries, live = snapshot.state, run = run, loaded = true, rewrite = snapshot.rewrite, entryRunIds = entryRunIds, loadingOlder = false))
             }
             is SessionChange.Entry -> when {
                 change.seq < data.seen -> log.info { "session.seq.dropped session=${id.value} seq=${change.seq} seen=${data.seen}" }
@@ -400,12 +466,63 @@ class SessionRepository(private val notifications: Notifications, internal val c
                     log.warn { "session.seq.gap session=${id.value} seq=${change.seq} expected=${data.seen}" }
                     scope.launch { subscribe(id) }
                 }
-                else -> put(id, data.copy(entries = data.entries + change.entry, live = data.live.on(change.entry), run = data.run.committed(change.entry)), received = true)
+                else -> put(id, data.copy(entries = data.entries + change.entry, live = data.live.on(change.entry), run = if (change.runId == null || change.runId == data.run.runId) data.run.committed(change.entry) else data.run,
+                    entryRunIds = data.entryRunIds + change.runId), received = true)
             }
-            is SessionChange.Run -> put(id, data.copy(run = data.run.on(change.event), live = event?.let(data.live::on) ?: data.live), received = true)
+            is SessionChange.Run -> {
+                val committed = if (change.event is AgUiEvent.RunStarted) committedIds(data.entries, data.entryRunIds, change.runId) else emptySet()
+                put(id, data.copy(run = data.run.on(change, committed), live = event?.let(data.live::on) ?: data.live), received = true)
+            }
             is SessionChange.Item -> put(id, data.copy(live = data.live.on(change.event)), received = true)
             is SessionChange.Continued -> Unit
         }
+    }
+
+    private fun recover(update: SessionUpdate, saved: SessionData, snapshot: SessionSnapshot) {
+        val id = update.sessionId
+        val revision = streamRevision
+        val pending = mutableListOf<SessionUpdate>()
+        buffered[id] = pending
+        val recovery = scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                var after = saved.seen
+                val entries = mutableListOf<SessionChange.Entry>()
+                while (after < snapshot.seq) {
+                    val page = connection.call { it.call(SessionOperations.HistoryRange,
+                        HistoryRangeParams(saved.agentId, id, after, snapshot.seq, snapshot.rewrite)) }
+                    check(page.rewrite == snapshot.rewrite && page.next > after && page.next <= snapshot.seq)
+                    check(page.entries.map { it.seq } == (after until page.next).toList())
+                    entries += page.entries
+                    after = page.next
+                }
+                currentCoroutineContext().ensureActive()
+                val latest = state.value.sessions[id] ?: return@launch
+                if (revision != streamRevision) return@launch
+                if (latest.seen != saved.seen || latest.rewrite != saved.rewrite) {
+                    buffered -= id
+                    subscribe(id)
+                    return@launch
+                }
+                put(id, latest.copy(entries = latest.entries + entries.map { it.entry }, entryRunIds = latest.entryRunIds + entries.map { it.runId }))
+                buffered -= id
+                onUpdate(update.copy(change = SessionChange.Snapshot(snapshot.copy(firstSeq = snapshot.seq, entries = emptyList(), entryRunIds = emptyList()))))
+                pending.forEach(::onUpdate)
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                if (revision == streamRevision) {
+                    buffered -= id
+                    // Nothing partial was published; a fresh snapshot chooses the current rewrite epoch.
+                    subscribe(id)
+                }
+            } finally {
+                if (revision == streamRevision) {
+                    if (buffered[id] === pending) buffered -= id
+                    if (recoveries[id] === currentCoroutineContext()[Job]) recoveries -= id
+                }
+            }
+        }
+        recoveries[id] = recovery
+        recovery.start()
     }
 
     private fun onChanged(info: SessionInfo) {
@@ -413,6 +530,7 @@ class SessionRepository(private val notifications: Notifications, internal val c
         // A Routine's Sessions join the chats once they have something for the user; its finished runs are announced as Routine runs.
         listChanges[info.agentId]?.set(info.id, info)
         state.update { s ->
+            if (info.agentId in views) return@update s
             val list = s.lists[info.agentId] ?: return@update s
             val others = list.sessions.filter { it.id != info.id }
             val sessions = if (!info.inChats) others
@@ -464,7 +582,7 @@ class SessionRepository(private val notifications: Notifications, internal val c
                 finished = if (info.unread && !viewingNow) s.finished + id else s.finished - id,
             )
         }
-        if (!fromPage && (agent in state.value.lists || agent in loadingLists) &&
+        if (agent !in views && !fromPage && (agent in state.value.lists || agent in loadingLists) &&
             (previous == null || previous.settled != info.settled || previous.favorite != info.favorite || previous.inChats != info.inChats)) {
             countRevisions[agent] = (countRevisions[agent] ?: 0) + 1
             refreshSettledCount(agent)
@@ -473,14 +591,14 @@ class SessionRepository(private val notifications: Notifications, internal val c
     }
 
     private fun refreshSettledCount(agentId: AgentId) = scope.launch {
-        val client = client ?: return@launch
+        if (client == null) return@launch
         if (!refreshingCounts.add(agentId)) return@launch
         try {
             var revision: Int?
             var page: SessionPage
             do {
                 revision = countRevisions[agentId]
-                page = catching { client.call(SessionOperations.List, SessionsParams(agentId, limit = 1)) }.getOrNull() ?: return@launch
+                page = catching { connection.call { it.call(SessionOperations.List, SessionsParams(agentId, limit = 1)) } }.getOrNull() ?: return@launch
                 currentCoroutineContext().ensureActive()
             } while (revision != countRevisions[agentId])
             if (serverInbox) state.update { s ->
@@ -496,7 +614,7 @@ class SessionRepository(private val notifications: Notifications, internal val c
         val client = client ?: return
         if (client.state.value !is ConnectionState.Connected || !pendingSeen.add(info.id)) return
         scope.launch {
-            val saved = catching { client.call(SessionOperations.Update, UpdateSessionParams(info.agentId, info.id, seen = true)) }.getOrNull()
+            val saved = catching { connection.call { it.call(SessionOperations.Update, UpdateSessionParams(info.agentId, info.id, seen = true)) } }.getOrNull()
             pendingSeen -= info.id
             if (serverInbox && saved != null) recordInbox(inboxInfo[info.id]?.takeUnless { it === info } ?: saved)
         }
@@ -512,18 +630,29 @@ class SessionRepository(private val notifications: Notifications, internal val c
     private suspend fun subscribe(sessionId: SessionId) {
         val client = client ?: return
         val data = state.value.sessions[sessionId] ?: return
-        if (!catchingUp.add(sessionId)) return
+        if (sessionId in catchingUp) { subscribeAgain += sessionId; return }
+        val request = Any()
+        catchingUp[sessionId] = request
         try {
             client.call(SessionOperations.Subscribe, SubscribeParams(data.agentId, sessionId, after = if (data.loaded) data.seen else null, rewrite = data.rewrite))
         } catch (e: Exception) {
             if (e is CancellationException) throw e
         } finally {
-            if (connection.isCurrent()) catchingUp -= sessionId
+            if (connection.isCurrent() && catchingUp[sessionId] === request) {
+                catchingUp -= sessionId
+                if (subscribeAgain.remove(sessionId)) scope.launch { subscribe(sessionId) }
+            }
         }
     }
 
     /** After (re)connecting: subscriptions start over, so catch up every cached Session and refresh what's shown. */
     private fun resync() {
+        streamRevision++
+        recoveries.values.forEach { it.cancel() }
+        recoveries.clear()
+        buffered.clear()
+        catchingUp.clear()
+        subscribeAgain.clear()
         state.value.sessions.keys.forEach { scope.launch { subscribe(it) } }
         state.value.lists.keys.forEach { loadSessions(it) }
         state.value.skills.keys.forEach { loadSkills(it) }
@@ -532,6 +661,8 @@ class SessionRepository(private val notifications: Notifications, internal val c
 
     private fun evict(sessionId: SessionId) {
         recent -= sessionId
+        recoveries.remove(sessionId)?.cancel()
+        buffered -= sessionId
         state.update { it.copy(sessions = it.sessions - sessionId) }
         val client = client ?: return
         scope.launch { catching { client.call(SessionOperations.Unsubscribe, UnsubscribeParams(sessionId)) } }
@@ -539,12 +670,23 @@ class SessionRepository(private val notifications: Notifications, internal val c
 
     private fun clear() {
         attached?.cancel()
+        streamRevision++
+        recoveries.values.forEach { it.cancel() }
+        recoveries.clear()
+        buffered.clear()
+        viewJobs.values.forEach { it.cancel() }
+        viewJobs.clear()
+        val released = views.values.toList()
+        views.clear()
+        viewLimits.clear()
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { withContext(NonCancellable) { released.forEach { it.close() } } }
         viewing = null
         statuses.clear()
         replies.clear()
         completions.clear()
         recent.clear()
         catchingUp.clear()
+        subscribeAgain.clear()
         loadingLists.clear()
         listChanges.clear()
         countRevisions.clear()
@@ -568,6 +710,11 @@ class SessionRepository(private val notifications: Notifications, internal val c
         val SettledSessions = SetSerializer(SessionId.serializer())
     }
 }
+
+private fun committedIds(entries: List<SessionEntry>, runIds: List<String?>, run: String?): Set<String> =
+    entries.flatMapIndexed { index, entry ->
+        if (runIds.getOrNull(index)?.let { it != run } == true) emptyList() else entry.runIds()
+    }.toSet()
 
 private fun RepositoryState.withLocalSettled(settled: Set<SessionId>) = copy(settled = settled, lists = lists.mapValues { (_, list) ->
     list.copy(settledCount = list.sessions.localSettledCount(settled))

@@ -1,7 +1,6 @@
 package kinuvo.app.connection
 
 import kinuvo.client.userMessage
-import kinuvo.client.ConnectionState
 import kinuvo.client.KinuvoClient
 import kinuvo.protocol.*
 import kinuvo.protocol.capability.*
@@ -27,8 +26,8 @@ class DevicesRepository(internal val connection: ConnectedServer) : ServerBound 
                 catch (e: Exception) { state.value = state.value.copy(error = e.userMessage) }
             }
             launch { client.events(Api.DevicesChanged).collect { load() } }
-            client.state.collect {
-                if (it is ConnectionState.Connected && client.lastConnect?.capabilities?.supports(ServerFeature.Pairing) == true) load()
+            client.refreshes {
+                if (client.lastConnect?.capabilities?.supports(ServerFeature.Pairing) == true) load()
             }
         }
     }
