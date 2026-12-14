@@ -2,6 +2,7 @@ package kinuvo.server
 
 import kinuvo.protocol.Frame
 import kinuvo.protocol.ProtocolJson
+import kinuvo.protocol.screen.ScreenOperations
 import kinuvo.protocol.voice.VoiceOperations
 import kotlinx.coroutines.CancellationException
 import kinuvo.protocol.WireError
@@ -53,7 +54,11 @@ internal class KernelRuntime(
             return if (response.ok) Outcome.Ok(response.payload) else Outcome.Failed(response.error ?: WireError(WireErrorCode.Internal, "The Server failed"))
         }
         val voice = operation == VoiceOperations.Transcribe.name || operation == VoiceOperations.Synthesize.name
-        suspend fun run() = if (voice) gateway.voiceRequest(credential, stream, request, ::dispatch) else dispatch()
+        suspend fun run() = when {
+            voice -> gateway.voiceRequest(credential, stream, request, ::dispatch)
+            operation == ScreenOperations.Ack.name -> gateway.screenAck(credential, stream, ::dispatch)
+            else -> dispatch()
+        }
         return if (routes.ordered(operation)) gateway.ordered(caller.deviceId ?: credential.value) { run() } else run()
     }
 

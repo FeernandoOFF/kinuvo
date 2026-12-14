@@ -5,6 +5,7 @@ import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
 import de.infix.testBalloon.framework.core.testSuite
 import kinuvo.protocol.agent.AgentId
+import kinuvo.protocol.operation.Capability
 import kinuvo.protocol.browser.*
 import kinuvo.protocol.screen.*
 import kinuvo.server.plugin.BrowserService
@@ -64,6 +65,10 @@ private class Replays(context: CoroutineContext, val frames: Channel<ScreenFrame
     private val fixture = RuntimeFixture()
     private val computers = Computers(SessionLog(fixture.store, clock = testClock), { Broker() }, testClock, fixture.sources.dispatchers.default)
     fun connect() = Screens(computers, { browser }, {}, scope, { "phone" }, budget, { frames.trySend(it) }, {}).also { connections += it }
+    fun gatewayCaller(stream: String?) = GatewayClients(object : GatewayHost by RecordingHost() {
+        override fun screens(scope: CoroutineScope, device: () -> String, emit: (ScreenFrame) -> Unit, status: (ScreenStreamStatus) -> Unit, watchable: Boolean) =
+            Screens(computers, { browser }, {}, scope, device, budget, emit, status, watchable)
+    }, scope, { 0L }, ids()).caller(phone, setOf(Capability.Management), stream)
     val screens = connect()
     suspend fun close() { connections.forEach { it.close("phone") }; job.cancelAndJoin() }
     suspend fun ready(): Ready {
@@ -86,6 +91,17 @@ val ScreensReplayTest by testSuite(testConfig = TestConfig.testScope(true)) {
                 val second = open()
                 assertNotEquals(first.ref, second.ref)
                 assertEquals(2, browser.commands.count { c -> c.action == BrowserAction.Open })
+            }
+        }
+
+        test("a streamless or unknown gateway stream opens no tab") {
+            with(it) {
+                listOf(null, "unknown").forEach { stream ->
+                    val caller = gatewayCaller(stream)
+                    repeat(2) { assertIs<ScreenError.Conflict>(raised { caller.screens.open("phone", ScreenOpen(owner)) }.leftOrNull()) }
+                }
+                assertTrue(browser.commands.none { c -> c.action == BrowserAction.Open })
+                assertTrue(browser.tabs.isEmpty())
             }
         }
 

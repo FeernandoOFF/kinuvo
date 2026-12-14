@@ -11,13 +11,20 @@ import kinuvo.protocol.session.*
 import kinuvo.protocol.voice.*
 import kinuvo.server.execution.*
 import kinuvo.server.plugin.AgentProgress
+import kinuvo.server.plugin.LiveCall
 import kinuvo.server.plugin.LiveCallException
 import kinuvo.server.plugin.VoiceContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Starts a live call for a connection: the call talks, and hands the Agent's work to its Session. */
 internal class LiveCallBridge(
@@ -30,21 +37,36 @@ internal class LiveCallBridge(
     private val runs: Runs,
     private val keepAwake: () -> AutoCloseable,
 ) {
-    /** The provider creates the call from the Device's offer, and the session runs once the Device attaches. */
+    /**
+     * The provider creates the call from the Device's offer, and the session runs once the Device attaches. When [attach] refuses
+     * it, its holder is gone, so the provider's call ends unrun.
+     */
     context(_: Raise<VoiceError>)
-    suspend fun start(p: LiveCallParams, scope: CoroutineScope, emit: (LiveCallUpdate) -> Boolean, attach: (LiveCallSession) -> Unit): LiveCallAnswer {
+    suspend fun start(p: LiveCallParams, scope: CoroutineScope, emit: (LiveCallUpdate) -> Boolean, attach: (LiveCallSession) -> Boolean): LiveCallAnswer {
         val provider = voice.providers.liveCalls ?: raise(VoiceError.NoLiveVoice)
         if (p.offerSdp.isBlank() || p.offerSdp.length > MAX_SDP_CHARS) raise(VoiceError.Invalid("Invalid call offer"))
         val (registration, context) = prepare(p.agentId, p.sessionId)
-        val started = try { withTimeout(START_TIMEOUT_MILLIS) { provider.start(context, p.offerSdp) } }
-        catch (e: LiveCallException) { raise(VoiceError.CallFailed(e.message ?: "Couldn't start the call.")) }
-        catch (e: TimeoutCancellationException) { raise(VoiceError.CallFailed("Couldn't start the call. Check the Server's connection.")) }
-        val session = LiveCallSession(started.call, scope, emit, askAgent(p.agentId, p.sessionId, registration),
-            record = { entry -> harness.store.append(p.agentId, p.sessionId, entry) }, keepAwake = keepAwake,
-            wallClock = { harness.sources.clock.now().toEpochMilliseconds() })
-        attach(session)
-        session.start()
-        return LiveCallAnswer(session.id, started.answerSdp)
+        var acquired: LiveCall? = null
+        var attached = false
+        try {
+            val started = try {
+                withTimeout(START_TIMEOUT_MILLIS) { provider.start(context, p.offerSdp).also { acquired = it.call } }
+            } catch (e: LiveCallException) { raise(VoiceError.CallFailed(e.message ?: "Couldn't start the call.")) }
+            catch (e: TimeoutCancellationException) { raise(VoiceError.CallFailed("Couldn't start the call. Check the Server's connection.")) }
+            currentCoroutineContext().ensureActive()
+            val session = LiveCallSession(started.call, scope, emit, askAgent(p.agentId, p.sessionId, registration),
+                record = { entry -> harness.store.append(p.agentId, p.sessionId, entry) }, keepAwake = keepAwake,
+                wallClock = { harness.sources.clock.now().toEpochMilliseconds() })
+            if (!scope.isActive || !attach(session)) raise(VoiceError.CallFailed("The connection that started the call ended."))
+            session.start()
+            attached = true
+            return LiveCallAnswer(session.id, started.answerSdp)
+        } finally {
+            // Capture the provider's result inside the timeout: cancellation can discard it before withTimeout returns.
+            if (!attached) acquired?.let { call ->
+                withContext(NonCancellable) { runCatching { withTimeoutOrNull(END_TIMEOUT_MILLIS) { call.end() } } }
+            }
+        }
     }
 
     context(_: Raise<VoiceError>)
@@ -101,5 +123,6 @@ internal class LiveCallBridge(
     private companion object {
         const val MAX_SDP_CHARS = 64_000
         const val START_TIMEOUT_MILLIS = 20_000L
+        const val END_TIMEOUT_MILLIS = 5_000L
     }
 }

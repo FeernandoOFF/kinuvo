@@ -22,6 +22,17 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.produceIn
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.withContext
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+import kinuvo.protocol.agent.AgentId
+import kinuvo.server.plugin.LiveCall
+import kinuvo.server.plugin.LiveCallEvent
+import kinuvo.server.plugin.ReplyKind
 import kinuvo.protocol.device.DeviceToolKind
 import kinuvo.protocol.device.PairedDeviceInfo
 import kinuvo.protocol.device.ToolDevice
@@ -74,9 +85,10 @@ internal class RecordingHost(private val watchingGate: CompletableDeferred<Unit>
         receiverActive[id] = active
     }
     override fun disconnectDevice(id: String, read: DeviceRead, act: ComputerAct) { if (receivers[id]?.first === read) receivers.remove(id) }
+    var startCall: (suspend (CoroutineScope, (LiveCallSession) -> Boolean) -> LiveCallAnswer)? = null
     context(_: Raise<VoiceError>)
-    override suspend fun startLiveCall(params: LiveCallParams, scope: CoroutineScope, emit: (LiveCallUpdate) -> Boolean, attach: (LiveCallSession) -> Unit): LiveCallAnswer =
-        raise(VoiceError.NoLiveVoice)
+    override suspend fun startLiveCall(params: LiveCallParams, scope: CoroutineScope, emit: (LiveCallUpdate) -> Boolean, attach: (LiveCallSession) -> Boolean): LiveCallAnswer =
+        startCall?.invoke(scope, attach) ?: raise(VoiceError.NoLiveVoice)
     override fun screens(scope: CoroutineScope, device: () -> String, emit: (ScreenFrame) -> Unit, status: (ScreenStreamStatus) -> Unit, watchable: Boolean): Screens =
         error("No screens in these tests")
     override suspend fun watchingChanged() {
@@ -202,4 +214,42 @@ val GatewayClientsTest by testSuite {
         repeat(3) { clients.publish("devices.changed", JsonPrimitive(it), managementOnly = false) }
         assertFailsWith<IllegalStateException> { events.toList() }
     }
+
+    test("a live call whose stream ended during its startup isn't attached, and the start fails", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            val host = RecordingHost()
+            val clients = GatewayClients(host, backgroundScope, { 0L }, ids())
+            val events = clients.events(emptySet(), management = false, phone, "a").produceIn(backgroundScope)
+            runCurrent()
+            val provided = CompletableDeferred<Unit>()
+            var attached: Boolean? = null
+            // A provider that finishes its startup even though the stream's end cancelled it.
+            host.startCall = { scope, attach ->
+                withContext(NonCancellable) {
+                    provided.await()
+                    attached = attach(LiveCallSession(IdleCall, scope, { true }, { _, _ -> "" }, wallClock = { 0L }))
+                }
+                LiveCallAnswer("call", "answer")
+            }
+            val starting = async {
+                either<VoiceError, LiveCallAnswer> { clients.caller(phone, setOf(Capability.Device), "a").startLiveCall(LiveCallParams(AgentId("agent"), SessionId("s1"), "offer")) }
+            }
+            runCurrent()
+            events.cancel()
+            runCurrent()
+            provided.complete(Unit)
+            runCurrent()
+            assertEquals(false, attached)
+            assertIs<VoiceError.CallFailed>(starting.await().leftOrNull())
+        }
+    }
+}
+
+private object IdleCall : LiveCall {
+    override suspend fun run(onEvent: suspend (LiveCallEvent) -> Unit) {}
+    override suspend fun reply(id: String, text: String, kind: ReplyKind) {}
+    override suspend fun notify(text: String) {}
+    override suspend fun pause() {}
+    override suspend fun resume() {}
+    override suspend fun end() {}
 }

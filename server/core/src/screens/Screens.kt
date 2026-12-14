@@ -178,6 +178,8 @@ class Screens internal constructor(
 
     context(_: Raise<ScreenError>)
     suspend fun open(holder: String, p: ScreenOpen): ScreenInfo = guarded {
+        // Checked before the tab opens, so a refused open leaves nothing behind.
+        if (lock.withLock { closed }) raise(ScreenError.Conflict("Screen connection closed"))
         validate(p.owner)
         val browser = service()
         val opening = browser.openingGate(p.owner)

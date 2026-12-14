@@ -1,6 +1,8 @@
 package kinuvo.server
 
+import arrow.core.getOrElse
 import arrow.core.raise.Raise
+import arrow.core.raise.context.either
 import arrow.core.raise.context.ensure
 import arrow.core.raise.context.raise
 import co.touchlab.stately.concurrency.Lock
@@ -47,6 +49,7 @@ import kinuvo.protocol.voice.VoiceError
 import kinuvo.server.devices.PeerRegistry
 import kinuvo.server.screens.Screens
 import kinuvo.protocol.screen.ScreenFrame
+import kinuvo.protocol.screen.ScreenStatus
 import kinuvo.protocol.screen.ScreenStreamStatus
 import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
@@ -94,9 +97,9 @@ internal interface GatewayHost {
     fun connectDevice(id: String, tools: Set<DeviceToolKind>, active: Boolean, read: DeviceRead, act: ComputerAct)
     /** Removes [read] and [act] as Device [id]'s receiver, if they still are. */
     fun disconnectDevice(id: String, read: DeviceRead, act: ComputerAct)
-    /** Starts a live call in [scope], sending its updates through [emit]; [attach] receives it before it runs. */
+    /** Starts a live call in [scope], sending its updates through [emit]; [attach] receives it before it runs, false when its holder is gone. */
     context(_: Raise<VoiceError>)
-    suspend fun startLiveCall(params: LiveCallParams, scope: CoroutineScope, emit: (LiveCallUpdate) -> Boolean, attach: (LiveCallSession) -> Unit): LiveCallAnswer
+    suspend fun startLiveCall(params: LiveCallParams, scope: CoroutineScope, emit: (LiveCallUpdate) -> Boolean, attach: (LiveCallSession) -> Boolean): LiveCallAnswer
     /** Screen subscriptions and control claims for one stream, or, when not [watchable], for a call without one. */
     fun screens(scope: CoroutineScope, device: () -> String, emit: (ScreenFrame) -> Unit, status: (ScreenStreamStatus) -> Unit, watchable: Boolean): Screens
 }
@@ -117,6 +120,7 @@ internal class GatewayClients(
     private val ids: () -> String,
     private val eventBuffer: Int = 256,
     private val callTimeout: Duration = 60.seconds,
+    private val security: ConnectionSecurity = ConnectionSecurity(),
 ) {
     private val lock = Lock()
     private val instances = HashMap<Instance, Presence>()
@@ -160,6 +164,9 @@ internal class GatewayClients(
         val voiceRequests = HashMap<String, Job>()
         private var screens: Screens? = null
         private var ended = false
+        private var window = now()
+        private var acks = 0
+        private var refused = 0
 
         /** The stream's Screens, made on first use; after the stream ends, one that refuses watches and control. */
         fun screens(): Screens = lock.withLock {
@@ -169,8 +176,30 @@ internal class GatewayClients(
                 .also { if (!ended) screens = it }
         }
 
-        /** Marks the stream ended and hands back its Screens to close. */
-        fun end(): Screens? = lock.withLock { ended = true; screens }
+        /** Marks the stream ended and hands back its live call and Screens to close. */
+        fun end(): Pair<LiveCallSession?, Screens?> = lock.withLock { ended = true; liveCall to screens }
+
+        /** Makes [call] the stream's live call; false once the stream has ended. */
+        fun attachCall(call: LiveCallSession, sessionId: SessionId): Boolean = lock.withLock {
+            if (ended || !work.isActive || !host.auth.valid(instance.credential.value)) return@withLock false
+            voiceSessionId = sessionId
+            liveCall = call
+            true
+        }
+
+        /**
+         * Counts a screen acknowledgement, and a refused one, against the WebSocket's per-minute budgets; false, and the stream
+         * starts over, when one is spent.
+         */
+        fun countAck(refusedAck: Boolean): Boolean {
+            val over = lock.withLock {
+                val at = now()
+                if (at - window >= 60_000) { window = at; acks = 0; refused = 0 }
+                if (refusedAck) ++refused > security.messagesPerMinute else ++acks > security.screenAcksPerMinute
+            }
+            if (over) channel.close(IllegalStateException("Too many screen acknowledgements"))
+            return !over
+        }
 
         /** False, and the stream starts over, when it can't take [event]. */
         fun send(event: ServerEvent): Boolean = channel.trySend(event).isSuccess.also { sent ->
@@ -250,11 +279,12 @@ internal class GatewayClients(
         return listener.channel.consumeAsFlow().onCompletion {
             withContext(NonCancellable) {
                 lock.withLock { if (streams[instance] === listener) streams.remove(instance) }
+                val (call, screens) = listener.end()
+                listener.work.cancel()
                 host.unsubscribe(listener)
                 failCalls(instance)
-                listener.liveCall?.close()
-                listener.end()?.let { screens -> listener.deviceId?.let { screens.close(it) } }
-                listener.work.cancel()
+                call?.close()
+                screens?.let { listener.deviceId?.let { device -> it.close(device) } }
             }
         }
     }
@@ -285,6 +315,18 @@ internal class GatewayClients(
         } finally {
             lock.withLock { if (listener.voiceRequests[request] === job) listener.voiceRequests.remove(request) }
         }
+    }
+
+    /**
+     * Runs the screen acknowledgement [block] of the stream [stream] within the WebSocket's budgets: acknowledgements a minute, and
+     * refused ones against its invalid-message budget. Spending either ends the stream, as it ends a WebSocket connection.
+     */
+    suspend fun screenAck(credential: Credential, stream: String?, block: suspend () -> Outcome<JsonElement>): Outcome<JsonElement> {
+        val listener = stream?.let { lock.withLock { streams[Instance(credential, it)] } } ?: return block()
+        if (!listener.countAck(refusedAck = false)) return Outcome.Failed(OverBudget)
+        val outcome = block()
+        if (outcome is Outcome.Failed && !listener.countAck(refusedAck = true)) return Outcome.Failed(OverBudget)
+        return outcome
     }
 
     /** Cancels the stream's voice request [request], if it is running. */
@@ -467,13 +509,24 @@ internal class GatewayClients(
             return replacement
         }
 
-        override fun unwatchScreen(id: String) {}
+        /** Tells the stream the subscription ended, so its last frame leaves the replay buffer. */
+        override fun unwatchScreen(id: String) {
+            listener?.send(ServerEvent(Api.ScreenStatus.name, ProtocolJson.encodeToJsonElement(ScreenStreamStatus.serializer(), ScreenStreamStatus(id, ScreenStatus.Unavailable, "Screen unwatched"))))
+        }
         context(_: Raise<VoiceError>)
         override suspend fun startLiveCall(params: LiveCallParams): LiveCallAnswer {
             val listener = listener ?: raise(VoiceError.Invalid(NotConnected))
             if (listener.liveCall?.active == true) raise(VoiceError.CallActive)
             val emit = { update: LiveCallUpdate -> listener.send(ServerEvent(VoiceOperations.CallUpdate.name, ProtocolJson.encodeToJsonElement(LiveCallUpdate.serializer(), update))) }
-            return host.startLiveCall(params, listener.work, emit) { listener.voiceSessionId = params.sessionId; listener.liveCall = it }
+            // Started in the stream's scope, so ending the stream stops a startup still running, and the call never outlives it.
+            val starting = listener.work.async { either { host.startLiveCall(params, listener.work, emit) { listener.attachCall(it, params.sessionId) } } }
+            val started = try {
+                starting.await()
+            } catch (e: CancellationException) {
+                if (!currentCoroutineContext().isActive) { starting.cancel(); throw e }
+                raise(VoiceError.CallFailed(StreamEnded))
+            }
+            return started.getOrElse { raise(it) }
         }
         private fun call(callId: String) = listener?.liveCall?.takeIf { it.id == callId }
         override suspend fun liveCallPeer(params: LivePeerParams) { call(params.callId)?.peer(params.state) }
@@ -487,4 +540,6 @@ internal class GatewayClients(
     }
 }
 
+private val OverBudget = WireError(WireErrorCode.Unavailable, "Too many screen acknowledgements; the event stream closed")
+internal const val StreamEnded = "The event stream ended"
 private val NotConnected = "Send this with the ${StreamEvents.StreamHeader} header of a connected event stream"

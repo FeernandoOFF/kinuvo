@@ -60,10 +60,12 @@ import kotlinx.serialization.json.JsonObject
 
 /**
  * How a gateway's event streams behave: each keeps its last [buffer] events to replay a dropped connection, lives [retention]
- * after its connection drops, and sends a comment every [heartbeat] so a dead connection is noticed.
+ * after its connection drops, and sends a comment every [heartbeat] so a dead connection is noticed. Its buffered screen frames
+ * and statuses hold at most [screenBytes] UTF-8 bytes.
  */
-data class StreamLimits(val buffer: Int = 256, val retention: Duration = 60.seconds, val heartbeat: Duration = 15.seconds, val views: Int = 32) {
-    init { require(buffer > 0 && views > 0) }
+data class StreamLimits(val buffer: Int = 256, val retention: Duration = 60.seconds, val heartbeat: Duration = 15.seconds, val views: Int = 32,
+    val screenBytes: Long = 8L * 1024 * 1024) {
+    init { require(buffer > 0 && views > 0 && screenBytes > 0) }
 }
 
 /**
