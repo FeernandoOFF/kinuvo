@@ -236,7 +236,7 @@ val DeviceToolsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         action = temporary
                         temporary.setActive(false)
                         temporary.connect()
-                        temporary.call(DeviceOperations.Tools, DeviceToolsParams(device.tools))
+                        assertFailsWith<IllegalStateException> { temporary.call(DeviceOperations.Tools, DeviceToolsParams(device.tools)) }
                         assertEquals(device.tools, server.auth.toolDevices().single().tools)
                         assertTrue(harness.devices.devices().single().available)
                         temporary.close()
