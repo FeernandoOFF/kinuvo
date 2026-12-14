@@ -9,6 +9,7 @@ kotlin {
         commonMain {
             dependencies {
                 api(projects.server.core)
+                implementation(projects.gateways.http)
                 implementation(projects.server.rpc)
                 api(projects.harness.builtin)
                 implementation(projects.harness.remote)
@@ -27,6 +28,9 @@ kotlin {
             implementation(projects.providers.litert)
             implementation(projects.plugins.browser)
             implementation(libs.webkit)
+        }
+        jvmTest {
+            dependencies { implementation(libs.ktor.client.cio) }
         }
         commonTest {
             dependencies {

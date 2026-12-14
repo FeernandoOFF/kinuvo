@@ -78,7 +78,7 @@ private suspend fun browserGateway(network: NetworkSecurity = NetworkSecurity("h
     TemporaryDirectories().use { temporary ->
         val time = AtomicLong(TEST_EPOCH_MILLIS)
         val host = JvmServerHost(JvmAgentRuntime(Path(temporary.create("gateway-browser").toString())),
-            auth = DeviceAuth { Instant.fromEpochMilliseconds(time.get()) }, network = network, security = ConnectionSecurity(validationIntervalMillis = 100), httpGateway = true)
+            auth = DeviceAuth { Instant.fromEpochMilliseconds(time.get()) }, network = network, security = ConnectionSecurity(validationIntervalMillis = 100))
         val http = HttpClient { install(SSE) }
         try {
             val port = java.net.ServerSocket(0).use { it.localPort }

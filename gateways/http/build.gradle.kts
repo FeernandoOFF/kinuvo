@@ -1,15 +1,32 @@
-// The HTTP gateway (ADR 0053): catalog operations as POSTs and one SSE event stream per SDK instance, through protocol/runtime.
+// The HTTP gateway (ADR 0053): catalog operations and SSE through protocol/runtime.
 plugins {
-    id("kinuvo.jvm-lib")
+    id("kinuvo.kmp-lib")
 }
 
-dependencies {
-    api(projects.protocol.runtime)
-    api(libs.ktor.server.core)
-    testImplementation(projects.testing.serverTesting)
-    testImplementation(projects.client.sdk)
-    testImplementation(libs.ktor.server.cio)
-    testImplementation(libs.ktor.client.cio)
-    testImplementation(libs.kotlinx.coroutines.test)
-    testImplementation(libs.json.schema.validator)
+kinuvo { jvm(); android(); ios() }
+
+kotlin {
+    sourceSets {
+        commonMain {
+            dependencies {
+                api(projects.protocol.runtime)
+                api(libs.ktor.server.core)
+                implementation(libs.stately.concurrent.collections)
+            }
+        }
+        commonTest {
+            dependencies {
+                implementation(libs.kotlinx.coroutines.test)
+            }
+        }
+        jvmTest {
+            dependencies {
+                implementation(projects.testing.serverTesting)
+                implementation(projects.client.sdk)
+                implementation(libs.ktor.server.cio)
+                implementation(libs.ktor.client.cio)
+                implementation(libs.json.schema.validator)
+            }
+        }
+    }
 }

@@ -4,7 +4,6 @@ import kinuvo.protocol.WireError
 import kinuvo.protocol.WireErrorCode
 import kinuvo.protocol.runtime.Credential
 import kinuvo.protocol.runtime.Outcome
-import java.security.MessageDigest
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
@@ -117,6 +116,6 @@ internal class KeyedRetries(private val clock: Clock, private val limits: RetryL
     }
 
     companion object {
-        fun fingerprint(body: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(body)
+        fun fingerprint(body: ByteArray): ByteArray = sha256(body)
     }
 }

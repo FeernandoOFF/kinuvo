@@ -64,7 +64,7 @@ internal class AndroidEmbeddedServer(private val context: Context) : EmbeddedSer
         { tailcat, enabled -> prefs.edit().putBoolean(if (tailcat) TAILCAT else SHARED, enabled).apply() },
         { enabled -> listenLocked(requireNotNull(server), enabled) },
         {
-            val listener = NetworkListener(requireNotNull(server).runtime, auth, NetworkSecurity(trustedProxies = emptySet()), remoteOnly = true)
+            val listener = requireNotNull(server).listener(auth, NetworkSecurity(trustedProxies = emptySet()), remoteOnly = true)
             tailcatListener = listener
             listener.start("127.0.0.1", emptyList())
         },
@@ -126,7 +126,7 @@ internal class AndroidEmbeddedServer(private val context: Context) : EmbeddedSer
     }
 
     private suspend fun listenLocked(host: EmbeddedServerHost, shared: Boolean) {
-        if (shared && listener == null) listener = NetworkListener(host.runtime, auth).also { it.start("0.0.0.0", PORTS) }
+        if (shared && listener == null) listener = host.listener(auth).also { it.start("0.0.0.0", PORTS) }
         if (!shared) listener?.let { it.stop(); listener = null }
     }
 
