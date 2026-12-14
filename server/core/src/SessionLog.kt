@@ -4,11 +4,17 @@ import kinuvo.server.store.Store
 import kinuvo.protocol.session.AgentEvent
 import kinuvo.protocol.session.RunEndOutcome
 import kinuvo.protocol.session.isRecord
+import kinuvo.protocol.session.RunPosition
 import kinuvo.protocol.session.RunUsage
 import kinuvo.protocol.session.LiveState
 import kinuvo.protocol.approval.PendingInteraction
 import kinuvo.protocol.execution.ExecutionPhase
 import kinuvo.protocol.routine.RoutineRef
+import kinuvo.protocol.session.HistoryRangePage
+import kinuvo.protocol.session.HistoryRangeParams
+import kinuvo.protocol.session.SessionError
+import arrow.core.raise.Raise
+import arrow.core.raise.context.ensure
 import kinuvo.protocol.session.SessionChange
 import kinuvo.protocol.session.SessionEntry
 import kinuvo.protocol.session.currentChild
@@ -50,8 +56,8 @@ private val logger = KotlinLogging.logger("kinuvo.sessions")
  * misses or repeats an update. Status changes go to every [onChange] listener. The lock isn't reentrant: code holding
  * it only calls the underlying [store] and the private helpers.
  *
- * Entries live in the Store's database and live state only in memory. Catch-ups and history still read a Session's
- * whole log; serving them with range queries is future work.
+ * Entries live in the Store's database and live state only in memory. Subscriptions still read the whole log;
+ * fixed-cutoff recovery reads bounded ranges.
  */
 @OptIn(ExperimentalAtomicApi::class)
 class SessionLog(
@@ -71,7 +77,8 @@ class SessionLog(
     private val counts = HashMap<SessionId, Int>()
     private val live = HashMap<SessionId, LiveState>()
     private val translators = HashMap<SessionId, AgUiRunTranslator>()
-    private val runEvents = HashMap<SessionId, MutableList<AgUiEvent>>()
+    private val runEvents = HashMap<SessionId, MutableList<SessionChange.Run>>()
+    private val runPositions = HashMap<SessionId, RunPosition>()
     private val owners = HashMap<SessionId, AgentId>()
     private val completions = HashMap<SessionId, AgentEvent>()
     private enum class RunReply { None, Chat, Routine, Report }
@@ -207,6 +214,7 @@ class SessionLog(
                 live -= id
                 translators -= id
                 runEvents -= id
+                runPositions -= id
                 owners -= id
                 interactionsChanged.value++
                 completions -= id
@@ -247,9 +255,9 @@ class SessionLog(
 
     private suspend fun discarded(agentId: AgentId, sessionId: SessionId, positions: Set<Int>) {
         store.tombstone(agentId, sessionId, positions, clock())
-        val entries = store.entries(agentId, sessionId)
-        counts[sessionId] = entries.size
-        subscribers[sessionId]?.toList()?.forEach { send(agentId, sessionId, entries, null, RESYNC_LIMIT, it) }
+        val history = store.committedEntries(agentId, sessionId)
+        counts[sessionId] = history.next
+        subscribers[sessionId]?.toList()?.forEach { send(agentId, sessionId, history, null, RESYNC_LIMIT, it) }
         changed(store.session(agentId, sessionId).copy(status = statusOf(sessionId)))
     }
 
@@ -299,7 +307,7 @@ class SessionLog(
         added
     }
 
-    private fun saved(agentId: AgentId, sessionId: SessionId, seq: Int, entry: SessionEntry) {
+    private suspend fun saved(agentId: AgentId, sessionId: SessionId, seq: Int, entry: SessionEntry) {
         counts[sessionId] = seq + 1
         if (entry is SessionEntry.Measurement && metered.containsKey(sessionId)) metered[sessionId] = (metered[sessionId] ?: RunUsage()).let {
             it.copy(inputTokens = it.inputTokens + (entry.metrics.inputTokens ?: 0), outputTokens = it.outputTokens + (entry.metrics.outputTokens ?: 0))
@@ -318,7 +326,7 @@ class SessionLog(
             if (state.queued.isNotEmpty() || state.running || state.reflectionId != null || state.executionPhase != null || state.entries.isNotEmpty() || state.pending.isNotEmpty() || state.children.isNotEmpty())
                 live[sessionId] = state else live.remove(sessionId)
         }
-        deliver(SessionUpdate(agentId, sessionId, SessionChange.Entry(seq, visible)))
+        deliver(SessionUpdate(agentId, sessionId, SessionChange.Entry(seq, visible, store.committedEntries(agentId, sessionId, seq, seq + 1).entries.single().runId)))
     }
 
     /** Persists [event]'s text as a [SessionEntry.Notice] so it gets a real seq, instead of only ever reaching a client that was subscribed at the instant it fired. */
@@ -443,19 +451,19 @@ class SessionLog(
 
     /** Sends [subscriber] a [SessionSnapshot] with the entries from [after] on (or the last [limit]), then keeps it subscribed. */
     suspend fun subscribe(agentId: AgentId, sessionId: SessionId, after: Int?, limit: Int, subscriber: Subscriber, rewrite: Long? = null) = lock.withLock {
-        // Reads the whole file to send a window of it; a DB fetches just the range.
-        val entries = store.entries(agentId, sessionId)
-        counts[sessionId] = entries.size
+        val history = store.committedEntries(agentId, sessionId)
+        counts[sessionId] = history.next
         subscribers.getOrPut(sessionId) { mutableSetOf() } += subscriber
-        send(agentId, sessionId, entries, after, limit, subscriber, rewrite)
+        send(agentId, sessionId, history, after, limit, subscriber, rewrite)
     }
 
     /** The Snapshot and Continued frames that catch a client up from [after]; the lock must be held. */
-    private fun catchUp(sessionId: SessionId, entries: List<SessionEntry>, after: Int?, limit: Int, rewrite: Long? = null): List<SessionChange> {
+    private fun catchUp(sessionId: SessionId, history: HistoryRangePage, after: Int?, limit: Int, rewrite: Long? = null): List<SessionChange> {
+        val entries = history.entries.map { it.entry }
         val start = windowStart(entries, entries.size, limit)
-        val latest = entries.maxOfOrNull { (it as? SessionEntry.Discarded)?.writtenAt ?: Long.MIN_VALUE }?.takeIf { it != Long.MIN_VALUE }
+        val latest = history.rewrite
         // A prefix the client holds that was rewritten since: a snapshot that can't continue it, so the client replaces it.
-        val stale = after != null && after <= entries.size && entries.take(after).any { it is SessionEntry.Discarded && (it.writtenAt ?: 0) > (rewrite ?: Long.MIN_VALUE) }
+        val stale = after != null && rewrite != latest
         val from = when {
             stale -> if (start == after) maxOf(0, after - 1) else start
             after == null || after > entries.size || after < start -> start
@@ -469,13 +477,13 @@ class SessionLog(
         var size = 0
         val inline = page.takeWhile { size += ProtocolJson.encodeToString(SessionEntry.serializer(), it).encodeToByteArray().size; size <= snapshotEntryBytes }
         var runSize = 0
-        val inlineRun = run.takeWhile { runSize += ProtocolJson.encodeToString(AgUiEvent.serializer(), it).encodeToByteArray().size; runSize <= snapshotEntryBytes }
-        val snapshot = SessionSnapshot(from, entries.size, inline, state, inlineRun, latest)
+        val inlineRun = run.takeWhile { runSize += ProtocolJson.encodeToString(SessionChange.Run.serializer(), it).encodeToByteArray().size; runSize <= snapshotEntryBytes }
+        val snapshot = SessionSnapshot(from, entries.size, inline, state, inlineRun, latest, history.entries.drop(from).take(inline.size).map { it.runId })
         var next = from + inline.size
         return listOf<SessionChange>(SessionChange.Snapshot(snapshot)) +
             bounded(page.drop(inline.size)) { ProtocolJson.encodeToString(SessionEntry.serializer(), it) }
-                .map { chunk -> SessionChange.Continued(next, entries = chunk).also { next += chunk.size } } +
-            bounded(run.drop(inlineRun.size)) { ProtocolJson.encodeToString(AgUiEvent.serializer(), it) }.map { SessionChange.Continued(run = it) }
+                .map { chunk -> SessionChange.Continued(next, entries = chunk, entryRunIds = history.entries.drop(next).take(chunk.size).map { it.runId }).also { next += chunk.size } } +
+            bounded(run.drop(inlineRun.size)) { ProtocolJson.encodeToString(SessionChange.Run.serializer(), it) }.map { SessionChange.Continued(run = it) }
     }
 
     private fun <T> bounded(items: List<T>, encode: (T) -> String): List<List<T>> {
@@ -490,8 +498,8 @@ class SessionLog(
         return chunks
     }
 
-    private fun send(agentId: AgentId, sessionId: SessionId, entries: List<SessionEntry>, after: Int?, limit: Int, subscriber: Subscriber, rewrite: Long? = null) {
-        for (change in catchUp(sessionId, entries, after, limit, rewrite))
+    private fun send(agentId: AgentId, sessionId: SessionId, history: HistoryRangePage, after: Int?, limit: Int, subscriber: Subscriber, rewrite: Long? = null) {
+        for (change in catchUp(sessionId, history, after, limit, rewrite))
             if (!subscriber.offer(SessionUpdate(agentId, sessionId, change))) return dropped(sessionId, subscriber)
     }
 
@@ -499,7 +507,7 @@ class SessionLog(
     suspend fun capture(agentId: AgentId, sessionId: SessionId): List<SessionChange> = lock.withLock {
         val own = live[sessionId]
         val relayed = own?.interactionChildren.orEmpty().filter { (id, child) -> live[child]?.staged?.contains(id) == true }.keys
-        catchUp(sessionId, store.entries(agentId, sessionId), null, Int.MAX_VALUE).map { change ->
+        catchUp(sessionId, store.committedEntries(agentId, sessionId), null, Int.MAX_VALUE).map { change ->
             if (change is SessionChange.Snapshot && relayed.isNotEmpty())
                 SessionChange.Snapshot(change.snapshot.copy(state = change.snapshot.state.copy(staged = change.snapshot.state.staged + relayed)))
             else change
@@ -513,8 +521,11 @@ class SessionLog(
             is AgUiOutput.Run -> {
                 val emitted = output.event
                 if (emitted is AgUiEvent.RunStarted) buffer.clear()
-                buffer += emitted
-                deliver(SessionUpdate(agentId, sessionId, SessionChange.Run(emitted)))
+                val position = if (emitted is AgUiEvent.RunStarted) RunPosition(emitted.runId) else checkNotNull(runPositions[sessionId])
+                val envelope = SessionChange.Run(emitted, position.runId, position.index + 1)
+                runPositions[sessionId] = position.advance(envelope)
+                buffer += envelope
+                deliver(SessionUpdate(agentId, sessionId, envelope))
                 if (emitted is AgUiEvent.RunFinished && emitted.outcome !is RunOutcome.Interrupted || emitted is AgUiEvent.RunError) buffer.clear()
             }
             is AgUiOutput.Item -> {
@@ -543,7 +554,17 @@ class SessionLog(
         val entries = store.entries(agentId, sessionId)
         val to = before.coerceIn(0, entries.size)
         val from = windowStart(entries, to, limit)
-        return entries.subList(from, to).mapIndexed { i, entry -> SessionChange.Entry(from + i, entry.forClient()) }
+        return store.committedEntries(agentId, sessionId, from, to).entries.map { it.copy(entry = it.entry.forClient()) }
+    }
+
+    context(_: Raise<SessionError>)
+    suspend fun historyRange(params: HistoryRangeParams): HistoryRangePage = lock.withLock {
+        ensure(params.after >= 0 && params.cutoff >= params.after && params.limit in 1..MAX_PAGE) { SessionError.Invalid("Invalid history range or page size") }
+        val count = store.entryCount(params.agentId, params.sessionId)
+        ensure(params.cutoff <= count) { SessionError.Conflict("History cutoff is no longer available; reset the Session") }
+        val page = store.committedEntries(params.agentId, params.sessionId, params.after, params.cutoff, params.limit)
+        ensure(page.rewrite == params.rewrite) { SessionError.Conflict("History was rewritten; reset the Session") }
+        page.copy(entries = page.entries.map { it.copy(entry = it.entry.forClient()) })
     }
 
     private fun statusOf(sessionId: SessionId) = live[sessionId]?.status ?: SessionStatus.Idle

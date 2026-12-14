@@ -10,6 +10,8 @@ import androidx.room.immediateTransaction
 import androidx.room.useWriterConnection
 import androidx.room.useReaderConnection
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import androidx.sqlite.SQLiteConnection
+import androidx.sqlite.execSQL
 import kotlin.coroutines.CoroutineContext
 
 /** The Server's operational state in one SQLite database; queries run on the context it is opened with. */
@@ -53,7 +55,23 @@ class KinuvoDatabase internal constructor(internal val room: KinuvoRoomDatabase,
     }
 }
 
-internal val migrations = emptyList<Migration>()
+internal val migrations = listOf(object : Migration(5, 6) {
+    override fun migrate(connection: SQLiteConnection) {
+        connection.execSQL("""
+            UPDATE session_log SET run_id = (
+                SELECT boundary.run_id FROM session_log AS boundary
+                WHERE boundary.session_id = session_log.session_id AND boundary.seq < session_log.seq
+                    AND boundary.seq >= 0 AND boundary.type IN ('run_started', 'run_ended')
+                ORDER BY boundary.seq DESC LIMIT 1
+            ) WHERE seq >= 0 AND run_id IS NULL AND (
+                SELECT boundary.type FROM session_log AS boundary
+                WHERE boundary.session_id = session_log.session_id AND boundary.seq < session_log.seq
+                    AND boundary.seq >= 0 AND boundary.type IN ('run_started', 'run_ended')
+                ORDER BY boundary.seq DESC LIMIT 1
+            ) = 'run_started'
+        """.trimIndent())
+    }
+})
 
 private fun RoomDatabase.Builder<KinuvoRoomDatabase>.configure(queryContext: CoroutineContext) =
     setDriver(BundledSQLiteDriver()).setQueryCoroutineContext(queryContext).addMigrations(*migrations.toTypedArray())
@@ -61,7 +79,7 @@ private fun RoomDatabase.Builder<KinuvoRoomDatabase>.configure(queryContext: Cor
 internal expect fun roomBuilder(file: String?): RoomDatabase.Builder<KinuvoRoomDatabase>
 
 @Database(
-    entities = [SessionLogRow::class, SessionSummaryRow::class, ImportReceiptRow::class, InboxRecordRow::class, ExecutionBindingEntity::class, UserRow::class, DeviceRow::class, TokenRow::class, SubmissionReceiptRow::class], version = 5,
+    entities = [SessionLogRow::class, SessionSummaryRow::class, ImportReceiptRow::class, InboxRecordRow::class, ExecutionBindingEntity::class, UserRow::class, DeviceRow::class, TokenRow::class, SubmissionReceiptRow::class], version = 6,
     autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5)],
 )
 @ConstructedBy(KinuvoRoomDatabaseConstructor::class)

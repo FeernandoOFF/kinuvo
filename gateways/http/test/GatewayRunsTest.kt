@@ -52,8 +52,8 @@ private suspend fun RawStream.followRun(): Boolean = within {
     var started = false
     while (true) {
         val change = update().change
-        val run = (change as? SessionChange.Run)?.event ?: (change as? SessionChange.Continued)?.run?.lastOrNull()
-        if (run is AgUiEvent.RunStarted || (change as? SessionChange.Continued)?.run?.any { it is AgUiEvent.RunStarted } == true) started = true
+        val run = (change as? SessionChange.Run)?.event ?: (change as? SessionChange.Continued)?.run?.lastOrNull()?.event
+        if (run is AgUiEvent.RunStarted || (change as? SessionChange.Continued)?.run?.any { it.event is AgUiEvent.RunStarted } == true) started = true
         if (run is AgUiEvent.RunFinished) return@within started
     }
     @Suppress("UNREACHABLE_CODE") false

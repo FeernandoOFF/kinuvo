@@ -1,10 +1,14 @@
 package kinuvo.server.storage
 
+import androidx.room.deferredTransaction
+import androidx.room.useReaderConnection
 import androidx.room.immediateTransaction
 import androidx.room.useWriterConnection
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.routine.RoutineRef
 import kinuvo.protocol.session.SessionEntry
+import kinuvo.protocol.session.SessionChange
+import kinuvo.protocol.session.HistoryRangePage
 import kinuvo.protocol.session.SessionEntryModule
 import kinuvo.protocol.session.SessionId
 import kinuvo.protocol.session.SessionSettings
@@ -42,6 +46,17 @@ class SessionLogStore internal constructor(private val room: KinuvoRoomDatabase)
 
     suspend fun entries(sessionId: SessionId): List<SessionEntry> = entriesOf(log.withTombstones(sessionId.value))
 
+    /** One consistent read of positions, tombstones and attribution. */
+    suspend fun range(sessionId: SessionId, after: Int = 0, cutoff: Int = Int.MAX_VALUE, limit: Int = Int.MAX_VALUE): HistoryRangePage =
+        room.useReaderConnection { it.deferredTransaction {
+            val tombstones = log.tombstones(sessionId.value)
+            val discarded = discarded(tombstones)
+            val rows = log.range(sessionId.value, after, cutoff, limit)
+            HistoryRangePage(rows.map { row ->
+                SessionChange.Entry(row.seq.toInt(), discarded[row.seq]?.let { SessionEntry.Discarded(it) } ?: decode(row), row.runId)
+            }, rows.lastOrNull()?.seq?.toInt()?.plus(1) ?: after, tombstones.maxOfOrNull { it.gseq })
+        } }
+
     /**
      * Appends [entries] to [sessionId], creating it for [agentId] when it is new. With [reconcile], entries whose identity is already
      * live are skipped, and a different entry under a live identity throws [SessionCommitConflict]. Returns what was saved.
@@ -51,7 +66,7 @@ class SessionLogStore internal constructor(private val room: KinuvoRoomDatabase)
         val added = if (reconcile) missingEntries(saved(sessionId, entries), entries) else entries
         if (added.isNotEmpty()) {
             val base = log.positions(sessionId.value)
-            log.append(added.mapIndexed { index, entry -> row(sessionId, base + index.toLong(), entry) })
+            log.append(rows(sessionId, base, added, log.boundary(sessionId.value)?.takeIf { it.type == "run_started" }?.runId))
             summaries.put(summaryRow(agentId, sessionId, added.fold(summary?.projection ?: SessionProjection()) { projection, entry -> projection + entry }))
         }
         added
@@ -60,7 +75,7 @@ class SessionLogStore internal constructor(private val room: KinuvoRoomDatabase)
     /** Creates [sessionId] for [agentId] with [entries] in one transaction; false, writing nothing, when the id is already taken. */
     suspend fun create(agentId: AgentId, sessionId: SessionId, entries: List<SessionEntry>): Boolean = write {
         if (summary(sessionId) != null) return@write false
-        log.append(entries.mapIndexed { index, entry -> row(sessionId, index.toLong(), entry) })
+        log.append(rows(sessionId, 0, entries))
         summaries.put(summaryRow(agentId, sessionId, entries.fold(SessionProjection()) { projection, entry -> projection + entry }))
         true
     }
@@ -114,7 +129,7 @@ class SessionLogStore internal constructor(private val room: KinuvoRoomDatabase)
         var total = 0L
         for (session in sessions) {
             check(summaries.get(session.sessionId.value) == null) { "Session '${session.sessionId.value}' already exists" }
-            session.entries.mapIndexed { index, entry -> row(session.sessionId, index.toLong(), entry) }.chunked(IMPORT_CHUNK).forEach { log.append(it) }
+            rows(session.sessionId, 0, session.entries).chunked(IMPORT_CHUNK).forEach { log.append(it) }
             summaries.put(summaryRow(session.agentId, session.sessionId, SessionProjection.of(session.entries)))
             total += session.entries.size
         }
@@ -135,10 +150,20 @@ class SessionLogStore internal constructor(private val room: KinuvoRoomDatabase)
             .filter { it.seq !in discarded && it.type != DISCARDED }.map(::decode)
     }
 
-    private fun row(sessionId: SessionId, seq: Long, entry: SessionEntry): SessionLogRow {
+    private fun rows(sessionId: SessionId, base: Int, entries: List<SessionEntry>, initialRun: String? = null): List<SessionLogRow> {
+        var run = initialRun
+        return entries.mapIndexed { index, entry ->
+            if (entry is SessionEntry.RunStarted) run = entry.runId
+            row(sessionId, base + index.toLong(), entry, entry.runId() ?: run).also {
+                if (entry is SessionEntry.RunEnded) run = null
+            }
+        }
+    }
+
+    private fun row(sessionId: SessionId, seq: Long, entry: SessionEntry, runId: String?): SessionLogRow {
         val element = json.encodeToJsonElement(SessionEntry.serializer(), entry).jsonObject
         return SessionLogRow(sessionId = sessionId.value, seq = seq, type = element.getValue("type").jsonPrimitive.content,
-            protocolId = entry.identity()?.id, runId = entry.runId(), body = element.toString())
+            protocolId = entry.identity()?.id, runId = runId, body = element.toString())
     }
 
     private fun decode(row: SessionLogRow): SessionEntry = json.decodeFromString(SessionEntry.serializer(), checkNotNull(row.body) { "Purged entry read as live" })

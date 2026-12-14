@@ -166,7 +166,7 @@ val CatalogTest by testSuite {
 
     test("sessions are read and driven by Devices, configured by Management; creating and sending are never resent") {
         assertEquals(
-            listOf("sessions.list", "session.get", "session.create", "session.update", "session.configure", "session.capabilities", "session.history", "session.subscribe", "session.unsubscribe", "session.respond", "session.respondBatch", "session.setHarnessOption", "reflection.review", "sessions.view"),
+            listOf("sessions.list", "session.get", "session.create", "session.update", "session.configure", "session.capabilities", "session.historyRange", "session.history", "session.subscribe", "session.unsubscribe", "session.respond", "session.respondBatch", "session.setHarnessOption", "reflection.review", "sessions.view"),
             SessionOperations.operations.map { it.name },
         )
         assertEquals(listOf("chat.send", "chat.cancelQueued", "chat.stop"), ChatOperations.operations.map { it.name })
@@ -178,7 +178,7 @@ val CatalogTest by testSuite {
         val management = setOf("session.configure", "session.setHarnessOption", "reflection.review")
         assertEquals(management, descriptors.filterValues { it.capabilities == setOf(Capability.Management) }.keys)
         assertEquals(descriptors.keys - management, descriptors.filterValues { it.capabilities == setOf(Capability.Device) }.keys)
-        val queries = setOf("sessions.list", "session.get", "session.capabilities", "session.history")
+        val queries = setOf("sessions.list", "session.get", "session.capabilities", "session.historyRange", "session.history")
         assertEquals(queries, descriptors.filterValues { it.kind == OperationKind.Query }.keys)
         assertEquals(setOf("sessions.view"), descriptors.filterValues { it.kind == OperationKind.View }.keys)
         assertEquals(setOf(Retry.Never), descriptors.filterKeys { it in setOf("session.create", "chat.send", "session.respondBatch") }.values.map { it.retry }.toSet())

@@ -113,8 +113,8 @@ val AgUiWireTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
                         val reconnected = server.client("phone", server.pairDevice("phone")).also { it.connect() }
                         val snapshot = snapshotOf(reconnected, session)
-                        assertEquals(synchronized(changes) { changes.filterIsInstance<SessionChange.Run>().map { it.event } }, snapshot.run)
-                        assertEquals(approval.id.value, assertIs<RunOutcome.Interrupted>(assertIs<AgUiEvent.RunFinished>(snapshot.run.last()).outcome).interrupts.single().id)
+                        assertEquals(synchronized(changes) { changes.filterIsInstance<SessionChange.Run>().map { it.event } }, snapshot.run.map { it.event })
+                        assertEquals(approval.id.value, assertIs<RunOutcome.Interrupted>(assertIs<AgUiEvent.RunFinished>(snapshot.run.last().event).outcome).interrupts.single().id)
                         assertEquals(listOf(approval.id), snapshot.state.pending.map { it.id })
 
                         assertTrue(client.call(SessionOperations.Respond, RespondParams(session.id, approval.id, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))))

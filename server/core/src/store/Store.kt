@@ -6,6 +6,7 @@ import kinuvo.harness.Agent
 import kinuvo.harness.AgentConfig
 import kinuvo.harness.SessionStorage
 import kinuvo.protocol.routine.RoutineRef
+import kinuvo.protocol.session.HistoryRangePage
 import kinuvo.protocol.session.SessionEntry
 import kinuvo.protocol.session.SessionInfo
 import kinuvo.protocol.agent.AgentId
@@ -16,6 +17,8 @@ interface Sessions : SessionStorage {
     suspend fun sessions(agentId: AgentId): List<SessionInfo>
     suspend fun session(agentId: AgentId, sessionId: SessionId): SessionInfo
     suspend fun sessionDetails(agentId: AgentId, sessionId: SessionId): SessionEntry.Details
+    /** A consistent page of committed entries with attribution and the rewrite marker. */
+    suspend fun committedEntries(agentId: AgentId, sessionId: SessionId, after: Int = 0, cutoff: Int = Int.MAX_VALUE, limit: Int = Int.MAX_VALUE): HistoryRangePage
     /** How many entries (positions) the Session has, validated like [entries] (unknown owner, foreign Session). */
     suspend fun entryCount(agentId: AgentId, sessionId: SessionId): Int
     suspend fun createSession(agentId: AgentId, instructions: String, routine: RoutineRef? = null): SessionInfo

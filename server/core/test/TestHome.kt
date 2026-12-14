@@ -31,6 +31,7 @@ internal class LazySessions(private val open: suspend () -> Sessions) : Sessions
     override suspend fun sessions(agentId: AgentId) = delegate().sessions(agentId)
     override suspend fun session(agentId: AgentId, sessionId: SessionId) = delegate().session(agentId, sessionId)
     override suspend fun sessionDetails(agentId: AgentId, sessionId: SessionId) = delegate().sessionDetails(agentId, sessionId)
+    override suspend fun committedEntries(agentId: AgentId, sessionId: SessionId, after: Int, cutoff: Int, limit: Int) = delegate().committedEntries(agentId, sessionId, after, cutoff, limit)
     override suspend fun entryCount(agentId: AgentId, sessionId: SessionId) = delegate().entryCount(agentId, sessionId)
     override suspend fun createSession(agentId: AgentId, instructions: String, routine: RoutineRef?) = delegate().createSession(agentId, instructions, routine)
     override suspend fun appendAll(agentId: AgentId, sessionId: SessionId, entries: List<SessionEntry>) = delegate().appendAll(agentId, sessionId, entries)

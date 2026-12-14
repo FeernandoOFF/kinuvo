@@ -21,15 +21,15 @@ sealed interface SessionChange {
 
     /** A persisted entry; [seq] is its position in the Session. */
     @Serializable @SerialName("entry")
-    data class Entry(val seq: Int, val entry: SessionEntry) : SessionChange
+    data class Entry(val seq: Int, val entry: SessionEntry, val runId: String? = null) : SessionChange
 
-    /** One AG-UI 1.0 event of the active run. */
+    /** A run event with its wire run id and zero-based event index, preserved on replay. */
     @Serializable @SerialName("run")
-    data class Run(val event: AgUiEvent) : SessionChange
+    data class Run(val event: AgUiEvent, val runId: String, val index: Int) : SessionChange
 
     /** What did not fit in the [Snapshot], in bounded frames: the persisted [entries] from [firstSeq] on, or events of the active [run], never both in one frame. */
     @Serializable @SerialName("continued")
-    data class Continued(val firstSeq: Int = 0, val entries: List<SessionEntry> = emptyList(), val run: List<AgUiEvent> = emptyList()) : SessionChange
+    data class Continued(val firstSeq: Int = 0, val entries: List<SessionEntry> = emptyList(), val entryRunIds: List<String?> = emptyList(), val run: List<SessionChange.Run> = emptyList()) : SessionChange
 
     /** A change with no AG-UI counterpart: queue, children, interactions, wake, Reflection, notice or a run-less status. */
     @Serializable @SerialName("item")
@@ -49,7 +49,19 @@ data class SessionSnapshot(
     val seq: Int,
     val entries: List<SessionEntry>,
     val state: LiveState = LiveState(),
-    val run: List<AgUiEvent> = emptyList(),
-    /** When entries of the Session were last discarded; a client sends it back when it subscribes again. */
+    val run: List<SessionChange.Run> = emptyList(),
+    /** The latest tombstone sequence; a client sends it back when it subscribes again. */
     val rewrite: Long? = null,
+    /** Run attribution aligned with [entries], including nulls outside runs. */
+    val entryRunIds: List<String?> = emptyList(),
 )
+
+/** A consumer's last accepted run event; a new run is accepted only when its start is expected. */
+@Serializable
+data class RunPosition(val runId: String, val index: Int = -1) {
+    fun accepts(event: SessionChange.Run): Boolean = event.runId == runId && event.index == index + 1 &&
+        (if (index == -1) (event.event as? AgUiEvent.RunStarted)?.runId == runId
+        else event.event !is AgUiEvent.RunStarted)
+
+    fun advance(event: SessionChange.Run): RunPosition = if (accepts(event)) copy(index = event.index) else this
+}

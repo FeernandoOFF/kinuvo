@@ -90,7 +90,7 @@ private suspend fun KinuvoClient.catchUp(sessionId: SessionId, after: Int? = 0, 
         snapshot = (changes.awaitUntil { it is SessionChange.Snapshot }.last() as SessionChange.Snapshot).snapshot
         changes.cancel()
     }
-    return CaughtUp(snapshot.firstSeq, snapshot.entries, snapshot.state, snapshot.run)
+    return CaughtUp(snapshot.firstSeq, snapshot.entries, snapshot.state, snapshot.run.map { it.event })
 }
 
 private class ServerClientTestFixture {
