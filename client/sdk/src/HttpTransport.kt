@@ -1,13 +1,15 @@
 package kinuvo.client
 
 import io.ktor.client.HttpClient
-import io.ktor.client.plugins.sse.SSE
-import io.ktor.client.plugins.sse.SSEClientException
-import io.ktor.client.plugins.sse.sse
+import io.ktor.client.plugins.HttpRequestRetry
+import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.parameter
 import io.ktor.client.request.post
+import io.ktor.client.request.prepareGet
 import io.ktor.client.request.setBody
+import io.ktor.client.statement.HttpResponse
+import io.ktor.client.statement.bodyAsChannel
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
@@ -17,142 +19,359 @@ import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.RequestType
 import kinuvo.protocol.WireError
 import kinuvo.protocol.WireErrorCode
+import kinuvo.protocol.connection.BootstrapParams
+import kinuvo.protocol.connection.BootstrapResult
+import kinuvo.protocol.connection.CatalogVersion
+import kinuvo.protocol.connection.ConnectionDescription
+import kinuvo.protocol.operation.Retry
+import kinuvo.protocol.operation.Unary
 import kinuvo.protocol.operation.View
+import kinuvo.protocol.runtime.DeviceCall
+import kinuvo.protocol.runtime.DeviceCallAnswer
+import kinuvo.protocol.runtime.IdempotencyKeyHeader
+import kinuvo.protocol.runtime.ServerEvent
 import kinuvo.protocol.runtime.StreamEvents
 import kinuvo.protocol.runtime.StreamOpened
 import kinuvo.protocol.runtime.StreamPosition
 import kinuvo.protocol.runtime.ViewEvent
 import kinuvo.protocol.runtime.ViewFailed
 import kinuvo.protocol.runtime.ViewRequest
+import kinuvo.protocol.voice.CancelVoiceParams
+import kinuvo.protocol.voice.VoiceOperations
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.serializer
+import kotlin.concurrent.Volatile
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+import kotlin.uuid.Uuid
 
-/** A view the transport keeps: its latest [state] (null until the first snapshot), or the [error] that kept it from opening. */
-class WatchedView<S> internal constructor() {
+class WatchedView<S> internal constructor(val id: String, private val release: suspend () -> Unit) {
     internal val current = MutableStateFlow<S?>(null)
     internal val failure = MutableStateFlow<WireError?>(null)
     internal val resetCount = MutableStateFlow(0)
     val state: StateFlow<S?> = current
     val error: StateFlow<WireError?> = failure
-    /** How many snapshots replaced the view after its first: resets after a gap, a lost stream or a Server restart. */
     val resets: StateFlow<Int> = resetCount
+    suspend fun close() = release()
 }
 
-/** Why a [HttpTransport.connect] returned. */
 sealed interface StreamEnd {
-    /** The connection dropped; connecting again resumes the stream if the Server still buffers what was missed. */
     data object Dropped : StreamEnd
-    /** A delta didn't apply on its view's revision; connecting again starts a new stream and every view resets. */
     data object Gap : StreamEnd
-    /** The Server ended the stream for good, e.g. because the credential was revoked or rotated. */
+    data object Overflow : StreamEnd
+    data object Idle : StreamEnd
     data class Closed(val error: WireError) : StreamEnd
 }
 
-/**
- * The HTTP gateway transport (ADR 0053): [call] posts a query or command; [watch] keeps a view current over the instance's one
- * event stream, which [connect] runs. It applies a delta only on the revision it names and starts over on a gap or an epoch change.
- */
-class HttpTransport(private val baseUrl: String, private val token: String, http: HttpClient) {
-    private val http = http.config { install(SSE) }
-    private val lock = Mutex()
-    private val views = LinkedHashMap<String, Watch<*, *, *>>()
-    private var position: StreamPosition? = null
-    /** The latest stream opening: its id, the Server's epoch and whether it resumed. */
-    val stream: StateFlow<StreamOpened?> field = MutableStateFlow(null)
+enum class StreamReset { Initial, Resumed, Lost, Epoch, Gap, Overflow, Configuration, Credential, Background }
+data class StreamOpening(val opened: StreamOpened, val reason: StreamReset, val generation: Long)
 
-    suspend fun <P, R> call(method: RequestType<P, R>, params: P): R {
-        val response = http.post("${baseUrl.removeSuffix("/")}/operations/${method.name}") {
-            gatewayAuth(baseUrl, token)
+/** One SDK instance. Only [run] retries; [call] and [connect] each make a single attempt. */
+class HttpTransport(
+    private val baseUrl: String,
+    token: String,
+    http: HttpClient,
+    private val idleTimeout: Duration = 30.seconds,
+    private val queueCapacity: Int = 256,
+    private val reconnectDelay: (Int) -> Duration = { attempt -> reconnectWait(500.milliseconds * (1 shl attempt.coerceAtMost(5))) },
+    private val backgroundScoped: Boolean = false,
+) {
+    // Override even a retry plugin installed by the caller: this instance owns reconnects, and never retries POSTs.
+    private val http = http.config { install(HttpRequestRetry) { noRetry() } }
+    private val lock = Mutex()
+    private val owner = Mutex()
+    private val views = LinkedHashMap<String, Watch<*, *, *>>()
+    private var nextView = 0L
+    private var generation = 0L
+    private var position: StreamPosition? = null
+    private var families = emptySet<String>()
+    private var reset = StreamReset.Initial
+    private data class Lifecycle(val active: Boolean = true, val leases: Set<String> = emptySet(), val version: Long = 0, val closed: Boolean = false)
+    private val lifecycle = MutableStateFlow(Lifecycle())
+    @Volatile private var credential = token
+    @Volatile private var ownerJob: Job? = null
+    val stream: StateFlow<StreamOpened?> field = MutableStateFlow(null)
+    val opening: StateFlow<StreamOpening?> field = MutableStateFlow(null)
+    val connectedStream: StateFlow<String?> field = MutableStateFlow(null)
+    val catalog: StateFlow<ConnectionDescription?> field = MutableStateFlow(null)
+
+    init { require(queueCapacity > 0 && idleTimeout.isPositive()) }
+
+    suspend fun bootstrap(params: BootstrapParams): BootstrapResult {
+        checkOpen()
+        val response = http.post("${root()}/auth/device") {
+            if (credential.isNotEmpty()) gatewayAuth(baseUrl, credential)
             contentType(ContentType.Application.Json)
-            setBody(ProtocolJson.encodeToString(method.params, params))
+            setBody(ProtocolJson.encodeToString(BootstrapParams.serializer(), if (credential.isEmpty()) params else params.copy(pairingCode = null)))
         }
-        val text = response.bodyAsText()
-        if (response.status == HttpStatusCode.OK) return ProtocolJson.decodeFromString(method.result, text)
-        throw (runCatching { ProtocolJson.decodeFromString(WireError.serializer(), text) }.getOrNull()
-            ?: WireError(WireErrorCode.Internal, "HTTP ${response.status.value}")).toException()
+        if (response.status.value in listOf(401, 403)) throw AuthException(response.error().message)
+        val result = ProtocolJson.decodeFromString(BootstrapResult.serializer(), response.success())
+        negotiate(result.connection)
+        replaceCredential(result.token)
+        return result
     }
 
-    /** Keeps [view] for [params] current from the next [connect] on; [apply] folds a delta into the state. */
+    suspend fun discover(): ConnectionDescription {
+        checkOpen()
+        val response = http.get("${root()}/catalog") {
+            gatewayAuth(baseUrl, credential)
+            header(CatalogVersion.Header, CatalogVersion.Current)
+        }
+        return ProtocolJson.decodeFromString(ConnectionDescription.serializer(), response.success()).also(::negotiate)
+    }
+
+    private fun negotiate(description: ConnectionDescription) {
+        if (description.catalogMajor != CatalogVersion.Current) throw ProtocolMismatchException()
+        catalog.value = description
+    }
+
+    suspend fun replaceCredential(token: String) = lock.withLock {
+        if (credential == token) return@withLock
+        credential = token
+        invalidate(StreamReset.Credential)
+    }
+
+    suspend fun <P, R> call(method: RequestType<P, R>, params: P, requestId: String = Uuid.random().toString(), idempotencyKey: String? = null): R {
+        checkOpen()
+        val keyed = (method as? Unary<*, *, *>)?.retry == Retry.Keyed
+        require(idempotencyKey == null || keyed) { "Only Retry.Keyed operations accept an idempotency key" }
+        val instance = connectedStream.value
+        try {
+            val response = http.post("${root()}/operations/${method.name}") {
+                gatewayAuth(baseUrl, credential)
+                instance?.let { header(StreamEvents.StreamHeader, it) }
+                header(StreamEvents.RequestHeader, requestId)
+                if (keyed) header(IdempotencyKeyHeader, idempotencyKey ?: requestId)
+                contentType(ContentType.Application.Json)
+                setBody(ProtocolJson.encodeToString(method.params, params))
+            }
+            return ProtocolJson.decodeFromString(method.result, response.success())
+        } catch (e: CancellationException) {
+            if (instance != null && instance == connectedStream.value && (method == VoiceOperations.Transcribe || method == VoiceOperations.Synthesize)) {
+                withContext(NonCancellable) { withTimeoutOrNull(5.seconds) { runCatching { call(VoiceOperations.Cancel, CancelVoiceParams(requestId)) } } }
+            }
+            throw e
+        }
+    }
+
+    suspend fun answer(call: DeviceCall, answer: DeviceCallAnswer) {
+        checkOpen()
+        val id = connectedStream.value ?: throw DisconnectedException()
+        http.post("${root()}/device-calls/${call.id}") {
+            gatewayAuth(baseUrl, credential)
+            header(StreamEvents.StreamHeader, id)
+            contentType(ContentType.Application.Json)
+            setBody(ProtocolJson.encodeToString(DeviceCallAnswer.serializer(), answer))
+        }.success()
+    }
+
+    suspend fun eventFamilies(names: Set<String>) = lock.withLock {
+        require(names.size <= 64)
+        if (families == names) return@withLock
+        families = names.toSet()
+        invalidate(StreamReset.Configuration)
+    }
+
     suspend fun <P, S, D> watch(view: View<P, S, D, *>, params: P, apply: (S, D) -> S): WatchedView<S> = lock.withLock {
-        val id = "v${views.size + 1}"
-        val watch = Watch(ViewRequest(id, view.name, ProtocolJson.encodeToJsonElement(view.params, params)), view, apply)
+        checkOpen()
+        val id = "v${++nextView}"
+        val watch = Watch(ViewRequest(id, view.name, ProtocolJson.encodeToJsonElement(view.params, params)), view, apply) { unwatch(id) }
         views[id] = watch
+        changed()
         watch.watched
     }
 
-    /** Runs one connection of the event stream until it ends, resuming the last one when the Server still can. */
-    suspend fun connect(): StreamEnd {
-        val (requests, last) = lock.withLock { views.values.map { it.request } to position }
-        var end: StreamEnd = StreamEnd.Dropped
-        try {
-            http.sse("${baseUrl.removeSuffix("/")}/events", request = {
-                gatewayAuth(baseUrl, token)
-                last?.let { header(HttpHeaders.LastEventID, it.toString()) }
-                parameter(StreamEvents.ViewsParameter, ProtocolJson.encodeToString(ListSerializer(ViewRequest.serializer()), requests))
-            }) {
-                incoming.collect { event ->
-                    val data = event.data.orEmpty()
-                    when (event.event) {
-                        StreamEvents.Opened -> stream.value = ProtocolJson.decodeFromString(StreamOpened.serializer(), data)
-                        StreamEvents.Snapshot, StreamEvents.Delta -> {
-                            val update = ProtocolJson.decodeFromString(ViewEvent.serializer(), data)
-                            val applied = lock.withLock { views[update.view]?.receive(update) ?: true }
-                            if (!applied) {
-                                lock.withLock { position = null }
-                                throw GapException()
-                            }
-                        }
-                        StreamEvents.ViewFailed -> ProtocolJson.decodeFromString(ViewFailed.serializer(), data).let { failed ->
-                            lock.withLock { views[failed.view]?.fail(failed.error) }
-                        }
-                        StreamEvents.Closed -> end = StreamEnd.Closed(ProtocolJson.decodeFromString(WireError.serializer(), data))
-                    }
-                    StreamPosition.parse(event.id)?.let { lock.withLock { position = it } }
-                }
-            }
-        } catch (_: GapException) {
-            return StreamEnd.Gap
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: SSEClientException) {
-            if (generateSequence<Throwable>(e) { it.cause }.any { it is GapException }) return StreamEnd.Gap
-            val status = e.response?.status ?: return StreamEnd.Dropped
-            val error = runCatching { ProtocolJson.decodeFromString(WireError.serializer(), e.response!!.bodyAsText()) }.getOrNull()
-            return if (status == HttpStatusCode.Unauthorized || status == HttpStatusCode.Forbidden) StreamEnd.Closed(error ?: WireError(WireErrorCode.Unauthenticated, "HTTP ${status.value}"))
-            else StreamEnd.Dropped
-        }
-        return end
+    suspend fun unwatch(id: String) = lock.withLock {
+        if (views.remove(id) != null) changed()
     }
 
-    private class GapException : Exception()
+    /** The lifecycle host controls only this instance. Leases keep Computer's existing stream connected in the background. */
+    fun setActive(active: Boolean) {
+        lifecycle.update { it.copy(active = active) }
+    }
 
-    private class Watch<P, S, D>(val request: ViewRequest, private val view: View<P, S, D, *>, private val apply: (S, D) -> S) {
-        val watched = WatchedView<S>()
+    fun acquireConnectionLease(): ConnectionLease {
+        checkOpen()
+        val id = Uuid.random().toString()
+        lifecycle.update { it.copy(leases = it.leases + id) }
+        return ConnectionLease { lifecycle.update { it.copy(leases = it.leases - id) } }
+    }
+
+    /** Consumer callbacks accept an event by returning. Only then is its replay cursor advanced. */
+    suspend fun run(
+        onEvent: suspend (ServerEvent) -> Unit = {},
+        onOpened: suspend (StreamOpening) -> Unit = {},
+        onDeviceCall: suspend (DeviceCall) -> Unit = {},
+        onEnded: suspend (StreamEnd) -> Unit = {},
+    ) = owned {
+        lifecycle.map { Triple(it.closed, it.active || backgroundScoped || it.leases.isNotEmpty(), it.version) }.distinctUntilChanged().collectLatest { (closed, connected) ->
+            if (closed) return@collectLatest
+            if (!connected) {
+                lock.withLock { position = null; reset = StreamReset.Background }
+                return@collectLatest
+            }
+            var tries = 0
+            while (true) {
+                val end = attempt(onEvent, { tries = 0; onOpened(it) }, onDeviceCall)
+                onEnded(end)
+                if (end is StreamEnd.Closed) return@collectLatest
+                delay(reconnectDelay(tries++))
+            }
+        }
+    }
+
+    /** One connection, useful for explicit recovery and transport tests. Cannot overlap [run] or another connection. */
+    suspend fun connect(
+        onEvent: suspend (ServerEvent) -> Unit = {},
+        onOpened: suspend (StreamOpening) -> Unit = {},
+        onDeviceCall: suspend (DeviceCall) -> Unit = {},
+    ): StreamEnd = owned { attempt(onEvent, onOpened, onDeviceCall) }
+
+    private suspend fun <T> owned(block: suspend () -> T): T {
+        checkOpen()
+        check(owner.tryLock()) { "This SDK instance already owns a stream" }
+        ownerJob = currentCoroutineContext()[Job]
+        try { checkOpen(); return block() }
+        finally { ownerJob = null; owner.unlock() }
+    }
+
+    private suspend fun attempt(onEvent: suspend (ServerEvent) -> Unit, onOpened: suspend (StreamOpening) -> Unit, onDeviceCall: suspend (DeviceCall) -> Unit): StreamEnd {
+        val (requests, last, names) = lock.withLock { Triple(views.values.map { it.request }, position, families) }
+        try {
+            return http.prepareGet("${root()}/events") {
+                gatewayAuth(baseUrl, credential)
+                header(HttpHeaders.Accept, "text/event-stream")
+                last?.let { header(HttpHeaders.LastEventID, it.toString()) }
+                parameter(StreamEvents.ViewsParameter, ProtocolJson.encodeToString(ListSerializer(ViewRequest.serializer()), requests))
+                parameter(StreamEvents.EventsParameter, ProtocolJson.encodeToString(ListSerializer(String.serializer()), names.toList()))
+            }.execute { response ->
+                if (response.status != HttpStatusCode.OK) {
+                    val error = response.error()
+                    if (error.code == WireErrorCode.ProtocolMismatch) throw ProtocolMismatchException()
+                    return@execute if (response.status.value in listOf(401, 403)) StreamEnd.Closed(error) else StreamEnd.Dropped
+                }
+                readEventStream(response.bodyAsChannel(), idleTimeout, queueCapacity) { event ->
+                    when (event.name) {
+                        StreamEvents.Opened -> {
+                            val opened = ProtocolJson.decodeFromString(StreamOpened.serializer(), event.data)
+                            val notification = lock.withLock {
+                                val previous = stream.value
+                                val reason = when {
+                                    previous == null -> StreamReset.Initial
+                                    previous.epoch != opened.epoch -> StreamReset.Epoch
+                                    opened.resumed -> StreamReset.Resumed
+                                    reset != StreamReset.Initial -> reset
+                                    else -> StreamReset.Lost
+                                }
+                                if (!opened.resumed) position = null
+                                stream.value = opened
+                                connectedStream.value = opened.stream
+                                reset = StreamReset.Initial
+                                StreamOpening(opened, reason, ++generation).also { opening.value = it }
+                            }
+                            onOpened(notification)
+                            if (!opened.resumed) lock.withLock { position = StreamPosition(opened.stream, 0) }
+                        }
+                        StreamEvents.Snapshot, StreamEvents.Delta -> {
+                            val update = ProtocolJson.decodeFromString(ViewEvent.serializer(), event.data)
+                            if (!lock.withLock { views[update.view]?.receive(update) ?: true }) throw StreamFailure(StreamEnd.Gap)
+                        }
+                        StreamEvents.Event -> onEvent(ProtocolJson.decodeFromString(ServerEvent.serializer(), event.data))
+                        StreamEvents.DeviceCall -> onDeviceCall(ProtocolJson.decodeFromString(DeviceCall.serializer(), event.data))
+                        StreamEvents.ViewFailed -> ProtocolJson.decodeFromString(ViewFailed.serializer(), event.data).let { failed ->
+                            lock.withLock { views[failed.view]?.fail(failed.error) }
+                        }
+                        StreamEvents.Closed -> throw StreamFailure(StreamEnd.Closed(ProtocolJson.decodeFromString(WireError.serializer(), event.data)))
+                    }
+                    StreamPosition.parse(event.id)?.let { accepted -> lock.withLock { position = accepted } }
+                }
+                StreamEnd.Dropped
+            }
+        } catch (e: CancellationException) { throw e }
+        catch (e: ProtocolMismatchException) { throw e }
+        catch (e: Exception) {
+            val end = generateSequence<Throwable>(e) { it.cause }.filterIsInstance<StreamFailure>().firstOrNull()?.end ?: StreamEnd.Dropped
+            if (end == StreamEnd.Gap || end == StreamEnd.Overflow) lock.withLock {
+                position = null
+                reset = if (end == StreamEnd.Gap) StreamReset.Gap else StreamReset.Overflow
+            }
+            return end
+        } finally { connectedStream.value = null }
+    }
+
+    fun close() {
+        lifecycle.update { it.copy(closed = true) }
+        ownerJob?.cancel()
+        http.close()
+    }
+
+    suspend fun dispose() {
+        val job = ownerJob
+        close()
+        if (job != currentCoroutineContext()[Job]) job?.cancelAndJoin()
+    }
+
+    private fun checkOpen() = check(!lifecycle.value.closed) { "HTTP transport is closed" }
+    private fun root() = baseUrl.trimEnd('/')
+    private fun changed() { lifecycle.update { it.copy(version = it.version + 1) } }
+    private fun invalidate(reason: StreamReset) { position = null; reset = reason; changed() }
+
+    private suspend fun HttpResponse.success(): String {
+        if (status != HttpStatusCode.OK && status != HttpStatusCode.NoContent) {
+            val error = error()
+            if (error.code == WireErrorCode.ProtocolMismatch) throw ProtocolMismatchException()
+            throw error.toException()
+        }
+        return bodyAsText()
+    }
+
+    private suspend fun HttpResponse.error(): WireError = try { ProtocolJson.decodeFromString(WireError.serializer(), bodyAsText()) }
+    catch (e: CancellationException) { throw e }
+    catch (_: Exception) { WireError(WireErrorCode.Internal, "HTTP ${status.value}") }
+
+    private class Watch<P, S, D>(val request: ViewRequest, private val view: View<P, S, D, *>, private val apply: (S, D) -> S, release: suspend () -> Unit) {
+        val watched = WatchedView<S>(request.id, release)
         private var epoch: String? = null
         private var revision = -1L
-
-        /** Applies [event]; false when a delta doesn't sit on this view's revision and epoch. */
         fun receive(event: ViewEvent): Boolean {
-            val base = event.base
-            if (base == null) {
+            if (event.base == null) {
+                val snapshot = ProtocolJson.decodeFromJsonElement(view.snapshot, event.payload)
                 if (epoch != null) watched.resetCount.value++
                 epoch = event.epoch
                 revision = event.revision
-                watched.current.value = ProtocolJson.decodeFromJsonElement(view.snapshot, event.payload)
+                watched.current.value = snapshot
                 watched.failure.value = null
                 return true
             }
             val current = watched.current.value
-            if (event.epoch != epoch || base != revision || current == null) return false
+            if (event.epoch != epoch || event.base != revision || current == null) return false
+            val next = apply(current, ProtocolJson.decodeFromJsonElement(view.delta, event.payload))
             revision = event.revision
-            watched.current.value = apply(current, ProtocolJson.decodeFromJsonElement(view.delta, event.payload))
+            watched.current.value = next
             return true
         }
-
         fun fail(error: WireError) { watched.failure.value = error }
     }
+}
+
+class ConnectionLease internal constructor(private val release: () -> Unit) : AutoCloseable {
+    private val closed = MutableStateFlow(false)
+    override fun close() { if (closed.compareAndSet(false, true)) release() }
 }

@@ -15,6 +15,7 @@ import android.net.Network
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
+import kinuvo.client.ConnectionLease
 import kinuvo.client.ConnectionState
 import kinuvo.client.KinuvoClient
 import kotlinx.coroutines.*
@@ -23,6 +24,8 @@ internal class ComputerKeepalive(context: Context) : Application.ActivityLifecyc
     private val app = context.applicationContext as Application
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     @Volatile private var client: KinuvoClient? = null
+    private var leaseClient: KinuvoClient? = null
+    private var lease: ConnectionLease? = null
     private var enabled = false
     private var visible = false
     private var started = false
@@ -47,6 +50,12 @@ internal class ComputerKeepalive(context: Context) : Application.ActivityLifecyc
     private fun update() {
         val needed = enabled && client != null && ComputerService.instance != null &&
             (client?.state?.value as? ConnectionState.Disconnected)?.rejected != true
+        val holder = client.takeIf { needed }
+        if (leaseClient !== holder) {
+            lease?.close()
+            leaseClient = holder
+            lease = holder?.acquireConnectionLease()
+        }
         val intent = Intent(app, ComputerKeepaliveService::class.java)
         if (!needed) {
             if (started) app.stopService(intent)
