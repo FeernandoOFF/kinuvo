@@ -40,9 +40,9 @@ internal fun SessionUpdate.forCaller(management: Boolean, tolerantEntries: Boole
 
     val change = when (val change = if (tolerantEntries) change else change.forLegacyClient()) {
         is SessionChange.Item -> (change.event as? AgentEvent.InteractionRequested)?.let { change.copy(event = it.copy(interaction = approval(it.interaction))) } ?: change
-        is SessionChange.Snapshot -> change.copy(snapshot = change.snapshot.copy(state = change.snapshot.state.copy(pending = change.snapshot.state.pending.map(::approval))))
+        is SessionChange.Snapshot -> change.copy(snapshot = change.snapshot.copy(state = change.snapshot.state.copy(pending = change.snapshot.state.pending.map(::approval)), run = change.snapshot.run.map { it.copy(event = runEvent(it.event)) }))
         is SessionChange.Run -> change.copy(event = runEvent(change.event))
-        is SessionChange.Continued -> change.copy(run = change.run.map(::runEvent))
+        is SessionChange.Continued -> change.copy(run = change.run.map { it.copy(event = runEvent(it.event)) })
         else -> change
     }
     return copy(change = change)

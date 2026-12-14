@@ -37,11 +37,11 @@ suspend fun SessionLog.executionSnapshot(agent: AgentId, id: SessionId): Executi
         is SessionChange.Snapshot -> {
             change.snapshot.entries.forEachIndexed { index, entry -> add(change.snapshot.firstSeq + index, entry) }
             live = change.snapshot.state
-            run += change.snapshot.run
+            run += change.snapshot.run.map { it.event }
         }
         is SessionChange.Continued -> {
             change.entries.forEachIndexed { index, entry -> add(change.firstSeq + index, entry) }
-            run += change.run
+            run += change.run.map { it.event }
         }
         else -> Unit
     }

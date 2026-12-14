@@ -2,6 +2,7 @@ package kinuvo.server.store
 
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.routine.RoutineRef
+import kinuvo.protocol.session.HistoryRangePage
 import kinuvo.protocol.session.SessionEntry
 import kinuvo.protocol.session.SessionId
 import kinuvo.protocol.session.SessionInfo
@@ -55,6 +56,11 @@ class RoomSessions(
     override suspend fun appendAll(agentId: AgentId, sessionId: SessionId, entries: List<SessionEntry>): List<SessionEntry> {
         validateIds(agentId, sessionId)
         return log.append(agentId, sessionId, entries.map { it.withWrittenAt(it.writtenAt ?: clock()) }, reconcile = true)
+    }
+
+    override suspend fun committedEntries(agentId: AgentId, sessionId: SessionId, after: Int, cutoff: Int, limit: Int): HistoryRangePage {
+        validate(agentId, sessionId)
+        return log.range(sessionId, after, cutoff, limit)
     }
 
     override suspend fun entries(agentId: AgentId, sessionId: SessionId): List<SessionEntry> {

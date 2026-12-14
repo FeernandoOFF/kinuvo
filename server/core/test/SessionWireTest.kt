@@ -85,7 +85,7 @@ val SessionWireTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val snapshot = late.snapshot
                     assertEquals(log.entries(agent, id).size, snapshot.seq, "cut $cut")
                     reply.drop(cut).forEach { log.step(id, it) }
-                    assertEquals(full.runEvents.drop(activeFrom), snapshot.run.thread() + late.runEvents, "cut $cut")
+                    assertEquals(full.runEvents.drop(activeFrom), snapshot.run.map { it.event }.thread() + late.runEvents, "cut $cut")
                     assertEquals(full.runEvents, early.runEvents, "cut $cut")
                 }
             }
@@ -112,7 +112,7 @@ val SessionWireTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val interrupt = assertIs<RunOutcome.Interrupted>(assertIs<AgUiEvent.RunFinished>(tape.runEvents.last()).outcome)
                 assertEquals("tool_call", interrupt.interrupts.single().reason)
                 val parked = Tape().also { log.subscribe(agent, id, null, 100, it) }
-                assertEquals(tape.runEvents, parked.snapshot.run.thread())
+                assertEquals(tape.runEvents, parked.snapshot.run.map { it.event }.thread())
                 assertEquals(listOf(approval()), parked.snapshot.state.pending)
                 assertEquals(SessionStatus.Waiting, log.status(id))
 
@@ -120,7 +120,7 @@ val SessionWireTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 log.step(id, AgentEvent.ToolCallResult(call, "ok", false))
                 val resumed = Tape().also { log.subscribe(agent, id, null, 100, it) }
                 assertEquals(listOf("run", "run~1"), tape.runEvents.filterIsInstance<AgUiEvent.RunStarted>().map { it.runId })
-                assertEquals(listOf("run~1"), resumed.snapshot.run.filterIsInstance<AgUiEvent.RunStarted>().map { it.runId })
+                assertEquals(listOf("run~1"), resumed.snapshot.run.map { it.event }.filterIsInstance<AgUiEvent.RunStarted>().map { it.runId })
                 log.step(id, AgentEvent.RunFinished(run))
                 assertEquals(RunOutcome.Success(), assertIs<AgUiEvent.RunFinished>(tape.runEvents.last()).outcome)
             }

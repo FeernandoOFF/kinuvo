@@ -61,6 +61,12 @@ internal interface SessionLogDao {
     @Insert
     suspend fun append(rows: List<SessionLogRow>)
 
+    @Query("SELECT * FROM session_log WHERE session_id = :sessionId AND seq >= :after AND seq < :cutoff ORDER BY seq LIMIT :limit")
+    suspend fun range(sessionId: String, after: Int, cutoff: Int, limit: Int): List<SessionLogRow>
+
+    @Query("SELECT * FROM session_log WHERE session_id = :sessionId AND seq >= 0 AND type IN ('run_started', 'run_ended') ORDER BY seq DESC LIMIT 1")
+    suspend fun boundary(sessionId: String): SessionLogRow?
+
     @Query("SELECT * FROM session_log WHERE session_id = :sessionId AND seq > :after ORDER BY seq")
     suspend fun entries(sessionId: String, after: Long = -1): List<SessionLogRow>
 

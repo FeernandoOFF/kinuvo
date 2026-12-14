@@ -23,6 +23,11 @@ internal fun RouteBuilder.sessionRoutes() {
             server.log.subscribe(it.agentId, it.sessionId, it.after, it.limit.coerceIn(1, MAX_PAGE), caller.subscriber, it.rewrite)
         }
         bind(Unsubscribe, ordered = true) { server.log.unsubscribe(it.sessionId, caller.subscriber) }
+        bind(HistoryRange) { params ->
+            server.log.historyRange(params).let { page ->
+                if (caller.tolerantEntries) page else page.copy(entries = page.entries.map { it.copy(entry = it.entry.forLegacyClient()) })
+            }
+        }
         bind(History) {
             server.log.history(it.agentId, it.sessionId, it.before, it.limit.coerceIn(1, MAX_PAGE))
                 .let { page -> if (caller.tolerantEntries) page else page.map { e -> e.copy(entry = e.entry.forLegacyClient()) } }

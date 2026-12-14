@@ -1,5 +1,8 @@
 package kinuvo.server
 
+import arrow.core.raise.context.either
+import kinuvo.protocol.session.HistoryRangeParams
+import kinuvo.protocol.session.SessionError
 import kinuvo.testing.testClock
 
 import kinuvo.sources.Sources
@@ -47,6 +50,100 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 
 val SessionLogTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    test("range recovers a gap beyond the catch up window at a fixed cutoff") {
+        val fixture = RuntimeFixture()
+        val log = SessionLog(fixture.store, snapshotEntryBytes = 200, clock = testClock)
+        val agent = fixture.agent.id
+        val id = log.createSession(agent, "").id
+        log.appendAll(agent, id, List(25) { SessionEntry.UserMessage("$it") })
+        val updates = mutableListOf<SessionChange>()
+        log.subscribe(agent, id, 1, 3, { updates += it.change; true })
+        val snapshot = (updates.first() as SessionChange.Snapshot).snapshot
+        assertTrue(snapshot.firstSeq > 1)
+        log.append(agent, id, SessionEntry.UserMessage("beyond cutoff"))
+        var after = 1
+        val recovered = mutableListOf<SessionChange.Entry>()
+        while (after < snapshot.seq) {
+            val params = HistoryRangeParams(agent, id, after, snapshot.seq, snapshot.rewrite, 4)
+            val page = either { log.historyRange(params) }.getOrNull()!!
+            assertTrue(page.entries.size <= 4)
+            assertEquals(after, page.entries.first().seq)
+            recovered += page.entries
+            after = page.next
+        }
+        assertFailsWith<IllegalArgumentException> {
+            either { log.historyRange(HistoryRangeParams(AgentId("foreign"), id, 0, snapshot.seq, snapshot.rewrite)) }
+        }
+        assertEquals((1 until snapshot.seq).toList(), recovered.map { it.seq })
+        assertEquals(List(25) { "$it" }, recovered.map { (it.entry as SessionEntry.UserMessage).text })
+        assertTrue(either { log.historyRange(HistoryRangeParams(agent, id, after, snapshot.seq, snapshot.rewrite)) }.getOrNull()!!.entries.isEmpty())
+    }
+
+    test("range rejects rewritten history even when the clock did not advance") {
+        val fixture = RuntimeFixture()
+        val log = SessionLog(fixture.store, clock = testClock)
+        val agent = fixture.agent.id
+        val id = log.createSession(agent, "").id
+        log.appendAll(agent, id, List(5) { SessionEntry.UserMessage("$it") })
+        log.discard(agent, id, setOf(1))
+        val snapshot = (log.capture(agent, id).first() as SessionChange.Snapshot).snapshot
+        val params = HistoryRangeParams(agent, id, 0, snapshot.seq, snapshot.rewrite, 2)
+        val first = either { log.historyRange(params) }.getOrNull()!!
+        log.discard(agent, id, setOf(2))
+        assertTrue(either { log.historyRange(params.copy(after = first.next)) }.leftOrNull() is SessionError.Conflict)
+        assertTrue(either { log.historyRange(params.copy(after = snapshot.seq + 1)) }.leftOrNull() is SessionError.Invalid)
+        assertTrue(either { log.historyRange(params.copy(after = -1)) }.leftOrNull() is SessionError.Invalid)
+        assertTrue(either { log.historyRange(params.copy(limit = MAX_PAGE + 1)) }.leftOrNull() is SessionError.Invalid)
+        assertTrue(either { log.historyRange(params.copy(cutoff = snapshot.seq + 1)) }.leftOrNull() is SessionError.Conflict)
+    }
+
+    test("live commits and snapshot pages expose the stored attribution and identical run envelopes") {
+        val fixture = RuntimeFixture()
+        val log = SessionLog(fixture.store, snapshotEntryBytes = 100, clock = testClock)
+        val agent = fixture.agent.id
+        val id = log.createSession(agent, "").id
+        val changes = mutableListOf<SessionChange>()
+        log.subscribe(agent, id, null, 100, { changes += it.change; true })
+        log.appendAll(agent, id, listOf(SessionEntry.RunStarted("r", "user", "builtin"), SessionEntry.UserMessage("in run")))
+        log.publish(agent, id, AgentEvent.RunStarted(RunId("r")))
+        repeat(5) { log.publish(agent, id, AgentEvent.TextMessageContent("m", "$it")) }
+        val committed = changes.filterIsInstance<SessionChange.Entry>()
+        assertTrue(committed.all { it.runId == "r" })
+        val streamed = changes.filterIsInstance<SessionChange.Run>()
+        assertEquals(streamed.indices.toList(), streamed.map { it.index })
+        assertTrue(streamed.all { it.runId == "r" })
+        val captured = log.capture(agent, id)
+        val snapshot = (captured.first() as SessionChange.Snapshot).snapshot
+        val continued = captured.filterIsInstance<SessionChange.Continued>()
+        assertEquals(streamed, snapshot.run + continued.flatMap { it.run })
+        assertEquals(listOf(null, "r", "r"), snapshot.entryRunIds + continued.flatMap { it.entryRunIds })
+    }
+
+    test("superseded and resumed wire runs each have their own consecutive indices") {
+        val fixture = RuntimeFixture()
+        val log = SessionLog(fixture.store, clock = testClock)
+        val agent = fixture.agent.id
+        val id = log.createSession(agent, "").id
+        val changes = mutableListOf<SessionChange>()
+        log.subscribe(agent, id, null, 100, { changes += it.change; true })
+        log.publish(agent, id, AgentEvent.RunStarted(RunId("old")))
+        log.publish(agent, id, AgentEvent.TextMessageContent("m", "old"))
+        log.publish(agent, id, AgentEvent.RunStarted(RunId("new")))
+        log.publish(agent, id, AgentEvent.InteractionRequested(PendingInteraction.Unsupported(InteractionId("q"), "Answer")))
+        log.publish(agent, id, AgentEvent.InteractionResolved(InteractionId("q"), true))
+        log.publish(agent, id, AgentEvent.TextMessageContent("m2", "new"))
+        val runs = changes.filterIsInstance<SessionChange.Run>().groupBy { it.runId }
+        assertEquals(listOf("old", "new", "new~1"), runs.keys.toList())
+        runs.forEach { (runId, events) ->
+            assertEquals(events.indices.toList(), events.map { it.index })
+            assertEquals(runId, (events.first().event as AgUiEvent.RunStarted).runId)
+        }
+        assertTrue(runs.getValue("old").last().event is AgUiEvent.RunError)
+        assertTrue((runs.getValue("new").last().event as AgUiEvent.RunFinished).outcome is RunOutcome.Interrupted)
+        val snapshot = (log.capture(agent, id).first() as SessionChange.Snapshot).snapshot
+        assertEquals(runs.getValue("new~1"), snapshot.run)
+    }
+
     test("deleting parent rescans for children created while stopping") {
         val fixture = RuntimeFixture()
         val log = SessionLog(fixture.store, clock = testClock)
@@ -188,7 +285,7 @@ val SessionLogTest by testSuite(testConfig = TestConfig.testScope(false)) {
         val snapshot = (received.first() as SessionChange.Snapshot).snapshot
         val rest = received.drop(1).flatMap { (it as SessionChange.Continued).run }
         assertTrue(snapshot.run.isNotEmpty() && rest.isNotEmpty(), "run ${snapshot.run.size} rest ${rest.size}")
-        val replayed = (snapshot.run + rest).filterIsInstance<AgUiEvent.TextMessageContent>().map { it.delta }
+        val replayed = (snapshot.run + rest).map { it.event }.filterIsInstance<AgUiEvent.TextMessageContent>().map { it.delta }
         assertEquals(deltas, replayed)
         received.forEach { assertTrue(ProtocolJson.encodeToString(SessionChange.serializer(), it).encodeToByteArray().size < 15 * 1024 * 1024) }
         assertEquals(deltas.joinToString(""), log.executionSnapshot(agent, id).messages.single { it.id == "assistant:m" }.text)
@@ -210,7 +307,7 @@ val SessionLogTest by testSuite(testConfig = TestConfig.testScope(false)) {
         assertTrue(continued.take(firstRun).all { it.entries.isNotEmpty() } && continued.drop(firstRun).all { it.entries.isEmpty() })
         val snapshot = (received.first() as SessionChange.Snapshot).snapshot
         assertEquals(List(3000) { "entry $it" }, (snapshot.entries + continued.flatMap { it.entries }).filterIsInstance<SessionEntry.UserMessage>().map { it.text })
-        assertEquals(List(3000) { "d$it " }, (snapshot.run + continued.flatMap { it.run }).filterIsInstance<AgUiEvent.TextMessageContent>().map { it.delta })
+        assertEquals(List(3000) { "d$it " }, (snapshot.run + continued.flatMap { it.run }).map { it.event }.filterIsInstance<AgUiEvent.TextMessageContent>().map { it.delta })
     }
 
     test("an interrupted run stays buffered until its execution ends") {
@@ -222,8 +319,8 @@ val SessionLogTest by testSuite(testConfig = TestConfig.testScope(false)) {
         log.publish(agent, id, AgentEvent.RunStarted(run))
         log.publish(agent, id, AgentEvent.InteractionRequested(PendingInteraction.Unsupported(InteractionId("q"), "Question")))
         val buffered = log.capture(agent, id).filterIsInstance<SessionChange.Snapshot>().single().snapshot.run
-        assertTrue(buffered.first() is AgUiEvent.RunStarted)
-        assertTrue((buffered.last() as AgUiEvent.RunFinished).outcome is RunOutcome.Interrupted)
+        assertTrue(buffered.first().event is AgUiEvent.RunStarted)
+        assertTrue((buffered.last().event as AgUiEvent.RunFinished).outcome is RunOutcome.Interrupted)
         log.stopping(id)
         log.publish(agent, id, AgentEvent.RunFinished(run, cancelled = true))
         assertTrue(log.capture(agent, id).filterIsInstance<SessionChange.Snapshot>().single().snapshot.run.isEmpty())

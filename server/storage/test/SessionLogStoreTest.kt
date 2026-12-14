@@ -4,6 +4,7 @@ import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
 import de.infix.testBalloon.framework.core.testSuite
 import kinuvo.protocol.agent.AgentId
+import kinuvo.protocol.session.RunEndOutcome
 import kinuvo.protocol.session.SessionEntry
 import kinuvo.protocol.session.SessionId
 import kinuvo.protocol.session.SessionSettings
@@ -45,6 +46,33 @@ val SessionLogStoreTest by testSuite(testConfig = TestConfig.testScope(true)) {
             assertEquals("run-1", rows[2].runId)
             assertEquals(rows.map { it.gseq }.sorted(), rows.map { it.gseq })
             assertTrue(store.entries(SessionId("none")).isEmpty())
+        }
+    }
+
+    test("attribution follows retained boundaries across batches and stops at run end") {
+        testScope.store { store ->
+            val start = SessionEntry.RunStarted("r", "user", "builtin")
+            val end = SessionEntry.RunEnded("r", RunEndOutcome.Completed)
+            store.create(agent, session, listOf(user("outside"), start, user("inside")))
+            store.append(agent, session, listOf(reply("reply"), end, user("after")))
+            assertEquals(listOf(null, "r", "r", "r", "r", null), store.rows(session).map { it.runId })
+            store.discard(agent, session, setOf(2, 3), 10)
+            store.purge(11)
+            val page = store.range(session, 1, 5, 3)
+            assertEquals(listOf(1, 2, 3), page.entries.map { it.seq })
+            assertEquals(listOf("r", "r", "r"), page.entries.map { it.runId })
+            assertTrue(page.entries.drop(1).all { it.entry is SessionEntry.Discarded })
+            assertEquals(4, page.next)
+            assertTrue(page.rewrite != null)
+        }
+    }
+
+    test("imports attribute only entries with preceding run evidence") {
+        testScope.store { store ->
+            val start = SessionEntry.RunStarted("r", "user", "builtin")
+            val end = SessionEntry.RunEnded("r", RunEndOutcome.Completed)
+            store.import("test", 1, sequenceOf(ImportedSession(agent, session, listOf(user("orphan"), end, reply("unknown"), start, reply("known")))))
+            assertEquals(listOf(null, "r", null, "r", "r"), store.rows(session).map { it.runId })
         }
     }
 

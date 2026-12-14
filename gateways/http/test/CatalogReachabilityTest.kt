@@ -156,6 +156,7 @@ val CatalogReachabilityTest by testSuite(testConfig = TestConfig.testScope(false
             val requests = Catalog.operations.map { it.descriptor }.filter { it.kind == OperationKind.Query || it.kind == OperationKind.Command }
                 .filter { it.capabilities.isEmpty() || Capability.Device in it.capabilities || Capability.Management in it.capabilities }
                 .sortedBy { it.name in EndsCredential }
+            assertTrue(requests.any { it.name == "session.historyRange" && it.kind == OperationKind.Query })
             assertTrue(requests.isNotEmpty())
 
             // Reachable is a result, a typed error the operation declares, or params its validation refuses; never an

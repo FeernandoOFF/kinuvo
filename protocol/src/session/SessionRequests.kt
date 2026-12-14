@@ -72,3 +72,11 @@ data class UnsubscribeParams(val sessionId: SessionId)
 /** Up to [limit] entries before seq [before]. */
 @Serializable
 data class HistoryParams(val agentId: AgentId, val sessionId: SessionId, val before: Int, val limit: Int = 100)
+
+/** Forward entries in [after, cutoff), checked against the snapshot's [rewrite] on every page. */
+@Serializable
+data class HistoryRangeParams(val agentId: AgentId, val sessionId: SessionId, val after: Int, val cutoff: Int, val rewrite: Long?, val limit: Int = 100)
+
+/** [next] is the next position to request; recovery finishes when it equals the fixed cutoff. */
+@Serializable
+data class HistoryRangePage(val entries: List<SessionChange.Entry>, val next: Int, val rewrite: Long?)

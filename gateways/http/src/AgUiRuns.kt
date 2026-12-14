@@ -29,6 +29,7 @@ import kinuvo.protocol.session.ChatOperations
 import kinuvo.protocol.session.SendDelivery
 import kinuvo.protocol.session.SendParams
 import kinuvo.protocol.session.SessionEntry
+import kinuvo.protocol.session.RunPosition
 import kinuvo.protocol.session.SessionChange
 import kinuvo.protocol.session.SessionId
 import kinuvo.protocol.session.SessionOperations
@@ -100,7 +101,7 @@ internal class AgUiRun(private val runtime: OperationRuntime, private val creden
         val started = buffered.flatMap { change ->
             when (change) {
                 is SessionChange.Run -> listOf(change.event)
-                is SessionChange.Continued -> change.run
+                is SessionChange.Continued -> change.run.map { it.event }
                 else -> emptyList()
             }
         }.filterIsInstance<AgUiEvent.RunStarted>().firstOrNull {
@@ -141,6 +142,7 @@ internal class AgUiRun(private val runtime: OperationRuntime, private val creden
         val runId = follow.runId
         val buffered = ArrayDeque(follow.buffered)
         var started = false
+        var position: RunPosition? = null
         while (true) {
             val next = if (buffered.isEmpty()) withTimeoutOrNull(heartbeat) { updates.receiveCatching() } else null
             val saved = buffered.removeFirstOrNull()
@@ -150,7 +152,7 @@ internal class AgUiRun(private val runtime: OperationRuntime, private val creden
                 return if (started) emit(error) else alone(error)
             }
             val events = when (change) {
-                is SessionChange.Run -> listOf(change.event)
+                is SessionChange.Run -> listOf(change)
                 is SessionChange.Continued -> if (saved != null || runId == null) change.run else emptyList()
                 is SessionChange.Item -> {
                     if (!started) when (val event = change.event) {
@@ -165,11 +167,16 @@ internal class AgUiRun(private val runtime: OperationRuntime, private val creden
                 }
                 else -> emptyList()
             }
-            for (event in events) {
+            for (envelope in events) {
+                val event = envelope.event
                 if (!started) {
                     if (event !is AgUiEvent.RunStarted || runId != null && event.runId != runId) continue
-                    started = true
+                    position = RunPosition(event.runId)
                 }
+                val cursor = position ?: continue
+                if (!cursor.accepts(envelope)) continue
+                position = cursor.advance(envelope)
+                started = true
                 emit(event)
                 if (event is AgUiEvent.RunFinished || event is AgUiEvent.RunError) return
             }

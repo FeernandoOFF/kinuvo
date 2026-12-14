@@ -48,6 +48,7 @@ object SessionOperations : OperationFamily<SessionError>(SessionError, since = 9
     val Update = command("session.update", UpdateSessionParams.serializer(), SessionInfo.serializer(), Retry.Idempotent, Device)
     val Configure = command("session.configure", ConfigureSessionParams.serializer(), SessionInfo.serializer(), Retry.Idempotent, Management)
     val Capabilities = query("session.capabilities", CapabilitiesParams.serializer(), SessionCapabilities.serializer(), Device)
+    val HistoryRange = query("session.historyRange", HistoryRangeParams.serializer(), HistoryRangePage.serializer(), Device)
     val History = query("session.history", HistoryParams.serializer(), ListSerializer(SessionChange.Entry.serializer()), Device)
     /** Per connection, so a connection that is already subscribed gets a fresh snapshot. */
     val Subscribe = command("session.subscribe", SubscribeParams.serializer(), Unit.serializer(), Retry.Idempotent, Device)

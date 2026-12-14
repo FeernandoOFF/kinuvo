@@ -458,7 +458,7 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         AgUiEvent.TextMessageStart("message"), AgUiEvent.TextMessageContent("message", "Deploying"), AgUiEvent.TextMessageEnd("message"),
                         AgUiEvent.ToolCallStart("call", "deploy"), AgUiEvent.ToolCallArgs("call", "{}"), AgUiEvent.ToolCallEnd("call"),
                         AgUiEvent.RunFinished(session.value, "run", outcome),
-                    )
+                    ).mapIndexed { index, event -> SessionChange.Run(event, "run", index) }
                     val live = LiveState(running = true, pending = listOf(approval))
                     script.event(Api.Update, SessionUpdate(AgentId("agent"), session, SessionChange.Snapshot(SessionSnapshot(0, entries.size, entries, live, run))))
                     val data = owner.sessions.state.first { it.sessions[session]?.run?.outcome == outcome }.sessions.getValue(session)
@@ -488,7 +488,7 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val run = listOf(
                         AgUiEvent.RunStarted(session.value, "run"), AgUiEvent.TextMessageStart("m1"), AgUiEvent.TextMessageContent("m1", "first"),
                         AgUiEvent.TextMessageStart("m2"), AgUiEvent.TextMessageContent("m2", "second"), AgUiEvent.TextMessageStart("m3"), AgUiEvent.TextMessageContent("m3", "live"),
-                    )
+                    ).mapIndexed { index, event -> SessionChange.Run(event, "run", index) }
                     script.event(Api.Update, update(SessionChange.Snapshot(SessionSnapshot(0, 3, listOf(first), LiveState(running = true), run.take(3)))))
                     script.event(Api.Update, update(SessionChange.Continued(1, entries = listOf(second, SessionEntry.UserMessage("third")))))
                     script.event(Api.Update, update(SessionChange.Continued(run = run.drop(3))))
