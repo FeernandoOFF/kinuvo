@@ -166,6 +166,7 @@ internal class GatewayClients(
         @Volatile var liveCall: LiveCallSession? = null
         @Volatile var voiceSessionId: SessionId? = null
         val voiceRequests = HashMap<String, Job>()
+        val cancelledVoice = LinkedHashSet<String>()
         private var screens: Screens? = null
         private var ended = false
         private var window = now()
@@ -310,6 +311,7 @@ internal class GatewayClients(
         val listener = stream?.let { lock.withLock { streams[Instance(credential, it)] } }
         if (listener == null || request == null) return block()
         val job = lock.withLock {
+            if (request in listener.cancelledVoice) return Outcome.Failed(VoiceCancelled)
             if (request in listener.voiceRequests) null
             else listener.work.async(start = CoroutineStart.LAZY) { block() }.also { listener.voiceRequests[request] = it }
         } ?: return Outcome.Failed(VoiceError.RequestActive.toWireError())
@@ -318,7 +320,7 @@ internal class GatewayClients(
             job.await()
         } catch (e: CancellationException) {
             if (!currentCoroutineContext().isActive) { job.cancel(); throw e }
-            Outcome.Failed(WireError(WireErrorCode.Conflict, "The voice request was cancelled"))
+            Outcome.Failed(VoiceCancelled)
         } finally {
             lock.withLock { if (listener.voiceRequests[request] === job) listener.voiceRequests.remove(request) }
         }
@@ -336,10 +338,15 @@ internal class GatewayClients(
         return outcome
     }
 
-    /** Cancels the stream's voice request [request], if it is running. */
+    /** Cancels [request] and remembers the stream's last 256 cancellations, including requests that haven't arrived yet. */
     suspend fun cancelVoice(credential: Credential, stream: String?, request: String) {
         val listener = stream?.let { lock.withLock { streams[Instance(credential, it)] } } ?: return
-        lock.withLock { listener.voiceRequests[request] }?.cancelAndJoin()
+        lock.withLock {
+            listener.cancelledVoice.remove(request)
+            listener.cancelledVoice.add(request)
+            if (listener.cancelledVoice.size > 256) listener.cancelledVoice.remove(listener.cancelledVoice.first())
+            listener.voiceRequests[request]?.also { it.cancel() }
+        }?.join()
     }
 
     /** Tells the live calls on [sessionId] about [text]. */
@@ -546,6 +553,7 @@ internal class GatewayClients(
     }
 }
 
+private val VoiceCancelled = WireError(WireErrorCode.Conflict, "The voice request was cancelled")
 private val OverBudget = WireError(WireErrorCode.Unavailable, "Too many screen acknowledgements; the event stream closed")
 internal const val StreamEnded = "The event stream ended"
 private val NotConnected = "Send this with the ${StreamEvents.StreamHeader} header of a connected event stream"

@@ -10,6 +10,7 @@ kotlin {
             dependencies {
                 api(projects.protocol)
                 api(projects.protocol.runtime)
+                implementation(projects.libs.sources)
                 implementation(libs.ktor.client.core)
                 api(libs.kotlinx.coroutines.core)
                 api(libs.arrow.core)

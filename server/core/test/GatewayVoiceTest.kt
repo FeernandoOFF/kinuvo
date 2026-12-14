@@ -250,4 +250,36 @@ val GatewayVoiceTest by testSuite(testConfig = TestConfig.testScope(true)) {
             }
         }
     }
+    test("cancelling before registration fences a delayed voice request on that stream") {
+        with(testScope) {
+            var starts = 0
+            withVoice(VoiceProviders(transcriber = Transcriber { starts++; "heard" })) { voice ->
+                voice.call(VoiceOperations.Cancel, CancelVoiceParams("early"))
+                repeat(2) {
+                    assertEquals(WireErrorCode.Conflict,
+                        (voice.invoke(VoiceOperations.Transcribe, TranscribeParams("AAAA"), request = "early") as Outcome.Failed).error.code)
+                }
+                assertEquals(0, starts)
+                val other = voice.operations.events(emptySet(), phone, "b").let { (it as Outcome.Ok).value.produceIn(this) }
+                runCurrent()
+                assertIs<Outcome.Ok<*>>(voice.invoke(VoiceOperations.Transcribe, TranscribeParams("AAAA"), stream = "b", request = "early"))
+                assertEquals(1, starts, "another stream's request id is independent")
+                other.cancel()
+            }
+        }
+    }
+
+    test("cancellation tombstones have a bounded per-stream lifetime") {
+        with(testScope) {
+            var starts = 0
+            withVoice(VoiceProviders(transcriber = Transcriber { starts++; "heard" })) { voice ->
+                repeat(257) { voice.call(VoiceOperations.Cancel, CancelVoiceParams("cancel-$it")) }
+                assertIs<Outcome.Ok<*>>(voice.invoke(VoiceOperations.Transcribe, TranscribeParams("AAAA"), request = "cancel-0"))
+                assertEquals(WireErrorCode.Conflict,
+                    (voice.invoke(VoiceOperations.Transcribe, TranscribeParams("AAAA"), request = "cancel-256") as Outcome.Failed).error.code)
+                assertEquals(1, starts)
+            }
+        }
+    }
+
 }

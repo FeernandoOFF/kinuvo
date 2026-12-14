@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -101,9 +102,17 @@ class LiveCallVoiceChat(
         val client = server.client ?: error("Not connected")
         connection = client
         coroutineScope {
+            val opening = client.streamOpenings?.value
             launch(start = CoroutineStart.UNDISPATCHED) {
-                client.state.first { it !is ConnectionState.Connected }
+                client.state.first { state ->
+                    if (opening == null) state !is ConnectionState.Connected
+                    else state is ConnectionState.Disconnected && state.rejected
+                }
                 error("The connection to the Server dropped.")
+            }
+            if (opening != null) launch(start = CoroutineStart.UNDISPATCHED) {
+                client.streamOpenings?.filterNotNull()?.first { it.generation > opening.generation && !it.opened.resumed }
+                error("The live call disconnected. Start a new call.")
             }
             val updates = Channel<LiveCallUpdate>(Channel.UNLIMITED)
             launch(start = CoroutineStart.UNDISPATCHED) { client.events(VoiceOperations.CallUpdate).collect { updates.send(it) } }

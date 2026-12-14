@@ -6,6 +6,22 @@ The app uses WebSocket unless a caller explicitly supplies an `HttpTransport` to
 can use `streamOpenings` to re-read after a reset and reattach stream operations
 on each opening. Release a `WatchedView` with `close` when its owner leaves.
 
+Each opening republishes presence and Surface catalogs and elects tools only when
+`registerDeviceTools` is enabled. Device callbacks run without blocking stream
+events, stop at their deadline, and answer only their original opening. A dropped
+answer has an uncertain outcome and is never executed again by the SDK.
+
+Live voice controls queue before their POSTs; cancellation uses a separate POST
+bound to the original request's stream and credential, even after a drop. The
+Server remembers the last 256 cancelled request ids on each stream so a delayed
+voice request cannot start after its cancellation arrives.
+
+Screen and voice owners keep watches, acknowledgements and the live peer on a
+resumed stream. A replacement stream makes the screen owner re-read, watch and
+reclaim requested control, and makes the voice owner end the lost call. Starts
+and input are never replayed. Acknowledging a replayed frame through the same
+`ScreensClient` sends at most one successful acknowledgement.
+
 Web clients exchange their cookie through `/auth/session`, discover `/catalog`,
 and rotate through `/auth/rotate`. Native clients use `/auth/device` and bearer
 rotation. `KinuvoClient.connect(retry)` applies to bootstrap and the first stream;

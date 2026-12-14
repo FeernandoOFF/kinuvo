@@ -15,6 +15,17 @@ import kinuvo.app.connection.*
 import kinuvo.app.device.*
 import kinuvo.app.session.*
 import kinuvo.client.KinuvoClient
+import kinuvo.client.HttpTransport
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.client.engine.mock.toByteArray
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.HttpHeaders
+import io.ktor.http.headersOf
+import io.ktor.utils.io.ByteChannel
+import io.ktor.utils.io.writeStringUtf8
+import kotlin.time.Duration.Companion.seconds
 import kinuvo.protocol.*
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.capability.*
@@ -51,7 +62,7 @@ private class LiveCallVoiceChatTestFixture {
         override fun playCue(pcm: ByteArray, sampleRate: Int) { cues += pcm }
     }
 
-    class Fixture(private val scope: TestScope) {
+    class Fixture(private val scope: TestScope, useHttp: Boolean = false) {
         val log = mutableListOf<String>()
         val peer = FakePeer(log)
         val audio = Audio(peer)
@@ -79,7 +90,37 @@ private class LiveCallVoiceChatTestFixture {
             }
             override suspend fun close() {}
         }
-        val client = KinuvoClient("local:test", "test", connection = { connection }, dispatcher = StandardTestDispatcher(scope.testScheduler))
+        private val bodies = Channel<ByteChannel>(Channel.UNLIMITED)
+        private val http = if (useHttp) HttpClient(MockEngine) {
+            engine {
+                dispatcher = StandardTestDispatcher(scope.testScheduler)
+                addHandler { request ->
+                    when (val path = request.url.encodedPath) {
+                        "/auth/device" -> respond(ProtocolJson.encodeToString(BootstrapResult.serializer(), BootstrapResult("token",
+                            ConnectionDescription(operations = emptyList(), events = emptyList(), granted = emptySet(), serverName = "Server", capabilities = ServerCapabilities("server")))))
+                        "/events" -> {
+                            val body = ByteChannel(autoFlush = true)
+                            bodies.send(body)
+                            respond(body, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "text/event-stream"))
+                        }
+                        else -> {
+                            val method = path.substringAfterLast('/')
+                            log += "call $method"
+                            if (method == VoiceOperations.CallStart.name) {
+                                offers += ProtocolJson.decodeFromString(VoiceOperations.CallStart.params, request.body.toByteArray().decodeToString())
+                                respond(ProtocolJson.encodeToString(LiveCallAnswer.serializer(), LiveCallAnswer("call", "answer")))
+                            } else respond("{}")
+                        }
+                    }
+                }
+            }
+        } else null
+        val transport = http?.let { HttpTransport("https://example.test", "token", it, reconnectDelay = { 1.seconds }) }
+        suspend fun stream(id: String = "s", resumed: Boolean = false) = bodies.receive().also {
+            it.writeStringUtf8("event: kinuvo:stream\ndata: {\"stream\":\"$id\",\"epoch\":\"e\",\"resumed\":$resumed}\n\n")
+        }
+        suspend fun disposeHttp() { transport?.dispose(); http?.close() }
+        val client = KinuvoClient("local:test", "test", connection = { connection }, transport = transport, dispatcher = StandardTestDispatcher(scope.testScheduler))
         val server = ConnectedServer(Notifications(emptyList()), DeviceAccess(MemoryPreferences(), object : DeviceReader {
             override val kinds = emptyList<String>()
             override fun authorize(kind: String, completion: (String?) -> Unit) = completion(null)
@@ -89,7 +130,11 @@ private class LiveCallVoiceChatTestFixture {
 
         fun update(update: LiveCallUpdate) { frames.trySend(Frame.Event(VoiceOperations.CallUpdate.name, ProtocolJson.encodeToJsonElement(VoiceOperations.CallUpdate.payload, update), 1)) }
         suspend fun open() { client.connect(); server.open(client, "local:test") }
-        fun close() { chat.end(); scope.testScheduler.runCurrent(); server.close(); client.close(); Dispatchers.resetMain() }
+        suspend fun close() {
+            chat.end(); scope.runCurrent()
+            server.close(); client.close(); disposeHttp(); scope.runCurrent()
+            Dispatchers.resetMain()
+        }
     }
 
     fun TestScope.fixture(): Fixture {
@@ -113,6 +158,31 @@ private class LiveCallVoiceChatTestFixture {
 }
 
 val LiveCallVoiceChatTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    test("HTTP voice keeps its peer on resume and reconciles a lost stream without another start", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+            val f = Fixture(this, useHttp = true)
+            try {
+                val connecting = async { f.open() }
+                val body = f.stream(); connecting.await()
+                f.chat.start(); runCurrent()
+                assertEquals(1, f.offers.size)
+                assertEquals("answer", f.peer.accepted)
+                body.close(); runCurrent()
+                assertFalse(f.peer.closed)
+                advanceTimeBy(1_000); runCurrent()
+                f.stream(resumed = true); runCurrent()
+                assertFalse(f.peer.closed)
+                assertEquals(1, f.offers.size)
+                f.transport!!.replaceCredential("rotated"); runCurrent()
+                f.stream("new"); runCurrent()
+                assertTrue(f.peer.closed)
+                assertNotNull(f.chat.state.value.error)
+                assertEquals(1, f.offers.size, "a lost call needs a new user start")
+            } finally { f.close() }
+        }
+    }
+
     testFixture { LiveCallVoiceChatTestFixture() } asContextForEach {
         test("holds the call and maps server updates", testConfig = TestConfig.testScope(true)) {
             with(it) {

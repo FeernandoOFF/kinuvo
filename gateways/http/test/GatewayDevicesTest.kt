@@ -23,6 +23,10 @@ import io.ktor.server.cio.CIO
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.routing.routing
 import kinuvo.client.HttpTransport
+import kinuvo.client.KinuvoClient
+import kinuvo.protocol.computer.ComputerRequest
+import kinuvo.protocol.computer.ComputerResult
+import kinuvo.protocol.device.DeviceToolStatus
 import kinuvo.client.KinuvoException
 import kinuvo.client.StreamEnd
 import kinuvo.protocol.Api
@@ -74,6 +78,39 @@ import kotlinx.serialization.builtins.serializer
 
 
 val GatewayDevicesTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    test("SDK instances elect one Device receiver and a background notification client leaves it elected") {
+        gateway {
+            server.pairDevice("manager")
+            val token = server.pairDevice("computer")
+            fun instance(name: String, register: Boolean = true): Pair<KinuvoClient, HttpTransport> {
+                val transport = HttpTransport(url, token, http, backgroundScoped = !register, clock = fixedSources().clock)
+                val client = KinuvoClient("$url/ws", name, token = token, transport = transport, registerDeviceTools = register,
+                    deviceTools = { setOf(DeviceToolKind.Computer) },
+                    computer = { ComputerResult(DeviceToolStatus.Ready, message = name) })
+                return client to transport
+            }
+            val (a, first) = instance("first")
+            val (b, second) = instance("second")
+            val (notifications, background) = instance("notifications", false)
+            try {
+                within { a.connect() }
+                val computer = server.harness.computers.all().single()
+                assertEquals("first", within { computer.perform(ComputerRequest()) }.message)
+                within { b.connect() }
+                assertEquals("second", within { computer.perform(ComputerRequest()) }.message)
+                notifications.setActive(false)
+                within { notifications.connect() }
+                notifications.updateDeviceTools()
+                assertEquals("second", within { computer.perform(ComputerRequest()) }.message)
+                a.updateDeviceTools()
+                assertEquals("first", within { computer.perform(ComputerRequest()) }.message)
+            } finally {
+                a.close(); b.close(); notifications.close()
+                first.dispose(); second.dispose(); background.dispose()
+            }
+        }
+    }
+
     test("a gateway caller acts as the Device its token belongs to") {
         gateway {
             val manager = server.pairDevice("manager")
