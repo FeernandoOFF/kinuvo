@@ -7,6 +7,7 @@ import io.ktor.server.application.ApplicationCall
 import io.ktor.server.routing.Route
 import io.ktor.server.application.call
 import io.ktor.server.request.receiveChannel
+import io.ktor.server.request.path
 import io.ktor.server.request.header
 import io.ktor.server.response.respondText
 import io.ktor.server.response.header
@@ -19,6 +20,8 @@ import kotlinx.io.readByteArray
 import io.ktor.server.cio.CIO
 import io.ktor.server.engine.EmbeddedServer
 import io.ktor.server.engine.embeddedServer
+import io.ktor.util.AttributeKey
+import kinuvo.protocol.runtime.Credential
 import io.ktor.http.ContentType
 import io.ktor.server.routing.routing
 import io.ktor.server.websocket.WebSockets
@@ -152,7 +155,17 @@ class NetworkListener(private val runtime: ServerRuntime, private val auth: Devi
                     val hosts = (lanAddresses() + listOf("127.0.0.1", "localhost", "::1", host)).toSet()
                     val admitted = !(remoteOnly && origin != null) && network.acceptsBrowser(origin, request.header("Host").orEmpty(), hosts, peer, proto, request.header("X-Forwarded-Host")) &&
                         !(network.publicUrl != null && origin != null && !network.secureProxy(peer, proto))
-                    admitted.also { if (!it) limits.audit(peer, "gateway_origin_or_transport") }
+                    if (!admitted) { limits.audit(peer, "gateway_origin_or_transport"); return@invoke false }
+                    val source = runCatching { network.source(peer, request.header("X-Forwarded-For")) }.getOrNull()
+                        ?: return@invoke false
+                    if (request.path() == "/auth/device") {
+                        val token = request.header("Authorization")?.takeIf { it.startsWith("Bearer ", true) }?.substring(7)?.trim()
+                        if ((token == null || runtime.operations.capabilities(Credential(token)) == null) && !limits.authenticate(source)) {
+                            limits.audit(source, "authentication_limit"); return@invoke false
+                        }
+                    }
+                    if (remoteOnly && peer == "127.0.0.1") auth.tailcatPeer(request.local.remotePort)?.let { attributes.put(GatewayPeer, it) }
+                    true
                 }
                 webApp()
             }
@@ -190,4 +203,7 @@ private const val PREAUTH_FRAME_SIZE = 4096L
 private const val SESSION_FRAME_SIZE = 15 * 1024 * 1024L
 private const val SESSION_COOKIE = "__Host-kinuvo-session"
 
+private val GatewayPeer = AttributeKey<String>("kinuvo.gateway.peer")
 
+/** Tunnel identity set by this listener after origin, transport and proxy admission. */
+fun ApplicationCall.gatewayPeer(): String? = attributes.getOrNull(GatewayPeer)

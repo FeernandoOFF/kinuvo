@@ -37,6 +37,7 @@ import kinuvo.protocol.device.DeviceToolKind
 import kinuvo.protocol.device.DeviceToolsParams
 import kinuvo.protocol.push.PushParams
 import kinuvo.protocol.push.PushSubscription
+import kinuvo.protocol.runtime.ViewRequest
 import kinuvo.protocol.runtime.OperationRuntime
 import kinuvo.protocol.runtime.ServerEvent
 import kinuvo.protocol.runtime.StreamEvents
@@ -77,7 +78,7 @@ internal val Default = AgentId("default")
 internal class Received(val event: String, val data: String, val id: String?)
 
 /** One raw connection to `GET /events` asking for [events], resuming from [last] when set; what it reads lands in [received]. */
-internal class RawStream(scope: CoroutineScope, http: HttpClient, url: String, token: String, events: List<String>, last: String? = null) {
+internal class RawStream(scope: CoroutineScope, http: HttpClient, url: String, token: String, events: List<String>, last: String? = null, views: List<ViewRequest> = emptyList()) {
     val received = Channel<Received>(Channel.UNLIMITED)
     val job = scope.launch {
         try {
@@ -85,6 +86,7 @@ internal class RawStream(scope: CoroutineScope, http: HttpClient, url: String, t
                 bearerAuth(token)
                 last?.let { header(HttpHeaders.LastEventID, it) }
                 parameter(StreamEvents.EventsParameter, ProtocolJson.encodeToString(ListSerializer(String.serializer()), events))
+                parameter(StreamEvents.ViewsParameter, ProtocolJson.encodeToString(ListSerializer(ViewRequest.serializer()), views))
             }) { incoming.collect { received.send(Received(it.event.orEmpty(), it.data.orEmpty(), it.id)) } }
         } finally { received.close() }
     }

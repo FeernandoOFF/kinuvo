@@ -36,6 +36,7 @@ import kinuvo.protocol.execution.RemoteExecutionResult
 import kinuvo.protocol.operation.Capability
 import kinuvo.protocol.push.PushSubscription
 import kinuvo.protocol.runtime.Attachment
+import kinuvo.protocol.runtime.CredentialMode
 import kinuvo.protocol.runtime.Credential
 import kinuvo.protocol.runtime.ServerEvent
 import kinuvo.protocol.session.SessionId
@@ -80,6 +81,9 @@ import kotlinx.serialization.json.JsonElement
 /** What gateway callers need from the Server around them. */
 internal interface GatewayHost {
     val auth: PeerRegistry
+    fun granted(credential: Credential): Set<Capability>? = if (auth.valid(credential.value)) auth.capabilities(credential.value) else null
+    context(_: Raise<ExecutionError>)
+    suspend fun remoteExecution(token: String, call: RemoteExecutionCall): RemoteExecutionResult = error("Remote execution unavailable")
     /** Marks [holder] as watching [sessionId], or nothing when null. */
     suspend fun setViewing(holder: SessionLog.Subscriber, sessionId: SessionId?)
     val surfaces: SurfaceCatalogs
@@ -208,7 +212,7 @@ internal class GatewayClients(
     }
 
     fun caller(credential: Credential, capabilities: Set<Capability>, stream: String? = null): Caller =
-        GatewayCaller(credential, capabilities, host.auth.deviceOf(credential.value), stream?.let { Instance(credential, it) })
+        GatewayCaller(credential, capabilities, host.auth.deviceOf(credential.value).takeUnless { Capability.Link in capabilities }, stream?.let { Instance(credential, it) })
 
     /** Whether any gateway instance is watching. */
     val watching: Boolean get() = lock.withLock { instances.values.any { it.watching } }
@@ -252,7 +256,7 @@ internal class GatewayClients(
 
     /** Drops every instance whose credential is no longer valid; the Server calls it after each change to Devices or tokens. */
     suspend fun invalidate() {
-        val stale = lock.withLock { instances.keys.filterNot { host.auth.valid(it.credential.value) } }
+        val stale = lock.withLock { instances.keys.filter { host.granted(it.credential) == null } }
         stale.forEach { change { drop(it) } }
     }
 
@@ -265,7 +269,10 @@ internal class GatewayClients(
     /** Sends [payload] of event [name] to every listener for it; one that can't take it fails, so its stream starts over. */
     fun publish(name: String, payload: JsonElement, managementOnly: Boolean) {
         val event = ServerEvent(name, payload)
-        lock.withLock { streams.values.toList() }.filter { name in it.names && (!managementOnly || it.management) }.forEach { it.send(event) }
+        lock.withLock { streams.values.toList() }.filter {
+            val granted = host.granted(it.instance.credential).orEmpty()
+            name in it.names && if (managementOnly) it.management && Capability.Management in granted else Capability.Device in granted
+        }.forEach { it.send(event) }
     }
 
     /**
@@ -442,8 +449,8 @@ internal class GatewayClients(
     private inner class GatewayCaller(private val credential: Credential, override val capabilities: Set<Capability>, override val deviceId: String?,
         private val instance: Instance?) : Caller {
         private val token get() = credential.value
-        override val linked = false
-        override val browser = false
+        override val linked = Capability.Link in capabilities
+        override val browser = credential.mode == CredentialMode.Cookie
         private val listener get() = instance?.let { lock.withLock { streams[it] } }
         override val subscriber: SessionLog.Subscriber get() = listener ?: SessionLog.Subscriber { false }
         override val subscribes get() = listener != null
@@ -534,9 +541,7 @@ internal class GatewayClients(
         override suspend fun resumeLiveCall(callId: String) { call(callId)?.resume() }
         override suspend fun endLiveCall(callId: String) { call(callId)?.end() }
         context(_: Raise<ExecutionError>)
-        override suspend fun remoteExecution(call: RemoteExecutionCall): RemoteExecutionResult = unsupported()
-
-        private fun unsupported(): Nothing = error("This operation is not served over the HTTP gateway yet")
+        override suspend fun remoteExecution(call: RemoteExecutionCall): RemoteExecutionResult = host.remoteExecution(token, call)
     }
 }
 
