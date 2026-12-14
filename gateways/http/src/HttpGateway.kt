@@ -106,7 +106,10 @@ fun Route.httpGateway(admit: suspend ApplicationCall.() -> Boolean = { true },
         if (credential != null && gw.runtime.capabilities(credential) == null) return@post call.fail(Unauthenticated)
         val permit = gw.admission.post(credential, reserved = false) ?: return@post call.fail(Overloaded)
         try {
-            val bytes = call.body(gw.runtime.limits.bootstrapBytes) ?: return@post
+            var stalled = true
+            val bytes = withTimeoutOrNull(gw.runtime.limits.bootstrapReadTimeout) { call.body(gw.runtime.limits.bootstrapBytes).also { stalled = false } }
+            if (stalled) return@post call.respondText("Request timeout", status = HttpStatusCode.RequestTimeout)
+            bytes ?: return@post
             val params = runCatching { ProtocolJson.decodeFromString(BootstrapParams.serializer(), bytes.decodeToString()) }.getOrNull()
                 ?: return@post call.fail(WireError(WireErrorCode.InvalidParams, "Invalid bootstrap request"))
             when (val outcome = bootstrap.bootstrap(params, credential, call.peer())) {

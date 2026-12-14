@@ -10,6 +10,12 @@ import io.ktor.client.request.get
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.content.OutgoingContent
+import io.ktor.utils.io.ByteWriteChannel
+import io.ktor.utils.io.writeStringUtf8
+import kinuvo.protocol.ProtocolJson
+import kinuvo.protocol.connection.BootstrapParams
+import kotlin.time.Duration.Companion.milliseconds
 import kinuvo.protocol.runtime.BootstrapRuntime
 import kinuvo.protocol.runtime.Credential
 import kinuvo.protocol.runtime.GatewayLimits
@@ -77,6 +83,23 @@ val GatewayLimitsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             for (route in listOf("auth/device", "operations/agents.list", "device-calls/missing", "agui/agents/default/sessions/s1")) {
                 assertEquals(HttpStatusCode.BadRequest, http.post("$url/$route") { bearerAuth(token); setBody(" ".repeat(65)) }.status, route)
             }
+        }
+    }
+
+    test("a stalled bootstrap body times out and frees the anonymous budget") {
+        val stall = CompletableDeferred<Unit>()
+        gateway(runtime = { it.withLimits(GatewayLimits(concurrentPosts = 1, bootstrapReadTimeout = 300.milliseconds)) }) {
+            try {
+                val stalled = http.post("$url/auth/device") {
+                    setBody(object : OutgoingContent.WriteChannelContent() {
+                        override val contentLength = 100L
+                        override suspend fun writeTo(channel: ByteWriteChannel) { channel.writeStringUtf8("{"); channel.flush(); stall.await() }
+                    })
+                }
+                assertEquals(HttpStatusCode.RequestTimeout, stalled.status)
+            } finally { stall.complete(Unit) }
+            val response = http.post("$url/auth/device") { setBody(ProtocolJson.encodeToString(BootstrapParams.serializer(), BootstrapParams("phone", server.pairingCode))) }
+            assertEquals(HttpStatusCode.OK, response.status)
         }
     }
 
