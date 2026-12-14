@@ -61,7 +61,7 @@ val HttpGatewayAdmissionTest by testSuite(testConfig = TestConfig.testScope(fals
     test("only bootstrap on the tunnel listener binds an invited grant phone") {
         TemporaryDirectories().use { temporary ->
             val tunnel = BootstrapTunnel()
-            val host = JvmServerHost(JvmAgentRuntime(Path(temporary.create("gateway-tunnel").toString())), tailcat = tunnel, httpGateway = true)
+            val host = JvmServerHost(JvmAgentRuntime(Path(temporary.create("gateway-tunnel").toString())), tailcat = tunnel)
             val http = HttpClient()
             try {
                 val port = host.start("127.0.0.1", 0, schedule = false)
@@ -82,17 +82,13 @@ val HttpGatewayAdmissionTest by testSuite(testConfig = TestConfig.testScope(fals
         }
     }
 
-    test("the gateway is off by default and keeps the listener's origin rules when on") {
+    test("the gateway is always mounted and keeps the listener's origin rules") {
         TemporaryDirectories().use { temporary ->
-            val off = JvmServerHost(JvmAgentRuntime(Path(temporary.create("gateway-off").toString())))
-            val on = JvmServerHost(JvmAgentRuntime(Path(temporary.create("gateway-on").toString())), httpGateway = true)
+            val host = JvmServerHost(JvmAgentRuntime(Path(temporary.create("gateway").toString())))
             val http = HttpClient()
             try {
-                val offPort = off.start("127.0.0.1", 0, schedule = false)
-                assertEquals(HttpStatusCode.NotFound, http.post("http://127.0.0.1:$offPort/operations/agents.list").status)
-
-                val port = on.start("127.0.0.1", 0, schedule = false)
-                val token = requireNotNull(on.auth.authenticate("phone", null, on.auth.currentPairingCode()))
+                val port = host.start("127.0.0.1", 0, schedule = false)
+                val token = requireNotNull(host.auth.authenticate("phone", null, host.auth.currentPairingCode()))
                 suspend fun list(origin: String?) = http.post("http://127.0.0.1:$port/operations/agents.list") {
                     bearerAuth(token)
                     origin?.let { header("Origin", it) }
@@ -116,8 +112,7 @@ val HttpGatewayAdmissionTest by testSuite(testConfig = TestConfig.testScope(fals
                 assertEquals(HttpStatusCode.OK, http.get("http://127.0.0.1:$port/catalog") { bearerAuth(token); header(CatalogVersion.Header, 1) }.status)
             } finally {
                 http.close()
-                on.stop()
-                off.stop()
+                host.stop()
             }
         }
     }

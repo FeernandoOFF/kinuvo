@@ -1,5 +1,13 @@
 package kinuvo.server.embedded
 
+import kinuvo.gateways.http.HttpGateway
+import kinuvo.gateways.http.httpGateway
+import kinuvo.server.DeviceAuth
+import kinuvo.server.NetworkListener
+import kinuvo.server.NetworkSecurity
+import kinuvo.server.gatewayCredential
+import kinuvo.server.gatewayPeer
+import kotlin.time.Clock
 import kinuvo.server.rpc.serverRoutes
 import kinuvo.harness.AgentConfig
 import kinuvo.harness.ExecutionFactory
@@ -41,8 +49,15 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 
 private val log = KotlinLogging.logger("kinuvo.server")
 
-class EmbeddedServerHost(val runtime: ServerRuntime, val token: String, dispatcher: CoroutineDispatcher) {
+class EmbeddedServerHost(val runtime: ServerRuntime, val token: String, dispatcher: CoroutineDispatcher, clock: Clock) {
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
+    private val gateway = HttpGateway(runtime.operations, scope, clock = clock)
+
+    fun listener(auth: DeviceAuth, network: NetworkSecurity = NetworkSecurity(), remoteOnly: Boolean = false) =
+        NetworkListener(runtime, auth, network, remoteOnly, gateway = { admit ->
+            httpGateway(admit, resolve = { gatewayCredential() }, peer = { gatewayPeer() }) { gateway }
+        })
+
     suspend fun connect(): FrameConnection {
         val requests = Channel<Frame>(1024)
         val responses = Channel<Frame>(1024)
@@ -96,7 +111,7 @@ class EmbeddedServerHost(val runtime: ServerRuntime, val token: String, dispatch
                     executionStorage = executionRecovery, executionFactory = executionFactory, inboxJournal = RoomInboxJournal(requireNotNull(harness.database)))
                 executionStorage.migrate(harness.log, executionRecovery).forEach { log.error { it } }
                 runtime.start(schedule = continuous)
-                return EmbeddedServerHost(runtime, token, sources.dispatchers.default)
+                return EmbeddedServerHost(runtime, token, sources.dispatchers.default, sources.clock)
             } catch (e: Throwable) {
                 try { dependencies.resources.close() } catch (cleanup: Throwable) { e.addSuppressed(cleanup) }
                 throw e

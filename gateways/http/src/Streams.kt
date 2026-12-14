@@ -16,7 +16,7 @@ import kinuvo.protocol.runtime.ViewEvent
 import kinuvo.protocol.runtime.ViewFailed
 import kinuvo.protocol.runtime.ViewRequest
 import kinuvo.protocol.runtime.ViewUpdate
-import java.util.concurrent.ConcurrentHashMap
+import co.touchlab.stately.collections.ConcurrentMutableMap
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -262,7 +262,7 @@ internal class Stream(val id: String, val credential: Credential, val events: Se
 
 /** The gateway's streams by id. */
 internal class Streams(private val runtime: OperationRuntime, private val scope: CoroutineScope, val limits: StreamLimits, private val ids: () -> String, private val budgets: GatewayLimits) {
-    private val streams = ConcurrentHashMap<String, Stream>()
+    private val streams = ConcurrentMutableMap<String, Stream>()
 
     private val admission = Mutex()
 
@@ -296,11 +296,11 @@ internal class Streams(private val runtime: OperationRuntime, private val scope:
             }
         }
         return admission.withLock {
-            if (streams.size >= budgets.retainedStreams || streams.values.count { it.credential.value == credential.value } >= budgets.retainedStreamsPerCredential) return null
+            if (streams.size >= budgets.retainedStreams || streams.block { map -> map.values.count { it.credential.value == credential.value } } >= budgets.retainedStreamsPerCredential) return null
             val stream = Stream(ids(), credential, events, runtime, scope, limits) { streams.remove(it.id) }.also { streams[it.id] = it }
             stream.start()
             try {
-                stream.connect(views, last = null).also { if (it == null) streams.remove(stream.id, stream) }
+                stream.connect(views, last = null).also { if (it == null) streams.block { if (it[stream.id] === stream) it.remove(stream.id) } }
             } catch (e: Throwable) {
                 withContext(NonCancellable) { stream.close(null) }
                 throw e
