@@ -184,6 +184,8 @@ internal class CodexLiveCall(
     @Volatile private var ended = false
     @Volatile private var closing = false
 
+    private val disposal = Mutex()
+    private var disposed = false
     private val gate = Mutex()
     private val open = mutableSetOf<String>()
     private val held = mutableListOf<Pair<String, String>>()
@@ -192,6 +194,7 @@ internal class CodexLiveCall(
     private var nudgeTimer: Job? = null
 
     override suspend fun run(onEvent: suspend (LiveCallEvent) -> Unit) {
+        if (disposal.withLock { disposed }) return
         val tokens = codexTokens(auth)
         try {
             sidebands.connect(url, tokens, session) { socket ->
@@ -275,6 +278,16 @@ internal class CodexLiveCall(
     override suspend fun pause() = outgoing.send(control("input_audio.pause"))
     override suspend fun resume() = outgoing.send(control("input_audio.resume"))
     override suspend fun end() { closing = true; outgoing.send(control("session.close")) }
+
+    override suspend fun dispose() = disposal.withLock {
+        if (disposed) return@withLock
+        try {
+            if (!ended) sidebands.connect(url, codexTokens(auth), session) { it.send(control("session.close")) }
+            disposed = true
+        } finally {
+            outgoing.cancel()
+        }
+    }
 
     /** Whether the call goes on. */
     private suspend fun handle(raw: String, onEvent: suspend (LiveCallEvent) -> Unit): Boolean {

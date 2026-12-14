@@ -43,6 +43,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.advanceTimeBy
@@ -60,7 +61,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.serialization.json.JsonElement
 
 
-private class FakeLiveCalls(private val startup: Duration = Duration.ZERO, private val finishCancelled: Boolean = false) : LiveCallProvider {
+private class FakeLiveCalls(private val startup: Duration = Duration.ZERO, private val finishCancelled: Boolean = false, private val finishDelay: Duration = startup) : LiveCallProvider {
     val call = FakeLiveCall()
     var abandoned = false
     override suspend fun available() = true
@@ -69,7 +70,7 @@ private class FakeLiveCalls(private val startup: Duration = Duration.ZERO, priva
         try { delay(startup) } catch (e: CancellationException) {
             abandoned = true
             if (!finishCancelled) throw e
-            withContext(NonCancellable) { delay(startup) }
+            withContext(NonCancellable) { delay(finishDelay) }
         }
         return LiveCallStart("the-answer", call)
     }
@@ -79,15 +80,25 @@ private class FakeLiveCall : LiveCall {
     val events = Channel<LiveCallEvent>(Channel.UNLIMITED)
     val sent = Channel<String>(Channel.UNLIMITED)
     val stopped = CompletableDeferred<Unit>()
+    private val ending = Channel<Unit>(Channel.UNLIMITED)
     override suspend fun run(onEvent: suspend (LiveCallEvent) -> Unit) {
         sent.send("run")
-        try { for (event in events) onEvent(event) } finally { stopped.complete(Unit) }
+        coroutineScope {
+            val writer = launch {
+                ending.receive()
+                sent.send("end")
+                events.close()
+            }
+            try { for (event in events) onEvent(event) }
+            finally { writer.cancel(); stopped.complete(Unit) }
+        }
     }
     override suspend fun reply(id: String, text: String, kind: ReplyKind) {}
     override suspend fun notify(text: String) { sent.send("notify: $text") }
     override suspend fun pause() { sent.send("pause") }
     override suspend fun resume() { sent.send("resume") }
-    override suspend fun end() { sent.send("end"); events.close() }
+    override suspend fun end() { ending.send(Unit) }
+    override suspend fun dispose() { sent.send("dispose"); events.close() }
 }
 
 private class Voice(val operations: OperationRuntime, val session: SessionInfo, val agent: kinuvo.protocol.agent.AgentId, scope: CoroutineScope) {
@@ -198,7 +209,23 @@ val GatewayVoiceTest by testSuite(testConfig = TestConfig.testScope(true)) {
                 advanceTimeBy(5.seconds)
                 runCurrent()
                 assertEquals(WireErrorCode.Unavailable, (starting.await() as Outcome.Failed).error.code)
-                assertEquals("end", calls.call.sent.receive())
+                assertEquals("dispose", calls.call.sent.receive())
+                assertTrue(calls.call.sent.tryReceive().isFailure, "the call never runs")
+            }
+        }
+    }
+
+    test("a provider result at the startup timeout boundary is disposed without running") {
+        with(testScope) {
+            val calls = FakeLiveCalls(startup = 20.seconds, finishCancelled = true, finishDelay = Duration.ZERO)
+            withVoice(VoiceProviders(liveCalls = calls)) { voice ->
+                val starting = async { voice.invoke(VoiceOperations.CallStart, voice.start()) }
+                runCurrent()
+                advanceTimeBy(20.seconds)
+                runCurrent()
+                assertTrue(calls.abandoned, "the timeout won before the provider returned its call")
+                assertEquals(WireErrorCode.Unavailable, (starting.await() as Outcome.Failed).error.code)
+                assertEquals("dispose", calls.call.sent.receive())
                 assertTrue(calls.call.sent.tryReceive().isFailure, "the call never runs")
             }
         }

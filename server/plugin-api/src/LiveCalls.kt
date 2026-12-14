@@ -45,6 +45,9 @@ interface LiveCall {
 
     /** Asks the provider to close the call; [run] returns once it has. */
     suspend fun end()
+
+    /** Releases the provider call even if [run] never started or was cancelled. Safe to repeat; terminal. */
+    suspend fun dispose()
 }
 
 sealed interface LiveCallEvent {

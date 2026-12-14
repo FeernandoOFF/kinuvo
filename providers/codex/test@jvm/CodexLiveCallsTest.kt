@@ -23,6 +23,7 @@ import kinuvo.server.plugin.LiveCallException
 import kinuvo.server.plugin.LiveCallUnavailable
 import kinuvo.server.plugin.VoiceContext
 import kinuvo.server.plugin.VoiceMessage
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -243,6 +244,35 @@ val CodexLiveCallsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         LiveCallEvent.Delegation("d1", "check the weather"),
                     ), events)
                     assertEquals("wss://sideband/rtc_1", fake.url)
+                }
+            }
+        }
+
+        test("disposal closes the provider call without run and is terminal", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    val fake = FakeSideband()
+                    val call = CodexLiveCall("rtc_1", "session", auth, "wss://sideband/rtc_1", fake)
+                    call.end()
+                    assertTrue(fake.sent.tryReceive().isFailure, "end alone has no sender before run")
+                    call.dispose()
+                    assertEquals("wss://sideband/rtc_1", fake.url)
+                    assertEquals("session.close", fake.drain().single().getValue("type").jsonPrimitive.content)
+                    call.dispose()
+                    call.run { error("a disposed call must not run") }
+                    assertTrue(fake.sent.tryReceive().isFailure)
+                }
+            }
+        }
+
+        test("disposal closes the provider call after run is cancelled", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    val fake = FakeSideband()
+                    val (call, job) = connected(fake)
+                    job.cancelAndJoin()
+                    call.dispose()
+                    assertEquals("session.close", fake.drain().single().getValue("type").jsonPrimitive.content)
                 }
             }
         }
