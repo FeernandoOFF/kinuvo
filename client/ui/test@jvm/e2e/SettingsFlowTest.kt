@@ -1,5 +1,6 @@
 package kinuvo.ui.e2e
 
+import kinuvo.protocol.device.DeviceOperations
 import kinuvo.protocol.session.ChatOperations
 import kinuvo.protocol.session.SessionOperations
 import kinuvo.protocol.execution.ExecutionOperations
@@ -216,7 +217,7 @@ val SettingsFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     gone("Agent settings for every Session")
                     await(REPLY)
 
-                    requests(Api.Connect, 1)
+                    requests(DeviceOperations.Tools, 1)
                     requests(SessionOperations.Create, 1)
                     requests(ChatOperations.Send, 1)
                     requests(AgentOperations.Update, 1)

@@ -23,6 +23,7 @@ import kinuvo.protocol.runtime.OperationRuntime
 import kinuvo.protocol.runtime.StreamPosition
 import kinuvo.testing.RealTime
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.serialization.json.JsonElement
@@ -133,7 +134,8 @@ val GatewayLimitsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 assertEquals(HttpStatusCode.OK, http.post("$url/operations/voice.cancel") { bearerAuth(other); setBody("""{"requestId":"missing"}""") }.status)
             } finally { release.complete(Unit) }
             assertEquals(HttpStatusCode.OK, within { pending.await() }.status)
-            assertEquals(HttpStatusCode.OK, http.post("$url/operations/agents.list") { bearerAuth(token); setBody("{}") }.status)
+            // The permit is released after the response is written, so the client can briefly see it still held.
+            within { while (http.post("$url/operations/agents.list") { bearerAuth(token); setBody("{}") }.status != HttpStatusCode.OK) delay(10) }
         }
     }
 }

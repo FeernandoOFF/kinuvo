@@ -7,6 +7,12 @@ import de.infix.testBalloon.framework.core.testScope
 import kotlin.time.Duration.Companion.seconds
 import kinuvo.testing.harness.awaitValue
 import kinuvo.testing.harness.awaitCondition
+import io.ktor.client.HttpClient
+import io.ktor.client.plugins.websocket.WebSockets
+import io.ktor.client.plugins.websocket.webSocketSession
+import io.ktor.websocket.Frame as WebSocketFrame
+import io.ktor.websocket.close
+import io.ktor.websocket.readText
 import kinuvo.client.KinuvoClient
 import kinuvo.protocol.Api
 import kinuvo.protocol.Frame
@@ -155,10 +161,15 @@ val SessionLogPathTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 awaitCondition("the run to end", 5.seconds) { modern.history(agent, session.id).any { it is SessionEntry.RunEnded } }
                 val current = modern.history(agent, session.id)
 
-                val legacy = server.connect()
+                val legacyClient = HttpClient { install(WebSockets) }
+                val legacy = legacyClient.webSocketSession(server.listen())
                 suspend fun request(id: String, method: String, params: kotlinx.serialization.json.JsonElement): Frame.Response {
-                    legacy.send(Frame.Request(id, method, params))
-                    return legacy.incoming.first { it is Frame.Response && it.id == id } as Frame.Response
+                    legacy.send(WebSocketFrame.Text(ProtocolJson.encodeToString(Frame.serializer(), Frame.Request(id, method, params))))
+                    while (true) {
+                        val received = legacy.incoming.receive() as? WebSocketFrame.Text ?: continue
+                        val response = ProtocolJson.decodeFromString(Frame.serializer(), received.readText())
+                        if (response is Frame.Response && response.id == id) return response
+                    }
                 }
                 val connect = ConnectParams("legacy", pairingCode = server.pairingCode)
                 assertTrue(request("1", Api.Connect.name, ProtocolJson.encodeToJsonElement(ConnectParams.serializer(), connect)).ok)
@@ -170,6 +181,7 @@ val SessionLogPathTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     else assertEquals(now, seen)
                 }
                 legacy.close()
+                legacyClient.close()
             }
         }
     }

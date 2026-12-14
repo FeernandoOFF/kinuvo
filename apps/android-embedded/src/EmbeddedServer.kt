@@ -1,5 +1,6 @@
 package dev.kinuvo.android.embedded
 
+import kinuvo.client.DirectTransport
 import kinuvo.sources.Sources
 import kinuvo.sources.system
 import kinuvo.app.connection.*
@@ -103,7 +104,7 @@ internal class AndroidEmbeddedServer(private val context: Context) : EmbeddedSer
     override suspend fun endpoint(): Endpoint {
         val local = host()
         ServerService.start(context)
-        return Endpoint("local://kinuvo", local.token, local::connect)
+        return Endpoint("local://kinuvo", local.token, local::connect, { DirectTransport(local.runtime.operations, local.token) })
     }
 
     suspend fun host(): EmbeddedServerHost = lock.withLock {

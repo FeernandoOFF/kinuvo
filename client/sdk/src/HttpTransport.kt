@@ -100,14 +100,14 @@ class HttpTransport(
     private val backgroundScoped: Boolean = false,
     private val browserSession: Boolean = usesBrowserSession,
     private val clock: Clock = Sources.system().clock,
-) {
+) : SdkTransport {
     // Override even a retry plugin installed by the caller: this instance owns reconnects, and never retries POSTs.
     private val http = http.config { install(HttpRequestRetry) { noRetry() } }
     private val lock = Mutex()
     private val owner = Mutex()
     private val rotation = Mutex()
     private val voice = Mutex()
-    private val views = LinkedHashMap<String, Watch<*, *, *>>()
+    private val views = LinkedHashMap<String, TransportWatch<*, *, *>>()
     private var nextView = 0L
     private var generation = 0L
     private var position: StreamPosition? = null
@@ -117,14 +117,14 @@ class HttpTransport(
     private val lifecycle = MutableStateFlow(Lifecycle())
     @Volatile private var credential = token
     @Volatile private var ownerJob: Job? = null
-    val stream: StateFlow<StreamOpened?> field = MutableStateFlow(null)
-    val opening: StateFlow<StreamOpening?> field = MutableStateFlow(null)
-    val connectedStream: StateFlow<String?> field = MutableStateFlow(null)
-    val catalog: StateFlow<ConnectionDescription?> field = MutableStateFlow(null)
+    override val stream: StateFlow<StreamOpened?> field = MutableStateFlow(null)
+    override val opening: StateFlow<StreamOpening?> field = MutableStateFlow(null)
+    override val connectedStream: StateFlow<String?> field = MutableStateFlow(null)
+    override val catalog: StateFlow<ConnectionDescription?> field = MutableStateFlow(null)
 
     init { require(queueCapacity > 0 && idleTimeout.isPositive()) }
 
-    suspend fun bootstrap(params: BootstrapParams): BootstrapResult {
+    override suspend fun bootstrap(params: BootstrapParams): BootstrapResult {
         checkOpen()
         if (browserSession) {
             exchangeBrowserSession(ConnectParams(params.device, credential.takeUnless { it.isEmpty() || it == "browser-session" },
@@ -144,7 +144,7 @@ class HttpTransport(
         return result
     }
 
-    suspend fun discover(): ConnectionDescription {
+    override suspend fun discover(): ConnectionDescription {
         checkOpen()
         val response = http.get("${root()}/catalog") {
             gatewayAuth(baseUrl, credential, browserSession)
@@ -154,7 +154,7 @@ class HttpTransport(
         return ProtocolJson.decodeFromString(ConnectionDescription.serializer(), response.success()).also(::negotiate)
     }
 
-    suspend fun rotateToken(): String = rotation.withLock {
+    override suspend fun rotateToken(): String = rotation.withLock {
         checkOpen()
         if (browserSession) {
             exchangeBrowserSession(ConnectParams(""), rotate = true)
@@ -181,13 +181,13 @@ class HttpTransport(
         catalog.value = description
     }
 
-    suspend fun replaceCredential(token: String) = lock.withLock {
+    override suspend fun replaceCredential(token: String) = lock.withLock {
         if (credential == token) return@withLock
         credential = token
         invalidate(StreamReset.Credential)
     }
 
-    suspend fun <P, R> call(method: RequestType<P, R>, params: P, requestId: String = Uuid.random().toString(), idempotencyKey: String? = null): R {
+    override suspend fun <P, R> call(method: RequestType<P, R>, params: P, requestId: String, idempotencyKey: String?): R {
         checkOpen()
         val keyed = (method as? Unary<*, *, *>)?.retry == Retry.Keyed
         require(idempotencyKey == null || keyed) { "Only Retry.Keyed operations accept an idempotency key" }
@@ -221,7 +221,7 @@ class HttpTransport(
         return ProtocolJson.decodeFromString(method.result, response.success())
     }
 
-    suspend fun answer(call: DeviceCall, answer: DeviceCallAnswer, received: StreamOpening) {
+    override suspend fun answer(call: DeviceCall, answer: DeviceCallAnswer, received: StreamOpening) {
         checkOpen()
         if (opening.value != received || connectedStream.value != received.opened.stream) throw DisconnectedException()
         require(answer.generation == call.generation) { "Answer the Device call's generation" }
@@ -235,34 +235,34 @@ class HttpTransport(
         }.success()
     }
 
-    internal fun remaining(call: DeviceCall): Long = call.deadline - clock.now().toEpochMilliseconds()
+    override fun remaining(call: DeviceCall): Long = call.deadline - clock.now().toEpochMilliseconds()
 
-    suspend fun eventFamilies(names: Set<String>) = lock.withLock {
+    override suspend fun eventFamilies(names: Set<String>) = lock.withLock {
         require(names.size <= 64)
         if (families == names) return@withLock
         families = names.toSet()
         invalidate(StreamReset.Configuration)
     }
 
-    suspend fun <P, S, D> watch(view: View<P, S, D, *>, params: P, apply: (S, D) -> S): WatchedView<S> = lock.withLock {
+    override suspend fun <P, S, D> watch(view: View<P, S, D, *>, params: P, apply: (S, D) -> S): WatchedView<S> = lock.withLock {
         checkOpen()
         val id = "v${++nextView}"
-        val watch = Watch(ViewRequest(id, view.name, ProtocolJson.encodeToJsonElement(view.params, params)), view, apply) { unwatch(id) }
+        val watch = TransportWatch(ViewRequest(id, view.name, ProtocolJson.encodeToJsonElement(view.params, params)), view, apply) { unwatch(id) }
         views[id] = watch
         changed()
         watch.watched
     }
 
-    suspend fun unwatch(id: String) = lock.withLock {
+    override suspend fun unwatch(id: String) = lock.withLock {
         if (views.remove(id) != null) changed()
     }
 
     /** The lifecycle host controls only this instance. Leases keep Computer's existing stream connected in the background. */
-    fun setActive(active: Boolean) {
+    override fun setActive(active: Boolean) {
         lifecycle.update { it.copy(active = active) }
     }
 
-    fun acquireConnectionLease(): ConnectionLease {
+    override fun acquireConnectionLease(): ConnectionLease {
         checkOpen()
         val id = Uuid.random().toString()
         lifecycle.update { it.copy(leases = it.leases + id) }
@@ -270,13 +270,13 @@ class HttpTransport(
     }
 
     /** Consumer callbacks accept an event by returning. Only then is its replay cursor advanced. */
-    suspend fun run(
-        onEvent: suspend (ServerEvent) -> Unit = {},
-        onOpened: suspend (StreamOpening) -> Unit = {},
-        onDeviceCall: suspend (DeviceCall) -> Unit = {},
-        onEnded: suspend (StreamEnd) -> Unit = {},
-        retry: Boolean = true,
-        initialize: suspend () -> Unit = {},
+    override suspend fun run(
+        onEvent: suspend (ServerEvent) -> Unit,
+        onOpened: suspend (StreamOpening) -> Unit,
+        onDeviceCall: suspend (DeviceCall) -> Unit,
+        onEnded: suspend (StreamEnd) -> Unit,
+        retry: Boolean,
+        initialize: suspend () -> Unit,
     ) = owned {
         var tries = 0
         while (true) {
@@ -316,10 +316,10 @@ class HttpTransport(
     }
 
     /** One connection, useful for explicit recovery and transport tests. Cannot overlap [run] or another connection. */
-    suspend fun connect(
-        onEvent: suspend (ServerEvent) -> Unit = {},
-        onOpened: suspend (StreamOpening) -> Unit = {},
-        onDeviceCall: suspend (DeviceCall) -> Unit = {},
+    override suspend fun connect(
+        onEvent: suspend (ServerEvent) -> Unit,
+        onOpened: suspend (StreamOpening) -> Unit,
+        onDeviceCall: suspend (DeviceCall) -> Unit,
     ): StreamEnd = owned { attempt(onEvent, onOpened, onDeviceCall) }
 
     private suspend fun <T> owned(block: suspend () -> T): T {
@@ -399,13 +399,13 @@ class HttpTransport(
         } finally { connectedStream.value = null }
     }
 
-    fun close() {
+    override fun close() {
         lifecycle.update { it.copy(closed = true) }
         ownerJob?.cancel()
         http.close()
     }
 
-    suspend fun dispose() {
+    override suspend fun dispose() {
         val job = ownerJob
         close()
         if (job != currentCoroutineContext()[Job]) job?.cancelAndJoin()
@@ -429,29 +429,7 @@ class HttpTransport(
     catch (e: CancellationException) { throw e }
     catch (_: Exception) { WireError(WireErrorCode.Internal, "HTTP ${status.value}") }
 
-    private class Watch<P, S, D>(val request: ViewRequest, private val view: View<P, S, D, *>, private val apply: (S, D) -> S, release: suspend () -> Unit) {
-        val watched = WatchedView<S>(request.id, release)
-        private var epoch: String? = null
-        private var revision = -1L
-        fun receive(event: ViewEvent): Boolean {
-            if (event.base == null) {
-                val snapshot = ProtocolJson.decodeFromJsonElement(view.snapshot, event.payload)
-                if (epoch != null) watched.resetCount.value++
-                epoch = event.epoch
-                revision = event.revision
-                watched.current.value = snapshot
-                watched.failure.value = null
-                return true
-            }
-            val current = watched.current.value
-            if (event.epoch != epoch || event.base != revision || current == null) return false
-            val next = apply(current, ProtocolJson.decodeFromJsonElement(view.delta, event.payload))
-            revision = event.revision
-            watched.current.value = next
-            return true
-        }
-        fun fail(error: WireError) { watched.failure.value = error }
-    }
+
 }
 
 class ConnectionLease internal constructor(private val release: () -> Unit) : AutoCloseable {

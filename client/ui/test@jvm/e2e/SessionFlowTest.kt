@@ -30,7 +30,7 @@ val SessionFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
             await("Connect to a Server")
             gone("Start a Session with E2E Agent")
             assertScreenshot("rejected")
-            requests(Api.Connect, 1)
+            requests(DeviceOperations.Tools, 0)
             requests(AgentOperations.List, 0)
         }
     }

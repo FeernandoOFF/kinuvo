@@ -19,6 +19,20 @@ private class ServerLifecycleTestFixture {
 
 val ServerLifecycleTest by testSuite(testConfig = TestConfig.testScope(false)) {
     testFixture { ServerLifecycleTestFixture() } closeWith { deleteTemporaryDirectories() } asContextForEach {
+        test("runtime starts before any app gateway listener and network can start later") {
+            val home = temporaryDirectories.create("runtime-before-network")
+            val server = JvmServerHost(JvmAgentRuntime(Path(home.toString()), plugins = emptyList()))
+            try {
+                server.startRuntime(schedule = false)
+                assertNull(server.gatewayPort)
+                val port = server.startNetwork("127.0.0.1", emptyList())
+                assertTrue(port > 0)
+                assertEquals(port, server.gatewayPort)
+                assertFailsWith<IllegalStateException> { server.startRuntime(schedule = false) }
+                assertFailsWith<IllegalStateException> { server.startNetwork("127.0.0.1", emptyList()) }
+            } finally { server.stop() }
+        }
+
         test("failed host start closes installation and repeated stop does not close again") {
             with(it) {
                 val home = temporaryDirectories.create("failed-server-start").toFile()

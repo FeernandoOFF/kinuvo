@@ -39,21 +39,18 @@ import kinuvo.protocol.computer.ComputerRequest
 import kinuvo.protocol.computer.ComputerResult
 import kinuvo.protocol.device.DeviceToolKind
 import kinuvo.protocol.device.DeviceToolStatus
-import kinuvo.protocol.Frame
-import kinuvo.protocol.FrameConnection
+import kinuvo.client.DirectTransport
+import kotlinx.serialization.json.JsonElement
+import kinuvo.protocol.runtime.Outcome
+import kinuvo.protocol.runtime.OperationRuntime
+import kinuvo.protocol.runtime.BootstrapRuntime
+import kinuvo.protocol.runtime.Credential
 import kinuvo.protocol.session.SendParams
 import kinuvo.protocol.session.SessionInfo
 import kinuvo.protocol.session.UpdateSessionParams
 import kinuvo.protocol.agent.AgentId
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.onEach
-import kotlinx.coroutines.flow.receiveAsFlow
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -62,7 +59,7 @@ import kotlinx.io.files.Path
 
 /**
  * The real [ServerRuntime] on a temporary home, with a [ModelScript] for a model and no platform plugins. Clients reach it
- * through in-memory [FrameConnection]s (recorded by [spy]) or, for transport tests, a real WebSocket from [listen].
+ * through direct runtime ports (recorded by [spy]) or, for transport tests, a real WebSocket from [listen].
  */
 class TestServer private constructor(
     val home: Path,
@@ -76,11 +73,10 @@ class TestServer private constructor(
     /** Kept open until [stop] so late writes after the runtime closed still land. */
     private val database: KinuvoDatabase? = null,
 ) : AutoCloseable {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val clients = mutableListOf<KinuvoClient>()
     private var listener: NetworkListener? = null
     private val manager by lazy {
-        KinuvoClient("memory://test-server", "test-manager", token = auth.sessionToken(), timeZone = "UTC", connection = { open(record = false) })
+        KinuvoClient("local://test-server", "test-manager", timeZone = "UTC", transport = transport(auth.sessionToken(), record = false))
             .also { synchronized(clients) { clients += it } }
     }
     private var managing = false
@@ -94,34 +90,26 @@ class TestServer private constructor(
     suspend fun pairDevice(name: String = "test-device"): String =
         requireNotNull(auth.authenticate(name, null, pairingCode)) { "Pairing was refused" }
 
-    /** A connection wired straight to the runtime; the Server sees what [spy] records. */
-    fun connect(): FrameConnection = open(record = true)
-
-    private fun open(record: Boolean): FrameConnection {
-        val requests = Channel<Frame>(Channel.UNLIMITED)
-        val responses = Channel<Frame>(Channel.UNLIMITED)
-        val server = object : FrameConnection {
-            override val incoming = requests.receiveAsFlow().onEach { if (record) spy.record(it) }
-            override suspend fun send(frame: Frame) { responses.send(frame) }
-            override suspend fun close() { requests.close(); responses.close() }
+    fun transport(token: String = "", record: Boolean = true): DirectTransport {
+        val operations = runtime.operations
+        val port = object : OperationRuntime by operations, BootstrapRuntime by (operations as BootstrapRuntime) {
+            override suspend fun invoke(operation: String, params: JsonElement, credential: Credential, stream: String?, request: String?): Outcome<JsonElement> {
+                if (record) spy.record(operation, params)
+                return operations.invoke(operation, params, credential, stream, request)
+            }
         }
-        val serving = scope.launch { runtime.serve(server) }
-        return object : FrameConnection {
-            override val incoming = responses.receiveAsFlow()
-            override suspend fun send(frame: Frame) { requests.send(frame) }
-            override suspend fun close() { requests.close(); serving.cancelAndJoin(); responses.close() }
-        }
+        return DirectTransport(port, token, backgroundScoped = true, clock = harness.sources.clock, dispatcher = harness.sources.dispatchers.default)
     }
 
-    /** A client over [connect] that pairs with [pairingCode], or authenticates with [token]; call `connect()` on it. */
+    /** A client that pairs with [pairingCode], or authenticates with [token]; call `connect()` on it. */
     fun client(
         device: String = "test-device",
         token: String? = null,
         deviceTools: () -> Set<DeviceToolKind> = { emptySet() },
         computer: suspend (ComputerRequest) -> ComputerResult = { ComputerResult(DeviceToolStatus.Unsupported) },
     ): KinuvoClient =
-        KinuvoClient("memory://test-server", device, token = token, pairingCode = if (token == null) pairingCode else null,
-            timeZone = "UTC", deviceTools = deviceTools, computer = computer, connection = { connect() })
+        KinuvoClient("local://test-server", device, pairingCode = if (token == null) pairingCode else null,
+            timeZone = "UTC", deviceTools = deviceTools, computer = computer, transport = transport(token.orEmpty()))
             .also { synchronized(clients) { clients += it } }
 
     /**
@@ -144,11 +132,10 @@ class TestServer private constructor(
     }
 
     suspend fun stop() {
-        synchronized(clients) { clients.toList() }.forEach { it.close() }
+        synchronized(clients) { clients.toList() }.forEach { it.dispose() }
         listener?.stop()
         runtime.close()
         database?.close()
-        scope.cancel()
         temporary.close()
     }
 

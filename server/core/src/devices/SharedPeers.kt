@@ -15,6 +15,8 @@ class SharedPeers(private val local: PeerRegistry, private val network: PeerRegi
         if (token != null && local.valid(token)) local.authenticate(device, token, null) else network.authenticate(device, token, pairingCode, tailcatPeer)
     override fun valid(token: String) = local.valid(token) || network.valid(token)
     override fun management(token: String) = owner(token).management(token)
+    override fun deviceOf(token: String) = owner(token).deviceOf(token)
+    override val credentialChanges get() = network.credentialChanges
     override fun capabilities(token: String) = owner(token).capabilities(token)
     override suspend fun rotate(token: String) = owner(token).rotate(token)
     override fun toolDevices() = local.toolDevices() + network.toolDevices()

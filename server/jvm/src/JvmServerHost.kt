@@ -100,25 +100,45 @@ class JvmServerHost(val harness: JvmAgentRuntime, val auth: DeviceAuth = DeviceA
     private var started = false
     private var advertised: LocalServer? = null
 
+    val gatewayPort: Int? get() = listener.boundPort.takeIf { networkStarted }
+    private var networkStarted = false
+
     suspend fun start(host: String = "0.0.0.0", port: Int = DEFAULT_PORT, schedule: Boolean = true): Int = start(host, listOf(port), schedule)
     suspend fun start(host: String, ports: List<Int>, schedule: Boolean = true): Int {
+        startRuntime(schedule)
+        return startNetwork(host, ports)
+    }
+
+    suspend fun startRuntime(schedule: Boolean = true) {
         check(!started) { "Server already started" }
         started = true
         try {
             mcpListener.start()
             executionStorage.migrate(harness.log, executionRecovery).forEach { log.error { it } }
             runtime.start(schedule)
-            return listener.start(host, ports)
         } catch (e: Throwable) {
             withContext(NonCancellable) {
                 mcpListener.stop()
-                try { listener.stop() } catch (cleanup: Throwable) { e.addSuppressed(cleanup) }
                 try { runtime.close() } catch (cleanup: Throwable) { e.addSuppressed(cleanup) }
             }
             throw e
         }
     }
+
+    suspend fun startNetwork(host: String = "0.0.0.0", ports: List<Int> = listOf(DEFAULT_PORT)): Int {
+        check(started) { "Start the runtime before its network listener" }
+        check(!networkStarted) { "Server already listening" }
+        return try { listener.start(host, ports).also { networkStarted = true } }
+        catch (e: Throwable) {
+            withContext(NonCancellable) {
+                try { listener.stop() } catch (cleanup: Throwable) { e.addSuppressed(cleanup) }
+                try { stop() } catch (cleanup: Throwable) { e.addSuppressed(cleanup) }
+            }
+            throw e
+        }
+    }
     fun advertise() {
+        check(networkStarted) { "Start the network listener before advertising it" }
         val host = listener.boundHost.takeUnless { it == "0.0.0.0" || it == "::" } ?: "127.0.0.1"
         val local = LocalServer(host, listener.boundPort, auth.sessionToken(), ProcessHandle.current().pid())
         LocalServer.write(harness.files.home, local)
@@ -136,6 +156,7 @@ class JvmServerHost(val harness: JvmAgentRuntime, val auth: DeviceAuth = DeviceA
             tailcatListener = null
             mcpListener.stop()
             listener.stop()
+            networkStarted = false
             gatewayScope.cancel()
         } finally {
             runtime.close()

@@ -2,6 +2,7 @@
 
 package kinuvo.ui.e2e
 
+import kinuvo.protocol.device.DeviceOperations
 import kinuvo.protocol.session.ChatOperations
 import kinuvo.protocol.session.SessionOperations
 import kinuvo.protocol.agent.AgentOperations
@@ -39,7 +40,7 @@ val ChatFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     fun bounds(text: String) = ui.onAllNodes(label(text), useUnmergedTree = true).fetchSemanticsNodes().map { it.boundsInRoot }
                     // The title and the drawer's Session row name it too; the bubble is the one against the right edge.
                     assertTrue(bounds("Hello from Maestro").maxBy { it.right }.bottom <= bounds(REPLY).single().top, "the reply shows below the message")
-                    requestsAtLeast(Api.Connect)
+                    requestsAtLeast(DeviceOperations.Tools)
                     requestsAtLeast(AgentOperations.List)
                     requests(SessionOperations.Create, 1)
                     requests(ChatOperations.Send, 1)

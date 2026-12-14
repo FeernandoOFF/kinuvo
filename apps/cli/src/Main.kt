@@ -11,6 +11,7 @@ import com.github.ajalt.clikt.parameters.options.default
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.types.int
+import kinuvo.client.DirectTransport
 import kinuvo.client.KinuvoClient
 import com.github.ajalt.clikt.core.UsageError
 import com.github.ajalt.clikt.parameters.arguments.argument
@@ -76,9 +77,9 @@ private class Login : CoreSuspendingCliktCommand("login") {
 private suspend fun serve(host: String, port: Int, publicUrl: String? = null, trustedProxy: String? = null, computer: Boolean = false, tailscale: Boolean = false, tailscalePort: Int = 443, behindProxy: Boolean = false, tailcat: Boolean = false) {
     Diagnostics(kinuvoHome(), jvmAppInfo(currentPlatform.displayName)).install("cli")
     serveErrors {
-        serve(ServeOptions(host, port, publicUrl, trustedProxy, tailscale, tailscalePort, behindProxy, tailcat), Tailcat, Tailcat) { server, bind, bound ->
+        serve(ServeOptions(host, port, publicUrl, trustedProxy, tailscale, tailscalePort, behindProxy, tailcat), Tailcat, Tailcat) { server, _, _ ->
             if (!computer) return@serve null
-            CliComputer(server, bind, bound).also {
+            CliComputer(server).also {
                 it.connect()
                 log.info { "Computer use enabled: Server desktop (cua-driver)." }
             }
@@ -103,13 +104,7 @@ private object LocalAccess : ServerAccess {
             val client = connect(local.host, local.port, local.token) ?: error("A Kinuvo server is running (pid ${local.pid}) but isn't reachable at ${local.host}:${local.port}; if it isn't Kinuvo, delete ${LocalServer.file(home)}")
             return client.use(block)
         }
-        val server = JvmServerHost(JvmAgentRuntime(home)).apply { auth.pairable = false }
-        try {
-            val port = server.start("127.0.0.1", 0, schedule = false)
-            return (connect("127.0.0.1", port, server.auth.sessionToken()) ?: error("Couldn't start a local server")).use(block)
-        } finally {
-            server.stop()
-        }
+        return withLocalServer(JvmServerHost(JvmAgentRuntime(home)).apply { auth.pairable = false }, block)
     }
 
     private suspend fun connect(host: String, port: Int, token: String): KinuvoClient? {
@@ -118,6 +113,15 @@ private object LocalAccess : ServerAccess {
     }
 
     private suspend fun <T> KinuvoClient.use(block: suspend (KinuvoClient) -> T): T = try { block(this) } finally { close() }
+}
+
+internal suspend fun <T> withLocalServer(server: JvmServerHost, block: suspend (KinuvoClient) -> T): T {
+    try {
+        server.startRuntime(schedule = false)
+        val client = KinuvoClient("local://kinuvo", "cli", timeZone = TimeZone.getDefault().id,
+            transport = DirectTransport(server.runtime.operations, server.auth.sessionToken(), backgroundScoped = true, clock = server.harness.sources.clock))
+        try { client.connect(); return block(client) } finally { client.dispose() }
+    } finally { server.stop() }
 }
 
 private class TailcatReset : CoreSuspendingCliktCommand("tailcat-reset") {

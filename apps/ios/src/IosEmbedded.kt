@@ -1,5 +1,6 @@
 package dev.kinuvo.ios.embedded
 
+import kinuvo.client.DirectTransport
 import kinuvo.sources.Sources
 import kinuvo.sources.system
 import kinuvo.app.connection.EmbeddedServer
@@ -140,7 +141,7 @@ internal class IosEmbeddedServer(private val model: AppleLanguageModel, private 
 
     override suspend fun endpoint(): Endpoint {
         val local = host()
-        return Endpoint("local://kinuvo", local.token, local::connect)
+        return Endpoint("local://kinuvo", local.token, local::connect, { DirectTransport(local.runtime.operations, local.token) })
     }
 
     private suspend fun host(): EmbeddedServerHost = lock.withLock {

@@ -6,11 +6,13 @@ import de.infix.testBalloon.framework.core.testScope
 
 import kinuvo.testing.harness.TemporaryDirectories
 import com.github.ajalt.clikt.core.CliktError
+import kinuvo.client.DirectTransport
 import kinuvo.client.KinuvoClient
 import kinuvo.plugins.cua.DesktopComputer
 import kinuvo.plugins.cua.Driver
 import kinuvo.server.jvm.JvmAgentRuntime
 import kinuvo.server.jvm.JvmServerHost
+import kinuvo.protocol.agent.AgentOperations
 import kinuvo.protocol.*
 import kinuvo.protocol.computer.*
 import kinuvo.protocol.device.*
@@ -52,15 +54,17 @@ val ComputerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         }
                         override fun close() { closed = true }
                     }
-                    val port = server.start("0.0.0.0", 0, schedule = false)
-                    val desktop = CliComputer(server, "0.0.0.0", port, DesktopComputer { driver })
-                    val bootstrap = KinuvoClient("ws://127.0.0.1:$port/ws", "Bootstrap", server.auth.sessionToken())
+                    server.startRuntime(schedule = false)
+                    assertNull(server.gatewayPort)
+                    val desktop = CliComputer(server, DesktopComputer { driver })
+                    val bootstrap = KinuvoClient("local://kinuvo", "Bootstrap", transport = DirectTransport(server.runtime.operations, server.auth.sessionToken(), backgroundScoped = true))
                     val code = try { bootstrap.connect(); bootstrap.call(DeviceOperations.Pairing, PairingParams(refresh = true, management = true)).code } finally { bootstrap.close() }
-                    val observer = KinuvoClient("ws://127.0.0.1:$port/ws", "Observer", pairingCode = code)
+                    val observer = KinuvoClient("local://kinuvo", "Observer", pairingCode = code, transport = DirectTransport(server.runtime.operations, "", backgroundScoped = true))
                     try {
-                        observer.connect()
+                        assertNotNull(observer.connect().deviceId)
                         assertEquals(emptyList(), observer.call(ComputerOperations.List, Unit))
                         desktop.connect()
+                        assertNull(server.gatewayPort)
                         val computer = observer.call(ComputerOperations.List, Unit).single()
                         assertEquals("Server desktop", computer.name)
                         assertTrue(computer.available)
@@ -93,12 +97,27 @@ val ComputerTest by testSuite(testConfig = TestConfig.testScope(false)) {
             }
         }
 
+        test("temporary local access is authorised without an app gateway listener") {
+            val home = temporaryDirectories.create("kinuvo-cli-local")
+            val server = JvmServerHost(JvmAgentRuntime(Path(home.toString()), plugins = emptyList()))
+            withLocalServer(server) { client ->
+                assertNull(server.gatewayPort)
+                val connected = assertNotNull(client.lastConnect)
+                assertTrue(connected.management)
+                val device = assertNotNull(connected.deviceId)
+                assertEquals(device, server.auth.deviceOf(connected.token))
+                assertTrue(client.call(AgentOperations.List, Unit).isNotEmpty())
+                assertNotNull(client.call(DeviceOperations.Pairing, PairingParams(refresh = true, management = true)))
+                assertNull(server.gatewayPort)
+            }
+        }
+
         test("missing driver does not register a computer") {
             with(it) {
                 val home = temporaryDirectories.create("kinuvo-cli-no-computer").toFile()
                 val server = JvmServerHost(JvmAgentRuntime(Path(home.path), plugins = emptyList()))
                 try {
-                    val error = assertFailsWith<CliktError> { CliComputer(server, "127.0.0.1", 0, DesktopComputer(connect = null)) }
+                    val error = assertFailsWith<CliktError> { CliComputer(server, DesktopComputer(connect = null)) }
                     assertContains(error.message.orEmpty(), "Computer use needs")
                     assertTrue(server.auth.toolDevices().isEmpty())
                 } finally { server.stop(); home.deleteRecursively() }

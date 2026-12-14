@@ -1,5 +1,6 @@
 package kinuvo.ui.e2e
 
+import kinuvo.protocol.device.DeviceOperations
 import kinuvo.protocol.session.ChatOperations
 import kinuvo.protocol.session.SessionOperations
 import de.infix.testBalloon.framework.core.testSuite
@@ -120,7 +121,7 @@ val ToolFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     await("Action was denied")
                     gone("Allow once")
                     screenshot("denied")
-                    requests(Api.Connect, 1)
+                    requests(DeviceOperations.Tools, 1)
                     requests(SessionOperations.Create, 1)
                     requests(ChatOperations.Send, 1)
                     requests(SessionOperations.Subscribe, 1)

@@ -95,8 +95,8 @@ class KinuvoClient(
     dispatcher: CoroutineDispatcher = Dispatchers.Default,
     /** False for a temporary connection that must leave the Device's tool registration to the foreground one. */
     private val registerDeviceTools: Boolean = true,
-    /** Explicit HTTP construction only; shipped callers keep the WebSocket. */
-    private val transport: HttpTransport? = null,
+    /** Explicit stream transport only; shipped callers keep the WebSocket. */
+    private val transport: SdkTransport? = null,
 ) {
     private val http by lazy { httpClient { install(WebSockets) { maxFrameSize = MAX_FRAME_SIZE; pingIntervalMillis = 15_000 } } }
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
@@ -146,7 +146,7 @@ class KinuvoClient(
      * or whatever stopped the first attempt; with [retry], only bad credentials stop it before it first connects.
      */
     suspend fun connect(retry: Boolean = false): ConnectResult {
-        transport?.let { return connectHttp(it, retry) }
+        transport?.let { return connectTransport(it, retry) }
         val first = CompletableDeferred<ConnectResult>()
         loop = scope.launch {
             var backoff = ReconnectBackoff.step
@@ -270,6 +270,12 @@ class KinuvoClient(
         scope.launch { runCatching { session?.close() } }.invokeOnCompletion { scope.cancel(); if (connection == null && transport == null) http.close() }
     }
 
+    suspend fun dispose() {
+        close()
+        transport?.dispose()
+        loop?.cancelAndJoin()
+    }
+
     private suspend fun <P, R> dispatchRequest(method: RequestType<P, R>, params: P): R =
         if (method == Api.Connect) exchange(method, params) else {
             check(registerDeviceTools || method != DeviceOperations.Tools) { "This client does not register Device tools" }
@@ -323,7 +329,7 @@ class KinuvoClient(
         return ProtocolJson.decodeFromJsonElement(method.result, response.payload)
     }
 
-    private suspend fun connectHttp(transport: HttpTransport, retry: Boolean): ConnectResult {
+    private suspend fun connectTransport(transport: SdkTransport, retry: Boolean): ConnectResult {
         check(loop?.isActive != true) { "Client is already connecting" }
         val first = CompletableDeferred<ConnectResult>()
         var connected = CompletableDeferred<Unit>()
@@ -385,7 +391,7 @@ class KinuvoClient(
         catch (e: CancellationException) { job.cancel(); throw e }
     }
 
-    private suspend fun answerDeviceCall(transport: HttpTransport, received: StreamOpening, call: DeviceCall) {
+    private suspend fun answerDeviceCall(transport: SdkTransport, received: StreamOpening, call: DeviceCall) {
         withTimeoutOrNull(transport.remaining(call).coerceAtLeast(0)) {
             val answer = try {
                 val payload = when (call.operation) {

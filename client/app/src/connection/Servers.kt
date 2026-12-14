@@ -2,6 +2,7 @@ package kinuvo.app.connection
 
 
 import kinuvo.app.agent.*
+import kinuvo.client.SdkTransport
 import kinuvo.protocol.FrameConnection
 import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.device.Links
@@ -38,7 +39,8 @@ sealed interface Server {
 enum class RemoteTransport { Url, Tailcat }
 
 /** Where a client connects; a null [token] means pairing with a code. */
-data class Endpoint(val url: String, val token: String?, val connection: (suspend () -> FrameConnection)? = null)
+data class Endpoint(val url: String, val token: String?, val connection: (suspend () -> FrameConnection)? = null,
+                    val transport: (() -> SdkTransport)? = null)
 
 /** Pairing choices: reachable base URLs, best first, and an optional secret [tailcatLink]. */
 data class PairingInfo(val code: String, val expiresAt: Instant, val bases: List<String>, val management: Boolean = false, val tailcatLink: String? = null) {
@@ -109,6 +111,8 @@ class Servers(
     private val credentials: DeviceCredentials,
     private val transport: (suspend (url: String) -> FrameConnection)? = null,
     private val tailcat: TailcatForwarder = UnsupportedTailcatForwarder,
+    private val sdkTransport: ((url: String) -> SdkTransport)? = null,
+    private val directEmbedded: Boolean = false,
 ) {
     private val forwards = SharedTailcatForwarder(tailcat)
     private val remotes = ListSerializer(Server.Remote.serializer())
@@ -154,8 +158,10 @@ class Servers(
 
     suspend fun endpoint(server: Server): Endpoint = when (server) {
         is Server.Remote -> Endpoint(server.url, server.token, transport?.let { connect -> { connect(server.url) } }
-            ?: if (server.transport == RemoteTransport.Tailcat) ({ tailcatConnection(requireNotNull(server.tailcatLink) { "Tailcat link missing; pair again" }, forwards) }) else null)
-        Server.Embedded -> requireNotNull(embedded) { "No embedded server on this device" }.endpoint()
+            ?: if (server.transport == RemoteTransport.Tailcat) ({ tailcatConnection(requireNotNull(server.tailcatLink) { "Tailcat link missing; pair again" }, forwards) }) else null, transport = sdkTransport?.let { create -> { create(server.url) } })
+        Server.Embedded -> requireNotNull(embedded) { "No embedded server on this device" }.endpoint().let {
+            if (directEmbedded) it else it.copy(transport = null)
+        }
     }
 
     /**
