@@ -30,6 +30,7 @@ import kinuvo.protocol.agent.AgentRef
 import kinuvo.protocol.operation.Capability
 import kinuvo.protocol.operation.Catalog
 import kinuvo.protocol.runtime.Credential
+import kinuvo.protocol.runtime.Attachment
 import kinuvo.protocol.runtime.OperationRuntime
 import kinuvo.protocol.runtime.Outcome
 import kinuvo.protocol.runtime.ViewUpdate
@@ -45,7 +46,9 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -85,11 +88,11 @@ private suspend fun WatchedView<SessionPage>.holds(vararg sessions: SessionInfo)
     state.first { page -> page != null && sessions.all { s -> page.sessions.any { it.id == s.id } } }
 }
 
-private suspend fun gatewayTest(limits: StreamLimits = StreamLimits(), home: Path? = null, block: suspend Harness.() -> Unit) {
+private suspend fun gatewayTest(limits: StreamLimits = StreamLimits(), home: Path? = null, runtime: (OperationRuntime) -> OperationRuntime = { it }, block: suspend Harness.() -> Unit) {
     val scope = CoroutineScope(currentCoroutineContext() + SupervisorJob(currentCoroutineContext()[Job]))
     val http = HttpClient(ClientCIO)
     val server = TestServer.start(home = home)
-    val harness = Harness(http, server, scope, HttpGateway(server.runtime.operations, scope, limits, clock = fixedSources().clock))
+    val harness = Harness(http, server, scope, HttpGateway(runtime(server.runtime.operations), scope, limits, clock = fixedSources().clock))
     val listener = embeddedServer(CIO, port = 0, host = "127.0.0.1") { routing { httpGateway { harness.gateway } } }.startSuspend()
     try {
         harness.url = "http://127.0.0.1:${listener.engine.resolvedConnectors().first().port}"
@@ -105,6 +108,8 @@ private suspend fun gatewayTest(limits: StreamLimits = StreamLimits(), home: Pat
 /** A Server whose first opening of a view sends a delta off its revision. */
 private class GappedRuntime(private val session: SessionInfo) : OperationRuntime {
     private var openings = 0
+    val detached = CompletableDeferred<Unit>()
+    override suspend fun attach(credential: Credential, stream: String) = Attachment { detached.complete(Unit) }
     override val epoch = "e1"
     override val catalog get() = Catalog.descriptors
     override suspend fun capabilities(credential: Credential) = setOf(Capability.Device)
@@ -123,7 +128,8 @@ private class GappedRuntime(private val session: SessionInfo) : OperationRuntime
 val HttpGatewayTest by testSuite(testConfig = TestConfig.testScope(false)) {
     test("a delta off its view's revision starts a new stream that resets the view") {
         val scope = CoroutineScope(currentCoroutineContext() + SupervisorJob(currentCoroutineContext()[Job]))
-        val gateway = HttpGateway(GappedRuntime(SessionInfo(SessionId("s1"), Default, "Lost")), scope, clock = fixedSources().clock)
+        val runtime = GappedRuntime(SessionInfo(SessionId("s1"), Default, "Lost"))
+        val gateway = HttpGateway(runtime, scope, StreamLimits(heartbeat = 100.milliseconds), clock = fixedSources().clock)
         val listener = embeddedServer(CIO, port = 0, host = "127.0.0.1") { routing { httpGateway { gateway } } }.startSuspend()
         val http = HttpClient(ClientCIO)
         try {
@@ -131,6 +137,7 @@ val HttpGatewayTest by testSuite(testConfig = TestConfig.testScope(false)) {
             val sessions = transport.watch(SessionOperations.Sessions, SessionListParams(Default), SessionPage::apply)
             assertEquals(StreamEnd.Gap, within { transport.connect() })
             val gapped = transport.stream.value!!
+            within { runtime.detached.await() }
             val stream = scope.async { transport.connect() }
             within { sessions.resets.first { it == 1 } }
             val reopened = transport.stream.value!!
@@ -229,13 +236,22 @@ val HttpGatewayTest by testSuite(testConfig = TestConfig.testScope(false)) {
     }
 
     test("a connection further behind than the buffer starts over with a reset") {
-        gatewayTest(StreamLimits(buffer = 2)) {
+        val detached = CompletableDeferred<Unit>()
+        gatewayTest(StreamLimits(buffer = 2, heartbeat = 100.milliseconds), runtime = { original ->
+            object : OperationRuntime by original {
+                override suspend fun attach(credential: Credential, stream: String): Attachment {
+                    val attachment = original.attach(credential, stream)
+                    return Attachment { attachment.detach(); detached.complete(Unit) }
+                }
+            }
+        }) {
             val transport = transport(server.pairDevice())
             val sessions = transport.watch(SessionOperations.Sessions, SessionListParams(Default), SessionPage::apply)
             var stream = stream(transport)
             within { sessions.state.first { it != null } }
             val opened = transport.stream.value!!
             stream.cancelAndJoin()
+            within { detached.await() }
             val missed = List(3) { created(transport) }
             buffered(transport, 4)
             stream = stream(transport)

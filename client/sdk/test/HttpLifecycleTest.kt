@@ -203,6 +203,49 @@ val HttpLifecycleTest by testSuite(testConfig = TestConfig.testScope(true)) {
         }
     }
 
+    test("an attached predecessor conflict retries through the connection owner") {
+        with(testScope) {
+            val requests = Channel<HttpRequestData>(Channel.UNLIMITED)
+            val bodies = Channel<ByteChannel>(Channel.UNLIMITED)
+            var attempts = 0
+            val http = HttpClient(MockEngine) {
+                engine {
+                    dispatcher = StandardTestDispatcher(testScheduler)
+                    addHandler { request ->
+                        requests.send(request)
+                        if (++attempts == 2) respond("{\"code\":\"conflict\",\"message\":\"The predecessor is still attached\"}", HttpStatusCode.Conflict)
+                        else ByteChannel(autoFlush = true).let { body ->
+                            bodies.send(body)
+                            respond(body, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "text/event-stream"))
+                        }
+                    }
+                }
+                install(HttpRequestRetry) { retryOnServerErrors(maxRetries = 5) }
+            }
+            val transport = HttpTransport("https://example.test", "token", http, reconnectDelay = { 1.seconds })
+            val owner = launch { transport.run() }
+            try {
+                bodies.receive().writeStringUtf8("event: kinuvo:stream\ndata: {\"stream\":\"old\",\"epoch\":\"e\",\"resumed\":false}\n\n")
+                runCurrent()
+                requests.receive()
+                transport.setActive(false); runCurrent()
+                transport.setActive(true); runCurrent()
+                assertEquals("old", requests.receive().headers[StreamEvents.ReplaceHeader])
+                assertEquals(2, attempts)
+                assertNull(transport.connectedStream.value)
+                advanceTimeBy(1.seconds); runCurrent()
+                assertEquals(3, attempts)
+                val retry = requests.receive()
+                assertEquals("old", retry.headers[StreamEvents.ReplaceHeader])
+                assertNull(retry.headers[HttpHeaders.LastEventID])
+                bodies.receive().writeStringUtf8("event: kinuvo:stream\ndata: {\"stream\":\"new\",\"epoch\":\"e\",\"resumed\":false}\n\n")
+                runCurrent()
+                assertEquals("new", transport.connectedStream.value)
+                assertEquals(StreamReset.Background, transport.opening.value?.reason)
+            } finally { owner.cancelAndJoin(); transport.dispose(); http.close() }
+        }
+    }
+
     test("watch ids survive reconnect and releasing a watch never reuses its id") {
         with(testScope) {
             val f = HttpFixture(this)

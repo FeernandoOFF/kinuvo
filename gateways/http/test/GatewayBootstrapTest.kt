@@ -29,6 +29,7 @@ import kinuvo.protocol.connection.ConnectionDescription
 import kinuvo.protocol.execution.ExposureGrant
 import kinuvo.protocol.operation.Capability
 import kinuvo.protocol.operation.Catalog
+import kinuvo.protocol.runtime.Attachment
 import kinuvo.protocol.runtime.StreamEvents
 import kinuvo.protocol.runtime.Credential
 import kinuvo.protocol.runtime.OperationRuntime
@@ -68,8 +69,18 @@ val GatewayBootstrapTest by testSuite(testConfig = TestConfig.testScope(false)) 
     for (linked in listOf(false, true)) test("${if (linked) "grant" else "Device"} revocation during stream opening closes immediately") {
         val opening = CompletableDeferred<String>()
         val release = CompletableDeferred<Unit>()
+        val detaching = CompletableDeferred<Unit>()
+        val detached = CompletableDeferred<Unit>()
         gateway(runtime = { original ->
             object : OperationRuntime by original {
+                override suspend fun attach(credential: Credential, stream: String): Attachment {
+                    val attachment = original.attach(credential, stream)
+                    return Attachment {
+                        detaching.complete(Unit)
+                        detached.await()
+                        attachment.detach()
+                    }
+                }
                 override suspend fun events(names: Set<String>, credential: Credential, stream: String) =
                     original.events(names, credential, stream).also {
                         opening.complete(stream)
@@ -83,7 +94,11 @@ val GatewayBootstrapTest by testSuite(testConfig = TestConfig.testScope(false)) 
             try {
                 if (linked) server.runtime.remoteLinks.revoke("friend") else server.auth.revoke(requireNotNull(server.auth.deviceOf(token)))
             } finally { release.complete(Unit) }
-            assertEquals(WireErrorCode.Unauthenticated, ProtocolJson.decodeFromString(WireError.serializer(), stream.next(StreamEvents.Closed).data).code)
+            try {
+                assertEquals(WireErrorCode.Unauthenticated, ProtocolJson.decodeFromString(WireError.serializer(), stream.next(StreamEvents.Closed).data).code)
+                within { detaching.await() }
+                assertNotNull(gateway.streams[id], "closing streams retain their identity until attachment cleanup finishes")
+            } finally { detached.complete(Unit) }
             within { stream.job.join() }
             assertNull(gateway.streams[id])
         }

@@ -11,6 +11,7 @@ import io.ktor.client.plugins.sse.SSE
 import io.ktor.client.plugins.sse.SSEClientException
 import io.ktor.http.HttpStatusCode
 import io.ktor.client.plugins.sse.sse
+import io.ktor.client.request.get
 import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.header
 import io.ktor.client.request.parameter
@@ -122,7 +123,7 @@ val GatewayDevicesTest by testSuite(testConfig = TestConfig.testScope(false)) {
     }
 
     test("background replacement releases all four retained watches and control before rebuilding") {
-        gateway(StreamLimits(retention = 3600.seconds)) {
+        gateway(StreamLimits(retention = 3600.seconds, heartbeat = 100.milliseconds)) {
             val token = server.pairDevice("viewer")
             val source = server.client("source", deviceTools = { setOf(DeviceToolKind.Computer) },
                 computer = { ComputerResult(DeviceToolStatus.Ready, screen = ComputerScreen("capture", 10, 10, screenshot = "image")) })
@@ -170,8 +171,8 @@ val GatewayDevicesTest by testSuite(testConfig = TestConfig.testScope(false)) {
         }
     }
 
-    test("stream replacement only retires a stream owned by the same credential") {
-        gateway {
+    test("stream replacement only retires a detached stream owned by the same credential") {
+        gateway(StreamLimits(heartbeat = 100.milliseconds)) {
             val a = server.pairDevice("a")
             val b = server.pairDevice("b")
             val original = stream(a)
@@ -180,6 +181,16 @@ val GatewayDevicesTest by testSuite(testConfig = TestConfig.testScope(false)) {
             foreign.opened()
             assertTrue(gateway.streams[old] != null)
             assertEquals(null, presence(a, old, true, null), "the foreign replacement left the stream attached")
+            val refused = http.get("$url/events") { bearerAuth(a); header(StreamEvents.ReplaceHeader, old) }
+            assertEquals(HttpStatusCode.Conflict, refused.status)
+            val invalidResume = http.get("$url/events") { bearerAuth(a); header(HttpHeaders.LastEventID, "$old:1") }
+            assertEquals(HttpStatusCode.Conflict, invalidResume.status, "an invalid replay cursor cannot retire an attached stream either")
+            assertEquals(null, presence(a, old, true, null), "another instance cannot replace an attached stream")
+            assertTrue(original.job.isActive)
+            val watcher = stream(b, Api.DevicesChanged.name)
+            watcher.opened()
+            original.job.cancelAndJoin()
+            until(watcher) { !paired(b).single { it.name == "a" }.connected }
             val replacement = RawStream(scope, http, url, a, emptyList(), replace = old)
             assertTrue(replacement.opened().stream != old)
             assertEquals(null, gateway.streams[old])
@@ -296,11 +307,14 @@ val GatewayDevicesTest by testSuite(testConfig = TestConfig.testScope(false)) {
     }
 
     test("a dropped connection replays the events it missed, and another set of families starts over") {
-        gateway {
+        gateway(StreamLimits(heartbeat = 100.milliseconds)) {
             val manager = server.pairDevice("manager")
+            val watcher = stream(server.pairDevice("observer"), Api.DevicesChanged.name)
+            watcher.opened()
             val first = stream(manager, Api.SessionChanged.name)
             val opened = first.opened()
             first.job.cancelAndJoin()
+            until(watcher) { !paired(manager).single { it.current }.connected }
             transport(manager).call(SessionOperations.Create, AgentRef(Default))
             within { gateway.streams[opened.stream]!!.sequence.first { it >= 1 } }
 
@@ -310,6 +324,7 @@ val GatewayDevicesTest by testSuite(testConfig = TestConfig.testScope(false)) {
             assertEquals("${opened.stream}:1", replayed.id)
             assertEquals(Api.SessionChanged.name, ProtocolJson.decodeFromString(ServerEvent.serializer(), replayed.data).name)
             resumed.job.cancelAndJoin()
+            until(watcher) { !paired(manager).single { it.current }.connected }
 
             val other = stream(manager, Api.SessionChanged.name, Api.AgentsChanged.name, last = "${opened.stream}:1")
             val reopened = other.opened()
@@ -318,11 +333,14 @@ val GatewayDevicesTest by testSuite(testConfig = TestConfig.testScope(false)) {
     }
 
     test("a connection further behind than the buffer starts a new stream") {
-        gateway(StreamLimits(buffer = 2)) {
+        gateway(StreamLimits(buffer = 2, heartbeat = 100.milliseconds)) {
             val manager = server.pairDevice("manager")
+            val watcher = stream(server.pairDevice("observer"), Api.DevicesChanged.name)
+            watcher.opened()
             val first = stream(manager, Api.SessionChanged.name)
             val opened = first.opened()
             first.job.cancelAndJoin()
+            until(watcher) { !paired(manager).single { it.current }.connected }
             repeat(3) { transport(manager).call(SessionOperations.Create, AgentRef(Default)) }
             within { gateway.streams[opened.stream]!!.sequence.first { it >= 3 } }
             val reopened = stream(manager, Api.SessionChanged.name, last = "${opened.stream}:0").opened()

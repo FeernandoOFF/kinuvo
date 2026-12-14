@@ -237,7 +237,11 @@ fun Route.httpGateway(admit: suspend ApplicationCall.() -> Boolean = { true },
         }.orEmpty()
         val permit = gateway.admission.stream(credential) ?: return@get call.fail(Overloaded)
         try {
-            val connection = gateway.streams.attach(credential, views, StreamPosition.parse(call.request.header(HttpHeaders.LastEventID)), events, call.request.header(StreamEvents.ReplaceHeader))
+            val connection = try {
+                gateway.streams.attach(credential, views, StreamPosition.parse(call.request.header(HttpHeaders.LastEventID)), events, call.request.header(StreamEvents.ReplaceHeader))
+            } catch (_: AttachedStream) {
+                return@get call.fail(WireError(WireErrorCode.Conflict, "The predecessor is still attached"))
+            }
                 ?: return@get call.fail(if (gateway.runtime.capabilities(credential) == null) Unauthenticated else Overloaded)
             try {
                 call.response.header(HttpHeaders.CacheControl, "no-store")

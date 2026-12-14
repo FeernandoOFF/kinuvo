@@ -6,6 +6,7 @@ package kinuvo.gateways.http
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
 import de.infix.testBalloon.framework.core.testSuite
+import io.ktor.client.request.get
 import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.header
 import io.ktor.client.request.post
@@ -103,9 +104,25 @@ val GatewayScreensTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     ProtocolJson.decodeFromJsonElement(ScreenFrame.serializer(), event.payload)
                 }
                 assertEquals(watch.id, frame.subscription)
+                val control = a.call(ScreenOperations.Control, ScreenControlRequest(ref, 0, take = true))
                 val live = a.call(VoiceOperations.CallStart, LiveCallParams(Default, session.id, "offer"))
                 a.call(VoiceOperations.CallPeer, LivePeerParams(live.callId, LivePeerState.Connecting))
                 within { call.running.await() }
+                val refused = http.get("$url/events") {
+                    bearerAuth(token)
+                    header(StreamEvents.ReplaceHeader, opened.opened.stream)
+                }
+                assertEquals(HttpStatusCode.Conflict, refused.status, "another instance cannot retire this attached stream")
+                assertTrue(connection.isActive)
+                assertEquals(control, a.call(ScreenOperations.List, null).single { it.ref == ref }.control)
+                assertFalse(call.disposed.isCompleted)
+                a.call(ScreenOperations.Ack, ScreenFrameAck(frame.subscription, frame.epoch, frame.sequence))
+                val retainedFrame = within {
+                    var event: ServerEvent
+                    do { event = events.receive() } while (event.name != Api.ScreenFrame.name)
+                    ProtocolJson.decodeFromJsonElement(ScreenFrame.serializer(), event.payload)
+                }
+                assertEquals(watch.id, retainedFrame.subscription, "the original watch still delivers frames")
                 connection.cancelAndJoin()
                 until(observing) { !paired(token).single { it.current }.connected }
                 val b = stream(token)
@@ -125,7 +142,7 @@ val GatewayScreensTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         if (event.name == VoiceOperations.CallUpdate.name && event.payload.toString().contains("buffered while detached")) break
                     }
                 }
-                a.call(ScreenOperations.Ack, ScreenFrameAck(frame.subscription, frame.epoch, frame.sequence))
+                a.call(ScreenOperations.Ack, ScreenFrameAck(retainedFrame.subscription, retainedFrame.epoch, retainedFrame.sequence))
                 a.call(VoiceOperations.CallPause, LiveCallRef(live.callId))
                 within { call.paused.await() }
                 assertFalse(call.disposed.isCompleted)
