@@ -9,6 +9,11 @@ import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.plugins.HttpRequestRetry
+import io.ktor.client.plugins.cookies.HttpCookies
+import io.ktor.client.plugins.cookies.AcceptAllCookiesStorage
+import io.ktor.client.engine.mock.toByteArray
+import io.ktor.http.Cookie
+import io.ktor.http.Url
 import io.ktor.client.request.HttpRequestData
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
@@ -17,6 +22,9 @@ import io.ktor.utils.io.ByteChannel
 import io.ktor.utils.io.writeStringUtf8
 import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.connection.BootstrapResult
+import kinuvo.protocol.connection.BootstrapParams
+import kinuvo.protocol.connection.ConnectParams
+import kinuvo.protocol.connection.CatalogVersion
 import kinuvo.protocol.connection.ConnectionDescription
 import kinuvo.protocol.capability.ServerCapabilities
 import kinuvo.protocol.device.DeviceError
@@ -26,6 +34,7 @@ import kotlinx.serialization.builtins.serializer
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.agent.AgentRef
 import kinuvo.protocol.runtime.StreamEvents
+import kinuvo.protocol.runtime.BrowserAuth
 import kinuvo.protocol.session.SessionListParams
 import kinuvo.protocol.session.SessionOperations
 import kinuvo.protocol.session.SessionPage
@@ -353,6 +362,149 @@ val HttpLifecycleTest by testSuite(testConfig = TestConfig.testScope(true)) {
                 runCurrent()
                 assertEquals(StreamReset.Background, client.streamOpenings?.value?.reason)
             } finally { client.close(); transport.dispose(); http.close(); runCurrent() }
+        }
+    }
+
+    for (paired in listOf(false, true)) test("browser HTTP ${if (paired) "reconnects with a cookie" else "pairs"} and rotates its cookie") {
+        with(testScope) {
+            val description = ConnectionDescription(operations = emptyList(), events = emptyList(), granted = emptySet(),
+                serverName = "Browser", capabilities = ServerCapabilities("browser"))
+            val bodies = Channel<ByteChannel>(Channel.UNLIMITED)
+            val paths = mutableListOf<String>()
+            val tokens = mutableListOf<String>()
+            var cookie = if (paired) "existing" else null
+            val cookies = AcceptAllCookiesStorage()
+            if (paired) cookies.addCookie(Url("https://example.test"), Cookie(BrowserAuth.Cookie, "existing", path = "/", secure = true))
+            val http = HttpClient(MockEngine) {
+                install(HttpCookies) { storage = cookies }
+                engine {
+                    dispatcher = StandardTestDispatcher(testScheduler)
+                    addHandler { request ->
+                        paths += request.url.encodedPath
+                        assertNull(request.headers[HttpHeaders.Authorization])
+                        assertEquals(BrowserAuth.ClientVersion, request.headers[BrowserAuth.ClientHeader])
+                        assertEquals(cookie?.let { "${BrowserAuth.Cookie}=$it" }, request.headers[HttpHeaders.Cookie])
+                        when (request.url.encodedPath) {
+                            "/auth/session" -> {
+                                val params = ProtocolJson.decodeFromString(ConnectParams.serializer(), request.body.toByteArray().decodeToString())
+                                assertNull(params.token)
+                                assertEquals(if (paired || paths.size > 1) null else "pair", params.pairingCode)
+                                cookie = cookie ?: "paired"
+                                respond("", HttpStatusCode.NoContent, headersOf(HttpHeaders.SetCookie,
+                                    "${BrowserAuth.Cookie}=$cookie; Path=/; Secure; HttpOnly; SameSite=Strict"))
+                            }
+                            "/catalog" -> {
+                                assertEquals(CatalogVersion.Current.toString(), request.headers[CatalogVersion.Header])
+                                respond(ProtocolJson.encodeToString(ConnectionDescription.serializer(), description))
+                            }
+                            "/events" -> {
+                                val body = ByteChannel(autoFlush = true)
+                                bodies.send(body)
+                                respond(body, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "text/event-stream"))
+                            }
+                            "/auth/rotate" -> {
+                                cookie = "rotated"
+                                respond("", HttpStatusCode.NoContent, headersOf(HttpHeaders.SetCookie,
+                                    "${BrowserAuth.Cookie}=$cookie; Path=/; Secure; HttpOnly; SameSite=Strict"))
+                            }
+                            "/operations/device.tools", "/operations/client.presence" -> respond("{}")
+                            else -> error("Unexpected request: ${request.url.encodedPath}")
+                        }
+                    }
+                }
+            }
+            val transport = HttpTransport("https://example.test", if (paired) "browser-session" else "", http, browserSession = true)
+            val client = KinuvoClient("wss://example.test/ws", "Browser", token = if (paired) "browser-session" else null,
+                pairingCode = "pair", onToken = { tokens += it }, transport = transport, dispatcher = StandardTestDispatcher(testScheduler))
+            try {
+                val connecting = async { client.connect() }
+                bodies.receive().writeStringUtf8("event: kinuvo:stream\ndata: {\"stream\":\"s\",\"epoch\":\"e\",\"resumed\":false}\n\n")
+                assertEquals("browser-session", connecting.await().token)
+                assertEquals(listOf("/auth/session", "/catalog", "/events"), paths.take(3))
+                client.rotateToken()
+                bodies.receive().writeStringUtf8("event: kinuvo:stream\ndata: {\"stream\":\"new\",\"epoch\":\"e\",\"resumed\":false}\n\n")
+                runCurrent()
+                assertEquals(StreamReset.Credential, client.streamOpenings?.value?.reason)
+                assertEquals(listOf("browser-session", "browser-session"), tokens)
+                assertEquals("browser-session", client.lastConnect?.token)
+                assertEquals("rotated", cookie)
+                assertEquals("browser-session", transport.bootstrap(BootstrapParams("Browser", "stale")).token)
+            } finally { client.close(); transport.dispose(); http.close(); runCurrent() }
+        }
+    }
+
+    test("native HTTP rotation replaces the bearer credential") {
+        with(testScope) {
+            val requests = mutableListOf<HttpRequestData>()
+            val http = HttpClient(MockEngine { request ->
+                requests += request
+                if (request.url.encodedPath == "/operations/device.rotateToken") respond("\"replacement\"")
+                else respond(ProtocolJson.encodeToString(ConnectionDescription.serializer(), ConnectionDescription(
+                    operations = emptyList(), events = emptyList(), granted = emptySet(), serverName = "Native", capabilities = ServerCapabilities("native"))))
+            })
+            val transport = HttpTransport("https://example.test", "original", http)
+            try {
+                assertEquals("replacement", transport.rotateToken())
+                transport.discover()
+                assertEquals(listOf("Bearer original", "Bearer replacement"), requests.map { it.headers[HttpHeaders.Authorization] })
+            } finally { transport.dispose(); http.close() }
+        }
+    }
+
+    for (stage in listOf("bootstrap", "stream")) for (retry in listOf(false, true)) {
+        test("HTTP connect retry=$retry controls initial $stage failures") {
+            with(testScope) {
+                var failures = 0
+                val bodies = Channel<ByteChannel>(Channel.UNLIMITED)
+                val http = HttpClient(MockEngine) {
+                    install(HttpRequestRetry) { retryOnServerErrors(maxRetries = 5) }
+                    engine {
+                        dispatcher = StandardTestDispatcher(testScheduler)
+                        addHandler { request ->
+                            val path = request.url.encodedPath
+                            if (path == if (stage == "bootstrap") "/auth/device" else "/events") {
+                                failures++
+                                if (failures <= 2) return@addHandler respond("offline", HttpStatusCode.ServiceUnavailable)
+                            }
+                            when (path) {
+                                "/auth/device" -> respond(ProtocolJson.encodeToString(BootstrapResult.serializer(), BootstrapResult("fresh",
+                                    ConnectionDescription(operations = emptyList(), events = emptyList(), granted = emptySet(),
+                                        serverName = "Retry", capabilities = ServerCapabilities("retry")))))
+                                "/events" -> {
+                                    val body = ByteChannel(autoFlush = true)
+                                    bodies.send(body)
+                                    respond(body, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "text/event-stream"))
+                                }
+                                else -> respond("{}")
+                            }
+                        }
+                    }
+                }
+                val transport = HttpTransport("https://example.test", "initial", http, reconnectDelay = { 1.seconds })
+                val client = KinuvoClient("wss://example.test/ws", "Device", token = "initial", transport = transport,
+                    dispatcher = StandardTestDispatcher(testScheduler))
+                try {
+                    val connecting = async { runCatching { client.connect(retry) } }
+                    runCurrent()
+                    assertEquals(1, failures)
+                    if (retry) {
+                        assertFalse(connecting.isCompleted)
+                        advanceTimeBy(999); runCurrent(); assertEquals(1, failures)
+                        advanceTimeBy(1); runCurrent(); assertEquals(2, failures)
+                        assertFalse(connecting.isCompleted)
+                        advanceTimeBy(1_000); runCurrent(); assertEquals(3, failures)
+                        val body = bodies.receive()
+                        body.writeStringUtf8("event: kinuvo:stream\ndata: {\"stream\":\"s\",\"epoch\":\"e\",\"resumed\":false}\n\n")
+                        assertEquals("Retry", connecting.await().getOrThrow().serverName)
+                        body.close()
+                        runCurrent(); advanceTimeBy(1_000); runCurrent()
+                        assertTrue(bodies.tryReceive().isSuccess)
+                    } else {
+                        assertTrue(connecting.await().isFailure)
+                        advanceTimeBy(10_000); runCurrent(); assertEquals(1, failures)
+                    }
+                } finally { client.close(); transport.dispose(); http.close(); runCurrent() }
+            }
         }
     }
 

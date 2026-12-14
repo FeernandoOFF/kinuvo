@@ -23,6 +23,9 @@ import kinuvo.protocol.connection.BootstrapParams
 import kinuvo.protocol.connection.BootstrapResult
 import kinuvo.protocol.connection.CatalogVersion
 import kinuvo.protocol.connection.ConnectionDescription
+import kinuvo.protocol.connection.ConnectParams
+import kinuvo.protocol.connection.ProtocolRange
+import kinuvo.protocol.device.DeviceOperations
 import kinuvo.protocol.operation.Retry
 import kinuvo.protocol.operation.Unary
 import kinuvo.protocol.operation.View
@@ -92,6 +95,7 @@ class HttpTransport(
     private val queueCapacity: Int = 256,
     private val reconnectDelay: (Int) -> Duration = { attempt -> reconnectWait(500.milliseconds * (1 shl attempt.coerceAtMost(5))) },
     private val backgroundScoped: Boolean = false,
+    private val browserSession: Boolean = usesBrowserSession,
 ) {
     // Override even a retry plugin installed by the caller: this instance owns reconnects, and never retries POSTs.
     private val http = http.config { install(HttpRequestRetry) { noRetry() } }
@@ -116,8 +120,14 @@ class HttpTransport(
 
     suspend fun bootstrap(params: BootstrapParams): BootstrapResult {
         checkOpen()
+        if (browserSession) {
+            exchangeBrowserSession(ConnectParams(params.device, credential.takeUnless { it.isEmpty() || it == "browser-session" },
+                params.pairingCode.takeIf { credential.isEmpty() }, params.timeZone))
+            replaceCredential("browser-session")
+            return BootstrapResult("browser-session", discover())
+        }
         val response = http.post("${root()}/auth/device") {
-            if (credential.isNotEmpty()) gatewayAuth(baseUrl, credential)
+            if (credential.isNotEmpty()) gatewayAuth(baseUrl, credential, browserSession)
             contentType(ContentType.Application.Json)
             setBody(ProtocolJson.encodeToString(BootstrapParams.serializer(), if (credential.isEmpty()) params else params.copy(pairingCode = null)))
         }
@@ -131,10 +141,33 @@ class HttpTransport(
     suspend fun discover(): ConnectionDescription {
         checkOpen()
         val response = http.get("${root()}/catalog") {
-            gatewayAuth(baseUrl, credential)
+            gatewayAuth(baseUrl, credential, browserSession)
             header(CatalogVersion.Header, CatalogVersion.Current)
         }
+        if (response.status.value in listOf(401, 403)) throw AuthException(response.error().message)
         return ProtocolJson.decodeFromString(ConnectionDescription.serializer(), response.success()).also(::negotiate)
+    }
+
+    suspend fun rotateToken(): String {
+        checkOpen()
+        if (browserSession) {
+            exchangeBrowserSession(ConnectParams(""), rotate = true)
+            lock.withLock { invalidate(StreamReset.Credential) }
+            return "browser-session"
+        }
+        return call(DeviceOperations.RotateToken, Unit).also { replaceCredential(it) }
+    }
+
+    private suspend fun exchangeBrowserSession(params: ConnectParams, rotate: Boolean = false) {
+        val response = http.post("${root()}/auth/${if (rotate) "rotate" else "session"}") {
+            gatewayAuth(baseUrl, credential, browserSession)
+            contentType(ContentType.Application.Json)
+            setBody(ProtocolJson.encodeToString(ConnectParams.serializer(), params))
+        }
+        if (response.status == HttpStatusCode.Conflict) throw ProtocolMismatchException(
+            runCatching { ProtocolJson.decodeFromString(ProtocolRange.serializer(), response.bodyAsText()) }.getOrNull())
+        if (response.status.value in listOf(401, 403)) throw AuthException("Invalid or expired browser session; pair this Device again")
+        response.success()
     }
 
     private fun negotiate(description: ConnectionDescription) {
@@ -155,7 +188,7 @@ class HttpTransport(
         val instance = connectedStream.value
         try {
             val response = http.post("${root()}/operations/${method.name}") {
-                gatewayAuth(baseUrl, credential)
+                gatewayAuth(baseUrl, credential, browserSession)
                 instance?.let { header(StreamEvents.StreamHeader, it) }
                 header(StreamEvents.RequestHeader, requestId)
                 if (keyed) header(IdempotencyKeyHeader, idempotencyKey ?: requestId)
@@ -175,7 +208,7 @@ class HttpTransport(
         checkOpen()
         val id = connectedStream.value ?: throw DisconnectedException()
         http.post("${root()}/device-calls/${call.id}") {
-            gatewayAuth(baseUrl, credential)
+            gatewayAuth(baseUrl, credential, browserSession)
             header(StreamEvents.StreamHeader, id)
             contentType(ContentType.Application.Json)
             setBody(ProtocolJson.encodeToString(DeviceCallAnswer.serializer(), answer))
@@ -220,7 +253,20 @@ class HttpTransport(
         onOpened: suspend (StreamOpening) -> Unit = {},
         onDeviceCall: suspend (DeviceCall) -> Unit = {},
         onEnded: suspend (StreamEnd) -> Unit = {},
+        retry: Boolean = true,
+        initialize: suspend () -> Unit = {},
     ) = owned {
+        var tries = 0
+        while (true) {
+            try { initialize(); break }
+            catch (e: CancellationException) { throw e }
+            catch (e: AuthException) { throw e }
+            catch (e: Exception) {
+                if (!retry) throw e
+                delay(if (e is ProtocolMismatchException) IncompatibleRetry else reconnectDelay(tries++))
+            }
+        }
+        var established = false
         lifecycle.map { Triple(it.closed, it.active || backgroundScoped || it.leases.isNotEmpty(), it.version) }.distinctUntilChanged().collectLatest { (closed, connected) ->
             if (closed) return@collectLatest
             if (!connected) {
@@ -229,9 +275,15 @@ class HttpTransport(
             }
             var tries = 0
             while (true) {
-                val end = attempt(onEvent, { tries = 0; onOpened(it) }, onDeviceCall)
+                val end = try { attempt(onEvent, { onOpened(it); established = true; tries = 0 }, onDeviceCall) }
+                catch (e: ProtocolMismatchException) {
+                    if (!established && !retry) throw e
+                    delay(IncompatibleRetry)
+                    continue
+                }
                 onEnded(end)
                 if (end is StreamEnd.Closed) return@collectLatest
+                if (!established && !retry) throw DisconnectedException()
                 delay(reconnectDelay(tries++))
             }
         }
@@ -256,7 +308,7 @@ class HttpTransport(
         val (requests, last, names) = lock.withLock { Triple(views.values.map { it.request }, position, families) }
         try {
             return http.prepareGet("${root()}/events") {
-                gatewayAuth(baseUrl, credential)
+                gatewayAuth(baseUrl, credential, browserSession)
                 header(HttpHeaders.Accept, "text/event-stream")
                 last?.let { header(HttpHeaders.LastEventID, it.toString()) }
                 parameter(StreamEvents.ViewsParameter, ProtocolJson.encodeToString(ListSerializer(ViewRequest.serializer()), requests))

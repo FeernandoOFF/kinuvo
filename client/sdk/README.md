@@ -6,6 +6,12 @@ The app uses WebSocket unless a caller explicitly supplies an `HttpTransport` to
 can use `streamOpenings` to re-read after a reset and reattach stream operations
 on each opening. Release a `WatchedView` with `close` when its owner leaves.
 
+Web clients exchange their cookie through `/auth/session`, discover `/catalog`,
+and rotate through `/auth/rotate`. Native clients use `/auth/device` and bearer
+rotation. `KinuvoClient.connect(retry)` applies to bootstrap and the first stream;
+after connecting, the transport reconnects automatically. Only the transport's
+lifecycle retries; individual HTTP requests remain single-attempt.
+
 The app's lifecycle calls `setActive`. Background closes the foreground HTTP
 stream; a background-scoped transport stays connected. Computer holds a
 connection lease on the existing client and reports foreground and watching as

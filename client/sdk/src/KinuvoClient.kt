@@ -125,8 +125,7 @@ class KinuvoClient(
     /** Replaces this Device's credential while keeping its identity. */
     suspend fun rotateToken() {
         transport?.let {
-            token = it.call(DeviceOperations.RotateToken, Unit).also(onToken)
-            it.replaceCredential(requireNotNull(token))
+            token = it.rotateToken().also(onToken)
             lastConnect = lastConnect?.copy(token = requireNotNull(token))
             return
         }
@@ -146,7 +145,7 @@ class KinuvoClient(
      * or whatever stopped the first attempt; with [retry], only bad credentials stop it before it first connects.
      */
     suspend fun connect(retry: Boolean = false): ConnectResult {
-        transport?.let { return connectHttp(it) }
+        transport?.let { return connectHttp(it, retry) }
         val first = CompletableDeferred<ConnectResult>()
         loop = scope.launch {
             var backoff = ReconnectBackoff.step
@@ -317,7 +316,7 @@ class KinuvoClient(
         return ProtocolJson.decodeFromJsonElement(method.result, response.payload)
     }
 
-    private suspend fun connectHttp(transport: HttpTransport): ConnectResult {
+    private suspend fun connectHttp(transport: HttpTransport, retry: Boolean): ConnectResult {
         check(loop?.isActive != true) { "Client is already connecting" }
         val first = CompletableDeferred<ConnectResult>()
         val connected = CompletableDeferred<Unit>()
@@ -325,15 +324,17 @@ class KinuvoClient(
         loop = scope.launch {
             try {
                 token?.let { transport.replaceCredential(it) }
-                val bootstrap = transport.bootstrap(BootstrapParams(device, if (token == null) pairingCode else null, timeZone))
-                token = bootstrap.token.also(onToken)
-                transport.eventFamilies(bootstrap.connection.events.map { it.name }.toSet())
-                val description = bootstrap.connection
-                val result = ConnectResult(token = bootstrap.token, serverName = description.serverName,
-                    capabilities = description.capabilities, deviceId = description.deviceId, management = description.management,
-                    usage = description.usage)
-                lastConnect = result
-                transport.run(onEvent = { event -> _events.emit(Frame.Event(event.name, event.payload, 0)) }, onOpened = {
+                lateinit var result: ConnectResult
+                transport.run(retry = retry, initialize = {
+                    val bootstrap = transport.bootstrap(BootstrapParams(device, if (token == null) pairingCode else null, timeZone))
+                    token = bootstrap.token.also(onToken)
+                    transport.eventFamilies(bootstrap.connection.events.map { it.name }.toSet())
+                    val description = bootstrap.connection
+                    result = ConnectResult(token = bootstrap.token, serverName = description.serverName,
+                        capabilities = description.capabilities, deviceId = description.deviceId, management = description.management,
+                        usage = description.usage)
+                    lastConnect = result
+                }, onEvent = { event -> _events.emit(Frame.Event(event.name, event.payload, 0)) }, onOpened = {
                     if (registerDeviceTools) transport.call(DeviceOperations.Tools, DeviceToolsParams(deviceTools()))
                     if (uiCatalogs.isNotEmpty()) transport.call(SurfaceOperations.Catalogs, SurfaceCatalogsParams(uiCatalogs))
                     transport.call(DeviceOperations.Presence, PresenceParams(foreground.value, viewing.value.takeIf { foreground.value }))
