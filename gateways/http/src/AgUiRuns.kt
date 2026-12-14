@@ -38,14 +38,16 @@ import kinuvo.protocol.session.SubscribeParams
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.selects.onTimeout
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.channels.ReceiveChannel
-import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.channels.ChannelResult
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -128,6 +130,7 @@ internal class AgUiRun(private val runtime: OperationRuntime, private val creden
         } finally { writer.cancel() }
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     private suspend fun writeEvents(plan: AgUiPlan, updates: ReceiveChannel<SessionUpdate>, out: ByteWriteChannel, heartbeat: Duration, invalid: Deferred<Unit>) {
         suspend fun emit(event: AgUiEvent) {
             if (invalid.isCompleted || runtime.capabilities(credential) == null) awaitCancellation()
@@ -144,7 +147,10 @@ internal class AgUiRun(private val runtime: OperationRuntime, private val creden
         var started = false
         var position: RunPosition? = null
         while (true) {
-            val next = if (buffered.isEmpty()) withTimeoutOrNull(heartbeat) { updates.receiveCatching() } else null
+            val next = if (buffered.isEmpty()) select<ChannelResult<SessionUpdate>?> {
+                updates.onReceiveCatching { it }
+                onTimeout(heartbeat) { null }
+            } else null
             val saved = buffered.removeFirstOrNull()
             if (next == null && saved == null) { out.writeStringUtf8(":\n\n"); out.flush(); continue }
             val change = saved ?: next?.getOrNull()?.change ?: run {

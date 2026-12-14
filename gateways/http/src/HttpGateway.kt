@@ -47,11 +47,14 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.channels.ChannelResult
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.selects.onTimeout
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -268,6 +271,7 @@ private suspend fun ApplicationCall.body(limit: Long): ByteArray? {
  * ends nothing more is written; a credential that went invalid gets a [StreamEvents.Closed] event. A client that doesn't take the
  * last writes within [STOP_GRACE] has its response aborted instead.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 internal suspend fun Connection.write(out: ByteWriteChannel, epoch: String, heartbeat: Duration) = coroutineScope {
     val writing = Mutex()
     suspend fun event(event: String, data: String, id: StreamPosition?): Boolean = writing.withLock {
@@ -279,7 +283,10 @@ internal suspend fun Connection.write(out: ByteWriteChannel, epoch: String, hear
         if (!event(StreamEvents.Opened, ProtocolJson.encodeToString(StreamOpened.serializer(), StreamOpened(stream.id, epoch, resumed)), null)) return@launch
         for (sent in replay) if (!event(sent.event, sent.data, StreamPosition(stream.id, sent.sequence))) return@launch
         while (true) {
-            val next = withTimeoutOrNull(heartbeat) { live.receiveCatching() }
+            val next = select<ChannelResult<Sent>?> {
+                live.onReceiveCatching { it }
+                onTimeout(heartbeat) { null }
+            }
             if (next == null) {
                 if (!event("", "", null)) return@launch
                 continue
