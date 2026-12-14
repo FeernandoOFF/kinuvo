@@ -377,7 +377,7 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     owner.sessions.view(agent, id).join()
                     assertEquals(PresenceParams(true, id), script.presences.receive())
                     client.setActive(false)
-                    assertEquals(PresenceParams(false, id), script.presences.receive())
+                    assertEquals(PresenceParams(false), script.presences.receive())
                     client.setActive(true)
                     assertEquals(PresenceParams(true, id), script.presences.receive())
                     owner.sessions.view(agent, null).join()

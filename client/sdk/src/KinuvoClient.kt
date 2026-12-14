@@ -10,6 +10,7 @@ import arrow.core.Either
 import kinuvo.protocol.*
 import kinuvo.protocol.computer.*
 import kinuvo.protocol.connection.*
+import kinuvo.protocol.runtime.DeviceCallAnswer
 import kinuvo.protocol.device.*
 import kinuvo.protocol.session.SessionId
 import kinuvo.protocol.surface.*
@@ -93,6 +94,8 @@ class KinuvoClient(
     dispatcher: CoroutineDispatcher = Dispatchers.Default,
     /** False for a temporary connection that must leave the Device's tool registration to the foreground one. */
     private val registerDeviceTools: Boolean = true,
+    /** Explicit HTTP construction only; shipped callers keep the WebSocket. */
+    private val transport: HttpTransport? = null,
 ) {
     private val http by lazy { httpClient { install(WebSockets) { maxFrameSize = MAX_FRAME_SIZE; pingIntervalMillis = 15_000 } } }
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
@@ -116,10 +119,16 @@ class KinuvoClient(
 
     val state: StateFlow<ConnectionState> = _state
     val events: SharedFlow<Frame.Event> = _events
+    val streamOpenings get() = transport?.opening
     var lastConnect: ConnectResult? = null; private set
 
     /** Replaces this Device's credential while keeping its identity. */
     suspend fun rotateToken() {
+        transport?.let {
+            token = it.rotateToken().also(onToken)
+            lastConnect = lastConnect?.copy(token = requireNotNull(token))
+            return
+        }
         if (token == "browser-session" && connection == null) {
             loop?.cancelAndJoin()
             try { http.prepareConnect(url, ConnectParams(device), rotate = true) }
@@ -136,6 +145,7 @@ class KinuvoClient(
      * or whatever stopped the first attempt; with [retry], only bad credentials stop it before it first connects.
      */
     suspend fun connect(retry: Boolean = false): ConnectResult {
+        transport?.let { return connectHttp(it, retry) }
         val first = CompletableDeferred<ConnectResult>()
         loop = scope.launch {
             var backoff = ReconnectBackoff.step
@@ -223,6 +233,7 @@ class KinuvoClient(
     fun setActive(active: Boolean) {
         if (foreground.value == active) return
         foreground.value = active
+        transport?.setActive(active)
         updatePresence()
     }
 
@@ -237,7 +248,7 @@ class KinuvoClient(
         scope.launch { Either.catch { sendPresence() } }
     }
 
-    private suspend fun sendPresence() = presence.withLock { dispatchRequest(DeviceOperations.Presence, PresenceParams(foreground.value, viewing.value)) }
+    private suspend fun sendPresence() = presence.withLock { dispatchRequest(DeviceOperations.Presence, PresenceParams(foreground.value, viewing.value.takeIf { foreground.value })) }
 
     /** Sends an event the Server takes without replying, e.g. live call audio. */
     suspend fun <T> emit(type: EventType<T>, payload: T) {
@@ -248,9 +259,12 @@ class KinuvoClient(
     fun <T> events(type: EventStream<T>): Flow<T> =
         _events.filter { it.event == type.name }.map { ProtocolJson.decodeFromJsonElement(type.payload, it.payload) }
 
+    fun acquireConnectionLease(): ConnectionLease = transport?.acquireConnectionLease() ?: ConnectionLease {}
+
     fun close() {
+        transport?.close()
         loop?.cancel()
-        scope.launch { runCatching { session?.close() } }.invokeOnCompletion { scope.cancel(); if (connection == null) http.close() }
+        scope.launch { runCatching { session?.close() } }.invokeOnCompletion { scope.cancel(); if (connection == null && transport == null) http.close() }
     }
 
     private suspend fun <P, R> dispatchRequest(method: RequestType<P, R>, params: P): R =
@@ -264,6 +278,7 @@ class KinuvoClient(
         }
 
     private suspend fun <P, R> exchange(method: RequestType<P, R>, params: P): R {
+        transport?.let { return it.call(method, params) }
         val ws = session ?: throw DisconnectedException("Not connected")
         val id = ids.incrementAndFetch().toString()
         val deferred = CompletableDeferred<Frame.Response>()
@@ -299,6 +314,66 @@ class KinuvoClient(
             if (version == null || version !in ProtocolVersion.Minimum..ProtocolVersion.Current) throw ProtocolMismatchException()
         }
         return ProtocolJson.decodeFromJsonElement(method.result, response.payload)
+    }
+
+    private suspend fun connectHttp(transport: HttpTransport, retry: Boolean): ConnectResult {
+        check(loop?.isActive != true) { "Client is already connecting" }
+        val first = CompletableDeferred<ConnectResult>()
+        val connected = CompletableDeferred<Unit>()
+        ready = connected
+        val job = scope.launch {
+            try {
+                token?.let { transport.replaceCredential(it) }
+                lateinit var result: ConnectResult
+                transport.run(retry = retry, initialize = {
+                    val bootstrap = transport.bootstrap(BootstrapParams(device, if (token == null) pairingCode else null, timeZone))
+                    token = bootstrap.token.also(onToken)
+                    transport.eventFamilies(bootstrap.connection.events.map { it.name }.toSet())
+                    val description = bootstrap.connection
+                    result = ConnectResult(token = bootstrap.token, serverName = description.serverName,
+                        capabilities = description.capabilities, deviceId = description.deviceId, management = description.management,
+                        usage = description.usage)
+                    lastConnect = result
+                }, onEvent = { event -> _events.emit(Frame.Event(event.name, event.payload, 0)) }, onOpened = {
+                    if (registerDeviceTools) transport.call(DeviceOperations.Tools, DeviceToolsParams(deviceTools()))
+                    if (uiCatalogs.isNotEmpty()) transport.call(SurfaceOperations.Catalogs, SurfaceCatalogsParams(uiCatalogs))
+                    transport.call(DeviceOperations.Presence, PresenceParams(foreground.value, viewing.value.takeIf { foreground.value }))
+                    connected.complete(Unit)
+                    _state.value = ConnectionState.Connected(result.serverName)
+                    first.complete(result)
+                }, onDeviceCall = { call ->
+                    val answer = try {
+                        val payload = when (call.operation) {
+                            DeviceOperations.Read.name -> ProtocolJson.encodeToJsonElement(DeviceOperations.Read.reply,
+                                if (foreground.value) deviceRead(ProtocolJson.decodeFromJsonElement(DeviceOperations.Read.params, call.params))
+                                else DeviceToolResult(DeviceToolStatus.Unavailable, message = "Open Kinuvo on this Device"))
+                            ComputerOperations.Act.name -> ProtocolJson.encodeToJsonElement(ComputerOperations.Act.reply,
+                                computer(ProtocolJson.decodeFromJsonElement(ComputerOperations.Act.params, call.params)))
+                            else -> error("Unsupported Device method")
+                        }
+                        DeviceCallAnswer(call.generation, result = payload)
+                    } catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { DeviceCallAnswer(call.generation, error = WireError(WireErrorCode.Internal, "Device read failed")) }
+                    runCatching { transport.answer(call, answer) }
+                }, onEnded = { end ->
+                    val closed = end as? StreamEnd.Closed
+                    _state.value = ConnectionState.Disconnected(closed?.error?.message ?: "Connection lost", rejected = closed != null)
+                    if (closed != null) first.completeExceptionally(AuthException(closed.error.message))
+                })
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                _state.value = ConnectionState.Disconnected(e.userMessage, rejected = e is AuthException, incompatible = e is ProtocolMismatchException)
+                first.completeExceptionally(e)
+            }
+        }
+        job.invokeOnCompletion {
+            connected.completeExceptionally(DisconnectedException())
+            first.completeExceptionally(DisconnectedException())
+            if (ready === connected) ready = null
+        }
+        loop = job
+        try { return first.await() }
+        catch (e: CancellationException) { job.cancel(); throw e }
     }
 
     private suspend fun read(ws: FrameConnection) = coroutineScope {

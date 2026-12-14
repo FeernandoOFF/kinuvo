@@ -32,7 +32,10 @@ internal actual suspend fun HttpClient.prepareConnect(url: String, params: Conne
 
 internal actual fun httpClient(block: HttpClientConfig<*>.() -> Unit) = HttpClient(block)
 
-internal actual fun HttpRequestBuilder.gatewayAuth(baseUrl: String, token: String) {
+internal actual val usesBrowserSession = true
+
+internal actual fun HttpRequestBuilder.gatewayAuth(baseUrl: String, token: String, browserSession: Boolean) {
+    require(browserSession) { "Web clients require a browser session" }
     requireSameOrigin(baseUrl)
     header(BrowserAuth.ClientHeader, BrowserAuth.ClientVersion)
     sameOriginFetch()

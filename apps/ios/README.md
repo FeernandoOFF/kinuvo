@@ -92,14 +92,15 @@ Check the decryption against RFC 8291's test vector on the Mac:
 mise run exec -- apps/ios/tests/test-push-keys.sh
 ```
 
-To verify HTTPS and the secure WebSocket handshake against an existing Server without pairing a Device:
+To verify HTTPS, the secure WebSocket handshake and incremental SSE, start the dedicated
+[TLS fixture](../../client/sdk/README.md) with a certificate trusted by the simulator, then run:
 
 ```sh
 SIMCTL_CHILD_KINUVO_TEST_TLS_ORIGIN=https://<machine>.<tailnet>.ts.net \
   ./gradlew :client:sdk:iosSimulatorArm64Test
 ```
 
-This opt-in integration test uses normal certificate verification and does not send credentials. Without `KINUVO_TEST_TLS_ORIGIN` in the test process, TestBalloon reports the suite as skipped.
+These opt-in integration tests use normal certificate verification and a synthetic fixture credential. Without `KINUVO_TEST_TLS_ORIGIN` in the test process, TestBalloon reports the suite as skipped.
 
 ## SwiftUI integration proof
 

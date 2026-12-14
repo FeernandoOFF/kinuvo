@@ -1,0 +1,43 @@
+# SDK transport checks
+
+The app uses WebSocket unless a caller explicitly supplies an `HttpTransport` to
+`KinuvoClient`. Each HTTP instance owns its credential, catalog and stream. Run
+`HttpTransport.run` once; its callbacks accept events by returning. Repositories
+can use `streamOpenings` to re-read after a reset and reattach stream operations
+on each opening. Release a `WatchedView` with `close` when its owner leaves.
+
+Web clients exchange their cookie through `/auth/session`, discover `/catalog`,
+and rotate through `/auth/rotate`. Native clients use `/auth/device` and bearer
+rotation. `KinuvoClient.connect(retry)` applies to bootstrap and the first stream;
+after connecting, the transport reconnects automatically. Only the transport's
+lifecycle retries; individual HTTP requests remain single-attempt.
+
+The app's lifecycle calls `setActive`. Background closes the foreground HTTP
+stream; a background-scoped transport stays connected. Computer holds a
+connection lease on the existing client and reports foreground and watching as
+false while the app is hidden. Close releases the stream; `dispose` also waits
+for its owner to finish. An injected HTTP client remains owned by its caller.
+
+Run the common lifecycle cases on JVM or iOS:
+
+```sh
+./gradlew :client:sdk:jvmTest
+./gradlew :client:sdk:iosSimulatorArm64Test
+```
+
+`TlsLiveTest` is opt-in. Its SSE case needs the dedicated fixture below, served
+with a certificate the simulator trusts; it verifies incremental delivery by
+requiring a POST from the first event before the fixture sends the second.
+It checks bearer, stream and request headers, cancellation and client-job cleanup.
+The fixture also answers the existing HTTPS/WebSocket handshake case. It uses
+only a synthetic test credential. Do not point this suite at a production Server.
+
+```sh
+python3 client/sdk/test@ios/tls-fixture.py --cert /path/to/cert.pem --key /path/to/key.pem
+SIMCTL_CHILD_KINUVO_TEST_TLS_ORIGIN=https://trusted-host:9443 \
+  ./gradlew :client:sdk:iosSimulatorArm64Test
+```
+
+The fixture binds loopback; a remote origin needs an HTTPS proxy to that listener.
+Without the environment variable, the TLS suite reports skipped; the common
+lifecycle suite still runs.
