@@ -34,12 +34,20 @@ import kinuvo.server.plugin.VoiceContext
 import kinuvo.server.plugin.VoiceProviders
 import kinuvo.server.rpc.serverRoutes
 import kinuvo.testing.harness.scriptedModel
+import kinuvo.testing.testSources
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
@@ -52,11 +60,19 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.serialization.json.JsonElement
 
 
-private class FakeLiveCalls : LiveCallProvider {
+private class FakeLiveCalls(private val startup: Duration = Duration.ZERO, private val finishCancelled: Boolean = false) : LiveCallProvider {
     val call = FakeLiveCall()
+    var abandoned = false
     override suspend fun available() = true
     override suspend fun unavailable() = null
-    override suspend fun start(context: VoiceContext, offerSdp: String) = LiveCallStart("the-answer", call)
+    override suspend fun start(context: VoiceContext, offerSdp: String): LiveCallStart {
+        try { delay(startup) } catch (e: CancellationException) {
+            abandoned = true
+            if (!finishCancelled) throw e
+            withContext(NonCancellable) { delay(startup) }
+        }
+        return LiveCallStart("the-answer", call)
+    }
 }
 
 private class FakeLiveCall : LiveCall {
@@ -101,7 +117,7 @@ private val peers = object : PeerRegistry {
 }
 
 private suspend fun TestScope.withVoice(voice: VoiceProviders, block: suspend CoroutineScope.(Voice) -> Unit) = coroutineScope {
-    val fixture = RuntimeFixture(voice = voice)
+    val fixture = RuntimeFixture(voice = voice, sources = testSources())
     fixture.settings.liveVoiceEnabled = true
     val harness = fixture.runtime(scriptedModel { _, _ -> flow { emit(StreamFrame.TextDelta("ok")); emit(StreamFrame.End()) } })
     val session = harness.newSession(fixture.agent)
@@ -150,6 +166,40 @@ val GatewayVoiceTest by testSuite(testConfig = TestConfig.testScope(true)) {
                 assertEquals("run", calls.call.sent.receive())
                 voice.outbox.cancel()
                 calls.call.stopped.await()
+            }
+        }
+    }
+
+    test("a stream that ends while its live call starts stops the startup, and the start fails") {
+        with(testScope) {
+            val calls = FakeLiveCalls(startup = 5.seconds)
+            withVoice(VoiceProviders(liveCalls = calls)) { voice ->
+                val starting = async { voice.invoke(VoiceOperations.CallStart, voice.start()) }
+                advanceTimeBy(1.seconds)
+                voice.outbox.cancel()
+                runCurrent()
+                assertEquals(WireErrorCode.Unavailable, (starting.await() as Outcome.Failed).error.code)
+                assertTrue(calls.abandoned, "the provider's startup was cancelled")
+                advanceTimeBy(10.seconds)
+                assertTrue(calls.call.sent.tryReceive().isFailure, "no call runs")
+            }
+        }
+    }
+
+    test("a provider result arriving after the stream ends is closed and never attached") {
+        with(testScope) {
+            val calls = FakeLiveCalls(startup = 5.seconds, finishCancelled = true)
+            withVoice(VoiceProviders(liveCalls = calls)) { voice ->
+                val starting = async { voice.invoke(VoiceOperations.CallStart, voice.start()) }
+                advanceTimeBy(1.seconds)
+                voice.outbox.cancel()
+                runCurrent()
+                assertTrue(calls.abandoned)
+                advanceTimeBy(5.seconds)
+                runCurrent()
+                assertEquals(WireErrorCode.Unavailable, (starting.await() as Outcome.Failed).error.code)
+                assertEquals("end", calls.call.sent.receive())
+                assertTrue(calls.call.sent.tryReceive().isFailure, "the call never runs")
             }
         }
     }

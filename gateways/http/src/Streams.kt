@@ -35,7 +35,9 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 
 /** One event of a stream, at its transport [sequence]. */
-internal class Sent(val sequence: Long, val event: String, val data: String, val supersedes: String? = null)
+internal class Sent(val sequence: Long, val event: String, val data: String, val supersedes: String? = null) {
+    val screenBytes = if (supersedes != null) data.encodeToByteArray().size.toLong() else 0L
+}
 
 /** A connection on [stream]: what it replays after [resumed], then the live events, until [ended]. */
 internal class Connection(val stream: Stream, val resumed: Boolean, val replay: List<Sent>, val live: Channel<Sent>) {
@@ -59,6 +61,8 @@ internal class Stream(val id: String, val credential: Credential, val events: Se
     private var listening = false
     private val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext[Job]))
     private val buffer = ArrayDeque<Sent>()
+    /** What the buffered screen events hold, bounded by [StreamLimits.screenBytes]. */
+    private var screenBytes = 0L
     /** The last buffered event dropped for space; a connection that hadn't seen it can't resume. */
     private var evicted = 0L
     private val views = HashMap<String, Pair<ViewRequest, Job>>()
@@ -131,8 +135,8 @@ internal class Stream(val id: String, val credential: Credential, val events: Se
                 when (it.name) {
                     // Never replayed: a call sent before a drop may have failed since, and its Device mustn't act on it.
                     StreamEvents.DeviceCall -> append(StreamEvents.DeviceCall, ProtocolJson.encodeToString(it.payload), replays = false)
-                    // Only a subscription's latest frame replays; it is the one awaiting acknowledgement.
-                    Api.ScreenFrame.name -> append(StreamEvents.Event, ProtocolJson.encodeToString(ServerEvent.serializer(), it),
+                    // Only a subscription's latest frame replays; it is the one awaiting acknowledgement. Its end supersedes it.
+                    Api.ScreenFrame.name, Api.ScreenStatus.name -> append(StreamEvents.Event, ProtocolJson.encodeToString(ServerEvent.serializer(), it),
                         supersedes = "frame:" + (it.payload as? JsonObject)?.get("subscription")?.jsonPrimitive?.contentOrNull)
                     else -> append(StreamEvents.Event, ProtocolJson.encodeToString(ServerEvent.serializer(), it))
                 }
@@ -175,9 +179,19 @@ internal class Stream(val id: String, val credential: Credential, val events: Se
         if (closed) return@withLock
         val sent = Sent(sequence.value + 1, event, data, supersedes)
         if (replays) {
-            if (supersedes != null) buffer.removeAll { it.supersedes == supersedes }
+            if (supersedes != null) buffer.filter { it.supersedes == supersedes }.forEach {
+                buffer.remove(it)
+                screenBytes -= it.screenBytes
+            }
             buffer.addLast(sent)
-            while (buffer.size > limits.buffer) evicted = buffer.removeFirst().sequence
+            screenBytes += sent.screenBytes
+            while (buffer.size > limits.buffer) evict(buffer.removeFirst())
+            // Past the budget the oldest screen events go first; a connection that hadn't seen one can't resume.
+            while (screenBytes > limits.screenBytes) {
+                val oldest = buffer.first { it.supersedes != null }
+                buffer.remove(oldest)
+                evict(oldest)
+            }
         }
         sequence.value = sent.sequence
         val connection = current ?: return@withLock
@@ -185,6 +199,11 @@ internal class Stream(val id: String, val credential: Credential, val events: Se
             connection.end(null)
             detach()
         }
+    }
+
+    private fun evict(sent: Sent) {
+        evicted = maxOf(evicted, sent.sequence)
+        screenBytes -= sent.screenBytes
     }
 
     /** Ends the stream, telling an attached connection why with a [StreamEvents.Closed] event when [reason] is set. */
