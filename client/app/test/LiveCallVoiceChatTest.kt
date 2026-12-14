@@ -14,6 +14,7 @@ import de.infix.testBalloon.framework.core.testScope
 import kinuvo.app.connection.*
 import kinuvo.app.device.*
 import kinuvo.app.session.*
+import kinuvo.client.ConnectionState
 import kinuvo.client.KinuvoClient
 import kinuvo.client.HttpTransport
 import io.ktor.client.HttpClient
@@ -27,6 +28,7 @@ import io.ktor.utils.io.ByteChannel
 import io.ktor.utils.io.writeStringUtf8
 import kotlin.time.Duration.Companion.seconds
 import kinuvo.protocol.*
+import kinuvo.protocol.device.DeviceOperations
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.capability.*
 import kinuvo.protocol.connection.*
@@ -90,6 +92,7 @@ private class LiveCallVoiceChatTestFixture {
             }
             override suspend fun close() {}
         }
+        var beforeHttpMethod: suspend (String) -> Unit = {}
         private val bodies = Channel<ByteChannel>(Channel.UNLIMITED)
         private val http = if (useHttp) HttpClient(MockEngine) {
             engine {
@@ -105,6 +108,7 @@ private class LiveCallVoiceChatTestFixture {
                         }
                         else -> {
                             val method = path.substringAfterLast('/')
+                            beforeHttpMethod(method)
                             log += "call $method"
                             if (method == VoiceOperations.CallStart.name) {
                                 offers += ProtocolJson.decodeFromString(VoiceOperations.CallStart.params, request.body.toByteArray().decodeToString())
@@ -180,6 +184,71 @@ val LiveCallVoiceChatTest by testSuite(testConfig = TestConfig.testScope(false))
                 assertNotNull(f.chat.state.value.error)
                 assertEquals(1, f.offers.size, "a lost call needs a new user start")
             } finally { f.close() }
+        }
+    }
+
+    test("ending after resumed opening but before presence completes reaches retained call", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+            val f = Fixture(this, useHttp = true)
+            val presenceEntered = CompletableDeferred<Unit>()
+            val releasePresence = CompletableDeferred<Unit>()
+            try {
+                val connecting = async { f.open() }
+                val body = f.stream(); connecting.await()
+                f.chat.start(); runCurrent()
+                assertEquals(1, f.offers.size)
+                f.beforeHttpMethod = { method ->
+                    if (method == DeviceOperations.Presence.name) {
+                        presenceEntered.complete(Unit)
+                        releasePresence.await()
+                    }
+                }
+                body.close(); runCurrent()
+                advanceTimeBy(1_000); runCurrent()
+                f.stream(resumed = true); runCurrent()
+                assertTrue(presenceEntered.isCompleted)
+                assertEquals(2L, f.client.streamOpenings!!.value!!.generation)
+                assertTrue(f.client.state.value is ConnectionState.Disconnected)
+                f.chat.end(); runCurrent()
+                assertTrue(f.peer.closed)
+                releasePresence.complete(Unit); runCurrent()
+                assertTrue(f.client.state.value is ConnectionState.Connected)
+                assertEquals(1, f.log.count { it == "call ${VoiceOperations.CallEnd.name}" })
+            } finally { releasePresence.complete(Unit); f.close() }
+        }
+    }
+
+    test("pending hang-up survives reconnect setup longer than three seconds", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+            val f = Fixture(this, useHttp = true)
+            val presenceEntered = CompletableDeferred<Unit>()
+            val releasePresence = CompletableDeferred<Unit>()
+            try {
+                val connecting = async { f.open() }
+                val body = f.stream(); connecting.await()
+                f.chat.start(); runCurrent()
+                assertEquals(1, f.offers.size)
+                f.beforeHttpMethod = { method ->
+                    if (method == DeviceOperations.Presence.name) {
+                        presenceEntered.complete(Unit)
+                        releasePresence.await()
+                    }
+                }
+                body.close(); runCurrent()
+                f.chat.end(); runCurrent()
+                advanceTimeBy(1_000); runCurrent()
+                f.stream(resumed = true); runCurrent()
+                assertTrue(presenceEntered.isCompleted)
+                assertEquals(2L, f.client.streamOpenings!!.value!!.generation)
+                assertTrue(f.client.state.value is ConnectionState.Disconnected)
+                advanceTimeBy(3_001); runCurrent()
+                assertTrue(f.peer.closed)
+                releasePresence.complete(Unit); runCurrent()
+                assertTrue(f.client.state.value is ConnectionState.Connected)
+                assertEquals(1, f.log.count { it == "call ${VoiceOperations.CallEnd.name}" })
+            } finally { releasePresence.complete(Unit); f.close() }
         }
     }
 

@@ -5,6 +5,7 @@ import kinuvo.protocol.voice.VoiceOperations
 import kinuvo.app.connection.catching
 import kinuvo.client.ConnectionState
 import kinuvo.client.KinuvoClient
+import kinuvo.client.StreamOpening
 import kinuvo.client.userMessage
 import kinuvo.protocol.Api
 import kinuvo.protocol.RequestType
@@ -24,6 +25,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.filterNotNull
@@ -64,6 +66,7 @@ class LiveCallVoiceChat(
     private var call: Job? = null
     private var callId: String? = null
     private var connection: KinuvoClient? = null
+    private var callOpening: StreamOpening? = null
     private var peer: LiveCallPeer? = null
     private var ownsAudio = false
     private var ready = false
@@ -103,6 +106,7 @@ class LiveCallVoiceChat(
         connection = client
         coroutineScope {
             val opening = client.streamOpenings?.value
+            callOpening = opening
             launch(start = CoroutineStart.UNDISPATCHED) {
                 client.state.first { state ->
                     if (opening == null) state !is ConnectionState.Connected
@@ -175,6 +179,8 @@ class LiveCallVoiceChat(
         local?.setMuted(true)
         val client = connection
         connection = null
+        val opening = callOpening
+        callOpening = null
         if (local != null) {
             if (id != null && client?.state?.value is ConnectionState.Connected) {
                 server.scope.launch {
@@ -183,7 +189,7 @@ class LiveCallVoiceChat(
                 }
             } else {
                 local.close()
-                if (id != null && client != null) endAfterResume(client, id)
+                if (id != null && client != null && opening != null) endAfterResume(client, id, opening)
             }
         }
         if (ownsAudio) {
@@ -197,11 +203,15 @@ class LiveCallVoiceChat(
     }
 
     /** Delivers a hang-up made while the HTTP stream was down only if the same stream resumes; a replacement stream means the Server call is gone. */
-    private fun endAfterResume(client: KinuvoClient, id: String) {
-        val dropped = client.streamOpenings?.value ?: return
+    private fun endAfterResume(client: KinuvoClient, id: String, original: StreamOpening) {
+        val openings = client.streamOpenings ?: return
         server.scope.launch {
-            val next = client.streamOpenings?.filterNotNull()?.first { it.generation > dropped.generation } ?: return@launch
-            if (next.opened.stream == dropped.opened.stream && next.opened.resumed) {
+            val (next, _) = combine(openings.filterNotNull(), client.state) { opening, state -> opening to state }
+                .first { (opening, state) ->
+                    opening.generation > original.generation &&
+                        (opening.opened.stream != original.opened.stream || !opening.opened.resumed || state is ConnectionState.Connected)
+                }
+            if (next.opened.stream == original.opened.stream && next.opened.resumed) {
                 withTimeoutOrNull(END_TIMEOUT_MILLIS) { catching { client.call(VoiceOperations.CallEnd, LiveCallRef(id)) } }
             }
         }
