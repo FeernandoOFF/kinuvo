@@ -23,6 +23,8 @@ val SessionPagesTest by testSuite {
         assertTrue(first.sessions.isNotEmpty())
         assertTrue(first.sessions.size < 200)
         assertTrue(first.hasMore)
+        assertTrue(first.favorites.isNotEmpty())
+        assertEquals(first.favorites.last().id, first.favoritesNextBefore)
         assertEquals(5, first.settledCount)
         assertTrue(ProtocolJson.encodeToString(SessionPage.serializer(), first).encodeToByteArray().size <= SESSION_PAGE_BYTES)
         val next = SessionPage(sessions.map { it.copy(id = SessionId("next-${it.id}")) }, false, favorites = sessions).bounded()
@@ -32,6 +34,25 @@ val SessionPagesTest by testSuite {
             assertTrue(ProtocolJson.encodeToString(ViewEvent.serializer(), event).encodeToByteArray().size < StreamEvents.MaxFrameBytes - 1024)
         }
         assertEquals(next, first.apply(first.diff(next)!!))
+    }
+
+    test("older favorites continue within their own budget after a full recent window") {
+        val recent = (130 downTo 101).map { SessionInfo(SessionId("s$it"), AgentId("agent"), "界".repeat(30_000)) }
+        val favorites = (100 downTo 1).map { SessionInfo(SessionId("f$it"), AgentId("agent"), "界".repeat(30_000), favorite = true) }
+        val first = SessionPage(recent, true, favorites).bounded()
+        val found = first.favorites.toMutableList()
+        assertEquals(found.last().id, first.favoritesNextBefore)
+        var before = first.favoritesNextBefore
+        while (before != null) {
+            val from = favorites.indexOfFirst { it.id == before } + 1
+            val page = SessionPage(favorites.drop(from).take(30), from + 30 < favorites.size).bounded()
+            assertTrue(page.sessions.isNotEmpty())
+            found += page.sessions
+            before = page.sessions.lastOrNull()?.id.takeIf { page.hasMore }
+        }
+        assertEquals(favorites, found)
+        val complete = first.copy(favoritesNextBefore = null)
+        assertEquals(complete, first.apply(first.diff(complete)!!))
     }
 
     test("one oversized summary still yields a bounded page and a usable cursor") {

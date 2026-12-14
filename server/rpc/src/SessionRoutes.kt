@@ -16,7 +16,7 @@ import kinuvo.server.refusing
 
 internal fun RouteBuilder.sessionRoutes() {
     with(SessionOperations) {
-        bind(List) { server.log.page(it.agentId, it.before?.value, it.limit.coerceIn(1, MAX_PAGE), it.routineId).bounded() }
+        bind(List) { server.log.page(it.agentId, it.before?.value, it.limit.coerceIn(1, MAX_PAGE), it.routineId, it.favoritesOnly).bounded() }
         bind(Get) { server.log.session(it.agentId, it.sessionId) }
         bind(Subscribe, ordered = true) {
             ensure(caller.subscribes) { SessionError.Invalid("Subscribe with the ${StreamEvents.StreamHeader} header of a connected event stream") }

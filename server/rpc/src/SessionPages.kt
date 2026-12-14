@@ -10,12 +10,12 @@ import kinuvo.protocol.session.SessionSettings
 internal const val SESSION_PAGE_BYTES = (StreamEvents.MaxFrameBytes - 64 * 1024) / 2
 
 internal fun SessionPage.bounded(): SessionPage {
-    var remaining = SESSION_PAGE_BYTES - 1024
-    fun fit(items: List<SessionInfo>): List<SessionInfo> = buildList {
+    fun fit(items: List<SessionInfo>, budget: Int): List<SessionInfo> = buildList {
+        var remaining = budget
         for (original in items) {
             var info = original
             var size = ProtocolJson.encodeToString(SessionInfo.serializer(), info).encodeToByteArray().size + 1
-            if (size > SESSION_PAGE_BYTES - 1024) {
+            if (size > budget) {
                 info = original.copy(title = original.title.take(1024), settings = SessionSettings(),
                     routine = original.routine?.let { it.copy(name = it.name.take(1024)) },
                     workflow = original.workflow?.let { it.copy(name = it.name.take(1024)) }, task = original.task?.take(1024))
@@ -26,7 +26,9 @@ internal fun SessionPage.bounded(): SessionPage {
             remaining -= size
         }
     }
-    val window = fit(sessions)
-    val pinned = fit(favorites)
-    return copy(sessions = window, hasMore = hasMore || window.size < sessions.size, favorites = pinned)
+    val budget = (SESSION_PAGE_BYTES - 1024) / 2
+    val window = fit(sessions, budget)
+    val pinned = fit(favorites, budget)
+    return copy(sessions = window, hasMore = hasMore || window.size < sessions.size, favorites = pinned,
+        favoritesNextBefore = if (pinned.size < favorites.size) pinned.last().id else favoritesNextBefore)
 }

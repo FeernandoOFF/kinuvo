@@ -34,6 +34,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
@@ -290,17 +292,19 @@ class SessionRepository(private val notifications: Notifications, internal val c
         if (agents?.contains(agentId) == false) return@launch
         if (!more && client.servesView(SessionOperations.Sessions.name) && watchSessions(client, agentId)) return@launch
         if ((more && !list.hasMore) || !loadingLists.add(agentId)) return@launch
+        val generation = streamRevision
+        var completed = false
         listChanges[agentId] = mutableMapOf()
         try {
             val revision = countRevisions[agentId]
-            val page = connection.call { it.call(SessionOperations.List, SessionsParams(agentId, before = list.nextBefore.takeIf { more })) }
+            val page = connection.call { it.call(SessionOperations.List, SessionsParams(agentId, before = list.nextBefore.takeIf { more })) }.withFavorites(agentId)
             currentCoroutineContext().ensureActive()
             val staleCount = revision != countRevisions[agentId]
             val changes = listChanges.remove(agentId).orEmpty()
             (page.sessions + page.favorites).filterNot { it.id in changes }.forEach { recordStatus(it, fromPage = true) }
             if (agents?.contains(agentId) == false) return@launch
             if (more) pagedAgents += agentId else pagedAgents -= agentId
-            val loaded = if (more) state.value.lists[agentId]?.sessions.orEmpty() + page.sessions else page.favorites + page.sessions
+            val loaded = (if (more) state.value.lists[agentId]?.sessions.orEmpty() else emptyList()) + page.favorites + page.sessions
             val sessions = (loaded.filterNot { it.id in changes } + changes.values.filter { it.inChats }).distinctBy { it.id.value }.sortedWith(SessionOrder)
             val nextBefore = page.sessions.lastOrNull()?.id.takeIf { page.hasMore }
             state.update { s ->
@@ -312,15 +316,29 @@ class SessionRepository(private val notifications: Notifications, internal val c
                 s.copy(lists = s.lists + (agentId to SessionList(sessions, page.hasMore, nextBefore, count)))
             }
             if (serverInbox && !more && staleCount) refreshSettledCount(agentId)
+            completed = true
         } catch (e: Exception) {
             if (e is CancellationException) throw e
         } finally {
             if (connection.isCurrent()) {
                 listChanges -= agentId
                 loadingLists -= agentId
-                if (!more && client.servesView(SessionOperations.Sessions.name)) watchSessions(client, agentId)
+                if (!completed && generation != streamRevision) loadSessions(agentId)
+                else if (!more && client.servesView(SessionOperations.Sessions.name)) watchSessions(client, agentId)
             }
         }
+    }
+
+    private suspend fun SessionPage.withFavorites(agentId: AgentId): SessionPage {
+        var before = favoritesNextBefore
+        if (before == null) return this
+        val all = favorites.toMutableList()
+        while (before != null) {
+            val page = connection.call { it.call(SessionOperations.List, SessionsParams(agentId, before = before, favoritesOnly = true)) }
+            all += page.sessions
+            before = page.sessions.lastOrNull()?.id.takeIf { page.hasMore }
+        }
+        return copy(favorites = all.distinctBy { it.id }, favoritesNextBefore = null)
     }
 
     internal fun retainAgents(ids: Set<AgentId>) {
@@ -362,8 +380,12 @@ class SessionRepository(private val notifications: Notifications, internal val c
         views[agent] = view
         if (agent !in recentAgents) recentAgents.add(0, agent)
         viewJobs[agent] = scope.launch {
-            view.state.collect { page ->
-                if (page == null) return@collect
+            var resets = -1
+            combine(view.state, view.resets) { page, count -> page to count }.collectLatest { (snapshot, count) ->
+                if (snapshot == null) return@collectLatest
+                if (resets != count) pagedAgents -= agent
+                resets = count
+                val page = snapshot.withFavorites(agent)
                 val previous = livePages.put(agent, page)
                 val live = (page.favorites + page.sessions).distinctBy { it.id }
                 live.forEach { recordStatus(it, fromPage = true) }

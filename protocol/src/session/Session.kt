@@ -78,16 +78,16 @@ data class SessionSettings(val model: String? = null, val reasoning: String? = n
 @Serializable
 enum class SessionStatus { Idle, Running, Waiting }
 
-/** One page of an Agent's Sessions, newest first. The first page includes the [settledCount] of settled non-favorite chats and, for chat listings, all [favorites]. */
+/** One page of an Agent's Sessions, newest first. Continue bounded [favorites] with [SessionsParams.favoritesOnly] after [favoritesNextBefore]. */
 @Serializable
-data class SessionPage(val sessions: List<SessionInfo>, val hasMore: Boolean, val favorites: List<SessionInfo> = emptyList(), val settledCount: Int = 0) {
+data class SessionPage(val sessions: List<SessionInfo>, val hasMore: Boolean, val favorites: List<SessionInfo> = emptyList(), val settledCount: Int = 0, val favoritesNextBefore: SessionId? = null) {
     /** This page after a [SessionOperations.Sessions] delta. */
     fun apply(changes: List<SessionPageChange>): SessionPage = changes.fold(this) { page, change ->
         when (change) {
             is SessionPageChange.Put -> page.copy(sessions = page.sessions.filter { it.id != change.session.id }.toMutableList().apply { add(change.index.coerceAtMost(size), change.session) })
             is SessionPageChange.Remove -> page.copy(sessions = page.sessions.filter { it.id != change.id })
             is SessionPageChange.Summary -> page.copy(sessions = page.sessions.take(change.size), hasMore = change.hasMore, settledCount = change.settledCount)
-            is SessionPageChange.Favorites -> page.copy(favorites = change.favorites)
+            is SessionPageChange.Favorites -> page.copy(favorites = change.favorites, favoritesNextBefore = change.nextBefore)
         }
     }
 
@@ -106,7 +106,7 @@ data class SessionPage(val sessions: List<SessionInfo>, val hasMore: Boolean, va
             }
         }
         if (working.size != next.sessions.size || hasMore != next.hasMore || settledCount != next.settledCount) changes += SessionPageChange.Summary(next.sessions.size, next.hasMore, next.settledCount)
-        if (favorites != next.favorites) changes += SessionPageChange.Favorites(next.favorites)
+        if (favorites != next.favorites || favoritesNextBefore != next.favoritesNextBefore) changes += SessionPageChange.Favorites(next.favorites, next.favoritesNextBefore)
         return changes
     }
 }
@@ -120,7 +120,7 @@ sealed interface SessionPageChange {
     @Serializable @SerialName("remove") data class Remove(val id: SessionId) : SessionPageChange
     /** The page keeps its first [size] Sessions, with these aggregates. */
     @Serializable @SerialName("summary") data class Summary(val size: Int, val hasMore: Boolean, val settledCount: Int) : SessionPageChange
-    @Serializable @SerialName("favorites") data class Favorites(val favorites: List<SessionInfo>) : SessionPageChange
+    @Serializable @SerialName("favorites") data class Favorites(val favorites: List<SessionInfo>, val nextBefore: SessionId? = null) : SessionPageChange
 }
 
 @Serializable

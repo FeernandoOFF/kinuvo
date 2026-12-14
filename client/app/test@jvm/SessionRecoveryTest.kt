@@ -18,6 +18,9 @@ import kinuvo.app.connection.*
 import kinuvo.app.device.DeviceAccess
 import kinuvo.app.device.DeviceReader
 import kinuvo.app.session.*
+import kinuvo.app.navigation.Route
+import androidx.lifecycle.ViewModelStore
+import kinuvo.client.DisconnectedException
 import kinuvo.client.HttpTransport
 import kinuvo.client.KinuvoClient
 import kinuvo.testing.server.TestServer
@@ -25,6 +28,8 @@ import java.util.concurrent.Executors
 import kotlinx.coroutines.flow.first
 import kinuvo.protocol.*
 import kinuvo.protocol.agent.AgentId
+import kinuvo.protocol.agent.AgentInfo
+import kinuvo.protocol.agent.AgentOperations
 import kinuvo.protocol.agui.AgUiEvent
 import kinuvo.protocol.capability.ServerCapabilities
 import kinuvo.protocol.capability.ServerFeature
@@ -56,7 +61,10 @@ private class SessionRecoveryFixture(val scope: TestScope, backgroundScoped: Boo
     var bootstrapGate: CompletableDeferred<Unit>? = null
     var getGate: CompletableDeferred<Unit>? = null
     var gets = 0
+    var failAgents = false
     val listRequests = mutableListOf<SessionsParams>()
+    var listGate: CompletableDeferred<Unit>? = null
+    var listing: ((SessionsParams) -> SessionPage)? = null
     var listPage = SessionPage(emptyList(), false)
     var rangeSize = 2
     var views = false
@@ -81,9 +89,15 @@ private class SessionRecoveryFixture(val scope: TestScope, backgroundScoped: Boo
                 } else if (name == "device") {
                     bootstrapGate?.await()
                     respond(ProtocolJson.encodeToString(BootstrapResult.serializer(), BootstrapResult("token", description)))
+                } else if (name == AgentOperations.List.name) {
+                    if (failAgents) throw DisconnectedException()
+                    respond(ProtocolJson.encodeToString(AgentOperations.List.result, listOf(AgentInfo(agent, "Agent", "model"))))
                 } else if (name == SessionOperations.List.name) {
-                    listRequests += ProtocolJson.decodeFromString(SessionsParams.serializer(), request.body.toByteArray().decodeToString())
-                    respond(ProtocolJson.encodeToString(SessionPage.serializer(), listPage))
+                    val params = ProtocolJson.decodeFromString(SessionsParams.serializer(), request.body.toByteArray().decodeToString())
+                    listRequests += params
+                    val page = listing?.invoke(params) ?: listPage
+                    listGate?.await()
+                    respond(ProtocolJson.encodeToString(SessionPage.serializer(), page))
                 } else if (name == SessionOperations.Subscribe.name) {
                     subscriptions += ProtocolJson.decodeFromString(SessionOperations.Subscribe.params, request.body.toByteArray().decodeToString())
                     respond("{}")
@@ -336,6 +350,110 @@ val SessionRecoveryTest by testSuite(testConfig = TestConfig.testScope(true)) {
         }
     }
 
+    test("reset retries a superseded query when all live Agent views are occupied") {
+        recovery(testScope) {
+            views = true; start()
+            repeat(StreamEvents.MaxViews) {
+                repository.loadSessions(AgentId("live-$it")).join()
+                open()
+            }
+            val info = SessionInfo(session, agent, "Before")
+            listPage = SessionPage(listOf(info), false, settledCount = 1)
+            repository.loadSessions(agent).join()
+            listGate = CompletableDeferred()
+            val loading = repository.loadSessions(agent)
+            testScope.runCurrent()
+            reset()
+            listPage = SessionPage(listOf(info.copy(title = "After")), false, settledCount = 9)
+            listGate!!.complete(Unit)
+            loading.join(); testScope.runCurrent()
+            assertEquals(3, listRequests.count { it.agentId == agent })
+            val list = repository.state.value.lists.getValue(agent)
+            assertEquals("After", list.sessions.single().title)
+            assertEquals(9, list.settledCount)
+        }
+    }
+
+    test("fresh snapshots discard exhausted tails and expose new pages across an offline gap") {
+        recovery(testScope) {
+            views = true; start()
+            repository.loadSessions(agent).join()
+            val request = open().single()
+            val old = (40 downTo 1).map { SessionInfo(SessionId("s$it"), agent, "Old $it", createdAt = it.toLong()) }
+            page(request, SessionPage(old.take(30), true))
+            listPage = SessionPage(old.drop(30), false)
+            repository.loadSessions(agent, more = true).join()
+            assertEquals(40, repository.state.value.lists.getValue(agent).sessions.size)
+            assertFalse(repository.state.value.lists.getValue(agent).hasMore)
+            val added = (75 downTo 41).map { SessionInfo(SessionId("s$it"), agent, "New $it", createdAt = it.toLong()) }
+            val all = added + old.map { it.copy(title = "Updated ${it.id}") }
+            val fresh = reset().single()
+            page(fresh, SessionPage(all.take(30), true))
+            val list = repository.state.value.lists.getValue(agent)
+            assertEquals(all.take(30), list.sessions)
+            assertTrue(list.hasMore)
+            listing = { params ->
+                val from = all.indexOfFirst { it.id == params.before } + 1
+                SessionPage(all.drop(from).take(30), from + 30 < all.size)
+            }
+            while (repository.state.value.lists.getValue(agent).hasMore) repository.loadSessions(agent, more = true).join()
+            assertEquals(all, repository.state.value.lists.getValue(agent).sessions)
+        }
+    }
+
+    test("equal replacement snapshots and view re-registration discard paginated tails") {
+        recovery(testScope) {
+            views = true; start()
+            repository.loadSessions(agent).join()
+            var request = open().single()
+            val newest = SessionInfo(session, agent, "Newest", createdAt = 2)
+            val window = SessionPage(listOf(newest), true)
+            page(request, window)
+            val older = newest.copy(id = SessionId("older"), createdAt = 1)
+            listPage = SessionPage(listOf(older), false)
+            repository.loadSessions(agent, more = true).join()
+            request = reset().single()
+            page(request, window)
+            assertEquals(listOf(newest), repository.state.value.lists.getValue(agent).sessions)
+            assertTrue(repository.state.value.lists.getValue(agent).hasMore)
+            repository.loadSessions(agent, more = true).join()
+            repeat(StreamEvents.MaxViews - 1) {
+                val other = AgentId("live-$it")
+                repository.loadSessions(other).join(); open()
+                repository.showAgent(other); testScope.runCurrent()
+            }
+            val originalView = request.id
+            repository.showAgent(AgentId("selected"))
+            assertTrue(open().none { ProtocolJson.decodeFromJsonElement(SessionListParams.serializer(), it.params).agentId == agent })
+            repository.showAgent(agent)
+            request = open().single { ProtocolJson.decodeFromJsonElement(SessionListParams.serializer(), it.params).agentId == agent }
+            assertNotEquals(originalView, request.id)
+            page(request, window)
+            assertEquals(listOf(newest), repository.state.value.lists.getValue(agent).sessions)
+            assertTrue(repository.state.value.lists.getValue(agent).hasMore)
+        }
+    }
+
+    test("bounded favorites are fully loaded for query lists and live snapshots") {
+        for (live in listOf(false, true)) recovery(testScope) {
+            views = live
+            val favorites = (100 downTo 1).map { SessionInfo(SessionId("f$it"), agent, "Favorite $it", favorite = true, createdAt = it.toLong()) }
+            val recent = SessionInfo(session, agent, "Recent", createdAt = 101)
+            val initial = SessionPage(listOf(recent), true, favorites.take(2), favoritesNextBefore = favorites[1].id)
+            listing = { params ->
+                if (!params.favoritesOnly) initial else {
+                    val from = favorites.indexOfFirst { it.id == params.before } + 1
+                    SessionPage(favorites.drop(from).take(7), from + 7 < favorites.size)
+                }
+            }
+            start()
+            repository.loadSessions(agent).join()
+            if (live) page(open().single(), initial)
+            assertEquals(listOf(recent) + favorites, repository.state.value.lists.getValue(agent).sessions)
+            assertTrue(listRequests.filter { it.favoritesOnly }.all { it.before != null })
+        }
+    }
+
     test("reset during connect invalidates the first opening and subscribes the replacement") {
         recovery(testScope) {
             owner.open(client, "https://test")
@@ -384,6 +502,27 @@ val SessionRecoveryTest by testSuite(testConfig = TestConfig.testScope(true)) {
             reset()
             assertEquals(2, reads)
             collector.cancelAndJoin()
+        }
+    }
+
+    test("an unresolved Session retries on a replacement stream without a connection state change") {
+        recovery(testScope) {
+            views = true; start()
+            failAgents = true
+            val store = ViewModelStore()
+            val vm = SessionViewModel(repository, Route.Chat())
+            store.put("session", vm)
+            try {
+                testScope.runCurrent()
+                assertTrue(vm.state.value.resolving)
+                val connected = client.state.value
+                failAgents = false
+                repository.loadSessions(agent).join()
+                open()
+                assertEquals(connected, client.state.value)
+                assertFalse(vm.state.value.resolving)
+                assertEquals(agent, vm.state.value.route.agentId)
+            } finally { store.clearAndJoin() }
         }
     }
 
@@ -466,6 +605,47 @@ val SessionRecoveryTest by testSuite(testConfig = TestConfig.testScope(true)) {
             reset()
             getGate!!.complete(Unit); testScope.runCurrent()
             assertIs<CancellationException>(reading.await().exceptionOrNull())
+        }
+    }
+
+    test("real direct views load every older favorite beyond the encoded window", testConfig = TestConfig.testScope(false)) {
+        runBlocking {
+            Executors.newSingleThreadExecutor().asCoroutineDispatcher().use { main ->
+                Dispatchers.setMain(main)
+                try {
+                    withContext(main) {
+                        withTimeout(20_000) {
+                            val favorites = mutableSetOf<SessionId>()
+                            TestServer.start(scenario = {
+                                val agent = agent("favorites")
+                                repeat(100) { favorites += session(agent, "界".repeat(30_000), favorite = true).id }
+                                repeat(30) { session(agent, "界".repeat(30_000)) }
+                            }).use { server ->
+                                val access = DeviceAccess(MemoryPreferences(), object : DeviceReader {
+                                    override val kinds = emptyList<String>()
+                                    override fun authorize(kind: String, completion: (String?) -> Unit) = completion(null)
+                                    override fun read(requestJson: String, completion: (String) -> Unit) = error("Unused")
+                                })
+                                val owner = ConnectedServer(Notifications(emptyList()), access)
+                                val client = server.client()
+                                try {
+                                    owner.open(client, "local://test")
+                                    client.connect()
+                                    owner.sessions.attach(client)
+                                    val agent = AgentId("favorites")
+                                    owner.sessions.loadSessions(agent).join()
+                                    val state = owner.sessions.state.first { it.lists[agent]?.sessions?.count { it.favorite } == 100 }
+                                    assertEquals(favorites, state.lists.getValue(agent).sessions.filter { it.favorite }.map { it.id }.toSet())
+                                    assertTrue(server.spy.count(SessionOperations.List) > 1)
+                                } finally {
+                                    val work = owner.scope.coroutineContext.job
+                                    owner.close(); client.dispose(); work.join()
+                                }
+                            }
+                        }
+                    }
+                } finally { Dispatchers.resetMain() }
+            }
         }
     }
 

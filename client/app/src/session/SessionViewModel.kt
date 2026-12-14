@@ -351,7 +351,7 @@ class SessionViewModel(
                 .collect { defaults -> state.update { it.copy(defaults = defaults) } }
         }
         viewModelScope.launch {
-            client.state.collect { if (it is ConnectionState.Connected) if (state.value.resolving) resolve() else refresh() }
+            client.refreshes { if (state.value.resolving) resolve() else refresh() }
         }
         viewModelScope.launch {
             combine(pendingNewChat, state.map { it.resolving }) { request, resolving -> request?.takeIf { it.slot == route.slot && !resolving } }
