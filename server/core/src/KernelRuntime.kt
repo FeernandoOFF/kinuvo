@@ -1,5 +1,8 @@
 package kinuvo.server
 
+import kinuvo.protocol.connection.*
+import kinuvo.protocol.runtime.GatewayLimits
+import kinuvo.protocol.runtime.BootstrapRuntime
 import kinuvo.protocol.Frame
 import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.screen.ScreenOperations
@@ -16,12 +19,11 @@ import kinuvo.protocol.runtime.OperationRuntime
 import kinuvo.protocol.runtime.Outcome
 import kinuvo.protocol.runtime.ServerEvent
 import kinuvo.protocol.runtime.ViewUpdate
-import kinuvo.server.devices.PeerRegistry
 import kotlin.time.Duration
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.JsonElement
 
 /**
@@ -32,15 +34,26 @@ import kotlinx.serialization.json.JsonElement
 internal class KernelRuntime(
     private val routes: Routes,
     private val services: () -> ServerServices,
-    private val auth: PeerRegistry,
     private val gateway: GatewayClients,
     override val epoch: String,
     private val validationInterval: Duration,
+    override val limits: GatewayLimits,
+    private val credentials: GatewayCredentials,
+    private val bootstrapDevice: suspend (BootstrapParams, Credential?, String?) -> Outcome<BootstrapResult>,
+    private val description: (Credential, Set<Capability>) -> ConnectionDescription,
     private val requestIds: () -> String,
-) : OperationRuntime {
+) : OperationRuntime, BootstrapRuntime {
     override val catalog get() = Catalog.descriptors
 
-    override suspend fun capabilities(credential: Credential) = credential.value.takeIf(auth::valid)?.let(auth::capabilities)
+    override suspend fun capabilities(credential: Credential) = credentials.capabilities(credential)
+
+    override suspend fun bootstrap(params: BootstrapParams, credential: Credential?, peer: String?): Outcome<BootstrapResult> =
+        if (params.catalogMajor != CatalogVersion.Current) Mismatch else bootstrapDevice(params, credential, peer)
+
+    override suspend fun describe(credential: Credential, catalogMajor: Int): Outcome<ConnectionDescription> {
+        val granted = capabilities(credential) ?: return Unauthenticated
+        return if (catalogMajor != CatalogVersion.Current) Mismatch else Outcome.Ok(description(credential, granted))
+    }
 
     override suspend fun invoke(operation: String, params: JsonElement, credential: Credential) = invoke(operation, params, credential, null, null)
 
@@ -92,14 +105,15 @@ internal class KernelRuntime(
         if (capabilities(credential) == null) Attachment {} else gateway.attach(credential, stream)
 
     override suspend fun awaitInvalid(credential: Credential) {
-        val granted = auth.capabilities(credential.value)
-        fun invalid() = !auth.valid(credential.value) || auth.capabilities(credential.value) != granted
-        while (!invalid()) withTimeoutOrNull(validationInterval) { auth.credentialChanges.onSubscription { emit(Unit) }.first { invalid() } }
+        val granted = capabilities(credential) ?: return
+        fun invalid() = credentials.capabilities(credential) != granted
+        while (!invalid()) withTimeoutOrNull(validationInterval) { credentials.changes.first { invalid() } }
     }
 
     private suspend fun caller(credential: Credential, stream: String? = null) = capabilities(credential)?.let { gateway.caller(credential, it, stream) }
 
     private companion object {
-        val Unauthenticated = Outcome.Failed(WireError(WireErrorCode.Unauthenticated, "Invalid or expired Device credential"))
+        val Mismatch = Outcome.Failed(WireError(WireErrorCode.ProtocolMismatch, "Incompatible catalog major", JsonPrimitive(CatalogVersion.Current)))
+        val Unauthenticated = Outcome.Failed(WireError(WireErrorCode.Unauthenticated, "Invalid or expired credential"))
     }
 }

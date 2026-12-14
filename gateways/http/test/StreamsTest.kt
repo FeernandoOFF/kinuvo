@@ -21,6 +21,7 @@ import kinuvo.protocol.runtime.StreamEvents
 import kinuvo.protocol.runtime.StreamPosition
 import kinuvo.protocol.runtime.ViewRequest
 import kinuvo.protocol.runtime.ViewUpdate
+import kotlin.test.assertNotNull
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -94,7 +95,7 @@ private val views = listOf(ViewRequest("v", "sessions.view"))
 private const val LARGE = 64 * 1024
 
 private fun TestScope.streams(runtime: ScriptedRuntime, limits: StreamLimits = StreamLimits(heartbeat = 1.days)) =
-    Streams(runtime, backgroundScope, limits) { "stream" }
+    Streams(runtime, backgroundScope, limits, { "stream" }, runtime.limits)
 
 /** A channel whose flushes hang once [stalled], like a client that stopped reading with the socket buffer full. */
 private class Stallable(val inner: ByteChannel = ByteChannel()) : ByteWriteChannel by inner {
@@ -121,9 +122,9 @@ val StreamsTest by testSuite(testConfig = TestConfig.testScope(false)) {
         with(testScope) {
             val runtime = ScriptedRuntime()
             val streams = streams(runtime)
-            val first = streams.attach(credential, views, null)
+            val first = assertNotNull(streams.attach(credential, views, null))
             assertEquals(1, runtime.attached)
-            val second = streams.attach(credential, views, StreamPosition("stream", 0))
+            val second = assertNotNull(streams.attach(credential, views, StreamPosition("stream", 0)))
             assertEquals(1, runtime.attached, "a replacing connection keeps the one attachment")
             streams.detach(first)
             runCurrent()
@@ -131,7 +132,7 @@ val StreamsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             streams.detach(second)
             runCurrent()
             assertEquals(0, runtime.attached)
-            streams.attach(credential, views, StreamPosition("stream", 0))
+            assertNotNull(streams.attach(credential, views, StreamPosition("stream", 0)))
             assertEquals(1, runtime.attached)
             runtime.revoke()
             runCurrent()
@@ -143,7 +144,7 @@ val StreamsTest by testSuite(testConfig = TestConfig.testScope(false)) {
         with(testScope) {
             val runtime = ScriptedRuntime()
             val streams = streams(runtime)
-            val connection = streams.attach(credential, emptyList(), null, setOf("devices.changed"))
+            val connection = assertNotNull(streams.attach(credential, emptyList(), null, setOf("devices.changed")))
             // Nothing has been dispatched yet: the listener must already be open once the connection exists.
             runtime.publish(ServerEvent("devices.changed", JsonPrimitive(1)))
             val written = Written(backgroundScope, connection)
@@ -157,13 +158,13 @@ val StreamsTest by testSuite(testConfig = TestConfig.testScope(false)) {
         with(testScope) {
             val runtime = ScriptedRuntime()
             val streams = streams(runtime)
-            val first = streams.attach(credential, emptyList(), null)
+            val first = assertNotNull(streams.attach(credential, emptyList(), null))
             streams.detach(first)
             runtime.publish(ServerEvent("session.update", JsonPrimitive(1)))
             runtime.publish(ServerEvent(StreamEvents.DeviceCall, JsonPrimitive("call")))
             runtime.publish(ServerEvent("session.update", JsonPrimitive(2)))
             runCurrent()
-            val resumed = streams.attach(credential, emptyList(), StreamPosition("stream", 0))
+            val resumed = assertNotNull(streams.attach(credential, emptyList(), StreamPosition("stream", 0)))
             assertTrue(resumed.resumed)
             assertEquals(listOf(StreamEvents.Event, StreamEvents.Event), resumed.replay.map { it.event })
             assertEquals(listOf(1L, 3L), resumed.replay.map { it.sequence })
@@ -174,12 +175,12 @@ val StreamsTest by testSuite(testConfig = TestConfig.testScope(false)) {
         with(testScope) {
             val runtime = ScriptedRuntime()
             val streams = streams(runtime)
-            val first = streams.attach(credential, emptyList(), null)
+            val first = assertNotNull(streams.attach(credential, emptyList(), null))
             streams.detach(first)
             fun frame(subscription: String) = ServerEvent(Api.ScreenFrame.name, JsonObject(mapOf("subscription" to JsonPrimitive(subscription))))
             listOf(frame("s1"), frame("s2"), ServerEvent("session.update", JsonPrimitive(1)), frame("s1")).forEach(runtime::publish)
             runCurrent()
-            val resumed = streams.attach(credential, emptyList(), StreamPosition("stream", 0))
+            val resumed = assertNotNull(streams.attach(credential, emptyList(), StreamPosition("stream", 0)))
             assertEquals(listOf(2L, 3L, 4L), resumed.replay.map { it.sequence })
         }
     }
@@ -188,14 +189,14 @@ val StreamsTest by testSuite(testConfig = TestConfig.testScope(false)) {
         with(testScope) {
             val runtime = ScriptedRuntime()
             val streams = streams(runtime)
-            streams.detach(streams.attach(credential, emptyList(), null))
+            streams.detach(assertNotNull(streams.attach(credential, emptyList(), null)))
             fun subscription(id: String) = JsonObject(mapOf("subscription" to JsonPrimitive(id), "image" to JsonPrimitive("x".repeat(LARGE))))
             repeat(100) { cycle ->
                 runtime.publish(ServerEvent(Api.ScreenFrame.name, subscription("s$cycle")))
                 runtime.publish(ServerEvent(Api.ScreenStatus.name, JsonObject(mapOf("subscription" to JsonPrimitive("s$cycle")))))
             }
             runCurrent()
-            val resumed = streams.attach(credential, emptyList(), StreamPosition("stream", 0))
+            val resumed = assertNotNull(streams.attach(credential, emptyList(), StreamPosition("stream", 0)))
             assertTrue(resumed.replay.none { it.data.contains("\"${Api.ScreenFrame.name}\"") }, "no ended subscription's frame is retained")
             assertEquals(100, resumed.replay.size)
         }
@@ -205,16 +206,16 @@ val StreamsTest by testSuite(testConfig = TestConfig.testScope(false)) {
         with(testScope) {
             val runtime = ScriptedRuntime()
             val streams = streams(runtime, StreamLimits(heartbeat = 1.days, screenBytes = 3L * LARGE))
-            streams.detach(streams.attach(credential, emptyList(), null))
+            streams.detach(assertNotNull(streams.attach(credential, emptyList(), null)))
             fun frame(id: String) = ServerEvent(Api.ScreenFrame.name, JsonObject(mapOf("subscription" to JsonPrimitive(id), "image" to JsonPrimitive("x".repeat(LARGE)))))
             runtime.publish(ServerEvent("session.update", JsonPrimitive(1)))
             (1..4).forEach { runtime.publish(frame("s$it")) }
             runCurrent()
-            val resumed = streams.attach(credential, emptyList(), StreamPosition("stream", 3))
+            val resumed = assertNotNull(streams.attach(credential, emptyList(), StreamPosition("stream", 3)))
             assertTrue(resumed.resumed)
             assertEquals(listOf(4L, 5L), resumed.replay.map { it.sequence })
             assertTrue(resumed.replay.sumOf { it.data.encodeToByteArray().size.toLong() } <= 3L * LARGE)
-            assertTrue(streams.attach(credential, emptyList(), StreamPosition("stream", 0)).resumed.not(), "the first frame was evicted")
+            assertTrue(assertNotNull(streams.attach(credential, emptyList(), StreamPosition("stream", 0))).resumed.not(), "the first frame was evicted")
         }
     }
 
@@ -222,7 +223,7 @@ val StreamsTest by testSuite(testConfig = TestConfig.testScope(false)) {
         with(testScope) {
             val runtime = ScriptedRuntime()
             val streams = streams(runtime, StreamLimits(heartbeat = 1.days, screenBytes = 180))
-            val connection = streams.attach(credential, emptyList(), null)
+            val connection = assertNotNull(streams.attach(credential, emptyList(), null))
             val status = JsonObject(mapOf("subscription" to JsonPrimitive("s1"), "message" to JsonPrimitive("é".repeat(60))))
             runtime.publish(ServerEvent(Api.ScreenStatus.name, status))
             runCurrent()
@@ -230,10 +231,10 @@ val StreamsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             assertEquals(1L, sent.sequence)
             assertTrue(sent.data.length <= 180)
             assertTrue(sent.data.encodeToByteArray().size > 180)
-            val resumed = streams.attach(credential, emptyList(), StreamPosition("stream", 1))
+            val resumed = assertNotNull(streams.attach(credential, emptyList(), StreamPosition("stream", 1)))
             assertTrue(resumed.resumed)
             assertTrue(resumed.replay.isEmpty())
-            assertTrue(!streams.attach(credential, emptyList(), StreamPosition("stream", 0)).resumed)
+            assertTrue(!assertNotNull(streams.attach(credential, emptyList(), StreamPosition("stream", 0))).resumed)
         }
     }
 
@@ -242,11 +243,11 @@ val StreamsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             val runtime = ScriptedRuntime()
             val streams = streams(runtime)
             val family = setOf("devices.changed")
-            val first = streams.attach(credential, emptyList(), null, family)
+            val first = assertNotNull(streams.attach(credential, emptyList(), null, family))
             streams.detach(first)
             runtime.publish(ServerEvent("devices.changed", JsonPrimitive(1)))
             runCurrent()
-            val resumed = streams.attach(credential, emptyList(), StreamPosition("stream", 0), family)
+            val resumed = assertNotNull(streams.attach(credential, emptyList(), StreamPosition("stream", 0), family))
             assertEquals(listOf(StreamEvents.Event), resumed.replay.map { it.event })
             assertTrue(resumed.resumed)
             runtime.failEvents()
@@ -260,11 +261,11 @@ val StreamsTest by testSuite(testConfig = TestConfig.testScope(false)) {
         with(testScope) {
             val runtime = ScriptedRuntime()
             val streams = streams(runtime, StreamLimits(buffer = 100, heartbeat = 1.days))
-            val first = streams.attach(credential, views, null)
+            val first = assertNotNull(streams.attach(credential, views, null))
             runtime.push(50, LARGE)
             runCurrent()
             streams.detach(first)
-            val resumed = streams.attach(credential, views, StreamPosition("stream", 0))
+            val resumed = assertNotNull(streams.attach(credential, views, StreamPosition("stream", 0)))
             assertEquals(51, resumed.replay.size)
             val written = Written(backgroundScope, resumed)
             runCurrent()
@@ -281,7 +282,7 @@ val StreamsTest by testSuite(testConfig = TestConfig.testScope(false)) {
         with(testScope) {
             val runtime = ScriptedRuntime()
             val streams = streams(runtime, StreamLimits(buffer = 300, heartbeat = 1.days))
-            val connection = streams.attach(credential, views, null)
+            val connection = assertNotNull(streams.attach(credential, views, null))
             val written = Written(backgroundScope, connection)
             runtime.push(200, LARGE)
             runCurrent()
@@ -299,7 +300,7 @@ val StreamsTest by testSuite(testConfig = TestConfig.testScope(false)) {
         with(testScope) {
             val runtime = ScriptedRuntime()
             val streams = streams(runtime)
-            val written = Written(backgroundScope, streams.attach(credential, views, null))
+            val written = Written(backgroundScope, assertNotNull(streams.attach(credential, views, null)))
             runtime.push(2)
             runCurrent()
             runtime.revoke()
@@ -317,7 +318,7 @@ val StreamsTest by testSuite(testConfig = TestConfig.testScope(false)) {
         with(testScope) {
             val runtime = ScriptedRuntime()
             val streams = streams(runtime, StreamLimits(buffer = 2, retention = 60.seconds, heartbeat = 1.days))
-            val connection = streams.attach(credential, views, null)
+            val connection = assertNotNull(streams.attach(credential, views, null))
             runtime.push(3)
             runCurrent()
             assertTrue(connection.ended.isCompleted && connection.live.isClosedForReceive)
@@ -332,7 +333,7 @@ val StreamsTest by testSuite(testConfig = TestConfig.testScope(false)) {
         with(testScope) {
             val runtime = ScriptedRuntime()
             val streams = streams(runtime)
-            val written = Written(backgroundScope, streams.attach(credential, views, null))
+            val written = Written(backgroundScope, assertNotNull(streams.attach(credential, views, null)))
             runtime.push(1)
             runCurrent()
             written.channel.stalled = true

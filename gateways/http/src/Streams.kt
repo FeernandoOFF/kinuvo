@@ -4,6 +4,7 @@ import kinuvo.protocol.Api
 import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.WireError
 import kinuvo.protocol.WireErrorCode
+import kinuvo.protocol.runtime.GatewayLimits
 import kinuvo.protocol.runtime.Attachment
 import kinuvo.protocol.runtime.Credential
 import kinuvo.protocol.runtime.OperationRuntime
@@ -16,6 +17,8 @@ import kinuvo.protocol.runtime.ViewFailed
 import kinuvo.protocol.runtime.ViewRequest
 import kinuvo.protocol.runtime.ViewUpdate
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -72,7 +75,7 @@ internal class Stream(val id: String, val credential: Credential, val events: Se
     /** The last transport sequence; tests wait on it. */
     val sequence: StateFlow<Long> field = MutableStateFlow(0L)
 
-    init {
+    fun start() {
         scope.launch {
             runtime.awaitInvalid(credential)
             close(ProtocolJson.encodeToString(WireError.serializer(), Unauthenticated))
@@ -222,20 +225,30 @@ internal class Stream(val id: String, val credential: Credential, val events: Se
 }
 
 /** The gateway's streams by id. */
-internal class Streams(private val runtime: OperationRuntime, private val scope: CoroutineScope, val limits: StreamLimits, private val ids: () -> String) {
+internal class Streams(private val runtime: OperationRuntime, private val scope: CoroutineScope, val limits: StreamLimits, private val ids: () -> String, private val budgets: GatewayLimits) {
     private val streams = ConcurrentHashMap<String, Stream>()
+
+    private val admission = Mutex()
 
     operator fun get(id: String): Stream? = streams[id]
 
     /** Resumes the stream [position] names when it belongs to [credential] and its buffer covers the gap; otherwise opens a new one. */
-    suspend fun attach(credential: Credential, views: List<ViewRequest>, position: StreamPosition?, events: Set<String> = emptySet()): Connection {
+    suspend fun attach(credential: Credential, views: List<ViewRequest>, position: StreamPosition?, events: Set<String> = emptySet()): Connection? = admission.withLock {
         // Events have no revisions to reset from, so asking for other families starts a new stream.
         if (position != null) streams[position.stream]?.takeIf { it.credential == credential && it.events == events }?.let { existing ->
             existing.connect(views, position.sequence)?.let { return it }
             existing.close(null)
         }
+        if (streams.size >= budgets.retainedStreams || streams.values.count { it.credential.value == credential.value } >= budgets.retainedStreamsPerCredential) return null
         val stream = Stream(ids(), credential, events, runtime, scope, limits) { streams.remove(it.id) }.also { streams[it.id] = it }
-        return requireNotNull(stream.connect(views, last = null))
+        stream.start()
+        try {
+            stream.connect(views, last = null).also { if (it == null) streams.remove(stream.id, stream) }
+        } catch (e: Throwable) {
+            streams.remove(stream.id, stream)
+            withContext(NonCancellable) { stream.close(null) }
+            throw e
+        }
     }
 
     suspend fun detach(connection: Connection) = connection.stream.disconnect(connection)
