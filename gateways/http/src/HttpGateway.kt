@@ -12,6 +12,8 @@ import io.ktor.server.response.respondText
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
+import io.ktor.server.routing.options
+import kinuvo.protocol.runtime.BrowserAuth
 import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.readBuffer
 import io.ktor.utils.io.writeStringUtf8
@@ -97,10 +99,14 @@ class HttpGateway(
 fun Route.httpGateway(admit: suspend ApplicationCall.() -> Boolean = { true },
     resolve: suspend ApplicationCall.() -> Credential? = { bearer() },
     peer: suspend ApplicationCall.() -> String? = { null }, gateway: () -> HttpGateway) {
+    for (path in listOf("/auth/device", "/catalog", "/operations/{name}", "/events", "/device-calls/{id}", "/agui/agents/{agent}/sessions/{session}")) options(path) {
+        call.respondText("Forbidden", status = HttpStatusCode.Forbidden)
+    }
     post("/auth/device") {
         if (!call.admit()) return@post call.respondText("Forbidden", status = HttpStatusCode.Forbidden)
         val gw = gateway()
         val bootstrap = gw.runtime as? BootstrapRuntime ?: return@post call.fail(WireError(WireErrorCode.NotFound, "Bootstrap unavailable"))
+        if (call.request.cookies[BrowserAuth.Cookie] != null) return@post call.fail(Unauthenticated)
         val credential = call.resolve()
         if (call.request.header(HttpHeaders.Authorization) != null && credential == null) return@post call.fail(Unauthenticated)
         if (credential != null && gw.runtime.capabilities(credential) == null) return@post call.fail(Unauthenticated)
@@ -306,7 +312,7 @@ private fun OperationDescriptor.permits(granted: Set<Capability>) =
     if (capabilities.isEmpty()) Capability.Device in granted || Capability.Link in granted else granted.containsAll(capabilities)
 
 private fun ApplicationCall.bearer(): Credential? =
-    request.header(HttpHeaders.Authorization)?.takeIf { it.startsWith("Bearer ", ignoreCase = true) }?.substring(7)?.trim()?.takeIf { it.isNotEmpty() }?.let(::Credential)
+    request.header(HttpHeaders.Authorization)?.takeIf { request.cookies[BrowserAuth.Cookie] == null }?.takeIf { it.startsWith("Bearer ", ignoreCase = true) }?.substring(7)?.trim()?.takeIf { it.isNotEmpty() }?.let(::Credential)
 
 private suspend fun ApplicationCall.fail(error: WireError) =
     respondText(ProtocolJson.encodeToString(WireError.serializer(), error), ContentType.Application.Json, status(error.code))

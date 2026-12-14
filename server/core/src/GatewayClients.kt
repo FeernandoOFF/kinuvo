@@ -511,6 +511,7 @@ internal class GatewayClients(
 
         context(_: Raise<DeviceError>)
         override suspend fun rotateToken(): String {
+            if (browser) raise(DeviceError.BrowserCredentials)
             val replacement = host.auth.rotate(token)
             deviceId?.let(host::disconnect)
             return replacement

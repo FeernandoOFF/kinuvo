@@ -66,7 +66,7 @@ class HttpTransport(private val baseUrl: String, private val token: String, http
 
     suspend fun <P, R> call(method: RequestType<P, R>, params: P): R {
         val response = http.post("${baseUrl.removeSuffix("/")}/operations/${method.name}") {
-            header(HttpHeaders.Authorization, "Bearer $token")
+            gatewayAuth(baseUrl, token)
             contentType(ContentType.Application.Json)
             setBody(ProtocolJson.encodeToString(method.params, params))
         }
@@ -90,7 +90,7 @@ class HttpTransport(private val baseUrl: String, private val token: String, http
         var end: StreamEnd = StreamEnd.Dropped
         try {
             http.sse("${baseUrl.removeSuffix("/")}/events", request = {
-                header(HttpHeaders.Authorization, "Bearer $token")
+                gatewayAuth(baseUrl, token)
                 last?.let { header(HttpHeaders.LastEventID, it.toString()) }
                 parameter(StreamEvents.ViewsParameter, ProtocolJson.encodeToString(ListSerializer(ViewRequest.serializer()), requests))
             }) {
