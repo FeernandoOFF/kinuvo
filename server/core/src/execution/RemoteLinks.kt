@@ -6,6 +6,8 @@ import kinuvo.protocol.*
 import kinuvo.protocol.execution.*
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.session.SessionId
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.serialization.Serializable
 import kotlin.uuid.Uuid
 
@@ -29,6 +31,8 @@ const val TUNNEL_PREFIX = "tailcat:"
 class RemoteLinks(initial: RemoteSecrets = RemoteSecrets(), private val persist: (RemoteSecrets) -> Unit = {}) {
     private val lock = Lock()
     private var secrets = initial
+    private val changes = MutableSharedFlow<Unit>(replay = 1, extraBufferCapacity = 1)
+    val credentialChanges: SharedFlow<Unit> get() = changes
 
     fun link(id: String): SaveRemoteLink = lock.withLock { requireNotNull(secrets.links.firstOrNull { it.id == id }) { "Remote Server connection is not configured" } }
     fun save(link: SaveRemoteLink) = lock.withLock {
@@ -54,6 +58,7 @@ class RemoteLinks(initial: RemoteSecrets = RemoteSecrets(), private val persist:
         val next = secrets.copy(grants = secrets.grants.filterNot { it.id == grant.id } + StoredExposure(grant.id, token, grant.agentIds))
         persist(next)
         secrets = next
+        changes.tryEmit(Unit)
         token
     }
     fun grant(id: String): StoredExposure? = lock.withLock { secrets.grants.firstOrNull { it.id == id } }
@@ -69,6 +74,7 @@ class RemoteLinks(initial: RemoteSecrets = RemoteSecrets(), private val persist:
         val next = secrets.copy(grants = secrets.grants.filterNot { it.id == id })
         persist(next)
         secrets = next
+        changes.tryEmit(Unit)
     }
     fun claim(token: String, agentId: AgentId, sessionId: SessionId) = lock.withLock {
         require(secrets.grants.any { it.token == token && agentId in it.agentIds }) { "Remote access revoked" }

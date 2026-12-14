@@ -3,16 +3,17 @@ package kinuvo.protocol.runtime
 import kinuvo.protocol.WireError
 import kinuvo.protocol.operation.Capability
 import kinuvo.protocol.operation.OperationDescriptor
-import kotlin.jvm.JvmInline
 import kotlinx.coroutines.flow.Flow
 import kinuvo.protocol.WireErrorCode
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.flow
 import kotlinx.serialization.json.JsonElement
 
-/** A caller's credential as the gateway received it, such as a bearer token. Only the Server reads it. */
-@JvmInline
-value class Credential(val value: String) {
+/** Authentication provenance survives resolution, including browser-specific restrictions. */
+enum class CredentialMode { Bearer, Cookie }
+
+/** A caller's credential as the gateway received it. Only the Server reads it. */
+data class Credential(val value: String, val mode: CredentialMode = CredentialMode.Bearer) {
     override fun toString() = "Credential(…)"
 }
 
@@ -43,6 +44,9 @@ sealed interface ViewUpdate {
  * against the operation's declared capabilities, so a gateway holds no per-operation code and no access rules.
  */
 interface OperationRuntime {
+    /** Host-owned HTTP admission budgets. */
+    val limits: GatewayLimits get() = GatewayLimits()
+
     /** Changes with every Server start; a stream that sees another epoch resets its views. */
     val epoch: String
 

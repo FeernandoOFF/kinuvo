@@ -60,6 +60,10 @@ import kinuvo.protocol.agui.RunOutcome
 import kotlin.concurrent.Volatile
 import kotlin.uuid.Uuid
 import kotlin.time.Duration.Companion.milliseconds
+import kinuvo.protocol.runtime.Credential
+import kinuvo.protocol.runtime.CredentialMode
+import kinuvo.protocol.runtime.Outcome
+import kinuvo.protocol.operation.Catalog
 import kinuvo.protocol.runtime.OperationRuntime
 
 private val log = KotlinLogging.logger("kinuvo.server")
@@ -107,9 +111,12 @@ class ServerRuntime(
     private val external = assembly.external
     private val services = assembly.services
     suspend fun persistExecutionAttachment(state: ExecutionState, data: AttachmentData): Attachment = assembly.persistExecutionAttachment(state, data)
-    /** This Server through the gateway contract of `protocol/runtime`; its epoch changes with every runtime. */
+    private val credentials = GatewayCredentials(auth, remoteLinks)
     private val gateway: GatewayClients = GatewayClients(object : GatewayHost {
         override val auth get() = this@ServerRuntime.auth
+        override fun granted(credential: Credential) = credentials.capabilities(credential)
+        context(_: Raise<ExecutionError>)
+        override suspend fun remoteExecution(token: String, call: RemoteExecutionCall) = assembly.execution.remoteExecution(token, call)
         override suspend fun setViewing(holder: SessionLog.Subscriber, sessionId: SessionId?) = harness.log.setViewing(holder, sessionId)
         override val surfaces get() = harness.uiCatalogs
         override fun connectedDevices() = this@ServerRuntime.connectedDevices()
@@ -132,7 +139,25 @@ class ServerRuntime(
         override fun screens(scope: CoroutineScope, device: () -> String, emit: (ScreenFrame) -> Unit, status: (ScreenStreamStatus) -> Unit, watchable: Boolean) =
             Screens(harness.computers, { harness.browser }, { owner -> assembly.browserAccess.validateScreen(owner) }, scope, device, assembly.screenBudget, emit, status, watchable)
     }, scope, { harness.sources.clock.now().toEpochMilliseconds() }, { harness.sources.ids.next() }, security = security)
-    val operations: OperationRuntime = KernelRuntime(routes, { services }, auth, gateway, Uuid.random().toString(), security.validationIntervalMillis.milliseconds) { Uuid.random().toString() }
+    /** This Server through the gateway contract of `protocol/runtime`; its epoch changes with every runtime. */
+    val operations: OperationRuntime = KernelRuntime(routes, { services }, gateway, Uuid.random().toString(), security.validationIntervalMillis.milliseconds, security.gateway, credentials, ::bootstrap, ::description) { Uuid.random().toString() }
+    private fun description(credential: Credential, granted: Set<Capability>) = ConnectionDescription(
+        operations = operations.catalog, events = Catalog.events.map { it.descriptor }, granted = granted,
+        serverName = name, capabilities = capabilities, deviceId = auth.deviceOf(credential.value).takeUnless { Capability.Link in granted }, usage = harness.usage.value)
+
+    private suspend fun bootstrap(params: BootstrapParams, credential: Credential?, peer: String?): Outcome<BootstrapResult> {
+        if (params.device.isBlank() || (credential == null) == (params.pairingCode == null))
+            return Outcome.Failed(WireError(WireErrorCode.InvalidParams, "Supply a Device name and exactly one credential or pairing code"))
+        val linked = credential?.let { credentials.capabilities(it)?.contains(Capability.Link) } == true
+        val token = if (linked) requireNotNull(credential).value else auth.authenticate(params.device, credential?.value, params.pairingCode, peer)
+        if (token == null) return Outcome.Failed(WireError(WireErrorCode.Unauthenticated, "Invalid or expired credential"))
+        val resolved = Credential(token, credential?.mode ?: CredentialMode.Bearer)
+        val granted = credentials.capabilities(resolved) ?: return Outcome.Failed(WireError(WireErrorCode.Unauthenticated, "Invalid or expired credential"))
+        if (linked) assembly.execution.linkedConnected(token, peer)
+        if (Capability.Management in granted) params.timeZone?.let { zone -> runCatching { harness.timeZone = TimeZone.of(zone) } }
+        return Outcome.Ok(BootstrapResult(token, description(resolved, granted)))
+    }
+
     private val voiceCalls = LiveCallBridge(harness, assembly.voice, executions, assembly.execution, assembly.admin, assembly.dispatch, runs, keepAwake)
     private var scheduling = false
     private var started = false
@@ -164,7 +189,7 @@ class ServerRuntime(
     }
     init {
         auth.onTailcatChanged(::changedCapabilities)
-        scope.launch { auth.credentialChanges.collect { gateway.invalidate() } }
+        scope.launch { credentials.changes.collect { gateway.invalidate() } }
         if (foregroundOnly) harness.log.onChange { info ->
             if (info.status == SessionStatus.Waiting && unwatched()) scope.launch { if (!connecting(info.id)) assembly.dispatch.stop(info.id) }
         }

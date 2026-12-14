@@ -37,13 +37,20 @@ import kinuvo.protocol.device.DeviceToolKind
 import kinuvo.protocol.device.PairedDeviceInfo
 import kinuvo.protocol.device.ToolDevice
 import kinuvo.protocol.runtime.Credential
+import kinuvo.protocol.runtime.CredentialMode
+import kinuvo.protocol.execution.ExposureGrant
+import kinuvo.server.execution.RemoteLinks
 import kinuvo.protocol.runtime.ServerEvent
 import kinuvo.protocol.session.SessionId
 import kinuvo.server.devices.PeerRegistry
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.onSubscription
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.serialization.json.JsonPrimitive
@@ -55,6 +62,11 @@ internal fun ids(): () -> String { var next = 0; return { "c${++next}" } }
 
 /** Records what gateway callers asked of the Server. */
 internal class RecordingHost(private val watchingGate: CompletableDeferred<Unit>? = null, override val surfaces: SurfaceCatalogs = SurfaceCatalogs()) : GatewayHost {
+    var resolve: ((Credential) -> Set<Capability>?)? = null
+    override fun granted(credential: Credential): Set<Capability>? {
+        resolve?.let { return it(credential) }
+        return super.granted(credential)
+    }
     val revoked = mutableSetOf<String>()
     val waiting = CompletableDeferred<Unit>()
     val viewing = HashMap<SessionLog.Subscriber, SessionId>()
@@ -98,6 +110,61 @@ internal class RecordingHost(private val watchingGate: CompletableDeferred<Unit>
 }
 
 val GatewayClientsTest by testSuite {
+    test("a revocation during credential-change subscription is not missed", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            var revoked = false
+            val auth = object : PeerRegistry by RecordingHost().auth {
+                override fun valid(token: String) = !revoked
+                override val credentialChanges = MutableSharedFlow<Unit>().onSubscription { revoked = true }
+            }
+            val credentials = GatewayCredentials(auth, RemoteLinks())
+            assertNotNull(credentials.capabilities(phone))
+            val invalid = async { credentials.changes.first { credentials.capabilities(phone) == null } }
+            runCurrent()
+            assertTrue(invalid.isCompleted)
+            invalid.await()
+        }
+    }
+
+    test("ordinary event families require Device and Management families require Management", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            val host = RecordingHost().also { host -> host.resolve = { setOf(Capability.Link) } }
+            val clients = GatewayClients(host, backgroundScope, { 0L }, ids())
+            val events = clients.events(setOf("session.changed", "devices.changed", "screens.changed"), management = false, phone, "linked").produceIn(backgroundScope)
+            runCurrent()
+            clients.publish("session.changed", JsonPrimitive("private session"), managementOnly = false)
+            clients.publish("devices.changed", JsonPrimitive("private device"), managementOnly = false)
+            clients.publish("screens.changed", JsonPrimitive("private screen"), managementOnly = true)
+            runCurrent()
+            assertTrue(events.tryReceive().isFailure)
+            events.cancel()
+        }
+    }
+
+    test("grant invalidation keeps live linked instances and drops revoked ones") {
+        val links = RemoteLinks()
+        val token = links.grant(ExposureGrant("friend", setOf(AgentId("a"))))
+        val credential = Credential(token)
+        val host = RecordingHost().also { host -> host.resolve = { c -> links.exposure(c.value)?.let { setOf(Capability.Link) } } }
+        val clients = GatewayClients(host, this, { 0L }, ids())
+        val attached = clients.attach(credential, "linked")
+        val caller = clients.caller(credential, setOf(Capability.Link), "linked")
+        assertTrue(caller.linked)
+        assertNull(caller.deviceId)
+        clients.invalidate()
+        assertEquals(true to null, clients.presence(credential, "linked"))
+        links.revoke("friend")
+        clients.invalidate()
+        assertNull(clients.presence(credential, "linked"))
+        attached.detach()
+    }
+
+    test("cookie provenance remains visible to authorization") {
+        val clients = GatewayClients(RecordingHost(), this, { 0L }, ids())
+        assertTrue(clients.caller(Credential("token", CredentialMode.Cookie), setOf(Capability.Device)).browser)
+        assertTrue(!clients.caller(phone, setOf(Capability.Device)).browser)
+    }
+
     test("a gateway caller is the Device its token belongs to") {
         val clients = GatewayClients(RecordingHost(), this, { 0L }, ids())
         assertEquals("phone", clients.caller(phone, emptySet()).deviceId)
