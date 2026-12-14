@@ -55,6 +55,14 @@ private class ServersTestFixture {
 
 val ServersTest by testSuite(testConfig = TestConfig.testScope(false)) {
     testFixture { ServersTestFixture() } asContextForEach {
+        test("embedded direct transport is available without changing the shipped default") {
+            val prefs = MemoryPreferences()
+            val endpoint = Endpoint("local://test", "local", transport = { error("Not opened") })
+            val embedded = object : EmbeddedServer { override suspend fun endpoint() = endpoint }
+            assertNull(Servers(prefs, embedded, prefs.credentials).endpoint(Server.Embedded).transport)
+            assertEquals(endpoint.transport, Servers(prefs, embedded, prefs.credentials, directEmbedded = true).endpoint(Server.Embedded).transport)
+        }
+
         test("reset clears embedded secrets and saved connections", testConfig = TestConfig.testScope(true)) {
             with(it) {
                 with(it.testScope) {

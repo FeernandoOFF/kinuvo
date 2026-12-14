@@ -463,7 +463,8 @@ internal class GatewayClients(
         override val subscribes get() = listener != null
         override val screens: Screens get() = listener?.screens() ?: host.screens(scope, ::requireDevice, {}, {}, watchable = false)
         override val surfaceCatalogs: List<UiCatalog> get() = connected(instance)?.let(host.surfaces::forRun).orEmpty()
-        override fun <T> offer(type: EventStream<T>, payload: T) = false
+        override fun <T> offer(type: EventStream<T>, payload: T) =
+            listener?.send(ServerEvent(type.name, ProtocolJson.encodeToJsonElement(type.payload, payload))) ?: false
         override fun requireDevice(): String = requireNotNull(deviceId) { "This credential has no Device" }
         context(_: Raise<SurfaceError>)
         override fun setSurfaceCatalogs(catalogs: List<UiCatalog>) = lock.withLock {

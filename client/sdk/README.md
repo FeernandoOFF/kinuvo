@@ -1,10 +1,26 @@
 # SDK transport checks
 
-The app uses WebSocket unless a caller explicitly supplies an `HttpTransport` to
-`KinuvoClient`. Each HTTP instance owns its credential, catalog and stream. Run
+The app uses WebSocket unless a caller explicitly supplies an SDK stream transport
+to `KinuvoClient`. Each HTTP instance owns its credential, catalog and stream. Run
 `HttpTransport.run` once; its callbacks accept events by returning. Repositories
 can use `streamOpenings` to re-read after a reset and reattach stream operations
 on each opening. Release a `WatchedView` with `close` when its owner leaves.
+
+`DirectTransport` implements the same `SdkTransport` port over `OperationRuntime`
+and `BootstrapRuntime`, running Server work on an injected dispatcher, with no
+HTTP client, Frame connection or socket. Each opening attaches a fresh stream identity; changing views or event families,
+backgrounding and reconnecting release its subscriptions before the next opening.
+Views keep their own ids and revisions. Calls run once, and Device answers stay
+bound to their opening and deadline. `dispose` waits for detach and subscription
+cleanup. Keyed commands require the HTTP gateway's retry store; none are currently
+declared in the catalog.
+
+The embedded endpoint supplies a factory so each client gets its own instance.
+The CLI's temporary Server starts its runtime and external-harness MCP listener
+without starting an app-gateway listener. Bootstrap authenticates its temporary
+token before attaching, giving both local commands and CLI Computer a Device id.
+Shipped apps keep their existing Frame/WebSocket path until the app cutover;
+tests explicitly select the direct endpoint.
 
 Each opening republishes presence and Surface catalogs and elects tools only when
 `registerDeviceTools` is enabled. Device callbacks run without blocking stream

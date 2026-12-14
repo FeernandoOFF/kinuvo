@@ -22,6 +22,7 @@ import kinuvo.testing.harness.*
 import ai.koog.prompt.message.Message
 
 import ai.koog.prompt.streaming.StreamFrame
+import kinuvo.client.DirectTransport
 import kinuvo.client.KinuvoClient
 import kinuvo.server.store.*
 import kinuvo.protocol.tool.ToolNames
@@ -71,7 +72,7 @@ private class EmbeddedServerHostTestFixture {
 
     fun cleanup() { deleteTree(home) }
 
-    suspend fun client(server: EmbeddedServerHost) = KinuvoClient("local://kinuvo", "test", token = server.token, connection = server::connect).also { it.connect() }
+    suspend fun client(server: EmbeddedServerHost) = KinuvoClient("local://kinuvo", "test", token = server.token, transport = DirectTransport(server.runtime.operations, server.token, backgroundScoped = true)).also { it.connect() }
 
     suspend fun run(client: KinuvoClient, id: String, text: String): List<SessionChange> {
         lateinit var changes: List<SessionChange>
@@ -141,7 +142,7 @@ val EmbeddedServerHostTest by testSuite(testConfig = TestConfig.testScope(false)
             with(it) {
                 withTimeout(10_000) {
                     val server = EmbeddedServerHost.create(home, listOf(provider), continuous = true, modelSources = { listOf(provider) })
-                    val client = KinuvoClient("local://kinuvo", "Pixel", token = server.token, connection = server::connect,
+                    val client = KinuvoClient("local://kinuvo", "Pixel", token = server.token, transport = DirectTransport(server.runtime.operations, server.token, backgroundScoped = true),
                         deviceTools = { setOf(DeviceToolKind.Computer) }, computer = { ComputerResult(DeviceToolStatus.Ready, screen = ComputerScreen("a1", 10, 20, app = "com.example")) })
                     try {
                         client.connect()
@@ -208,7 +209,7 @@ val EmbeddedServerHostTest by testSuite(testConfig = TestConfig.testScope(false)
             }
         }
 
-        test("pending approval survives reconnect and an approved run finishes in the background") {
+        test("pending approval survives client replacement and an approved run finishes in the background") {
             with(it) {
                 withTimeout(10_000) {
                     val server = EmbeddedServerHost.create(home, listOf(provider), modelSources = { listOf(provider) })
@@ -225,8 +226,9 @@ val EmbeddedServerHostTest by testSuite(testConfig = TestConfig.testScope(false)
                         assertEquals("", FileAgentDocs(AgentFiles(home)).read(AgentId("default"), AgentDoc.UserNotes))
                         val queued = client.call(ChatOperations.Send, SendParams(AgentId("default"), id, "again"))
                         client.call(ChatOperations.CancelQueued, CancelQueuedParams(AgentId("default"), id, queued.runId.value))
-                        client.close()
+                        val previous = client
                         client = client(server)
+                        previous.dispose()
                         assertEquals(SessionStatus.Waiting, client.call(SessionOperations.Get, SessionParams(AgentId("default"), id)).status)
                         assertTrue(client.call(SessionOperations.Respond, RespondParams(id, approval.id, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))))
                         // An approved run doesn't wait on anyone, so leaving the app lets it finish.

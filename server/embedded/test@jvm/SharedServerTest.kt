@@ -39,6 +39,7 @@ import kinuvo.server.plugin.*
 import kinuvo.testing.harness.*
 
 import ai.koog.prompt.streaming.StreamFrame
+import kinuvo.client.DirectTransport
 import kinuvo.client.KinuvoClient
 import kinuvo.server.store.*
 import kinuvo.protocol.*
@@ -75,10 +76,11 @@ val SharedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val server = EmbeddedServerHost.create(home, listOf(provider), continuous = true, peers = { SharedPeers(it, auth) }, modelSources = { listOf(provider) })
                     val listener = server.listener(auth)
                     val port = listener.start("127.0.0.1", listOf(0))
-                    val app = KinuvoClient("local://kinuvo", "Pixel", token = server.token, connection = server::connect, deviceTools = { setOf(DeviceToolKind.Computer) })
+                    val app = KinuvoClient("local://kinuvo", "Pixel", token = server.token, transport = DirectTransport(server.runtime.operations, server.token, backgroundScoped = true), deviceTools = { setOf(DeviceToolKind.Computer) })
                     var remote: KinuvoClient? = null
                     try {
-                        app.connect()
+                        val connected = app.connect()
+                        assertEquals("this-device", connected.deviceId)
                         assertTrue(app.lastConnect!!.management)
                         val code = app.call(DeviceOperations.Pairing, PairingParams()).code
                         remote = KinuvoClient("ws://127.0.0.1:$port/ws", "Laptop", pairingCode = code).also { it.connect() }

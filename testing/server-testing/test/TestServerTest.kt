@@ -1,5 +1,6 @@
 package kinuvo.testing.server
 
+import kinuvo.protocol.device.DeviceOperations
 import kinuvo.protocol.session.ChatOperations
 import kinuvo.protocol.session.SessionOperations
 import kinuvo.protocol.execution.ExecutionOperations
@@ -90,7 +91,7 @@ val TestServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                             val sessions = client.call(SessionOperations.List, SessionsParams(AgentId("e2e"))).sessions
                             assertEquals(listOf("Planning"), sessions.map { it.title })
                             assertEquals(1, server.spy.count(SessionOperations.List))
-                            assertEquals(1, server.spy.count(Api.Connect))
+                            assertEquals(1, server.spy.count(DeviceOperations.Tools))
                             assertEquals(0, server.spy.count(SessionOperations.Create))
                         }
                     }
@@ -114,7 +115,7 @@ val TestServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                                 cancelAndIgnoreRemainingEvents()
                             }
                             assertEquals(1, server.spy.count(ChatOperations.Send))
-                            assertEquals(listOf(Api.Connect.name), server.spy.methods.take(1))
+                            assertEquals(listOf(DeviceOperations.Tools.name), server.spy.methods.take(1))
                         }
                     }
                 }
@@ -181,7 +182,7 @@ val TestServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                             assertEquals(listOf("phone"), server.auth.devices().map { it.name })
                             client.close()
                             assertFailsWith<AuthException> {
-                                KinuvoClient("memory://test-server", "bad", pairingCode = "000000", connection = { server.connect() }).connect()
+                                KinuvoClient("memory://test-server", "bad", pairingCode = "000000", transport = server.transport()).connect()
                             }
                         }
                     }

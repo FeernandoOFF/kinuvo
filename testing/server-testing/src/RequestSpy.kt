@@ -1,6 +1,6 @@
 package kinuvo.testing.server
 
-import kinuvo.protocol.Frame
+import kotlinx.serialization.json.JsonElement
 import kinuvo.protocol.RequestType
 import kinuvo.protocol.ProtocolJson
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -10,13 +10,14 @@ import kotlinx.coroutines.withTimeout
 
 /** Records the requests clients send to a [TestServer], for call-count assertions. */
 class RequestSpy {
-    private val seen = MutableStateFlow(emptyList<Frame.Request>())
+    data class Request(val method: String, val params: JsonElement)
+    private val seen = MutableStateFlow(emptyList<Request>())
 
-    val requests: List<Frame.Request> get() = seen.value
+    val requests: List<Request> get() = seen.value
     val methods: List<String> get() = requests.map { it.method }
 
-    internal fun record(frame: Frame) {
-        if (frame is Frame.Request) seen.update { it + frame }
+    internal fun record(operation: String, params: JsonElement) {
+        seen.update { it + Request(operation, params) }
     }
 
     fun count(method: String) = requests.count { it.method == method }

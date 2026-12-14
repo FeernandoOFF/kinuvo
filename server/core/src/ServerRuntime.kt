@@ -124,7 +124,10 @@ class ServerRuntime(
         override fun devicesChanged() = broadcast(Api.DevicesChanged, Unit)
         override fun capabilitiesChanged() = changedCapabilities()
         override suspend fun watchingChanged() { if (foregroundOnly && unwatched()) stopWaiting() }
-        override suspend fun unsubscribe(subscriber: SessionLog.Subscriber) = harness.log.unsubscribeAll(subscriber)
+        override suspend fun unsubscribe(subscriber: SessionLog.Subscriber) {
+            harness.log.unsubscribeAll(subscriber)
+            harness.artifacts.states.disconnect(subscriber)
+        }
         override fun connectDevice(id: String, tools: Set<DeviceToolKind>, active: Boolean, read: DeviceRead, act: ComputerAct) = harness.devices.lock.withLock {
             harness.devices.connect(id, tools, active, read)
             if (DeviceToolKind.Computer in tools) harness.computers.connect(id, act) else harness.computers.disconnect(id, act)
@@ -150,7 +153,8 @@ class ServerRuntime(
             return Outcome.Failed(WireError(WireErrorCode.InvalidParams, "Supply a Device name and exactly one credential or pairing code"))
         val linked = credential?.let { credentials.capabilities(it)?.contains(Capability.Link) } == true
         val token = if (linked) requireNotNull(credential).value else auth.authenticate(params.device, credential?.value, params.pairingCode, peer)
-        if (token == null) return Outcome.Failed(WireError(WireErrorCode.Unauthenticated, "Invalid or expired credential"))
+        if (token == null) return Outcome.Failed(WireError(WireErrorCode.Unauthenticated,
+            if (credential == null) "Invalid or expired pairing code" else "Invalid or expired credential"))
         val resolved = Credential(token, credential?.mode ?: CredentialMode.Bearer)
         val granted = credentials.capabilities(resolved) ?: return Outcome.Failed(WireError(WireErrorCode.Unauthenticated, "Invalid or expired credential"))
         if (linked) assembly.execution.linkedConnected(token, peer)

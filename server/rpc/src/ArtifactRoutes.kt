@@ -17,12 +17,13 @@ internal fun RouteBuilder.artifactRoutes() = with(ArtifactOperations) {
     // Ordered, so a presenter's quick taps reach the other Devices in the order they were made.
     bind(WatchState, ordered = true) {
         server.artifacts.get(it.id)
-        ArtifactState(it.id, server.artifacts.states.watch(it.id, caller) { change -> caller.offer(Api.ArtifactStateChanged, change) })
+        if (!caller.subscribes) raise(ArtifactError.NotWatching(it.id))
+        ArtifactState(it.id, server.artifacts.states.watch(it.id, caller.subscriber) { change -> caller.offer(Api.ArtifactStateChanged, change) })
     }
-    bind(UnwatchState, ordered = true) { server.artifacts.states.unwatch(it.id, caller) }
+    bind(UnwatchState, ordered = true) { server.artifacts.states.unwatch(it.id, caller.subscriber) }
     bind(SetState, ordered = true) {
-        if (!server.artifacts.states.watching(it.id, caller)) raise(ArtifactError.NotWatching(it.id))
-        invalidAsDeclared { server.artifacts.states.set(it.id, caller, it.state) }
+        if (!server.artifacts.states.watching(it.id, caller.subscriber)) raise(ArtifactError.NotWatching(it.id))
+        invalidAsDeclared { server.artifacts.states.set(it.id, caller.subscriber, it.state) }
     }
 }
 

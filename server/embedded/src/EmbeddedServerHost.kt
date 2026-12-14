@@ -102,7 +102,7 @@ class EmbeddedServerHost(val runtime: ServerRuntime, val token: String, dispatch
                         else AgentConfig(provider = provider.id, model = model, reasoning = "none", tools = ToolNames.DEFAULT))
                 }
                 val token = sources.ids.next()
-                val auth = peers(EmbeddedPeers(token))
+                val auth = peers(EmbeddedPeers(token, "this-device"))
                 val executionStorage = ExecutionStorage(home)
                 val executionRecovery = RoomExecutionRecoveryStore(requireNotNull(harness.database) { "An embedded Server host needs its Room database" })
                 val links = remoteLinks(home)
@@ -121,13 +121,14 @@ class EmbeddedServerHost(val runtime: ServerRuntime, val token: String, dispatch
 }
 
 /** The app's own in-process client, which holds [token]; it is also this Device for Device tools. */
-class EmbeddedPeers(private val token: String) : PeerRegistry {
-    private val device = MutableStateFlow(ToolDevice("this-device", "This device", emptySet()))
+class EmbeddedPeers(private val token: String, private val deviceId: String) : PeerRegistry {
+    private val device = MutableStateFlow(ToolDevice(deviceId, "This device", emptySet()))
     override suspend fun authenticate(device: String, token: String?, pairingCode: String?): String? {
         if (token != this.token) return null
         this.device.update { it.copy(name = device) }
         return token
     }
+    override fun deviceOf(token: String) = deviceId.takeIf { valid(token) }
     override fun valid(token: String) = token == this.token
     override fun toolDevices() = listOf(device.value)
     override suspend fun setTools(token: String, tools: Set<DeviceToolKind>): String {

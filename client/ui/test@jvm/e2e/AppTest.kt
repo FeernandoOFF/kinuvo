@@ -26,7 +26,7 @@ import kinuvo.testing.server.FakeHarness
 import kinuvo.testing.server.Scenario
 import kinuvo.testing.server.TestServer
 import kinuvo.testing.harness.ModelScript
-import kinuvo.protocol.FrameConnection
+import kinuvo.client.SdkTransport
 import kinuvo.protocol.RequestType
 import kinuvo.ui.KinuvoApp
 import kinuvo.ui.artifacts.LocalNativeViews
@@ -81,10 +81,10 @@ internal fun appTest(
         })
     }
     try {
-        runApp({ server.connect() }, AppTest(this, server, flow), block, if (desktop) InteractionMode.Pointer else InteractionMode.Touch, dark = dark,
+        runApp({ server.transport() }, AppTest(this, server, flow), block, if (desktop) InteractionMode.Pointer else InteractionMode.Touch, dark = dark,
             embedded = if (onboarding) object : EmbeddedServer {
                 private var token: String? = null
-                override suspend fun endpoint() = Endpoint("memory://test-server", token ?: server.pairDevice().also { token = it }) { server.connect() }
+                override suspend fun endpoint() = Endpoint("local://test-server", token ?: server.pairDevice().also { token = it }, transport = { server.transport() })
             } else null, logSharing = logSharing)
     } finally {
         withContext(Dispatchers.Default + NonCancellable) { server.stop() }
@@ -95,7 +95,7 @@ internal fun appTest(
 internal const val REPLY = "Hello from the scripted model"
 
 @OptIn(ExperimentalTestApi::class)
-private suspend fun <T : AppDriver> ComposeUiTest.runApp(connect: suspend (String) -> FrameConnection, app: T, block: suspend T.() -> Unit, mode: InteractionMode = InteractionMode.Touch, dark: Boolean = false, embedded: EmbeddedServer? = null, logSharing: LogSharing? = null) {
+private suspend fun <T : AppDriver> ComposeUiTest.runApp(connect: (String) -> SdkTransport, app: T, block: suspend T.() -> Unit, mode: InteractionMode = InteractionMode.Touch, dark: Boolean = false, embedded: EmbeddedServer? = null, logSharing: LogSharing? = null) {
     val values = mutableMapOf<String, String>()
     val tokens = mutableMapOf<String, String>()
     val preferences = object : Preferences {
@@ -118,7 +118,7 @@ private suspend fun <T : AppDriver> ComposeUiTest.runApp(connect: suspend (Strin
         single<Preferences> { preferences }
         single<DeviceCredentials> { credentials }
         single { Device("Test phone", "UTC", SERVER_URL) }
-        single { Servers(get(), embedded, get(), connect).apply { onboardingComplete = embedded == null } }
+        single { Servers(get(), embedded, get(), sdkTransport = connect, directEmbedded = true).apply { onboardingComplete = embedded == null } }
     })
     mainClock.autoAdvance = false
     try {
