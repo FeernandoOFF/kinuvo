@@ -289,6 +289,13 @@ internal class AppTest(ui: ComposeUiTest, val server: TestServer, flow: String) 
         assertEquals(count, server.spy.count(method), "requests of ${method.name}; ${diagnostics()}")
     }
 
+    suspend fun requestsPerStream(method: RequestType<*, *>) {
+        requestsAtLeast(method)
+        val requests = server.spy.requests.filter { it.method == method.name }
+        assertTrue(requests.all { it.stream != null }, "${method.name} must bind to a stream")
+        assertEquals(requests.size, requests.map { it.stream }.distinct().size, "one ${method.name} per stream")
+    }
+
     suspend fun requestsAtLeast(method: RequestType<*, *>, count: Int = 1) {
         runCatching { until("${method.name} x$count+", 3_000) { server.spy.count(method) >= count } }
         assertTrue(server.spy.count(method) >= count, "requests of ${method.name}: ${server.spy.count(method)} < $count; ${diagnostics()}")

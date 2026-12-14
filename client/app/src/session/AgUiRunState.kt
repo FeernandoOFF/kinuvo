@@ -4,6 +4,8 @@ import kinuvo.protocol.agui.AgUiEvent
 import kinuvo.protocol.agui.Interrupt
 import kinuvo.protocol.agui.RunOutcome
 import kinuvo.protocol.session.SessionEntry
+import kinuvo.protocol.session.SessionChange
+import kinuvo.protocol.session.RunPosition
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
@@ -22,6 +24,7 @@ data class AgUiRunState(
     val outcome: RunOutcome? = null,
     val error: String? = null,
     val done: Set<String> = emptySet(),
+    val position: RunPosition? = null,
 ) {
     val running: Boolean get() = runId != null && outcome == null && error == null
 
@@ -32,6 +35,18 @@ data class AgUiRunState(
     )
 
     data class Activity(val id: String, val type: String, val content: JsonObject)
+
+    fun expect(runId: String): AgUiRunState = copy(position = RunPosition(runId))
+
+    internal fun accepts(event: SessionChange.Run): Boolean = position?.let {
+        (it.index == -1 || running) && it.accepts(event)
+    } == true
+
+    fun on(event: SessionChange.Run, committed: Set<String> = emptySet()): AgUiRunState {
+        if (!accepts(event)) return this
+        val next = on(event.event, committed)
+        return next.copy(position = RunPosition(event.runId, event.index), done = next.done + committed)
+    }
 
     /** Folds [event]; items whose id is in [committed] or was committed since are skipped, as is anything after the run ended. */
     fun on(event: AgUiEvent, committed: Set<String> = emptySet()): AgUiRunState {

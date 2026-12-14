@@ -3,8 +3,8 @@ package kinuvo.app.workflow
 import kinuvo.protocol.session.SessionOperations
 import kinuvo.app.connection.ServerBound
 import kinuvo.app.connection.ConnectedServer
+import kinuvo.app.connection.refreshes
 import kinuvo.app.connection.catching
-import kinuvo.client.ConnectionState
 import kinuvo.client.KinuvoClient
 import kinuvo.protocol.Api
 import kinuvo.protocol.approval.*
@@ -36,7 +36,7 @@ class WorkflowRepository(internal val connection: ConnectedServer) : ServerBound
             launch { client.events(Api.WorkflowRunChanged).collect { run ->
                 state.update { it.copy(runs = it.runs + (run.workflowId to (it.runs[run.workflowId].orEmpty().filterNot { it.id == run.id } + run).sortedByDescending { it.startedAt })) }
             } }
-            client.state.collect { if (it is ConnectionState.Connected) load() }
+            client.refreshes { load() }
         }
     }
 

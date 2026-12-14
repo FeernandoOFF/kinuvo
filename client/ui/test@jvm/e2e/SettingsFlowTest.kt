@@ -217,7 +217,7 @@ val SettingsFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     gone("Agent settings for every Session")
                     await(REPLY)
 
-                    requests(DeviceOperations.Tools, 1)
+                    requestsPerStream(DeviceOperations.Tools)
                     requests(SessionOperations.Create, 1)
                     requests(ChatOperations.Send, 1)
                     requests(AgentOperations.Update, 1)

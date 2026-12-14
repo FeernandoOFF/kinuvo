@@ -111,7 +111,12 @@ class ConnectedServer(notifications: Notifications, private val deviceAccess: De
     internal suspend fun isCurrent(): Boolean = currentCoroutineContext()[Lifetime]?.let { lifetime === it && it.job.isActive } == true
 
     internal suspend fun <T> call(block: suspend (KinuvoClient) -> T): T = run {
-        block(requireNotNull(currentCoroutineContext()[Lifetime]).client)
+        val client = requireNotNull(currentCoroutineContext()[Lifetime]).client
+        val opening = client.streamOpenings?.value?.opened?.stream
+        block(client).also {
+            currentCoroutineContext().ensureActive()
+            if (opening != client.streamOpenings?.value?.opened?.stream) throw CancellationException("Stream changed")
+        }
     }
 
     internal fun bind(scope: CoroutineScope, client: KinuvoClient? = null) {

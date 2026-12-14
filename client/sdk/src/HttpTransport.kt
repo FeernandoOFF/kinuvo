@@ -327,7 +327,11 @@ class HttpTransport(
         check(owner.tryLock()) { "This SDK instance already owns a stream" }
         ownerJob = currentCoroutineContext()[Job]
         try { checkOpen(); return block() }
-        finally { ownerJob = null; owner.unlock() }
+        finally {
+            if (lifecycle.value.closed) clearRegistration()
+            ownerJob = null
+            owner.unlock()
+        }
     }
 
     private data class StreamRequest(val views: List<ViewRequest>, val position: StreamPosition?, val events: Set<String>, val previous: String?)
@@ -401,6 +405,7 @@ class HttpTransport(
 
     override fun close() {
         lifecycle.update { it.copy(closed = true) }
+        credential = ""
         ownerJob?.cancel()
         http.close()
     }
@@ -409,6 +414,20 @@ class HttpTransport(
         val job = ownerJob
         close()
         if (job != currentCoroutineContext()[Job]) job?.cancelAndJoin()
+        clearRegistration()
+    }
+
+    private suspend fun clearRegistration() = withContext(NonCancellable) {
+        lock.withLock {
+            views.clear()
+            families = emptySet()
+            credential = ""
+            stream.value = null
+            opening.value = null
+            catalog.value = null
+            connectedStream.value = null
+            position = null
+        }
     }
 
     private fun checkOpen() = check(!lifecycle.value.closed) { "HTTP transport is closed" }

@@ -10,10 +10,11 @@ import kinuvo.protocol.capability.*
 import kinuvo.protocol.routine.*
 import kinuvo.protocol.session.*
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Required
 
 /** A Session's saved entries, from seq [firstSeq]; its live turn isn't kept. */
 @Serializable
-data class CachedSession(val agentId: AgentId, val firstSeq: Int, val entries: List<SessionEntry>, val receivedAt: Map<String, Long> = emptyMap(), val rewrite: Long? = null)
+data class CachedSession(val agentId: AgentId, val firstSeq: Int, val entries: List<SessionEntry>, val receivedAt: Map<String, Long> = emptyMap(), val rewrite: Long? = null, val entryRunIds: List<String?> = emptyList())
 
 /** What this Device last saw of one Server, shown before it connects and while it can't. [syncedAt] is in epoch milliseconds. */
 @Serializable
@@ -27,6 +28,7 @@ data class Snapshot(
     val routines: Map<AgentId, List<Routine>> = emptyMap(),
     val taskLists: List<TaskListInfo> = emptyList(),
     val tasks: List<TaskInfo>? = null,
+    @Required val schema: Int = 1,
 )
 
 /** [Snapshot]s kept on this Device, one per Server key. */
@@ -55,7 +57,7 @@ internal class StoreCache(private val open: (name: String) -> KStore<Snapshot>, 
     override suspend fun read(server: String): Snapshot? {
         val read = catching { store(server).get() }
         val snapshot = read.getOrNull()
-        if (read.isSuccess && (snapshot == null || snapshot.protocol == ProtocolVersion.Current)) return snapshot
+        if (read.isSuccess && (snapshot == null || snapshot.protocol == ProtocolVersion.Current && snapshot.schema == 1)) return snapshot
         remove(server)
         return null
     }

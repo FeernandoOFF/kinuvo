@@ -398,7 +398,7 @@ class AppViewModel(
     /** Shows [agentId] in the shell, loading its Sessions' first page and Routines once. */
     fun showAgent(agentId: AgentId) {
         state.update { it.copy(agentId = agentId, home = false) }
-        if (agentId !in state.value.sessions.lists) repo.loadSessions(agentId)
+        repo.showAgent(agentId)
         if (agentId !in state.value.routines) routines.load(agentId)
     }
 
@@ -481,6 +481,7 @@ class AppViewModel(
             launch { client.events(Api.AgentsChanged).collect(::setAgents) }
             launch { client.events(Api.DevicesChanged).collect { state.update { it.copy(pairing = null) } } }
             launch { save(cacheFor(server)) }
+            launch { client.refreshes { refreshAgents() } }
             client.state.collect {
                 state.update { s -> s.copy(online = it is ConnectionState.Connected) }
                 if (it is ConnectionState.Disconnected && it.rejected) {
@@ -497,7 +498,6 @@ class AppViewModel(
                     val remembered = servers.remember(current, result.token, result.capabilities.serverId, result.serverName)
                     state.update { s -> s.copy(connection = Connection.Ready(client, remembered), servers = servers.all, capabilities = result.capabilities, usage = s.usage ?: result.usage) }
                 }
-                refreshAgents()
             }
         }
     }
@@ -566,6 +566,7 @@ class AppViewModel(
         // A deleted external Agent's registration is only archived on the Server; it's gone for the user.
         val agents = all.filter { it.readiness.reasonCode != "archived" }
         state.update { it.copy(agents = agents, agentsLoaded = true) }
+        repo.retainAgents(agents.map { it.id }.toSet())
         agents.filter { it.id !in state.value.sessions.lists }.forEach { repo.loadSessions(it.id) }
         // Home lists every Agent's next and latest runs.
         agents.filter { it.id !in state.value.routines }.forEach { routines.load(it.id) }

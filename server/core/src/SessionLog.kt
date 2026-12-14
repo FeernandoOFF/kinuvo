@@ -166,13 +166,13 @@ class SessionLog(
     override suspend fun session(agentId: AgentId, sessionId: SessionId): SessionInfo = executionMetadata(store.session(agentId, sessionId).copy(status = status(sessionId)))
 
     /** [before] is the last Session ID of the previous page; [routineId] picks that Routine's Sessions instead of the chats. */
-    suspend fun page(agentId: AgentId, before: String?, limit: Int, routineId: String? = null): SessionPage {
+    suspend fun page(agentId: AgentId, before: String?, limit: Int, routineId: String? = null, favoritesOnly: Boolean = false): SessionPage {
         val sessions = lock.withLock { store.sessions(agentId).map { executionMetadata(it).copy(status = statusOf(it.id)) } }
             .sortedWith(SessionOrder)
-        val all = sessions.filter { if (routineId == null) it.inChats else !it.hidden && it.routine?.id == routineId }
+        val all = sessions.filter { (if (routineId == null) it.inChats else !it.hidden && it.routine?.id == routineId) && (!favoritesOnly || it.favorite) }
         val from = before?.let { id -> all.indexOfFirst { it.id.value == id } + 1 } ?: 0
         val page = all.drop(from).take(limit)
-        val firstChats = before == null && routineId == null
+        val firstChats = before == null && routineId == null && !favoritesOnly
         return SessionPage(page, from + page.size < all.size, if (firstChats) all.filter { it.favorite } else emptyList(),
             if (before == null) sessions.count { it.inChats && it.settled && !it.favorite } else 0)
     }

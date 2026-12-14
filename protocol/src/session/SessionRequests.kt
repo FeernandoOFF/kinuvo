@@ -49,7 +49,7 @@ data class StopParams(val sessionId: SessionId)
 
 /** [before] is the last Session ID of the previous page. Lists the user's Sessions, or with [routineId] that Routine's. */
 @Serializable
-data class SessionsParams(val agentId: AgentId, val before: SessionId? = null, val limit: Int = 30, val routineId: String? = null)
+data class SessionsParams(val agentId: AgentId, val before: SessionId? = null, val limit: Int = 30, val routineId: String? = null, val favoritesOnly: Boolean = false)
 
 @Serializable
 data class SessionListParams(val agentId: AgentId, val limit: Int = 30)

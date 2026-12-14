@@ -1,3 +1,5 @@
 package kinuvo.client
 
-internal actual val MAX_FRAME_SIZE: Long = 15 * 1024 * 1024L
+import kinuvo.protocol.runtime.StreamEvents
+
+internal actual val MAX_FRAME_SIZE: Long = StreamEvents.MaxFrameBytes.toLong()

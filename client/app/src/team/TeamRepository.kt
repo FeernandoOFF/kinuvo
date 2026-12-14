@@ -2,8 +2,8 @@ package kinuvo.app.team
 
 import kinuvo.app.connection.ServerBound
 import kinuvo.app.connection.ConnectedServer
+import kinuvo.app.connection.refreshes
 import kinuvo.app.connection.catching
-import kinuvo.client.ConnectionState
 import kinuvo.client.KinuvoClient
 import kinuvo.protocol.Api
 import kinuvo.protocol.approval.InteractionAnswer
@@ -29,7 +29,7 @@ class TeamRepository(internal val connection: ConnectedServer) : ServerBound {
                 val snapshot = change.snapshot
                 state.update { if (snapshot == null) it - change.id else it + (change.id to snapshot) }
             } }
-            client.state.collect { if (it is ConnectionState.Connected) refresh() }
+            client.refreshes { refresh() }
         }
     }
 
