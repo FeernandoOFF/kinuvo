@@ -12,6 +12,9 @@ import kinuvo.server.devices.*
 import kinuvo.server.voice.*
 import kinuvo.client.KinuvoClient
 import kinuvo.protocol.*
+import kinuvo.protocol.runtime.BootstrapRuntime
+import kinuvo.protocol.runtime.Credential
+import kinuvo.protocol.runtime.Outcome
 import kinuvo.protocol.agent.*
 import kinuvo.protocol.approval.*
 import kinuvo.protocol.connection.*
@@ -89,13 +92,6 @@ val VoiceRpcTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 assertEquals("Reply", it)
                 Audio(wav, AudioFormat.Wav)
             })
-            val requests = Channel<Frame>(Channel.UNLIMITED)
-            val responses = Channel<Frame>(Channel.UNLIMITED)
-            val connection = object : FrameConnection {
-                override val incoming = requests.receiveAsFlow()
-                override suspend fun send(frame: Frame) { responses.send(frame) }
-                override suspend fun close() { requests.close(); responses.close() }
-            }
             val peers = object : PeerRegistry {
                 override suspend fun authenticate(device: String, token: String?, pairingCode: String?) = "token"
                 override fun management(token: String) = false
@@ -103,21 +99,12 @@ val VoiceRpcTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 override suspend fun setTools(token: String, tools: Set<DeviceToolKind>) = "test"
             }
             val server = ServerRuntime(RuntimeFixture(voice = voice).runtime(), peers, serverRoutes(), executionStorage = testExecutionRecovery(), inboxJournal = testInboxJournal())
-            var id = 0
-            suspend fun <P, R> call(method: RequestType<P, R>, params: P): Frame.Response {
-                val requestId = (++id).toString()
-                requests.send(Frame.Request(requestId, method.name, ProtocolJson.encodeToJsonElement(method.params, params)))
-                while (true) {
-                    val frame = responses.receive()
-                    if (frame is Frame.Response && frame.id == requestId) return frame
-                }
-            }
+            suspend fun <P, R> call(method: RequestType<P, R>, params: P): Frame.Response =
+                server.operations.reply(method, params, Credential("token"))
             server.start()
-            val serving = launch { server.serve(connection) }
             try {
-                val connected = call(Api.Connect, ConnectParams("test"))
-                assertTrue(connected.ok)
-                assertEquals(VoiceSetup(transcriber = true, synthesizer = true), ProtocolJson.decodeFromJsonElement(Api.Connect.result, connected.payload).capabilities.voice)
+                val connected = assertIs<Outcome.Ok<BootstrapResult>>((server.operations as BootstrapRuntime).bootstrap(BootstrapParams("test"), Credential("token")))
+                assertEquals(VoiceSetup(transcriber = true, synthesizer = true), connected.value.connection.capabilities.voice)
                 val transcript = call(VoiceOperations.Transcribe, TranscribeParams(Base64.encode(wav)))
                 assertTrue(transcript.ok)
                 assertEquals("Hello", ProtocolJson.decodeFromJsonElement(VoiceOperations.Transcribe.result, transcript.payload))
@@ -129,7 +116,7 @@ val VoiceRpcTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 assertEquals(WireError(WireErrorCode.InvalidParams, "Nothing to say"), call(VoiceOperations.Synthesize, SynthesizeParams(" ")).error)
                 assertEquals(1, transcriptions)
                 assertEquals(1, syntheses)
-            } finally { server.close(); serving.cancelAndJoin() }
+            } finally { server.close() }
         }
     }
 }

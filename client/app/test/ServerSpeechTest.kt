@@ -13,12 +13,14 @@ import kinuvo.app.device.*
 import kinuvo.app.session.*
 import kinuvo.client.KinuvoClient
 import kinuvo.protocol.*
+import kinuvo.client.DirectTransport
+import kinuvo.protocol.runtime.Outcome
+import kinuvo.protocol.runtime.ServerEvent
 import kinuvo.protocol.capability.*
 import kinuvo.protocol.connection.*
 import kinuvo.protocol.voice.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
 import kotlin.test.*
@@ -50,14 +52,12 @@ val ServerSpeechTest by testSuite(testConfig = TestConfig.testScope(false)) {
             with(it) {
                 with(it.testScope) {
                     Dispatchers.setMain(StandardTestDispatcher(testScheduler))
-                    val frames = Channel<Frame>(Channel.UNLIMITED)
+                    val frames = Channel<ServerEvent>(Channel.UNLIMITED)
                     var setup = VoiceSetup(transcriber = true, synthesizer = true)
                     var drop: String? = null
                     val calls = mutableListOf<String>()
-                    val connection = object : kinuvo.protocol.FrameConnection {
-                        override val incoming = frames.receiveAsFlow()
-                        override suspend fun send(frame: Frame) {
-                            val r = frame as Frame.Request
+                    val connection = object : ScriptRuntime(frames) {
+                        override suspend fun handle(r: ScriptRequest) {
                             calls += r.method
                             if (r.method == drop) return
                             val payload = when (r.method) {
@@ -67,11 +67,11 @@ val ServerSpeechTest by testSuite(testConfig = TestConfig.testScope(false)) {
                                 VoiceOperations.Synthesize.name -> ProtocolJson.encodeToJsonElement(SpeechAudio("AQI="))
                                 else -> buildJsonObject {}
                             }
-                            frames.send(Frame.Response(r.id, true, payload))
+                            r.complete(Outcome.Ok(payload))
                         }
                         override suspend fun close() { frames.close() }
                     }
-                    val client = KinuvoClient("local:test", "test", connection = { connection }, dispatcher = StandardTestDispatcher(testScheduler))
+                    val client = KinuvoClient("local:test", "test", transport = DirectTransport(connection, "", backgroundScoped = true, dispatcher = StandardTestDispatcher(testScheduler)), dispatcher = StandardTestDispatcher(testScheduler))
                     val prefs = MemoryPreferences()
                     val reader = object : DeviceReader {
                         override val kinds = emptyList<String>()

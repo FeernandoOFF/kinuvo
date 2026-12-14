@@ -28,6 +28,9 @@ import io.ktor.utils.io.ByteChannel
 import io.ktor.utils.io.writeStringUtf8
 import kotlin.time.Duration.Companion.seconds
 import kinuvo.protocol.*
+import kinuvo.client.DirectTransport
+import kinuvo.protocol.runtime.Outcome
+import kinuvo.protocol.runtime.ServerEvent
 import kinuvo.protocol.device.DeviceOperations
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.capability.*
@@ -37,7 +40,6 @@ import kinuvo.protocol.voice.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
 import kotlin.test.*
@@ -68,14 +70,12 @@ private class LiveCallVoiceChatTestFixture {
         val log = mutableListOf<String>()
         val peer = FakePeer(log)
         val audio = Audio(peer)
-        val frames = Channel<Frame>(Channel.UNLIMITED)
+        val frames = Channel<ServerEvent>(Channel.UNLIMITED)
         val offers = mutableListOf<LiveCallParams>()
         val peerStates = mutableListOf<LivePeerState>()
         var answerFailure: String? = null
-        val connection = object : FrameConnection {
-            override val incoming = frames.receiveAsFlow()
-            override suspend fun send(frame: Frame) {
-                val r = frame as? Frame.Request ?: return
+        val connection = object : ScriptRuntime(frames) {
+            override suspend fun handle(r: ScriptRequest) {
                 log += "call ${r.method}"
                 var failure: String? = null
                 val payload = when (r.method) {
@@ -88,7 +88,7 @@ private class LiveCallVoiceChatTestFixture {
                     VoiceOperations.CallPeer.name -> { peerStates += ProtocolJson.decodeFromJsonElement(VoiceOperations.CallPeer.params, r.params).state; buildJsonObject {} }
                     else -> buildJsonObject {}
                 }
-                frames.send(if (failure != null) Frame.Response(r.id, false, error = WireError(WireErrorCode.Internal, failure)) else Frame.Response(r.id, true, payload))
+                if (failure != null) r.complete(Outcome.Failed(WireError(WireErrorCode.Internal, failure))) else r.complete(Outcome.Ok(payload))
             }
             override suspend fun close() {}
         }
@@ -124,7 +124,7 @@ private class LiveCallVoiceChatTestFixture {
             it.writeStringUtf8("event: kinuvo:stream\ndata: {\"stream\":\"$id\",\"epoch\":\"e\",\"resumed\":$resumed}\n\n")
         }
         suspend fun disposeHttp() { transport?.dispose(); http?.close() }
-        val client = KinuvoClient("local:test", "test", connection = { connection }, transport = transport, dispatcher = StandardTestDispatcher(scope.testScheduler))
+        val client = KinuvoClient("local:test", "test", transport = transport ?: DirectTransport(connection, "", backgroundScoped = true, dispatcher = StandardTestDispatcher(scope.testScheduler)), dispatcher = StandardTestDispatcher(scope.testScheduler))
         val server = ConnectedServer(Notifications(emptyList()), DeviceAccess(MemoryPreferences(), object : DeviceReader {
             override val kinds = emptyList<String>()
             override fun authorize(kind: String, completion: (String?) -> Unit) = completion(null)
@@ -132,7 +132,7 @@ private class LiveCallVoiceChatTestFixture {
         }))
         val chat = LiveCallVoiceChat(server, audio) { AgentId("agent") to SessionId("session") }
 
-        fun update(update: LiveCallUpdate) { frames.trySend(Frame.Event(VoiceOperations.CallUpdate.name, ProtocolJson.encodeToJsonElement(VoiceOperations.CallUpdate.payload, update), 1)) }
+        fun update(update: LiveCallUpdate) { frames.trySend(ServerEvent(VoiceOperations.CallUpdate.name, ProtocolJson.encodeToJsonElement(VoiceOperations.CallUpdate.payload, update))) }
         suspend fun open() { client.connect(); server.open(client, "local:test") }
         suspend fun close() {
             chat.end(); scope.runCurrent()

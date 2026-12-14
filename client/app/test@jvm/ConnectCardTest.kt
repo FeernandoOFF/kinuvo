@@ -19,6 +19,9 @@ import kinuvo.app.navigation.*
 import androidx.lifecycle.ViewModelStore
 import kinuvo.client.KinuvoClient
 import kinuvo.protocol.*
+import kinuvo.client.DirectTransport
+import kinuvo.protocol.runtime.Outcome
+import kinuvo.protocol.runtime.ServerEvent
 import kinuvo.protocol.agent.*
 import kinuvo.protocol.approval.*
 import kinuvo.protocol.capability.*
@@ -29,7 +32,6 @@ import kinuvo.protocol.session.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.serialization.json.*
@@ -64,7 +66,7 @@ private class ConnectCardTestFixture {
                                 override fun read(requestJson: String, completion: (String) -> Unit) = error("Unused")
                             }
                             val owner = ConnectedServer(Notifications(emptyList()), DeviceAccess(MemoryPreferences(), reader))
-                            val client = KinuvoClient("local:test", "test", connection = { script })
+                            val client = KinuvoClient("local:test", "test", transport = DirectTransport(script, "", backgroundScoped = true))
                             owner.open(client, "local:test")
                             client.connect()
                             owner.activate()
@@ -86,17 +88,15 @@ private class ConnectCardTestFixture {
         }
     }
 
-    inner class Script(private val snapshot: LiveState) : FrameConnection {
-        private val frames = Channel<Frame>(Channel.UNLIMITED)
-        override val incoming = frames.receiveAsFlow()
+    inner class Script(private val snapshot: LiveState) : ScriptRuntime() {
+
         val logins = mutableListOf<McpLoginParams>()
         val completions = mutableListOf<String>()
         val answered = Channel<Unit>(Channel.UNLIMITED)
         val respondedConnected = mutableListOf<Boolean>()
         var loginError: String? = null
         val methods = java.util.concurrent.CopyOnWriteArrayList<String>()
-        override suspend fun send(frame: Frame) {
-            val request = frame as Frame.Request
+        override suspend fun handle(request: ScriptRequest) {
             methods += request.method
             when (request.method) {
                 Api.Connect.name -> reply(request, Api.Connect, ConnectResult("token", "test", capabilities = ServerCapabilities("test"), management = true))
@@ -114,7 +114,7 @@ private class ConnectCardTestFixture {
                     val params = ProtocolJson.decodeFromJsonElement(McpOperations.Login.params, request.params)
                     logins += params
                     val error = loginError
-                    if (error != null) frames.send(Frame.Response(request.id, false, error = WireError(WireErrorCode.Internal, error)))
+                    if (error != null) request.complete(Outcome.Failed(WireError(WireErrorCode.Internal, error)))
                     else reply(request, McpOperations.Login, McpLogin("https://mcp.example.com/authorize?state=s1"))
                 }
                 McpOperations.LoginComplete.name -> {
@@ -127,12 +127,12 @@ private class ConnectCardTestFixture {
                     reply(request, SessionOperations.Respond, true)
                     answered.send(Unit)
                 }
-                else -> frames.send(Frame.Response(request.id, false, error = WireError(WireErrorCode.Internal, "Unsupported in test: ${request.method}")))
+                else -> request.complete(Outcome.Failed(WireError(WireErrorCode.Internal, "Unsupported in test: ${request.method}")))
             }
         }
-        suspend fun <T> event(type: EventType<T>, payload: T) = frames.send(Frame.Event(type.name, ProtocolJson.encodeToJsonElement(type.payload, payload), 1))
-        private suspend fun <P, R> reply(request: Frame.Request, method: RequestType<P, R>, result: R) {
-            frames.send(Frame.Response(request.id, true, ProtocolJson.encodeToJsonElement(method.result, result)))
+        suspend fun <T> event(type: EventType<T>, payload: T) = frames.send(ServerEvent(type.name, ProtocolJson.encodeToJsonElement(type.payload, payload)))
+        private suspend fun <P, R> reply(request: ScriptRequest, method: RequestType<P, R>, result: R) {
+            request.complete(Outcome.Ok(ProtocolJson.encodeToJsonElement(method.result, result)))
         }
         override suspend fun close() = Unit
     }

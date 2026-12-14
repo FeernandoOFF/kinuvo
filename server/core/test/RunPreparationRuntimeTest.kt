@@ -15,7 +15,6 @@ import kinuvo.harness.ModelProfile
 import kinuvo.harness.RunKind
 import kinuvo.harness.ToolSpec
 import kinuvo.harness.requiredNames
-import ai.koog.agents.core.tools.ToolDescriptor
 import kinuvo.server.plugin.toolSpec
 import kinuvo.server.plugin.ParameterType
 import kinuvo.server.plugin.ToolParameter
@@ -47,14 +46,12 @@ import kinuvo.protocol.routine.*
 import kinuvo.protocol.session.*
 import kinuvo.protocol.surface.*
 import kinuvo.protocol.tool.*
+import kinuvo.client.DirectTransport
 import kinuvo.client.KinuvoClient
 import kinuvo.server.devices.*
 import kotlinx.coroutines.*
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.toList
-import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -486,13 +483,6 @@ val RunPreparationRuntimeTest by testSuite(testConfig = TestConfig.testScope(fal
                     offered += tools.map { it.name }
                     flowOf(StreamFrame.End())
                 })
-                val requests = Channel<Frame>(Channel.UNLIMITED)
-                val responses = Channel<Frame>(Channel.UNLIMITED)
-                fun connection(incoming: Channel<Frame>, outgoing: Channel<Frame>) = object : FrameConnection {
-                    override val incoming = incoming.receiveAsFlow()
-                    override suspend fun send(frame: Frame) { outgoing.send(frame) }
-                    override suspend fun close() { incoming.close(); outgoing.close() }
-                }
                 val peers = object : PeerRegistry {
                     override suspend fun authenticate(device: String, token: String?, pairingCode: String?) = "token"
                     override fun management(token: String) = false
@@ -503,19 +493,17 @@ val RunPreparationRuntimeTest by testSuite(testConfig = TestConfig.testScope(fal
                 val catalogs = listOf(UiCatalog("test", description = "x".repeat(30_000),
                     components = mapOf("Text" to buildJsonObject { put("type", "object") })))
                 val client = KinuvoClient("local:test", "Device", uiCatalogs = catalogs,
-                    connection = { connection(responses, requests) })
+                    transport = DirectTransport(server.operations, "token", backgroundScoped = true))
                 server.start()
-                val serving = launch { server.serve(connection(requests, responses)) }
                 try {
                     withTimeout(5_000) { client.connect() }
                     assertEquals(catalogs, harness.uiCatalogs.forRun())
                     val session = harness.newSession(fixture.agent)
                     harness.composer.runner(fixture.agent, session.id).run(session.id, "Show a form").toList()
                     assertTrue("show_ui" in offered.last())
-                    client.close()
-                    withTimeout(5_000) { serving.join() }
+                    client.dispose()
                     assertTrue(harness.uiCatalogs.forRun().isEmpty())
-                } finally { client.close(); serving.cancelAndJoin(); server.close() }
+                } finally { client.dispose(); server.close() }
             }
         }
 

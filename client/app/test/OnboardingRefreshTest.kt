@@ -14,13 +14,15 @@ import kinuvo.app.device.*
 import kinuvo.app.onboarding.OnboardingViewModel
 import kinuvo.client.KinuvoClient
 import kinuvo.protocol.*
+import kinuvo.client.DirectTransport
+import kinuvo.protocol.runtime.Outcome
+import kinuvo.protocol.runtime.ServerEvent
 import kinuvo.protocol.capability.*
 import kinuvo.protocol.connection.*
 import kinuvo.protocol.model.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
 import kotlin.test.*
@@ -32,22 +34,20 @@ private class OnboardingRefreshTestFixture {
     ))
 
     inner class Fixture {
-        val frames = Channel<Frame>(Channel.UNLIMITED)
+        val frames = Channel<ServerEvent>(Channel.UNLIMITED)
         var catalog = models("first", "second")
         var accounts = listOf(ProviderInfo("codex", "Codex", account = ProviderAccount(false)))
         var refreshes = 0
         var holdModels = false
-        val pending = mutableListOf<Frame.Request>()
+        val pending = mutableListOf<ScriptRequest>()
         lateinit var vm: OnboardingViewModel
     }
 
     suspend fun TestScope.withOnboarding(block: suspend Fixture.() -> Unit) {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val f = Fixture()
-        val transport = object : FrameConnection {
-            override val incoming = f.frames.receiveAsFlow()
-            override suspend fun send(frame: Frame) {
-                val request = frame as Frame.Request
+        val transport = object : ScriptRuntime(f.frames) {
+            override suspend fun handle(request: ScriptRequest) {
                 val payload = when (request.method) {
                     "connect" -> ProtocolJson.encodeToJsonElement(ConnectResult("token", "Server", capabilities = ServerCapabilities("server"), management = true))
                     DeviceOperations.Presence.name -> buildJsonObject {}
@@ -58,13 +58,13 @@ private class OnboardingRefreshTestFixture {
                         if (f.holdModels) { f.pending += request; return }
                         ProtocolJson.encodeToJsonElement(f.catalog)
                     }
-                    else -> { f.frames.send(Frame.Response(request.id, false, error = WireError(WireErrorCode.Internal, "Unused in test"))); return }
+                    else -> { request.complete(Outcome.Failed(WireError(WireErrorCode.Internal, "Unused in test"))); return }
                 }
-                f.frames.send(Frame.Response(request.id, true, payload))
+                request.complete(Outcome.Ok(payload))
             }
             override suspend fun close() { f.frames.close() }
         }
-        val client = KinuvoClient("local:test", "test", connection = { transport }, dispatcher = StandardTestDispatcher(testScheduler))
+        val client = KinuvoClient("local:test", "test", transport = DirectTransport(transport, "", backgroundScoped = true, dispatcher = StandardTestDispatcher(testScheduler)), dispatcher = StandardTestDispatcher(testScheduler))
         val reader = object : DeviceReader {
             override val kinds = emptyList<String>()
             override fun authorize(kind: String, completion: (String?) -> Unit) = completion(null)
@@ -115,7 +115,7 @@ val OnboardingRefreshTest by testSuite(testConfig = TestConfig.testScope(false))
                         runCurrent()
                         vm.selectProvider("openai")
                         runCurrent()
-                        for (request in pending.toList()) frames.send(Frame.Response(request.id, true, ProtocolJson.encodeToJsonElement(catalog)))
+                        for (request in pending.toList()) request.complete(Outcome.Ok(ProtocolJson.encodeToJsonElement(catalog)))
                         runCurrent()
                         assertEquals("openai", vm.state.value.provider)
                         assertEquals("api", vm.state.value.model)
@@ -131,12 +131,12 @@ val OnboardingRefreshTest by testSuite(testConfig = TestConfig.testScope(false))
                     withOnboarding {
                         vm.edit { it.copy(provider = "codex", model = "obsolete", deviceCode = DeviceCode("https://example.com", "code", 100)) }
                         accounts = listOf(ProviderInfo("codex", "Codex", account = ProviderAccount(true)))
-                        frames.send(Frame.Event(Api.ProvidersChanged.name, ProtocolJson.encodeToJsonElement(accounts), 1))
+                        frames.send(ServerEvent(Api.ProvidersChanged.name, ProtocolJson.encodeToJsonElement(accounts)))
                         runCurrent()
                         assertNull(vm.state.value.deviceCode)
                         assertEquals("first", vm.state.value.model)
                         assertEquals(1, refreshes)
-                        frames.send(Frame.Event(Api.ProvidersChanged.name, ProtocolJson.encodeToJsonElement(accounts), 2))
+                        frames.send(ServerEvent(Api.ProvidersChanged.name, ProtocolJson.encodeToJsonElement(accounts)))
                         runCurrent()
                         assertEquals(1, refreshes)
                     }

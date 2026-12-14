@@ -14,6 +14,9 @@ import kinuvo.app.device.*
 import kinuvo.app.onboarding.OnboardingViewModel
 import kinuvo.client.KinuvoClient
 import kinuvo.protocol.*
+import kinuvo.client.DirectTransport
+import kinuvo.protocol.runtime.Outcome
+import kinuvo.protocol.runtime.ServerEvent
 import kinuvo.protocol.capability.*
 import kinuvo.protocol.connection.*
 import kinuvo.protocol.mcp.McpRedirect
@@ -21,7 +24,6 @@ import kinuvo.protocol.model.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
 import kotlin.test.*
@@ -29,14 +31,12 @@ import kotlin.test.*
 private class ProviderSignInTestFixture {
     suspend fun TestScope.fixture(callback: String?, fail: Boolean = false, requests: MutableList<String> = mutableListOf(), block: suspend TestScope.(OnboardingViewModel, List<String>) -> Unit) {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
-        val frames = Channel<Frame>(Channel.UNLIMITED)
+        val frames = Channel<ServerEvent>(Channel.UNLIMITED)
         val completed = mutableListOf<String>()
         var starts = 0
         var cancels = 0
-        val transport = object : FrameConnection {
-            override val incoming = frames.receiveAsFlow()
-            override suspend fun send(frame: Frame) {
-                val request = frame as Frame.Request
+        val transport = object : ScriptRuntime(frames) {
+            override suspend fun handle(request: ScriptRequest) {
                 requests += request.method
                 val payload = when (request.method) {
                     "connect" -> ProtocolJson.encodeToJsonElement(ConnectResult("token", "Server", capabilities = ServerCapabilities("server"), management = true))
@@ -50,19 +50,19 @@ private class ProviderSignInTestFixture {
                         JsonPrimitive("https://auth.test/?state=test")
                     }
                     ProviderOperations.SignInComplete.name -> {
-                        if (fail) { frames.send(Frame.Response(request.id, false, error = WireError(WireErrorCode.Internal, "Sign-in rejected"))); return }
+                        if (fail) { request.complete(Outcome.Failed(WireError(WireErrorCode.Internal, "Sign-in rejected"))); return }
                         completed += ProtocolJson.decodeFromJsonElement<ProviderSignInCompleteParams>(request.params).callbackUrl
                         buildJsonObject {}
                     }
                     ProviderOperations.List.name -> ProtocolJson.encodeToJsonElement(listOf(ProviderInfo("codex", "Codex", ProviderAccount(true, usesChatGptPlan = true))))
                     ProviderOperations.Models.name -> ProtocolJson.encodeToJsonElement(ModelsCatalog(listOf(ProviderModels("codex", "Codex", listOf(ModelInfo("first"))))))
-                    else -> { frames.send(Frame.Response(request.id, false, error = WireError(WireErrorCode.Internal, "Unused"))); return }
+                    else -> { request.complete(Outcome.Failed(WireError(WireErrorCode.Internal, "Unused"))); return }
                 }
-                frames.send(Frame.Response(request.id, true, payload))
+                request.complete(Outcome.Ok(payload))
             }
             override suspend fun close() { frames.close() }
         }
-        val client = KinuvoClient("local:test", "test", connection = { transport }, dispatcher = StandardTestDispatcher(testScheduler))
+        val client = KinuvoClient("local:test", "test", transport = DirectTransport(transport, "", backgroundScoped = true, dispatcher = StandardTestDispatcher(testScheduler)), dispatcher = StandardTestDispatcher(testScheduler))
         val reader = object : DeviceReader {
             override val kinds = emptyList<String>()
             override fun authorize(kind: String, completion: (String?) -> Unit) = completion(null)

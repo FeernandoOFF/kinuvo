@@ -14,6 +14,9 @@ import kinuvo.app.device.*
 import kinuvo.app.navigation.*
 import kinuvo.client.KinuvoClient
 import kinuvo.protocol.*
+import kinuvo.client.DirectTransport
+import kinuvo.protocol.runtime.Outcome
+import kinuvo.protocol.runtime.ServerEvent
 import kinuvo.protocol.artifact.*
 import kinuvo.protocol.capability.*
 import kinuvo.protocol.connection.*
@@ -23,7 +26,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
 import kotlin.test.*
@@ -32,33 +34,31 @@ val ArtifactsViewModelTest by testSuite(testConfig = TestConfig.testScope(false)
     test("edits keep the draft when the artifact changes underneath", testConfig = TestConfig.testScope(true)) {
         with(testScope) {
             Dispatchers.setMain(StandardTestDispatcher(testScheduler))
-            val frames = Channel<Frame>(Channel.UNLIMITED)
+            val frames = Channel<ServerEvent>(Channel.UNLIMITED)
             var info = ArtifactInfo("a1", "Page", "html", AgentId("main"), SessionId("s1"), 1, 1)
             var content = "<p>a</p>"
             var failSave = false
-            val transport = object : FrameConnection {
-                override val incoming = frames.receiveAsFlow()
-                override suspend fun send(frame: Frame) {
-                    val request = frame as Frame.Request
+            val transport = object : ScriptRuntime(frames) {
+                override suspend fun handle(request: ScriptRequest) {
                     val payload = when (request.method) {
                         "connect" -> ProtocolJson.encodeToJsonElement(ConnectResult("token", "Server", capabilities = ServerCapabilities("server"), management = true))
                         DeviceOperations.Presence.name -> buildJsonObject {}
                         ArtifactOperations.List.name -> ProtocolJson.encodeToJsonElement(listOf(info))
                         ArtifactOperations.Get.name -> ProtocolJson.encodeToJsonElement(ArtifactData(info, content))
                         ArtifactOperations.Save.name -> {
-                            if (failSave) { frames.send(Frame.Response(request.id, false, error = WireError(WireErrorCode.Internal, "Too big"))); return }
+                            if (failSave) { request.complete(Outcome.Failed(WireError(WireErrorCode.Internal, "Too big"))); return }
                             val save = ProtocolJson.decodeFromJsonElement<ArtifactSave>(request.params)
                             content = save.content
                             info = info.copy(updated = info.updated + 1)
                             ProtocolJson.encodeToJsonElement(info)
                         }
-                        else -> { frames.send(Frame.Response(request.id, false, error = WireError(WireErrorCode.Internal, "Unused in test"))); return }
+                        else -> { request.complete(Outcome.Failed(WireError(WireErrorCode.Internal, "Unused in test"))); return }
                     }
-                    frames.send(Frame.Response(request.id, true, payload))
+                    request.complete(Outcome.Ok(payload))
                 }
                 override suspend fun close() { frames.close() }
             }
-            val client = KinuvoClient("local:test", "test", connection = { transport }, dispatcher = StandardTestDispatcher(testScheduler))
+            val client = KinuvoClient("local:test", "test", transport = DirectTransport(transport, "", backgroundScoped = true, dispatcher = StandardTestDispatcher(testScheduler)), dispatcher = StandardTestDispatcher(testScheduler))
             val reader = object : DeviceReader {
                 override val kinds = emptyList<String>()
                 override fun authorize(kind: String, completion: (String?) -> Unit) = completion(null)
@@ -79,7 +79,7 @@ val ArtifactsViewModelTest by testSuite(testConfig = TestConfig.testScope(false)
                 assertFalse(vm.state.value.stale)
 
                 info = info.copy(updated = 2); content = "<p>agent</p>"
-                frames.send(Frame.Event(Api.ArtifactChanged.name, ProtocolJson.encodeToJsonElement(ArtifactChange("a1", info)), 1))
+                frames.send(ServerEvent(Api.ArtifactChanged.name, ProtocolJson.encodeToJsonElement(ArtifactChange("a1", info))))
                 runCurrent()
                 assertEquals("<p>mine</p>", vm.state.value.draft?.text)
                 assertTrue(vm.state.value.stale)
@@ -119,14 +119,12 @@ val ArtifactsViewModelTest by testSuite(testConfig = TestConfig.testScope(false)
     test("a folder lists its files and reads one in chunks", testConfig = TestConfig.testScope(true)) {
         with(testScope) {
             Dispatchers.setMain(StandardTestDispatcher(testScheduler))
-            val frames = Channel<Frame>(Channel.UNLIMITED)
+            val frames = Channel<ServerEvent>(Channel.UNLIMITED)
             val info = ArtifactInfo("a1", "App", "html", AgentId("main"), SessionId("s1"), 1, 1, bundle = true)
             val wasm = ByteArray(2500) { it.toByte() }
             val asked = mutableListOf<Long>()
-            val transport = object : FrameConnection {
-                override val incoming = frames.receiveAsFlow()
-                override suspend fun send(frame: Frame) {
-                    val request = frame as Frame.Request
+            val transport = object : ScriptRuntime(frames) {
+                override suspend fun handle(request: ScriptRequest) {
                     val payload = when (request.method) {
                         "connect" -> ProtocolJson.encodeToJsonElement(ConnectResult("token", "Server", capabilities = ServerCapabilities("server"), management = true))
                         DeviceOperations.Presence.name -> buildJsonObject {}
@@ -135,18 +133,18 @@ val ArtifactsViewModelTest by testSuite(testConfig = TestConfig.testScope(false)
                         ArtifactOperations.Files.name -> ProtocolJson.encodeToJsonElement(ArtifactFiles("a1", "index.html", listOf(ArtifactFile("index.html", 4, "text/html", "h"), ArtifactFile("m.wasm", wasm.size.toLong(), "application/wasm", "w"))))
                         ArtifactOperations.ReadFile.name -> {
                             val read = ProtocolJson.decodeFromJsonElement<ArtifactFileRef>(request.params)
-                            if (read.path != "m.wasm") { frames.send(Frame.Response(request.id, false, error = WireError(WireErrorCode.Internal, "No file"))); return }
+                            if (read.path != "m.wasm") { request.complete(Outcome.Failed(WireError(WireErrorCode.Internal, "No file"))); return }
                             asked += read.offset
                             val part = wasm.copyOfRange(read.offset.toInt(), minOf(wasm.size, read.offset.toInt() + 1000))
                             ProtocolJson.encodeToJsonElement(ArtifactFileChunk("m.wasm", read.offset, wasm.size.toLong(), "application/wasm", kotlin.io.encoding.Base64.encode(part)))
                         }
-                        else -> { frames.send(Frame.Response(request.id, false, error = WireError(WireErrorCode.Internal, "Unused in test"))); return }
+                        else -> { request.complete(Outcome.Failed(WireError(WireErrorCode.Internal, "Unused in test"))); return }
                     }
-                    frames.send(Frame.Response(request.id, true, payload))
+                    request.complete(Outcome.Ok(payload))
                 }
                 override suspend fun close() { frames.close() }
             }
-            val client = KinuvoClient("local:test", "test", connection = { transport }, dispatcher = StandardTestDispatcher(testScheduler))
+            val client = KinuvoClient("local:test", "test", transport = DirectTransport(transport, "", backgroundScoped = true, dispatcher = StandardTestDispatcher(testScheduler)), dispatcher = StandardTestDispatcher(testScheduler))
             val reader = object : DeviceReader {
                 override val kinds = emptyList<String>()
                 override fun authorize(kind: String, completion: (String?) -> Unit) = completion(null)

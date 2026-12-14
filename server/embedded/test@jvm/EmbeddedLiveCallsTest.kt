@@ -7,8 +7,8 @@ import kinuvo.protocol.voice.VoiceOperations
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
 
+import kinuvo.client.DirectTransport
 import kinuvo.client.KinuvoClient
-import kinuvo.protocol.Api
 import kinuvo.providers.codex.CodexAuth
 import kinuvo.server.plugin.Keychain
 import kinuvo.server.plugin.deleteTree
@@ -44,7 +44,7 @@ private class EmbeddedLiveCallsTestFixture {
             val sources = Sources.system()
             val providers = sharedProviders(files, embeddedKeys(files), CodexAuth(sources, store = keychain(signedIn)), { ByteArray(0) })
             val server = EmbeddedServerHost.create(home, plugins = providers.plugins, modelSources = providers.sources, sources = sources)
-            val app = KinuvoClient("local://kinuvo", "Pixel", token = server.token, connection = server::connect)
+            val app = KinuvoClient("local://kinuvo", "Pixel", token = server.token, transport = DirectTransport(server.runtime.operations, server.token, backgroundScoped = true))
             try {
                 app.connect()
                 app.call(VoiceOperations.Setup, Unit).liveCalls

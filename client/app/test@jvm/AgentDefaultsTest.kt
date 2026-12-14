@@ -22,6 +22,9 @@ import kinuvo.app.navigation.*
 import androidx.lifecycle.ViewModelStore
 import kinuvo.client.KinuvoClient
 import kinuvo.protocol.*
+import kinuvo.client.DirectTransport
+import kinuvo.protocol.runtime.Outcome
+import kinuvo.protocol.runtime.ServerEvent
 import kinuvo.protocol.agent.*
 import kinuvo.protocol.capability.*
 import kinuvo.protocol.connection.*
@@ -31,10 +34,8 @@ import kinuvo.protocol.session.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import kotlin.test.*
 
@@ -71,16 +72,15 @@ private class AgentDefaultsTestFixture {
     }
 
     suspend fun connect(owner: ConnectedServer, script: Script) {
-        val client = KinuvoClient("local:test", "test", connection = { script })
+        val client = KinuvoClient("local:test", "test", transport = DirectTransport(script, "", backgroundScoped = true))
         owner.open(client, "local:test")
         serverJobs += owner.scope.coroutineContext.job
         client.connect()
         owner.activate()
     }
 
-    class Script : FrameConnection {
-        private val frames = Channel<Frame>(Channel.UNLIMITED)
-        override val incoming = frames.receiveAsFlow()
+    class Script : ScriptRuntime() {
+
         var settings = AgentSettings("model", "medium", "default", "none")
         var sessionSettings = SessionSettings()
         var revision = 0L
@@ -91,10 +91,9 @@ private class AgentDefaultsTestFixture {
         var deliverySupported = false
         val deliveries = Channel<SendParams>(Channel.UNLIMITED)
         val cancellations = Channel<CancelQueuedParams>(Channel.UNLIMITED)
-        suspend fun <T> event(type: EventType<T>, payload: T) = frames.send(Frame.Event(type.name, ProtocolJson.encodeToJsonElement(type.payload, payload), 1))
+        suspend fun <T> event(type: EventType<T>, payload: T) = frames.send(ServerEvent(type.name, ProtocolJson.encodeToJsonElement(type.payload, payload)))
         val reviews = Channel<ReviewReflectionParams>(Channel.UNLIMITED)
-        override suspend fun send(frame: Frame) {
-            val request = frame as Frame.Request
+        override suspend fun handle(request: ScriptRequest) {
             when (request.method) {
                 Api.Connect.name -> reply(request, Api.Connect, ConnectResult("token", "defaults", capabilities = ServerCapabilities("test"), management = true))
                 DeviceOperations.Presence.name -> reply(request, DeviceOperations.Presence, Unit)
@@ -128,11 +127,11 @@ private class AgentDefaultsTestFixture {
                     reply(request, SessionOperations.ReviewReflection, Unit)
                 }
                 SessionOperations.Subscribe.name -> reply(request, SessionOperations.Subscribe, Unit)
-                else -> frames.send(Frame.Response(request.id, false, error = WireError(WireErrorCode.Internal, "Unsupported in test: ${request.method}")))
+                else -> request.complete(Outcome.Failed(WireError(WireErrorCode.Internal, "Unsupported in test: ${request.method}")))
             }
         }
-        private suspend fun <P, R> reply(request: Frame.Request, method: RequestType<P, R>, result: R) {
-            frames.send(Frame.Response(request.id, true, ProtocolJson.encodeToJsonElement(method.result, result)))
+        private suspend fun <P, R> reply(request: ScriptRequest, method: RequestType<P, R>, result: R) {
+            request.complete(Outcome.Ok(ProtocolJson.encodeToJsonElement(method.result, result)))
         }
         override suspend fun close() = Unit
     }

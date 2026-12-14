@@ -7,12 +7,21 @@ import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
 
 import kinuvo.protocol.*
+import kinuvo.protocol.runtime.*
 import kinuvo.protocol.capability.ServerCapabilities
+import kinuvo.protocol.connection.BootstrapParams
+import kinuvo.protocol.connection.BootstrapResult
+import kinuvo.protocol.connection.ConnectionDescription
 import kinuvo.protocol.connection.ConnectResult
-import kinuvo.protocol.knowledge.KnowledgeOperations
-import kinuvo.protocol.knowledge.NoteRef
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.receiveAsFlow
+import kinuvo.protocol.operation.Capability
+import kinuvo.protocol.operation.OperationDescriptor
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.Flow
+import kotlinx.serialization.json.JsonElement
+import kinuvo.protocol.knowledge.KnowledgeOperations
+import kinuvo.protocol.knowledge.NoteRef
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.builtins.serializer
@@ -23,26 +32,46 @@ import kotlin.test.*
 
 private class ErrorCodesTestFixture {
     fun client(error: WireError?, connectError: WireError? = null): KinuvoClient {
+        val runtime = object : OperationRuntime, BootstrapRuntime {
+            override val epoch = "test"
+            override val catalog get() = emptyList<OperationDescriptor>()
+            override suspend fun capabilities(credential: Credential) = setOf(Capability.Device, Capability.Management)
+            override suspend fun bootstrap(params: BootstrapParams, credential: Credential?, peer: String?): Outcome<BootstrapResult> =
+                connectError?.let { Outcome.Failed(it) } ?: Outcome.Ok(BootstrapResult("token", ConnectionDescription(
+                    operations = catalog, events = emptyList(), granted = setOf(Capability.Device, Capability.Management),
+                    serverName = "Server", capabilities = ServerCapabilities("server"))))
+            override suspend fun describe(credential: Credential, catalogMajor: Int): Outcome<ConnectionDescription> = error("Unused in test")
+            override suspend fun invoke(operation: String, params: JsonElement, credential: Credential): Outcome<JsonElement> =
+                if (operation == DeviceOperations.Presence.name || operation == DeviceOperations.Tools.name)
+                    Outcome.Ok(ProtocolJson.encodeToJsonElement(Unit.serializer(), Unit))
+                else Outcome.Failed(error ?: WireError(WireErrorCode.Internal, "Unknown error"))
+            override suspend fun open(operation: String, params: JsonElement, credential: Credential): Outcome<Flow<ViewUpdate>> = error("Unused in test")
+            override suspend fun awaitInvalid(credential: Credential): Nothing = awaitCancellation()
+        }
+        return KinuvoClient("local:codes", "Device", token = "saved", transport = DirectTransport(runtime, "saved", backgroundScoped = true))
+    }
+
+    private fun missingWireError(): KinuvoClient {
         val responses = Channel<Frame>(Channel.UNLIMITED)
         val connection = object : FrameConnection {
             override val incoming = responses.receiveAsFlow()
             override suspend fun send(frame: Frame) {
                 val request = frame as Frame.Request
-                val reply = when (request.method) {
-                    Api.Connect.name -> connectError?.let { Frame.Response(request.id, false, error = it) }
-                        ?: Frame.Response(request.id, true, ProtocolJson.encodeToJsonElement(Api.Connect.result, ConnectResult("token", "Server", capabilities = ServerCapabilities("server"), management = true)))
+                val response = when (request.method) {
+                    Api.Connect.name -> Frame.Response(request.id, true, ProtocolJson.encodeToJsonElement(Api.Connect.result,
+                        ConnectResult("token", "Server", capabilities = ServerCapabilities("server"), management = true)))
                     DeviceOperations.Presence.name -> Frame.Response(request.id, true, ProtocolJson.encodeToJsonElement(Unit.serializer(), Unit))
-                    else -> Frame.Response(request.id, false, error = error)
+                    else -> Frame.Response(request.id, false)
                 }
-                responses.send(reply)
+                responses.send(response)
             }
             override suspend fun close() { responses.close() }
         }
-        return KinuvoClient("local:codes", "Device", token = "saved", connection = { connection })
+        return KinuvoClient("local:malformed-error", "Device", token = "saved", connection = { connection })
     }
 
     fun failure(error: WireError?): KinuvoException = runBlocking {
-        val client = client(error)
+        val client = if (error == null) missingWireError() else client(error)
         try {
             withTimeout(5_000) {
                 client.connect()

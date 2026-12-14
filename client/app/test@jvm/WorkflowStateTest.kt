@@ -2,19 +2,20 @@
 
 package kinuvo.app
 
+import kinuvo.client.DirectTransport
+import kinuvo.protocol.runtime.Outcome
+import kinuvo.protocol.runtime.ServerEvent
+
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
 
 import androidx.lifecycle.ViewModelStore
-import kinuvo.protocol.Frame
 import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.connection.ConnectResult
 import kinuvo.protocol.capability.ServerCapabilities
-import kinuvo.protocol.FrameConnection
 import kinuvo.client.KinuvoClient
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kinuvo.app.connection.*
@@ -23,7 +24,6 @@ import kinuvo.app.team.NewTeamViewModel
 import kinuvo.app.workflow.*
 import kinuvo.protocol.Api
 import kinuvo.protocol.agent.AgentId
-import kinuvo.protocol.agent.AgentInfo
 import kinuvo.protocol.team.TeamSpec
 import kinuvo.protocol.workflow.*
 import kinuvo.testing.server.TestServer
@@ -126,13 +126,11 @@ val WorkflowStateTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 with(it.testScope) {
                     val dispatcher = StandardTestDispatcher(testScheduler)
                     Dispatchers.setMain(dispatcher)
-                    val frames = Channel<Frame>(Channel.UNLIMITED)
-                    var history: Frame.Request? = null
+                    val frames = Channel<ServerEvent>(Channel.UNLIMITED)
+                    var history: ScriptRequest? = null
                     val renamed = seed.copy(name = "Renamed")
-                    val transport = object : FrameConnection {
-                        override val incoming = frames.receiveAsFlow()
-                        override suspend fun send(frame: Frame) {
-                            val request = frame as Frame.Request
+                    val transport = object : ScriptRuntime(frames) {
+                        override suspend fun handle(request: ScriptRequest) {
                             val result = when (request.method) {
                                 Api.Connect.name -> ProtocolJson.encodeToJsonElement(Api.Connect.result,
                                     ConnectResult("token", "Server", capabilities = ServerCapabilities("server"), management = true))
@@ -141,11 +139,11 @@ val WorkflowStateTest by testSuite(testConfig = TestConfig.testScope(false)) {
                                 WorkflowOperations.Update.name -> ProtocolJson.encodeToJsonElement(WorkflowOperations.Update.result, renamed)
                                 else -> buildJsonObject {}
                             }
-                            frames.send(Frame.Response(request.id, true, result))
+                            request.complete(Outcome.Ok(result))
                         }
                         override suspend fun close() { frames.close() }
                     }
-                    val client = KinuvoClient("local:test", "test", connection = { transport }, dispatcher = dispatcher)
+                    val client = KinuvoClient("local:test", "test", transport = DirectTransport(transport, "", backgroundScoped = true, dispatcher = dispatcher), dispatcher = dispatcher)
                     val reader = object : DeviceReader {
                         override val kinds = emptyList<String>()
                         override fun authorize(kind: String, completion: (String?) -> Unit) = completion(null)
@@ -160,8 +158,7 @@ val WorkflowStateTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         assertNotNull(history)
                         owner.workflows.save(renamed)
                         assertEquals(renamed, owner.workflows.state.value.workflows.single())
-                        frames.send(Frame.Response(history!!.id, true,
-                            ProtocolJson.encodeToJsonElement(WorkflowOperations.Runs.result, emptyList())))
+                        history!!.complete(Outcome.Ok(ProtocolJson.encodeToJsonElement(WorkflowOperations.Runs.result, emptyList())))
                         runCurrent()
                         assertFalse(owner.workflows.state.value.loading)
                         assertEquals(renamed, owner.workflows.state.value.workflows.single())

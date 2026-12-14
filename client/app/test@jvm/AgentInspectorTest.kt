@@ -19,6 +19,8 @@ import kinuvo.app.device.*
 import androidx.lifecycle.ViewModelStore
 import kinuvo.client.KinuvoClient
 import kinuvo.protocol.*
+import kinuvo.client.DirectTransport
+import kinuvo.protocol.runtime.Outcome
 import kinuvo.protocol.agent.*
 import kinuvo.protocol.capability.*
 import kinuvo.protocol.connection.*
@@ -27,7 +29,6 @@ import kinuvo.protocol.session.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import java.util.concurrent.Executors
@@ -67,7 +68,7 @@ private class AgentInspectorTestFixture {
                         val store = ViewModelStore()
                         try {
                             val script = Script()
-                            val client = KinuvoClient("local:test", "test", connection = { script })
+                            val client = KinuvoClient("local:test", "test", transport = DirectTransport(script, "", backgroundScoped = true))
                             owner.open(client, "local:test")
                             serverJobs += owner.scope.coroutineContext.job
                             client.connect()
@@ -86,16 +87,14 @@ private class AgentInspectorTestFixture {
         }
     }
 
-    class Script : FrameConnection {
-        private val frames = Channel<Frame>(Channel.UNLIMITED)
-        override val incoming = frames.receiveAsFlow()
+    class Script : ScriptRuntime() {
+
         val updates = Channel<UpdateAgentParams>(Channel.UNLIMITED)
         private val details = mutableMapOf(
             "ada" to AgentDetails(AgentInfo(AgentId("ada"), "Ada", "none"), AgentSettings("m1", "medium", "default", "none"), "Curious", "Kind"),
             "bob" to AgentDetails(AgentInfo(AgentId("bob"), "Bob", "none"), AgentSettings("m1", "low", "strict", "none"), "Blunt", "Fair"),
         )
-        override suspend fun send(frame: Frame) {
-            val request = frame as Frame.Request
+        override suspend fun handle(request: ScriptRequest) {
             when (request.method) {
                 Api.Connect.name -> reply(request, Api.Connect, ConnectResult("token", "inspector", capabilities = ServerCapabilities("test"), management = true))
                 DeviceOperations.Presence.name -> reply(request, DeviceOperations.Presence, Unit)
@@ -118,11 +117,11 @@ private class AgentInspectorTestFixture {
                 SkillOperations.List.name -> reply(request, SkillOperations.List, emptyList())
                 McpOperations.List.name -> reply(request, McpOperations.List, emptyList())
                 SessionOperations.Subscribe.name -> reply(request, SessionOperations.Subscribe, Unit)
-                else -> frames.send(Frame.Response(request.id, false, error = WireError(WireErrorCode.Internal, "Unsupported in test: ${request.method}")))
+                else -> request.complete(Outcome.Failed(WireError(WireErrorCode.Internal, "Unsupported in test: ${request.method}")))
             }
         }
-        private suspend fun <P, R> reply(request: Frame.Request, method: RequestType<P, R>, result: R) {
-            frames.send(Frame.Response(request.id, true, ProtocolJson.encodeToJsonElement(method.result, result)))
+        private suspend fun <P, R> reply(request: ScriptRequest, method: RequestType<P, R>, result: R) {
+            request.complete(Outcome.Ok(ProtocolJson.encodeToJsonElement(method.result, result)))
         }
         override suspend fun close() = Unit
     }

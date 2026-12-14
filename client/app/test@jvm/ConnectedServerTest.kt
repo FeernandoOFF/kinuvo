@@ -23,6 +23,9 @@ import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewModelScope
 import kinuvo.client.KinuvoClient
 import kinuvo.protocol.*
+import kinuvo.client.DirectTransport
+import kinuvo.protocol.runtime.Outcome
+import kinuvo.protocol.runtime.ServerEvent
 import kinuvo.protocol.agent.*
 import kinuvo.protocol.approval.*
 import kinuvo.protocol.board.*
@@ -37,7 +40,6 @@ import kinuvo.protocol.skill.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import java.util.concurrent.ConcurrentHashMap
@@ -76,7 +78,7 @@ private class ConnectedServerTestFixture {
     }
 
     suspend fun connect(owner: ConnectedServer, script: Script) {
-        val client = KinuvoClient("local:test", "test", connection = { script })
+        val client = KinuvoClient("local:test", "test", transport = DirectTransport(script, "", backgroundScoped = true))
         owner.open(client, "local:test")
         serverJobs += owner.scope.coroutineContext.job
         client.connect()
@@ -89,15 +91,14 @@ private class ConnectedServerTestFixture {
         private val serverId: String = "test",
         private val serverFeatures: Set<ServerFeature> = emptySet(),
         private val broadcastSessionUpdates: Boolean = true,
-    ) : FrameConnection {
-        private val frames = Channel<Frame>(Channel.UNLIMITED)
-        override val incoming = frames.receiveAsFlow()
+    ) : ScriptRuntime() {
+
         private val held = ConcurrentHashMap<String, Boolean>()
         private val ignored = ConcurrentHashMap.newKeySet<String>()
         val modelsLoaded = Channel<Unit>(Channel.UNLIMITED)
         val calls = java.util.concurrent.CopyOnWriteArrayList<String>()
-        val requests = java.util.concurrent.CopyOnWriteArrayList<Frame.Request>()
-        val blocked = Channel<Frame.Request>(Channel.UNLIMITED)
+        val requests = java.util.concurrent.CopyOnWriteArrayList<ScriptRequest>()
+        val blocked = Channel<ScriptRequest>(Channel.UNLIMITED)
         val release = CompletableDeferred<Unit>()
         val finished = CompletableDeferred<Unit>()
         val closed = CompletableDeferred<Boolean>()
@@ -111,8 +112,7 @@ private class ConnectedServerTestFixture {
         fun ignore(method: String) { ignored += method }
         fun disconnect() { frames.close() }
 
-        override suspend fun send(frame: Frame) {
-            val request = frame as Frame.Request
+        override suspend fun handle(request: ScriptRequest) {
             calls += request.method
             requests += request
             if (request.method in ignored) { blocked.send(request); return }
@@ -130,7 +130,7 @@ private class ConnectedServerTestFixture {
             respond(request)
         }
 
-        private suspend fun respond(request: Frame.Request) {
+        private suspend fun respond(request: ScriptRequest) {
             when (request.method) {
                 Api.Connect.name -> reply(request, Api.Connect, ConnectResult("token", name, capabilities = ServerCapabilities(serverId, serverFeatures), management = true))
                 DeviceOperations.Presence.name -> {
@@ -140,7 +140,7 @@ private class ConnectedServerTestFixture {
                 AgentOperations.List.name -> reply(request, AgentOperations.List, listOf(AgentInfo(AgentId("agent"), name, "none")))
                 ProviderOperations.Models.name -> { reply(request, ProviderOperations.Models, ModelsCatalog()); modelsLoaded.send(Unit) }
                 SessionOperations.Capabilities.name -> if (capabilities != null) reply(request, SessionOperations.Capabilities, capabilities)
-                    else frames.send(Frame.Response(request.id, false, error = WireError(WireErrorCode.Internal, "Unsupported in test: ${request.method}")))
+                    else request.complete(Outcome.Failed(WireError(WireErrorCode.Internal, "Unsupported in test: ${request.method}")))
                 ProviderOperations.List.name -> reply(request, ProviderOperations.List, emptyList())
                 TaskOperations.Lists.name -> reply(request, TaskOperations.Lists, listOf(TaskListInfo("list", "List")))
                 TaskOperations.List.name -> reply(request, TaskOperations.List, listOf(TaskInfo("task", "list", "List", name)))
@@ -154,7 +154,7 @@ private class ConnectedServerTestFixture {
                     reply(request, SessionOperations.List, page)
                 }
                 SessionOperations.Get.name -> if (ServerFeature.SessionInbox in serverFeatures) reply(request, SessionOperations.Get, sessionInfo)
-                    else frames.send(Frame.Response(request.id, false, error = WireError(WireErrorCode.Internal, "Unsupported in test: ${request.method}")))
+                    else request.complete(Outcome.Failed(WireError(WireErrorCode.Internal, "Unsupported in test: ${request.method}")))
                 SessionOperations.Update.name -> {
                     val params = ProtocolJson.decodeFromJsonElement(SessionOperations.Update.params, request.params)
                     sessionInfo = sessionInfo.copy(settled = params.settled ?: sessionInfo.settled, unread = sessionInfo.unread && params.seen != true)
@@ -179,16 +179,16 @@ private class ConnectedServerTestFixture {
                     reply(request, SessionOperations.Subscribe, Unit)
                     caughtUp.complete(Unit)
                 }
-                else -> frames.send(Frame.Response(request.id, false, error = WireError(WireErrorCode.Internal, "Unsupported in test: ${request.method}")))
+                else -> request.complete(Outcome.Failed(WireError(WireErrorCode.Internal, "Unsupported in test: ${request.method}")))
             }
         }
 
         private fun details() = AgentDetails(AgentInfo(AgentId("agent"), name, "none"), AgentSettings("model", "medium", "default", "none"), "", "")
-        private suspend fun <P, R> reply(request: Frame.Request, method: RequestType<P, R>, result: R) {
-            frames.send(Frame.Response(request.id, true, ProtocolJson.encodeToJsonElement(method.result, result)))
+        private suspend fun <P, R> reply(request: ScriptRequest, method: RequestType<P, R>, result: R) {
+            request.complete(Outcome.Ok(ProtocolJson.encodeToJsonElement(method.result, result)))
         }
         suspend fun <T> event(type: EventType<T>, payload: T) {
-            frames.send(Frame.Event(type.name, ProtocolJson.encodeToJsonElement(type.payload, payload), 0))
+            frames.send(ServerEvent(type.name, ProtocolJson.encodeToJsonElement(type.payload, payload)))
         }
         override suspend fun close() { closed.complete(true) }
     }
@@ -214,7 +214,7 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 withOwner(prefs) { owner, _, _ ->
                     val script = Script("A")
                     val sessions = owner.sessions
-                    val client = KinuvoClient("local:test", "test", connection = { script })
+                    val client = KinuvoClient("local:test", "test", transport = DirectTransport(script, "", backgroundScoped = true))
                     owner.open(client, "local:test", serverId = "test")
                     owner.restore(Snapshot(syncedAt = 1))
                     assertEquals(setOf(session), sessions.state.value.settled)
@@ -297,7 +297,7 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     second.olderSession = settled
                     val sockets = Channel<Script>(Channel.UNLIMITED)
                     sockets.send(first); sockets.send(second)
-                    val client = KinuvoClient("local:test", "test", connection = { sockets.receive() })
+                    val client = KinuvoClient("local:test", "test", transport = scriptTransport { sockets.receive() })
                     owner.open(client, "local:test")
                     client.connect()
                     owner.activate()
@@ -358,7 +358,7 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 withOwner { owner, _, _ ->
                     val script = Script("A")
                     val agent = script.sessionInfo.agentId
-                    owner.open(KinuvoClient("local:test", "test", connection = { script }), "local:test", serverId = "test")
+                    owner.open(KinuvoClient("local:test", "test", transport = DirectTransport(script, "", backgroundScoped = true)), "local:test", serverId = "test")
                     owner.restore(Snapshot(syncedAt = 1, capabilities = ServerCapabilities("test", setOf(ServerFeature.SessionInbox)),
                         lists = mapOf(agent to SessionList(listOf(script.sessionInfo), hasMore = true, settledCount = 1))))
                     assertEquals(1, owner.sessions.state.value.lists.getValue(agent).settledCount)
@@ -680,14 +680,14 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         var first = true
                         val embedded = object : EmbeddedServer {
                             override suspend fun endpoint(): Endpoint {
-                                if (!first) return Endpoint("local:test", "token", { b })
+                                if (!first) return Endpoint("local:test", "token", transport = { DirectTransport(b, "", backgroundScoped = true) })
                                 first = false
                                 if (preparing) withContext(NonCancellable) { entered.complete(Unit); release.await() }
-                                return Endpoint("local:test", "token", { a })
+                                return Endpoint("local:test", "token", transport = { DirectTransport(a, "", backgroundScoped = true) })
                             }
                         }
                         val prefs = MemoryPreferences()
-                        val servers = Servers(prefs, embedded, prefs.credentials)
+                        val servers = Servers(prefs, embedded, prefs.credentials, directEmbedded = true)
                         val store = store()
                         val app = AppViewModel(servers, Device("test"), owner, access)
                         store.put("app", app)
@@ -737,7 +737,7 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val second = Script("A")
                     val sockets = Channel<Script>(Channel.UNLIMITED)
                     sockets.send(first); sockets.send(second)
-                    val client = KinuvoClient("local:test", "test", connection = { sockets.receive() })
+                    val client = KinuvoClient("local:test", "test", transport = scriptTransport { sockets.receive() })
                     owner.open(client, "local:test")
                     serverJobs += owner.scope.coroutineContext.job
                     client.connect()
@@ -763,7 +763,7 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val third = Script("A")
                     val sockets = Channel<Script>(Channel.UNLIMITED)
                     sockets.send(first); sockets.send(second); sockets.send(third)
-                    val client = KinuvoClient("local:test", "test", connection = { sockets.receive() })
+                    val client = KinuvoClient("local:test", "test", transport = scriptTransport { sockets.receive() })
                     owner.open(client, "local:test")
                     serverJobs += owner.scope.coroutineContext.job
                     client.connect()

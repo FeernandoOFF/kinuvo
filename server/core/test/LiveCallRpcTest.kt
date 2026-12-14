@@ -9,7 +9,9 @@ import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
 
 import ai.koog.prompt.streaming.StreamFrame
+import kinuvo.client.DirectTransport
 import kinuvo.client.KinuvoClient
+import kinuvo.protocol.runtime.Credential
 import kinuvo.harness.*
 import kinuvo.server.execution.ExecutionRegistry
 import kinuvo.protocol.*
@@ -34,7 +36,7 @@ import kinuvo.testing.harness.scriptedModel
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.serialization.builtins.serializer
 import kinuvo.protocol.voice.LiveUnavailable
 import kinuvo.protocol.voice.LiveVoiceSettings
@@ -68,26 +70,20 @@ private class LiveCallRpcTestFixture {
         override suspend fun dispose() { events.close() }
     }
 
-    class Device {
-        private val requests = Channel<Frame>(Channel.UNLIMITED)
-        private val responses = Channel<Frame.Response>(Channel.UNLIMITED)
+    class Device(private val server: ServerRuntime, scope: CoroutineScope) {
+        private val transport = DirectTransport(server.operations, "test", backgroundScoped = true)
+        private val client = KinuvoClient("local:test", "test", transport = transport)
         val updates = Channel<LiveCallUpdate>(Channel.UNLIMITED)
-        private var id = 0
-        val connection = object : FrameConnection {
-            override val incoming = requests.receiveAsFlow()
-            override suspend fun send(frame: Frame) {
-                when {
-                    frame is Frame.Response -> responses.send(frame)
-                    frame is Frame.Event && frame.event == VoiceOperations.CallUpdate.name -> updates.send(ProtocolJson.decodeFromJsonElement(VoiceOperations.CallUpdate.payload, frame.payload))
-                }
+        private val collecting = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            client.events.collect { event ->
+                if (event.event == VoiceOperations.CallUpdate.name)
+                    updates.send(ProtocolJson.decodeFromJsonElement(VoiceOperations.CallUpdate.payload, event.payload))
             }
-            override suspend fun close() { requests.close(); responses.close(); updates.close() }
         }
-        suspend fun <P, R> response(method: RequestType<P, R>, params: P): Frame.Response {
-            val requestId = (++id).toString()
-            requests.send(Frame.Request(requestId, method.name, ProtocolJson.encodeToJsonElement(method.params, params)))
-            return responses.receive().also { assertEquals(requestId, it.id) }
-        }
+        suspend fun connect() { client.connect() }
+        suspend fun close() { client.dispose(); collecting.cancelAndJoin(); updates.close() }
+        suspend fun <P, R> response(method: RequestType<P, R>, params: P): Frame.Response =
+            server.operations.reply(method, params, Credential("test"), transport.connectedStream.value)
         suspend fun <P, R> call(method: RequestType<P, R>, params: P): R {
             val response = response(method, params)
             assertTrue(response.ok, response.toString())
@@ -108,13 +104,12 @@ private class LiveCallRpcTestFixture {
         val harness = fixture.runtime(scriptedModel { _, _ -> flow { delay(thinkMillis); emit(StreamFrame.TextDelta(reply)); emit(StreamFrame.End()) } })
         val session = harness.newSession(fixture.agent)
         val server = ServerRuntime(harness, peers(), serverRoutes(), executionStorage = testExecutionRecovery(), inboxJournal = testInboxJournal())
-        val device = Device()
+        val device = Device(server, this)
         server.start()
-        val serving = launch { server.serve(device.connection) }
         try {
-            device.call(Api.Connect, ConnectParams("test"))
+            device.connect()
             block(device, fixture, session)
-        } finally { server.close(); serving.cancelAndJoin() }
+        } finally { server.close(); device.close() }
     }
 }
 
@@ -193,11 +188,10 @@ val LiveCallRpcTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val fixture = RuntimeFixture(voice = VoiceProviders(liveCalls = calls))
                     fixture.settings.liveVoiceEnabled = true
                     val server = ServerRuntime(fixture.runtime(), peers(), serverRoutes(), executionRegistry = registry, executionFactory = factory, executionStorage = testExecutionRecovery(), inboxJournal = testInboxJournal())
-                    val device = Device()
+                    val device = Device(server, this)
                     server.start()
-                    val serving = launch { server.serve(device.connection) }
                     try {
-                        device.call(Api.Connect, ConnectParams("test"))
+                        device.connect()
                         val session = device.call(SessionOperations.Create, AgentRef(AgentId("external")))
                         val answer = device.call(VoiceOperations.CallStart, LiveCallParams(AgentId("external"), session.id, "offer"))
                         device.call(VoiceOperations.CallPeer, LivePeerParams(answer.callId, LivePeerState.Connecting))
@@ -213,7 +207,7 @@ val LiveCallRpcTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         val entries = fixture.transcripts.entries(AgentId("external"), session.id)
                         assertTrue(entries.filterIsInstance<SessionEntry.UserMessage>().single().voice)
                         assertEquals("external reply", entries.filterIsInstance<SessionEntry.VoiceCall>().single().turns.single().text)
-                    } finally { server.close(); serving.cancelAndJoin() }
+                    } finally { server.close(); device.close() }
                 }
             }
         }
@@ -272,11 +266,10 @@ val LiveCallRpcTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val fixture = RuntimeFixture(voice = VoiceProviders(liveCalls = calls))
                     fixture.settings.liveVoiceEnabled = true
                     val server = ServerRuntime(fixture.runtime(), peers(), serverRoutes(), executionRegistry = registry, executionFactory = factory, executionStorage = testExecutionRecovery(), inboxJournal = testInboxJournal())
-                    val device = Device()
+                    val device = Device(server, this)
                     server.start()
-                    val serving = launch { server.serve(device.connection) }
                     try {
-                        device.call(Api.Connect, ConnectParams("test"))
+                        device.connect()
                         val session = device.call(SessionOperations.Create, AgentRef(AgentId("external")))
                         val answer = device.call(VoiceOperations.CallStart, LiveCallParams(AgentId("external"), session.id, "offer"))
                         device.call(VoiceOperations.CallPeer, LivePeerParams(answer.callId, LivePeerState.Connecting))
@@ -292,7 +285,7 @@ val LiveCallRpcTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         assertTrue(calls.call.sent.tryReceive().isFailure)
                         val entries = fixture.transcripts.entries(AgentId("external"), session.id)
                         assertEquals("the long result", entries.filterIsInstance<SessionEntry.AssistantMessage>().single().text)
-                    } finally { server.close(); serving.cancelAndJoin() }
+                    } finally { server.close(); device.close() }
                 }
             }
         }
