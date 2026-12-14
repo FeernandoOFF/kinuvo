@@ -27,6 +27,10 @@ import kinuvo.testing.server.TestServer
 import java.util.concurrent.Executors
 import kotlinx.coroutines.flow.first
 import kinuvo.protocol.*
+import kinuvo.protocol.agent.AgentDetails
+import kinuvo.protocol.agent.AgentSettings
+import kinuvo.protocol.skill.SkillOperations
+import kinuvo.protocol.mcp.McpOperations
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.agent.AgentInfo
 import kinuvo.protocol.agent.AgentOperations
@@ -61,6 +65,9 @@ private class SessionRecoveryFixture(val scope: TestScope, backgroundScoped: Boo
     var bootstrapGate: CompletableDeferred<Unit>? = null
     var getGate: CompletableDeferred<Unit>? = null
     var gets = 0
+    var configGate: CompletableDeferred<Unit>? = null
+    var configGets = 0
+    var skillGets = 0
     var failAgents = false
     val listRequests = mutableListOf<SessionsParams>()
     var listGate: CompletableDeferred<Unit>? = null
@@ -89,6 +96,16 @@ private class SessionRecoveryFixture(val scope: TestScope, backgroundScoped: Boo
                 } else if (name == "device") {
                     bootstrapGate?.await()
                     respond(ProtocolJson.encodeToString(BootstrapResult.serializer(), BootstrapResult("token", description)))
+                } else if (name == AgentOperations.Get.name) {
+                    configGets++
+                    configGate?.await()
+                    val details = AgentDetails(AgentInfo(agent, "Agent", "model"), AgentSettings("model", "medium", "default", "none"), "", "")
+                    respond(ProtocolJson.encodeToString(AgentOperations.Get.result, details))
+                } else if (name == SkillOperations.List.name) {
+                    skillGets++
+                    respond("[]")
+                } else if (name == McpOperations.List.name) {
+                    respond("[]")
                 } else if (name == AgentOperations.List.name) {
                     if (failAgents) throw DisconnectedException()
                     respond(ProtocolJson.encodeToString(AgentOperations.List.result, listOf(AgentInfo(agent, "Agent", "model"))))
@@ -546,6 +563,30 @@ val SessionRecoveryTest by testSuite(testConfig = TestConfig.testScope(true)) {
             changed(renamed)
             listGate!!.complete(Unit); testScope.runCurrent()
             assertEquals(listOf(pinned, renamed), repository.state.value.lists.getValue(agent).sessions)
+        }
+    }
+
+    test("config load spanning the first opening is retried without duplicate followups") {
+        recovery(testScope) {
+            owner.open(client, "https://test")
+            owner.config.attach(client)
+            val connecting = testScope.async { client.connect() }
+            testScope.runCurrent()
+            configGate = CompletableDeferred()
+            val load = owner.config.load(agent)
+            testScope.runCurrent()
+            assertTrue(agent in owner.config.state.value)
+            assertEquals(0, configGets)
+            open()
+            connecting.await()
+            assertEquals(2, configGets)
+            configGate!!.complete(Unit)
+            load.join(); testScope.runCurrent()
+            val config = owner.config.state.value.getValue(agent)
+            assertEquals("Agent", config.details?.info?.name)
+            assertEquals(emptyList(), config.skills)
+            assertEquals(emptyList(), config.mcp)
+            assertEquals(1, skillGets)
         }
     }
 

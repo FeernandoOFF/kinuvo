@@ -43,6 +43,7 @@ class ConfigRepository(internal val connection: ConnectedServer) : ServerBound {
     private val client get() = connection.client
     private var attached: Job? = null
     private val revisions = mutableMapOf<AgentId, Long>()
+    private val detailOpenings = mutableMapOf<AgentId, String?>()
 
     override fun attach(client: KinuvoClient) {
         clear()
@@ -51,7 +52,11 @@ class ConfigRepository(internal val connection: ConnectedServer) : ServerBound {
             launch { client.events(Api.ProvidersChanged).collect { providers.value = offered(it) } }
             launch { client.state.collect { connected.value = it is ConnectionState.Connected } }
             client.refreshes {
-                if (!initial) state.value.keys.forEach(::load)
+                val opening = client.streamOpenings?.value?.opened?.stream
+                state.value.keys.filter { agent ->
+                    if (client.streamOpenings == null) !initial
+                    else agent !in detailOpenings || detailOpenings[agent] != opening
+                }.forEach(::load)
                 initial = false
                 catching { client.call(ProviderOperations.List, Unit) }.onSuccess { providers.value = offered(it) }
             }
@@ -62,14 +67,18 @@ class ConfigRepository(internal val connection: ConnectedServer) : ServerBound {
 
     /** Also reloads [agentId] after every reconnect, even if this first load fails. */
     fun load(agentId: AgentId) = scope.launch {
+        detailOpenings[agentId] = client?.streamOpenings?.value?.opened?.stream
         edit(agentId) { it }
-        loadDetails(agentId).join()
+        val details = loadDetails(agentId)
+        details.join()
+        if (details.isCancelled) return@launch
         loadSkills(agentId)
         loadMcp(agentId)
     }
 
     fun loadDetails(agentId: AgentId) = scope.launch {
         edit(agentId) { it }
+        detailOpenings[agentId] = client?.streamOpenings?.value?.opened?.stream
         val revision = revise(agentId)
         catching { call { it.call(AgentOperations.Get, AgentRef(agentId)) } }.onSuccess { details ->
             if (revisions[agentId] == revision) edit(agentId) { it.copy(details = details) }
@@ -195,6 +204,7 @@ class ConfigRepository(internal val connection: ConnectedServer) : ServerBound {
         attached?.cancel()
         state.value = emptyMap()
         revisions.clear()
+        detailOpenings.clear()
         providers.value = null
     }
 }
