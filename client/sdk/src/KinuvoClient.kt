@@ -321,7 +321,7 @@ class KinuvoClient(
         val first = CompletableDeferred<ConnectResult>()
         val connected = CompletableDeferred<Unit>()
         ready = connected
-        loop = scope.launch {
+        val job = scope.launch {
             try {
                 token?.let { transport.replaceCredential(it) }
                 lateinit var result: ConnectResult
@@ -364,14 +364,16 @@ class KinuvoClient(
             catch (e: Exception) {
                 _state.value = ConnectionState.Disconnected(e.userMessage, rejected = e is AuthException, incompatible = e is ProtocolMismatchException)
                 first.completeExceptionally(e)
-            } finally {
-                connected.completeExceptionally(DisconnectedException())
-                first.completeExceptionally(DisconnectedException())
-                if (ready === connected) ready = null
             }
         }
+        job.invokeOnCompletion {
+            connected.completeExceptionally(DisconnectedException())
+            first.completeExceptionally(DisconnectedException())
+            if (ready === connected) ready = null
+        }
+        loop = job
         try { return first.await() }
-        catch (e: CancellationException) { loop?.cancel(); throw e }
+        catch (e: CancellationException) { job.cancel(); throw e }
     }
 
     private suspend fun read(ws: FrameConnection) = coroutineScope {

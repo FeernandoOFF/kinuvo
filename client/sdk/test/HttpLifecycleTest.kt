@@ -39,6 +39,7 @@ import kinuvo.protocol.session.SessionListParams
 import kinuvo.protocol.session.SessionOperations
 import kinuvo.protocol.session.SessionPage
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
@@ -518,6 +519,126 @@ val HttpLifecycleTest by testSuite(testConfig = TestConfig.testScope(true)) {
                 client.close(); runCurrent()
                 assertTrue(connecting.await().isFailure)
             } finally { client.close(); f.close() }
+        }
+    }
+
+    test("close before the HTTP connection job starts completes connect and waiting calls") {
+        with(testScope) {
+            val f = HttpFixture(this)
+            val client = KinuvoClient("wss://example.test/ws", "Device", transport = f.transport, dispatcher = StandardTestDispatcher(testScheduler))
+            try {
+                val connecting = async(start = CoroutineStart.UNDISPATCHED) { runCatching { client.connect() } }
+                val calling = async(start = CoroutineStart.UNDISPATCHED) { runCatching { client.call(HttpTestOperations.Keyed, Unit) } }
+                assertFalse(connecting.isCompleted)
+                assertFalse(calling.isCompleted)
+                assertTrue(f.requests.tryReceive().isFailure)
+                client.close(); runCurrent()
+                assertTrue(connecting.isCompleted)
+                assertTrue(calling.isCompleted)
+                assertTrue(connecting.await().exceptionOrNull() is DisconnectedException)
+                assertTrue(calling.await().exceptionOrNull() is DisconnectedException)
+                assertFailsWith<DisconnectedException> { client.call(HttpTestOperations.Keyed, Unit) }
+                assertTrue(f.requests.tryReceive().isFailure)
+            } finally { client.close(); f.close(); runCurrent() }
+        }
+    }
+
+    for (initial in listOf(true, false)) test("HTTP ${if (initial) "initial stream rejection" else "stream closure"} ends the lifecycle until an explicit connect") {
+        with(testScope) {
+            var attempts = 0
+            val body = ByteChannel(autoFlush = true)
+            val http = HttpClient(MockEngine) {
+                engine {
+                    dispatcher = StandardTestDispatcher(testScheduler)
+                    addHandler { request ->
+                        when (request.url.encodedPath) {
+                            "/auth/device" -> respond(ProtocolJson.encodeToString(BootstrapResult.serializer(), BootstrapResult("rejected",
+                                ConnectionDescription(operations = emptyList(), events = emptyList(), granted = emptySet(),
+                                    serverName = "Rejected", capabilities = ServerCapabilities("rejected")))))
+                            "/events" -> {
+                                attempts++
+                                if (!initial && attempts == 1) respond(body, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "text/event-stream"))
+                                else respond("{\"code\":\"forbidden\",\"message\":\"Rejected\"}", HttpStatusCode.Unauthorized)
+                            }
+                            else -> respond("{}")
+                        }
+                    }
+                }
+            }
+            val transport = HttpTransport("https://example.test", "rejected", http)
+            val client = KinuvoClient("wss://example.test/ws", "Device", token = "rejected", transport = transport,
+                dispatcher = StandardTestDispatcher(testScheduler))
+            try {
+                val connecting = async { runCatching { client.connect(retry = true) } }
+                if (!initial) {
+                    body.writeStringUtf8("event: kinuvo:stream\ndata: {\"stream\":\"s\",\"epoch\":\"e\",\"resumed\":false}\n\n")
+                    assertEquals("Rejected", connecting.await().getOrThrow().serverName)
+                    body.writeStringUtf8("event: kinuvo:closed\ndata: {\"code\":\"forbidden\",\"message\":\"Rejected\"}\n\n")
+                }
+                runCurrent()
+                assertTrue(connecting.isCompleted)
+                if (initial) assertTrue(connecting.await().exceptionOrNull() is AuthException)
+                assertTrue((client.state.value as ConnectionState.Disconnected).rejected)
+                val calling = async { runCatching { client.call(HttpTestOperations.Keyed, Unit) } }
+                runCurrent()
+                assertTrue(calling.isCompleted)
+                assertTrue(calling.await().exceptionOrNull() is DisconnectedException)
+                client.setActive(false); runCurrent()
+                client.setActive(true); runCurrent()
+                advanceTimeBy(60_000); runCurrent()
+                assertEquals(1, attempts)
+                val reconnecting = async { runCatching { client.connect() } }
+                runCurrent()
+                assertTrue(reconnecting.isCompleted)
+                assertTrue(reconnecting.await().exceptionOrNull() is AuthException)
+                assertEquals(2, attempts)
+            } finally { client.close(); transport.dispose(); http.close(); runCurrent() }
+        }
+    }
+
+    for (browser in listOf(false, true)) test("${if (browser) "browser" else "native"} rotation can close the old stream before returning its credential") {
+        with(testScope) {
+            val bodies = Channel<ByteChannel>(Channel.UNLIMITED)
+            val release = CompletableDeferred<Unit>()
+            var body: ByteChannel? = null
+            var rejected = false
+            val http = HttpClient(MockEngine) {
+                engine {
+                    dispatcher = StandardTestDispatcher(testScheduler)
+                    addHandler { request ->
+                        if (request.url.encodedPath == "/events") {
+                            val next = ByteChannel(autoFlush = true)
+                            body = next
+                            bodies.send(next)
+                            respond(next, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "text/event-stream"))
+                        } else {
+                            body!!.writeStringUtf8("event: kinuvo:closed\ndata: {\"code\":\"forbidden\",\"message\":\"Rotated\"}\n\n")
+                            release.await()
+                            respond(if (browser) "{}" else "\"replacement\"")
+                        }
+                    }
+                }
+            }
+            val transport = HttpTransport("https://example.test", if (browser) "browser-session" else "original", http, browserSession = browser)
+            try {
+                val owner = async { transport.run(onEnded = { rejected = it is StreamEnd.Closed }) }
+                bodies.receive().writeStringUtf8("event: kinuvo:stream\ndata: {\"stream\":\"old\",\"epoch\":\"e\",\"resumed\":false}\n\n")
+                runCurrent()
+                val rotating = async { transport.rotateToken() }
+                runCurrent()
+                assertFalse(rotating.isCompleted)
+                assertFalse(owner.isCompleted)
+                assertFalse(rejected)
+                release.complete(Unit)
+                assertEquals(if (browser) "browser-session" else "replacement", rotating.await())
+                bodies.receive().writeStringUtf8("event: kinuvo:stream\ndata: {\"stream\":\"new\",\"epoch\":\"e\",\"resumed\":false}\n\n")
+                runCurrent()
+                assertEquals("new", transport.connectedStream.value)
+                assertEquals(StreamReset.Credential, transport.opening.value?.reason)
+                assertFalse(owner.isCompleted)
+                assertFalse(rejected)
+                owner.cancelAndJoin()
+            } finally { transport.dispose(); http.close(); runCurrent() }
         }
     }
 

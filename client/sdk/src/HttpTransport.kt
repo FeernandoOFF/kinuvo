@@ -101,6 +101,7 @@ class HttpTransport(
     private val http = http.config { install(HttpRequestRetry) { noRetry() } }
     private val lock = Mutex()
     private val owner = Mutex()
+    private val rotation = Mutex()
     private val views = LinkedHashMap<String, Watch<*, *, *>>()
     private var nextView = 0L
     private var generation = 0L
@@ -148,14 +149,14 @@ class HttpTransport(
         return ProtocolJson.decodeFromString(ConnectionDescription.serializer(), response.success()).also(::negotiate)
     }
 
-    suspend fun rotateToken(): String {
+    suspend fun rotateToken(): String = rotation.withLock {
         checkOpen()
         if (browserSession) {
             exchangeBrowserSession(ConnectParams(""), rotate = true)
             lock.withLock { invalidate(StreamReset.Credential) }
-            return "browser-session"
+            return@withLock "browser-session"
         }
-        return call(DeviceOperations.RotateToken, Unit).also { replaceCredential(it) }
+        call(DeviceOperations.RotateToken, Unit).also { replaceCredential(it) }
     }
 
     private suspend fun exchangeBrowserSession(params: ConnectParams, rotate: Boolean = false) {
@@ -267,7 +268,7 @@ class HttpTransport(
             }
         }
         var established = false
-        lifecycle.map { Triple(it.closed, it.active || backgroundScoped || it.leases.isNotEmpty(), it.version) }.distinctUntilChanged().collectLatest { (closed, connected) ->
+        lifecycle.map { Triple(it.closed, it.active || backgroundScoped || it.leases.isNotEmpty(), it.version) }.distinctUntilChanged().collectLatest { (closed, connected, version) ->
             if (closed) return@collectLatest
             if (!connected) {
                 lock.withLock { position = null; reset = StreamReset.Background }
@@ -281,8 +282,12 @@ class HttpTransport(
                     delay(IncompatibleRetry)
                     continue
                 }
+                if (end is StreamEnd.Closed) rotation.withLock {
+                    if (lifecycle.value.version != version) return@collectLatest
+                    onEnded(end)
+                    throw AuthException(end.error.message)
+                }
                 onEnded(end)
-                if (end is StreamEnd.Closed) return@collectLatest
                 if (!established && !retry) throw DisconnectedException()
                 delay(reconnectDelay(tries++))
             }
