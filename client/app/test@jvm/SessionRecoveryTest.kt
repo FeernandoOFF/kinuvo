@@ -161,6 +161,12 @@ private class SessionRecoveryFixture(val scope: TestScope, backgroundScoped: Boo
         scope.runCurrent()
     }
 
+    suspend fun changed(info: SessionInfo) {
+        val update = ProtocolJson.encodeToJsonElement(Api.SessionChanged.payload, info)
+        body!!.writeStringUtf8("event: kinuvo:event\nid: stream-$stream:${++sequence}\ndata: {\"name\":\"${Api.SessionChanged.name}\",\"payload\":$update}\n\n")
+        scope.runCurrent()
+    }
+
     suspend fun page(request: ViewRequest, page: SessionPage, base: Long? = null, revision: Long = 1, payload: JsonElement? = null) {
         val event = ViewEvent(request.id, "view-epoch", revision, base,
             payload ?: ProtocolJson.encodeToJsonElement(SessionPage.serializer(), page))
@@ -454,6 +460,95 @@ val SessionRecoveryTest by testSuite(testConfig = TestConfig.testScope(true)) {
         }
     }
 
+    test("favorites continuation retries transient failures and keeps collecting live changes") {
+        recovery(testScope) {
+            views = true
+            val pinned = SessionInfo(SessionId("pinned"), agent, "Pinned", favorite = true)
+            val overflow = pinned.copy(id = SessionId("overflow"), title = "Overflow")
+            val initial = SessionPage(emptyList(), false, listOf(pinned), favoritesNextBefore = pinned.id)
+            var failures = 1
+            listing = { if (failures-- > 0) error("Temporary failure") else SessionPage(listOf(overflow), false) }
+            start()
+            repository.loadSessions(agent).join()
+            val request = open().single()
+            page(request, initial)
+            assertEquals(1, listRequests.size)
+            testScope.advanceTimeBy(249); testScope.runCurrent()
+            assertEquals(1, listRequests.size)
+            testScope.advanceTimeBy(1); testScope.runCurrent()
+            assertEquals(setOf(pinned.id, overflow.id), repository.state.value.lists.getValue(agent).sessions.map { it.id }.toSet())
+            val next = initial.copy(settledCount = 8)
+            page(request, next, 1, 2, ProtocolJson.encodeToJsonElement(ListSerializer(SessionPageChange.serializer()), initial.diff(next)!!))
+            assertEquals(8, repository.state.value.lists.getValue(agent).settledCount)
+        }
+    }
+
+    test("failed favorites hydration is bounded and retries on a resumed opening") {
+        recovery(testScope) {
+            views = true
+            val pinned = SessionInfo(SessionId("pinned"), agent, "Pinned", favorite = true)
+            val overflow = pinned.copy(id = SessionId("overflow"))
+            val initial = SessionPage(emptyList(), false, listOf(pinned), favoritesNextBefore = pinned.id)
+            listing = { error("Offline") }
+            start()
+            repository.loadSessions(agent).join()
+            val request = open().single()
+            page(request, initial)
+            testScope.advanceTimeBy(750); testScope.runCurrent()
+            assertEquals(3, listRequests.size)
+            assertEquals(listOf(pinned), repository.state.value.lists.getValue(agent).sessions)
+            testScope.advanceTimeBy(60_000); testScope.runCurrent()
+            assertEquals(3, listRequests.size)
+            val next = initial.copy(settledCount = 8)
+            page(request, next, 1, 2, ProtocolJson.encodeToJsonElement(ListSerializer(SessionPageChange.serializer()), initial.diff(next)!!))
+            assertEquals(3, listRequests.size)
+            assertEquals(8, repository.state.value.lists.getValue(agent).settledCount)
+            listing = { SessionPage(listOf(overflow), false) }
+            reset(resumed = true)
+            assertEquals(4, listRequests.size)
+            assertEquals(setOf(pinned.id, overflow.id), repository.state.value.lists.getValue(agent).sessions.map { it.id }.toSet())
+        }
+    }
+
+    for (rename in listOf(true, false)) test("overflow favorites receive ${if (rename) "renames" else "un-favorites"} without a view delta") {
+        recovery(testScope) {
+            views = true
+            val pinned = SessionInfo(SessionId("pinned"), agent, "Pinned", favorite = true, createdAt = 2)
+            var overflow = pinned.copy(id = SessionId("overflow"), title = "Overflow", createdAt = 1)
+            val initial = SessionPage(emptyList(), false, listOf(pinned), favoritesNextBefore = pinned.id)
+            listing = { SessionPage(listOf(overflow).filter { it.favorite }, false) }
+            start()
+            repository.loadSessions(agent).join()
+            val request = open().single()
+            page(request, initial)
+            overflow = if (rename) overflow.copy(title = "Renamed") else overflow.copy(favorite = false)
+            changed(overflow)
+            val expected = if (rename) listOf(pinned, overflow) else listOf(pinned)
+            assertEquals(expected, repository.state.value.lists.getValue(agent).sessions)
+            val next = initial.copy(settledCount = 3)
+            page(request, next, 1, 2, ProtocolJson.encodeToJsonElement(ListSerializer(SessionPageChange.serializer()), initial.diff(next)!!))
+            assertEquals(expected, repository.state.value.lists.getValue(agent).sessions)
+        }
+    }
+
+    test("overflow edits arriving during hydration supersede the query response") {
+        recovery(testScope) {
+            views = true
+            val pinned = SessionInfo(SessionId("pinned"), agent, "Pinned", favorite = true, createdAt = 2)
+            val overflow = pinned.copy(id = SessionId("overflow"), title = "Overflow", createdAt = 1)
+            val initial = SessionPage(emptyList(), false, listOf(pinned), favoritesNextBefore = pinned.id)
+            listing = { SessionPage(listOf(overflow), false) }
+            listGate = CompletableDeferred()
+            start()
+            repository.loadSessions(agent).join()
+            page(open().single(), initial)
+            val renamed = overflow.copy(title = "Renamed")
+            changed(renamed)
+            listGate!!.complete(Unit); testScope.runCurrent()
+            assertEquals(listOf(pinned, renamed), repository.state.value.lists.getValue(agent).sessions)
+        }
+    }
+
     test("reset during connect invalidates the first opening and subscribes the replacement") {
         recovery(testScope) {
             owner.open(client, "https://test")
@@ -637,6 +732,15 @@ val SessionRecoveryTest by testSuite(testConfig = TestConfig.testScope(true)) {
                                     val state = owner.sessions.state.first { it.lists[agent]?.sessions?.count { it.favorite } == 100 }
                                     assertEquals(favorites, state.lists.getValue(agent).sessions.filter { it.favorite }.map { it.id }.toSet())
                                     assertTrue(server.spy.count(SessionOperations.List) > 1)
+                                    val window = client.call(SessionOperations.List, SessionsParams(agent))
+                                    assertNotNull(window.favoritesNextBefore)
+                                    val published = (window.sessions + window.favorites).map { it.id }.toSet()
+                                    val overflow = favorites.first { it !in published }
+                                    client.call(SessionOperations.Update, UpdateSessionParams(agent, overflow, title = "Renamed"))
+                                    owner.sessions.state.first { it.lists[agent]?.sessions?.any { it.id == overflow && it.title == "Renamed" } == true }
+                                    client.call(SessionOperations.Update, UpdateSessionParams(agent, overflow, favorite = false))
+                                    owner.sessions.state.first { it.lists[agent]?.sessions?.none { it.id == overflow } == true }
+                                    assertNull(window.diff(client.call(SessionOperations.List, SessionsParams(agent))))
                                 } finally {
                                     val work = owner.scope.coroutineContext.job
                                     owner.close(); client.dispose(); work.join()
