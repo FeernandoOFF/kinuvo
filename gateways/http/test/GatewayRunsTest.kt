@@ -32,6 +32,7 @@ import kinuvo.protocol.session.SessionUpdate
 import kinuvo.protocol.session.SubscribeParams
 import kinuvo.server.plugin.RunContext
 import kinuvo.testing.RealTime
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNull
@@ -75,8 +76,10 @@ val GatewayRunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
     }
 
     test("a dropped connection replays the run it missed; a new stream catches up by subscribing again") {
-        gateway {
+        gateway(StreamLimits(heartbeat = 100.milliseconds)) {
             val token = server.pairDevice("manager")
+            val watcher = stream(server.pairDevice("observer"), Api.DevicesChanged.name)
+            watcher.opened()
             val session = transport(token).call(SessionOperations.Create, AgentRef(Default))
             val first = stream(token)
             val opened = first.opened()
@@ -84,12 +87,14 @@ val GatewayRunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             first.update()
             val seen = first.lastId
             first.job.cancelAndJoin()
+            until(watcher) { !paired(token).single { it.current }.connected }
             assertNull(post(ChatOperations.Send, SendParams(Default, session.id, "Hello"), token, opened.stream))
 
             val resumed = stream(token, last = seen)
             assertEquals(opened.copy(resumed = true), resumed.opened())
             assertTrue(resumed.followRun(), "the missed run replays without subscribing again")
             resumed.job.cancelAndJoin()
+            until(watcher) { !paired(token).single { it.current }.connected }
 
             val reset = stream(token, Api.AgentsChanged.name, last = resumed.lastId)
             val reopened = reset.opened()

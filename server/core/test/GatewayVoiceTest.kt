@@ -21,6 +21,7 @@ import kinuvo.protocol.voice.LiveCallRef
 import kinuvo.protocol.voice.LiveCallUpdate
 import kinuvo.protocol.voice.LivePeerParams
 import kinuvo.protocol.voice.LivePeerState
+import kinuvo.protocol.voice.SynthesizeParams
 import kinuvo.protocol.voice.TranscribeParams
 import kinuvo.protocol.voice.VoiceOperations
 import kinuvo.server.devices.PeerRegistry
@@ -250,4 +251,84 @@ val GatewayVoiceTest by testSuite(testConfig = TestConfig.testScope(true)) {
             }
         }
     }
+    test("cancelling before registration fences a delayed voice request on that stream") {
+        with(testScope) {
+            var starts = 0
+            withVoice(VoiceProviders(transcriber = Transcriber { starts++; "heard" })) { voice ->
+                voice.call(VoiceOperations.Cancel, CancelVoiceParams("early"))
+                repeat(2) {
+                    assertEquals(WireErrorCode.Conflict,
+                        (voice.invoke(VoiceOperations.Transcribe, TranscribeParams("AAAA"), request = "early") as Outcome.Failed).error.code)
+                }
+                assertEquals(0, starts)
+                val other = voice.operations.events(emptySet(), phone, "b").let { (it as Outcome.Ok).value.produceIn(this) }
+                runCurrent()
+                assertIs<Outcome.Ok<*>>(voice.invoke(VoiceOperations.Transcribe, TranscribeParams("AAAA"), stream = "b", request = "early"))
+                assertEquals(1, starts, "another stream's request id is independent")
+                other.cancel()
+            }
+        }
+    }
+
+    test("oversized voice ids are refused before dispatch or cancellation retention") {
+        with(testScope) {
+            var starts = 0
+            withVoice(VoiceProviders(transcriber = Transcriber { starts++; "heard" })) { voice ->
+                val boundary = "x".repeat(256)
+                voice.call(VoiceOperations.Cancel, CancelVoiceParams(boundary))
+                for (stream in listOf("a", null)) {
+                    repeat(257) { index ->
+                        val oversized = "$boundary-$index"
+                        assertEquals(WireErrorCode.InvalidParams,
+                            (voice.invoke(VoiceOperations.Cancel, CancelVoiceParams(oversized), stream) as Outcome.Failed).error.code)
+                        for (operation in listOf(VoiceOperations.Transcribe, VoiceOperations.Synthesize)) {
+                            val params = if (operation == VoiceOperations.Transcribe) ProtocolJson.encodeToJsonElement(TranscribeParams.serializer(), TranscribeParams("AAAA"))
+                                else ProtocolJson.encodeToJsonElement(SynthesizeParams.serializer(), SynthesizeParams("hello"))
+                            assertEquals(WireErrorCode.InvalidParams,
+                                (voice.operations.invoke(operation.name, params, phone, stream, oversized) as Outcome.Failed).error.code)
+                        }
+                    }
+                }
+                assertEquals(0, starts)
+                assertEquals(WireErrorCode.Conflict,
+                    (voice.invoke(VoiceOperations.Transcribe, TranscribeParams("AAAA"), request = boundary) as Outcome.Failed).error.code,
+                    "rejected cancellations did not evict the valid tombstone")
+                assertIs<Outcome.Ok<*>>(voice.invoke(VoiceOperations.Transcribe, TranscribeParams("AAAA"), request = "y".repeat(256)))
+                assertEquals(1, starts)
+            }
+        }
+    }
+
+    test("cancellation tombstones have a bounded per-stream lifetime") {
+        with(testScope) {
+            var starts = 0
+            withVoice(VoiceProviders(transcriber = Transcriber { starts++; "heard" })) { voice ->
+                repeat(257) { voice.call(VoiceOperations.Cancel, CancelVoiceParams("cancel-$it")) }
+                assertIs<Outcome.Ok<*>>(voice.invoke(VoiceOperations.Transcribe, TranscribeParams("AAAA"), request = "cancel-0"))
+                assertEquals(WireErrorCode.Conflict,
+                    (voice.invoke(VoiceOperations.Transcribe, TranscribeParams("AAAA"), request = "cancel-256") as Outcome.Failed).error.code)
+                assertEquals(1, starts)
+            }
+        }
+    }
+
+    test("voice request ids over 256 characters are rejected on requests and cancellations, and never retained") {
+        with(testScope) {
+            var starts = 0
+            withVoice(VoiceProviders(transcriber = Transcriber { starts++; "heard" })) { voice ->
+                val long = "x".repeat(257)
+                val audio = TranscribeParams("AAAA")
+                assertEquals(WireErrorCode.InvalidParams, (voice.invoke(VoiceOperations.Transcribe, audio, request = long) as Outcome.Failed).error.code)
+                assertEquals(WireErrorCode.InvalidParams, (voice.invoke(VoiceOperations.Cancel, CancelVoiceParams(long)) as Outcome.Failed).error.code)
+                assertEquals(0, starts)
+                val limit = "y".repeat(256)
+                voice.call(VoiceOperations.Cancel, CancelVoiceParams(limit))
+                assertEquals(WireErrorCode.Conflict, (voice.invoke(VoiceOperations.Transcribe, audio, request = limit) as Outcome.Failed).error.code)
+                assertEquals(0, starts)
+                assertIs<Outcome.Ok<*>>(voice.invoke(VoiceOperations.Transcribe, audio, request = "x".repeat(256)))
+                assertEquals(1, starts)
+            }
+        }
+    }
+
 }

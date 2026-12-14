@@ -9,6 +9,8 @@ import kotlinx.coroutines.flow.*
 
 interface ScreensRepository {
     val connected: Flow<Boolean>
+    val openings: Flow<StreamOpening> get() = emptyFlow()
+    val retainsWatches: Boolean get() = false
     val frames: Flow<ScreenFrame>
     val status: Flow<ScreenStreamStatus>
     val changes: Flow<BrowserOwner?>
@@ -29,6 +31,11 @@ internal class ConnectedScreens(private val connection: ConnectedServer) : Scree
     private val client = requireNotNull(connection.client)
     private val screens = ScreensClient(client)
     override val connected = client.state.map { it is ConnectionState.Connected }.distinctUntilChanged()
+    override val retainsWatches = client.streamOpenings != null
+    override val openings = client.streamOpenings?.let { openings ->
+        combine(client.state, openings) { state, opening -> opening.takeIf { state is ConnectionState.Connected } }
+            .filterNotNull().distinctUntilChangedBy { it.generation }
+    } ?: emptyFlow()
     override val frames = screens.frames
     override val status = screens.status
     override val changes = screens.changes

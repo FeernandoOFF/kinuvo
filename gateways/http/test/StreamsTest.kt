@@ -12,6 +12,7 @@ import kinuvo.protocol.WireError
 import kinuvo.protocol.WireErrorCode
 import kinuvo.protocol.operation.Capability
 import kinuvo.protocol.operation.Catalog
+import kinuvo.protocol.runtime.GatewayLimits
 import kinuvo.protocol.runtime.Attachment
 import kinuvo.protocol.runtime.Credential
 import kinuvo.protocol.runtime.OperationRuntime
@@ -21,16 +22,20 @@ import kinuvo.protocol.runtime.StreamEvents
 import kinuvo.protocol.runtime.StreamPosition
 import kinuvo.protocol.runtime.ViewRequest
 import kinuvo.protocol.runtime.ViewUpdate
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -118,6 +123,86 @@ private class Written(scope: CoroutineScope, connection: Connection) {
 private fun String.count(event: String) = lineSequence().count { it == "event: $event" }
 
 val StreamsTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    test("slow replacement cleanup is bounded and does not block another credential's fresh opens or resumes", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            val closing = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            val runtime = object : OperationRuntime by ScriptedRuntime() {
+                override suspend fun events(names: Set<String>, credential: Credential, stream: String): Outcome<Flow<ServerEvent>> = Outcome.Ok(flow {
+                    try { awaitCancellation() }
+                    finally { if (stream == "stream-1") withContext(NonCancellable) { closing.complete(Unit); release.await() } }
+                })
+            }
+            var next = 0
+            val streams = Streams(runtime, backgroundScope, StreamLimits(replacementTimeout = 5.seconds), { "stream-${++next}" }, runtime.limits)
+            val a = assertNotNull(streams.attach(credential, emptyList(), null))
+            runCurrent()
+            streams.detach(a)
+            val replacement = async { streams.attach(credential, emptyList(), null, replace = a.stream.id) }
+            try {
+                closing.await()
+                assertFalse(replacement.isCompleted)
+                assertNull(streams.attach(credential, emptyList(), StreamPosition(a.stream.id, 0)), "a reserved predecessor cannot resume")
+                val other = Credential("other")
+                val opening = async { streams.attach(other, emptyList(), null) }
+                runCurrent()
+                assertTrue(opening.isCompleted, "another credential opens before cleanup finishes")
+                val b = assertNotNull(opening.await())
+                streams.detach(b)
+                val resuming = async { streams.attach(other, emptyList(), StreamPosition(b.stream.id, 0)) }
+                runCurrent()
+                assertTrue(resuming.isCompleted, "another credential resumes before cleanup finishes")
+                assertTrue(assertNotNull(resuming.await()).resumed)
+                assertFalse(replacement.isCompleted)
+                advanceTimeBy(5.seconds)
+                runCurrent()
+                assertNull(replacement.await(), "the deadline refuses the opening instead of holding a permit indefinitely")
+                assertNotNull(streams[a.stream.id], "unfinished cleanup still counts against retention")
+                release.complete(Unit)
+                runCurrent()
+                assertNull(streams[a.stream.id])
+                assertNotNull(streams.attach(credential, emptyList(), null, replace = a.stream.id), "retry succeeds after cleanup")
+            } finally { release.complete(Unit) }
+        }
+    }
+
+    test("attachment cleanup keeps the stream identity and budget after replacement times out", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            val closing = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            val runtime = object : OperationRuntime by ScriptedRuntime() {
+                override suspend fun attach(credential: Credential, stream: String) = Attachment {
+                    closing.complete(Unit)
+                    release.await()
+                }
+            }
+            var next = 0
+            val streams = Streams(runtime, backgroundScope, StreamLimits(), { "stream-${++next}" },
+                GatewayLimits(activeStreams = 1, activeStreamsPerCredential = 1, retainedStreams = 1, retainedStreamsPerCredential = 1))
+            val first = assertNotNull(streams.attach(credential, emptyList(), null))
+            runCurrent()
+            streams.detach(first)
+            closing.await()
+            try {
+                val replacement = async { streams.attach(credential, emptyList(), null, replace = first.stream.id) }
+                runCurrent()
+                advanceTimeBy(5.seconds)
+                runCurrent()
+                assertNull(replacement.await())
+                assertNotNull(streams[first.stream.id], "attachment cleanup retains identity after event cleanup")
+                assertNull(streams.attach(credential, emptyList(), null), "plain fresh opens still count the closing stream")
+                assertNull(streams.attach(Credential("other"), emptyList(), null), "the global budget still counts the closing stream")
+                val retry = async { streams.attach(credential, emptyList(), null, replace = first.stream.id) }
+                runCurrent()
+                assertFalse(retry.isCompleted)
+                release.complete(Unit)
+                runCurrent()
+                assertNotNull(retry.await())
+                assertNull(streams[first.stream.id])
+            } finally { release.complete(Unit) }
+        }
+    }
+
     test("a stream holds presence while a connection is attached, and releases it on a drop or a close", testConfig = TestConfig.testScope(true)) {
         with(testScope) {
             val runtime = ScriptedRuntime()
@@ -215,6 +300,7 @@ val StreamsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             assertTrue(resumed.resumed)
             assertEquals(listOf(4L, 5L), resumed.replay.map { it.sequence })
             assertTrue(resumed.replay.sumOf { it.data.encodeToByteArray().size.toLong() } <= 3L * LARGE)
+            streams.detach(resumed)
             assertTrue(assertNotNull(streams.attach(credential, emptyList(), StreamPosition("stream", 0))).resumed.not(), "the first frame was evicted")
         }
     }
@@ -234,6 +320,7 @@ val StreamsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             val resumed = assertNotNull(streams.attach(credential, emptyList(), StreamPosition("stream", 1)))
             assertTrue(resumed.resumed)
             assertTrue(resumed.replay.isEmpty())
+            streams.detach(resumed)
             assertTrue(!assertNotNull(streams.attach(credential, emptyList(), StreamPosition("stream", 0))).resumed)
         }
     }

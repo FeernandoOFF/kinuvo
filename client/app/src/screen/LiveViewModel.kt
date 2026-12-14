@@ -58,6 +58,7 @@ class LiveViewModel(private val repository: ScreensRepository, private val owner
     private var earlyPreview: ScreenFrame? = null
     private val previews = mutableMapOf<ScreenRef, ScreenSubscription>()
     private val previewAcks = mutableSetOf<ScreenFrameAck>()
+    private var controlWanted: ScreenRef? = null
     private var cleanup: ((String) -> Unit)? = null
 
     init {
@@ -74,12 +75,36 @@ class LiveViewModel(private val repository: ScreensRepository, private val owner
         } }
         viewModelScope.launch { repository.changes.collect { refresh() } }
         viewModelScope.launch { repository.connected.collect { connected ->
-            revision++
-            early = null
-            previews.clear(); previewAcks.clear()
-            state.update { it.copy(connected = connected, subscription = null, frame = if (connected) null else it.frame, displayed = null, device = null, pending = false, resizing = false, thumbnails = emptyMap()) }
-            if (connected) refresh()
+            if (repository.retainsWatches) {
+                state.update { it.copy(connected = connected) }
+                return@collect
+            }
+            reset(connected)
         } }
+        viewModelScope.launch { repository.openings.collect { opening ->
+            if (!opening.opened.resumed) reset(true)
+            else {
+                state.update { it.copy(connected = true) }
+                refresh()
+                state.value.frame?.takeIf { it.ack() != state.value.displayed?.ack() }?.let(::drawn)
+                state.value.thumbnails.values.toList().forEach(::drawn)
+            }
+        } }
+    }
+
+    private suspend fun reset(connected: Boolean) {
+        revision++
+        early = null
+        previews.clear(); previewAcks.clear()
+        state.update { it.copy(connected = connected, subscription = null, frame = if (connected) null else it.frame, displayed = null, device = null, pending = false, resizing = false, thumbnails = emptyMap()) }
+        if (connected) {
+            refresh()
+            if (repository.retainsWatches && visible) attempt { lock.withLock {
+                val screen = state.value.screens.firstOrNull { it.ref == controlWanted } ?: return@withLock
+                repository.control(ScreenControlRequest(screen.ref, screen.control.generation, take = true))
+                reconcile()
+            } }
+        }
     }
 
     private fun streamStatus(status: ScreenStreamStatus) {
@@ -194,10 +219,12 @@ class LiveViewModel(private val repository: ScreensRepository, private val owner
         val s = state.value
         val ref = s.selected ?: return@mutate
         repository.control(ScreenControlRequest(ref, s.control.generation, take, steal))
+        controlWanted = ref.takeIf { take }
     }
     fun open(url: String) = mutate {
         val scope = owner ?: return@mutate
         val opened = repository.open(ScreenOpen(scope, url.ifBlank { BrowserHomePage }))
+        controlWanted = opened.ref
         state.update { it.copy(selected = opened.ref) }
     }
     fun command(action: ScreenCommandKind, text: String? = null) {

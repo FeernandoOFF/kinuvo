@@ -39,6 +39,9 @@ import kinuvo.protocol.runtime.StreamPosition
 import kinuvo.protocol.runtime.ViewEvent
 import kinuvo.protocol.runtime.ViewFailed
 import kinuvo.protocol.runtime.ViewRequest
+import kinuvo.sources.Sources
+import kinuvo.sources.system
+import kotlin.time.Clock
 import kinuvo.protocol.voice.CancelVoiceParams
 import kinuvo.protocol.voice.VoiceOperations
 import kotlinx.coroutines.CancellationException
@@ -96,12 +99,14 @@ class HttpTransport(
     private val reconnectDelay: (Int) -> Duration = { attempt -> reconnectWait(500.milliseconds * (1 shl attempt.coerceAtMost(5))) },
     private val backgroundScoped: Boolean = false,
     private val browserSession: Boolean = usesBrowserSession,
+    private val clock: Clock = Sources.system().clock,
 ) {
     // Override even a retry plugin installed by the caller: this instance owns reconnects, and never retries POSTs.
     private val http = http.config { install(HttpRequestRetry) { noRetry() } }
     private val lock = Mutex()
     private val owner = Mutex()
     private val rotation = Mutex()
+    private val voice = Mutex()
     private val views = LinkedHashMap<String, Watch<*, *, *>>()
     private var nextView = 0L
     private var generation = 0L
@@ -187,27 +192,41 @@ class HttpTransport(
         val keyed = (method as? Unary<*, *, *>)?.retry == Retry.Keyed
         require(idempotencyKey == null || keyed) { "Only Retry.Keyed operations accept an idempotency key" }
         val instance = connectedStream.value
+        val token = credential
+        suspend fun send(): R {
+            if (instance != connectedStream.value) throw DisconnectedException()
+            return post(method, params, instance, token, requestId, if (keyed) idempotencyKey ?: requestId else null)
+        }
         try {
-            val response = http.post("${root()}/operations/${method.name}") {
-                gatewayAuth(baseUrl, credential, browserSession)
-                instance?.let { header(StreamEvents.StreamHeader, it) }
-                header(StreamEvents.RequestHeader, requestId)
-                if (keyed) header(IdempotencyKeyHeader, idempotencyKey ?: requestId)
-                contentType(ContentType.Application.Json)
-                setBody(ProtocolJson.encodeToString(method.params, params))
-            }
-            return ProtocolJson.decodeFromString(method.result, response.success())
+            return if (method.name in OrderedVoice) voice.withLock { send() } else send()
         } catch (e: CancellationException) {
-            if (instance != null && instance == connectedStream.value && (method == VoiceOperations.Transcribe || method == VoiceOperations.Synthesize)) {
-                withContext(NonCancellable) { withTimeoutOrNull(5.seconds) { runCatching { call(VoiceOperations.Cancel, CancelVoiceParams(requestId)) } } }
+            if (instance != null && (method == VoiceOperations.Transcribe || method == VoiceOperations.Synthesize)) {
+                withContext(NonCancellable) {
+                    withTimeoutOrNull(5.seconds) { runCatching { post(VoiceOperations.Cancel, CancelVoiceParams(requestId), instance, token, Uuid.random().toString()) } }
+                }
             }
             throw e
         }
     }
 
-    suspend fun answer(call: DeviceCall, answer: DeviceCallAnswer) {
+    private suspend fun <P, R> post(method: RequestType<P, R>, params: P, instance: String?, token: String, requestId: String, key: String? = null): R {
+        val response = http.post("${root()}/operations/${method.name}") {
+            gatewayAuth(baseUrl, token, browserSession)
+            instance?.let { header(StreamEvents.StreamHeader, it) }
+            header(StreamEvents.RequestHeader, requestId)
+            key?.let { header(IdempotencyKeyHeader, it) }
+            contentType(ContentType.Application.Json)
+            setBody(ProtocolJson.encodeToString(method.params, params))
+        }
+        return ProtocolJson.decodeFromString(method.result, response.success())
+    }
+
+    suspend fun answer(call: DeviceCall, answer: DeviceCallAnswer, received: StreamOpening) {
         checkOpen()
-        val id = connectedStream.value ?: throw DisconnectedException()
+        if (opening.value != received || connectedStream.value != received.opened.stream) throw DisconnectedException()
+        require(answer.generation == call.generation) { "Answer the Device call's generation" }
+        check(remaining(call) > 0) { "The Device call deadline passed" }
+        val id = received.opened.stream
         http.post("${root()}/device-calls/${call.id}") {
             gatewayAuth(baseUrl, credential, browserSession)
             header(StreamEvents.StreamHeader, id)
@@ -215,6 +234,8 @@ class HttpTransport(
             setBody(ProtocolJson.encodeToString(DeviceCallAnswer.serializer(), answer))
         }.success()
     }
+
+    internal fun remaining(call: DeviceCall): Long = call.deadline - clock.now().toEpochMilliseconds()
 
     suspend fun eventFamilies(names: Set<String>) = lock.withLock {
         require(names.size <= 64)
@@ -309,13 +330,18 @@ class HttpTransport(
         finally { ownerJob = null; owner.unlock() }
     }
 
+    private data class StreamRequest(val views: List<ViewRequest>, val position: StreamPosition?, val events: Set<String>, val previous: String?)
+
     private suspend fun attempt(onEvent: suspend (ServerEvent) -> Unit, onOpened: suspend (StreamOpening) -> Unit, onDeviceCall: suspend (DeviceCall) -> Unit): StreamEnd {
-        val (requests, last, names) = lock.withLock { Triple(views.values.map { it.request }, position, families) }
+        val (requests, last, names, previous) = lock.withLock {
+            StreamRequest(views.values.map { it.request }, position, families, stream.value?.stream)
+        }
         try {
             return http.prepareGet("${root()}/events") {
                 gatewayAuth(baseUrl, credential, browserSession)
                 header(HttpHeaders.Accept, "text/event-stream")
-                last?.let { header(HttpHeaders.LastEventID, it.toString()) }
+                if (last != null) header(HttpHeaders.LastEventID, last.toString())
+                else previous?.let { header(StreamEvents.ReplaceHeader, it) }
                 parameter(StreamEvents.ViewsParameter, ProtocolJson.encodeToString(ListSerializer(ViewRequest.serializer()), requests))
                 parameter(StreamEvents.EventsParameter, ProtocolJson.encodeToString(ListSerializer(String.serializer()), names.toList()))
             }.execute { response ->
@@ -432,3 +458,6 @@ class ConnectionLease internal constructor(private val release: () -> Unit) : Au
     private val closed = MutableStateFlow(false)
     override fun close() { if (closed.compareAndSet(false, true)) release() }
 }
+
+private val OrderedVoice = setOf(VoiceOperations.CallStart, VoiceOperations.CallPeer, VoiceOperations.CallPause,
+    VoiceOperations.CallResume, VoiceOperations.CallEnd).map { it.name }.toSet()

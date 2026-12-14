@@ -27,7 +27,7 @@ private class ModuleEdgesTestFixture {
     val rules = listOf(
         Rule("protocol", emptyList(), harnessTests),
         Rule("protocol/runtime", listOf("protocol"), harnessTests),
-        Rule("client/*", listOf("protocol", "protocol/runtime", "client/*", "libs/diagnostics"), harnessTests),
+        Rule("client/*", listOf("protocol", "protocol/runtime", "client/*", "libs/diagnostics", "libs/sources"), harnessTests),
         Rule("harness/api", listOf("protocol", "libs/sources"), harnessTests),
         Rule("harness/builtin", listOf("harness/api", "protocol"), harnessTests),
         Rule("harness/acp", listOf("harness/api", "protocol"), harnessTests),
@@ -179,7 +179,7 @@ val ModuleEdgesTest by testSuite(testConfig = TestConfig.testScope(false)) {
         test("clients reach no server code") {
             with(it) {
                 val reached = modules().filter { it.startsWith("client/") }.flatMap { module -> closure(module).map { "$module -> $it" } }
-                    .filter { !it.substringAfter(" -> ").let { to -> to == "protocol" || to == "protocol/runtime" || to == "libs/diagnostics" || to.startsWith("client/") } }
+                    .filter { !it.substringAfter(" -> ").let { to -> to == "protocol" || to == "protocol/runtime" || to == "libs/diagnostics" || to == "libs/sources" || to.startsWith("client/") } }
                 assertEquals(emptyList(), reached, "client modules reach Server, harness, plugin or provider modules")
             }
         }

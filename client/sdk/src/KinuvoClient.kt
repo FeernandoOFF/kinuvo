@@ -11,6 +11,7 @@ import kinuvo.protocol.*
 import kinuvo.protocol.computer.*
 import kinuvo.protocol.connection.*
 import kinuvo.protocol.runtime.DeviceCallAnswer
+import kinuvo.protocol.runtime.DeviceCall
 import kinuvo.protocol.device.*
 import kinuvo.protocol.session.SessionId
 import kinuvo.protocol.surface.*
@@ -227,7 +228,9 @@ class KinuvoClient(
 
     suspend fun <P, R> call(method: RequestType<P, R>, params: P): R = dispatchRequest(method, params)
 
-    suspend fun updateDeviceTools() = call(DeviceOperations.Tools, DeviceToolsParams(deviceTools()))
+    suspend fun updateDeviceTools() {
+        if (registerDeviceTools) call(DeviceOperations.Tools, DeviceToolsParams(deviceTools()))
+    }
 
     /** Whether the app is in the foreground; while it isn't, the Server notifies instead of counting this client as watching. */
     fun setActive(active: Boolean) {
@@ -269,12 +272,16 @@ class KinuvoClient(
 
     private suspend fun <P, R> dispatchRequest(method: RequestType<P, R>, params: P): R =
         if (method == Api.Connect) exchange(method, params) else {
+            check(registerDeviceTools || method != DeviceOperations.Tools) { "This client does not register Device tools" }
             val connected = ready ?: throw DisconnectedException()
+            val instance = transport?.stream?.value?.stream
             connected.await()
-            slots.withPermit {
-                if (ready !== connected) throw DisconnectedException()
-                exchange(method, params)
+            suspend fun send(): R {
+                if (ready !== connected || (transport != null && (transport.connectedStream.value == null ||
+                        instance != null && instance != transport.connectedStream.value))) throw DisconnectedException()
+                return exchange(method, params)
             }
+            if (method == VoiceOperations.Cancel) send() else slots.withPermit { send() }
         }
 
     private suspend fun <P, R> exchange(method: RequestType<P, R>, params: P): R {
@@ -319,8 +326,10 @@ class KinuvoClient(
     private suspend fun connectHttp(transport: HttpTransport, retry: Boolean): ConnectResult {
         check(loop?.isActive != true) { "Client is already connecting" }
         val first = CompletableDeferred<ConnectResult>()
-        val connected = CompletableDeferred<Unit>()
+        var connected = CompletableDeferred<Unit>()
         ready = connected
+        var calls = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]))
+        val seen = LinkedHashSet<String>()
         val job = scope.launch {
             try {
                 token?.let { transport.replaceCredential(it) }
@@ -335,6 +344,10 @@ class KinuvoClient(
                         usage = description.usage)
                     lastConnect = result
                 }, onEvent = { event -> _events.emit(Frame.Event(event.name, event.payload, 0)) }, onOpened = {
+                    if (connected.isCompleted) connected = CompletableDeferred<Unit>().also { ready = it }
+                    if (!it.opened.resumed) seen.clear()
+                    calls.cancel()
+                    calls = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]))
                     if (registerDeviceTools) transport.call(DeviceOperations.Tools, DeviceToolsParams(deviceTools()))
                     if (uiCatalogs.isNotEmpty()) transport.call(SurfaceOperations.Catalogs, SurfaceCatalogsParams(uiCatalogs))
                     transport.call(DeviceOperations.Presence, PresenceParams(foreground.value, viewing.value.takeIf { foreground.value }))
@@ -342,20 +355,15 @@ class KinuvoClient(
                     _state.value = ConnectionState.Connected(result.serverName)
                     first.complete(result)
                 }, onDeviceCall = { call ->
-                    val answer = try {
-                        val payload = when (call.operation) {
-                            DeviceOperations.Read.name -> ProtocolJson.encodeToJsonElement(DeviceOperations.Read.reply,
-                                if (foreground.value) deviceRead(ProtocolJson.decodeFromJsonElement(DeviceOperations.Read.params, call.params))
-                                else DeviceToolResult(DeviceToolStatus.Unavailable, message = "Open Kinuvo on this Device"))
-                            ComputerOperations.Act.name -> ProtocolJson.encodeToJsonElement(ComputerOperations.Act.reply,
-                                computer(ProtocolJson.decodeFromJsonElement(ComputerOperations.Act.params, call.params)))
-                            else -> error("Unsupported Device method")
-                        }
-                        DeviceCallAnswer(call.generation, result = payload)
-                    } catch (e: CancellationException) { throw e }
-                    catch (_: Exception) { DeviceCallAnswer(call.generation, error = WireError(WireErrorCode.Internal, "Device read failed")) }
-                    runCatching { transport.answer(call, answer) }
+                    val received = requireNotNull(transport.opening.value)
+                    if (registerDeviceTools && seen.add(call.id)) {
+                        if (seen.size > 256) seen.remove(seen.first())
+                        calls.launch { answerDeviceCall(transport, received, call) }
+                    }
                 }, onEnded = { end ->
+                    calls.cancel()
+                    connected.completeExceptionally(DisconnectedException())
+                    connected = CompletableDeferred<Unit>().also { ready = it }
                     val closed = end as? StreamEnd.Closed
                     _state.value = ConnectionState.Disconnected(closed?.error?.message ?: "Connection lost", rejected = closed != null)
                     if (closed != null) first.completeExceptionally(AuthException(closed.error.message))
@@ -367,6 +375,7 @@ class KinuvoClient(
             }
         }
         job.invokeOnCompletion {
+            calls.cancel()
             connected.completeExceptionally(DisconnectedException())
             first.completeExceptionally(DisconnectedException())
             if (ready === connected) ready = null
@@ -374,6 +383,26 @@ class KinuvoClient(
         loop = job
         try { return first.await() }
         catch (e: CancellationException) { job.cancel(); throw e }
+    }
+
+    private suspend fun answerDeviceCall(transport: HttpTransport, received: StreamOpening, call: DeviceCall) {
+        withTimeoutOrNull(transport.remaining(call).coerceAtLeast(0)) {
+            val answer = try {
+                val payload = when (call.operation) {
+                    DeviceOperations.Read.name -> ProtocolJson.encodeToJsonElement(DeviceOperations.Read.reply,
+                        if (foreground.value) deviceRead(ProtocolJson.decodeFromJsonElement(DeviceOperations.Read.params, call.params))
+                        else DeviceToolResult(DeviceToolStatus.Unavailable, message = "Open Kinuvo on this Device"))
+                    ComputerOperations.Act.name -> ProtocolJson.encodeToJsonElement(ComputerOperations.Act.reply,
+                        computer(ProtocolJson.decodeFromJsonElement(ComputerOperations.Act.params, call.params)))
+                    else -> error("Unsupported Device method")
+                }
+                DeviceCallAnswer(call.generation, result = payload)
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { DeviceCallAnswer(call.generation, error = WireError(WireErrorCode.Internal, "Device read failed")) }
+            try { transport.answer(call, answer, received) }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { }
+        }
     }
 
     private suspend fun read(ws: FrameConnection) = coroutineScope {

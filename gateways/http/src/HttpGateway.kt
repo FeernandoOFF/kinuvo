@@ -65,11 +65,11 @@ import kotlinx.serialization.json.JsonObject
 /**
  * How a gateway's event streams behave: each keeps its last [buffer] events to replay a dropped connection, lives [retention]
  * after its connection drops, and sends a comment every [heartbeat] so a dead connection is noticed. Its buffered screen frames
- * and statuses hold at most [screenBytes] UTF-8 bytes.
+ * and statuses hold at most [screenBytes] UTF-8 bytes. Replacement cleanup waits at most [replacementTimeout] before refusing the opening.
  */
 data class StreamLimits(val buffer: Int = 256, val retention: Duration = 60.seconds, val heartbeat: Duration = 15.seconds, val views: Int = 32,
-    val screenBytes: Long = 8L * 1024 * 1024) {
-    init { require(buffer > 0 && views > 0 && screenBytes > 0) }
+    val screenBytes: Long = 8L * 1024 * 1024, val replacementTimeout: Duration = 5.seconds) {
+    init { require(buffer > 0 && views > 0 && screenBytes > 0 && replacementTimeout.isPositive() && replacementTimeout.isFinite()) }
 }
 
 /**
@@ -237,7 +237,11 @@ fun Route.httpGateway(admit: suspend ApplicationCall.() -> Boolean = { true },
         }.orEmpty()
         val permit = gateway.admission.stream(credential) ?: return@get call.fail(Overloaded)
         try {
-            val connection = gateway.streams.attach(credential, views, StreamPosition.parse(call.request.header(HttpHeaders.LastEventID)), events)
+            val connection = try {
+                gateway.streams.attach(credential, views, StreamPosition.parse(call.request.header(HttpHeaders.LastEventID)), events, call.request.header(StreamEvents.ReplaceHeader))
+            } catch (_: AttachedStream) {
+                return@get call.fail(WireError(WireErrorCode.Conflict, "The predecessor is still attached"))
+            }
                 ?: return@get call.fail(if (gateway.runtime.capabilities(credential) == null) Unauthenticated else Overloaded)
             try {
                 call.response.header(HttpHeaders.CacheControl, "no-store")

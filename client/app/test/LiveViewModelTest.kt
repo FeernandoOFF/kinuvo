@@ -9,6 +9,9 @@ import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
 
 import kinuvo.app.screen.*
+import kinuvo.client.StreamOpening
+import kinuvo.client.StreamReset
+import kinuvo.protocol.runtime.StreamOpened
 import kinuvo.protocol.browser.*
 import kinuvo.protocol.screen.*
 import kinuvo.protocol.agent.AgentId
@@ -22,6 +25,10 @@ private class LiveViewModelTestFixture {
     val ref = ScreenRef("computer", "one")
     class Fake(val ref: ScreenRef) : ScreensRepository {
         override val connected = MutableStateFlow(false)
+        override var retainsWatches = false
+        override val openings = MutableSharedFlow<StreamOpening>()
+        val acknowledgements = mutableListOf<ScreenFrameAck>()
+        val claims = mutableListOf<ScreenControlRequest>()
         override val frames = MutableSharedFlow<ScreenFrame>(extraBufferCapacity = 5)
         override val status = MutableSharedFlow<ScreenStreamStatus>()
         override val changes = MutableSharedFlow<BrowserOwner?>()
@@ -42,8 +49,8 @@ private class LiveViewModelTestFixture {
             return sub
         }
         override suspend fun unwatch(id: String) { watches.remove(id) }
-        override suspend fun ack(frame: ScreenFrameAck) {}
-        override suspend fun control(request: ScreenControlRequest) = control
+        override suspend fun ack(frame: ScreenFrameAck) { acknowledgements += frame }
+        override suspend fun control(request: ScreenControlRequest): ScreenControl { claims += request; return control }
         override suspend fun input(request: ScreenInputRequest): ScreenInputResult { inputs.add(request); inputBlock?.await(); return ScreenInputResult(if (partial) 0 else request.input.actions.size, if (partial) "Unknown outcome" else null) }
         val opens = mutableListOf<ScreenOpen>()
         override suspend fun open(request: ScreenOpen): ScreenInfo { opens.add(request); return list(null).first() }
@@ -67,6 +74,69 @@ val LiveViewModelTest by testSuite(testConfig = TestConfig.testScope(false)) {
         assertEquals("That may not have worked. Check the screen before trying again.", actionError("Capture and inspect before continuing."))
         assertEquals("That may not have worked. Check the screen before trying again.", actionError(null))
     }
+    test("HTTP owners preserve watches on resume, rebuild on reset and reclaim requested control", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+            val fake = Fake(ScreenRef("computer", "one")).also { it.retainsWatches = true }
+            val vm = LiveViewModel(fake)
+            val store = ViewModelStore().also { it.put("live", vm) }
+            try {
+                runCurrent()
+                fake.connected.value = true
+                fake.openings.emit(StreamOpening(StreamOpened("s", "e", false), StreamReset.Initial, 1))
+                runCurrent()
+                vm.takeover(true); runCurrent()
+                val subscription = vm.state.value.subscription
+                assertNotNull(subscription)
+                val first = fake.frame()
+                fake.frames.emit(first); runCurrent()
+                vm.drawn(first); runCurrent()
+                fake.connected.value = false; runCurrent()
+                assertFalse(vm.state.value.interactive)
+                assertEquals(subscription, vm.state.value.subscription)
+                fake.connected.value = true
+                fake.openings.emit(StreamOpening(StreamOpened("s", "e", true), StreamReset.Resumed, 2))
+                runCurrent()
+                fake.frames.emit(first); runCurrent(); vm.drawn(first); runCurrent()
+                assertEquals(subscription, vm.state.value.subscription)
+                assertEquals(listOf(first.ack()), fake.acknowledgements)
+                assertEquals(2, fake.epoch)
+                fake.connected.value = false; runCurrent()
+                fake.watches.clear()
+                fake.connected.value = true
+                fake.openings.emit(StreamOpening(StreamOpened("new", "e", false), StreamReset.Lost, 3))
+                runCurrent()
+                assertNotEquals(subscription, vm.state.value.subscription)
+                assertEquals(3, fake.epoch)
+                assertEquals(2, fake.claims.size, "the owner asks for control again after re-reading its generation")
+                assertTrue(fake.inputs.isEmpty())
+            } finally { store.clearAndJoin(); Dispatchers.resetMain() }
+        }
+    }
+
+    test("HTTP resume acknowledges a frame first drawn while detached once", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+            val fake = Fake(ScreenRef("computer", "one")).also { it.retainsWatches = true }
+            val vm = LiveViewModel(fake)
+            val store = ViewModelStore().also { it.put("live", vm) }
+            try {
+                runCurrent(); fake.connected.value = true
+                fake.openings.emit(StreamOpening(StreamOpened("s", "e", false), StreamReset.Initial, 1)); runCurrent()
+                val frame = fake.frame()
+                fake.frames.emit(frame); runCurrent()
+                fake.connected.value = false; runCurrent()
+                vm.drawn(frame); runCurrent()
+                assertTrue(fake.acknowledgements.isEmpty())
+                fake.connected.value = true
+                fake.openings.emit(StreamOpening(StreamOpened("s", "e", true), StreamReset.Resumed, 2)); runCurrent()
+                vm.drawn(frame); runCurrent()
+                assertEquals(listOf(frame.ack()), fake.acknowledgements)
+                assertEquals(1, fake.epoch)
+            } finally { store.clearAndJoin(); Dispatchers.resetMain() }
+        }
+    }
+
     testFixture { LiveViewModelTestFixture() } asContextForEach {
         test("computers exclude browsers and agents stay isolated", testConfig = TestConfig.testScope(true)) {
             with(it) {
