@@ -11,6 +11,7 @@ import de.infix.testBalloon.framework.core.testScope
 import kinuvo.testing.harness.TemporaryDirectories
 import kinuvo.server.rpc.serverRoutes
 import kinuvo.server.devices.*
+import kinuvo.protocol.runtime.BrowserAuth
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.websocket.DefaultClientWebSocketSession
 import io.ktor.client.plugins.websocket.WebSockets
@@ -262,6 +263,7 @@ val ServerSecurityTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val http = HttpClient { install(WebSockets) }
                 suspend fun browserSocket(cookie: String) = http.webSocketSession("ws://127.0.0.1:$port/ws") {
                     header("Origin", "https://kinuvo.example.com"); header("X-Forwarded-Proto", "https")
+                        header("X-Forwarded-Host", "kinuvo.example.com"); header(BrowserAuth.ClientHeader, BrowserAuth.ClientVersion)
                     header(HttpHeaders.Cookie, cookie.substringBefore(';'))
                 }.also { socket ->
                     socket.send(WsFrame.Text(ProtocolJson.encodeToString(Frame.serializer(), Frame.Request("auth", Api.Connect.name,
@@ -280,6 +282,7 @@ val ServerSecurityTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertEquals(code, server.auth.pairingCode)
                     val incompatible = http.post("http://127.0.0.1:$port/auth/session") {
                         header("Origin", "https://kinuvo.example.com"); header("X-Forwarded-Proto", "https")
+                        header("X-Forwarded-Host", "kinuvo.example.com"); header(BrowserAuth.ClientHeader, BrowserAuth.ClientVersion)
                         header(HttpHeaders.ContentType, "application/json")
                         setBody("""{"device":"legacy","pairingCode":"$code"}""")
                     }
@@ -289,6 +292,7 @@ val ServerSecurityTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertEquals(code, server.auth.pairingCode)
                     val accepted = http.post("http://127.0.0.1:$port/auth/session") {
                         header("Origin", "https://kinuvo.example.com"); header("X-Forwarded-Proto", "https")
+                        header("X-Forwarded-Host", "kinuvo.example.com"); header(BrowserAuth.ClientHeader, BrowserAuth.ClientVersion)
                         header(HttpHeaders.ContentType, "application/json")
                         setBody(ProtocolJson.encodeToString(ConnectParams.serializer(), ConnectParams("browser", pairingCode = code)))
                     }
@@ -317,6 +321,7 @@ val ServerSecurityTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertTrue(server.auth.valid(token))
                     val resumed = http.post("http://127.0.0.1:$port/auth/session") {
                         header("Origin", "https://kinuvo.example.com"); header("X-Forwarded-Proto", "https")
+                        header("X-Forwarded-Host", "kinuvo.example.com"); header(BrowserAuth.ClientHeader, BrowserAuth.ClientVersion)
                         header(HttpHeaders.Cookie, cookie.substringBefore(';'))
                         setBody(ProtocolJson.encodeToString(ConnectParams.serializer(), ConnectParams("browser")))
                     }
@@ -332,6 +337,7 @@ val ServerSecurityTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertTrue(server.auth.valid(token))
                     val rotated = http.post("http://127.0.0.1:$port/auth/rotate") {
                         header("Origin", "https://kinuvo.example.com"); header("X-Forwarded-Proto", "https")
+                        header("X-Forwarded-Host", "kinuvo.example.com"); header(BrowserAuth.ClientHeader, BrowserAuth.ClientVersion)
                         header(HttpHeaders.Cookie, cookie.substringBefore(';'))
                         setBody(ProtocolJson.encodeToString(ConnectParams.serializer(), ConnectParams("browser")))
                     }
@@ -347,6 +353,7 @@ val ServerSecurityTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val reconnected = browserSocket(replacementCookie)
                     val replay = http.post("http://127.0.0.1:$port/auth/session") {
                         header("Origin", "https://kinuvo.example.com"); header("X-Forwarded-Proto", "https")
+                        header("X-Forwarded-Host", "kinuvo.example.com"); header(BrowserAuth.ClientHeader, BrowserAuth.ClientVersion)
                         header(HttpHeaders.Cookie, cookie.substringBefore(';'))
                         setBody(ProtocolJson.encodeToString(ConnectParams.serializer(), ConnectParams("browser")))
                     }

@@ -47,6 +47,18 @@ class NetworkSecurity(publicUrl: String? = null, trustedProxies: Set<String>? = 
         return true
     }
 
+    /** Cookie requests validate their target as well as Origin; same-origin GETs may omit Origin. */
+    fun acceptsCookie(value: String?, host: String, localHosts: Set<String>, peer: String, forwardedProto: String?, forwardedHost: String?): Boolean {
+        val secure = secureProxy(peer, forwardedProto)
+        if ((forwardedProto != null || forwardedHost != null) && !secure) return false
+        if (!secure && (publicUrl != null || !ipAddress(peer).loopback)) return false
+        val authority = (if (secure) forwardedHost?.substringAfterLast(',')?.trim() ?: host else host).lowercase()
+        if (authority.isEmpty() || authority.any { it in "/@?#\\" || it.isWhitespace() }) return false
+        val target = "${if (secure) "https" else "http"}://$authority"
+        return acceptsBrowser(target, host, localHosts, peer, forwardedProto, forwardedHost) &&
+            (value == null || acceptsBrowser(value, host, localHosts, peer, forwardedProto, forwardedHost) && origin(value) == origin(target))
+    }
+
     fun source(peer: String, forwardedFor: String?): String {
         if (!trusts(peer) || forwardedFor == null) return literalAddress(peer)
         val source = forwardedFor.substringAfterLast(',').trim()

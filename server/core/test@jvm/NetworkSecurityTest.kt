@@ -7,6 +7,27 @@ import de.infix.testBalloon.framework.core.testScope
 import kotlin.test.*
 
 val NetworkSecurityTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    test("cookie targets require canonical hosts and trusted HTTPS forwarding even without Origin") {
+        val security = NetworkSecurity("https://kinuvo.example.com")
+        fun accepts(origin: String? = null, peer: String = "127.0.0.1", proto: String? = "https", forwarded: String? = "kinuvo.example.com") =
+            security.acceptsCookie(origin, "internal:8787", emptySet(), peer, proto, forwarded)
+        assertTrue(accepts())
+        assertTrue(accepts("https://kinuvo.example.com"))
+        assertFalse(accepts("https://attacker.example"))
+        assertFalse(accepts(forwarded = "attacker.example"))
+        assertFalse(accepts(proto = "http"))
+        assertFalse(accepts(peer = "203.0.113.1"))
+        assertFalse(accepts(forwarded = null))
+        assertFalse(accepts(forwarded = "kinuvo.example.com/path"))
+        val local = NetworkSecurity()
+        assertTrue(local.acceptsCookie(null, "localhost:8787", setOf("localhost"), "127.0.0.1", null, null))
+        assertFalse(local.acceptsCookie(null, "attacker.example:8787", setOf("localhost"), "127.0.0.1", null, null))
+        assertFalse(local.acceptsCookie(null, "localhost:8787", setOf("localhost"), "203.0.113.1", null, null))
+        val proxy = NetworkSecurity(behindProxy = true)
+        assertTrue(proxy.acceptsCookie(null, "internal", emptySet(), "10.0.2.6", "https", "kinuvo.example.com"))
+        assertFalse(proxy.acceptsCookie(null, "internal", emptySet(), "203.0.113.1", "https", "kinuvo.example.com"))
+    }
+
     test("origins are exact and forwarded addresses require trusted proxies") {
         val security = NetworkSecurity("https://kinuvo.example.com")
         assertTrue(security.acceptsOrigin("https://kinuvo.example.com", "ignored", emptySet()))

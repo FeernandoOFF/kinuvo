@@ -12,6 +12,8 @@ import io.ktor.server.request.header
 import io.ktor.server.response.respondText
 import io.ktor.server.response.header
 import io.ktor.server.routing.post
+import io.ktor.server.routing.options
+import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.Cookie
 import io.ktor.http.CookieEncoding
@@ -21,6 +23,8 @@ import io.ktor.server.cio.CIO
 import io.ktor.server.engine.EmbeddedServer
 import io.ktor.server.engine.embeddedServer
 import io.ktor.util.AttributeKey
+import kinuvo.protocol.runtime.BrowserAuth
+import kinuvo.protocol.runtime.CredentialMode
 import kinuvo.protocol.runtime.Credential
 import io.ktor.http.ContentType
 import io.ktor.server.routing.routing
@@ -85,18 +89,21 @@ class NetworkListener(private val runtime: ServerRuntime, private val auth: Devi
         val server = embeddedServer(CIO, port = port, host = host) {
             install(WebSockets) { pingPeriodMillis = 15_000; maxFrameSize = preauthTransportFrameSize(PREAUTH_FRAME_SIZE, SESSION_FRAME_SIZE) }
             routing {
+                for (path in listOf("/auth/session", "/auth/rotate")) options(path) {
+                    call.respondText("Forbidden", status = HttpStatusCode.Forbidden)
+                }
                 for (rotate in listOf(false, true)) post(if (rotate) "/auth/rotate" else "/auth/session") {
                     call.response.header("Cache-Control", "no-store")
                     val peer = call.request.local.remoteAddress
                     val forwarded = call.request.header("X-Forwarded-Proto")
                     val hosts = (lanAddresses() + listOf("127.0.0.1", "localhost", "::1", host)).toSet()
-                    if (remoteOnly || call.request.header("Origin") == null || !network.acceptsBrowser(call.request.header("Origin"), call.request.header("Host").orEmpty(), hosts, peer, forwarded, call.request.header("X-Forwarded-Host")) ||
-                        !(network.secureProxy(peer, forwarded) || network.publicUrl == null && ipAddress(peer).loopback)) {
+                    if (remoteOnly || call.request.header(BrowserAuth.ClientHeader) != BrowserAuth.ClientVersion || call.request.header("Authorization") != null ||
+                        call.request.header("Origin") == null || !network.acceptsCookie(call.request.header("Origin"), call.request.header("Host").orEmpty(), hosts, peer, forwarded, call.request.header("X-Forwarded-Host"))) {
                         limits.audit(peer, "browser_origin_or_transport")
                         call.respondText("Forbidden", status = HttpStatusCode.Forbidden); return@post
                     }
                     val source = runCatching { network.source(peer, call.request.header("X-Forwarded-For")) }.getOrNull()
-                    if (source == null || call.request.cookies[SESSION_COOKIE]?.let(auth::cookieMaxAge) == null && !limits.authenticate(source)) { limits.audit(peer, "authentication_rate"); call.respondText("Try again later", status = HttpStatusCode.TooManyRequests); return@post }
+                    if (source == null || call.request.cookies[BrowserAuth.Cookie]?.let(auth::cookieMaxAge) == null && !limits.authenticate(source)) { limits.audit(peer, "authentication_rate"); call.respondText("Try again later", status = HttpStatusCode.TooManyRequests); return@post }
                     if (!limits.open(source)) { call.respondText("Try again later", status = HttpStatusCode.TooManyRequests); return@post }
                     try {
                         val bytes = withTimeoutOrNull(10_000) { call.receiveChannel().readBuffer(PREAUTH_FRAME_SIZE + 1).readByteArray() }
@@ -110,7 +117,7 @@ class NetworkListener(private val runtime: ServerRuntime, private val auth: Devi
                         }
                         val params = runCatching { ProtocolJson.decodeFromJsonElement(ConnectParams.serializer(), raw) }.getOrNull()
                         if (params == null) { call.respondText("Invalid request", status = HttpStatusCode.BadRequest); return@post }
-                        val existing = call.request.cookies[SESSION_COOKIE]?.takeIf { auth.cookieMaxAge(it) != null }
+                        val existing = call.request.cookies[BrowserAuth.Cookie]?.takeIf { auth.cookieMaxAge(it) != null }
                         if (!rotate && existing != null && params.pairingCode == null && params.token == null) {
                             call.respondText("", status = HttpStatusCode.NoContent); return@post
                         }
@@ -122,7 +129,7 @@ class NetworkListener(private val runtime: ServerRuntime, private val auth: Devi
                         }
                         val maxAge = auth.cookieMaxAge(token)
                         if (maxAge == null) { call.respondText("Invalid Device credential", status = HttpStatusCode.Unauthorized); return@post }
-                        call.response.cookies.append(Cookie(SESSION_COOKIE, token, CookieEncoding.RAW, maxAge = maxAge,
+                        call.response.cookies.append(Cookie(BrowserAuth.Cookie, token, CookieEncoding.RAW, maxAge = maxAge,
                             path = "/", secure = true, httpOnly = true, extensions = mapOf("SameSite" to "Strict")))
                         call.respondText("", status = HttpStatusCode.NoContent)
                     } finally { limits.close(source) }
@@ -136,7 +143,7 @@ class NetworkListener(private val runtime: ServerRuntime, private val auth: Devi
                     if (source == null || !limits.open(source)) { limits.audit(peer, "connection_limit"); close(); return@webSocket }
                     try {
                         val browser = call.request.header("Origin") != null
-                        val credential = if (browser) call.request.cookies[SESSION_COOKIE]?.takeIf { auth.cookieMaxAge(it) != null } else null
+                        val credential = if (browser) call.request.cookies[BrowserAuth.Cookie]?.takeIf { auth.cookieMaxAge(it) != null } else null
                         if (browser && credential == null) { close(); return@webSocket }
                         val tailcatPeer = if (remoteOnly && peer == "127.0.0.1") auth.tailcatPeer(call.request.local.remotePort) else null
                         val connection = connection(credential) { frame ->
@@ -155,6 +162,14 @@ class NetworkListener(private val runtime: ServerRuntime, private val auth: Devi
                     val hosts = (lanAddresses() + listOf("127.0.0.1", "localhost", "::1", host)).toSet()
                     val admitted = !(remoteOnly && origin != null) && network.acceptsBrowser(origin, request.header("Host").orEmpty(), hosts, peer, proto, request.header("X-Forwarded-Host")) &&
                         !(network.publicUrl != null && origin != null && !network.secureProxy(peer, proto))
+                    val cookie = request.cookies[BrowserAuth.Cookie]
+                    if (cookie != null) {
+                        if (remoteOnly || request.path() == "/auth/device" || request.path().startsWith("/agui/") ||
+                            request.header("Authorization") != null || request.header(BrowserAuth.ClientHeader) != BrowserAuth.ClientVersion ||
+                            origin == null && request.local.method != HttpMethod.Get ||
+                            !network.acceptsCookie(origin, request.header("Host").orEmpty(), hosts, peer, proto, request.header("X-Forwarded-Host"))) return@invoke false
+                        if (auth.cookieMaxAge(cookie) != null) attributes.put(GatewayCredential, Credential(cookie, CredentialMode.Cookie))
+                    }
                     if (!admitted) { limits.audit(peer, "gateway_origin_or_transport"); return@invoke false }
                     val source = runCatching { network.source(peer, request.header("X-Forwarded-For")) }.getOrNull()
                         ?: return@invoke false
@@ -201,7 +216,12 @@ private fun WebSocketSession.connection(credential: String?, authenticate: (Fram
 
 private const val PREAUTH_FRAME_SIZE = 4096L
 private const val SESSION_FRAME_SIZE = 15 * 1024 * 1024L
-private const val SESSION_COOKIE = "__Host-kinuvo-session"
+
+private val GatewayCredential = AttributeKey<Credential>("kinuvo.gateway.credential")
+
+/** Resolves credentials only after the listener's browser and proxy admission. */
+fun ApplicationCall.gatewayCredential(): Credential? = if (request.cookies[BrowserAuth.Cookie] != null) attributes.getOrNull(GatewayCredential)
+    else request.header("Authorization")?.takeIf { it.startsWith("Bearer ", true) }?.substring(7)?.trim()?.takeIf { it.isNotEmpty() }?.let(::Credential)
 
 private val GatewayPeer = AttributeKey<String>("kinuvo.gateway.peer")
 

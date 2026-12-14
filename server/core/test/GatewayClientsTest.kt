@@ -168,6 +168,9 @@ val GatewayClientsTest by testSuite {
         val clients = GatewayClients(RecordingHost(), this, { 0L }, ids())
         assertTrue(clients.caller(Credential("token", CredentialMode.Cookie), setOf(Capability.Device)).browser)
         assertTrue(!clients.caller(phone, setOf(Capability.Device)).browser)
+        assertEquals(Either.Left(DeviceError.BrowserCredentials), either<DeviceError, String> {
+            clients.caller(Credential("token", CredentialMode.Cookie), setOf(Capability.Device)).rotateToken()
+        })
     }
 
     test("a gateway caller is the Device its token belongs to") {

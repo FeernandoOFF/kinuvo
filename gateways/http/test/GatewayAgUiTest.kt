@@ -9,6 +9,10 @@ import com.networknt.schema.SpecVersion
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
 import de.infix.testBalloon.framework.core.testSuite
+import io.ktor.client.request.post
+import io.ktor.client.request.header
+import io.ktor.http.HttpHeaders
+import kinuvo.protocol.runtime.BrowserAuth
 import io.ktor.client.request.accept
 import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.preparePost
@@ -154,6 +158,23 @@ private fun server(hold: CompletableDeferred<Unit>? = null, sessions: MutableLis
 }
 
 val GatewayAgUiTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    test("AG-UI and native bootstrap refuse cookies even with a valid bearer") {
+        gateway {
+            val token = server.pairDevice()
+            for (path in listOf("agui/agents/default/sessions/missing", "auth/device")) {
+                for (bearer in listOf(false, true)) {
+                    val response = http.post("$url/$path") {
+                        header(HttpHeaders.Cookie, "${BrowserAuth.Cookie}=$token")
+                        header(BrowserAuth.ClientHeader, BrowserAuth.ClientVersion)
+                        if (bearer) bearerAuth(token)
+                        setBody("{}")
+                    }
+                    assertEquals(HttpStatusCode.Unauthorized, response.status)
+                }
+            }
+        }
+    }
+
     test("a stock client's run streams its text and tool calls and finishes") {
         val sessions = mutableListOf<SessionInfo>()
         gateway(start = server(sessions = sessions)) {

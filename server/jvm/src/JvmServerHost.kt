@@ -26,6 +26,7 @@ import kinuvo.protocol.session.AttachmentData
 import java.net.InetAddress
 import kinuvo.server.ConnectionSecurity
 import kinuvo.server.DeviceAuth
+import kinuvo.server.gatewayCredential
 import kinuvo.server.gatewayPeer
 import kinuvo.server.NetworkListener
 import kinuvo.server.NetworkSecurity
@@ -52,7 +53,7 @@ class JvmServerHost(val harness: JvmAgentRuntime, val auth: DeviceAuth = DeviceA
     private suspend fun persistExecutionAttachment(state: ExecutionState, data: AttachmentData) = runtime.persistExecutionAttachment(state, data)
     private val gatewayScope = CoroutineScope(SupervisorJob() + harness.sources.dispatchers.default)
     private val gateway = if (httpGateway) HttpGateway(runtime.operations, gatewayScope, clock = harness.sources.clock) else null
-    private val listener = NetworkListener(runtime, auth, network, gateway = gateway?.let { mounted -> { admit -> httpGateway(admit, peer = { gatewayPeer() }) { mounted } } })
+    private val listener = NetworkListener(runtime, auth, network, gateway = gateway?.let { mounted -> { admit -> httpGateway(admit, resolve = { gatewayCredential() }, peer = { gatewayPeer() }) { mounted } } })
     private var tailcatListener: NetworkListener? = null
 
     private val tailcatLock = Mutex()
@@ -92,7 +93,7 @@ class JvmServerHost(val harness: JvmAgentRuntime, val auth: DeviceAuth = DeviceA
     private suspend fun startTailcatListener(): Int {
         check(tailcatListener == null)
         val listener = NetworkListener(runtime, auth, NetworkSecurity(trustedProxies = emptySet()), remoteOnly = true,
-            gateway = gateway?.let { mounted -> { admit -> httpGateway(admit, peer = { gatewayPeer() }) { mounted } } })
+            gateway = gateway?.let { mounted -> { admit -> httpGateway(admit, resolve = { gatewayCredential() }, peer = { gatewayPeer() }) { mounted } } })
         val port = listener.start("127.0.0.1", emptyList())
         tailcatListener = listener
         return port
