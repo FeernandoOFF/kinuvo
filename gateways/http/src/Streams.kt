@@ -72,6 +72,7 @@ internal class Stream(val id: String, val credential: Credential, val events: Se
     private var current: Connection? = null
     private var expiry: Job? = null
     private var closed = false
+    private var released: Job? = null
     /** The last transport sequence; tests wait on it. */
     val sequence: StateFlow<Long> field = MutableStateFlow(0L)
 
@@ -125,7 +126,20 @@ internal class Stream(val id: String, val credential: Credential, val events: Se
     private fun release() {
         val held = attachment ?: return
         attachment = null
-        parent.launch { held.detach() }
+        released = parent.launch { held.detach() }
+    }
+
+    /** Whether no connection is attached and the stream is still waiting out its retention. */
+    suspend fun isDetached(): Boolean = lock.withLock { !closed && current == null }
+
+    /** Closes a detached stream and returns once its views, watches, control and voice requests are cleaned up. */
+    suspend fun retire() {
+        if (!isDetached()) return
+        close(null)
+        withContext(NonCancellable) {
+            scope.coroutineContext[Job]?.join()
+            released?.join()
+        }
     }
 
     /**
@@ -239,6 +253,7 @@ internal class Streams(private val runtime: OperationRuntime, private val scope:
             existing.connect(views, position.sequence)?.let { return it }
             existing.close(null)
         }
+        streams.values.filter { it.credential.value == credential.value }.forEach { it.retire() }
         if (streams.size >= budgets.retainedStreams || streams.values.count { it.credential.value == credential.value } >= budgets.retainedStreamsPerCredential) return null
         val stream = Stream(ids(), credential, events, runtime, scope, limits) { streams.remove(it.id) }.also { streams[it.id] = it }
         stream.start()

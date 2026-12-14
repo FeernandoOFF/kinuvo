@@ -282,4 +282,23 @@ val GatewayVoiceTest by testSuite(testConfig = TestConfig.testScope(true)) {
         }
     }
 
+    test("voice request ids over 256 characters are rejected on requests and cancellations, and never retained") {
+        with(testScope) {
+            var starts = 0
+            withVoice(VoiceProviders(transcriber = Transcriber { starts++; "heard" })) { voice ->
+                val long = "x".repeat(257)
+                val audio = TranscribeParams("AAAA")
+                assertEquals(WireErrorCode.InvalidParams, (voice.invoke(VoiceOperations.Transcribe, audio, request = long) as Outcome.Failed).error.code)
+                assertEquals(WireErrorCode.InvalidParams, (voice.invoke(VoiceOperations.Cancel, CancelVoiceParams(long)) as Outcome.Failed).error.code)
+                assertEquals(0, starts)
+                val limit = "y".repeat(256)
+                voice.call(VoiceOperations.Cancel, CancelVoiceParams(limit))
+                assertEquals(WireErrorCode.Conflict, (voice.invoke(VoiceOperations.Transcribe, audio, request = limit) as Outcome.Failed).error.code)
+                assertEquals(0, starts)
+                assertIs<Outcome.Ok<*>>(voice.invoke(VoiceOperations.Transcribe, audio, request = "x".repeat(256)))
+                assertEquals(1, starts)
+            }
+        }
+    }
+
 }

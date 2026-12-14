@@ -64,16 +64,19 @@ val GatewayLimitsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             val b = Credential(server.pairDevice("b"))
             val c = Credential(server.pairDevice("c"))
             val first = assertNotNull(streams.attach(a, emptyList(), null))
-            streams.detach(first)
             assertNull(streams.attach(a, emptyList(), null))
             val second = assertNotNull(streams.attach(b, emptyList(), null))
+            streams.detach(first)
             streams.detach(second)
             assertNull(streams.attach(c, emptyList(), null))
             val resumed = assertNotNull(streams.attach(a, emptyList(), StreamPosition(first.stream.id, 0)))
             assertEquals(first.stream, resumed.stream)
             streams.detach(resumed)
             first.stream.close(null)
+            val third = assertNotNull(streams.attach(c, emptyList(), null))
+            streams.detach(third)
             assertNotNull(streams.attach(c, emptyList(), null))
+            assertNull(streams[third.stream.id], "a fresh stream retires the credential's detached one")
         }
     }
 

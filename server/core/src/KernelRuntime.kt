@@ -67,6 +67,7 @@ internal class KernelRuntime(
             return if (response.ok) Outcome.Ok(response.payload) else Outcome.Failed(response.error ?: WireError(WireErrorCode.Internal, "The Server failed"))
         }
         val voice = operation == VoiceOperations.Transcribe.name || operation == VoiceOperations.Synthesize.name
+        if (voice && request != null && request.length > MaxVoiceRequestId) return Outcome.Failed(oversizedVoiceRequestId)
         suspend fun run() = when {
             voice -> gateway.voiceRequest(credential, stream, request, ::dispatch)
             operation == ScreenOperations.Ack.name -> gateway.screenAck(credential, stream, ::dispatch)
@@ -84,6 +85,7 @@ internal class KernelRuntime(
         } catch (e: Exception) {
             return Outcome.Failed(WireError(WireErrorCode.InvalidParams, "Invalid params for ${VoiceOperations.Cancel.name}"))
         }
+        if (cancel.requestId.length > MaxVoiceRequestId) return Outcome.Failed(oversizedVoiceRequestId)
         gateway.cancelVoice(credential, stream, cancel.requestId)
         return Outcome.Ok(ProtocolJson.encodeToJsonElement(VoiceOperations.Cancel.result, Unit))
     }
@@ -117,3 +119,6 @@ internal class KernelRuntime(
         val Unauthenticated = Outcome.Failed(WireError(WireErrorCode.Unauthenticated, "Invalid or expired credential"))
     }
 }
+
+private const val MaxVoiceRequestId = 256
+private val oversizedVoiceRequestId = WireError(WireErrorCode.InvalidParams, "A voice request id is at most $MaxVoiceRequestId characters")
