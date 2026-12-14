@@ -8,8 +8,12 @@ import io.ktor.utils.io.readRemaining
 import io.ktor.utils.io.readUTF8Line
 import io.ktor.utils.io.ByteWriteChannel
 import kinuvo.protocol.Api
+import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.WireError
 import kinuvo.protocol.WireErrorCode
+import kinuvo.protocol.agent.AgentId
+import kinuvo.protocol.agui.AgUiEvent
+import kinuvo.protocol.agui.RunAgentInput
 import kinuvo.protocol.operation.Capability
 import kinuvo.protocol.operation.Catalog
 import kinuvo.protocol.runtime.GatewayLimits
@@ -22,12 +26,17 @@ import kinuvo.protocol.runtime.StreamEvents
 import kinuvo.protocol.runtime.StreamPosition
 import kinuvo.protocol.runtime.ViewRequest
 import kinuvo.protocol.runtime.ViewUpdate
+import kinuvo.protocol.session.SessionChange
+import kinuvo.protocol.session.SessionId
+import kinuvo.protocol.session.SessionUpdate
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
@@ -41,6 +50,7 @@ import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -109,10 +119,10 @@ private class Stallable(val inner: ByteChannel = ByteChannel()) : ByteWriteChann
 }
 
 /** Writes [connection] into a fresh channel until it ends; [text] closes the channel and reads what was written. */
-private class Written(scope: CoroutineScope, connection: Connection) {
+private class Written(scope: CoroutineScope, connection: Connection, heartbeat: Duration = 1.days) {
     val channel = Stallable()
     val out = channel.inner
-    val job = scope.launch { connection.write(channel, "e1", 1.days) }
+    val job = scope.launch { connection.write(channel, "e1", heartbeat) }
     suspend fun text(): String = coroutineScope {
         val reading = async { out.readRemaining().readString() }
         out.flushAndClose()
@@ -123,6 +133,51 @@ private class Written(scope: CoroutineScope, connection: Connection) {
 private fun String.count(event: String) = lineSequence().count { it == "event: $event" }
 
 val StreamsTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    test("an event arriving at the heartbeat deadline is delivered", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            val connection = assertNotNull(streams(ScriptedRuntime()).attach(credential, emptyList(), null))
+            backgroundScope.launch {
+                delay(100.milliseconds)
+                connection.live.send(Sent(1, StreamEvents.Event, "devices.changed"))
+            }
+            val written = Written(backgroundScope, connection, 100.milliseconds)
+            runCurrent()
+            advanceTimeBy(100.milliseconds)
+            runCurrent()
+            connection.end(null)
+            runCurrent()
+            assertEquals(1, written.text().count(StreamEvents.Event))
+        }
+    }
+
+    test("AG-UI delivers a run event arriving at the heartbeat deadline", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            val agent = AgentId("agent")
+            val session = SessionId("session")
+            val started = AgUiEvent.RunStarted(session.value, "run")
+            val finished = AgUiEvent.RunFinished(session.value, "run")
+            val updates = Channel<SessionUpdate>(Channel.UNLIMITED)
+            backgroundScope.launch {
+                delay(100.milliseconds)
+                updates.send(SessionUpdate(agent, session, SessionChange.Run(started, "run", 0)))
+                delay(1.milliseconds)
+                updates.send(SessionUpdate(agent, session, SessionChange.Run(finished, "run", 1)))
+                updates.close()
+            }
+            val run = AgUiRun(ScriptedRuntime(), credential, agent, session, "agui", RunAgentInput(session.value, "run"))
+            val out = ByteChannel()
+            val writer = backgroundScope.launch { run.write(AgUiPlan.Follow("run"), updates, out, 100.milliseconds, CompletableDeferred()) }
+            runCurrent()
+            advanceTimeBy(101.milliseconds)
+            runCurrent()
+            assertTrue(writer.isCompleted)
+            out.flushAndClose()
+            val events = out.readRemaining().readString().lineSequence().filter { it.startsWith("data: ") }
+                .map { ProtocolJson.decodeFromString(AgUiEvent.serializer(), it.removePrefix("data: ")) }.toList()
+            assertEquals(listOf(started, finished), events)
+        }
+    }
+
     test("slow replacement cleanup is bounded and does not block another credential's fresh opens or resumes", testConfig = TestConfig.testScope(true)) {
         with(testScope) {
             val closing = CompletableDeferred<Unit>()
