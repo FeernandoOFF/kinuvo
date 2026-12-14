@@ -3,6 +3,7 @@ package kinuvo.protocol.session
 import kinuvo.protocol.WireErrorCode
 import kinuvo.protocol.WireErrorReason
 import kinuvo.protocol.agent.AgentId
+import kinuvo.protocol.approval.RespondBatchParams
 import kinuvo.protocol.approval.RespondParams
 import kinuvo.protocol.capability.CapabilitiesParams
 import kinuvo.protocol.capability.SessionCapabilities
@@ -53,6 +54,7 @@ object SessionOperations : OperationFamily<SessionError>(SessionError, since = 9
     val Unsubscribe = command("session.unsubscribe", UnsubscribeParams.serializer(), Unit.serializer(), Retry.Idempotent, Device)
     /** Answers an Approval only for a management Device. A resend answers `false`, because the interaction is already settled. */
     val Respond = command("session.respond", RespondParams.serializer(), Boolean.serializer(), Retry.Idempotent, Device)
+    val RespondBatch = command("session.respondBatch", RespondBatchParams.serializer(), Unit.serializer(), Retry.Never, Device)
     val SetHarnessOption = command("session.setHarnessOption", SetHarnessOptionParams.serializer(), SessionInfo.serializer(), Retry.Idempotent, Management)
     /** A resend of the same decision is already reviewed, so it changes nothing. */
     val ReviewReflection = command("reflection.review", ReviewReflectionParams.serializer(), Unit.serializer(), Retry.Idempotent, Management)
@@ -61,7 +63,7 @@ object SessionOperations : OperationFamily<SessionError>(SessionError, since = 9
 }
 
 object ChatOperations : OperationFamily<SessionError>(SessionError, since = 9) {
-    /** Adds the message and starts or queues a turn each time it is sent: only an external harness drops a resend with the same submission id. */
+    /** Adds the message and starts or queues a turn each time it is sent: a submission id deduplicates retries within the Session. */
     val Send = command("chat.send", SendParams.serializer(), SendResult.serializer(), Retry.Never, Device)
     val CancelQueued = command("chat.cancelQueued", CancelQueuedParams.serializer(), Unit.serializer(), Retry.Idempotent, Device)
     /** A resend finds nothing to stop, unless a newer run started since. */

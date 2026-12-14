@@ -26,7 +26,7 @@ class InteractionSets(private val log: SessionLog, dispatcher: CoroutineDispatch
 
     private val lock = Mutex()
     private val staged = LinkedHashMap<InteractionId, Staged>()
-    private val claimed = mutableMapOf<InteractionId, SessionId>()
+    private val claimed = mutableMapOf<InteractionId, SessionId?>()
     private val stopped = mutableMapOf<SessionId, MutableSet<InteractionId>>()
 
     init {
@@ -63,8 +63,32 @@ class InteractionSets(private val log: SessionLog, dispatcher: CoroutineDispatch
         return scope.async { releaseAll(batch, answer.requestId) }.await()
     }
 
+    /** Validates outside the interaction lock, then claims only if the complete set is unchanged. */
+    suspend fun respondBatch(session: SessionId, answers: List<RespondParams>, validate: suspend (List<PendingInteraction>) -> Unit, release: suspend (RespondParams) -> Boolean): Boolean {
+        val ids = answers.map { it.requestId }
+        fun eligible(open: List<PendingInteraction>) = ids.isNotEmpty() && ids.size == ids.toSet().size &&
+            ids.toSet() == open.map { it.id }.toSet() && ids.none { it in staged || it in stopped[session].orEmpty() }
+        val open = lock.withLock { unclaimed(session).takeIf(::eligible) } ?: return false
+        // Broker callbacks take this lock; never take a broker lock while holding it.
+        validate(open)
+        val batch = withContext(NonCancellable) {
+            lock.withLock {
+                val current = unclaimed(session)
+                if (current != open || !eligible(current)) return@withLock null
+                answers.map { Staged(it, release) }.also { batch ->
+                    batch.forEach { claimed[it.answer.requestId] = session }
+                }
+            }
+        } ?: return false
+        return scope.async { releaseAll(batch, null) }.await()
+    }
+
     /** Runs [action] to settle [id] without an answer, e.g. a timeout; false when an answer is staged or [action] lost the race. */
-    suspend fun settle(id: InteractionId, action: () -> Boolean): Boolean = lock.withLock { id !in staged && id !in claimed && action() }
+    suspend fun settle(id: InteractionId, action: () -> Boolean): Boolean = lock.withLock {
+        if (id in staged || id in claimed || !action()) return@withLock false
+        claimed[id] = null // The resolution publishes its Session later.
+        true
+    }
 
     /** Whether [sessionId] has an interaction that nobody has settled yet. */
     suspend fun open(sessionId: SessionId): Boolean = log.open(sessionId).isNotEmpty()
@@ -127,7 +151,7 @@ class InteractionSets(private val log: SessionLog, dispatcher: CoroutineDispatch
             }
             if (!ok) {
                 unclaim(listOf(item))
-                if (item.answer.requestId == own) released = false
+                if (own == null || item.answer.requestId == own) released = false
             }
         }
         failure?.let { throw it }

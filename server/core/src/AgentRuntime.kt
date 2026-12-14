@@ -1,5 +1,6 @@
 package kinuvo.server
 
+import kinuvo.server.execution.SubmissionReceipts
 import arrow.core.raise.Raise
 import arrow.core.raise.context.raise
 import kinuvo.protocol.provider.ProviderError
@@ -79,6 +80,7 @@ open class AgentRuntime(
     var teams: Teams? = null
     val sources = dependencies.sources
     val database = dependencies.database
+    internal val submissionReceipts = SubmissionReceipts(database?.submissions) { sources.clock.now().toEpochMilliseconds() }
     val log = SessionLog(dependencies.store, clock = dependencies.clock)
     val store: Store = log
     val docs = dependencies.docs

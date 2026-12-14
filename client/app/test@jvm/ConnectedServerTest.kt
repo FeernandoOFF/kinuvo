@@ -31,6 +31,8 @@ import kinuvo.protocol.connection.*
 import kinuvo.protocol.model.*
 import kinuvo.protocol.session.*
 import kinuvo.protocol.agui.AgUiEvent
+import kinuvo.protocol.agui.Interrupt
+import kinuvo.protocol.agui.RunOutcome
 import kinuvo.protocol.skill.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
@@ -435,6 +437,38 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertEquals("stream", (final.entries.last() as SessionEntry.AssistantMessage).messageId)
                     assertFalse(final.live.running)
                     assertTrue(final.loaded)
+                }
+            }
+        }
+
+        test("a parked snapshot keeps the approval without duplicating buffered transcript items") {
+            with(it) {
+                withOwner { owner, _, _ ->
+                    val script = Script("A")
+                    connect(owner, script)
+                    owner.sessions.loadSessions(AgentId("agent")).join()
+                    owner.sessions.view(AgentId("agent"), SessionId("session")).join()
+                    owner.sessions.state.first { it.sessions[SessionId("session")]?.loaded == true }
+                    val session = SessionId("session")
+                    val approval = PendingInteraction.Approval(InteractionId("approval"), ToolCallId("call"), "deploy", "{}", null, Risk.High, null, false)
+                    val entries = listOf(SessionEntry.AssistantMessage("Deploying", "message"), SessionEntry.ToolCall(approval.toolCallId, "deploy", "{}"))
+                    val outcome = RunOutcome.Interrupted(listOf(Interrupt(approval.id.value, "tool_call", toolCallId = approval.toolCallId.value)))
+                    val run = listOf(
+                        AgUiEvent.RunStarted(session.value, "run"),
+                        AgUiEvent.TextMessageStart("message"), AgUiEvent.TextMessageContent("message", "Deploying"), AgUiEvent.TextMessageEnd("message"),
+                        AgUiEvent.ToolCallStart("call", "deploy"), AgUiEvent.ToolCallArgs("call", "{}"), AgUiEvent.ToolCallEnd("call"),
+                        AgUiEvent.RunFinished(session.value, "run", outcome),
+                    )
+                    val live = LiveState(running = true, pending = listOf(approval))
+                    script.event(Api.Update, SessionUpdate(AgentId("agent"), session, SessionChange.Snapshot(SessionSnapshot(0, entries.size, entries, live, run))))
+                    val data = owner.sessions.state.first { it.sessions[session]?.run?.outcome == outcome }.sessions.getValue(session)
+                    assertFalse(data.run.running)
+                    assertTrue(data.run.messages.isEmpty())
+                    assertTrue(data.run.tools.isEmpty())
+                    assertEquals(listOf("text-message", "tool-call"), data.items.map { it.id })
+                    assertEquals(approval, assertIs<ChatItem.ToolCall>(data.items.last()).approval)
+                    assertEquals(listOf(approval.id), pendingRequests(data.items, data.live.pending, data.live.staged).map { it.id })
+                    assertEquals(live, data.live)
                 }
             }
         }

@@ -126,3 +126,10 @@ val AgentEvent.approval: PendingInteraction.Approval? get() = (this as? AgentEve
 val AgentEvent.questions: PendingInteraction.Questions? get() = (this as? AgentEvent.InteractionRequested)?.interaction as? PendingInteraction.Questions
 
 val AgentEvent.connect: PendingInteraction.Connect? get() = (this as? AgentEvent.InteractionRequested)?.interaction as? PendingInteraction.Connect
+
+/** Answers the complete open interrupt set, or changes none of it. */
+@Serializable
+data class RespondBatchParams(val sessionId: SessionId, val answers: List<InteractionResponse>)
+
+@Serializable
+data class InteractionResponse(val requestId: InteractionId, val answer: InteractionAnswer)

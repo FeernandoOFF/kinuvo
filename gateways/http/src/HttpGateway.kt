@@ -30,6 +30,13 @@ import kinuvo.protocol.runtime.StreamEvents
 import kinuvo.protocol.runtime.StreamOpened
 import kinuvo.protocol.runtime.StreamPosition
 import kinuvo.protocol.runtime.ViewRequest
+import kinuvo.protocol.agent.AgentId
+import kinuvo.protocol.agui.RunAgentInput
+import kinuvo.protocol.session.SessionId
+import kotlinx.coroutines.async
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.produceIn
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -64,7 +71,7 @@ data class StreamLimits(val buffer: Int = 256, val retention: Duration = 60.seco
 /**
  * The HTTP gateway over [runtime]: `POST /operations/{name}` for queries and commands, and `GET /events`, one SSE stream per SDK
  * instance carrying its views, the event families it asked for, its Session subscriptions and Device calls; `POST /device-calls/{id}`
- * answers a Device call. It holds no per-operation code; [runtime] authorises every call. Streams run in [scope].
+ * answers a Device call, and `POST /agui/agents/{agent}/sessions/{session}` runs a Session for a stock AG-UI client. It holds no per-operation code; [runtime] authorises every call. Streams run in [scope].
  */
 class HttpGateway(
     val runtime: OperationRuntime,
@@ -75,6 +82,7 @@ class HttpGateway(
     streamIds: () -> String = { Uuid.random().toString() },
 ) {
     internal val streams = Streams(runtime, scope, limits, streamIds)
+    internal val streamIds = streamIds
     internal val keyedRetries = KeyedRetries(clock, retries)
     internal val heartbeat = limits.heartbeat
 }
@@ -122,6 +130,36 @@ fun Route.httpGateway(admit: suspend ApplicationCall.() -> Boolean = { true }, g
         when (val outcome = runtime.answer(call.parameters["id"].orEmpty(), answer, credential, stream)) {
             is Outcome.Ok -> call.respondText("{}", ContentType.Application.Json)
             is Outcome.Failed -> call.fail(outcome.error)
+        }
+    }
+    post("/agui/agents/{agent}/sessions/{session}") {
+        if (!call.admit()) return@post call.respondText("Forbidden", status = HttpStatusCode.Forbidden)
+        val gw = gateway()
+        val credential = call.bearer()?.takeIf { gw.runtime.capabilities(it) != null } ?: return@post call.fail(Unauthenticated)
+        val bytes = call.receiveChannel().readBuffer(MAX_BODY + 1).readByteArray()
+        if (bytes.size > MAX_BODY) return@post call.fail(WireError(WireErrorCode.InvalidParams, "The request is too large"))
+        val input = runCatching { ProtocolJson.decodeFromString(RunAgentInput.serializer(), bytes.decodeToString()) }.getOrNull()
+            ?: return@post call.fail(WireError(WireErrorCode.InvalidParams, "Invalid RunAgentInput"))
+        val session = SessionId(call.parameters["session"].orEmpty())
+        if (input.threadId != session.value) return@post call.fail(WireError(WireErrorCode.InvalidParams, "The thread id must be the route's Session"))
+        val run = AgUiRun(gw.runtime, credential, AgentId(call.parameters["agent"].orEmpty()), session, "agui:${gw.streamIds()}", input)
+        coroutineScope {
+            val invalid = async(start = CoroutineStart.UNDISPATCHED) { gw.runtime.awaitInvalid(credential) }
+            val opened = gw.runtime.events(emptySet(), credential, run.stream) as? Outcome.Ok ?: run { invalid.cancel(); return@coroutineScope call.fail(Unauthenticated) }
+            val updates = opened.value.mapNotNull { sessionUpdate(it.name, it.payload, session) }.produceIn(this)
+            val attachment = gw.runtime.attach(credential, run.stream)
+            try {
+                val plan = run.start(updates).getOrElse {
+                    return@coroutineScope call.fail((it as? AgUiRefusal)?.error ?: WireError(WireErrorCode.Internal, "The run failed to start"))
+                }
+                call.response.header(HttpHeaders.CacheControl, "no-store")
+                // Leaving early only stops this stream; the run goes on, as runs do when a client disconnects.
+                call.respondBytesWriter(ContentType.Text.EventStream) { run.write(plan, updates, this, gw.heartbeat, invalid) }
+            } finally {
+                withContext(NonCancellable) { attachment.detach() }
+                updates.cancel()
+                invalid.cancel()
+            }
         }
     }
     get("/events") {

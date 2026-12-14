@@ -6,12 +6,13 @@ import kinuvo.protocol.surface.SurfaceAction
 import kinuvo.protocol.agent.AgentId
 import kotlinx.serialization.Serializable
 
-/** [voice] marks [text] as transcribed from voice chat. */
+/** [voice] marks [text] as transcribed from voice chat; [requireNoInterrupts] checks open interrupts only for new submissions. */
 @Serializable
-data class SendParams(val agentId: AgentId, val sessionId: SessionId? = null, val text: String, val attachments: List<String> = emptyList(), val voice: Boolean = false, val submissionId: String? = null, val action: SurfaceAction? = null, val delivery: SendDelivery = SendDelivery.Turn, val discovery: Boolean = false)
+data class SendParams(val agentId: AgentId, val sessionId: SessionId? = null, val text: String, val attachments: List<String> = emptyList(), val voice: Boolean = false, val submissionId: String? = null, val action: SurfaceAction? = null, val delivery: SendDelivery = SendDelivery.Turn, val discovery: Boolean = false, val requireNoInterrupts: Boolean = false)
 
+/** [QueueIfBusy] starts a turn or queues it at admission, without steering. */
 @Serializable
-enum class SendDelivery { Turn, Queue, Steer }
+enum class SendDelivery { Turn, Queue, Steer, QueueIfBusy }
 
 @Serializable
 data class QueuedMessage(val id: String, val text: String, val attachments: List<Attachment> = emptyList())
@@ -19,9 +20,9 @@ data class QueuedMessage(val id: String, val text: String, val attachments: List
 @Serializable
 data class CancelQueuedParams(val agentId: AgentId, val sessionId: SessionId, val id: String)
 
-/** [activation] is set when the text was a `/skill` command; [message] is what was sent to the model. */
+/** [activation] is set for a `/skill` command; [message] is what was sent to the model; [queued] records admission. */
 @Serializable
-data class SendResult(val sessionId: SessionId, val runId: RunId, val message: String, val activation: SessionEntry.Activation? = null)
+data class SendResult(val sessionId: SessionId, val runId: RunId, val message: String, val activation: SessionEntry.Activation? = null, val queued: Boolean = false)
 
 /** Replaces the Session's [SessionSettings]; they apply from its next run. A null connection keeps the Session's unless [clearConnection]. */
 @Serializable

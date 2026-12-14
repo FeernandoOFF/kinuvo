@@ -48,6 +48,7 @@ data class RunActivity(val runs: Int = 0, val steps: Long = 0)
 /** The active runs, at most one per Session. They belong to the server: they outlive the client that started them. */
 class Runs(private val log: SessionLog, private val scope: CoroutineScope, private val factory: ExecutionFactory, private val ids: IdSource, private val observers: RunObservers = RunObservers()) {
     class Run(val id: RunId, val job: Job)
+    class Busy : IllegalStateException("A run is already active in this session")
 
     enum class Kind { User, Child, Routine, Workflow, Report, Wake, Task }
 
@@ -72,6 +73,7 @@ class Runs(private val log: SessionLog, private val scope: CoroutineScope, priva
     }
 
     private val active = ConcurrentMutableMap<SessionId, Slot>()
+
     /** The Routine behind each active run a Routine started, by Session. */
     private val routines = ConcurrentMutableMap<SessionId, RoutineRef>()
     /** Agents that can't start runs, e.g. while being deleted. */
@@ -108,6 +110,7 @@ class Runs(private val log: SessionLog, private val scope: CoroutineScope, priva
         queued: Boolean = false,
         kind: Kind = Kind.User,
         reserved: suspend () -> Unit = {},
+        commit: suspend (suspend () -> Unit) -> Unit = { it() },
         onEvent: suspend (AgentEvent) -> Unit = {},
         onDone: suspend (stopped: Boolean) -> Unit = {},
         onInterrupted: suspend (RunId) -> Unit = {},
@@ -118,7 +121,7 @@ class Runs(private val log: SessionLog, private val scope: CoroutineScope, priva
             val previous = active.block { runs ->
                 check(agent.id !in closed) { "Agent '${agent.id}' is being deleted" }
                 val previous = runs[sessionId]
-                check(queued || previous == null) { "A run is already active in this session" }
+                if (!queued && previous != null) throw Busy()
                 if (previous == null) runs[sessionId] = reservation
                 previous
             }
@@ -162,7 +165,7 @@ class Runs(private val log: SessionLog, private val scope: CoroutineScope, priva
             val admitted = session != null && withContext(NonCancellable) {
                 if (active.block { reservation.cancelled }) return@withContext false
                 val model = log.storedSettings(agent.id, sessionId).model ?: agent.config.model
-                log.appendAll(agent.id, sessionId, listOf(SessionEntry.RunStarted(runId.value, kind.name.lowercase(), BUILT_IN_HARNESS.id, model = model)) + input.admission())
+                log.appendCommitted(agent.id, sessionId, listOf(SessionEntry.RunStarted(runId.value, kind.name.lowercase(), BUILT_IN_HARNESS.id, model = model)) + input.admission(), commit)
                 log.meterRun(sessionId)
                 true
             }

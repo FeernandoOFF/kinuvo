@@ -162,9 +162,9 @@ class ExecutionCoordinator(
         recovery.save(record)
         lock.withLock { records[record.sessionId] = record }
     }
-    private suspend fun mutate(id: SessionId, change: (ExecutionRecovery) -> ExecutionRecovery): ExecutionRecovery = journal.withLock {
+    private suspend fun mutate(id: SessionId, commit: suspend (suspend () -> Unit) -> Unit = { it() }, change: (ExecutionRecovery) -> ExecutionRecovery): ExecutionRecovery = journal.withLock {
         val next = change(lock.withLock { records.getValue(id) })
-        recovery.save(next)
+        commit { recovery.save(next) }
         lock.withLock { records[id] = next }
         next
     }
@@ -288,7 +288,16 @@ class ExecutionCoordinator(
                     }
                 }
                 val terminal = event is AgentEvent.ExecutionPhaseChanged && event.phase in setOf(ExecutionPhase.Idle, ExecutionPhase.Lost)
-                if (!terminal) log.publish(r.agentId, id, event)
+                // Harness turn ids stay internal; clients follow the Server's admitted run.
+                val admitted = lock.withLock { turns[id]?.takeIf { it.generation == initial.generation }?.runId }?.let(::RunId)
+                val output = when {
+                    admitted == null -> event
+                    event is AgentEvent.RunStarted -> event.copy(runId = admitted)
+                    event is AgentEvent.RunFinished -> event.copy(runId = admitted)
+                    event is AgentEvent.RunError -> event.copy(runId = admitted)
+                    else -> event
+                }
+                if (!terminal) log.publish(r.agentId, id, output)
                 if (event is AgentEvent.ExecutionPhaseChanged) {
                     if (event.phase == ExecutionPhase.Running || event.phase == ExecutionPhase.RequiresAction) {
                         lock.withLock {
@@ -349,6 +358,7 @@ class ExecutionCoordinator(
         kind: Runs.Kind = if (report != null) Runs.Kind.Wake else Runs.Kind.User,
         onRejected: suspend (ExecutionRejected) -> Unit = {},
         onStopped: suspend () -> Unit = {},
+        commit: suspend (SendResult, suspend () -> Unit) -> Unit = { _, write -> write() },
     ): SendResult {
         require(p.delivery == SendDelivery.Turn) { "This external harness does not support Queue or Steer" }
         require(p.text.isNotBlank() || p.attachments.isNotEmpty())
@@ -373,7 +383,7 @@ class ExecutionCoordinator(
             check(!r.archived && !r.closed && !r.lost && r.failure == null)
             attachments.forEach { require(it.attachment.mimeType in r.support.supportedMimeTypes) { "Unsupported attachment type" } }
             lock.withLock {
-                check(id !in turns) { "A run is already active in this session" }
+                if (id in turns) throw Runs.Busy()
                 Triple(requireNotNull(live[id]), states.getValue(id), r).also { turn = Turn(it.second.generation) { it.second.snapshot().externalSessionId }; turns[id] = turn }
             }
         }
@@ -387,12 +397,12 @@ class ExecutionCoordinator(
             val handoff = if (r.handoff != null) buildContextHandoff(log.entries(p.agentId, id).withIndex().toList(), handoffBudget(currentInput = tokens(p.text)), freshSession = true) else null
             // A native session opened by this prompt has no reference yet, so RunEnded's nativeRef may differ from this one.
             // Each attempt is its own run, so a submission delivered again after a crash is sealed again if it is cut short.
-            val runId = Uuid.random().toString()
+            val runId = submission
             // Once admitted, the run goes on whatever happens to the caller; it is cancelled only through stop().
             withContext(NonCancellable) {
                 lock.withLock { turn.runId = runId }
                 val batch = listOf(SessionEntry.RunStarted(runId, kind.name.lowercase(), r.connection.id, nativeRef = r.externalSessionId), input)
-                mutate(id) { current -> current.copy(submissions = current.submissions + (submission to null), admission = batch) }
+                mutate(id, commit = { write -> commit(SendResult(id, RunId(submission), p.text), write) }) { current -> current.copy(submissions = current.submissions + (submission to null), admission = batch) }
                 log.appendAll(p.agentId, id, batch)
                 mutate(id) { it.copy(admission = emptyList()) }
                 handoff?.takeIf { it.text.isNotEmpty() }?.let { h -> log.appendAll(p.agentId, id, listOf(SessionEntry.ContextHandoff("handoff:$submission", r.connection.id, r.connection.name,
@@ -588,6 +598,10 @@ class ExecutionCoordinator(
             lock.withLock { records.remove(id); handoffSent.remove(id); admissions.remove(id) }
         }
     }
+    internal suspend fun validateAnswer(answer: RespondParams) {
+        lock.withLock { brokers[answer.sessionId] }?.validate(answer.requestId, answer.answer.toHarnessJson())
+    }
+
     override suspend fun answer(answer: RespondParams): Boolean = lock.withLock { live[answer.sessionId] }?.respond(answer.requestId, answer.answer)
         ?: (lock.withLock { brokers[answer.sessionId] }?.answer(answer.requestId, answer.answer.toHarnessJson()) ?: false)
     suspend fun close() { lock.withLock { states.keys.toList() }.forEach { discard(it) } }

@@ -166,7 +166,7 @@ val CatalogTest by testSuite {
 
     test("sessions are read and driven by Devices, configured by Management; creating and sending are never resent") {
         assertEquals(
-            listOf("sessions.list", "session.get", "session.create", "session.update", "session.configure", "session.capabilities", "session.history", "session.subscribe", "session.unsubscribe", "session.respond", "session.setHarnessOption", "reflection.review", "sessions.view"),
+            listOf("sessions.list", "session.get", "session.create", "session.update", "session.configure", "session.capabilities", "session.history", "session.subscribe", "session.unsubscribe", "session.respond", "session.respondBatch", "session.setHarnessOption", "reflection.review", "sessions.view"),
             SessionOperations.operations.map { it.name },
         )
         assertEquals(listOf("chat.send", "chat.cancelQueued", "chat.stop"), ChatOperations.operations.map { it.name })
@@ -181,8 +181,8 @@ val CatalogTest by testSuite {
         val queries = setOf("sessions.list", "session.get", "session.capabilities", "session.history")
         assertEquals(queries, descriptors.filterValues { it.kind == OperationKind.Query }.keys)
         assertEquals(setOf("sessions.view"), descriptors.filterValues { it.kind == OperationKind.View }.keys)
-        assertEquals(setOf(Retry.Never), descriptors.filterKeys { it in setOf("session.create", "chat.send") }.values.map { it.retry }.toSet())
-        assertEquals(descriptors.keys - queries - setOf("session.create", "chat.send", "sessions.view"), descriptors.filterValues { it.retry == Retry.Idempotent }.keys)
+        assertEquals(setOf(Retry.Never), descriptors.filterKeys { it in setOf("session.create", "chat.send", "session.respondBatch") }.values.map { it.retry }.toSet())
+        assertEquals(descriptors.keys - queries - setOf("session.create", "chat.send", "session.respondBatch", "sessions.view"), descriptors.filterValues { it.retry == Retry.Idempotent }.keys)
         assertTrue(descriptors.values.none { it.sensitive })
         val errors = listOf(
             SessionError.NotFound(SessionId("s")), SessionError.NotOfAgent(SessionId("s"), AgentId("a")), SessionError.Unknown, SessionError.CannotResume, SessionError.NoAgent(AgentId("a")),

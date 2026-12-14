@@ -57,6 +57,7 @@ class AgentExecution(
     /** External Sessions' inboxes; native ones keep theirs in [native]. Guarded by [delivery]. */
     private val inbox = RunInbox<Unit, ExternalWake>(journal)
     private val delivery = Mutex()
+    private val receipts = harness.submissionReceipts
     /** Orders a Stop's pause against the pump taking and starting a queued message. */
     private val admission = Mutex()
     /** Each running pump's retry state, so a new trigger can cut its wait short. */
@@ -273,6 +274,22 @@ class AgentExecution(
         return harness.interactions.respond(target, parked, ::release)
     }
 
+    context(_: Raise<SessionError>)
+    suspend fun answerBatch(params: RespondBatchParams, management: Boolean, deviceId: String?) {
+        val answers = params.answers.map { RespondParams(params.sessionId, it.requestId, it.answer, deviceId) }
+        val settled = harness.interactions.respondBatch(params.sessionId, answers, { open ->
+            for (answer in answers) {
+                val pending = open.single { it.id == answer.requestId }
+                if (!management && (answer.answer is InteractionAnswer.Approval || pending is PendingInteraction.Approval || pending is PendingInteraction.HarnessApproval))
+                    raise(SessionError.ManagementRequired)
+                val external = external.owns(params.sessionId)
+                harness.checkAnswer(pending, answer.answer, external)
+                if (external) this.external.validateAnswer(answer)
+            }
+        }, ::release)
+        if (!settled) raise(SessionError.Conflict("The open interrupts changed"))
+    }
+
     private suspend fun release(answer: RespondParams): Boolean {
         val request = log.pending(answer.sessionId).firstOrNull { it.id == answer.requestId }
         suspend fun record() { request?.let { log.appendToOwner(answer.sessionId, it.resolution(answer)) } }
@@ -295,22 +312,47 @@ class AgentExecution(
         val action = params.action
         if (session != null && action != null && workflowSurface(params.agentId, session, action))
             return SendResult(session, RunId(Uuid.random().toString()), params.text)
-        if (registry.registration(params.agentId) != null && params.delivery == SendDelivery.Queue) {
-            val id = session ?: management.withLock { external.create(params.agentId).id }
-            require(external.owns(id) && external.sessionAgent(id) == params.agentId) { "Session does not belong to this Agent" }
-            val message = QueuedMessage(params.submissionId ?: Uuid.random().toString(), params.text)
-            delivery.withLock {
-                inbox.enqueue(params.agentId, id, Queued(InboxMessage(message.id, params.copy(sessionId = id, submissionId = message.id), kind.name), message, Unit))
-                publishQueue(params.agentId, id)
-                pump(params.agentId, id)
+        if (registry.registration(params.agentId) == null) return native.send(params, catalogs, kind, onEvent)
+        return management.withLock {
+            receipts.get(params)?.let { receipt ->
+                require(external.owns(requireNotNull(session)) && external.sessionAgent(session) == params.agentId) { "Session does not belong to this Agent" }
+                if (!receipts.matches(receipt, params)) raise(SessionError.Conflict("Submission identity reused with different content"))
+                return@withLock receipts.result(receipt, params)
             }
-            return SendResult(id, RunId(message.id), params.text)
+            if (params.requireNoInterrupts && session != null && harness.interactions.open(session))
+                raise(SessionError.Conflict("Answer the open interrupts with resume"))
+            val turn = params.copy(delivery = if (params.delivery == SendDelivery.QueueIfBusy) SendDelivery.Turn else params.delivery)
+            if (session == null && params.delivery != SendDelivery.Queue) return@withLock external.send(turn, null, kind = kind, commit = { result, write -> receipts.admit(harness.database, params, result, write) })
+            val id = session ?: external.create(params.agentId).id
+            require(external.owns(id) && external.sessionAgent(id) == params.agentId) { "Session does not belong to this Agent" }
+            val submission = params.submissionId?.let { submission ->
+                val used = submission in external.record(id).submissions ||
+                    delivery.withLock { (inbox.queued(id) + inbox.claims(id)).any { it.message.id == submission } }
+                if (used) Uuid.random().toString() else submission
+            }
+            val queued = params.delivery == SendDelivery.Queue || params.delivery == SendDelivery.QueueIfBusy &&
+                (external.isActive(id) || harness.interactions.open(id))
+            suspend fun enqueue(): SendResult {
+                val message = QueuedMessage(submission ?: Uuid.random().toString(), params.text)
+                delivery.withLock {
+                    inbox.enqueue(params.agentId, id, Queued(InboxMessage(message.id, params.copy(sessionId = id, submissionId = message.id), kind.name), message, Unit), commit = { write ->
+                        receipts.admit(harness.database, params, SendResult(id, RunId(message.id), params.text, queued = true), write)
+                    })
+                    publishQueue(params.agentId, id)
+                    pump(params.agentId, id)
+                }
+                return SendResult(id, RunId(message.id), params.text, queued = true)
+            }
+            val result = if (queued) enqueue() else {
+                delivery.withLock { inbox.resume(id) }
+                try { external.send(turn.copy(sessionId = id, submissionId = submission), null, kind = kind, commit = { result, write -> receipts.admit(harness.database, params, result, write) }) }
+                catch (e: Runs.Busy) {
+                    if (params.delivery != SendDelivery.QueueIfBusy) throw e
+                    enqueue()
+                }
+            }
+            result
         }
-        return if (registry.registration(params.agentId) != null) {
-            if (session != null) delivery.withLock { inbox.resume(session) }
-            management.withLock { external.send(params, null, kind = kind) }
-        }
-        else native.send(params, catalogs, kind, onEvent)
     }
 
     suspend fun cancelQueued(params: CancelQueuedParams) {
@@ -340,6 +382,7 @@ class AgentExecution(
         subAgents?.cancelChildren(id, deletingSession = true)
         delivery.withLock { inbox.forget(agent, id) }
         native.forget(agent, id)
+        receipts.delete(id)
         if (external.owns(id)) management.withLock {
             try { withTimeoutOrNull(1_000) { external.stop(id) } }
             catch (e: CancellationException) { throw e }

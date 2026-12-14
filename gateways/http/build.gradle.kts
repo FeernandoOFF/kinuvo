@@ -11,4 +11,5 @@ dependencies {
     testImplementation(libs.ktor.server.cio)
     testImplementation(libs.ktor.client.cio)
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.json.schema.validator)
 }

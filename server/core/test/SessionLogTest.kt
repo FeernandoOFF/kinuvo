@@ -213,6 +213,22 @@ val SessionLogTest by testSuite(testConfig = TestConfig.testScope(false)) {
         assertEquals(List(3000) { "d$it " }, (snapshot.run + continued.flatMap { it.run }).filterIsInstance<AgUiEvent.TextMessageContent>().map { it.delta })
     }
 
+    test("an interrupted run stays buffered until its execution ends") {
+        val fixture = RuntimeFixture()
+        val log = SessionLog(fixture.store, clock = testClock)
+        val agent = fixture.agent.id
+        val id = log.createSession(agent, "").id
+        val run = RunId("run")
+        log.publish(agent, id, AgentEvent.RunStarted(run))
+        log.publish(agent, id, AgentEvent.InteractionRequested(PendingInteraction.Unsupported(InteractionId("q"), "Question")))
+        val buffered = log.capture(agent, id).filterIsInstance<SessionChange.Snapshot>().single().snapshot.run
+        assertTrue(buffered.first() is AgUiEvent.RunStarted)
+        assertTrue((buffered.last() as AgUiEvent.RunFinished).outcome is RunOutcome.Interrupted)
+        log.stopping(id)
+        log.publish(agent, id, AgentEvent.RunFinished(run, cancelled = true))
+        assertTrue(log.capture(agent, id).filterIsInstance<SessionChange.Snapshot>().single().snapshot.run.isEmpty())
+    }
+
     test("a capture does not see a run started after it") {
         val fixture = RuntimeFixture()
         val log = SessionLog(fixture.store, clock = testClock)
