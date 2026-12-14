@@ -19,6 +19,10 @@ import kinuvo.server.plugin.ReplyKind
 import kinuvo.server.plugin.LiveCall
 import kinuvo.server.plugin.LiveCallEvent
 import kinuvo.server.plugin.LiveCallException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -31,6 +35,7 @@ import kotlin.test.assertTrue
 private class LiveCallSessionTestFixture {
     class Call(val failure: LiveCallException? = null) : LiveCall {
         var ran = false
+        var disposed = false
         val finished = CompletableDeferred<Unit>()
         override suspend fun run(onEvent: suspend (LiveCallEvent) -> Unit) {
             ran = true
@@ -43,6 +48,7 @@ private class LiveCallSessionTestFixture {
         override suspend fun pause() {}
         override suspend fun resume() {}
         override suspend fun end() { finished.complete(Unit) }
+        override suspend fun dispose() { disposed = true; finished.complete(Unit) }
     }
 
     class Replies : LiveCall {
@@ -54,6 +60,7 @@ private class LiveCallSessionTestFixture {
         override suspend fun pause() {}
         override suspend fun resume() {}
         override suspend fun end() { events.close() }
+        override suspend fun dispose() { events.close() }
     }
 }
 
@@ -73,8 +80,46 @@ val LiveCallSessionTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     runCurrent()
                     assertFalse(session.active)
                     assertFalse(call.ran)
+                    assertTrue(call.disposed)
                     assertEquals(listOf<LiveCallUpdate>(LiveCallUpdate.Ended(session.id, "The call never connected.")), updates)
                 }
+            }
+        }
+
+        test("shutdown between attachment and start disposes the provider call", testConfig = TestConfig.testScope(true)) {
+            with(it.testScope) {
+                val call = Call()
+                val owner = Job()
+                val scope = CoroutineScope(coroutineContext + owner)
+                val attached = CompletableDeferred<LiveCallSession>()
+                val resumeStart = CompletableDeferred<Unit>()
+                val starting = async {
+                    val session = LiveCallSession(call, scope, { true }, { _, _ -> "" }, wallClock = testClock)
+                    attached.complete(session)
+                    resumeStart.await()
+                    session.start()
+                }
+                val session = attached.await()
+                session.close()
+                owner.cancelAndJoin()
+                resumeStart.complete(Unit)
+                starting.await()
+                runCurrent()
+                assertFalse(call.ran)
+                assertTrue(call.disposed)
+                assertFalse(session.active)
+            }
+        }
+
+        test("closing before start disposes the call even while its scope stays active", testConfig = TestConfig.testScope(true)) {
+            with(it.testScope) {
+                val call = Call()
+                val session = LiveCallSession(call, this, { true }, { _, _ -> "" }, wallClock = testClock)
+                session.close()
+                session.start()
+                runCurrent()
+                assertFalse(call.ran)
+                assertTrue(call.disposed)
             }
         }
 
@@ -132,6 +177,7 @@ val LiveCallSessionTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         override suspend fun pause() {}
                         override suspend fun resume() {}
                         override suspend fun end() {}
+                        override suspend fun dispose() {}
                     }
                     val session = LiveCallSession(call, this, { updates += it; true }, { _, _ -> "" }, { error("store unavailable") }, { AutoCloseable { released = true } }, wallClock = testClock)
                     session.start()

@@ -65,6 +65,7 @@ private class LiveCallRpcTestFixture {
         override suspend fun pause() { sent.send("pause") }
         override suspend fun resume() { sent.send("resume") }
         override suspend fun end() { sent.send("end"); events.close() }
+        override suspend fun dispose() { events.close() }
     }
 
     class Device {

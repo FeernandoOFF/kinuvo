@@ -14,6 +14,10 @@ import kinuvo.server.plugin.ReplyKind
 import kinuvo.server.plugin.voiceText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.DelicateCoroutinesApi
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -48,18 +52,25 @@ internal class LiveCallSession(
     val id = Uuid.random().toString()
     private val attached = CompletableDeferred<Unit>()
     private var job: Job? = null
+    private val closed = CompletableDeferred<Unit>()
     @Volatile private var ended = false
     @Volatile private var failure: String? = null
     @Volatile private var paused = false
     val active get() = !ended && job?.isActive == true
 
+    @OptIn(DelicateCoroutinesApi::class)
     fun start() {
         log.info { "Live call $id starting" }
-        job = scope.launch {
-            val awake = keepAwake()
-            val transcript = Transcript(id, wallClock, record)
+        // Even a scope cancelled after attachment must enter provider cleanup.
+        job = scope.launch(start = CoroutineStart.ATOMIC) {
+            var awake: AutoCloseable? = null
+            var transcript: Transcript? = null
             var error: String? = null
             try {
+                currentCoroutineContext().ensureActive()
+                if (closed.isCompleted) return@launch
+                awake = keepAwake()
+                transcript = Transcript(id, wallClock, record)
                 try { withTimeout(attachTimeoutMillis) { attached.await() } }
                 catch (e: TimeoutCancellationException) { throw LiveCallException("The call never connected.") }
                 coroutineScope {
@@ -71,9 +82,13 @@ internal class LiveCallSession(
             catch (e: LiveCallException) { log.warn { "Live call $id failed: ${e.message}" }; error = failure ?: e.message }
             catch (e: Exception) { log.warn(e) { "Live call $id failed" }; error = failure ?: e.message?.take(300) ?: "The call failed. Please try again." }
             finally {
-                try { awake.close() } finally {
+                try { awake?.close() } finally {
                     try {
-                        withContext(NonCancellable) { transcript.save() }
+                        withContext(NonCancellable) {
+                            try { withTimeoutOrNull(endTimeoutMillis) { call.dispose() } }
+                            catch (e: Exception) { log.warn(e) { "Live call $id could not be disposed" } }
+                            transcript?.save()
+                        }
                     } catch (e: Exception) {
                         log.warn(e) { "Live call $id transcript could not be saved" }
                         if (error == null) error = "The call transcript couldn't be saved."
@@ -85,6 +100,7 @@ internal class LiveCallSession(
                 }
             }
         }
+        if (closed.isCompleted) job?.cancel()
     }
 
     private suspend fun handle(event: LiveCallEvent, transcript: Transcript, tasks: CoroutineScope) {
@@ -157,7 +173,7 @@ internal class LiveCallSession(
         }
     }
 
-    fun close() { job?.cancel() }
+    fun close() { closed.complete(Unit); job?.cancel() }
 
     private suspend fun control(block: suspend () -> Unit) {
         if (!active) return

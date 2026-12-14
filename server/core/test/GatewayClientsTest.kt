@@ -252,4 +252,5 @@ private object IdleCall : LiveCall {
     override suspend fun pause() {}
     override suspend fun resume() {}
     override suspend fun end() {}
+    override suspend fun dispose() {}
 }

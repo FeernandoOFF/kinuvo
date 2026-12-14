@@ -64,7 +64,7 @@ internal class LiveCallBridge(
         } finally {
             // Capture the provider's result inside the timeout: cancellation can discard it before withTimeout returns.
             if (!attached) acquired?.let { call ->
-                withContext(NonCancellable) { runCatching { withTimeoutOrNull(END_TIMEOUT_MILLIS) { call.end() } } }
+                withContext(NonCancellable) { runCatching { withTimeoutOrNull(END_TIMEOUT_MILLIS) { call.dispose() } } }
             }
         }
     }
