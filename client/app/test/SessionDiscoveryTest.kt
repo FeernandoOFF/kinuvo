@@ -13,13 +13,15 @@ import kinuvo.app.navigation.Route
 import kinuvo.app.session.SessionViewModel
 import kinuvo.client.KinuvoClient
 import kinuvo.protocol.*
+import kinuvo.client.DirectTransport
+import kinuvo.protocol.runtime.Outcome
+import kinuvo.protocol.runtime.ServerEvent
 import kinuvo.protocol.agent.*
 import kinuvo.protocol.capability.ServerCapabilities
 import kinuvo.protocol.connection.ConnectResult
 import kinuvo.protocol.session.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
 import kotlin.test.*
@@ -29,14 +31,12 @@ val SessionDiscoveryTest by testSuite(testConfig = TestConfig.testScope(false)) 
         with(testScope) {
             val dispatcher = StandardTestDispatcher(testScheduler)
             Dispatchers.setMain(dispatcher)
-            val frames = Channel<Frame>(Channel.UNLIMITED)
+            val frames = Channel<ServerEvent>(Channel.UNLIMITED)
             val sent = mutableListOf<SendParams>()
             val agent = AgentId("agent")
             val session = SessionId("session")
-            val wire = object : FrameConnection {
-                override val incoming = frames.receiveAsFlow()
-                override suspend fun send(frame: Frame) {
-                    if (frame !is Frame.Request) return
+            val wire = object : ScriptRuntime(frames) {
+                override suspend fun handle(frame: ScriptRequest) {
                     val payload = when (frame.method) {
                         Api.Connect.name -> ProtocolJson.encodeToJsonElement(ConnectResult("token", "Server", capabilities = ServerCapabilities("server"), management = true))
                         AgentOperations.List.name -> ProtocolJson.encodeToJsonElement(AgentOperations.List.result, listOf(AgentInfo(agent, "Agent", "model")))
@@ -47,11 +47,11 @@ val SessionDiscoveryTest by testSuite(testConfig = TestConfig.testScope(false)) 
                         }
                         else -> buildJsonObject {}
                     }
-                    frames.send(Frame.Response(frame.id, true, payload))
+                    frame.complete(Outcome.Ok(payload))
                 }
                 override suspend fun close() { frames.close() }
             }
-            val client = KinuvoClient("local:test", "test", connection = { wire }, dispatcher = dispatcher)
+            val client = KinuvoClient("local:test", "test", transport = DirectTransport(wire, "", backgroundScoped = true, dispatcher = dispatcher), dispatcher = dispatcher)
             val reader = object : DeviceReader {
                 override val kinds = emptyList<String>()
                 override fun authorize(kind: String, completion: (String?) -> Unit) = completion(null)

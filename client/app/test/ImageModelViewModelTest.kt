@@ -16,6 +16,9 @@ import kinuvo.app.navigation.*
 import kinuvo.app.settings.SettingsViewModel
 import kinuvo.client.KinuvoClient
 import kinuvo.protocol.*
+import kinuvo.client.DirectTransport
+import kinuvo.protocol.runtime.Outcome
+import kinuvo.protocol.runtime.ServerEvent
 import kinuvo.protocol.capability.*
 import kinuvo.protocol.connection.*
 import kinuvo.protocol.model.*
@@ -25,7 +28,6 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
 import kotlin.test.*
@@ -34,13 +36,11 @@ val ImageModelViewModelTest by testSuite(testConfig = TestConfig.testScope(false
     test("loads saves and clears server image model", testConfig = TestConfig.testScope(true)) {
         with(testScope) {
             Dispatchers.setMain(StandardTestDispatcher(testScheduler))
-            val frames = Channel<Frame>(Channel.UNLIMITED)
+            val frames = Channel<ServerEvent>(Channel.UNLIMITED)
             val ref = ProviderModelRef("openai", "gpt-image-1")
             var saved: ProviderModelRef? = ref
-            val transport = object : FrameConnection {
-                override val incoming = frames.receiveAsFlow()
-                override suspend fun send(frame: Frame) {
-                    val request = frame as Frame.Request
+            val transport = object : ScriptRuntime(frames) {
+                override suspend fun handle(request: ScriptRequest) {
                     val payload = when (request.method) {
                         "connect" -> ProtocolJson.encodeToJsonElement(ConnectResult("token", "Server", capabilities = ServerCapabilities("server"), management = true))
                         DeviceOperations.Presence.name -> buildJsonObject {}
@@ -48,13 +48,13 @@ val ImageModelViewModelTest by testSuite(testConfig = TestConfig.testScope(false
                         ProviderOperations.List.name -> JsonArray(emptyList())
                         ProviderOperations.ImageModel.name -> ProtocolJson.encodeToJsonElement(saved)
                         ProviderOperations.SaveImageModel.name -> { saved = ProtocolJson.decodeFromJsonElement(request.params); ProtocolJson.encodeToJsonElement(saved) }
-                        else -> { frames.send(Frame.Response(request.id, false, error = WireError(WireErrorCode.Internal, "Unused in test"))); return }
+                        else -> { request.complete(Outcome.Failed(WireError(WireErrorCode.Internal, "Unused in test"))); return }
                     }
-                    frames.send(Frame.Response(request.id, true, payload))
+                    request.complete(Outcome.Ok(payload))
                 }
                 override suspend fun close() { frames.close() }
             }
-            val client = KinuvoClient("local:test", "test", connection = { transport }, dispatcher = StandardTestDispatcher(testScheduler))
+            val client = KinuvoClient("local:test", "test", transport = DirectTransport(transport, "", backgroundScoped = true, dispatcher = StandardTestDispatcher(testScheduler)), dispatcher = StandardTestDispatcher(testScheduler))
             val reader = object : DeviceReader {
                 override val kinds = emptyList<String>()
                 override fun authorize(kind: String, completion: (String?) -> Unit) = completion(null)

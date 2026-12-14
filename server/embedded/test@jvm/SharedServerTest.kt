@@ -52,7 +52,6 @@ import kotlinx.io.files.SystemTemporaryDirectory
 import kotlin.test.*
 import kotlin.uuid.Uuid
 import kinuvo.server.DeviceAuth
-import kinuvo.server.providers.ModelProvider
 
 /** The phone's Server shared on the network, which needs the JVM and Android listener. */
 private class SharedServerTestFixture {
@@ -77,24 +76,25 @@ val SharedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val listener = server.listener(auth)
                     val port = listener.start("127.0.0.1", listOf(0))
                     val app = KinuvoClient("local://kinuvo", "Pixel", token = server.token, transport = DirectTransport(server.runtime.operations, server.token, backgroundScoped = true), deviceTools = { setOf(DeviceToolKind.Computer) })
+                    val http = HttpClient()
                     var remote: KinuvoClient? = null
                     try {
                         val connected = app.connect()
                         assertEquals("this-device", connected.deviceId)
                         assertTrue(app.lastConnect!!.management)
                         val code = app.call(DeviceOperations.Pairing, PairingParams()).code
-                        remote = KinuvoClient("ws://127.0.0.1:$port/ws", "Laptop", pairingCode = code).also { it.connect() }
+                        remote = KinuvoClient("http://127.0.0.1:$port", "Laptop", pairingCode = code, transport = HttpTransport("http://127.0.0.1:$port", "", http)).also { it.connect() }
                         assertEquals("default", remote.call(AgentOperations.List, Unit).single().id.value)
                         assertEquals(listOf("Laptop"), app.call(DeviceOperations.Paired, Unit).map { it.name })
                         assertEquals(listOf("Pixel"), server.runtime.harness.computers.list().map { it.name })
                         auth.pairable = false
                         assertFailsWith<IllegalStateException> { app.call(DeviceOperations.Pairing, PairingParams()) }
-                    } finally { remote?.close(); app.close(); listener.stop(); server.close() }
+                    } finally { remote?.dispose(); app.dispose(); http.close(); listener.stop(); server.close() }
                 }
             }
         }
 
-        test("the LAN listener serves HTTP bootstrap commands and live views beside the app WebSocket") {
+        test("the LAN listener serves HTTP bootstrap commands and live views beside the direct app connection") {
             with(it) {
                 withTimeout(10_000) {
                     val auth = DeviceAuth { testNow() }
@@ -102,7 +102,7 @@ val SharedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val listener = server.listener(auth)
                     val http = HttpClient()
                     val port = listener.start("0.0.0.0", listOf(0))
-                    val app = KinuvoClient("local://kinuvo", "Pixel", token = server.token, connection = server::connect)
+                    val app = KinuvoClient("local://kinuvo", "Pixel", token = server.token, transport = DirectTransport(server.runtime.operations, server.token, backgroundScoped = true))
                     val transport = HttpTransport("http://127.0.0.1:$port", "", http)
                     try {
                         app.connect()

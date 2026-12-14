@@ -11,6 +11,12 @@ import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
 
 import kinuvo.protocol.*
+import kinuvo.protocol.runtime.BootstrapRuntime
+import kinuvo.protocol.runtime.Credential
+import kinuvo.protocol.runtime.Outcome
+import kinuvo.protocol.runtime.ServerEvent
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collect
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.agent.AgentRef
 import kinuvo.protocol.agent.CreateAgentParams
@@ -90,7 +96,6 @@ import kinuvo.server.plugin.ServerPlugin
 import kotlinx.coroutines.flow.emptyFlow
 import kinuvo.protocol.screen.ScreenControlRequest
 import kinuvo.protocol.screen.ScreenFrameAck
-import kinuvo.protocol.screen.ScreenInfo
 import kinuvo.protocol.screen.ScreenOperations
 import kinuvo.protocol.screen.ScreenRef
 import kinuvo.protocol.screen.ScreenWatch
@@ -119,7 +124,6 @@ import kinuvo.protocol.session.HistoryParams
 import kinuvo.protocol.session.SendParams
 import kinuvo.protocol.session.SessionError
 import kinuvo.protocol.session.SessionOperations
-import kinuvo.protocol.session.SessionParams
 import kinuvo.protocol.session.SessionSettings
 import kinuvo.protocol.session.SessionsParams
 import kinuvo.protocol.session.SetHarnessOptionParams
@@ -141,7 +145,6 @@ import kinuvo.server.plugin.McpSignInRequired
 import kinuvo.protocol.board.CreateTaskParams
 import kinuvo.protocol.board.TaskOperations
 import kinuvo.protocol.board.TaskProviderRef
-import kinuvo.protocol.board.TasksParams
 import kinuvo.protocol.board.UpdateTaskParams
 import kinuvo.protocol.routine.CreateRoutineParams
 import kinuvo.protocol.routine.RoutineOperations
@@ -188,8 +191,6 @@ import kinuvo.server.rpc.routes
 import kinuvo.server.devices.*
 import kinuvo.server.rpc.serverRoutes
 import kotlinx.coroutines.*
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.serialization.builtins.serializer
 import kotlin.test.*
 
@@ -291,37 +292,34 @@ private fun voicePlugin(voice: ServerVoice) = object : ServerPlugin {
 
 private class WireErrorsTestFixture {
     suspend fun answers(management: Boolean, routes: Routes = serverRoutes(), link: Boolean = false, devices: List<ToolDevice> = emptyList(), fixture: RuntimeFixture = RuntimeFixture(), block: suspend (suspend (RequestType<*, *>, Any?) -> Frame.Response) -> Unit) {
-        val requests = Channel<Frame>(Channel.UNLIMITED)
-        val responses = Channel<Frame.Response>(Channel.UNLIMITED)
         val auth = object : PeerRegistry {
             override suspend fun authenticate(device: String, token: String?, pairingCode: String?) = "token"
             override fun management(token: String) = management
+            override fun deviceOf(token: String) = "device"
             override fun toolDevices() = devices
             override suspend fun setTools(token: String, tools: Set<DeviceToolKind>) = "device"
         }
         val links = RemoteLinks()
         val token = if (link) links.grant(ExposureGrant("peer", setOf(AgentId("test")))) else "token"
         val runtime = ServerRuntime(fixture.runtime(), auth, routes, remoteLinks = links, executionStorage = testExecutionRecovery(), inboxJournal = testInboxJournal())
-        val connection = object : FrameConnection {
-            override val incoming = requests.receiveAsFlow()
-            override suspend fun send(frame: Frame) { if (frame is Frame.Response) responses.send(frame) }
-            override suspend fun close() { requests.close() }
-        }
-        coroutineScope {
-            val serving = launch { runtime.serve(connection) }
-            try {
-                withTimeout(10_000) {
-                    requests.send(Frame.Request("connect", Api.Connect.name, ProtocolJson.encodeToJsonElement(ConnectParams.serializer(), ConnectParams("device", token = token))))
-                    assertTrue(responses.receive().ok)
-                    var id = 0
-                    block { method, params ->
-                        @Suppress("UNCHECKED_CAST") val m = method as RequestType<Any?, *>
-                        requests.send(Frame.Request("r${++id}", m.name, ProtocolJson.encodeToJsonElement(m.params, params)))
-                        responses.receive()
+        try {
+            withTimeout(10_000) {
+                assertIs<Outcome.Ok<BootstrapResult>>((runtime.operations as BootstrapRuntime).bootstrap(BootstrapParams("device"), Credential(token)))
+                val attachment = runtime.operations.attach(Credential(token), "test")
+                try {
+                    val events = assertIs<Outcome.Ok<Flow<ServerEvent>>>(runtime.operations.events(emptySet(), Credential(token), "test"))
+                    coroutineScope {
+                        val listening = launch(start = CoroutineStart.UNDISPATCHED) { events.value.collect {} }
+                        try {
+                            block { method, params ->
+                                @Suppress("UNCHECKED_CAST") val m = method as RequestType<Any?, *>
+                                runtime.operations.reply(m, params, Credential(token), "test")
+                            }
+                        } finally { listening.cancelAndJoin() }
                     }
-                }
-            } finally { serving.cancelAndJoin(); runtime.close() }
-        }
+                } finally { attachment.detach() }
+            }
+        } finally { runtime.close() }
     }
 }
 

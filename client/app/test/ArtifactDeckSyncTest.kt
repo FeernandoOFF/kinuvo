@@ -14,6 +14,9 @@ import kinuvo.app.device.*
 import kinuvo.app.navigation.*
 import kinuvo.client.KinuvoClient
 import kinuvo.protocol.*
+import kinuvo.client.DirectTransport
+import kinuvo.protocol.runtime.Outcome
+import kinuvo.protocol.runtime.ServerEvent
 import kinuvo.protocol.artifact.*
 import kinuvo.protocol.capability.*
 import kinuvo.protocol.connection.*
@@ -22,7 +25,6 @@ import kinuvo.protocol.session.SessionId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
@@ -39,15 +41,13 @@ val ArtifactDeckSyncTest by testSuite(testConfig = TestConfig.testScope(false)) 
             with(it) {
                 with(it.testScope) {
                     Dispatchers.setMain(StandardTestDispatcher(testScheduler))
-                    val frames = Channel<Frame>(Channel.UNLIMITED)
+                    val frames = Channel<ServerEvent>(Channel.UNLIMITED)
                     val info = ArtifactInfo("deck", "Talk", "html", AgentId("main"), SessionId("s1"), 1, 1)
                     var latest: JsonElement? = DeckPosition(3).toState()
                     val watched = mutableListOf<String>()
                     val sets = mutableListOf<ArtifactStateSet>()
-                    val transport = object : FrameConnection {
-                        override val incoming = frames.receiveAsFlow()
-                        override suspend fun send(frame: Frame) {
-                            val request = frame as Frame.Request
+                    val transport = object : ScriptRuntime(frames) {
+                        override suspend fun handle(request: ScriptRequest) {
                             val payload = when (request.method) {
                                 "connect" -> ProtocolJson.encodeToJsonElement(ConnectResult("token", "Server", capabilities = ServerCapabilities("server"), management = true))
                                 DeviceOperations.Presence.name -> buildJsonObject {}
@@ -55,13 +55,13 @@ val ArtifactDeckSyncTest by testSuite(testConfig = TestConfig.testScope(false)) 
                                 ArtifactOperations.Get.name -> ProtocolJson.encodeToJsonElement(ArtifactData(info, "<p/>"))
                                 ArtifactOperations.WatchState.name -> { watched += ProtocolJson.decodeFromJsonElement<ArtifactRef>(request.params).id; ProtocolJson.encodeToJsonElement(ArtifactState("deck", latest)) }
                                 ArtifactOperations.SetState.name -> { sets += ProtocolJson.decodeFromJsonElement<ArtifactStateSet>(request.params); buildJsonObject {} }
-                                else -> { frames.send(Frame.Response(request.id, false, error = WireError(WireErrorCode.Internal, "Unused in test"))); return }
+                                else -> { request.complete(Outcome.Failed(WireError(WireErrorCode.Internal, "Unused in test"))); return }
                             }
-                            frames.send(Frame.Response(request.id, true, payload))
+                            request.complete(Outcome.Ok(payload))
                         }
                         override suspend fun close() { frames.close() }
                     }
-                    val client = KinuvoClient("local:test", "test", connection = { transport }, dispatcher = StandardTestDispatcher(testScheduler))
+                    val client = KinuvoClient("local:test", "test", transport = DirectTransport(transport, "", backgroundScoped = true, dispatcher = StandardTestDispatcher(testScheduler)), dispatcher = StandardTestDispatcher(testScheduler))
                     val reader = object : DeviceReader {
                         override val kinds = emptyList<String>()
                         override fun authorize(kind: String, completion: (String?) -> Unit) = completion(null)
@@ -105,8 +105,8 @@ val ArtifactDeckSyncTest by testSuite(testConfig = TestConfig.testScope(false)) 
                         assertEquals("deck", sets.last().id)
 
                         commands.clear()
-                        frames.send(Frame.Event(Api.ArtifactStateChanged.name, ProtocolJson.encodeToJsonElement(ArtifactState("deck", DeckPosition(8).toState())), 1))
-                        frames.send(Frame.Event(Api.ArtifactStateChanged.name, ProtocolJson.encodeToJsonElement(ArtifactState("other", DeckPosition(1).toState())), 2))
+                        frames.send(ServerEvent(Api.ArtifactStateChanged.name, ProtocolJson.encodeToJsonElement(ArtifactState("deck", DeckPosition(8).toState()))))
+                        frames.send(ServerEvent(Api.ArtifactStateChanged.name, ProtocolJson.encodeToJsonElement(ArtifactState("other", DeckPosition(1).toState()))))
                         runCurrent()
                         assertEquals(listOf(deckApply(DeckPosition(8))), commands)
 

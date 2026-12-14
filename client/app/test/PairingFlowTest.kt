@@ -17,6 +17,9 @@ import kinuvo.client.TailcatForwarder
 import kinuvo.client.TailcatForward
 import kinuvo.client.TailcatPairing
 import kinuvo.protocol.*
+import kinuvo.client.DirectTransport
+import kinuvo.protocol.runtime.Outcome
+import kinuvo.protocol.runtime.ServerEvent
 import kinuvo.protocol.device.*
 import kinuvo.protocol.connection.ConnectParams
 import kinuvo.protocol.connection.ConnectResult
@@ -24,7 +27,6 @@ import kinuvo.protocol.capability.ServerCapabilities
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.*
@@ -88,7 +90,7 @@ val PairingFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     }
                     val access = DeviceAccess(prefs, reader)
                     val owner = ConnectedServer(Notifications(emptyList()), access)
-                    val app = AppViewModel(Servers(prefs, embedded, prefs.credentials), Device("test"), owner, access)
+                    val app = AppViewModel(Servers(prefs, embedded, prefs.credentials, directEmbedded = true), Device("test"), owner, access)
                     val store = ViewModelStore().also { it.put("app", app) }
                     try {
                         app.shareTailcat(true)
@@ -112,22 +114,20 @@ val PairingFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 Dispatchers.setMain(Dispatchers.Unconfined)
                 val prefs = MemoryPreferences()
                 val methods = mutableListOf<String>()
-                val frames = Channel<Frame>(Channel.UNLIMITED)
-                val wire = object : FrameConnection {
-                    override val incoming = frames.receiveAsFlow()
-                    override suspend fun send(frame: Frame) {
-                        val request = frame as Frame.Request
+                val frames = Channel<ServerEvent>(Channel.UNLIMITED)
+                val wire = object : ScriptRuntime(frames) {
+                    override suspend fun handle(request: ScriptRequest) {
                         methods += request.method
                         val payload = when (request.method) {
                             Api.Connect.name -> ProtocolJson.encodeToJsonElement(Api.Connect.result, ConnectResult("token", "Server", capabilities = ServerCapabilities("server"), management = true))
                             DeviceOperations.Paired.name -> ProtocolJson.encodeToJsonElement(DeviceOperations.Paired.result, listOf(PairedDeviceInfo("device", "test", "now", current = true)))
                             else -> ProtocolJson.encodeToJsonElement(DeviceOperations.Revoke.result, Unit)
                         }
-                        frames.send(Frame.Response(request.id, true, payload))
+                        request.complete(Outcome.Ok(payload))
                     }
                     override suspend fun close() { frames.close() }
                 }
-                val servers = Servers(prefs, credentials = prefs.credentials, transport = { wire })
+                val servers = Servers(prefs, credentials = prefs.credentials, sdkTransport = { DirectTransport(wire, "", backgroundScoped = true, dispatcher = Dispatchers.Unconfined) })
                 val server = servers.remember(Server.Remote("local:fake"), "token") as Server.Remote
                 val access = DeviceAccess(prefs, reader)
                 val owner = ConnectedServer(Notifications(emptyList()), access)
@@ -147,16 +147,14 @@ val PairingFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 Dispatchers.setMain(Dispatchers.Unconfined)
                 val prefs = MemoryPreferences()
                 val connects = Channel<ConnectParams>(Channel.UNLIMITED)
-                val frames = Channel<Frame>(Channel.UNLIMITED)
-                val wire = object : FrameConnection {
-                    override val incoming = frames.receiveAsFlow()
-                    override suspend fun send(frame: Frame) {
-                        val request = frame as Frame.Request
+                val frames = Channel<ServerEvent>(Channel.UNLIMITED)
+                val wire = object : ScriptRuntime(frames) {
+                    override suspend fun handle(request: ScriptRequest) {
                         val payload = if (request.method == Api.Connect.name) {
                             connects.send(ProtocolJson.decodeFromJsonElement(Api.Connect.params, request.params))
                             ProtocolJson.encodeToJsonElement(Api.Connect.result, ConnectResult("device-token", "Server", capabilities = ServerCapabilities("server"), management = false))
                         } else ProtocolJson.encodeToJsonElement(DeviceOperations.Revoke.result, Unit)
-                        frames.send(Frame.Response(request.id, true, payload))
+                        request.complete(Outcome.Ok(payload))
                     }
                     override suspend fun close() { frames.close() }
                 }
@@ -169,7 +167,7 @@ val PairingFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     }
                     override suspend fun open(link: String): TailcatForward = error("Not used")
                 }
-                val servers = Servers(prefs, credentials = prefs.credentials, transport = { wire }, tailcat = tunnel)
+                val servers = Servers(prefs, credentials = prefs.credentials, sdkTransport = { DirectTransport(wire, "", backgroundScoped = true, dispatcher = Dispatchers.Unconfined) }, tailcat = tunnel)
                 val access = DeviceAccess(prefs, reader)
                 val owner = ConnectedServer(Notifications(emptyList()), access)
                 val app = AppViewModel(servers, Device("test"), owner, access)

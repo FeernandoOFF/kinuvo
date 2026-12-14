@@ -18,6 +18,7 @@ import kinuvo.app.session.*
 
 import androidx.lifecycle.ViewModelStore
 import kinuvo.protocol.*
+import kinuvo.protocol.runtime.Outcome
 import kinuvo.protocol.agent.*
 import kinuvo.protocol.capability.*
 import kinuvo.protocol.connection.*
@@ -26,7 +27,6 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlin.test.*
@@ -44,11 +44,11 @@ private class ClientCacheTestFixture {
         sessions = mapOf(SessionId("session") to CachedSession(AgentId("agent"), 0, listOf(SessionEntry.UserMessage("hi"), SessionEntry.AssistantMessage("hello", "m1")))),
     )
 
-    suspend fun withApp(transport: suspend (String) -> FrameConnection, block: suspend (AppViewModel, MemoryCache) -> Unit) {
+    suspend fun withApp(transport: suspend (String) -> ScriptRuntime, block: suspend (AppViewModel, MemoryCache) -> Unit) {
         Dispatchers.setMain(Dispatchers.Unconfined)
         val store = ViewModelStore()
         val prefs = MemoryPreferences()
-        val servers = Servers(prefs, credentials = prefs.credentials, transport = transport)
+        val servers = Servers(prefs, credentials = prefs.credentials, sdkTransport = { url -> scriptTransport { transport(url) } })
         servers.select(servers.remember(Server.Remote(url), "token", "home"))
         servers.onboardingComplete = true
         val cache = MemoryCache().apply { snapshots[url] = cached }
@@ -73,14 +73,12 @@ private class ClientCacheTestFixture {
         override suspend fun clear() { onClear(); snapshots.clear() }
     }
 
-    class FakeServer : FrameConnection {
-        private val frames = Channel<Frame>(Channel.UNLIMITED)
-        override val incoming = frames.receiveAsFlow()
+    class FakeServer : ScriptRuntime() {
+
         val reachable = CompletableDeferred<Unit>()
         val catchUpAfter = CompletableDeferred<Int?>()
 
-        override suspend fun send(frame: Frame) {
-            val request = frame as Frame.Request
+        override suspend fun handle(request: ScriptRequest) {
             when (request.method) {
                 Api.Connect.name -> reply(request, Api.Connect, ConnectResult("token", "Home", capabilities = ServerCapabilities("home"), management = false))
                 DeviceOperations.Presence.name -> reply(request, DeviceOperations.Presence, Unit)
@@ -91,12 +89,12 @@ private class ClientCacheTestFixture {
                     reply(request, SessionOperations.Subscribe, Unit)
                 }
                 RoutineOperations.List.name -> reply(request, RoutineOperations.List, emptyList())
-                else -> frames.send(Frame.Response(request.id, false, error = WireError(WireErrorCode.Internal, "Unsupported in test: ${request.method}")))
+                else -> request.complete(Outcome.Failed(WireError(WireErrorCode.Internal, "Unsupported in test: ${request.method}")))
             }
         }
 
-        private suspend fun <P, R> reply(request: Frame.Request, method: RequestType<P, R>, result: R) {
-            frames.send(Frame.Response(request.id, true, ProtocolJson.encodeToJsonElement(method.result, result)))
+        private suspend fun <P, R> reply(request: ScriptRequest, method: RequestType<P, R>, result: R) {
+            request.complete(Outcome.Ok(ProtocolJson.encodeToJsonElement(method.result, result)))
         }
 
         override suspend fun close() { frames.close() }

@@ -11,12 +11,14 @@ import kinuvo.app.connection.*
 import kinuvo.app.device.*
 import kinuvo.client.KinuvoClient
 import kinuvo.protocol.*
+import kinuvo.client.DirectTransport
+import kinuvo.protocol.runtime.Outcome
+import kinuvo.protocol.runtime.ServerEvent
 import kinuvo.protocol.capability.*
 import kinuvo.protocol.connection.*
 import kinuvo.protocol.agent.AgentId
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
 import kotlin.test.*
@@ -25,25 +27,23 @@ val RoutineRepositoryTest by testSuite(testConfig = TestConfig.testScope(false))
     test("failed load can retry and timeout stops loading", testConfig = TestConfig.testScope(true)) {
         with(testScope) {
             Dispatchers.setMain(StandardTestDispatcher(testScheduler))
-            val frames = Channel<Frame>(Channel.UNLIMITED)
+            val frames = Channel<ServerEvent>(Channel.UNLIMITED)
             var failure = true
             var refusal = WireError(WireErrorCode.Forbidden, "This action requires management access", buildJsonObject { put("reason", WireErrorReason.Management) })
             var drop = false
-            val transport = object : FrameConnection {
-                override val incoming = frames.receiveAsFlow()
-                override suspend fun send(frame: Frame) {
-                    val request = frame as Frame.Request
+            val transport = object : ScriptRuntime(frames) {
+                override suspend fun handle(request: ScriptRequest) {
                     if (request.method == Api.Connect.name) {
-                        frames.send(Frame.Response(request.id, true, ProtocolJson.encodeToJsonElement(ConnectResult("token", "Server", capabilities = ServerCapabilities("server"), management = true))))
+                        request.complete(Outcome.Ok(ProtocolJson.encodeToJsonElement(ConnectResult("token", "Server", capabilities = ServerCapabilities("server"), management = true))))
                     } else if (request.method == DeviceOperations.Presence.name) {
-                        frames.send(Frame.Response(request.id, true, buildJsonObject {}))
+                        request.complete(Outcome.Ok(buildJsonObject {}))
                     } else if (!drop) {
-                        frames.send(Frame.Response(request.id, !failure, JsonArray(emptyList()), if (failure) refusal else null))
+                        request.complete(if (failure) Outcome.Failed(refusal) else Outcome.Ok(JsonArray(emptyList())))
                     }
                 }
                 override suspend fun close() { frames.close() }
             }
-            val client = KinuvoClient("local:test", "test", connection = { transport }, dispatcher = StandardTestDispatcher(testScheduler))
+            val client = KinuvoClient("local:test", "test", transport = DirectTransport(transport, "", backgroundScoped = true, dispatcher = StandardTestDispatcher(testScheduler)), dispatcher = StandardTestDispatcher(testScheduler))
             val reader = object : DeviceReader {
                 override val kinds = emptyList<String>()
                 override fun authorize(kind: String, completion: (String?) -> Unit) = completion(null)

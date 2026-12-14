@@ -11,6 +11,8 @@ import de.infix.testBalloon.framework.core.testScope
 
 import kinuvo.app.connection.*
 import kinuvo.protocol.*
+import kinuvo.client.DirectTransport
+import kinuvo.protocol.runtime.Outcome
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.approval.*
 import kinuvo.protocol.capability.ServerCapabilities
@@ -19,30 +21,27 @@ import kinuvo.protocol.push.PushKind
 import kinuvo.protocol.push.PushMessage
 import kinuvo.protocol.session.*
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlin.test.*
 
 private class NotificationActionsTestFixture {
     val prefs = MemoryPreferences()
     val wire = Wire()
-    val servers = Servers(prefs, credentials = prefs.credentials, transport = { wire })
+    val servers = Servers(prefs, credentials = prefs.credentials, sdkTransport = { DirectTransport(wire, "", backgroundScoped = true, dispatcher = Dispatchers.Unconfined) })
     val actions = NotificationActions(servers, Device("phone"), UnconfinedTestDispatcher())
     val reply = PushMessage("", "", AgentId("agent"), SessionId("session"), serverId = "server", kind = PushKind.Reply)
     val approval = reply.copy(kind = PushKind.Approval, approvalId = InteractionId("approval"))
 
     fun remember() = servers.remember(Server.Remote("wss://saved/ws"), "saved-token", "server", "Home")
 
-    class Wire : FrameConnection {
-        val requests = mutableListOf<Frame.Request>()
-        private val frames = Channel<Frame>(Channel.UNLIMITED)
-        override val incoming = frames.receiveAsFlow()
+    class Wire : ScriptRuntime() {
+        val requests = mutableListOf<ScriptRequest>()
+
         var accept = true
         var serverId = "server"
-        override suspend fun send(frame: Frame) {
-            val request = frame as Frame.Request
+        override suspend fun handle(request: ScriptRequest) {
             requests += request
             when (request.method) {
                 Api.Connect.name -> respond(request, Api.Connect, ConnectResult("saved-token", "Home", capabilities = ServerCapabilities(serverId), management = true))
@@ -52,8 +51,8 @@ private class NotificationActionsTestFixture {
                 else -> error("Unexpected method")
             }
         }
-        private suspend fun <P, R> respond(request: Frame.Request, method: RequestType<P, R>, value: R) {
-            frames.send(Frame.Response(request.id, true, ProtocolJson.encodeToJsonElement(method.result, value)))
+        private suspend fun <P, R> respond(request: ScriptRequest, method: RequestType<P, R>, value: R) {
+            request.complete(Outcome.Ok(ProtocolJson.encodeToJsonElement(method.result, value)))
         }
         override suspend fun close() {}
     }
@@ -69,7 +68,7 @@ val NotificationActionsTest by testSuite(testConfig = TestConfig.testScope(false
                     val connect = wire.requests.first { it.method == Api.Connect.name }
                     val params = ProtocolJson.decodeFromJsonElement(Api.Connect.params, connect.params)
                     assertEquals("saved-token", params.token)
-                    assertFalse(params.registerDeviceTools)
+                    assertTrue(wire.toolRegistrations.isEmpty())
                     val send = wire.requests.single { it.method == ChatOperations.Send.name }
                     assertEquals(SendParams(AgentId("agent"), SessionId("session"), "hello"), ProtocolJson.decodeFromJsonElement(ChatOperations.Send.params, send.params))
                     assertNull(servers.current)
@@ -144,10 +143,10 @@ val NotificationActionsTest by testSuite(testConfig = TestConfig.testScope(false
                     val embedded = object : EmbeddedServer {
                         override suspend fun endpoint(): Endpoint {
                             if (slow) delay(30_000)
-                            return Endpoint("local:", "local", connection = { wire })
+                            return Endpoint("local:", "local", transport = { DirectTransport(wire, "", backgroundScoped = true, dispatcher = UnconfinedTestDispatcher(testScheduler)) })
                         }
                     }
-                    val own = Servers(prefs, embedded, prefs.credentials)
+                    val own = Servers(prefs, embedded, prefs.credentials, directEmbedded = true)
                     own.remember(Server.Embedded, "local", "server")
                     val handler = NotificationActions(own, Device("phone"), UnconfinedTestDispatcher(testScheduler))
                     assertTrue(handler.perform(reply, NotificationAction.Reply("hello")))

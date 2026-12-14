@@ -16,16 +16,16 @@ import kinuvo.app.navigation.Route
 import androidx.lifecycle.ViewModelStore
 import kinuvo.client.KinuvoClient
 import kinuvo.protocol.*
+import kinuvo.client.DirectTransport
+import kinuvo.protocol.runtime.Outcome
 import kinuvo.protocol.capability.*
 import kinuvo.protocol.connection.*
 import kinuvo.protocol.device.*
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.session.SessionId
 import kotlinx.coroutines.*
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlin.test.*
@@ -39,7 +39,7 @@ private class PairingManagementTestFixture {
         pendingPairLink.value = null
         val store = ViewModelStore()
         val prefs = MemoryPreferences()
-        val servers = Servers(prefs, embedded, prefs.credentials)
+        val servers = Servers(prefs, embedded, prefs.credentials, directEmbedded = true)
         val notifications = Notifications(emptyList())
         val reader = object : DeviceReader {
             override val kinds = emptyList<String>()
@@ -61,15 +61,13 @@ private class PairingManagementTestFixture {
         }
     }
 
-    class DeviceConnection(private val releaseList: CompletableDeferred<Unit>? = null, private val management: Boolean = true) : FrameConnection {
-        private val frames = Channel<Frame>(Channel.UNLIMITED)
-        override val incoming = frames.receiveAsFlow()
+    class DeviceConnection(private val releaseList: CompletableDeferred<Unit>? = null, private val management: Boolean = true) : ScriptRuntime() {
+
         val listed = CompletableDeferred<Unit>()
         val device = PairedDeviceInfo("test", "test", "2026-10-10T04:00:00Z", current = true)
         var revoked = false
 
-        override suspend fun send(frame: Frame) {
-            val request = frame as Frame.Request
+        override suspend fun handle(request: ScriptRequest) {
             when (request.method) {
                 Api.Connect.name -> respond(request, Api.Connect, ConnectResult("token", "test", capabilities = ServerCapabilities("test"), management = management))
                 DeviceOperations.Presence.name -> respond(request, DeviceOperations.Presence, Unit)
@@ -83,12 +81,12 @@ private class PairingManagementTestFixture {
                     revoked = true
                     respond(request, DeviceOperations.Revoke, Unit)
                 }
-                else -> frames.send(Frame.Response(request.id, false, error = WireError(WireErrorCode.Internal, "Unavailable in this test")))
+                else -> request.complete(Outcome.Failed(WireError(WireErrorCode.Internal, "Unavailable in this test")))
             }
         }
 
-        private suspend fun <P, R> respond(request: Frame.Request, method: RequestType<P, R>, result: R) {
-            frames.send(Frame.Response(request.id, true, ProtocolJson.encodeToJsonElement(method.result, result)))
+        private suspend fun <P, R> respond(request: ScriptRequest, method: RequestType<P, R>, result: R) {
+            request.complete(Outcome.Ok(ProtocolJson.encodeToJsonElement(method.result, result)))
         }
 
         override suspend fun close() { frames.close() }
@@ -120,7 +118,7 @@ val PairingManagementTest by testSuite(testConfig = TestConfig.testScope(false))
                     for (management in listOf(false, true)) {
                         val connection = DeviceConnection(management = management)
                         val embedded = object : EmbeddedServer {
-                            override suspend fun endpoint() = Endpoint("local:test", "token", { connection })
+                            override suspend fun endpoint() = Endpoint("local:test", "token", transport = { DirectTransport(connection, "", backgroundScoped = true) })
                         }
                         withApp(embedded) { app, servers, owner ->
                             assertTrue(app.state.value.onboarding)
@@ -140,7 +138,7 @@ val PairingManagementTest by testSuite(testConfig = TestConfig.testScope(false))
                     for (connecting in listOf(false, true)) {
                         val release = CompletableDeferred<Unit>()
                         val connection = DeviceConnection(release)
-                        val client = KinuvoClient("local:test", "test", connection = { connection })
+                        val client = KinuvoClient("local:test", "test", transport = DirectTransport(connection, "", backgroundScoped = true))
                         client.connect()
                         withApp { app, servers, owner ->
                             val first = servers.remember(Server.Remote("ws://first:8787/ws", name = "Office"), "first-token") as Server.Remote
@@ -183,7 +181,7 @@ val PairingManagementTest by testSuite(testConfig = TestConfig.testScope(false))
             with(it) {
                 withTimeout(10_000) {
                     val connection = DeviceConnection()
-                    val client = KinuvoClient("local:test", "test", connection = { connection })
+                    val client = KinuvoClient("local:test", "test", transport = DirectTransport(connection, "", backgroundScoped = true))
                     client.connect()
                     withApp { app, servers, owner ->
                         val server = servers.remember(Server.Remote("ws://home:8787/ws", name = "Office"), "token", "home") as Server.Remote
