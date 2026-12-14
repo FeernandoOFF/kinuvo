@@ -42,6 +42,9 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import kotlin.test.*
@@ -638,6 +641,34 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertTrue(send.isCancelled)
                     assertFalse(ChatOperations.Send.name in a.calls)
                     assertFalse(ChatOperations.Send.name in b.calls)
+                }
+            }
+        }
+
+        test("initial config refresh does not duplicate a load started after activation", testConfig = TestConfig.testScope(false)) {
+            runTest {
+                Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+                val access = DeviceAccess(MemoryPreferences(), object : DeviceReader {
+                    override val kinds = emptyList<String>()
+                    override fun authorize(kind: String, completion: (String?) -> Unit) = completion(null)
+                    override fun read(requestJson: String, completion: (String) -> Unit) = error("Unused")
+                })
+                val owner = ConnectedServer(Notifications(emptyList()), access)
+                val script = Script("Initial")
+                val client = KinuvoClient("local:test", "test", transport = DirectTransport(script, "", backgroundScoped = true),
+                    dispatcher = StandardTestDispatcher(testScheduler))
+                try {
+                    owner.open(client, "local:test")
+                    client.connect()
+                    owner.activate()
+                    owner.config.load(AgentId("agent")).join()
+                    owner.config.providers.first { it != null }
+                    runCurrent()
+                    assertEquals(1, script.calls.count { it == SkillOperations.List.name })
+                } finally {
+                    val work = owner.scope.coroutineContext.job
+                    owner.close(); client.dispose(); work.join()
+                    Dispatchers.resetMain()
                 }
             }
         }

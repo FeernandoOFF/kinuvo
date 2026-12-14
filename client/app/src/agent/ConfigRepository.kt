@@ -46,11 +46,13 @@ class ConfigRepository(internal val connection: ConnectedServer) : ServerBound {
 
     override fun attach(client: KinuvoClient) {
         clear()
+        var initial = true
         attached = scope.launch {
             launch { client.events(Api.ProvidersChanged).collect { providers.value = offered(it) } }
             launch { client.state.collect { connected.value = it is ConnectionState.Connected } }
             client.refreshes {
-                state.value.keys.forEach(::load)
+                if (!initial) state.value.keys.forEach(::load)
+                initial = false
                 catching { client.call(ProviderOperations.List, Unit) }.onSuccess { providers.value = offered(it) }
             }
         }
