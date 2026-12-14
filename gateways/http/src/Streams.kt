@@ -296,7 +296,7 @@ internal class Streams(private val runtime: OperationRuntime, private val scope:
             }
         }
         return admission.withLock {
-            if (streams.size >= budgets.retainedStreams || streams.values.count { it.credential.value == credential.value } >= budgets.retainedStreamsPerCredential) return null
+            if (streams.size >= budgets.retainedStreams || streams.block { map -> map.values.count { it.credential.value == credential.value } } >= budgets.retainedStreamsPerCredential) return null
             val stream = Stream(ids(), credential, events, runtime, scope, limits) { streams.remove(it.id) }.also { streams[it.id] = it }
             stream.start()
             try {
