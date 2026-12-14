@@ -31,6 +31,8 @@ object StreamEvents {
     const val EventsParameter = "events"
     /** The request header naming the caller's own stream, so per-instance state such as presence binds to that SDK instance. */
     const val StreamHeader = "Kinuvo-Stream"
+    /** On a fresh GET, retires this caller's previous stream and its resources before opening the replacement. */
+    const val ReplaceHeader = "Kinuvo-Replace-Stream"
     /** The request header carrying the caller's own id for a call, so `voice.cancel` can name a running voice request. */
     const val RequestHeader = "Kinuvo-Request"
 }

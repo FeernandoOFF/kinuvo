@@ -330,13 +330,18 @@ class HttpTransport(
         finally { ownerJob = null; owner.unlock() }
     }
 
+    private data class StreamRequest(val views: List<ViewRequest>, val position: StreamPosition?, val events: Set<String>, val previous: String?)
+
     private suspend fun attempt(onEvent: suspend (ServerEvent) -> Unit, onOpened: suspend (StreamOpening) -> Unit, onDeviceCall: suspend (DeviceCall) -> Unit): StreamEnd {
-        val (requests, last, names) = lock.withLock { Triple(views.values.map { it.request }, position, families) }
+        val (requests, last, names, previous) = lock.withLock {
+            StreamRequest(views.values.map { it.request }, position, families, stream.value?.stream)
+        }
         try {
             return http.prepareGet("${root()}/events") {
                 gatewayAuth(baseUrl, credential, browserSession)
                 header(HttpHeaders.Accept, "text/event-stream")
-                last?.let { header(HttpHeaders.LastEventID, it.toString()) }
+                if (last != null) header(HttpHeaders.LastEventID, last.toString())
+                else previous?.let { header(StreamEvents.ReplaceHeader, it) }
                 parameter(StreamEvents.ViewsParameter, ProtocolJson.encodeToString(ListSerializer(ViewRequest.serializer()), requests))
                 parameter(StreamEvents.EventsParameter, ProtocolJson.encodeToString(ListSerializer(String.serializer()), names.toList()))
             }.execute { response ->

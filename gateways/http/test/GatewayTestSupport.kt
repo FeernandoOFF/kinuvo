@@ -78,13 +78,14 @@ internal val Default = AgentId("default")
 internal class Received(val event: String, val data: String, val id: String?)
 
 /** One raw connection to `GET /events` asking for [events], resuming from [last] when set; what it reads lands in [received]. */
-internal class RawStream(scope: CoroutineScope, http: HttpClient, url: String, token: String, events: List<String>, last: String? = null, views: List<ViewRequest> = emptyList()) {
+internal class RawStream(scope: CoroutineScope, http: HttpClient, url: String, token: String, events: List<String>, last: String? = null, views: List<ViewRequest> = emptyList(), replace: String? = null) {
     val received = Channel<Received>(Channel.UNLIMITED)
     val job = scope.launch {
         try {
             http.sse("$url/events", request = {
                 bearerAuth(token)
                 last?.let { header(HttpHeaders.LastEventID, it) }
+                replace?.let { header(StreamEvents.ReplaceHeader, it) }
                 parameter(StreamEvents.EventsParameter, ProtocolJson.encodeToString(ListSerializer(String.serializer()), events))
                 parameter(StreamEvents.ViewsParameter, ProtocolJson.encodeToString(ListSerializer(ViewRequest.serializer()), views))
             }) { incoming.collect { received.send(Received(it.event.orEmpty(), it.data.orEmpty(), it.id)) } }

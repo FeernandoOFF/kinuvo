@@ -19,6 +19,7 @@ import kinuvo.protocol.runtime.ViewUpdate
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -76,6 +77,8 @@ internal class Stream(val id: String, val credential: Credential, val events: Se
     /** The last transport sequence; tests wait on it. */
     val sequence: StateFlow<Long> field = MutableStateFlow(0L)
 
+    init { scope.coroutineContext[Job]!!.invokeOnCompletion { ended(this) } }
+
     fun start() {
         scope.launch {
             runtime.awaitInvalid(credential)
@@ -129,17 +132,10 @@ internal class Stream(val id: String, val credential: Credential, val events: Se
         released = parent.launch { held.detach() }
     }
 
-    /** Whether no connection is attached and the stream is still waiting out its retention. */
-    suspend fun isDetached(): Boolean = lock.withLock { !closed && current == null }
-
-    /** Closes a detached stream and returns once its views, watches, control and voice requests are cleaned up. */
-    suspend fun retire() {
-        if (!isDetached()) return
-        close(null)
-        withContext(NonCancellable) {
-            scope.coroutineContext[Job]?.join()
-            released?.join()
-        }
+    /** Waits for the runtime's watches, control, voice and presence to finish closing. */
+    suspend fun awaitClosed() {
+        scope.coroutineContext[Job]!!.join()
+        released?.join()
     }
 
     /**
@@ -233,7 +229,6 @@ internal class Stream(val id: String, val credential: Credential, val events: Se
             current = null
             release()
         }
-        ended(this)
         scope.cancel()
     }
 }
@@ -246,23 +241,42 @@ internal class Streams(private val runtime: OperationRuntime, private val scope:
 
     operator fun get(id: String): Stream? = streams[id]
 
-    /** Resumes the stream [position] names when it belongs to [credential] and its buffer covers the gap; otherwise opens a new one. */
-    suspend fun attach(credential: Credential, views: List<ViewRequest>, position: StreamPosition?, events: Set<String> = emptySet()): Connection? = admission.withLock {
-        // Events have no revisions to reset from, so asking for other families starts a new stream.
-        if (position != null) streams[position.stream]?.takeIf { it.credential == credential && it.events == events }?.let { existing ->
-            existing.connect(views, position.sequence)?.let { return it }
-            existing.close(null)
+    private val replacing = HashSet<String>()
+
+    /** Resumes [position], or retires only [replace] before a fresh opening; null while replacement cleanup is pending. */
+    suspend fun attach(credential: Credential, views: List<ViewRequest>, position: StreamPosition?, events: Set<String> = emptySet(), replace: String? = null): Connection? {
+        val predecessor = admission.withLock {
+            val previous = position?.stream ?: replace
+            val existing = previous?.let(streams::get)?.takeIf { it.credential == credential }
+            if (existing != null) {
+                if (existing.id in replacing) return null
+                if (position != null && existing.events == events) existing.connect(views, position.sequence)?.let { return it }
+                replacing.add(existing.id)
+            }
+            existing
         }
-        streams.values.filter { it.credential.value == credential.value }.forEach { it.retire() }
-        if (streams.size >= budgets.retainedStreams || streams.values.count { it.credential.value == credential.value } >= budgets.retainedStreamsPerCredential) return null
-        val stream = Stream(ids(), credential, events, runtime, scope, limits) { streams.remove(it.id) }.also { streams[it.id] = it }
-        stream.start()
-        try {
-            stream.connect(views, last = null).also { if (it == null) streams.remove(stream.id, stream) }
-        } catch (e: Throwable) {
-            streams.remove(stream.id, stream)
-            withContext(NonCancellable) { stream.close(null) }
-            throw e
+        if (predecessor != null) {
+            try {
+                val closed = withTimeoutOrNull(limits.replacementTimeout) {
+                    predecessor.close(null)
+                    predecessor.awaitClosed()
+                    true
+                } ?: false
+                if (!closed) return null
+            } finally {
+                withContext(NonCancellable) { admission.withLock { replacing.remove(predecessor.id) } }
+            }
+        }
+        return admission.withLock {
+            if (streams.size >= budgets.retainedStreams || streams.values.count { it.credential.value == credential.value } >= budgets.retainedStreamsPerCredential) return null
+            val stream = Stream(ids(), credential, events, runtime, scope, limits) { streams.remove(it.id) }.also { streams[it.id] = it }
+            stream.start()
+            try {
+                stream.connect(views, last = null).also { if (it == null) streams.remove(stream.id, stream) }
+            } catch (e: Throwable) {
+                withContext(NonCancellable) { stream.close(null) }
+                throw e
+            }
         }
     }
 

@@ -105,7 +105,9 @@ val HttpLifecycleTest by testSuite(testConfig = TestConfig.testScope(true)) {
                 assertTrue(f.requests.receive().url.parameters["events"]!!.contains("devices.changed"))
                 stream = async { f.transport.connect(onEvent = { accepted += it.name }) }
                 body = f.open(resumed = true); runCurrent()
-                assertEquals("s:1", f.requests.receive().headers[HttpHeaders.LastEventID])
+                val resumed = f.requests.receive()
+                assertEquals("s:1", resumed.headers[HttpHeaders.LastEventID])
+                assertNull(resumed.headers[StreamEvents.ReplaceHeader])
                 f.event(body, 2); runCurrent()
                 assertEquals(2, accepted.size)
                 stream.cancelAndJoin()
@@ -181,6 +183,7 @@ val HttpLifecycleTest by testSuite(testConfig = TestConfig.testScope(true)) {
             try {
                 val owner = launch { f.transport.run() }
                 val body = f.open(); runCurrent()
+                assertNull(f.requests.receive().headers[StreamEvents.ReplaceHeader])
                 val lease = f.transport.acquireConnectionLease(); runCurrent()
                 f.transport.setActive(false); runCurrent()
                 assertEquals("s", f.transport.connectedStream.value)
@@ -190,6 +193,9 @@ val HttpLifecycleTest by testSuite(testConfig = TestConfig.testScope(true)) {
                 f.transport.setActive(true); runCurrent()
                 f.open("resumed"); runCurrent()
                 assertEquals(StreamReset.Background, f.transport.opening.value?.reason)
+                val replacement = f.requests.receive()
+                assertNull(replacement.headers[HttpHeaders.LastEventID])
+                assertEquals("s", replacement.headers[StreamEvents.ReplaceHeader])
                 f.transport.dispose()
                 assertTrue(owner.isCompleted)
                 assertFailsWith<IllegalStateException> { f.transport.connect() }

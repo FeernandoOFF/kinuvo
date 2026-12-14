@@ -24,6 +24,16 @@ import io.ktor.server.engine.embeddedServer
 import io.ktor.server.routing.routing
 import kinuvo.client.HttpTransport
 import kinuvo.client.KinuvoClient
+import kinuvo.client.StreamOpening
+import kinuvo.client.StreamReset
+import kinuvo.protocol.computer.ComputerScreen
+import kinuvo.protocol.screen.ScreenControlRequest
+import kinuvo.protocol.screen.ScreenFrame
+import kinuvo.protocol.screen.ScreenFrameAck
+import kinuvo.protocol.screen.ScreenOperations
+import kinuvo.protocol.screen.ScreenRef
+import kinuvo.protocol.screen.ScreenSubscription
+import kinuvo.protocol.screen.ScreenWatch
 import kinuvo.protocol.computer.ComputerRequest
 import kinuvo.protocol.computer.ComputerResult
 import kinuvo.protocol.device.DeviceToolStatus
@@ -108,6 +118,72 @@ val GatewayDevicesTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 a.close(); b.close(); notifications.close()
                 first.dispose(); second.dispose(); background.dispose()
             }
+        }
+    }
+
+    test("background replacement releases all four retained watches and control before rebuilding") {
+        gateway(StreamLimits(retention = 3600.seconds)) {
+            val token = server.pairDevice("viewer")
+            val source = server.client("source", deviceTools = { setOf(DeviceToolKind.Computer) },
+                computer = { ComputerResult(DeviceToolStatus.Ready, screen = ComputerScreen("capture", 10, 10, screenshot = "image")) })
+            within { source.connect() }
+            val ref = ScreenRef("computer", server.auth.devices().single { it.name == "source" }.id)
+            val viewer = transport(token)
+            val observer = stream(token, Api.DevicesChanged.name)
+            val independent = observer.opened().stream
+            val openings = Channel<Pair<StreamOpening, List<ScreenSubscription>>>(Channel.UNLIMITED)
+            val frames = Channel<ScreenFrame>(Channel.UNLIMITED)
+            val owner = scope.launch {
+                viewer.run(onOpened = { opening ->
+                    val screen = viewer.call(ScreenOperations.List, null).single { it.ref == ref }
+                    assertTrue(screen.control.holder == null || screen.control.suspended, "the abandoned stream released active control")
+                    val watches = List(4) { viewer.call(ScreenOperations.Watch, ScreenWatch(ref, thumbnail = it > 0)) }
+                    viewer.call(ScreenOperations.Control, ScreenControlRequest(ref, screen.control.generation, take = true))
+                    openings.send(opening to watches)
+                }, onEvent = { event ->
+                    if (event.name == Api.ScreenFrame.name) frames.send(ProtocolJson.decodeFromJsonElement(ScreenFrame.serializer(), event.payload))
+                })
+            }
+            try {
+                var (opening, watches) = within { openings.receive() }
+                repeat(3) {
+                    val delivered = List(4) { within { frames.receive() } }
+                    assertEquals(watches.map { it.id }.toSet(), delivered.map { it.subscription }.toSet())
+                    assertCode(WireErrorCode.Conflict) { viewer.call(ScreenOperations.Watch, ScreenWatch(ref)) }
+                    val previous = opening.opened.stream
+                    val stale = delivered.first()
+                    viewer.setActive(false)
+                    within { viewer.connectedStream.first { it == null } }
+                    viewer.setActive(true)
+                    val replacement = within { openings.receive() }
+                    opening = replacement.first
+                    watches = replacement.second
+                    assertEquals(StreamReset.Background, opening.reason)
+                    assertTrue(!opening.opened.resumed && opening.opened.stream != previous)
+                    assertEquals(null, gateway.streams[previous], "the old stream was retired before the opening callback")
+                    assertTrue(gateway.streams[independent] != null, "another SDK instance was preserved")
+                    assertCode(WireErrorCode.NotFound) {
+                        viewer.call(ScreenOperations.Ack, ScreenFrameAck(stale.subscription, stale.epoch, stale.sequence))
+                    }
+                }
+            } finally { owner.cancelAndJoin(); viewer.dispose() }
+        }
+    }
+
+    test("stream replacement only retires a stream owned by the same credential") {
+        gateway {
+            val a = server.pairDevice("a")
+            val b = server.pairDevice("b")
+            val original = stream(a)
+            val old = original.opened().stream
+            val foreign = RawStream(scope, http, url, b, emptyList(), replace = old)
+            foreign.opened()
+            assertTrue(gateway.streams[old] != null)
+            assertEquals(null, presence(a, old, true, null), "the foreign replacement left the stream attached")
+            val replacement = RawStream(scope, http, url, a, emptyList(), replace = old)
+            assertTrue(replacement.opened().stream != old)
+            assertEquals(null, gateway.streams[old])
+            assertEquals(WireErrorCode.InvalidParams, presence(a, old, true, null)?.code)
         }
     }
 

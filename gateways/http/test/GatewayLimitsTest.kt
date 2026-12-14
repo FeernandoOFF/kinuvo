@@ -73,10 +73,11 @@ val GatewayLimitsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             assertEquals(first.stream, resumed.stream)
             streams.detach(resumed)
             first.stream.close(null)
+            first.stream.awaitClosed()
             val third = assertNotNull(streams.attach(c, emptyList(), null))
             streams.detach(third)
-            assertNotNull(streams.attach(c, emptyList(), null))
-            assertNull(streams[third.stream.id], "a fresh stream retires the credential's detached one")
+            assertNotNull(streams.attach(c, emptyList(), null, replace = third.stream.id))
+            assertNull(streams[third.stream.id], "an explicit replacement retires the credential's detached stream")
         }
     }
 
