@@ -183,6 +183,62 @@ val LiveCallVoiceChatTest by testSuite(testConfig = TestConfig.testScope(false))
         }
     }
 
+    suspend fun TestScope.detachedEnd(f: Fixture, next: suspend () -> Unit) {
+        val connecting = async { f.open() }
+        val body = f.stream(); connecting.await()
+        f.chat.start(); runCurrent()
+        body.close(); runCurrent()
+        f.chat.end(); runCurrent()
+        assertTrue(f.peer.closed)
+        advanceTimeBy(1_000); runCurrent()
+        next()
+        runCurrent()
+    }
+    val ends = "call ${VoiceOperations.CallEnd.name}"
+
+    test("ending during an HTTP drop ends the retained call once after the same stream resumes", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+            val f = Fixture(this, useHttp = true)
+            try {
+                detachedEnd(f) { f.stream(resumed = true) }
+                assertEquals(1, f.log.count { it == ends })
+                f.stream("other", resumed = false); runCurrent()
+                assertEquals(1, f.log.count { it == ends })
+            } finally { f.close() }
+        }
+    }
+
+    test("ending during an HTTP drop sends nothing when a fresh stream replaces it", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+            val f = Fixture(this, useHttp = true)
+            try {
+                detachedEnd(f) { f.stream("new") }
+                assertEquals(0, f.log.count { it == ends })
+            } finally { f.close() }
+        }
+    }
+
+    test("a call started after the resume is not ended by the stale hang-up", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+            val f = Fixture(this, useHttp = true)
+            try {
+                var body: ByteChannel? = null
+                detachedEnd(f) { body = f.stream(resumed = true) }
+                assertEquals(1, f.log.count { it == ends })
+                f.chat.start(); runCurrent()
+                assertEquals(2, f.offers.size)
+                body!!.close(); runCurrent()
+                advanceTimeBy(1_000); runCurrent()
+                f.stream(resumed = true); runCurrent()
+                assertEquals(1, f.log.count { it == ends })
+                assertNotEquals(VoicePhase.Off, f.chat.state.value.phase)
+            } finally { f.close() }
+        }
+    }
+
     testFixture { LiveCallVoiceChatTestFixture() } asContextForEach {
         test("holds the call and maps server updates", testConfig = TestConfig.testScope(true)) {
             with(it) {

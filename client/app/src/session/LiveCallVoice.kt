@@ -181,7 +181,10 @@ class LiveCallVoiceChat(
                     try { withTimeoutOrNull(END_TIMEOUT_MILLIS) { catching { client.call(VoiceOperations.CallEnd, LiveCallRef(id)) } } }
                     finally { local.close() }
                 }
-            } else local.close()
+            } else {
+                local.close()
+                if (id != null && client != null) endAfterResume(client, id)
+            }
         }
         if (ownsAudio) {
             audio.onInputMuteChanged {}
@@ -191,6 +194,17 @@ class LiveCallVoiceChat(
             ownsAudio = false
         }
         state.value = VoiceChatState(speaker = state.value.speaker, error = error, live = error != null)
+    }
+
+    /** Delivers a hang-up made while the HTTP stream was down only if the same stream resumes; a replacement stream means the Server call is gone. */
+    private fun endAfterResume(client: KinuvoClient, id: String) {
+        val dropped = client.streamOpenings?.value ?: return
+        server.scope.launch {
+            val next = client.streamOpenings?.filterNotNull()?.first { it.generation > dropped.generation } ?: return@launch
+            if (next.opened.stream == dropped.opened.stream && next.opened.resumed) {
+                withTimeoutOrNull(END_TIMEOUT_MILLIS) { catching { client.call(VoiceOperations.CallEnd, LiveCallRef(id)) } }
+            }
+        }
     }
 
     override fun pause() = mute(true, fromSystem = false)
