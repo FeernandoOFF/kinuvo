@@ -6,9 +6,14 @@ to `KinuvoClient`. Each HTTP instance owns its credential, catalog and stream. R
 use `streamOpenings` to re-read family read models and subscribe again after a
 fresh stream or reset. A resumed stream retains its subscriptions and positions.
 `KinuvoClient.watch` exposes catalog views; release each `WatchedView` with `close`
-when its owner leaves. The app owns one growing `sessions.view` per loaded Agent,
-folds pages with `SessionPage.apply`, and uses fixed-cutoff `session.historyRange`
-queries to recover commits older than the subscription window before applying
+when its owner leaves. The app keeps at most 32 fixed-window `sessions.view`
+registrations, prioritizing the selected Agent and recently viewed Agents. Removed
+Agents release their views; other lists and older pages use `sessions.list` queries.
+The Server caps live windows at 200 Sessions and bounds encoded pages below the
+native SSE frame limit, returning `hasMore` when a window is shortened. A summary
+that alone exceeds the page budget carries shortened labels and omits settings;
+`session.get` retains its full details. The app folds live pages with
+`SessionPage.apply` and uses fixed-cutoff `session.historyRange` queries to recover commits older than the subscription window before applying
 buffered live updates. Offline caches store only applied entries and their rewrite
 marker, never active run events or stream credentials.
 

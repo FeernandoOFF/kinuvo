@@ -16,7 +16,7 @@ import kinuvo.server.refusing
 
 internal fun RouteBuilder.sessionRoutes() {
     with(SessionOperations) {
-        bind(List) { server.log.page(it.agentId, it.before?.value, it.limit.coerceIn(1, MAX_PAGE), it.routineId) }
+        bind(List) { server.log.page(it.agentId, it.before?.value, it.limit.coerceIn(1, MAX_PAGE), it.routineId).bounded() }
         bind(Get) { server.log.session(it.agentId, it.sessionId) }
         bind(Subscribe, ordered = true) {
             ensure(caller.subscribes) { SessionError.Invalid("Subscribe with the ${StreamEvents.StreamHeader} header of a connected event stream") }
@@ -46,7 +46,7 @@ internal fun RouteBuilder.sessionRoutes() {
                 val deletions = server.log.onDeleted { agent, _ -> if (agent == params.agentId) onChange() }
                 AutoCloseable { changes.close(); deletions.close() }
             },
-                { server.log.page(params.agentId, null, params.limit.coerceAtLeast(1)) }, SessionPage::diff)
+                { server.log.page(params.agentId, null, params.limit.coerceIn(1, MAX_PAGE)).bounded() }, SessionPage::diff)
         }
     }
     with(ChatOperations) {

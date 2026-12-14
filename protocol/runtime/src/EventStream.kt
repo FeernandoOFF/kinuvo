@@ -7,6 +7,9 @@ import kotlinx.serialization.json.JsonObject
 
 /** The SSE event names of an SDK instance's event stream (ADR 0053). */
 object StreamEvents {
+    const val MaxViews = 32
+    const val MaxFrameBytes = 15 * 1024 * 1024
+
     /** Opens every connection: a [StreamOpened]. */
     const val Opened = "kinuvo:stream"
     /** A [ViewEvent] carrying a snapshot; it replaces the view, so after the first one it is a reset. */

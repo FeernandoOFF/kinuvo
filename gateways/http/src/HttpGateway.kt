@@ -70,7 +70,7 @@ import kotlinx.serialization.json.JsonObject
  * after its connection drops, and sends a comment every [heartbeat] so a dead connection is noticed. Its buffered screen frames
  * and statuses hold at most [screenBytes] UTF-8 bytes. Replacement cleanup waits at most [replacementTimeout] before refusing the opening.
  */
-data class StreamLimits(val buffer: Int = 256, val retention: Duration = 60.seconds, val heartbeat: Duration = 15.seconds, val views: Int = 32,
+data class StreamLimits(val buffer: Int = 256, val retention: Duration = 60.seconds, val heartbeat: Duration = 15.seconds, val views: Int = StreamEvents.MaxViews,
     val screenBytes: Long = 8L * 1024 * 1024, val replacementTimeout: Duration = 5.seconds) {
     init { require(buffer > 0 && views > 0 && screenBytes > 0 && replacementTimeout.isPositive() && replacementTimeout.isFinite()) }
 }

@@ -30,6 +30,7 @@ import kinuvo.protocol.capability.ServerCapabilities
 import kinuvo.protocol.capability.ServerFeature
 import kinuvo.protocol.connection.*
 import kinuvo.protocol.operation.Capability
+import kinuvo.protocol.runtime.StreamEvents
 import kinuvo.protocol.runtime.StreamOpened
 import kinuvo.protocol.runtime.ViewEvent
 import kinuvo.protocol.runtime.ViewRequest
@@ -55,6 +56,8 @@ private class SessionRecoveryFixture(val scope: TestScope, backgroundScoped: Boo
     var bootstrapGate: CompletableDeferred<Unit>? = null
     var getGate: CompletableDeferred<Unit>? = null
     var gets = 0
+    val listRequests = mutableListOf<SessionsParams>()
+    var listPage = SessionPage(emptyList(), false)
     var rangeSize = 2
     var views = false
     var body: ByteChannel? = null
@@ -72,13 +75,15 @@ private class SessionRecoveryFixture(val scope: TestScope, backgroundScoped: Boo
                 if (name == "events") {
                     val body = ByteChannel(autoFlush = true)
                     val registered = request.url.parameters["views"]?.let { ProtocolJson.decodeFromString(ListSerializer(ViewRequest.serializer()), it) }.orEmpty()
+                    assertTrue(registered.size <= StreamEvents.MaxViews)
                     bodies.send(body to registered)
                     respond(body, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "text/event-stream"))
                 } else if (name == "device") {
                     bootstrapGate?.await()
                     respond(ProtocolJson.encodeToString(BootstrapResult.serializer(), BootstrapResult("token", description)))
                 } else if (name == SessionOperations.List.name) {
-                    respond(ProtocolJson.encodeToString(SessionPage.serializer(), SessionPage(emptyList(), false)))
+                    listRequests += ProtocolJson.decodeFromString(SessionsParams.serializer(), request.body.toByteArray().decodeToString())
+                    respond(ProtocolJson.encodeToString(SessionPage.serializer(), listPage))
                 } else if (name == SessionOperations.Subscribe.name) {
                     subscriptions += ProtocolJson.decodeFromString(SessionOperations.Subscribe.params, request.body.toByteArray().decodeToString())
                     respond("{}")
@@ -275,19 +280,62 @@ val SessionRecoveryTest by testSuite(testConfig = TestConfig.testScope(true)) {
         }
     }
 
-    test("growing a page releases its prior view and keeps favorites and counts") {
+    test("older pages use bounded queries and live deltas retain loaded pages") {
         recovery(testScope) {
             views = true; start()
             repository.loadSessions(agent).join()
             val first = open().single()
-            page(first, SessionPage(listOf(SessionInfo(session, agent, "Chat")), true))
+            val info = SessionInfo(session, agent, "Chat", createdAt = 3)
+            val initial = SessionPage(listOf(info), true)
+            page(first, initial)
+            val older = info.copy(id = SessionId("older"), title = "Older", createdAt = 2)
+            listPage = SessionPage(listOf(older), true)
             repository.loadSessions(agent, more = true).join()
-            val second = open().single()
-            assertNotEquals(first.id, second.id)
-            assertEquals(60, ProtocolJson.decodeFromJsonElement(SessionListParams.serializer(), second.params).limit)
-            assertEquals(30, ProtocolJson.decodeFromJsonElement(SessionListParams.serializer(), first.params).limit)
+            assertEquals(session, listRequests.single().before)
+            assertEquals(30, listRequests.single().limit)
+            val favorite = info.copy(favorite = true)
+            val next = SessionPage(listOf(favorite), true, favorites = listOf(favorite), settledCount = 7)
+            page(first, next, 1, 2, ProtocolJson.encodeToJsonElement(ListSerializer(SessionPageChange.serializer()), initial.diff(next)!!))
+            val list = repository.state.value.lists.getValue(agent)
+            assertEquals(listOf(favorite, older), list.sessions)
+            assertEquals(older.id, list.nextBefore)
+            assertEquals(7, list.settledCount)
+            assertEquals(first.id, reset(resumed = true).single().id)
         }
     }
+
+    test("more than 32 Agents connect and selection replaces the least recently used view") {
+        recovery(testScope) {
+            views = true; start()
+            val agents = (0 until 40).map { AgentId("agent-$it") }
+            repository.retainAgents(agents.toSet())
+            val registered = mutableListOf<ViewRequest>()
+            for (agent in agents.take(StreamEvents.MaxViews)) {
+                repository.loadSessions(agent).join()
+                registered.clear()
+                registered += open()
+            }
+            for (agent in agents.drop(StreamEvents.MaxViews)) repository.loadSessions(agent).join()
+            assertEquals(8, listRequests.size)
+            assertEquals(StreamEvents.MaxViews, reset(resumed = true).size)
+            repository.showAgent(agents.last())
+            val selected = open()
+            fun List<ViewRequest>.agents() = map { ProtocolJson.decodeFromJsonElement(SessionListParams.serializer(), it.params).agentId }
+            assertEquals(StreamEvents.MaxViews, selected.size)
+            assertTrue(agents.last() in selected.agents())
+            assertFalse(agents[StreamEvents.MaxViews - 1] in selected.agents())
+            repository.showAgent(agents[0])
+            testScope.runCurrent()
+            repository.showAgent(agents[StreamEvents.MaxViews - 1])
+            val switched = open()
+            assertTrue(agents[0] in switched.agents())
+            assertTrue(agents[StreamEvents.MaxViews - 1] in switched.agents())
+            repository.retainAgents(setOf(agents[0]))
+            assertEquals(listOf(agents[0]), open().agents())
+            assertTrue(repository.state.value.lists.keys.all { it == agents[0] })
+        }
+    }
+
     test("reset during connect invalidates the first opening and subscribes the replacement") {
         recovery(testScope) {
             owner.open(client, "https://test")
@@ -335,6 +383,31 @@ val SessionRecoveryTest by testSuite(testConfig = TestConfig.testScope(true)) {
             assertEquals(1, reads)
             reset()
             assertEquals(2, reads)
+            collector.cancelAndJoin()
+        }
+    }
+
+    test("resume preserves an unfinished reset refresh while a new reset replaces it") {
+        recovery(testScope) {
+            start()
+            var starts = 0
+            var completed = 0
+            var gate = CompletableDeferred<Unit>()
+            val collector = testScope.launch { client.refreshes { starts++; gate.await(); completed++ } }
+            testScope.runCurrent()
+            gate.complete(Unit); testScope.runCurrent()
+            gate = CompletableDeferred()
+            reset()
+            assertEquals(2, starts)
+            reset(resumed = true)
+            gate.complete(Unit); testScope.runCurrent()
+            assertEquals(2, completed)
+            gate = CompletableDeferred()
+            reset()
+            reset()
+            assertEquals(4, starts)
+            gate.complete(Unit); testScope.runCurrent()
+            assertEquals(3, completed)
             collector.cancelAndJoin()
         }
     }
@@ -396,7 +469,7 @@ val SessionRecoveryTest by testSuite(testConfig = TestConfig.testScope(true)) {
         }
     }
 
-    test("real direct views grow beyond a single query page", testConfig = TestConfig.testScope(false)) {
+    test("real direct views stay bounded while queries load more than 200 Sessions", testConfig = TestConfig.testScope(false)) {
         runBlocking {
             Executors.newSingleThreadExecutor().asCoroutineDispatcher().use { main ->
                 Dispatchers.setMain(main)

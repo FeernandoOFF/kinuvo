@@ -21,6 +21,7 @@ import kinuvo.protocol.capability.supports
 import kinuvo.protocol.execution.*
 import kinuvo.protocol.routine.*
 import kinuvo.protocol.session.*
+import kinuvo.protocol.runtime.StreamEvents
 import kinuvo.protocol.skill.*
 import kinuvo.protocol.surface.*
 import kotlin.time.Clock
@@ -113,7 +114,12 @@ class SessionRepository(private val notifications: Notifications, internal val c
     private var viewing: SessionId? = null
     private val views = mutableMapOf<AgentId, WatchedView<SessionPage>>()
     private val viewJobs = mutableMapOf<AgentId, Job>()
-    private val viewLimits = mutableMapOf<AgentId, Int>()
+    private var viewWrites = Mutex()
+    private val recentAgents = mutableListOf<AgentId>()
+    private var selectedAgent: AgentId? = null
+    private var agents: Set<AgentId>? = null
+    private val livePages = mutableMapOf<AgentId, SessionPage>()
+    private val pagedAgents = mutableSetOf<AgentId>()
     private val recoveries = mutableMapOf<SessionId, Job>()
     private val buffered = mutableMapOf<SessionId, MutableList<SessionUpdate>>()
     private val subscribeAgain = mutableSetOf<SessionId>()
@@ -281,11 +287,8 @@ class SessionRepository(private val notifications: Notifications, internal val c
     fun loadSessions(agentId: AgentId, more: Boolean = false): Job = scope.launch {
         val client = client ?: return@launch
         val list = state.value.lists[agentId] ?: SessionList()
-        if (client.servesView(SessionOperations.Sessions.name)) {
-            if (more && !list.hasMore) return@launch
-            watchSessions(client, agentId, more)
-            return@launch
-        }
+        if (agents?.contains(agentId) == false) return@launch
+        if (!more && client.servesView(SessionOperations.Sessions.name) && watchSessions(client, agentId)) return@launch
         if ((more && !list.hasMore) || !loadingLists.add(agentId)) return@launch
         listChanges[agentId] = mutableMapOf()
         try {
@@ -295,6 +298,8 @@ class SessionRepository(private val notifications: Notifications, internal val c
             val staleCount = revision != countRevisions[agentId]
             val changes = listChanges.remove(agentId).orEmpty()
             (page.sessions + page.favorites).filterNot { it.id in changes }.forEach { recordStatus(it, fromPage = true) }
+            if (agents?.contains(agentId) == false) return@launch
+            if (more) pagedAgents += agentId else pagedAgents -= agentId
             val loaded = if (more) state.value.lists[agentId]?.sessions.orEmpty() + page.sessions else page.favorites + page.sessions
             val sessions = (loaded.filterNot { it.id in changes } + changes.values.filter { it.inChats }).distinctBy { it.id.value }.sortedWith(SessionOrder)
             val nextBefore = page.sessions.lastOrNull()?.id.takeIf { page.hasMore }
@@ -313,34 +318,72 @@ class SessionRepository(private val notifications: Notifications, internal val c
             if (connection.isCurrent()) {
                 listChanges -= agentId
                 loadingLists -= agentId
-                if (client.servesView(SessionOperations.Sessions.name) && agentId !in views) loadSessions(agentId)
+                if (!more && client.servesView(SessionOperations.Sessions.name)) watchSessions(client, agentId)
             }
         }
     }
 
-    private suspend fun watchSessions(client: KinuvoClient, agent: AgentId, more: Boolean) {
-        if (!more && agent in views) return
-        if (!loadingLists.add(agent)) return
-        try {
-            val limit = (viewLimits[agent] ?: maxOf(30, state.value.lists[agent]?.sessions?.size ?: 0)) + if (more) 30 else 0
-            viewJobs.remove(agent)?.cancel()
-            views.remove(agent)?.close()
-            val view = client.watch(SessionOperations.Sessions, SessionListParams(agent, limit), SessionPage::apply)
-            currentCoroutineContext().ensureActive()
-            views[agent] = view
-            viewLimits[agent] = limit
-            viewJobs[agent] = scope.launch {
-                view.state.collect { page ->
-                    if (page == null) return@collect
-                    val sessions = (page.favorites + page.sessions).distinctBy { it.id }.sortedWith(SessionOrder)
-                    sessions.forEach { recordStatus(it, fromPage = true) }
-                    state.update { state -> state.copy(lists = state.lists + (agent to SessionList(
-                        sessions, page.hasMore, page.sessions.lastOrNull()?.id.takeIf { page.hasMore },
+    internal fun retainAgents(ids: Set<AgentId>) {
+        agents = ids
+        recentAgents.retainAll(ids)
+        if (selectedAgent !in ids) selectedAgent = null
+        state.update { it.copy(lists = it.lists.filterKeys { id -> id in ids }) }
+        scope.launch {
+            viewWrites.withLock { views.keys.filter { agents?.contains(it) == false }.forEach { releaseView(it) } }
+        }
+    }
+
+    internal fun showAgent(agent: AgentId) {
+        selectedAgent = agent
+        recentAgents.remove(agent)
+        recentAgents += agent
+        scope.launch {
+            val client = client ?: return@launch
+            if (client.servesView(SessionOperations.Sessions.name)) watchSessions(client, agent)
+            else if (agent !in state.value.lists) loadSessions(agent)
+        }
+    }
+
+    private suspend fun releaseView(agent: AgentId) {
+        viewJobs.remove(agent)?.cancel()
+        livePages -= agent
+        views.remove(agent)?.close()
+    }
+
+    private suspend fun watchSessions(client: KinuvoClient, agent: AgentId): Boolean = viewWrites.withLock {
+        if (agents?.contains(agent) == false) return@withLock false
+        if (agent in views) return@withLock true
+        if (views.size >= StreamEvents.MaxViews) {
+            if (agent != selectedAgent) return@withLock false
+            val oldest = views.keys.filter { it != selectedAgent }.minBy { recentAgents.indexOf(it) }
+            releaseView(oldest)
+        }
+        val view = client.watch(SessionOperations.Sessions, SessionListParams(agent), SessionPage::apply)
+        views[agent] = view
+        if (agent !in recentAgents) recentAgents.add(0, agent)
+        viewJobs[agent] = scope.launch {
+            view.state.collect { page ->
+                if (page == null) return@collect
+                val previous = livePages.put(agent, page)
+                val live = (page.favorites + page.sessions).distinctBy { it.id }
+                live.forEach { recordStatus(it, fromPage = true) }
+                state.update { state ->
+                    val list = state.lists[agent]
+                    val paged = agent in pagedAgents
+                    val replaced = previous?.let { it.sessions + it.favorites }.orEmpty().map { it.id }.toSet()
+                    val older = if (paged) list?.sessions.orEmpty().filter { info ->
+                        info.id !in replaced || page.hasMore && page.sessions.lastOrNull()?.let { SessionOrder.compare(info, it) > 0 } == true
+                    } else emptyList()
+                    val sessions = (live + older).distinctBy { it.id }.sortedWith(SessionOrder)
+                    state.copy(lists = state.lists + (agent to SessionList(
+                        sessions, if (paged) list?.hasMore == true else page.hasMore,
+                        if (paged) list?.nextBefore else page.sessions.lastOrNull()?.id.takeIf { page.hasMore },
                         if (serverInbox) page.settledCount else sessions.localSettledCount(state.settled),
-                    ))) }
+                    )))
                 }
             }
-        } finally { if (connection.isCurrent()) loadingLists -= agent }
+        }
+        true
     }
 
     fun loadSkills(agentId: AgentId) = scope.launch {
@@ -530,7 +573,7 @@ class SessionRepository(private val notifications: Notifications, internal val c
         // A Routine's Sessions join the chats once they have something for the user; its finished runs are announced as Routine runs.
         listChanges[info.agentId]?.set(info.id, info)
         state.update { s ->
-            if (info.agentId in views) return@update s
+            if (info.agentId in views && info.agentId !in pagedAgents) return@update s
             val list = s.lists[info.agentId] ?: return@update s
             val others = list.sessions.filter { it.id != info.id }
             val sessions = if (!info.inChats) others
@@ -678,7 +721,12 @@ class SessionRepository(private val notifications: Notifications, internal val c
         viewJobs.clear()
         val released = views.values.toList()
         views.clear()
-        viewLimits.clear()
+        viewWrites = Mutex()
+        recentAgents.clear()
+        selectedAgent = null
+        agents = null
+        livePages.clear()
+        pagedAgents.clear()
         scope.launch(start = CoroutineStart.UNDISPATCHED) { withContext(NonCancellable) { released.forEach { it.close() } } }
         viewing = null
         statuses.clear()
