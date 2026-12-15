@@ -1,10 +1,12 @@
 package kinuvo.protocol
 
 import kinuvo.protocol.session.SessionEntryModule
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.SetSerializer
+import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -59,9 +61,16 @@ object ProtocolVersion {
 
 /** A set of enum values that drops the ones this build doesn't know, so a newer peer's additions don't fail the message. */
 open class KnownEnumSet<E : Enum<E>>(element: KSerializer<E>) : JsonTransformingSerializer<Set<E>>(SetSerializer(element)) {
+    /** Named so payload descriptors can tell its elements tolerate unknown values. */
+    @OptIn(ExperimentalSerializationApi::class)
+    override val descriptor: SerialDescriptor = SerialDescriptor(SERIAL_NAME, SetSerializer(element).descriptor)
     private val names = (0 until element.descriptor.elementsCount).map(element.descriptor::getElementName).toSet()
     override fun transformDeserialize(element: JsonElement) =
         if (element is JsonArray) JsonArray(element.filter { (it as? JsonPrimitive)?.contentOrNull in names }) else element
+
+    companion object {
+        const val SERIAL_NAME = "kinuvo.protocol.KnownEnumSet"
+    }
 }
 
 /** Requests a Device may have unanswered on one connection; the Server drops a connection that sends more. */
