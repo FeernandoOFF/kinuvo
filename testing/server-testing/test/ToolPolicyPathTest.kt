@@ -10,6 +10,7 @@ import app.cash.turbine.ReceiveTurbine
 import app.cash.turbine.test
 import kinuvo.testing.harness.awaitCondition
 import kinuvo.client.KinuvoClient
+import kinuvo.harness.HarnessToolCall
 import kinuvo.protocol.approval.ApprovalDecision
 import kinuvo.protocol.session.SubscribeParams
 import kinuvo.protocol.approval.DenyRules
@@ -30,6 +31,9 @@ import kinuvo.protocol.approval.approval
 import kinuvo.protocol.session.SessionId
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.session.ToolCallId
+import kinuvo.server.Policy
+import kinuvo.server.Tolerance
+import kinuvo.server.Verdict
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.filter
@@ -41,6 +45,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
@@ -63,6 +68,16 @@ private class ToolPolicyPathTestFixture {
 }
 
 val ToolPolicyPathTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    test("a git push Deny rule blocks Rscript inline commands") {
+        TestServer.start().use { server ->
+            val agent = server.harness.store.agents().single()
+            server.harness.trustRules.update(agent.id) { it.copy(deny = DenyRules(shell = listOf("git push *"))) }
+            assertIs<Verdict.Block>(Policy(agent, server.harness.trustRules, Tolerance.Full).decide(
+                HarnessToolCall("Run", """Rscript -e 'system("git push origin main")'"""),
+            ))
+        }
+    }
+
     testFixture { ToolPolicyPathTestFixture() } asContextForEach {
         test("an approval is asked answered and committed for chat and mcp app calls alike", testConfig = TestConfig.testScope(true)) {
             with(it) {

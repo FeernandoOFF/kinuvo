@@ -16,7 +16,7 @@ import java.io.IOException
 
 class AcpExecutionFactory(private val sources: Sources, private val probeTimeoutMillis: Long = 15_000, private val launcher: AcpLauncher = DefaultAcpLauncher,
     private val persistAttachment: suspend (ExecutionState, AttachmentData) -> Attachment = { _, _ -> error("Output attachment persistence is unavailable") },
-    private val policy: HarnessPolicy = HarnessPolicy.Ask,
+    private val policy: HarnessPolicy,
 ) : ExecutionFactory {
     override fun locate(binary: String) = locateOnPath(binary)
 
@@ -150,14 +150,14 @@ class AcpExecutionFactory(private val sources: Sources, private val probeTimeout
         })
         fun choose(option: PermissionOption?) = option?.let { buildJsonObject { put("optionId", it.optionId.toString()) } } ?: JsonNull
         val active = state.snapshot().phase in setOf(ExecutionPhase.Running, ExecutionPhase.RequiresAction)
-        val verdict = kind?.let { policy.decide(registration, state.sessionId, it, harnessCall(raw.jsonObject, prompt, reported(raw.jsonObject, reducer))) } ?: HarnessVerdict.Ask
+        val verdict = policy.decide(registration, state.sessionId, kind ?: RunKind.Chat(), harnessCall(raw.jsonObject, prompt, reported(raw.jsonObject, reducer)))
         val allow = request.options.firstOrNull { it.kind == PermissionOptionKind.AllowOnce }
         val answer = when {
             verdict is HarnessVerdict.Deny -> {
                 state.boundSink().commit(listOf(SessionEntry.Notice("harness-call-denied:${sources.ids.next()}", "harness_call_denied", "Refused a tool call: ${verdict.reason}")))
                 choose(request.options.firstOrNull { it.kind == PermissionOptionKind.RejectOnce })
             }
-            verdict == HarnessVerdict.Allow && allow != null && active -> choose(allow)
+            verdict == HarnessVerdict.Allow && allow != null && active && kind != null -> choose(allow)
             else -> requests.ask(prompt)
         }
         return ProtocolJson.decodeFromJsonElement(RequestPermissionResponse.serializer(), prompt.encodeAnswer(answer))

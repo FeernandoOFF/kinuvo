@@ -389,7 +389,7 @@ internal object ShellRisk {
     private val GIT_VALUED = setOf("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env", "--super-prefix")
     private val GIT_FLAGS = setOf("-P", "-p", "--paginate", "--no-pager", "--bare", "--no-optional-locks", "--no-replace-objects",
         "--literal-pathspecs", "--glob-pathspecs", "--noglob-pathspecs", "--icase-pathspecs", "--no-lazy-fetch", "--no-advice")
-    private val INTERPRETERS = setOf("python", "python3", "node", "ruby", "perl", "php", "deno", "bun", "osascript", "lua", "Rscript")
+    private val INTERPRETERS = setOf("python", "python3", "node", "ruby", "perl", "php", "deno", "bun", "osascript", "lua", "rscript")
     private val AWK = setOf("awk", "gawk", "mawk", "nawk")
     private val XARGS_VALUES = setOf(
         "-n", "-L", "-P", "-s", "-d", "-E", "-I", "-a", "--max-args", "--max-lines", "--max-procs", "--max-chars", "--delimiter",

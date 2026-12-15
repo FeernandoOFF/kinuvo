@@ -35,6 +35,15 @@ val ShellCommandTest by testSuite(testConfig = TestConfig.testScope(false)) {
             }
         }
 
+        test("Rscript inline code can't be checked against Deny rules") {
+            with(it) {
+                val command = ShellCommand.parse("""Rscript -e 'system("git push origin main")'""")
+                val action = command.assess(roots).actions.single()
+                assertEquals(Risk.High, action.risk)
+                assertFalse(action.trustable)
+            }
+        }
+
         test("parses quotes operators and redirects") {
             with(it) {
                 val c = ShellCommand.parse("""FOO=1 grep -r "a b" 'c;d' src 2>&1 | wc -l && echo done > out.txt; ls""")
