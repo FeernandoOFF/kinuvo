@@ -19,9 +19,9 @@ fun privateNetworkHost(value: String): Boolean {
 /** Checks [url] is a Server address; cleartext ones must be local or private unless [allowCleartext]. */
 fun requireSecureTransport(url: String, allowCleartext: Boolean = false) {
     val scheme = url.substringBefore("://")
-    require(scheme in setOf("ws", "wss")) { "Use a WebSocket Server URL" }
+    require(scheme in setOf("http", "https")) { "Use an HTTP(S) Server base URL" }
     val authority = url.substringAfter("://").substringBefore('/')
     require(authority.isNotBlank() && authority.none { it in "@?#\\" || it.isWhitespace() }) { "Invalid Server address" }
     val host = if (authority.startsWith('[')) authority.substringBefore(']') + "]" else authority.substringBefore(':')
-    require(scheme == "wss" || allowCleartext || privateNetworkHost(host)) { "Public Servers require HTTPS/WSS" }
+    require(scheme == "https" || allowCleartext || privateNetworkHost(host)) { "Public Servers require HTTPS" }
 }

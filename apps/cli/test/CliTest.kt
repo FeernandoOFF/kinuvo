@@ -45,7 +45,7 @@ val CliTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val port = server.start("127.0.0.1", 0, schedule = false)
                 val access = object : ServerAccess {
                     override suspend fun <T> use(block: suspend (KinuvoClient) -> T): T {
-                        val client = KinuvoClient("ws://127.0.0.1:$port/ws", "cli", server.auth.sessionToken(), timeZone = "UTC")
+                        val client = KinuvoClient("http://127.0.0.1:$port", "cli", server.auth.sessionToken(), timeZone = "UTC")
                         client.connect()
                         return try { block(client) } finally { client.close() }
                     }
@@ -86,7 +86,7 @@ val CliTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertContains(pair, "/#pair=")
                     assertContains(pair, "kinuvo://pair?tailcat=kinuvo1%3A")
                     server.auth.tailcat(null)
-                    val phone = KinuvoClient("ws://127.0.0.1:$port/ws", "phone", pairingCode = server.auth.currentPairingCode())
+                    val phone = KinuvoClient("http://127.0.0.1:$port", "phone", pairingCode = server.auth.currentPairingCode())
                     try {
                         phone.connect()
                         assertContains(kinuvo("devices"), "phone")

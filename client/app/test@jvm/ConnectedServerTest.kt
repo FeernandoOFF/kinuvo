@@ -718,7 +718,7 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                             }
                         }
                         val prefs = MemoryPreferences()
-                        val servers = Servers(prefs, embedded, prefs.credentials, directEmbedded = true)
+                        val servers = Servers(prefs, embedded, prefs.credentials)
                         val store = store()
                         val app = AppViewModel(servers, Device("test"), owner, access)
                         store.put("app", app)

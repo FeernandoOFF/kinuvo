@@ -6,7 +6,7 @@ import kinuvo.client.KinuvoClient
 import kinuvo.client.SharedTailcatForwarder
 import kinuvo.client.TailcatForwarder
 import kinuvo.client.UnsupportedTailcatForwarder
-import kinuvo.client.tailcatConnection
+import kinuvo.client.tailcatHttpTransport
 import kinuvo.protocol.device.Links
 import kinuvo.protocol.device.TailcatPayload
 import kotlinx.serialization.SerializationException
@@ -53,7 +53,7 @@ class RemoteExecutionFactory(
         val link = link(id)
         val secret = if (link.url.startsWith(TUNNEL_KEY_PREFIX)) requireNotNull(tunnel(id)) { "Tailcat link missing; link the Server again" } else null
         val client = KinuvoClient(link.url, "Kinuvo Server link", token = link.token, allowCleartext = true,
-            connection = secret?.let { { tailcatConnection(it, forwards) } })
+            transport = secret?.let { tailcatHttpTransport(it, forwards, link.token) })
         try {
             val result = withTimeout(15_000) { client.connect() }
             require(result.capabilities.serverId != serverId) { "A Server cannot link to itself" }

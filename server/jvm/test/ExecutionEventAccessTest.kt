@@ -29,10 +29,10 @@ val ExecutionEventAccessTest by testSuite(testConfig = TestConfig.testScope(fals
                 var device: KinuvoClient? = null
                 try {
                     val port = server.start("127.0.0.1", 0, schedule = false)
-                    val admin = KinuvoClient("ws://127.0.0.1:$port/ws", "manager", pairingCode = server.auth.pairing(false, true)!!.code)
+                    val admin = KinuvoClient("http://127.0.0.1:$port", "manager", pairingCode = server.auth.pairing(false, true)!!.code)
                     manager = admin
                     admin.connect()
-                    val restricted = KinuvoClient("ws://127.0.0.1:$port/ws", "device", pairingCode = server.auth.pairing(false, false)!!.code)
+                    val restricted = KinuvoClient("http://127.0.0.1:$port", "device", pairingCode = server.auth.pairing(false, false)!!.code)
                     device = restricted
                     restricted.connect()
                     assertFails { restricted.call(ExecutionOperations.Catalog, Unit) }

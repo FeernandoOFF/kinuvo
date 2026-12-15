@@ -34,7 +34,7 @@ private class NotificationActionsTestFixture {
     val reply = PushMessage("", "", AgentId("agent"), SessionId("session"), serverId = "server", kind = PushKind.Reply)
     val approval = reply.copy(kind = PushKind.Approval, approvalId = InteractionId("approval"))
 
-    fun remember() = servers.remember(Server.Remote("wss://saved/ws"), "saved-token", "server", "Home")
+    fun remember() = servers.remember(Server.Remote("https://saved"), "saved-token", "server", "Home")
 
     class Wire : ScriptRuntime() {
         val requests = mutableListOf<ScriptRequest>()
@@ -146,7 +146,7 @@ val NotificationActionsTest by testSuite(testConfig = TestConfig.testScope(false
                             return Endpoint("local:", "local", transport = { DirectTransport(wire, "", backgroundScoped = true, dispatcher = UnconfinedTestDispatcher(testScheduler)) })
                         }
                     }
-                    val own = Servers(prefs, embedded, prefs.credentials, directEmbedded = true)
+                    val own = Servers(prefs, embedded, prefs.credentials)
                     own.remember(Server.Embedded, "local", "server")
                     val handler = NotificationActions(own, Device("phone"), UnconfinedTestDispatcher(testScheduler))
                     assertTrue(handler.perform(reply, NotificationAction.Reply("hello")))

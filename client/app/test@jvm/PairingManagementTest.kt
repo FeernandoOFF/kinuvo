@@ -39,7 +39,7 @@ private class PairingManagementTestFixture {
         pendingPairLink.value = null
         val store = ViewModelStore()
         val prefs = MemoryPreferences()
-        val servers = Servers(prefs, embedded, prefs.credentials, directEmbedded = true)
+        val servers = Servers(prefs, embedded, prefs.credentials)
         val notifications = Notifications(emptyList())
         val reader = object : DeviceReader {
             override val kinds = emptyList<String>()
@@ -100,7 +100,7 @@ val PairingManagementTest by testSuite(testConfig = TestConfig.testScope(false))
                 withTimeout(5_000) {
                     val port = java.net.ServerSocket(0).use { it.localPort }
                     withApp { app, servers, owner ->
-                        val url = "ws://127.0.0.1:$port/ws"
+                        val url = "http://127.0.0.1:$port"
                         servers.remember(Server.Remote(url), "browser-session")
                         val link = PairLink("http://127.0.0.1:$port", "a".repeat(64))
                         app.openPairLink(link)
@@ -141,8 +141,8 @@ val PairingManagementTest by testSuite(testConfig = TestConfig.testScope(false))
                         val client = KinuvoClient("local:test", "test", transport = DirectTransport(connection, "", backgroundScoped = true))
                         client.connect()
                         withApp { app, servers, owner ->
-                            val first = servers.remember(Server.Remote("ws://first:8787/ws", name = "Office"), "first-token") as Server.Remote
-                            val second = servers.remember(Server.Remote("ws://second:8787/ws"), "second-token")
+                            val first = servers.remember(Server.Remote("http://first:8787", name = "Office"), "first-token") as Server.Remote
+                            val second = servers.remember(Server.Remote("http://second:8787"), "second-token")
                             servers.select(first)
                             val state = app.state as MutableStateFlow<AppState>
                             state.value = state.value.copy(connection = Connection.Ready(client, first), servers = servers.all)
@@ -167,7 +167,7 @@ val PairingManagementTest by testSuite(testConfig = TestConfig.testScope(false))
         test("forgetting the connecting server cancels it and shows connect") {
             with(it) {
                 withApp { app, servers, owner ->
-                    val server = servers.remember(Server.Remote("ws://home:8787/ws"), "token") as Server.Remote
+                    val server = servers.remember(Server.Remote("http://home:8787"), "token") as Server.Remote
                     val state = app.state as MutableStateFlow<AppState>
                     state.value = state.value.copy(connection = Connection.Connecting(server), servers = servers.all)
                     app.forget(server.copy(token = null)).join()
@@ -184,7 +184,7 @@ val PairingManagementTest by testSuite(testConfig = TestConfig.testScope(false))
                     val client = KinuvoClient("local:test", "test", transport = DirectTransport(connection, "", backgroundScoped = true))
                     client.connect()
                     withApp { app, servers, owner ->
-                        val server = servers.remember(Server.Remote("ws://home:8787/ws", name = "Office"), "token", "home") as Server.Remote
+                        val server = servers.remember(Server.Remote("http://home:8787", name = "Office"), "token", "home") as Server.Remote
                         servers.select(server)
                         val state = app.state as MutableStateFlow<AppState>
                         state.value = state.value.copy(connection = Connection.Ready(client, server), servers = servers.all)
@@ -206,8 +206,8 @@ val PairingManagementTest by testSuite(testConfig = TestConfig.testScope(false))
             with(it) {
                 withTimeout(5_000) {
                     withApp { app, servers, _ ->
-                        val home = servers.remember(Server.Remote("ws://127.0.0.1:1/ws"), "home-token", "home-id")
-                        val office = servers.remember(Server.Remote("ws://127.0.0.1:2/ws"), "office-token", "office-id")
+                        val home = servers.remember(Server.Remote("http://127.0.0.1:1"), "home-token", "home-id")
+                        val office = servers.remember(Server.Remote("http://127.0.0.1:2"), "office-token", "office-id")
                         fun selected() = when (val c = app.state.value.connection) {
                             is Connection.Ready -> c.server
                             is Connection.Connecting -> c.server

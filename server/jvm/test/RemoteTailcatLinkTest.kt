@@ -92,7 +92,7 @@ val RemoteTailcatLinkTest by testSuite(testConfig = TestConfig.testScope(false))
                     val source = JvmServerHost(JvmAgentRuntime(home = Path(dir.resolve("source").path)), tailcat = serving)
                     val local = JvmServerHost(JvmAgentRuntime(home = Path(dir.resolve("local").path)), forwarder = forwarder)
                     val clients = mutableListOf<KinuvoClient>()
-                    suspend fun manager(server: JvmServerHost, port: Int) = KinuvoClient("ws://127.0.0.1:$port/ws", "manager", pairingCode = server.auth.pairing(false, true)!!.code).also { clients.add(it); it.connect() }
+                    suspend fun manager(server: JvmServerHost, port: Int) = KinuvoClient("http://127.0.0.1:$port", "manager", pairingCode = server.auth.pairing(false, true)!!.code).also { clients.add(it); it.connect() }
                     try {
                         val sourcePort = source.start("127.0.0.1", 0, schedule = false)
                         val origin = manager(source, sourcePort)

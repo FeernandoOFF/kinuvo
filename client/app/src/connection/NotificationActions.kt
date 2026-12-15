@@ -35,7 +35,7 @@ class NotificationActions(private val servers: Servers, private val device: Devi
             }
             val endpoint = servers.endpoint(server)
             require(endpoint.token != null)
-            val client = KinuvoClient(endpoint.url, device.name, token = endpoint.token, timeZone = device.timeZone, transport = endpoint.transport?.invoke(), connection = endpoint.connection,
+            val client = KinuvoClient(endpoint.url, device.name, token = endpoint.token, timeZone = device.timeZone, transport = endpoint.transport?.invoke(),
                 dispatcher = dispatcher, registerDeviceTools = false)
             try {
                 client.setActive(false)

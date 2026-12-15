@@ -36,5 +36,5 @@ data class DeviceRef(val id: String)
 /** A Session to open, on the Server with [serverId] when it's known. */
 data class ChatLink(val agentId: AgentId, val sessionId: SessionId? = null, val serverId: String? = null)
 
-/** Where to pair: [server] is `host:port`, an http(s)/ws(s) URL, or a secret Tailcat invite, whose [code] is empty because the tunnel delivers it. */
+/** Where to pair: [server] is `host:port`, an HTTP(S) base URL, or a secret Tailcat invite, whose [code] is empty because the tunnel delivers it. */
 data class PairLink(val server: String, val code: String)

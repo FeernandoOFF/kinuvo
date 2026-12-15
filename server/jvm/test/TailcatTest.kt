@@ -13,6 +13,13 @@ import kotlinx.io.files.Path
 import kinuvo.server.plugin.TailcatInvite
 import kinuvo.server.plugin.TailcatTunnel
 import kinuvo.protocol.device.PairingCode
+import kinuvo.gateways.http.HttpGateway
+import kinuvo.gateways.http.httpGateway
+import kinuvo.server.gatewayCredential
+import kinuvo.server.gatewayPeer
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kinuvo.server.DeviceAuth
 import kinuvo.server.NetworkListener
 import kinuvo.server.NetworkSecurity
@@ -156,7 +163,11 @@ val TailcatTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 withTimeout(20_000) {
                     val server = TestServer.start()
                     val network = NetworkSecurity(trustedProxies = emptySet())
-                    val listener = NetworkListener(server.runtime, server.auth, network, remoteOnly = true)
+                    val gatewayScope = CoroutineScope(SupervisorJob() + server.harness.sources.dispatchers.default)
+                    val gateway = HttpGateway(server.runtime.operations, gatewayScope, clock = server.harness.sources.clock)
+                    val listener = NetworkListener(server.runtime, server.auth, network, remoteOnly = true, gateway = { admit ->
+                        httpGateway(admit, resolve = { gatewayCredential() }, peer = { gatewayPeer() }) { gateway }
+                    })
                     val port = listener.start("127.0.0.1", emptyList())
                     try {
                         assertFalse(network.secureProxy("127.0.0.1", "https"))
@@ -169,16 +180,16 @@ val TailcatTest by testSuite(testConfig = TestConfig.testScope(false)) {
                                 .POST(HttpRequest.BodyPublishers.ofString("{}")).build()
                             assertEquals(403, http.send(request, HttpResponse.BodyHandlers.ofString()).statusCode())
                         }
-                        val invalid = KinuvoClient("ws://127.0.0.1:$port/ws", "invalid", token = "invalid")
+                        val invalid = KinuvoClient("http://127.0.0.1:$port", "invalid", token = "invalid")
                         try { assertFails { invalid.connect() } } finally { invalid.close() }
                         server.auth.refreshCode(management = false)
-                        val paired = KinuvoClient("ws://127.0.0.1:$port/ws", "remote", pairingCode = server.auth.pairingCode)
+                        val paired = KinuvoClient("http://127.0.0.1:$port", "remote", pairingCode = server.auth.pairingCode)
                         try {
                             paired.connect()
                             assertFalse(paired.lastConnect!!.management)
                         } finally { paired.close() }
                         assertEquals(0, server.auth.port)
-                    } finally { listener.stop(); server.close() }
+                    } finally { listener.stop(); gatewayScope.cancel(); server.close() }
                 }
             }
         }

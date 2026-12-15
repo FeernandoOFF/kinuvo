@@ -37,7 +37,7 @@ private class ClientCacheTestFixture {
 
     fun deleteTemporaryDirectories() = temporaryDirectories.close()
 
-    val url = "ws://home:8787/ws"
+    val url = "http://home:8787"
     val cached = Snapshot(
         syncedAt = 1_000,
         agents = listOf(AgentInfo(AgentId("agent"), "Cached", "none")),
@@ -112,15 +112,15 @@ val ClientCacheTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 try {
                     val cache = deviceCache(dir.path)
                     cache.write(url, cached)
-                    cache.write("ws://other/ws", cached.copy(syncedAt = 2_000))
+                    cache.write("http://other", cached.copy(syncedAt = 2_000))
                     assertEquals(cached, deviceCache(dir.path).read(url))
-                    assertEquals(2_000, cache.read("ws://other/ws")?.syncedAt)
+                    assertEquals(2_000, cache.read("http://other")?.syncedAt)
                     cache.write(url, cached.copy(protocol = ProtocolVersion.Current - 1))
                     assertNull(cache.read(url))
                     cache.write(url, cached.copy(schema = 0))
                     assertNull(cache.read(url))
                     cache.clear()
-                    assertNull(cache.read("ws://other/ws"))
+                    assertNull(cache.read("http://other"))
                     assertTrue(dir.listFiles().isNullOrEmpty())
                 } finally { dir.deleteRecursively() }
             }

@@ -47,6 +47,7 @@ import kinuvo.server.execution.executionSnapshot
 import kinuvo.harness.ExecutionRejected
 import kinuvo.server.rpc.serverRoutes
 import kinuvo.testing.harness.ModelScript
+import kinuvo.testing.server.httpListener
 import kinuvo.testing.server.TestServer
 import kinuvo.testing.server.FakeHarness
 import kinuvo.testing.server.FakeTool
@@ -654,14 +655,15 @@ val SubAgentsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         }
                 }
                 val runtime = ServerRuntime(source, auth, cancelOnSend, nativeFactory = factory, remoteLinks = links, executionStorage = testExecutionRecovery(), inboxJournal = testInboxJournal())
-                val listener = NetworkListener(runtime, auth)
+                val gatewayScope = CoroutineScope(SupervisorJob() + source.sources.dispatchers.default)
+                val listener = httpListener(runtime, auth, gatewayScope, source.sources.clock)
                 try {
                     runtime.start(schedule = false)
                     val port = listener.start("127.0.0.1", emptyList())
                     lateinit var agent: Agent
                     TestServer.start(scenario = { agent = agent("work") { it.copy(approvals = "full") } }).use { server ->
                         val client = server.client(); client.connect()
-                        client.call(ExecutionOperations.SaveRemote, SaveRemoteLink("source", "ws://127.0.0.1:$port/ws", token))
+                        client.call(ExecutionOperations.SaveRemote, SaveRemoteLink("source", "http://127.0.0.1:$port", token))
                         client.call(ExecutionOperations.SaveConnection, HarnessConnection("remote", "Remote", ExecutionConnection.Remote("source")))
                         val alias = AgentId("alias")
                         client.call(ExecutionOperations.SaveAgent, AgentRegistration(alias, "Alias", "remote", remoteAgentId = fixture.agent.id.value))
@@ -688,6 +690,7 @@ val SubAgentsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 } finally {
                     releaseSnapshot.complete(Unit)
                     listener.stop()
+                    gatewayScope.cancel()
                     runtime.close()
                     directory.deleteRecursively()
                 }

@@ -47,7 +47,7 @@ import kotlin.time.TimeSource
 private const val TIMEOUT = 15_000L
 
 /** Address the pairing screen offers, as on a device; the Server is reached in-process whatever it says. */
-private const val SERVER_URL = "ws://127.0.0.1:18081/ws"
+private const val SERVER_URL = "http://127.0.0.1:18081"
 
 /**
  * Runs the whole app on a phone-sized touch layout against a real in-process [TestServer], like a Maestro flow: fresh
@@ -118,7 +118,7 @@ private suspend fun <T : AppDriver> ComposeUiTest.runApp(connect: (String) -> Sd
         single<Preferences> { preferences }
         single<DeviceCredentials> { credentials }
         single { Device("Test phone", "UTC", SERVER_URL) }
-        single { Servers(get(), embedded, get(), sdkTransport = connect, directEmbedded = true).apply { onboardingComplete = embedded == null } }
+        single { Servers(get(), embedded, get(), sdkTransport = connect).apply { onboardingComplete = embedded == null } }
     })
     mainClock.autoAdvance = false
     try {

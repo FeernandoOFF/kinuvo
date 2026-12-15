@@ -1,6 +1,8 @@
 package kinuvo.client
 
 import io.ktor.client.HttpClient
+import io.ktor.client.plugins.HttpSend
+import io.ktor.client.plugins.plugin
 import io.ktor.client.plugins.HttpRequestRetry
 import io.ktor.client.request.get
 import io.ktor.client.request.header
@@ -15,6 +17,7 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
+import kinuvo.protocol.requireSecureTransport
 import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.RequestType
 import kinuvo.protocol.WireError
@@ -44,6 +47,7 @@ import kinuvo.sources.system
 import kotlin.time.Clock
 import kinuvo.protocol.voice.CancelVoiceParams
 import kinuvo.protocol.voice.VoiceOperations
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -103,6 +107,11 @@ class HttpTransport(
 ) : SdkTransport {
     // Override even a retry plugin installed by the caller: this instance owns reconnects, and never retries POSTs.
     private val http = http.config { install(HttpRequestRetry) { noRetry() } }
+    internal var ownedHttp: HttpClient? = null
+    internal var tailcat: TailcatHttpBase? = null
+    private val reconnect = Channel<Unit>(Channel.CONFLATED)
+    override fun reconnectNow() { reconnect.trySend(Unit) }
+    private suspend fun backoff(duration: Duration) { withTimeoutOrNull(duration) { reconnect.receive() } }
     private val lock = Mutex()
     private val owner = Mutex()
     private val rotation = Mutex()
@@ -122,7 +131,16 @@ class HttpTransport(
     override val connectedStream: StateFlow<String?> field = MutableStateFlow(null)
     override val catalog: StateFlow<ConnectionDescription?> field = MutableStateFlow(null)
 
-    init { require(queueCapacity > 0 && idleTimeout.isPositive()) }
+    init {
+        requireSecureTransport(baseUrl, allowCleartext = true)
+        require(queueCapacity > 0 && idleTimeout.isPositive())
+        this.http.plugin(HttpSend).intercept { request ->
+            val lease = tailcat?.lease(request.url.toString())
+            try { execute(request) }
+            catch (e: CancellationException) { throw e }
+            catch (e: Exception) { lease?.let { tailcat?.invalidate(it) }; throw e }
+        }
+    }
 
     override suspend fun bootstrap(params: BootstrapParams): BootstrapResult {
         checkOpen()
@@ -285,7 +303,7 @@ class HttpTransport(
             catch (e: AuthException) { throw e }
             catch (e: Exception) {
                 if (!retry) throw e
-                delay(if (e is ProtocolMismatchException) IncompatibleRetry else reconnectDelay(tries++))
+                backoff(if (e is ProtocolMismatchException) IncompatibleRetry else reconnectDelay(tries++))
             }
         }
         var established = false
@@ -310,7 +328,7 @@ class HttpTransport(
                 }
                 onEnded(end)
                 if (!established && !retry) throw DisconnectedException()
-                delay(reconnectDelay(tries++))
+                backoff(reconnectDelay(tries++))
             }
         }
     }
@@ -328,7 +346,14 @@ class HttpTransport(
         ownerJob = currentCoroutineContext()[Job]
         try { checkOpen(); return block() }
         finally {
-            if (lifecycle.value.closed) clearRegistration()
+            withContext(NonCancellable) {
+                if (lifecycle.value.closed) {
+                    releaseStream()
+                    clearRegistration()
+                    closeHttp()
+                }
+                tailcat?.close()
+            }
             ownerJob = null
             owner.unlock()
         }
@@ -340,8 +365,11 @@ class HttpTransport(
         val (requests, last, names, previous) = lock.withLock {
             StreamRequest(views.values.map { it.request }, position, families, stream.value?.stream)
         }
+        var lease: TailcatForward? = null
         try {
-            return http.prepareGet("${root()}/events") {
+            val target = "${root()}/events"
+            lease = tailcat?.lease(target)
+            return http.prepareGet(target) {
                 gatewayAuth(baseUrl, credential, browserSession)
                 header(HttpHeaders.Accept, "text/event-stream")
                 if (last != null) header(HttpHeaders.LastEventID, last.toString())
@@ -390,7 +418,7 @@ class HttpTransport(
                     StreamPosition.parse(event.id)?.let { accepted -> lock.withLock { position = accepted } }
                 }
                 StreamEnd.Dropped
-            }
+            }.also { if (it == StreamEnd.Dropped || it == StreamEnd.Idle) lease?.let { tailcat?.invalidate(it) } }
         } catch (e: CancellationException) { throw e }
         catch (e: ProtocolMismatchException) { throw e }
         catch (e: Exception) {
@@ -399,15 +427,29 @@ class HttpTransport(
                 position = null
                 reset = if (end == StreamEnd.Gap) StreamReset.Gap else StreamReset.Overflow
             }
+            if (end == StreamEnd.Dropped || end == StreamEnd.Idle) lease?.let { tailcat?.invalidate(it) }
             return end
-        } finally { connectedStream.value = null }
+        } finally {
+            connectedStream.value = null
+            val state = lifecycle.value
+            if (!state.closed && !state.active && !backgroundScoped && state.leases.isEmpty()) withContext(NonCancellable) { releaseStream() }
+        }
     }
+
+    private suspend fun releaseStream() {
+        val id = stream.value?.stream ?: return
+        val base = if (tailcat == null) baseUrl.trimEnd('/') else tailcat?.currentUrl() ?: return
+        withTimeoutOrNull(5.seconds) {
+            runCatching { http.post("$base/events/$id/close") { gatewayAuth(baseUrl, credential, browserSession) } }
+        }
+    }
+
+    private fun closeHttp() { http.close(); ownedHttp?.close() }
 
     override fun close() {
         lifecycle.update { it.copy(closed = true) }
-        credential = ""
-        ownerJob?.cancel()
-        http.close()
+        val owner = ownerJob
+        if (owner != null) owner.cancel() else closeHttp()
     }
 
     override suspend fun dispose() {
@@ -415,6 +457,7 @@ class HttpTransport(
         close()
         if (job != currentCoroutineContext()[Job]) job?.cancelAndJoin()
         clearRegistration()
+        tailcat?.close()
     }
 
     private suspend fun clearRegistration() = withContext(NonCancellable) {
@@ -431,7 +474,7 @@ class HttpTransport(
     }
 
     private fun checkOpen() = check(!lifecycle.value.closed) { "HTTP transport is closed" }
-    private fun root() = baseUrl.trimEnd('/')
+    private suspend fun root() = tailcat?.url() ?: baseUrl.trimEnd('/')
     private fun changed() { lifecycle.update { it.copy(version = it.version + 1) } }
     private fun invalidate(reason: StreamReset) { position = null; reset = reason; changed() }
 
@@ -458,3 +501,10 @@ class ConnectionLease internal constructor(private val release: () -> Unit) : Au
 
 private val OrderedVoice = setOf(VoiceOperations.CallStart, VoiceOperations.CallPeer, VoiceOperations.CallPause,
     VoiceOperations.CallResume, VoiceOperations.CallEnd).map { it.name }.toSet()
+
+internal fun httpTransport(baseUrl: String, token: String, allowCleartext: Boolean = false, tailcat: TailcatHttpBase? = null, backgroundScoped: Boolean = false): HttpTransport {
+    if (tailcat == null) requireSecureTransport(baseUrl, allowCleartext)
+    val http = httpClient {}
+    return try { HttpTransport(baseUrl, token, http, backgroundScoped = backgroundScoped).also { it.tailcat = tailcat; it.ownedHttp = http } }
+    catch (e: Throwable) { http.close(); throw e }
+}

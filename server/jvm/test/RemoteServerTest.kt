@@ -43,11 +43,11 @@ private class RemoteServerTestFixture {
         try {
             val sourcePort = source.start("127.0.0.1", 0, schedule = false)
             var localPort = local.start("127.0.0.1", 0, schedule = false)
-            val origin = KinuvoClient("ws://127.0.0.1:$sourcePort/ws", "manager", pairingCode = source.auth.pairing(false, true)!!.code).also { clients.add(it); it.connect() }
-            var destination = KinuvoClient("ws://127.0.0.1:$localPort/ws", "manager", pairingCode = local.auth.pairing(false, true)!!.code).also { clients.add(it); it.connect() }
+            val origin = KinuvoClient("http://127.0.0.1:$sourcePort", "manager", pairingCode = source.auth.pairing(false, true)!!.code).also { clients.add(it); it.connect() }
+            var destination = KinuvoClient("http://127.0.0.1:$localPort", "manager", pairingCode = local.auth.pairing(false, true)!!.code).also { clients.add(it); it.connect() }
             val managerToken = requireNotNull(destination.lastConnect).token
             val token = origin.call(ExecutionOperations.Grant, ExposureGrant("link", setOf(AgentId("default"))))
-            destination.call(ExecutionOperations.SaveRemote, SaveRemoteLink("source", "ws://127.0.0.1:$sourcePort/ws", token))
+            destination.call(ExecutionOperations.SaveRemote, SaveRemoteLink("source", "http://127.0.0.1:$sourcePort", token))
             destination.call(ExecutionOperations.SaveConnection, HarnessConnection("remote", "Source", ExecutionConnection.Remote("source")))
             destination.call(ExecutionOperations.SaveAgent, AgentRegistration(AgentId("alias"), "Alias", "remote", remoteAgentId = "default"))
             val id = destination.call(SessionOperations.Create, AgentRef(AgentId("alias"))).id
@@ -60,7 +60,7 @@ private class RemoteServerTestFixture {
             local.stop()
             local = JvmServerHost(JvmAgentRuntime(home = Path(dir.resolve("local").path)))
             localPort = local.start("127.0.0.1", 0, schedule = false)
-            destination = KinuvoClient("ws://127.0.0.1:$localPort/ws", "manager", token = managerToken).also { clients.add(it); it.connect() }
+            destination = KinuvoClient("http://127.0.0.1:$localPort", "manager", token = managerToken).also { clients.add(it); it.connect() }
             val lost = destination.call(ExecutionOperations.Snapshot, ExecutionRef(id.value))
             assertEquals(ExecutionPhase.Lost, lost.phase)
             assertEquals(sourceSession, lost.externalSessionId)
@@ -110,7 +110,7 @@ val RemoteServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val source = JvmServerHost(JvmAgentRuntime(home = Path(dir.resolve("source").path), providers = ModelProviders.of(CodexProvider(CodexAuth(systemSources, PrivateFile(Path(dir.path, "none.json"))))), modelFactory = { scriptedModel { _, _ -> flowOf(StreamFrame.TextDelta("remote native reply"), StreamFrame.End()) } }, sources = systemSources))
                 val local = JvmServerHost(JvmAgentRuntime(home = Path(dir.resolve("local").path)))
                 val clients = mutableListOf<KinuvoClient>()
-                suspend fun manager(server: JvmServerHost, port: Int): KinuvoClient = KinuvoClient("ws://127.0.0.1:$port/ws", "manager", pairingCode = server.auth.pairing(false, true)!!.code).also { clients.add(it); it.connect() }
+                suspend fun manager(server: JvmServerHost, port: Int): KinuvoClient = KinuvoClient("http://127.0.0.1:$port", "manager", pairingCode = server.auth.pairing(false, true)!!.code).also { clients.add(it); it.connect() }
                 try {
                     val sourcePort = source.start("127.0.0.1", 0, schedule = false)
                     val localPort = local.start("127.0.0.1", 0, schedule = false)
@@ -119,17 +119,17 @@ val RemoteServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     origin.call(ExecutionOperations.SaveConnection, HarnessConnection("acp", "ACP", ExecutionConnection.Acp(listOf("/usr/bin/env", "python3", script.path, requests.path))))
                     for (id in listOf("exposed", "private")) origin.call(ExecutionOperations.SaveAgent, AgentRegistration(AgentId(id), id, "acp", cwd = dir.path))
                     val nativeToken = origin.call(ExecutionOperations.Grant, ExposureGrant("native", setOf(AgentId("default"))))
-                    destination.call(ExecutionOperations.SaveRemote, SaveRemoteLink("native-source", "ws://127.0.0.1:$sourcePort/ws", nativeToken))
+                    destination.call(ExecutionOperations.SaveRemote, SaveRemoteLink("native-source", "http://127.0.0.1:$sourcePort", nativeToken))
                     destination.call(ExecutionOperations.SaveConnection, HarnessConnection("native-remote", "Native source", ExecutionConnection.Remote("native-source")))
                     destination.call(ExecutionOperations.SaveAgent, AgentRegistration(AgentId("native-alias"), "Native local alias", "native-remote", remoteAgentId = "default"))
                     val nativeId = destination.call(SessionOperations.Create, AgentRef(AgentId("native-alias"))).id
                     destination.call(ChatOperations.Send, SendParams(AgentId("native-alias"), nativeId, "hello native"))
                     awaitCondition("the remote native reply") { destination.call(ExecutionOperations.Snapshot, ExecutionRef(nativeId.value)).messages.any { it.text == "remote native reply" } }
                     val token = origin.call(ExecutionOperations.Grant, ExposureGrant("link", setOf(AgentId("exposed"))))
-                    destination.call(ExecutionOperations.SaveRemote, SaveRemoteLink("source", "ws://127.0.0.1:$sourcePort/ws", token))
+                    destination.call(ExecutionOperations.SaveRemote, SaveRemoteLink("source", "http://127.0.0.1:$sourcePort", token))
                     destination.call(ExecutionOperations.SaveConnection, HarnessConnection("remote", "Source", ExecutionConnection.Remote("source")))
                     assertEquals(listOf("exposed"), destination.call(ExecutionOperations.DiscoverRemote, ExecutionRef("source")).agents.map { it.id.value })
-                    val scoped = KinuvoClient("ws://127.0.0.1:$sourcePort/ws", "linked", token = token).also { clients.add(it); it.connect() }
+                    val scoped = KinuvoClient("http://127.0.0.1:$sourcePort", "linked", token = token).also { clients.add(it); it.connect() }
                     assertFails { scoped.call(AgentOperations.List, Unit) }
                     assertFails { scoped.call(ExecutionOperations.CallRemote, RemoteExecutionCall(AgentId("private"), action = "create")) }
                     destination.call(ExecutionOperations.SaveAgent, AgentRegistration(AgentId("alias"), "Local alias", "remote", remoteAgentId = "exposed"))
@@ -153,10 +153,10 @@ val RemoteServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     waitFor { it.pending.isNotEmpty() }
                     val reconnectToken = requireNotNull(destination.lastConnect).token
                     destination.close()
-                    destination = KinuvoClient("ws://127.0.0.1:$localPort/ws", "manager", token = reconnectToken).also { clients.add(it); it.connect() }
+                    destination = KinuvoClient("http://127.0.0.1:$localPort", "manager", token = reconnectToken).also { clients.add(it); it.connect() }
                     val approval = snapshot().pending.single()
                     val otherToken = origin.call(ExecutionOperations.Grant, ExposureGrant("other-link", setOf(AgentId("exposed"))))
-                    val other = KinuvoClient("ws://127.0.0.1:$sourcePort/ws", "other-linked", token = otherToken).also { clients.add(it); it.connect() }
+                    val other = KinuvoClient("http://127.0.0.1:$sourcePort", "other-linked", token = otherToken).also { clients.add(it); it.connect() }
                     val otherSession = requireNotNull(other.call(ExecutionOperations.CallRemote, RemoteExecutionCall(AgentId("exposed"), action = "create")).snapshot).sessionId
                     val sourceSession = requireNotNull(snapshot().externalSessionId)
                     assertFails { other.call(ExecutionOperations.CallRemote, RemoteExecutionCall(AgentId("exposed"), SessionId(sourceSession), "snapshot")) }

@@ -48,7 +48,7 @@ val DesktopVoiceTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         override fun read(requestJson: String, completion: (String) -> Unit) = Unit
                     }
                     val owner = ConnectedServer(Notifications(emptyList()), DeviceAccess(MemoryPreferences(), reader))
-                    val client = KinuvoClient("ws://unused", "test")
+                    val client = KinuvoClient("http://unused", "test")
                     owner.open(client, "test")
                     val engine = Engine()
                     val session = SessionViewModel(owner.sessions, Route.Chat(agentId = AgentId("one")))
@@ -84,7 +84,7 @@ val DesktopVoiceTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         override fun read(requestJson: String, completion: (String) -> Unit) = Unit
                     }
                     val owner = ConnectedServer(Notifications(emptyList()), DeviceAccess(MemoryPreferences(), reader))
-                    val client = KinuvoClient("ws://unused", "test")
+                    val client = KinuvoClient("http://unused", "test")
                     owner.open(client, "test")
                     val engine = Engine()
                     val session = SessionViewModel(owner.sessions, Route.Chat(agentId = AgentId("one")))

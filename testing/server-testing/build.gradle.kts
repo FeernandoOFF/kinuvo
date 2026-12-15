@@ -5,6 +5,7 @@ plugins {
 dependencies {
     api(projects.server.core)
     implementation(projects.server.rpc)
+    implementation(projects.gateways.http)
     api(projects.testing.harnessTesting)
     api(projects.client.sdk)
     implementation(projects.harness.remote)

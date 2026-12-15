@@ -107,7 +107,7 @@ val BrowserServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         val port = server.start("127.0.0.1", 0, schedule = false)
                         LocalServer("127.0.0.1", port, server.auth.sessionToken(), ProcessHandle.current().pid())
                     }
-                    val address = "ws://127.0.0.1:${local.port}/ws"
+                    val address = "http://127.0.0.1:${local.port}"
                     var activeAddress = address
                     val bootstrap = KinuvoClient(address, "Local pairing bootstrap", token = local.token)
                     val pairingCode = try {
@@ -164,7 +164,7 @@ val BrowserServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     // Responses use the durable lane even while a viewer stops drawing.
                     repeat(20) { assertTrue(client.call(AgentOperations.List, Unit).isNotEmpty()) }
                     watching.cancelAndJoin()
-                    client.close()
+                    client.dispose()
                     client = KinuvoClient(address, "Browser proof reconnect", token = pairedToken)
                     client.connect()
                     val reconnected = client
@@ -177,7 +177,7 @@ val BrowserServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         val restartedHarness = JvmAgentRuntime(Path(home.path), modelFactory = { scriptedModel { _, _ -> emptyFlow() } }, plugins = listOf(BrowserPlugin(File(home, "browser"), Sources.system().dispatchers.io)))
                         server = JvmServerHost(restartedHarness)
                         val restartedPort = server.start("127.0.0.1", 0, schedule = false)
-                        activeAddress = "ws://127.0.0.1:$restartedPort/ws"
+                        activeAddress = "http://127.0.0.1:$restartedPort"
                         client = KinuvoClient(activeAddress, "Restored viewer", token = pairedToken)
                         client.connect()
                         val restored = client.call(ScreenOperations.List, owner).single { it.ref == ref }

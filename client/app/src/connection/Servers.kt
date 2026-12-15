@@ -3,7 +3,6 @@ package kinuvo.app.connection
 
 import kinuvo.app.agent.*
 import kinuvo.client.SdkTransport
-import kinuvo.protocol.FrameConnection
 import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.device.Links
 import kinuvo.protocol.device.PairingCode
@@ -18,7 +17,7 @@ import kotlinx.serialization.json.Json
 import kinuvo.client.TailcatForwarder
 import kinuvo.client.SharedTailcatForwarder
 import kinuvo.client.UnsupportedTailcatForwarder
-import kinuvo.client.tailcatConnection
+import kinuvo.client.tailcatHttpTransport
 import kotlin.uuid.Uuid
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerializationException
@@ -39,8 +38,7 @@ sealed interface Server {
 enum class RemoteTransport { Url, Tailcat }
 
 /** Where a client connects; a null [token] means pairing with a code. */
-data class Endpoint(val url: String, val token: String?, val connection: (suspend () -> FrameConnection)? = null,
-                    val transport: (() -> SdkTransport)? = null)
+data class Endpoint(val url: String, val token: String?, val transport: (() -> SdkTransport)? = null)
 
 /** Pairing choices: reachable base URLs, best first, and an optional secret [tailcatLink]. */
 data class PairingInfo(val code: String, val expiresAt: Instant, val bases: List<String>, val management: Boolean = false, val tailcatLink: String? = null) {
@@ -50,7 +48,7 @@ data class PairingInfo(val code: String, val expiresAt: Instant, val bases: List
 
 /** The bases another Device may use: how this one reached the Server at [url], unless that's this machine, then its LAN addresses. */
 fun pairingInfo(url: String, pairing: PairingCode): PairingInfo {
-    val secure = url.startsWith("wss://")
+    val secure = url.startsWith("https://")
     val hostPort = url.substringAfter("://").substringBefore("/")
     val host = if (hostPort.startsWith('[')) hostPort.substringBefore(']') + "]" else hostPort.substringBefore(':')
     val own = "${if (secure) "https" else "http"}://$hostPort".takeUnless { host in LOOPBACK || url.startsWith("local:") || url.startsWith("tailcat:") }
@@ -109,13 +107,14 @@ class Servers(
     private val prefs: Preferences,
     private val embedded: EmbeddedServer? = null,
     private val credentials: DeviceCredentials,
-    private val transport: (suspend (url: String) -> FrameConnection)? = null,
     private val tailcat: TailcatForwarder = UnsupportedTailcatForwarder,
     private val sdkTransport: ((url: String) -> SdkTransport)? = null,
-    private val directEmbedded: Boolean = false,
 ) {
     private val forwards = SharedTailcatForwarder(tailcat)
     private val remotes = ListSerializer(Server.Remote.serializer())
+
+    var pairingRequired: Boolean = prefs["pairingRequired"] == "true"
+        private set
 
     val tailcatSupported get() = tailcat.supported
 
@@ -157,11 +156,9 @@ class Servers(
         set(value) { prefs[VIEW] = value?.let { Json.encodeToString(LastView.serializer(), it) } }
 
     suspend fun endpoint(server: Server): Endpoint = when (server) {
-        is Server.Remote -> Endpoint(server.url, server.token, transport?.let { connect -> { connect(server.url) } }
-            ?: if (server.transport == RemoteTransport.Tailcat) ({ tailcatConnection(requireNotNull(server.tailcatLink) { "Tailcat link missing; pair again" }, forwards) }) else null, transport = sdkTransport?.let { create -> { create(server.url) } })
-        Server.Embedded -> requireNotNull(embedded) { "No embedded server on this device" }.endpoint().let {
-            if (directEmbedded) it else it.copy(transport = null)
-        }
+        is Server.Remote -> Endpoint(server.url, server.token, transport = sdkTransport?.let { create -> { create(server.url) } }
+            ?: if (server.transport == RemoteTransport.Tailcat) ({ tailcatHttpTransport(requireNotNull(server.tailcatLink) { "Tailcat link missing; pair again" }, forwards, server.token.orEmpty()) }) else null)
+        Server.Embedded -> requireNotNull(embedded) { "No embedded server on this device" }.endpoint()
     }
 
     /**
@@ -171,6 +168,8 @@ class Servers(
     fun remember(server: Server, token: String, serverId: String? = null, serverName: String? = null): Server = when (server) {
         is Server.Remote -> {
             val all = remotes()
+            pairingRequired = false
+            prefs["pairingRequired"] = null
             fun same(it: Server.Remote) = it.url == server.url || serverId != null && it.serverId == serverId
             val known = all.firstOrNull { it.url == server.url } ?: all.firstOrNull(::same)
             val name = if (known?.serverId != null) known.name else known?.name ?: server.name ?: serverName
@@ -216,6 +215,7 @@ class Servers(
         embedded?.erase()
         remotes().forEach { deleteCredentials(it.url) }
         prefs.clear()
+        pairingRequired = false
     }
 
     fun unpair(server: Server.Remote): Server.Remote = server.copy(token = null).also { unpaired ->
@@ -239,7 +239,15 @@ class Servers(
 
     private fun remotes(): List<Server.Remote> {
         val stored = prefs[SERVERS]?.let { decode(remotes, it) }.orEmpty()
-        return stored.map { it.copy(token = credentials.read(it.url), tailcatLink = if (it.transport == RemoteTransport.Tailcat) credentials.read("${it.url}.link") else null) }
+        val obsolete = stored.filter { it.transport == RemoteTransport.Url && it.url.substringBefore("://").lowercase() in setOf("ws", "wss") }
+        if (obsolete.isNotEmpty()) {
+            obsolete.forEach { deleteCredentials(it.url) }
+            saveRemotes(stored - obsolete.toSet())
+            if (obsolete.any { it.url == prefs[CURRENT] }) { prefs[CURRENT] = null; lastView = null }
+            pairingRequired = true
+            prefs["pairingRequired"] = "true"
+        }
+        return (stored - obsolete.toSet()).map { it.copy(token = credentials.read(it.url), tailcatLink = if (it.transport == RemoteTransport.Tailcat) credentials.read("${it.url}.link") else null) }
     }
 
     private fun deleteCredentials(key: String) { credentials.delete(key); credentials.delete("$key.link") }

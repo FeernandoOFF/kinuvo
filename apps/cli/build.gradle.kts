@@ -32,3 +32,5 @@ dependencies {
     testImplementation(projects.providers.codex)
     testImplementation(libs.acp)
 }
+
+tasks.test { systemProperty("kinuvo.test.classpath", sourceSets.test.get().runtimeClasspath.asPath) }

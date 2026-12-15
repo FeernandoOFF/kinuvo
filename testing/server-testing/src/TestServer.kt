@@ -1,5 +1,10 @@
 package kinuvo.testing.server
 
+import kinuvo.gateways.http.HttpGateway
+import kinuvo.gateways.http.httpGateway
+import kinuvo.server.gatewayCredential
+import kinuvo.server.gatewayPeer
+import kotlin.time.Clock
 import kinuvo.protocol.session.ChatOperations
 import kinuvo.protocol.session.SessionOperations
 import kinuvo.sources.Sources
@@ -49,6 +54,9 @@ import kinuvo.protocol.session.SendParams
 import kinuvo.protocol.session.SessionInfo
 import kinuvo.protocol.session.UpdateSessionParams
 import kinuvo.protocol.agent.AgentId
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.delay
@@ -75,6 +83,7 @@ class TestServer private constructor(
 ) : AutoCloseable {
     private val clients = mutableListOf<KinuvoClient>()
     private var listener: NetworkListener? = null
+    private val networkScope = CoroutineScope(SupervisorJob() + harness.sources.dispatchers.default)
     private val manager by lazy {
         KinuvoClient("local://test-server", "test-manager", timeZone = "UTC", transport = transport(auth.sessionToken(), record = false))
             .also { synchronized(clients) { clients += it } }
@@ -124,16 +133,17 @@ class TestServer private constructor(
         return if (title == null) session else manager.call(SessionOperations.Update, UpdateSessionParams(agentId, session.id, title = title))
     }
 
-    /** Starts listening on loopback, on [port] if it is free and otherwise any port, and returns the WebSocket URL; clients on it are not seen by [spy]. */
+    /** Starts listening on loopback, on [port] if it is free and otherwise any port, and returns the HTTP base URL; clients on it are not seen by [spy]. */
     suspend fun listen(port: Int? = null): String {
-        val network = listener ?: NetworkListener(runtime, auth).also { listener = it }
+        val network = listener ?: httpListener(runtime, auth, networkScope, harness.sources.clock).also { listener = it }
         val bound = network.start("127.0.0.1", listOfNotNull(port))
-        return "ws://127.0.0.1:$bound/ws"
+        return "http://127.0.0.1:$bound"
     }
 
     suspend fun stop() {
         synchronized(clients) { clients.toList() }.forEach { it.dispose() }
         listener?.stop()
+        networkScope.cancel()
         runtime.close()
         database?.close()
         temporary.close()
@@ -225,4 +235,12 @@ suspend fun settleUntil(pump: () -> Unit = {}, condition: suspend () -> Boolean)
         pump()
         withContext(Dispatchers.Default) { delay(10) }
     }
+}
+
+/** A loopback HTTP listener for tests that supply their own runtime and routes. */
+fun httpListener(runtime: ServerRuntime, auth: DeviceAuth, scope: CoroutineScope, clock: Clock): NetworkListener {
+    val gateway = HttpGateway(runtime.operations, scope, clock = clock)
+    return NetworkListener(runtime, auth, gateway = { admit ->
+        httpGateway(admit, resolve = { gatewayCredential() }, peer = { gatewayPeer() }) { gateway }
+    })
 }

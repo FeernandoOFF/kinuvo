@@ -50,7 +50,7 @@ val ExternalServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 var client: KinuvoClient? = null
                 try {
                     val port = server.start("127.0.0.1", 0, schedule = false)
-                    val connected = KinuvoClient("ws://127.0.0.1:$port/ws", "manager", token = server.auth.sessionToken())
+                    val connected = KinuvoClient("http://127.0.0.1:$port", "manager", token = server.auth.sessionToken())
                     client = connected; connected.connect()
                     connected.call(ExecutionOperations.SaveConnection, HarnessConnection("media", "Media", ExecutionConnection.Acp(listOf("python3", script.path))))
                     connected.call(ExecutionOperations.SaveAgent, AgentRegistration(AgentId("media"), "Media", "media", cwd = dir.path))
@@ -96,7 +96,7 @@ val ExternalServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 var client: KinuvoClient? = null
                 try {
                     val port = server.start("127.0.0.1", 0, schedule = false)
-                    val first = KinuvoClient("ws://127.0.0.1:$port/ws", "manager", pairingCode = server.auth.pairing(false, true)!!.code)
+                    val first = KinuvoClient("http://127.0.0.1:$port", "manager", pairingCode = server.auth.pairing(false, true)!!.code)
                     client = first
                     val token = first.connect().token
                     val connection = HarnessConnection("mock", "Mock", ExecutionConnection.Acp(listOf("/usr/bin/env", "python3", script.path)))
@@ -118,7 +118,7 @@ val ExternalServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     first.call(ExecutionOperations.DeleteAgent, ExecutionRef(remote.agentId.value))
                     first.call(ChatOperations.Send, SendParams(AgentId("external"), id, "wait"))
                     first.close()
-                    val second = KinuvoClient("ws://127.0.0.1:$port/ws", "manager", token = token)
+                    val second = KinuvoClient("http://127.0.0.1:$port", "manager", token = token)
                     client = second
                     second.connect()
                     assertEquals(ExecutionPhase.Running, second.call(ExecutionOperations.Snapshot, ExecutionRef(id.value)).phase)
@@ -133,7 +133,7 @@ val ExternalServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     second.call(ChatOperations.Send, SendParams(AgentId("external"), id, "permission"))
                     awaitCondition("a pending permission", 5.seconds) { second.call(ExecutionOperations.Snapshot, ExecutionRef(id.value)).pending.isNotEmpty() }
                     second.close()
-                    val responder = KinuvoClient("ws://127.0.0.1:$port/ws", "chat-device", pairingCode = server.auth.pairing(false, false)!!.code)
+                    val responder = KinuvoClient("http://127.0.0.1:$port", "chat-device", pairingCode = server.auth.pairing(false, false)!!.code)
                     client = responder
                     responder.connect()
                     assertFails { responder.call(ExecutionOperations.Catalog, Unit) }
@@ -143,7 +143,7 @@ val ExternalServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val answer = RespondParams(id, approval.id, InteractionAnswer.Harness(kotlinx.serialization.json.Json.parseToJsonElement("""{"optionId":"yes"}""")))
                     assertFails { responder.call(SessionOperations.Respond, answer) }
                     assertFails { responder.call(SessionOperations.Respond, answer.copy(answer = InteractionAnswer.Harness(kotlinx.serialization.json.JsonNull))) }
-                    val manager = KinuvoClient("ws://127.0.0.1:$port/ws", "manager", token = token).also { it.connect() }
+                    val manager = KinuvoClient("http://127.0.0.1:$port", "manager", token = token).also { it.connect() }
                     try {
                         assertTrue(manager.call(SessionOperations.Respond, answer))
                         assertFalse(manager.call(SessionOperations.Respond, answer))
@@ -159,7 +159,7 @@ val ExternalServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     server.stop()
                     server = JvmServerHost(JvmAgentRuntime(home = Path(dir.path)))
                     val restartedPort = server.start("127.0.0.1", 0, schedule = false)
-                    val third = KinuvoClient("ws://127.0.0.1:$restartedPort/ws", "manager", token = token)
+                    val third = KinuvoClient("http://127.0.0.1:$restartedPort", "manager", token = token)
                     client = third
                     third.connect()
                     assertEquals("external", third.call(ExecutionOperations.Catalog, Unit).agents.single { !it.archived }.id.value)

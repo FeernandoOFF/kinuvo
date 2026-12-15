@@ -10,7 +10,7 @@ model and fakes for tools, Browser, Computers and external harnesses:
 ```
 
 Their screenshots go to `client/ui/build/screens/flows/`. Maestro keeps only the flows
-that need a real device: the real WebSocket, native pickers, microphone permission and
+that need a real device: the real HTTP, native pickers, microphone permission and
 voice, and OS-level background/resume. Add new screen or flow coverage to
 `client/ui/test@jvm/e2e/` and `server-testing`; add a Maestro flow only for device-level
 behavior.
@@ -21,7 +21,7 @@ Mockstro and its WireMock profiles are gone from this suite, and `.maestro/mocks
 is left as it was. Mockstro is WireMock-based, so `mockstrow` regression runs are paused
 until Mockstro is adapted to the fixture launcher. Run flows with plain Maestro instead.
 
-Start the fixture Server, a real WebSocket Server on `127.0.0.1:18081` with seeded data and a
+Start the fixture Server, a real HTTP Server on `127.0.0.1:18081` with seeded data and a
 scripted model (a test-only module, not part of the `kinuvo` CLI):
 
 ```sh

@@ -66,6 +66,7 @@ private class HttpFixture(scope: TestScope, capacity: Int = 256, backgroundScope
         engine {
             dispatcher = StandardTestDispatcher(scope.testScheduler)
             addHandler {
+                if (it.url.encodedPath.endsWith("/close")) return@addHandler respond("", HttpStatusCode.NoContent)
                 requests.send(it)
                 val body = ByteChannel(autoFlush = true)
                 bodies.send(body)
@@ -212,6 +213,7 @@ val HttpLifecycleTest by testSuite(testConfig = TestConfig.testScope(true)) {
                 engine {
                     dispatcher = StandardTestDispatcher(testScheduler)
                     addHandler { request ->
+                        if (request.url.encodedPath.endsWith("/close")) return@addHandler respond("", HttpStatusCode.NoContent)
                         requests.send(request)
                         if (++attempts == 2) respond("{\"code\":\"conflict\",\"message\":\"The predecessor is still attached\"}", HttpStatusCode.Conflict)
                         else ByteChannel(autoFlush = true).let { body ->
@@ -390,7 +392,7 @@ val HttpLifecycleTest by testSuite(testConfig = TestConfig.testScope(true)) {
                 }
             }
             val transport = HttpTransport("https://example.test", "initial", http)
-            val client = KinuvoClient("wss://example.test/ws", "Device", token = "initial", transport = transport, dispatcher = StandardTestDispatcher(testScheduler))
+            val client = KinuvoClient("https://example.test", "Device", token = "initial", transport = transport, dispatcher = StandardTestDispatcher(testScheduler))
             try {
                 val connecting = async { client.connect() }
                 var body = bodies.receive()
@@ -464,16 +466,17 @@ val HttpLifecycleTest by testSuite(testConfig = TestConfig.testScope(true)) {
                 }
             }
             val transport = HttpTransport("https://example.test", if (paired) "browser-session" else "", http, browserSession = true)
-            val client = KinuvoClient("wss://example.test/ws", "Browser", token = if (paired) "browser-session" else null,
+            val client = KinuvoClient("https://example.test", "Browser", token = if (paired) "browser-session" else null,
                 pairingCode = "pair", onToken = { tokens += it }, transport = transport, dispatcher = StandardTestDispatcher(testScheduler))
             try {
                 val connecting = async { client.connect() }
                 bodies.receive().writeStringUtf8("event: kinuvo:stream\ndata: {\"stream\":\"s\",\"epoch\":\"e\",\"resumed\":false}\n\n")
                 assertEquals("browser-session", connecting.await().token)
                 assertEquals(listOf("/auth/session", "/catalog", "/events"), paths.take(3))
-                client.rotateToken()
+                val rotating = async { client.rotateToken() }
                 bodies.receive().writeStringUtf8("event: kinuvo:stream\ndata: {\"stream\":\"new\",\"epoch\":\"e\",\"resumed\":false}\n\n")
                 runCurrent()
+                rotating.await()
                 assertEquals(StreamReset.Credential, client.streamOpenings?.value?.reason)
                 assertEquals(listOf("browser-session", "browser-session"), tokens)
                 assertEquals("browser-session", client.lastConnect?.token)
@@ -531,7 +534,7 @@ val HttpLifecycleTest by testSuite(testConfig = TestConfig.testScope(true)) {
                     }
                 }
                 val transport = HttpTransport("https://example.test", "initial", http, reconnectDelay = { 1.seconds })
-                val client = KinuvoClient("wss://example.test/ws", "Device", token = "initial", transport = transport,
+                val client = KinuvoClient("https://example.test", "Device", token = "initial", transport = transport,
                     dispatcher = StandardTestDispatcher(testScheduler))
                 try {
                     val connecting = async { runCatching { client.connect(retry) } }
@@ -561,7 +564,7 @@ val HttpLifecycleTest by testSuite(testConfig = TestConfig.testScope(true)) {
     test("close completes an HTTP client still waiting for its first stream") {
         with(testScope) {
             val f = HttpFixture(this)
-            val client = KinuvoClient("wss://example.test/ws", "Device", transport = f.transport, dispatcher = StandardTestDispatcher(testScheduler))
+            val client = KinuvoClient("https://example.test", "Device", transport = f.transport, dispatcher = StandardTestDispatcher(testScheduler))
             try {
                 val connecting = async { runCatching { client.connect() } }
                 f.bodies.receive()
@@ -574,7 +577,7 @@ val HttpLifecycleTest by testSuite(testConfig = TestConfig.testScope(true)) {
     test("close before the HTTP connection job starts completes connect and waiting calls") {
         with(testScope) {
             val f = HttpFixture(this)
-            val client = KinuvoClient("wss://example.test/ws", "Device", transport = f.transport, dispatcher = StandardTestDispatcher(testScheduler))
+            val client = KinuvoClient("https://example.test", "Device", transport = f.transport, dispatcher = StandardTestDispatcher(testScheduler))
             try {
                 val connecting = async(start = CoroutineStart.UNDISPATCHED) { runCatching { client.connect() } }
                 val calling = async(start = CoroutineStart.UNDISPATCHED) { runCatching { client.call(HttpTestOperations.Keyed, Unit) } }
@@ -615,7 +618,7 @@ val HttpLifecycleTest by testSuite(testConfig = TestConfig.testScope(true)) {
                 }
             }
             val transport = HttpTransport("https://example.test", "rejected", http)
-            val client = KinuvoClient("wss://example.test/ws", "Device", token = "rejected", transport = transport,
+            val client = KinuvoClient("https://example.test", "Device", token = "rejected", transport = transport,
                 dispatcher = StandardTestDispatcher(testScheduler))
             try {
                 val connecting = async { runCatching { client.connect(retry = true) } }

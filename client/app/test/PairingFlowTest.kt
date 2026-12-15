@@ -90,7 +90,7 @@ val PairingFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     }
                     val access = DeviceAccess(prefs, reader)
                     val owner = ConnectedServer(Notifications(emptyList()), access)
-                    val app = AppViewModel(Servers(prefs, embedded, prefs.credentials, directEmbedded = true), Device("test"), owner, access)
+                    val app = AppViewModel(Servers(prefs, embedded, prefs.credentials), Device("test"), owner, access)
                     val store = ViewModelStore().also { it.put("app", app) }
                     try {
                         app.shareTailcat(true)
@@ -195,7 +195,7 @@ val PairingFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val store = ViewModelStore()
                     val prefs = MemoryPreferences()
                     val servers = Servers(prefs, credentials = prefs.credentials)
-                    val remote = servers.remember(Server.Remote("ws://home:8787/ws"), "token")
+                    val remote = servers.remember(Server.Remote("http://home:8787"), "token")
                     servers.select(remote)
                     val reader = object : DeviceReader {
                         override val kinds = emptyList<String>()
@@ -220,7 +220,7 @@ val PairingFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     Dispatchers.setMain(StandardTestDispatcher(testScheduler))
                     val store = ViewModelStore()
                     val prefs = MemoryPreferences()
-                    val saved = """[{"url":"ws://home:8787/ws"}]"""
+                    val saved = """[{"url":"http://home:8787"}]"""
                     prefs["servers"] = saved
                     val credentials = object : DeviceCredentials {
                         override fun read(server: String): String? = error("Secure storage is locked")

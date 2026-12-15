@@ -162,11 +162,11 @@ val HarnessTest by testSuite(testConfig = TestConfig.testScope(false)) {
             with(it) {
                 assertEquals(listOf("Name is required", "Address is required", "Link code is required"), LinkForm().problems(emptyList()))
                 val form = LinkForm("Studio", "studio.example.com", "code")
-                assertEquals("wss://studio.example.com:443/ws", form.address)
+                assertEquals("https://studio.example.com:443", form.address)
                 assertTrue(form.problems(listOf(claude)).isEmpty())
                 assertFalse(form.cleartext)
                 val plain = form.copy(url = "http://studio.example.com:8787")
-                assertEquals("ws://studio.example.com:8787/ws", plain.address)
+                assertEquals("http://studio.example.com:8787", plain.address)
                 assertTrue(plain.problems(emptyList()).isEmpty())
                 assertTrue(plain.cleartext)
                 assertFalse(form.copy(url = "http://192.168.1.20:8787").cleartext)

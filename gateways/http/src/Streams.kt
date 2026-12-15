@@ -308,5 +308,12 @@ internal class Streams(private val runtime: OperationRuntime, private val scope:
         }
     }
 
+    suspend fun close(credential: Credential, id: String): Boolean {
+        val stream = streams[id]?.takeIf { it.credential == credential } ?: return false
+        stream.close(null)
+        stream.awaitClosed()
+        return true
+    }
+
     suspend fun detach(connection: Connection) = connection.stream.disconnect(connection)
 }

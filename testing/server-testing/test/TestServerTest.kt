@@ -239,7 +239,7 @@ val TestServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
             }
         }
 
-        test("serves real web socket clients too", testConfig = TestConfig.testScope(true)) {
+        test("serves real HTTP clients too", testConfig = TestConfig.testScope(true)) {
             with(it) {
                 with(it.testScope) {
                     val server = TestServer.start()

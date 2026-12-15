@@ -162,7 +162,7 @@ val SessionLogPathTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val current = modern.history(agent, session.id)
 
                 val legacyClient = HttpClient { install(WebSockets) }
-                val legacy = legacyClient.webSocketSession(server.listen())
+                val legacy = legacyClient.webSocketSession(server.listen().replace("http://", "ws://") + "/ws")
                 suspend fun request(id: String, method: String, params: kotlinx.serialization.json.JsonElement): Frame.Response {
                     legacy.send(WebSocketFrame.Text(ProtocolJson.encodeToString(Frame.serializer(), Frame.Request(id, method, params))))
                     while (true) {

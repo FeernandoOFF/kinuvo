@@ -3,7 +3,6 @@ apps/android-embedded/src/EmbeddedServer.kt#Dispatchers.IO
 apps/android-embedded/src/EmbeddedServer.kt#Dispatchers.Main
 apps/android-embedded/src/ProotAcpLauncher.kt#Dispatchers.IO
 apps/cli/src/PairCommands.kt#Clock.System
-apps/cli/test/AcpServerTest.kt#Dispatchers.Default
 apps/cli/test/ComputerTest.kt#delay
 apps/desktop/src/Main.kt#Dispatchers.Default
 apps/desktop/test/AppUpdaterTest.kt#Dispatchers.Default
@@ -21,11 +20,7 @@ client/app/src/session/LiveCalls.kt#Dispatchers.Main
 client/app/src/session/ServerSpeech.kt#Dispatchers.Default
 client/app/src/session/SessionRepository.kt#Clock.System
 client/app/test@jvm/PairingManagementTest.kt#ServerSocket
-client/sdk/src/KinuvoClient.kt#Dispatchers.Default
 client/sdk/test@ios/TlsLiveTest.kt#Dispatchers.Default
-client/sdk/test@jvm/DeviceReadWhileConnectingTest.kt#delay
-client/sdk/test@jvm/RequestLimitTest.kt#delay
-client/sdk/test@jvm/TailcatConnectionTest.kt#delay
 client/ui/android-computer/src/Computer.android.kt#Dispatchers.Default
 client/ui/android-computer/src/Computer.android.kt#Dispatchers.Main
 client/ui/android-computer/src/ComputerKeepalive.kt#Dispatchers.Main
@@ -114,7 +109,6 @@ server/jvm/test/ReflectionActivityTest.kt#Dispatchers.Default
 server/jvm/test/ReflectorTest.kt#Dispatchers.Default
 server/jvm/test/ServerClientTest.kt#ServerSocket
 server/jvm/test/ServerLifecycleTest.kt#ServerSocket
-server/jvm/test/ServerSecurityTest.kt#Dispatchers.Default
 server/jvm/test/ServerSecurityTest.kt#ServerSocket
 server/jvm/test/ServerSecurityTest.kt#delay
 server/jvm/test/SessionSettingsTest.kt#Dispatchers.Default

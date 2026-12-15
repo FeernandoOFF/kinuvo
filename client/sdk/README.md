@@ -1,7 +1,7 @@
 # SDK transport checks
 
-The app uses WebSocket unless a caller explicitly supplies an SDK stream transport
-to `KinuvoClient`. Each HTTP instance owns its credential, catalog and stream. Run
+The app uses HTTP over the network and the direct runtime port for embedded Servers.
+`KinuvoClient` creates its own HTTP transport unless a caller supplies a transport. Each HTTP instance owns its credential, catalog and stream. Run
 `HttpTransport.run` once; its callbacks accept events by returning. Repositories
 use `streamOpenings` to re-read family read models and subscribe again after a
 fresh stream or reset. A resumed stream retains its subscriptions and positions.
@@ -30,8 +30,8 @@ The embedded endpoint supplies a factory so each client gets its own instance.
 The CLI's temporary Server starts its runtime and external-harness MCP listener
 without starting an app-gateway listener. Bootstrap authenticates its temporary
 token before attaching, giving both local commands and CLI Computer a Device id.
-Shipped apps keep their existing Frame/WebSocket path until the app cutover;
-tests explicitly select the direct endpoint.
+Embedded apps select the direct endpoint. Desktop and CLI join an already running
+Server over its HTTP listener, using the same home and advertised credential.
 
 Each opening republishes presence and Surface catalogs and elects tools only when
 `registerDeviceTools` is enabled. Device callbacks run without blocking stream
@@ -72,7 +72,7 @@ Run the common lifecycle cases on JVM or iOS:
 with a certificate the simulator trusts; it verifies incremental delivery by
 requiring a POST from the first event before the fixture sends the second.
 It checks bearer, stream and request headers, cancellation and client-job cleanup.
-The fixture also answers the existing HTTPS/WebSocket handshake case. It uses
+The fixture also answers the HTTPS connectivity case. It uses
 only a synthetic test credential. Do not point this suite at a production Server.
 
 ```sh
@@ -84,3 +84,10 @@ SIMCTL_CHILD_KINUVO_TEST_TLS_ORIGIN=https://trusted-host:9443 \
 The fixture binds loopback; a remote origin needs an HTTPS proxy to that listener.
 Without the environment variable, the TLS suite reports skipped; the common
 lifecycle suite still runs.
+
+Tailcat clients hold one shared HTTP forward across bootstrap, SSE and POSTs.
+A broken forward is invalidated before the next connection attempt opens another.
+An intentional close posts `/events/{id}/close` with the stream's credential,
+releasing its resources without waiting for an SSE heartbeat. Unexpected drops
+retain the replay buffer. Saved WebSocket addresses are discarded; shared app
+state tells the owner to pair again with an HTTP(S) address.
