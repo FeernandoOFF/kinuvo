@@ -32,7 +32,7 @@ val DesktopCredentialsTest by testSuite(testConfig = TestConfig.testScope(false)
             with(it) {
                 if (currentPlatform != Platform.MacOS) return@test
                 val dir = temporaryDirectories.create("secure-devices").toFile()
-                val server = "wss://test-${UUID.randomUUID()}.invalid/ws"
+                val server = "https://test-${UUID.randomUUID()}.invalid"
                 val token = UUID.randomUUID().toString().replace("-", "")
                 val credentials = DesktopCredentials(dir)
                 try {

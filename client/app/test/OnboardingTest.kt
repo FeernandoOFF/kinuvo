@@ -8,6 +8,7 @@ import kinuvo.app.connection.*
 import kinuvo.app.agent.*
 import kinuvo.app.device.DeviceAccess
 import kinuvo.app.device.DeviceReader
+import kinuvo.client.DirectTransport
 import kinuvo.client.KinuvoClient
 import kinuvo.app.onboarding.*
 
@@ -35,11 +36,11 @@ val OnboardingTest by testSuite(testConfig = TestConfig.testScope(false)) {
         }
         val connection = ConnectedServer(Notifications(emptyList()), DeviceAccess(MemoryPreferences(), reader),
             onDevice = OnDeviceSupport { it != "apple" && it != "local" })
-        connection.open(KinuvoClient("local://kinuvo", "token"), "local://kinuvo")
+        connection.open(KinuvoClient("local://kinuvo", "token", transport = DirectTransport(object : ScriptRuntime() { override suspend fun handle(request: ScriptRequest) = error("Not connected") }, "token")), "local://kinuvo")
         assertFalse(connection.offers("apple"))
         assertFalse(connection.offers("local"))
         assertTrue(connection.offers("codex"))
-        connection.open(KinuvoClient("ws://server/ws", "token"), "ws://server/ws")
+        connection.open(KinuvoClient("http://server", "token"), "http://server")
         assertTrue(connection.offers("apple"))
         assertTrue(connection.offers("local"))
         connection.close()
@@ -50,7 +51,7 @@ val OnboardingTest by testSuite(testConfig = TestConfig.testScope(false)) {
         val servers = Servers(prefs, credentials = prefs.credentials)
         assertFalse(servers.onboardingComplete)
         servers.onboardingComplete = false
-        servers.select(servers.remember(Server.Remote("ws://home:8787/ws"), "token"))
+        servers.select(servers.remember(Server.Remote("http://home:8787"), "token"))
         assertFalse(Servers(prefs, credentials = prefs.credentials).onboardingComplete)
         servers.onboardingComplete = true
         assertTrue(Servers(prefs, credentials = prefs.credentials).onboardingComplete)

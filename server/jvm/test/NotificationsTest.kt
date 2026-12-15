@@ -99,7 +99,7 @@ val NotificationsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val harness = JvmAgentRuntime(Path(home.path), providers = ModelProviders.of(CodexProvider(CodexAuth(systemSources, PrivateFile(Path(home.path, "none.json"))))), modelFactory = { model }, plugins = listOf(plugin), sources = systemSources)
                 val server = JvmServerHost(harness)
                 val port = server.start("127.0.0.1", 0, schedule = false)
-                val phone = KinuvoClient("ws://127.0.0.1:$port/ws", "phone", server.auth.sessionToken(), timeZone = "UTC")
+                val phone = KinuvoClient("http://127.0.0.1:$port", "phone", server.auth.sessionToken(), timeZone = "UTC")
                 try {
                     withTimeout(10_000) { phone.connect() }
                     assertEquals("No paired Device receives pushes yet", phone.call(ServiceOperations.Test, TestServiceParams(ServiceKind.Notifications)).error)

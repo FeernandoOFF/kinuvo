@@ -32,6 +32,7 @@ interface SdkTransport {
     suspend fun eventFamilies(names: Set<String>)
     suspend fun <P, S, D> watch(view: View<P, S, D, *>, params: P, apply: (S, D) -> S): WatchedView<S>
     suspend fun unwatch(id: String)
+    fun reconnectNow()
     fun setActive(active: Boolean)
     fun acquireConnectionLease(): ConnectionLease
     suspend fun run(onEvent: suspend (ServerEvent) -> Unit = {}, onOpened: suspend (StreamOpening) -> Unit = {},

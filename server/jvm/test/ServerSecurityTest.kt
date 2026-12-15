@@ -22,6 +22,7 @@ import io.ktor.http.*
 import io.ktor.websocket.Frame as WsFrame
 import io.ktor.websocket.readText
 import io.ktor.websocket.close
+import kinuvo.client.DirectTransport
 import kinuvo.client.KinuvoClient
 import kinuvo.protocol.*
 import kinuvo.protocol.approval.*
@@ -76,20 +77,8 @@ val ServerSecurityTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val runtime = ServerRuntime(jvmHarness, peers, serverRoutes(), security = ConnectionSecurity(validationIntervalMillis = 1),
                     executionStorage = RoomExecutionRecoveryStore(database), inboxJournal = RoomInboxJournal(database))
                 runtime.start()
-                val requests = Channel<Frame>(Channel.UNLIMITED)
-                val responses = Channel<Frame>(Channel.UNLIMITED)
-                val serverConnection = object : FrameConnection {
-                    override val incoming = requests.receiveAsFlow()
-                    override suspend fun send(frame: Frame) { responses.send(frame) }
-                    override suspend fun close() { requests.close(); responses.close() }
-                }
-                val clientConnection = object : FrameConnection {
-                    override val incoming = responses.receiveAsFlow()
-                    override suspend fun send(frame: Frame) { requests.send(frame) }
-                    override suspend fun close() { requests.close(); responses.close() }
-                }
-                val serving = launch(Dispatchers.Default) { runtime.serve(serverConnection) }
-                val client = KinuvoClient("local:rotation", "owner", token = token, connection = { clientConnection })
+                val client = KinuvoClient("local:rotation", "owner", token = token,
+                    transport = DirectTransport(runtime.operations, token, backgroundScoped = true))
                 try {
                     client.connect()
                     val rotated = async { client.rotateToken() }
@@ -101,7 +90,7 @@ val ServerSecurityTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertEquals(replacement, client.lastConnect?.token)
                     assertFalse(auth.valid(token))
                     assertTrue(client.call(AgentOperations.List, Unit).isNotEmpty())
-                } finally { release.countDown(); client.close(); serving.cancelAndJoin(); runtime.close() }
+                } finally { release.countDown(); client.dispose(); runtime.close() }
             }
         }
 
@@ -141,12 +130,12 @@ val ServerSecurityTest by testSuite(testConfig = TestConfig.testScope(false)) {
             with(it) {
                 val server = JvmServerHost(JvmAgentRuntime(Path(temporaryDirectories.create("server-security").toString())))
                 val port = server.start("127.0.0.1", 0, schedule = false)
-                val owner = KinuvoClient("ws://127.0.0.1:$port/ws", "owner", token = server.auth.sessionToken())
+                val owner = KinuvoClient("http://127.0.0.1:$port", "owner", token = server.auth.sessionToken())
                 var ordinary: KinuvoClient? = null
                 try {
                     owner.connect()
                     val code = owner.call(DeviceOperations.Pairing, PairingParams())
-                    ordinary = KinuvoClient("ws://127.0.0.1:$port/ws", "ordinary", pairingCode = code.code)
+                    ordinary = KinuvoClient("http://127.0.0.1:$port", "ordinary", pairingCode = code.code)
                     assertFalse(ordinary.connect().management)
                     assertTrue(ordinary.call(AgentOperations.List, Unit).isNotEmpty())
                     assertFails { ordinary.call(DeviceOperations.Pairing, PairingParams(management = true)) }
@@ -167,11 +156,11 @@ val ServerSecurityTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val harness = JvmAgentRuntime(Path(temporaryDirectories.create("approval-security").toString()))
                 val server = JvmServerHost(harness)
                 val port = server.start("127.0.0.1", 0, schedule = false)
-                val owner = KinuvoClient("ws://127.0.0.1:$port/ws", "owner", token = server.auth.sessionToken())
+                val owner = KinuvoClient("http://127.0.0.1:$port", "owner", token = server.auth.sessionToken())
                 var ordinary: KinuvoClient? = null
                 try {
                     owner.connect()
-                    ordinary = KinuvoClient("ws://127.0.0.1:$port/ws", "ordinary", pairingCode = owner.call(DeviceOperations.Pairing, PairingParams()).code)
+                    ordinary = KinuvoClient("http://127.0.0.1:$port", "ordinary", pairingCode = owner.call(DeviceOperations.Pairing, PairingParams()).code)
                     assertFalse(ordinary.connect().management)
                     val agent = harness.store.agents().first()
                     val session = harness.newSession(agent).id

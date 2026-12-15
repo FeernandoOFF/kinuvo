@@ -32,3 +32,15 @@ dependencies {
     testImplementation(projects.providers.codex)
     testImplementation(libs.acp)
 }
+
+abstract class TestClasspathArgumentProvider : CommandLineArgumentProvider {
+    @get:Classpath
+    abstract val classpath: ConfigurableFileCollection
+
+    override fun asArguments() = listOf("-Dkinuvo.test.classpath=${classpath.asPath}")
+}
+
+val testClasspathArguments = objects.newInstance<TestClasspathArgumentProvider>().apply {
+    classpath.from(sourceSets.test.get().runtimeClasspath)
+}
+tasks.test { jvmArgumentProviders.add(testClasspathArguments) }

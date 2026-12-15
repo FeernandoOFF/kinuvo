@@ -10,7 +10,9 @@ import kinuvo.server.plugin.AudioFormat
 import kinuvo.server.plugin.VoiceProviders
 import kinuvo.server.devices.*
 import kinuvo.server.voice.*
+import kinuvo.client.DirectTransport
 import kinuvo.client.KinuvoClient
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kinuvo.protocol.*
 import kinuvo.protocol.runtime.BootstrapRuntime
 import kinuvo.protocol.runtime.Credential
@@ -29,7 +31,7 @@ import kotlin.io.encoding.Base64
 import kotlin.test.*
 
 val VoiceRpcTest by testSuite(testConfig = TestConfig.testScope(false)) {
-    test("cancelling client voice calls stops providers and releases a full request quota", testConfig = TestConfig.testScope(true)) {
+    test("cancelling direct client voice calls stops providers and releases requests", testConfig = TestConfig.testScope(true)) {
         with(testScope) {
             val entered = Channel<String>(Channel.UNLIMITED)
             val stopped = Channel<String>(Channel.UNLIMITED)
@@ -38,18 +40,6 @@ val VoiceRpcTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 try { awaitCancellation() } finally { stopped.trySend(part) }
             }
             val voice = VoiceProviders(transcriber = { provider("transcription") }, synthesizer = { provider("synthesis") })
-            val requests = Channel<Frame>(Channel.UNLIMITED)
-            val responses = Channel<Frame>(Channel.UNLIMITED)
-            val serverConnection = object : FrameConnection {
-                override val incoming = requests.receiveAsFlow()
-                override suspend fun send(frame: Frame) { responses.send(frame) }
-                override suspend fun close() { requests.close(); responses.close() }
-            }
-            val clientConnection = object : FrameConnection {
-                override val incoming = responses.receiveAsFlow()
-                override suspend fun send(frame: Frame) { requests.send(frame) }
-                override suspend fun close() { requests.close(); responses.close() }
-            }
             val peers = object : PeerRegistry {
                 override suspend fun authenticate(device: String, token: String?, pairingCode: String?) = "token"
                 override fun management(token: String) = false
@@ -57,9 +47,8 @@ val VoiceRpcTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 override suspend fun setTools(token: String, tools: Set<DeviceToolKind>) = "test"
             }
             val server = ServerRuntime(RuntimeFixture(voice = voice).runtime(), peers, serverRoutes(), security = ConnectionSecurity(concurrentRequests = 1), executionStorage = testExecutionRecovery(), inboxJournal = testInboxJournal())
-            val client = KinuvoClient("local:test", "test", connection = { clientConnection })
+            val client = KinuvoClient("local:test", "test", transport = DirectTransport(server.operations, "token", backgroundScoped = true, dispatcher = StandardTestDispatcher(testScheduler)), dispatcher = StandardTestDispatcher(testScheduler))
             server.start()
-            val serving = launch { server.serve(serverConnection) }
             try {
                 client.connect()
                 repeat(12) { turn ->
@@ -73,7 +62,7 @@ val VoiceRpcTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertEquals(part, stopped.receive())
                     client.call(DeviceOperations.Presence, PresenceParams(true))
                 }
-            } finally { client.close(); server.close(); serving.cancelAndJoin() }
+            } finally { client.dispose(); server.close() }
         }
     }
 

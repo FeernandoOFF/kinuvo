@@ -127,7 +127,7 @@ val ServerClientTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val port = server.start("0.0.0.0", 0)
                 try {
                     assertEquals(lanAddresses(), server.auth.pairing(false)!!.addresses)
-                    val phone = KinuvoClient("ws://127.0.0.1:$port/ws", "phone", pairingCode = server.auth.currentPairingCode())
+                    val phone = KinuvoClient("http://127.0.0.1:$port", "phone", pairingCode = server.auth.currentPairingCode())
                     val connected = withTimeout(10_000) { phone.connect() }
                     assertEquals(server.harness.platform, connected.capabilities.platform)
                     assertEquals(currentPlatform == Platform.MacOS, connected.capabilities.offers(Integration.Tasks, "reminders"))
@@ -169,7 +169,7 @@ val ServerClientTest by testSuite(testConfig = TestConfig.testScope(false)) {
             with(it) {
                 val server = JvmServerHost(JvmAgentRuntime(home = Path(home.path)))
                 val port = server.start("127.0.0.1", 0)
-                val url = "ws://127.0.0.1:$port/ws"
+                val url = "http://127.0.0.1:$port"
                 try {
                     withTimeout(10_000) {
                         var phoneToken: String? = null
@@ -212,7 +212,7 @@ val ServerClientTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val port = server.start("127.0.0.1", 0)
                 try {
                     withTimeout(30_000) {
-                        val client = KinuvoClient("ws://127.0.0.1:$port/ws", "desk", pairingCode = server.auth.currentPairingCode(), timeZone = "America/New_York")
+                        val client = KinuvoClient("http://127.0.0.1:$port", "desk", pairingCode = server.auth.currentPairingCode(), timeZone = "America/New_York")
                         client.connect()
                         assertEquals("America/New_York", server.harness.timeZone.id)
                         val heartbeat = client.call(RoutineOperations.List, AgentRef(AgentId("default"))).single()
@@ -286,7 +286,7 @@ val ServerClientTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val port = server.start("127.0.0.1", 0, schedule = false)
                 try {
                     withTimeout(30_000) {
-                        val client = KinuvoClient("ws://127.0.0.1:$port/ws", "cli", token = server.auth.sessionToken(), timeZone = "UTC")
+                        val client = KinuvoClient("http://127.0.0.1:$port", "cli", token = server.auth.sessionToken(), timeZone = "UTC")
                         client.connect()
 
                         val agentsChanged = async(start = CoroutineStart.UNDISPATCHED) { client.events(Api.AgentsChanged).first() }
@@ -350,7 +350,7 @@ val ServerClientTest by testSuite(testConfig = TestConfig.testScope(false)) {
             with(it) {
                 val server = JvmServerHost(JvmAgentRuntime(home = Path(home.path), providers = ModelProviders.of(CodexProvider(CodexAuth(systemSources, PrivateFile(Path(home.path, "none.json"))))), modelFactory = { model }, sources = systemSources))
                 val port = server.start("127.0.0.1", 0)
-                val url = "ws://127.0.0.1:$port/ws"
+                val url = "http://127.0.0.1:$port"
                 try {
                     withTimeout(30_000) {
                         assertFailsWith<AuthException> { KinuvoClient(url, "bad", pairingCode = "000000").connect() }
@@ -415,7 +415,7 @@ val ServerClientTest by testSuite(testConfig = TestConfig.testScope(false)) {
             with(it) {
                 val server = JvmServerHost(JvmAgentRuntime(home = Path(home.path), providers = ModelProviders.of(CodexProvider(CodexAuth(systemSources, PrivateFile(Path(home.path, "none.json"))))), modelFactory = { model }, sources = systemSources))
                 val port = server.start("127.0.0.1", 0)
-                val url = "ws://127.0.0.1:$port/ws"
+                val url = "http://127.0.0.1:$port"
                 try {
                     withTimeout(30_000) {
                         val token = server.auth.sessionToken()
@@ -476,7 +476,7 @@ val ServerClientTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val port = server.start("127.0.0.1", 0)
                 try {
                     withTimeout(30_000) {
-                        val client = KinuvoClient("ws://127.0.0.1:$port/ws", "phone", token = server.auth.sessionToken()).also { it.connect() }
+                        val client = KinuvoClient("http://127.0.0.1:$port", "phone", token = server.auth.sessionToken()).also { it.connect() }
                         assertEquals(
                             listOf(SkillInfo("hidden", "model only", userInvocable = false, scope = ConfigScope.Shared), SkillInfo("review", "Reviews code", scope = ConfigScope.Shared)),
                             client.call(SkillOperations.List, AgentRef(AgentId("default"))).take(2),
@@ -493,7 +493,7 @@ val ServerClientTest by testSuite(testConfig = TestConfig.testScope(false)) {
             with(it) {
                 val server = JvmServerHost(JvmAgentRuntime(home = Path(home.path), providers = ModelProviders.of(CodexProvider(CodexAuth(systemSources, PrivateFile(Path(home.path, "none.json"))))), modelFactory = { model }, sources = systemSources))
                 val port = server.start("127.0.0.1", 0)
-                val url = "ws://127.0.0.1:$port/ws"
+                val url = "http://127.0.0.1:$port"
                 try {
                     withTimeout(30_000) {
                         val phone = KinuvoClient(url, "phone", token = server.auth.sessionToken()).also { it.connect() }
@@ -534,7 +534,7 @@ val ServerClientTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val port = server.start("127.0.0.1", 0)
                 try {
                     withTimeout(30_000) {
-                        val client = KinuvoClient("ws://127.0.0.1:$port/ws", "phone", token = server.auth.sessionToken()).also { it.connect() }
+                        val client = KinuvoClient("http://127.0.0.1:$port", "phone", token = server.auth.sessionToken()).also { it.connect() }
                         val agent = harness.store.agents().single()
                         val ids = List(3) { harness.store.createSession(agent.id, "i").id }
                         val firstPage = client.call(SessionOperations.List, SessionsParams(AgentId("default"), limit = 2))

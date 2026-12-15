@@ -160,7 +160,7 @@ val ReflectionReviewTest by testSuite(testConfig = TestConfig.testScope(false)) 
                 assertTrue(harness.skills.load(agent).none { it.name == "release-check" })
                 val server = JvmServerHost(harness)
                 val port = server.start("127.0.0.1", 0)
-                val client = KinuvoClient("ws://127.0.0.1:$port/ws", "test", pairingCode = server.auth.currentPairingCode())
+                val client = KinuvoClient("http://127.0.0.1:$port", "test", pairingCode = server.auth.currentPairingCode())
                 try {
                     client.connect()
                     val params = ReviewReflectionParams(agent.id, session, proposal.id, true)

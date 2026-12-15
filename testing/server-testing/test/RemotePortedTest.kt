@@ -1,5 +1,8 @@
 package kinuvo.testing.server
 
+import kinuvo.gateways.http.HttpGateway
+import kinuvo.gateways.http.httpGateway
+
 import kinuvo.testing.testNow
 
 import de.infix.testBalloon.framework.core.TestConfig
@@ -14,6 +17,8 @@ import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.execution.*
 import kinuvo.protocol.session.*
+import kinuvo.server.gatewayCredential
+import kinuvo.server.gatewayPeer
 import kinuvo.server.DeviceAuth
 import kinuvo.server.NetworkListener
 import kinuvo.server.ServerRuntime
@@ -34,6 +39,7 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.test.*
 
 private class Source(val server: TestServer, val directory: java.io.File, val hold: CompletableDeferred<Unit>, val snapshots: SnapshotGate) : AutoCloseable {
+    private val gatewayScope = CoroutineScope(SupervisorJob() + server.harness.sources.dispatchers.default)
     lateinit var runtime: ServerRuntime
     lateinit var listener: NetworkListener
     lateinit var manager: KinuvoClient
@@ -61,14 +67,15 @@ private class Source(val server: TestServer, val directory: java.io.File, val ho
         }
         val database = requireNotNull(server.harness.database)
         runtime = ServerRuntime(server.harness, auth, routes, "source", remoteLinks = links, executionStorage = RoomExecutionRecoveryStore(database), inboxJournal = RoomInboxJournal(database))
-        listener = NetworkListener(runtime, auth)
+        val gateway = HttpGateway(runtime.operations, gatewayScope, clock = server.harness.sources.clock)
+        listener = NetworkListener(runtime, auth, gateway = { admit -> httpGateway(admit, resolve = { gatewayCredential() }, peer = { gatewayPeer() }) { gateway } })
         runtime.start(schedule = false)
-        url = "ws://127.0.0.1:${listener.start("127.0.0.1", emptyList())}/ws"
+        url = "http://127.0.0.1:${listener.start("127.0.0.1", emptyList())}"
         manager = KinuvoClient(url, "manager", pairingCode = auth.pairing(false, true)!!.code).also { it.connect() }
         token = manager.call(ExecutionOperations.Grant, ExposureGrant("link", setOf(AgentId("src"))))
     }
 
-    override fun close() { runCatching { manager.close() }; runBlocking { listener.stop(); runtime.close() }; server.close(); directory.deleteRecursively() }
+    override fun close() { runCatching { manager.close() }; runBlocking { listener.stop(); gatewayScope.cancel(); runtime.close() }; server.close(); directory.deleteRecursively() }
 }
 
 /** Holds a snapshot answer back, after it was read, until released. */

@@ -1,5 +1,7 @@
 package kinuvo.desktop
 
+import kinuvo.client.DirectTransport
+
 import kinuvo.sources.system
 import kinuvo.sources.Sources
 import androidx.compose.runtime.CompositionLocalProvider
@@ -99,7 +101,7 @@ private object HarnessEmbeddedServer : EmbeddedServer {
         }
     }
 
-    private fun running() = LocalServer.read(kinuvoHome())?.takeIf { it.alive && it.pid != ProcessHandle.current().pid() }?.let { Endpoint("ws://127.0.0.1:${it.port}/ws", it.token) }
+    private fun running() = LocalServer.read(kinuvoHome())?.takeIf { it.alive && it.pid != ProcessHandle.current().pid() }?.let { Endpoint("http://${if (':' in it.host) "[${it.host}]" else it.host}:${it.port}", it.token) }
 
     /** A login service for this home is about to start its Server, which the app joins instead of starting a second one. */
     private suspend fun starting(): Endpoint? {
@@ -117,7 +119,7 @@ private object HarnessEmbeddedServer : EmbeddedServer {
             throw IllegalStateException("The local Server could not start because the app runtime is incomplete: ${e.message}. Reinstall or rebuild Kinuvo.", e)
         }
         val token = mutex.withLock { token ?: server.auth.sessionToken().also { token = it } }
-        return Endpoint("ws://127.0.0.1:$port/ws", token)
+        return Endpoint("local://kinuvo", token, transport = { DirectTransport(server.runtime.operations, token) })
     }
 
 }

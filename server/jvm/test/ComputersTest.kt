@@ -117,11 +117,12 @@ val ComputersTest by testSuite(testConfig = TestConfig.testScope(false)) {
             with(it) {
                 val server = JvmServerHost(harness)
                 val port = server.start("127.0.0.1", 0, schedule = false)
-                val client = kinuvo.client.KinuvoClient("ws://127.0.0.1:$port/ws", "Pixel", pairingCode = server.auth.currentPairingCode(),
+                val client = kinuvo.client.KinuvoClient("http://127.0.0.1:$port", "Pixel", pairingCode = server.auth.currentPairingCode(),
                     deviceTools = { setOf(DeviceToolKind.Computer) }, computer = { ComputerResult(DeviceToolStatus.Ready, screen = screen) })
                 try {
                     withTimeout(10_000) {
                         client.connect()
+                        client.acquireConnectionLease()
                         client.setActive(false)
                         val default = harness.store.agents().single()
                         harness.store.saveConfig(default, default.config.copy(tools = default.config.tools + ToolNames.COMPUTER))
@@ -255,7 +256,7 @@ val ComputersTest by testSuite(testConfig = TestConfig.testScope(false)) {
             with(it) {
                 val server = JvmServerHost(harness)
                 val port = server.start("127.0.0.1", 0, schedule = false)
-                val desktop = kinuvo.client.KinuvoClient("ws://127.0.0.1:$port/ws", "Mac", token = server.auth.sessionToken(),
+                val desktop = kinuvo.client.KinuvoClient("http://127.0.0.1:$port", "Mac", token = server.auth.sessionToken(),
                     deviceTools = { setOf(DeviceToolKind.Computer) }, computer = { ComputerResult(DeviceToolStatus.Ready, screen = screen.copy(platform = "macOS")) })
                 try {
                     withTimeout(10_000) {

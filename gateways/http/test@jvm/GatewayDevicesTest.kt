@@ -89,13 +89,28 @@ import kotlinx.serialization.builtins.serializer
 
 
 val GatewayDevicesTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    test("intentional stream close authenticates ownership and releases resources immediately") {
+        gateway(StreamLimits(heartbeat = 3600.seconds)) {
+            val token = server.pairDevice("viewer")
+            val other = server.pairDevice("other")
+            val stream = stream(token)
+            val id = stream.opened().stream
+            assertEquals(HttpStatusCode.Unauthorized, http.post("$url/events/$id/close").status)
+            assertEquals(HttpStatusCode.NotFound, http.post("$url/events/$id/close") { bearerAuth(other) }.status)
+            assertTrue(gateway.streams[id] != null)
+            assertEquals(HttpStatusCode.NoContent, within { http.post("$url/events/$id/close") { bearerAuth(token) } }.status)
+            assertTrue(gateway.streams[id] == null)
+            stream.job.cancelAndJoin()
+        }
+    }
+
     test("SDK instances elect one Device receiver and a background notification client leaves it elected") {
         gateway {
             server.pairDevice("manager")
             val token = server.pairDevice("computer")
             fun instance(name: String, register: Boolean = true): Pair<KinuvoClient, HttpTransport> {
                 val transport = HttpTransport(url, token, http, backgroundScoped = !register, clock = fixedSources().clock)
-                val client = KinuvoClient("$url/ws", name, token = token, transport = transport, registerDeviceTools = register,
+                val client = KinuvoClient("$url", name, token = token, transport = transport, registerDeviceTools = register,
                     deviceTools = { setOf(DeviceToolKind.Computer) },
                     computer = { ComputerResult(DeviceToolStatus.Ready, message = name) })
                 return client to transport

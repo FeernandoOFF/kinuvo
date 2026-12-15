@@ -10,7 +10,6 @@ import kinuvo.client.ConnectionState
 import kinuvo.client.KinuvoClient
 import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.device.TailcatPayload
-import kinuvo.client.tailcatConnection
 import kinuvo.server.NetworkListener
 import kinuvo.server.NetworkSecurity
 import kinuvo.testing.onlyIfEnv

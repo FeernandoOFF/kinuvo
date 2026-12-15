@@ -1,51 +1,44 @@
+@file:kinuvo.testing.RealTime
+
 package kinuvo.client
 
-import kinuvo.protocol.device.DeviceOperations
-import kinuvo.protocol.agent.AgentOperations
-import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
-
-import kinuvo.protocol.*
-import kinuvo.protocol.capability.*
-import kinuvo.protocol.connection.*
+import de.infix.testBalloon.framework.core.testSuite
+import kinuvo.protocol.MAX_CONCURRENT_REQUESTS
+import kinuvo.protocol.agent.AgentOperations
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.receiveAsFlow
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.*
 
 val RequestLimitTest by testSuite(testConfig = TestConfig.testScope(false)) {
-    test("keeps within the servers request limit") {
-        val responses = Channel<Frame>(Channel.UNLIMITED)
-        val held = mutableListOf<Frame.Request>()
-        var open = 0
-        var most = 0
-        val connected = ProtocolJson.encodeToJsonElement(ConnectResult.serializer(), ConnectResult("t", "Test", capabilities = ServerCapabilities("s"), management = false))
-        val connection = object : FrameConnection {
-            override val incoming = responses.receiveAsFlow()
-            override suspend fun send(frame: Frame) {
-                val request = frame as Frame.Request
-                when (request.method) {
-                    Api.Connect.name -> responses.send(Frame.Response(request.id, true, connected))
-                    DeviceOperations.Presence.name -> responses.send(Frame.Response(request.id, true, ProtocolJson.parseToJsonElement("{}")))
-                    else -> synchronized(held) { held += request; open++; most = maxOf(most, open) }
-                }
+    test("HTTP calls keep a slot free for cancellation") {
+        withTimeout(10_000) {
+            val f = ClientHttpFixture()
+            val entered = Channel<Unit>(Channel.UNLIMITED)
+            val release = Channel<Unit>(Channel.UNLIMITED)
+            val open = AtomicInteger()
+            val most = AtomicInteger()
+            f.operation = { name, _ ->
+                if (name == AgentOperations.List.name) {
+                    most.accumulateAndGet(open.incrementAndGet(), ::maxOf)
+                    entered.send(Unit)
+                    release.receive()
+                    open.decrementAndGet()
+                    "[]"
+                } else "{}"
             }
-            override suspend fun close() { responses.close() }
-        }
-        val client = KinuvoClient("local:limit", "Device", token = "t", connection = { connection })
-        try {
-            withTimeout(5_000) {
+            val client = f.client()
+            try {
                 client.connect()
-                val calls = List(20) { async { client.call(AgentOperations.List, Unit) } }
-                while (calls.any { !it.isCompleted }) {
-                    delay(10)
-                    val answer = synchronized(held) { held.toList().also { held.clear(); open -= it.size } }
-                    answer.forEach { responses.send(Frame.Response(it.id, true, ProtocolJson.parseToJsonElement("[]"))) }
-                }
+                val calls = List(MAX_CONCURRENT_REQUESTS * 2) { async { client.call(AgentOperations.List, Unit) } }
+                repeat(MAX_CONCURRENT_REQUESTS - 1) { entered.receive() }
+                assertEquals(MAX_CONCURRENT_REQUESTS - 1, most.get())
+                repeat(MAX_CONCURRENT_REQUESTS * 2) { release.send(Unit) }
                 calls.awaitAll()
-            }
-            assertTrue(most < MAX_CONCURRENT_REQUESTS, "had $most requests open")
-        } finally { client.close() }
+                assertTrue(most.get() < MAX_CONCURRENT_REQUESTS)
+            } finally { client.dispose(); f.close() }
+        }
     }
 }

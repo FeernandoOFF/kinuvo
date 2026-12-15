@@ -59,7 +59,7 @@ private class DeviceHttp(private val scope: TestScope, backgroundScoped: Boolean
     val transport = HttpTransport("https://example.test", "token", http, backgroundScoped = backgroundScoped, clock = clockOf { scope.testScheduler.currentTime }, reconnectDelay = { 1.seconds })
     fun client(register: Boolean = true, read: suspend (DeviceToolRequest) -> DeviceToolResult = { DeviceToolResult(DeviceToolStatus.Ready) },
         act: suspend (ComputerRequest) -> ComputerResult = { ComputerResult(DeviceToolStatus.Ready) }) =
-        KinuvoClient("wss://example.test/ws", "Phone", token = "token", deviceTools = { setOf(DeviceToolKind.Contacts) },
+        KinuvoClient("https://example.test", "Phone", token = "token", deviceTools = { setOf(DeviceToolKind.Contacts) },
             uiCatalogs = listOf(UiCatalog("phone")), deviceRead = read, computer = act, registerDeviceTools = register,
             transport = transport, dispatcher = StandardTestDispatcher(scope.testScheduler))
     suspend fun open(id: String = "s", resumed: Boolean = false): ByteChannel = bodies.receive().also {

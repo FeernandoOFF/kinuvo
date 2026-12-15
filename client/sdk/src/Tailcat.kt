@@ -1,14 +1,5 @@
 package kinuvo.client
 
-import io.ktor.client.plugins.websocket.WebSockets
-import kinuvo.protocol.FrameConnection
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.NonCancellable
@@ -76,39 +67,36 @@ class SharedTailcatForwarder(private val native: TailcatForwarder) : TailcatForw
     }
 }
 
-/** Each connection attempt owns its forward, including failed handshakes. */
-suspend fun tailcatConnection(link: String, forwarder: TailcatForwarder,
-    connect: (suspend (String) -> FrameConnection)? = null,
-): FrameConnection {
-    check(forwarder.supported) { "Tailcat connections are not supported on this platform yet" }
-    val forward = withContext(NonCancellable) { forwarder.open(link) }
-    val http = try { httpClient { install(WebSockets) { maxFrameSize = MAX_FRAME_SIZE; pingIntervalMillis = 15_000 } } }
-    catch (e: Throwable) {
-        withContext(NonCancellable) { forward.close() }
-        throw e
+/** One instance holds its HTTP base across bootstrap, its stream and concurrent POSTs. */
+internal class TailcatHttpBase(private val link: String, private val forwarder: SharedTailcatForwarder) {
+    private val lock = Mutex()
+    private var forward: TailcatForward? = null
+
+    suspend fun url(): String = lock.withLock {
+        check(forwarder.supported) { "Tailcat connections are not supported on this platform yet" }
+        val current = forward ?: withContext(NonCancellable) { forwarder.open(link) }.also { forward = it }
+        "http://127.0.0.1:${current.port}"
     }
-    try {
-        currentCoroutineContext().ensureActive()
-        val socket = connect?.invoke("ws://127.0.0.1:${forward.port}/ws") ?: http.connection("ws://127.0.0.1:${forward.port}/ws")
-        return object : FrameConnection by socket {
-            private val lock = Mutex()
-            private val closed = MutableStateFlow(false)
-            override val incoming = flow {
-                try { emitAll(socket.incoming) }
-                finally { if (!closed.value && currentCoroutineContext().isActive) withContext(NonCancellable) { forward.invalidate() } }
-            }
-            override suspend fun close() = withContext(NonCancellable) {
-                lock.withLock {
-                    if (!closed.value) {
-                        closed.value = true
-                        try { socket.close() } finally { try { forward.close() } finally { http.close() } }
-                    }
-                }
+
+    suspend fun currentUrl(): String? = lock.withLock { forward?.let { "http://127.0.0.1:${it.port}" } }
+
+    suspend fun lease(url: String): TailcatForward? = lock.withLock {
+        forward?.takeIf { url.startsWith("http://127.0.0.1:${it.port}/") }
+    }
+
+    suspend fun invalidate(expected: TailcatForward) = withContext(NonCancellable) {
+        lock.withLock {
+            if (forward === expected) {
+                forward = null
+                try { expected.invalidate() } finally { expected.close() }
             }
         }
-    } catch (e: Throwable) {
-        withContext(NonCancellable) { try { forward.invalidate() } finally { try { forward.close() } finally { http.close() } } }
-        if (e is CancellationException) throw e
-        throw IllegalStateException("Could not reach the Server through Tailcat", e)
+    }
+
+    suspend fun close() = withContext(NonCancellable) {
+        lock.withLock { val current = forward; forward = null; current?.close() }
     }
 }
+
+fun tailcatHttpTransport(link: String, forwarder: TailcatForwarder, token: String): SdkTransport =
+    httpTransport("http://127.0.0.1", token, tailcat = TailcatHttpBase(link, forwarder as? SharedTailcatForwarder ?: SharedTailcatForwarder(forwarder)))

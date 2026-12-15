@@ -108,7 +108,7 @@ private object LocalAccess : ServerAccess {
     }
 
     private suspend fun connect(host: String, port: Int, token: String): KinuvoClient? {
-        val client = KinuvoClient("ws://${if (':' in host) "[$host]" else host}:$port/ws", "cli", token, timeZone = TimeZone.getDefault().id)
+        val client = KinuvoClient("http://${if (':' in host) "[$host]" else host}:$port", "cli", token, timeZone = TimeZone.getDefault().id)
         return withTimeoutOrNull(CONNECT_TIMEOUT_MS) { Either.catch { client.connect() }.getOrNull() }?.let { client } ?: null.also { client.close() }
     }
 

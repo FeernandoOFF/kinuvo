@@ -3,7 +3,7 @@ package kinuvo.app.connection
 import kotlinx.serialization.json.*
 
 /** Mockstro's launch override, accepted only by platform test builds. */
-data class MobileTestOverride(val runId: String, val websocketUrl: String) {
+data class MobileTestOverride(val runId: String, val baseUrl: String) {
     companion object {
         fun read(text: String, appId: String, now: Long, android: Boolean): MobileTestOverride? = runCatching {
             val json = Json.parseToJsonElement(text).jsonObject
@@ -13,9 +13,9 @@ data class MobileTestOverride(val runId: String, val websocketUrl: String) {
             }
             val runId = value(if (android) "runId" else "e2eRunId")
             val expires = value(if (android) "expiresAt" else "e2eExpiresAt").toLong()
-            val url = value(if (android) "websocketUrl" else "e2eWebsocketUrl")
+            val url = value(if (android) "baseUrl" else "e2eBaseUrl")
             require(runId.matches(Regex("[A-Za-z0-9._-]{1,160}")) && expires > now)
-            require(url.matches(Regex("ws://127\\.0\\.0\\.1:[0-9]+/[^?#\\\\\\s]*")))
+            require(url.matches(Regex("http://127\\.0\\.0\\.1:[0-9]+")))
             require(normalizeUrl(url) == url)
             MobileTestOverride(runId, url)
         }.getOrNull()

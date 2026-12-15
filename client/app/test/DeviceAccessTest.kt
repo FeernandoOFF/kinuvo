@@ -39,7 +39,7 @@ val DeviceAccessTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val prefs = Prefs()
                     val reader = Reader()
                     val access = DeviceAccess(prefs, reader)
-                    val client = KinuvoClient("ws://unused", "test")
+                    val client = KinuvoClient("http://unused", "test")
                     try {
                         access.attach("one", client)
                         assertTrue(access.tools("one").isEmpty())
@@ -56,7 +56,7 @@ val DeviceAccessTest by testSuite(testConfig = TestConfig.testScope(false)) {
             with(it) {
                 with(it.testScope) {
                     val access = DeviceAccess(Prefs(), Reader())
-                    val client = KinuvoClient("ws://unused", "test")
+                    val client = KinuvoClient("http://unused", "test")
                     try {
                         access.attach("one", client)
                         val abandoned = access.authorizing(DeviceToolKind.Contacts)
@@ -93,7 +93,7 @@ val DeviceAccessTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 with(it.testScope) {
                     val reader = Reader()
                     val access = DeviceAccess(Prefs(), reader)
-                    val client = KinuvoClient("ws://unused", "test")
+                    val client = KinuvoClient("http://unused", "test")
                     try {
                         access.attach("one", client)
                         access.setEnabled(DeviceToolKind.Contacts, true)

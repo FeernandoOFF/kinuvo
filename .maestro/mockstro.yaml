@@ -5,7 +5,6 @@ platforms:
     appId: com.feernandooff.kinuvo.full
     integration: full
     wiremockVersion: 4.0.0-beta.40
-    websocketPath: /ws
     overrideKey: kinuvo_e2e_override
     acceptKey: kinuvo_e2e_accepted_run_id
     build:
@@ -17,7 +16,6 @@ platforms:
     appId: com.feernandooff.kinuvo
     integration: full
     wiremockVersion: 4.0.0-beta.40
-    websocketPath: /ws
     build:
       system: kotlin-toolchain
       module: ios

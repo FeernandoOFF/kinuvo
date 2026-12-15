@@ -44,7 +44,7 @@ val AttachmentsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 } })
                 val server = JvmServerHost(harness)
                 val port = server.start("127.0.0.1", 0, schedule = false)
-                val client = KinuvoClient("ws://127.0.0.1:$port/ws", "test", pairingCode = server.auth.currentPairingCode())
+                val client = KinuvoClient("http://127.0.0.1:$port", "test", pairingCode = server.auth.currentPairingCode())
                 try { withTimeout(30_000) {
                     client.connect()
                     val a = client.call(AttachmentOperations.Upload, UploadAttachmentParams("note.md", Base64.encode("read me".encodeToByteArray())))

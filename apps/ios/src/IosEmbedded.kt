@@ -141,7 +141,7 @@ internal class IosEmbeddedServer(private val model: AppleLanguageModel, private 
 
     override suspend fun endpoint(): Endpoint {
         val local = host()
-        return Endpoint("local://kinuvo", local.token, local::connect, { DirectTransport(local.runtime.operations, local.token) })
+        return Endpoint("local://kinuvo", local.token, { DirectTransport(local.runtime.operations, local.token) })
     }
 
     private suspend fun host(): EmbeddedServerHost = lock.withLock {

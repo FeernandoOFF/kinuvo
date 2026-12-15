@@ -1,5 +1,6 @@
 package kinuvo.client
 
+import io.ktor.http.HttpStatusCode
 import kinuvo.protocol.device.DeviceOperations
 import kinuvo.protocol.agent.AgentOperations
 import de.infix.testBalloon.framework.core.testSuite
@@ -52,22 +53,13 @@ private class ErrorCodesTestFixture {
     }
 
     private fun missingWireError(): KinuvoClient {
-        val responses = Channel<Frame>(Channel.UNLIMITED)
-        val connection = object : FrameConnection {
-            override val incoming = responses.receiveAsFlow()
-            override suspend fun send(frame: Frame) {
-                val request = frame as Frame.Request
-                val response = when (request.method) {
-                    Api.Connect.name -> Frame.Response(request.id, true, ProtocolJson.encodeToJsonElement(Api.Connect.result,
-                        ConnectResult("token", "Server", capabilities = ServerCapabilities("server"), management = true)))
-                    DeviceOperations.Presence.name -> Frame.Response(request.id, true, ProtocolJson.encodeToJsonElement(Unit.serializer(), Unit))
-                    else -> Frame.Response(request.id, false)
-                }
-                responses.send(response)
-            }
-            override suspend fun close() { responses.close() }
+        val fixture = ClientHttpFixture()
+        fixture.operation = { name, _ ->
+            if (name == DeviceOperations.Presence.name || name == DeviceOperations.Tools.name) "{}"
+            else "malformed"
         }
-        return KinuvoClient("local:malformed-error", "Device", token = "saved", connection = { connection })
+        fixture.operationStatus = { name -> if (name == DeviceOperations.Presence.name || name == DeviceOperations.Tools.name) HttpStatusCode.OK else HttpStatusCode.InternalServerError }
+        return fixture.client()
     }
 
     fun failure(error: WireError?): KinuvoException = runBlocking {

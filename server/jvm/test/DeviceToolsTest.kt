@@ -161,7 +161,7 @@ val DeviceToolsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val started = CompletableDeferred<Unit>()
                 val cancelled = CompletableDeferred<Unit>()
                 var token: String? = null
-                val client = kinuvo.client.KinuvoClient("ws://127.0.0.1:$port/ws", "iPhone", pairingCode = server.auth.currentPairingCode(),
+                val client = kinuvo.client.KinuvoClient("http://127.0.0.1:$port", "iPhone", pairingCode = server.auth.currentPairingCode(),
                     onToken = { token = it }, deviceTools = { device.tools }, deviceRead = {
                         started.complete(Unit)
                         try { awaitCancellation() } finally { cancelled.complete(Unit) }
@@ -176,10 +176,10 @@ val DeviceToolsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         val tool = harness.devices.prepare(RunContext(agent, session.id), activate = true).tools.single { it.descriptor.name == "contacts_lookup" }
                         val result = async { tool.execute(buildJsonObject { put("query", "Ada") }, "call") }
                         started.await()
-                        client.close()
+                        client.dispose()
                         cancelled.await()
                         waiting()
-                        val reopened = kinuvo.client.KinuvoClient("ws://127.0.0.1:$port/ws", "renamed phone", token = token,
+                        val reopened = kinuvo.client.KinuvoClient("http://127.0.0.1:$port", "renamed phone", token = token,
                             deviceTools = { device.tools }, deviceRead = { DeviceToolResult(DeviceToolStatus.Ready) })
                         replacement = reopened
                         reopened.connect()
@@ -191,23 +191,22 @@ val DeviceToolsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             }
         }
 
-        test("old socket presence and tools cannot replace the reconnected device") {
+        test("old HTTP instance presence and close leave the elected receiver intact") {
             with(it) {
                 val server = JvmServerHost(harness)
                 val port = server.start("127.0.0.1", 0, schedule = false)
                 var token: String? = null
-                val old = kinuvo.client.KinuvoClient("ws://127.0.0.1:$port/ws", "iPhone", pairingCode = server.auth.currentPairingCode(),
+                val old = kinuvo.client.KinuvoClient("http://127.0.0.1:$port", "iPhone", pairingCode = server.auth.currentPairingCode(),
                     onToken = { token = it }, deviceTools = { device.tools }, deviceRead = { error("Old socket must not read") })
                 var replacement: kinuvo.client.KinuvoClient? = null
                 try {
                     withTimeout(10_000) {
                         old.connect()
-                        val reopened = kinuvo.client.KinuvoClient("ws://127.0.0.1:$port/ws", "iPhone", token = token,
+                        val reopened = kinuvo.client.KinuvoClient("http://127.0.0.1:$port", "iPhone", token = token,
                             deviceTools = { device.tools }, deviceRead = { DeviceToolResult(DeviceToolStatus.Ready) })
                         replacement = reopened
                         reopened.connect()
                         old.call(DeviceOperations.Presence, PresenceParams(false))
-                        old.call(DeviceOperations.Tools, DeviceToolsParams(emptySet()))
                         assertEquals(device.tools, server.auth.toolDevices().single().tools)
                         assertTrue(harness.devices.devices().single().available)
                         old.close()
@@ -225,13 +224,13 @@ val DeviceToolsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             with(it) {
                 val server = JvmServerHost(harness)
                 val port = server.start("127.0.0.1", 0, schedule = false)
-                val client = kinuvo.client.KinuvoClient("ws://127.0.0.1:$port/ws", "iPhone", pairingCode = server.auth.currentPairingCode(),
+                val client = kinuvo.client.KinuvoClient("http://127.0.0.1:$port", "iPhone", pairingCode = server.auth.currentPairingCode(),
                     deviceTools = { device.tools }, deviceRead = { DeviceToolResult(DeviceToolStatus.Ready) })
                 var action: kinuvo.client.KinuvoClient? = null
                 try {
                     withTimeout(10_000) {
                         val connected = client.connect()
-                        val temporary = kinuvo.client.KinuvoClient("ws://127.0.0.1:$port/ws", "iPhone", token = connected.token,
+                        val temporary = kinuvo.client.KinuvoClient("http://127.0.0.1:$port", "iPhone", token = connected.token,
                             registerDeviceTools = false, deviceRead = { error("Action connection must not read") })
                         action = temporary
                         temporary.setActive(false)
@@ -261,7 +260,7 @@ val DeviceToolsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val port = server.start("127.0.0.1", 0, schedule = false)
                 var enabled = setOf(DeviceToolKind.Contacts)
                 var token: String? = null
-                val client = kinuvo.client.KinuvoClient("ws://127.0.0.1:$port/ws", "iPhone", pairingCode = server.auth.currentPairingCode(),
+                val client = kinuvo.client.KinuvoClient("http://127.0.0.1:$port", "iPhone", pairingCode = server.auth.currentPairingCode(),
                     onToken = { token = it }, deviceTools = { enabled }, deviceRead = { DeviceToolResult(DeviceToolStatus.Ready, buildJsonObject { put("query", it.query) }) })
                 try {
                     withTimeout(10_000) {

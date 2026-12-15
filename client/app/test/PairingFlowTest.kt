@@ -90,7 +90,7 @@ val PairingFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     }
                     val access = DeviceAccess(prefs, reader)
                     val owner = ConnectedServer(Notifications(emptyList()), access)
-                    val app = AppViewModel(Servers(prefs, embedded, prefs.credentials, directEmbedded = true), Device("test"), owner, access)
+                    val app = AppViewModel(Servers(prefs, embedded, prefs.credentials), Device("test"), owner, access)
                     val store = ViewModelStore().also { it.put("app", app) }
                     try {
                         app.shareTailcat(true)
@@ -195,7 +195,7 @@ val PairingFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val store = ViewModelStore()
                     val prefs = MemoryPreferences()
                     val servers = Servers(prefs, credentials = prefs.credentials)
-                    val remote = servers.remember(Server.Remote("ws://home:8787/ws"), "token")
+                    val remote = servers.remember(Server.Remote("http://home:8787"), "token")
                     servers.select(remote)
                     val reader = object : DeviceReader {
                         override val kinds = emptyList<String>()
@@ -214,13 +214,59 @@ val PairingFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
             }
         }
 
+        test("automatic tailcat reconnect preserves pairing required until explicit pairing succeeds") {
+            with(it) {
+                Dispatchers.setMain(Dispatchers.Unconfined)
+                val prefs = MemoryPreferences()
+                prefs["servers"] = """[{"url":"ws://old/ws","serverId":"old"},{"url":"tailcat:retained","serverId":"retained","transport":"Tailcat"}]"""
+                prefs["current"] = "tailcat:retained"
+                prefs.credentials.write("ws://old/ws", "old-token")
+                prefs.credentials.write("tailcat:retained", "retained-token")
+                prefs.credentials.write("tailcat:retained.link", "private-link")
+                val connects = Channel<ConnectParams>(Channel.UNLIMITED)
+                val servers = Servers(prefs, credentials = prefs.credentials, sdkTransport = { url ->
+                    val wire = object : ScriptRuntime() {
+                        override suspend fun handle(request: ScriptRequest) {
+                            val payload = if (request.method == Api.Connect.name) {
+                                connects.send(ProtocolJson.decodeFromJsonElement(Api.Connect.params, request.params))
+                                ProtocolJson.encodeToJsonElement(Api.Connect.result, ConnectResult("fresh-token", "Server", capabilities = ServerCapabilities(if (url == "tailcat:retained") "retained" else "paired"), management = false))
+                            } else ProtocolJson.encodeToJsonElement(DeviceOperations.Revoke.result, Unit)
+                            request.complete(Outcome.Ok(payload))
+                        }
+                    }
+                    DirectTransport(wire, prefs.credentials.read(url).orEmpty(), backgroundScoped = true, dispatcher = Dispatchers.Unconfined)
+                })
+                val access = DeviceAccess(prefs, reader)
+                val owner = ConnectedServer(Notifications(emptyList()), access)
+                val app = AppViewModel(servers, Device("test"), owner, access)
+                val store = ViewModelStore().also { it.put("app", app) }
+                try {
+                    withTimeout(5_000) { app.state.first { it.connection is Connection.Ready } }
+                    val reconnect = withTimeout(5_000) { connects.receive() }
+                    assertEquals("retained-token", reconnect.token)
+                    assertNull(reconnect.pairingCode)
+                    assertEquals("tailcat:retained", assertIs<Server.Remote>(servers.current).url)
+                    assertNull(prefs.credentials.read("ws://old/ws"))
+                    assertEquals("private-link", prefs.credentials.read("tailcat:retained.link"))
+                    assertTrue(app.state.value.pairingRequired)
+                    assertTrue(Servers(prefs, credentials = prefs.credentials).pairingRequired)
+
+                    app.pair("https://paired:443", "123456")
+                    withTimeout(5_000) { app.state.first { (it.connection as? Connection.Ready)?.server?.key == "https://paired:443" } }
+                    assertEquals("123456", withTimeout(5_000) { connects.receive() }.pairingCode)
+                    assertFalse(app.state.value.pairingRequired)
+                    assertFalse(Servers(prefs, credentials = prefs.credentials).pairingRequired)
+                } finally { store.clearAndJoin(); owner.close(); Dispatchers.resetMain() }
+            }
+        }
+
         test("locked credential storage shows an error and preserves server preferences", testConfig = TestConfig.testScope(true)) {
             with(it) {
                 with(it.testScope) {
                     Dispatchers.setMain(StandardTestDispatcher(testScheduler))
                     val store = ViewModelStore()
                     val prefs = MemoryPreferences()
-                    val saved = """[{"url":"ws://home:8787/ws"}]"""
+                    val saved = """[{"url":"http://home:8787"}]"""
                     prefs["servers"] = saved
                     val credentials = object : DeviceCredentials {
                         override fun read(server: String): String? = error("Secure storage is locked")

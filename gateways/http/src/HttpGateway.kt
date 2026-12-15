@@ -102,7 +102,7 @@ class HttpGateway(
 fun Route.httpGateway(admit: suspend ApplicationCall.() -> Boolean = { true },
     resolve: suspend ApplicationCall.() -> Credential? = { bearer() },
     peer: suspend ApplicationCall.() -> String? = { null }, gateway: () -> HttpGateway) {
-    for (path in listOf("/auth/device", "/catalog", "/operations/{name}", "/events", "/device-calls/{id}", "/agui/agents/{agent}/sessions/{session}")) options(path) {
+    for (path in listOf("/auth/device", "/catalog", "/operations/{name}", "/events", "/events/{id}/close", "/device-calls/{id}", "/agui/agents/{agent}/sessions/{session}")) options(path) {
         call.respondText("Forbidden", status = HttpStatusCode.Forbidden)
     }
     post("/auth/device") {
@@ -223,6 +223,17 @@ fun Route.httpGateway(admit: suspend ApplicationCall.() -> Boolean = { true },
                     }
                 }
             } finally { withContext(NonCancellable) { streamPermit.detach() } }
+        } finally { withContext(NonCancellable) { permit.detach() } }
+    }
+    post("/events/{id}/close") {
+        if (!call.admit()) return@post call.respondText("Forbidden", status = HttpStatusCode.Forbidden)
+        val gw = gateway()
+        val credential = call.resolve()?.takeIf { gw.runtime.capabilities(it) != null } ?: return@post call.fail(Unauthenticated)
+        val permit = gw.admission.post(credential, reserved = false) ?: return@post call.fail(Overloaded)
+        try {
+            if (!gw.streams.close(credential, call.parameters["id"].orEmpty()))
+                return@post call.fail(WireError(WireErrorCode.NotFound, "No event stream"))
+            call.respondText("", status = HttpStatusCode.NoContent)
         } finally { withContext(NonCancellable) { permit.detach() } }
     }
     get("/events") {

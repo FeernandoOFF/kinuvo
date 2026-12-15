@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
 """TLS fixture for TlsLiveTest. Supply a certificate trusted by the simulator."""
 import argparse
-import base64
-import hashlib
 import json
 import ssl
 import threading
@@ -25,20 +23,6 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.flush()
 
     def do_GET(self):
-        if self.path == '/ws':
-            key = self.headers['Sec-WebSocket-Key']
-            digest = hashlib.sha1((key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').encode()).digest()
-            self.send_response(101)
-            self.send_header('Upgrade', 'websocket')
-            self.send_header('Connection', 'Upgrade')
-            self.send_header('Sec-WebSocket-Accept', base64.b64encode(digest).decode())
-            self.end_headers()
-            self.wfile.flush()
-            self.rfile.read(2)
-            self.wfile.write(b'\x88\x00')
-            self.wfile.flush()
-            self.close_connection = True
-            return
         if not self.path.startswith('/events?'):
             self.reply()
             return

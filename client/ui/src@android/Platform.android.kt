@@ -80,5 +80,5 @@ internal actual val platformModule = module {
                 providerLoopbackSignIn(authorize, opened) { open(it) }
         }
     }
-    single { Device("${Build.MANUFACTURER} ${Build.MODEL}", TimeZone.getDefault().id, get<MobileTestMode>().override?.websocketUrl.orEmpty()) }
+    single { Device("${Build.MANUFACTURER} ${Build.MODEL}", TimeZone.getDefault().id, get<MobileTestMode>().override?.baseUrl.orEmpty()) }
 }

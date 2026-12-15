@@ -8,7 +8,6 @@ import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
 
-import io.ktor.client.plugins.websocket.WebSockets
 import io.ktor.client.request.get
 import io.ktor.http.isSuccess
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -29,16 +28,15 @@ import kotlin.test.assertTrue
 import kotlin.test.assertEquals
 
 val TlsLiveTest by testSuite(testConfig = TestConfig.testScope(false).onlyIfEnv("KINUVO_TEST_TLS_ORIGIN", expected = null)) {
-    test("https and secure web socket", testConfig = TestConfig.testScope(true)) {
+    test("https connectivity", testConfig = TestConfig.testScope(true)) {
         with(testScope) {
             val origin = getenv("KINUVO_TEST_TLS_ORIGIN")?.toKString()?.trimEnd('/') ?: error("KINUVO_TEST_TLS_ORIGIN must be configured")
             require(origin.startsWith("https://"))
             withContext(Dispatchers.Default) {
-                val client = httpClient { install(WebSockets) { maxFrameSize = MAX_FRAME_SIZE } }
+                val client = httpClient {}
                 try {
                     withTimeout(15_000) {
                         assertTrue(client.get(origin).status.isSuccess())
-                        client.connection("wss://${origin.removePrefix("https://")}/ws").close()
                     }
                 } finally { client.close() }
             }

@@ -62,5 +62,5 @@ internal actual val platformModule = module {
     }
     single<OAuthBrowser> { WebAuthBrowser() }
     single { ApnsPushChannel(enabled = get<MobileTestMode>().override == null) } binds arrayOf(PushChannel::class, NotificationPermission::class)
-    single { Device(UIDevice.currentDevice.name, NSTimeZone.localTimeZone.name, get<MobileTestMode>().override?.websocketUrl.orEmpty()) }
+    single { Device(UIDevice.currentDevice.name, NSTimeZone.localTimeZone.name, get<MobileTestMode>().override?.baseUrl.orEmpty()) }
 }

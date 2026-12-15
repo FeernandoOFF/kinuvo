@@ -66,7 +66,7 @@ val PluginsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val harness = JvmAgentRuntime(home = Path(temporaryDirectories.create("plugin-model-list").toString()), providers = ModelProviders.of(plugin), plugins = listOf(plugin))
                 val server = JvmServerHost(harness)
                 val port = server.start("127.0.0.1", 0, schedule = false)
-                val client = KinuvoClient("ws://127.0.0.1:$port/ws", "test", pairingCode = server.auth.currentPairingCode())
+                val client = KinuvoClient("http://127.0.0.1:$port", "test", pairingCode = server.auth.currentPairingCode())
                 try {
                     client.connect()
                     val catalog = client.call(ProviderOperations.Models, ModelsParams())

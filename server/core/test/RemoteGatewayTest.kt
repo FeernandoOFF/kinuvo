@@ -54,10 +54,10 @@ val RemoteGatewayTest by testSuite(testConfig = TestConfig.testScope(false)) {
             with(it) {
                 var stored = RemoteSecrets()
                 val links = RemoteLinks(persist = { stored = it })
-                val link = SaveRemoteLink("studio", "ws://studio.example.com:8787/ws", "code")
+                val link = SaveRemoteLink("studio", "http://studio.example.com:8787", "code")
                 links.save(link)
                 assertEquals(link, RemoteLinks(stored).link("studio"))
-                assertFailsWith<IllegalArgumentException> { links.save(link.copy(url = "ws://user:password@example.com/ws")) }
+                assertFailsWith<IllegalArgumentException> { links.save(link.copy(url = "http://user:password@example.com")) }
                 assertEquals(link, links.link("studio"))
             }
         }
@@ -137,7 +137,7 @@ val RemoteGatewayTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 assertTrue(link.url.startsWith("tailcat:"))
                 assertEquals("tunnel-secret", RemoteLinks(saved).tunnel("studio"))
                 assertEquals(link, RemoteLinks(saved).link("studio"))
-                links.save(SaveRemoteLink("studio", "ws://127.0.0.1:9999/ws", "code"))
+                links.save(SaveRemoteLink("studio", "http://127.0.0.1:9999", "code"))
                 assertNull(links.tunnel("studio"))
 
                 links.grant(ExposureGrant("friend", setOf(AgentId("agent"))))
@@ -154,7 +154,7 @@ val RemoteGatewayTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 var saved = RemoteSecrets()
                 val links = RemoteLinks(persist = { saved = it })
                 val token = links.grant(ExposureGrant("friend", setOf(AgentId("agent"))))
-                links.save(SaveRemoteLink("host", "ws://127.0.0.1:9999/ws", token))
+                links.save(SaveRemoteLink("host", "http://127.0.0.1:9999", token))
                 assertEquals(setOf(AgentId("agent")), RemoteLinks(saved).exposure(token))
                 assertFalse(ProtocolJson.encodeToString(ExecutionCatalog.serializer(), ExecutionCatalog(emptyList(), emptyList())).contains(token))
             }

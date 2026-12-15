@@ -57,6 +57,7 @@ sealed interface Connection {
  * what this Device last saw of it, current as of [syncedAt] (epoch milliseconds).
  */
 data class AppState(
+    val pairingRequired: Boolean = false,
     val connection: Connection = Connection.Connecting(),
     val servers: List<Server> = emptyList(),
     val agents: List<AgentInfo> = emptyList(),
@@ -129,9 +130,10 @@ class AppViewModel(
     }
 
     init {
+        state.update { it.copy(pairingRequired = servers.pairingRequired) }
         if (state.value.onboarding) servers.onboardingComplete = false
         initialServers.getOrNull()?.second?.takeUnless { state.value.onboarding && it !is Server.Remote }?.let(::use)
-            ?: state.update { it.copy(connection = Connection.Unpaired(initialServers.exceptionOrNull()?.message)) }
+            ?: state.update { it.copy(connection = Connection.Unpaired(initialServers.exceptionOrNull()?.message ?: "Pair this Device again to use the HTTP Server address".takeIf { servers.pairingRequired })) }
         viewModelScope.launch { repo.state.collect { r -> state.update { it.copy(sessions = r) } } }
         viewModelScope.launch { routines.state.collect { r -> state.update { it.copy(routines = r) } } }
         viewModelScope.launch { devices.state.collect { d -> state.update { it.copy(devices = d) } } }
@@ -211,7 +213,7 @@ class AppViewModel(
         var temporary: KinuvoClient? = null
         val revoked = server.token == null || withTimeoutOrNull(3.seconds) {
             try {
-                val client = ready?.client?.takeIf { ready.server.key == server.key } ?: servers.endpoint(server).let { endpoint -> KinuvoClient(endpoint.url, device.name, token = endpoint.token, transport = endpoint.transport?.invoke(), connection = endpoint.connection).also { temporary = it; it.connect() } }
+                val client = ready?.client?.takeIf { ready.server.key == server.key } ?: servers.endpoint(server).let { endpoint -> KinuvoClient(endpoint.url, device.name, token = endpoint.token, transport = endpoint.transport?.invoke()).also { temporary = it; it.connect() } }
                 client.call(DeviceOperations.Paired, Unit).firstOrNull { it.current }?.let { client.call(DeviceOperations.Revoke, DeviceRef(it.id)) }
                 true
             } catch (e: CancellationException) { throw e }
@@ -435,7 +437,7 @@ class AppViewModel(
             currentCoroutineContext().ensureActive()
             client = KinuvoClient(endpoint.url, device.name, token = endpoint.token, pairingCode = code, timeZone = device.timeZone,
                 deviceTools = { deviceAccess.tools(accessKey) }, uiCatalogs = uiCatalogs, deviceRead = { deviceAccess.read(accessKey, it) },
-                computer = { deviceAccess.act(accessKey, it) }, transport = endpoint.transport?.invoke(), connection = endpoint.connection)
+                computer = { deviceAccess.act(accessKey, it) }, transport = endpoint.transport?.invoke())
             owner.open(client, endpoint.url, servers.idOf(server))
             snapshot = if (code == null) cacheFor(server).read(server.key) else null
             currentCoroutineContext().ensureActive()
@@ -447,6 +449,7 @@ class AppViewModel(
             currentCoroutineContext().ensureActive()
             if (owner.client !== client) throw CancellationException("Server changed")
             client.lastConnect?.let { result -> active = servers.remember(active, result.token, result.capabilities.serverId, result.serverName) }
+            if (code != null) servers.acknowledgePairingRequired()
             if (active.key != server.key) accessKey = active.key
             deviceAccess.attach(accessKey, client)
             if (active.key != server.key) client.updateDeviceTools()
@@ -469,7 +472,7 @@ class AppViewModel(
     private fun ready(client: KinuvoClient, server: Server, snapshot: Snapshot?) {
         if (owner.client !== client) return
         state.update {
-            it.copy(connection = Connection.Ready(client, server), servers = servers.all, usage = client.lastConnect?.usage, pendingPair = null, returnTo = null,
+            it.copy(connection = Connection.Ready(client, server), pairingRequired = servers.pairingRequired, servers = servers.all, usage = client.lastConnect?.usage, pendingPair = null, returnTo = null,
                 capabilities = client.lastConnect?.capabilities ?: snapshot?.capabilities, sharing = servers.sharing?.enabled, sharingOptions = sharingStates(),
                 agents = snapshot?.agents ?: it.agents, syncedAt = snapshot?.syncedAt)
         }

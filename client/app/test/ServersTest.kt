@@ -38,7 +38,7 @@ internal class MemoryPreferences : Preferences {
 }
 
 private object FakeEmbedded : EmbeddedServer {
-    override suspend fun endpoint() = Endpoint("ws://127.0.0.1:1/ws", "local")
+    override suspend fun endpoint() = Endpoint("http://127.0.0.1:1", "local")
 }
 
 private class ServersTestFixture {
@@ -55,12 +55,33 @@ private class ServersTestFixture {
 
 val ServersTest by testSuite(testConfig = TestConfig.testScope(false)) {
     testFixture { ServersTestFixture() } asContextForEach {
-        test("embedded direct transport is available without changing the shipped default") {
+        test("saved WebSocket addresses are dropped and require pairing again") {
+            val prefs = MemoryPreferences()
+            prefs["servers"] = """[{"url":"ws://old/ws","serverId":"old"},{"url":"https://current","serverId":"current"}]"""
+            prefs["current"] = "ws://old/ws"
+            prefs.credentials.write("ws://old/ws", "old-token")
+            prefs.credentials.write("https://current", "current-token")
+            val servers = Servers(prefs, credentials = prefs.credentials)
+            servers.lastView = LastView(AgentId("a"), SessionId("s"))
+            assertEquals(listOf("https://current"), servers.all.filterIsInstance<Server.Remote>().map { it.url })
+            assertNull(servers.current)
+            assertNull(servers.lastView)
+            assertNull(prefs.credentials.read("ws://old/ws"))
+            assertEquals("current-token", prefs.credentials.read("https://current"))
+            assertTrue(servers.pairingRequired)
+            assertTrue(Servers(prefs, credentials = prefs.credentials).pairingRequired)
+            servers.remember(Server.Remote("https://paired"), "fresh")
+            assertTrue(servers.pairingRequired)
+            servers.acknowledgePairingRequired()
+            assertFalse(servers.pairingRequired)
+            assertFalse(Servers(prefs, credentials = prefs.credentials).pairingRequired)
+        }
+
+        test("embedded clients always use the direct transport") {
             val prefs = MemoryPreferences()
             val endpoint = Endpoint("local://test", "local", transport = { error("Not opened") })
             val embedded = object : EmbeddedServer { override suspend fun endpoint() = endpoint }
-            assertNull(Servers(prefs, embedded, prefs.credentials).endpoint(Server.Embedded).transport)
-            assertEquals(endpoint.transport, Servers(prefs, embedded, prefs.credentials, directEmbedded = true).endpoint(Server.Embedded).transport)
+            assertEquals(endpoint.transport, Servers(prefs, embedded, prefs.credentials).endpoint(Server.Embedded).transport)
         }
 
         test("reset clears embedded secrets and saved connections", testConfig = TestConfig.testScope(true)) {
@@ -73,11 +94,11 @@ val ServersTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         override suspend fun erase() { cleared = true }
                     }
                     val servers = Servers(prefs, embedded, prefs.credentials)
-                    servers.remember(Server.Remote("ws://remote"), "secret")
+                    servers.remember(Server.Remote("http://remote"), "secret")
                     servers.onboardingComplete = true
                     servers.reset()
                     assertTrue(cleared)
-                    assertNull(prefs.credentials.read("ws://remote"))
+                    assertNull(prefs.credentials.read("http://remote"))
                     assertFalse(servers.onboardingComplete)
                     assertEquals(listOf(Server.Embedded), servers.all)
                 }
@@ -171,13 +192,13 @@ val ServersTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val prefs = MemoryPreferences()
                 val servers = Servers(prefs, credentials = prefs.credentials)
                 assertNull(servers.current)
-                servers.select(servers.remember(Server.Remote("ws://one:8787/ws"), "old"))
-                servers.remember(Server.Remote("ws://two:8787/ws"), "two")
-                servers.remember(Server.Remote("ws://one:8787/ws"), "new")
+                servers.select(servers.remember(Server.Remote("http://one:8787"), "old"))
+                servers.remember(Server.Remote("http://two:8787"), "two")
+                servers.remember(Server.Remote("http://one:8787"), "new")
                 assertFalse(prefs["servers"]!!.contains("token"))
                 val again = Servers(prefs, credentials = prefs.credentials)
-                assertEquals(listOf(Server.Remote("ws://two:8787/ws", "two"), Server.Remote("ws://one:8787/ws", "new")), again.all)
-                assertEquals(Server.Remote("ws://one:8787/ws", "new"), again.current)
+                assertEquals(listOf(Server.Remote("http://two:8787", "two"), Server.Remote("http://one:8787", "new")), again.all)
+                assertEquals(Server.Remote("http://one:8787", "new"), again.current)
             }
         }
 
@@ -187,12 +208,12 @@ val ServersTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val prefs = MemoryPreferences()
                     val servers = Servers(prefs, FakeEmbedded, prefs.credentials)
                     assertEquals(Server.Embedded, servers.current)
-                    assertEquals(Endpoint("ws://127.0.0.1:1/ws", "local"), servers.endpoint(Server.Embedded))
+                    assertEquals(Endpoint("http://127.0.0.1:1", "local"), servers.endpoint(Server.Embedded))
                     assertEquals(Server.Embedded, servers.remember(Server.Embedded, "local"))
                     assertEquals(listOf(Server.Embedded), servers.all)
 
-                    servers.select(servers.remember(Server.Remote("ws://mini:8787/ws"), "tok"))
-                    assertEquals(Server.Remote("ws://mini:8787/ws", "tok"), servers.current)
+                    servers.select(servers.remember(Server.Remote("http://mini:8787"), "tok"))
+                    assertEquals(Server.Remote("http://mini:8787", "tok"), servers.current)
                     servers.select(Server.Embedded)
                     assertNull(Servers(prefs, credentials = prefs.credentials).current, "embedded choice without an embedded server")
                 }
@@ -203,7 +224,7 @@ val ServersTest by testSuite(testConfig = TestConfig.testScope(false)) {
             with(it) {
                 val prefs = MemoryPreferences()
                 val servers = Servers(prefs, FakeEmbedded, prefs.credentials)
-                val office = servers.remember(Server.Remote("ws://office:8787/ws"), "tok", "office")
+                val office = servers.remember(Server.Remote("http://office:8787"), "tok", "office")
                 servers.remember(Server.Embedded, "local", "phone")
                 assertEquals(office, servers.find("office"))
                 assertEquals(Server.Embedded, servers.find("phone"))
@@ -224,10 +245,10 @@ val ServersTest by testSuite(testConfig = TestConfig.testScope(false)) {
             with(it) {
                 val prefs = MemoryPreferences()
                 val servers = Servers(prefs, credentials = prefs.credentials)
-                val lan = servers.remember(Server.Remote("ws://192.168.1.2:8787/ws"), "first", "home", "Mac mini") as Server.Remote
+                val lan = servers.remember(Server.Remote("http://192.168.1.2:8787"), "first", "home", "Mac mini") as Server.Remote
                 servers.rename(lan, "Kitchen")
-                val vpn = servers.remember(Server.Remote("wss://home.ts.net:443/ws"), "second", "home", "Mac mini")
-                assertEquals(listOf(Server.Remote("wss://home.ts.net:443/ws", "second", "Kitchen", "home")), servers.all)
+                val vpn = servers.remember(Server.Remote("https://home.ts.net:443"), "second", "home", "Mac mini")
+                assertEquals(listOf(Server.Remote("https://home.ts.net:443", "second", "Kitchen", "home")), servers.all)
                 servers.select(vpn)
                 servers.lastView = LastView(AgentId("work"), SessionId("s1"))
                 servers.forget(vpn as Server.Remote)
@@ -241,7 +262,7 @@ val ServersTest by testSuite(testConfig = TestConfig.testScope(false)) {
             with(it) {
                 val prefs = MemoryPreferences()
                 val servers = Servers(prefs, credentials = prefs.credentials)
-                val server = servers.remember(Server.Remote("ws://home:8787/ws"), "new", "home", "Mac mini") as Server.Remote
+                val server = servers.remember(Server.Remote("http://home:8787"), "new", "home", "Mac mini") as Server.Remote
                 assertEquals("home", server.serverId)
                 assertEquals("Mac mini", server.label)
                 val renamed = servers.rename(server, "  Office  ")
@@ -255,9 +276,9 @@ val ServersTest by testSuite(testConfig = TestConfig.testScope(false)) {
         test("pairing addresses prefer the connected host and exclude loopback") {
             with(it) {
                 val code = PairingCode("123456", "2026-10-10T04:00:00Z", 8787, listOf("192.168.1.2"))
-                assertEquals(listOf("https://home.ts.net:443", "http://192.168.1.2:8787"), pairingInfo("wss://home.ts.net:443/ws", code).bases)
-                assertEquals(listOf("http://192.168.1.2:8787"), pairingInfo("ws://127.0.0.1:8787/ws", code).bases)
-                assertEquals(listOf("http://192.168.1.2:8787"), pairingInfo("ws://[::1]:8787/ws", code).bases)
+                assertEquals(listOf("https://home.ts.net:443", "http://192.168.1.2:8787"), pairingInfo("https://home.ts.net:443", code).bases)
+                assertEquals(listOf("http://192.168.1.2:8787"), pairingInfo("http://127.0.0.1:8787", code).bases)
+                assertEquals(listOf("http://192.168.1.2:8787"), pairingInfo("http://[::1]:8787", code).bases)
                 assertEquals(listOf("http://[2001:db8::1]:8787"), pairingInfo("local:test", code.copy(addresses = listOf("2001:db8::1"))).bases)
                 val servers = MemoryPreferences().let { Servers(it, credentials = it.credentials) }
                 servers.setPairingBase("home", "http://192.168.1.2:8787")

@@ -192,7 +192,7 @@ data class LinkForm(val name: String = "", val url: String = "", val token: Stri
     val address get() = runCatching { normalizeUrl(url, allowCleartext = true) }.getOrNull()
 
     /** Whether the link code would cross a public network unencrypted. */
-    val cleartext get() = invite == null && address?.let { it.startsWith("ws://") && !privateNetworkHost(it.substringAfter("://").substringBefore('/').let { a -> if (a.startsWith('[')) a.substringBefore(']') + "]" else a.substringBefore(':') }) } == true
+    val cleartext get() = invite == null && address?.let { it.startsWith("http://") && !privateNetworkHost(it.substringAfter("://").substringBefore('/').let { a -> if (a.startsWith('[')) a.substringBefore(']') + "]" else a.substringBefore(':') }) } == true
 
     fun problems(connections: List<HarnessConnectionStatus>): List<String> = buildList {
         val trimmed = name.trim()

@@ -47,7 +47,7 @@ val ServerVoiceTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         LocalServer.read(Path(home.path))
                     }
                 val port = local.port
-                val owner = KinuvoClient("ws://127.0.0.1:$port/ws", "owner", token = local.token)
+                val owner = KinuvoClient("http://127.0.0.1:$port", "owner", token = local.token)
                 var paired: KinuvoClient? = null
                 try {
                     owner.connect()
@@ -67,7 +67,7 @@ val ServerVoiceTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     owner.call(VoiceOperations.Select, VoiceSelection(VoiceModelKind.Transcription, "whisper-tiny"))
                     owner.call(VoiceOperations.Select, VoiceSelection(VoiceModelKind.Synthesis, "supertonic-3"))
                     val code = owner.call(DeviceOperations.Pairing, PairingParams())
-                    paired = KinuvoClient("ws://127.0.0.1:$port/ws", "paired", pairingCode = code.code)
+                    paired = KinuvoClient("http://127.0.0.1:$port", "paired", pairingCode = code.code)
                     assertTrue(paired.connect().capabilities.voice.transcriber)
                     val clip = paired.call(VoiceOperations.Synthesize, SynthesizeParams("Hello world. This is a test of the voice system."))
                     val wav = kotlin.io.encoding.Base64.decode(clip.base64)
@@ -94,7 +94,7 @@ val ServerVoiceTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val codexAuth = CodexAuth(Sources.system(), PrivateFile(Path(home.path, "codex-auth.json")))
                 val server = JvmServerHost(JvmAgentRuntime(Path(home.path), providers = ModelProviders.of(CodexProvider(codexAuth))))
                 val port = server.start("127.0.0.1", 0, schedule = false)
-                val address = "ws://127.0.0.1:$port/ws"
+                val address = "http://127.0.0.1:$port"
                 val owner = KinuvoClient(address, "owner", token = server.auth.sessionToken())
                 val second = KinuvoClient(address, "second", token = server.auth.sessionToken())
                 var ordinary: KinuvoClient? = null

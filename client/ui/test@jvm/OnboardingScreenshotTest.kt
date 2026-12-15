@@ -204,7 +204,7 @@ val OnboardingScreenshotGallery by testSuite(testConfig = TestConfig.testScope(f
                         KinuvoTheme(dark = false) { OnboardingContent(OnboardingState(step = 4, steps = AgentSteps, agentName = "Wren", avatar = 3), onClose = {}) }
                     }
                 }
-                val saved = listOf(Server.Remote("wss://home.example/ws", "token", "Home", "home"))
+                val saved = listOf(Server.Remote("https://home.example", "token", "Home", "home"))
                 render("onboarding-welcome-manual-390", 390, 844) {
                     KinuvoTheme(dark = true) {
                         OnboardingContent(OnboardingState(), welcome = { featured, pokes, poke, tint, insets ->

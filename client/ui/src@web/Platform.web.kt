@@ -62,7 +62,7 @@ internal actual val platformModule = module {
         Device(
             "Web browser",
             runCatching { TimeZone.currentSystemDefault().id }.getOrNull(),
-            "${if (window.location.protocol == "https:") "wss" else "ws"}://${window.location.host}/ws",
+            "${if (window.location.protocol == "https:") "https" else "http"}://${window.location.host}",
         )
     }
 }

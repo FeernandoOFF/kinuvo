@@ -104,7 +104,7 @@ internal class AndroidEmbeddedServer(private val context: Context) : EmbeddedSer
     override suspend fun endpoint(): Endpoint {
         val local = host()
         ServerService.start(context)
-        return Endpoint("local://kinuvo", local.token, local::connect, { DirectTransport(local.runtime.operations, local.token) })
+        return Endpoint("local://kinuvo", local.token, { DirectTransport(local.runtime.operations, local.token) })
     }
 
     suspend fun host(): EmbeddedServerHost = lock.withLock {

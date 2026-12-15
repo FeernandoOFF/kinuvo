@@ -18,11 +18,13 @@ import kinuvo.protocol.voice.VoiceOperations
 import kinuvo.sources.Sources
 import kinuvo.sources.system
 import kotlinx.coroutines.*
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlin.concurrent.Volatile
+import kotlin.time.Duration
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -37,6 +39,9 @@ class DirectTransport(
     private val dispatcher: CoroutineDispatcher = Sources.system().dispatchers.default,
 ) : SdkTransport {
     private val bootstrap = requireNotNull(runtime as? BootstrapRuntime) { "The runtime must support bootstrap" }
+    private val reconnect = Channel<Unit>(Channel.CONFLATED)
+    override fun reconnectNow() { reconnect.trySend(Unit) }
+    private suspend fun backoff(duration: Duration) { withTimeoutOrNull(duration) { reconnect.receive() } }
     private val lock = Mutex()
     private val owner = Mutex()
     private val voice = Mutex()
@@ -152,7 +157,7 @@ class DirectTransport(
             catch (e: AuthException) { throw e }
             catch (e: Exception) {
                 if (!retry) throw e
-                delay(if (e is ProtocolMismatchException) IncompatibleRetry else reconnectWait(500.milliseconds * (1 shl tries++.coerceAtMost(5))))
+                backoff(if (e is ProtocolMismatchException) IncompatibleRetry else reconnectWait(500.milliseconds * (1 shl tries++.coerceAtMost(5))))
             }
         }
         var established = false
@@ -169,7 +174,7 @@ class DirectTransport(
                 }
                 onEnded(end)
                 if (!established && !retry) throw DisconnectedException()
-                delay(reconnectWait(500.milliseconds * (1 shl tries++.coerceAtMost(5))))
+                backoff(reconnectWait(500.milliseconds * (1 shl tries++.coerceAtMost(5))))
             }
         }
     }

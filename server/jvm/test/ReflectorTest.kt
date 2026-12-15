@@ -193,7 +193,7 @@ val ReflectorTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val port = server.start("127.0.0.1", 0)
                 try {
                     withTimeout(30_000) {
-                        val client = KinuvoClient("ws://127.0.0.1:$port/ws", "desk", pairingCode = server.auth.currentPairingCode())
+                        val client = KinuvoClient("http://127.0.0.1:$port", "desk", pairingCode = server.auth.currentPairingCode())
                         client.connect()
                         harness.knowledge.create("person", "Sam")
                         val change = client.call(KnowledgeOperations.Changes, KnowledgeChangesParams()).single()

@@ -178,7 +178,7 @@ private class ScreenshotTestFixture {
     val usage = Usage("codex", listOf(Usage.Window("primary", 42.0, 300), Usage.Window("secondary", 91.0, 10080)))
     val pairing = PairingInfo("123456", kotlin.time.Clock.System.now() + kotlin.time.Duration.parse("10m"), listOf("http://192.168.1.12:8787", "http://100.82.82.99:8787"))
     val servers = ServerMenuState(
-        servers = listOf(Server.Embedded, Server.Remote("ws://home:8787/ws", "token")),
+        servers = listOf(Server.Embedded, Server.Remote("http://home:8787", "token")),
         active = Server.Embedded,
     )
 

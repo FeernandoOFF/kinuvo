@@ -28,10 +28,9 @@ val ReconnectBackoffTest by testSuite(testConfig = TestConfig.testScope(false)) 
             with(it) {
                 with(it.testScope) {
                     var attempts = 0
-                    val client = KinuvoClient("local:retry", "Device", dispatcher = StandardTestDispatcher(testScheduler), connection = {
-                        attempts++
-                        error("offline")
-                    })
+                    val f = ClientHttpFixture(StandardTestDispatcher(testScheduler))
+                    f.bootstrap = { attempts++; error("offline") }
+                    val client = KinuvoClient("https://test", "Device", dispatcher = StandardTestDispatcher(testScheduler), transport = f.transport())
                     val connecting = async { client.connect(retry = true) }
                     try {
                         runCurrent()
@@ -39,7 +38,7 @@ val ReconnectBackoffTest by testSuite(testConfig = TestConfig.testScope(false)) 
                         client.reconnectNow()
                         runCurrent()
                         assertEquals(2, attempts)
-                    } finally { client.close(); connecting.cancel() }
+                    } finally { connecting.cancel(); client.dispose(); f.close() }
                 }
             }
         }
