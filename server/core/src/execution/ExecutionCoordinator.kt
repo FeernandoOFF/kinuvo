@@ -424,6 +424,8 @@ class ExecutionCoordinator(
                         if (handoff != null) lock.withLock { handoffSent[id] = state.generation }
                         val accepted = session.prompt(ExecutionInput(text, attachments, p.action, options = options))
                         if (handoff != null) lock.withLock { clearHandoffSent(id, state.generation) }
+                        // A Stop that came before the harness had this prompt was lost to it, so it is repeated now.
+                        if (lock.withLock { turn.cancelled && !turn.finishing && turns[id] === turn }) session.cancel()
                         if (lock.withLock { states[id] === state }) mutate(id) { current -> current.copy(submissions = current.submissions + (submission to accepted.messageId), acceptedSubmissions = current.acceptedSubmissions + submission,
                             handoff = if (handoff != null) null else current.handoff) }
                     } catch (e: Exception) {

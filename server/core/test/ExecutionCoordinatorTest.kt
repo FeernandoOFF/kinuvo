@@ -621,6 +621,33 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
             }
         }
 
+        test("a Stop that reaches the harness before its prompt does is repeated once the prompt is accepted", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    val gate = CompletableDeferred<Unit>()
+                    var received = false
+                    val cancels = mutableListOf<Boolean>()
+                    val factory = object : ExecutionFactory {
+                        override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession =
+                            object : ExecutionSession {
+                                override val capabilities = ExecutionCapabilities(cancel = true)
+                                override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance { gate.await(); received = true; return ExecutionAcceptance() }
+                                override suspend fun cancel() { cancels += received }
+                                override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
+                            }
+                    }
+                    val coordinator = ExecutionCoordinator(registry(), factory, backgroundScope, SessionLog(TestHome(fixedSources()).store, clock = testClock), newRecovery())
+                    val id = coordinator.create(AgentId("a")).id
+                    coordinator.send(SendParams(AgentId("a"), id, "slow"))
+                    coordinator.stop(id)
+                    assertEquals(listOf(false), cancels)
+                    gate.complete(Unit)
+                    runCurrent()
+                    assertEquals(listOf(false, true), cancels)
+                }
+            }
+        }
+
         test("linked native tools keep their original result") {
             with(it) {
                 val result = SessionEntry.ToolResult(ToolCallId("call"), "Read", "contents", isError = false)
