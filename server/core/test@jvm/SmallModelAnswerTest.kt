@@ -24,6 +24,7 @@ import kinuvo.protocol.session.AgentEvent
 import kinuvo.protocol.model.ModelTier
 import kinuvo.protocol.session.SessionEntry
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.toList
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -205,20 +206,23 @@ val SmallModelAnswerTest by testSuite(testConfig = TestConfig.testScope(false)) 
             cleanSnippet("# Past events\n[Mar 31, 2026\\\n\\\n**Free registration**](https://gdg.community.dev/x)\n\nGDG Dublin\n\nGDG Dublin"))
     }
 
-    test("failed small model request answers without tools", testConfig = TestConfig.testScope(true)) {
+    test("a transient small model failure before output answers without tools", testConfig = TestConfig.testScope(true)) {
         with(testScope) {
             val home = TestHome()
             val session = home.store.createSession(home.agent.id, "")
             val tool = WebSearchTool(object : WebSearch {
                 override suspend fun search(query: String, limit: Int, news: Boolean, region: SearchRegion?) = listOf(WebResult("Ada", "https://example.org/ada", "A mathematician."))
             })
+            var requests = 0
             val model = scriptedModel { _, tools ->
+                requests++
                 if (tools.isEmpty()) flowOf(StreamFrame.TextDelta("Ada was a mathematician."), StreamFrame.End())
-                else kotlinx.coroutines.flow.flow { throw IllegalStateException("The model refused to answer.") }
+                else flow { throw IllegalStateException("503 service unavailable") }
             }
             val events = AgentRun(home.agent, home.store, model, listOf(tool), contextTokens = 4096,
                 profile = ModelProfile.of(ModelTier.Small)).run(session.id, "Who is Ada?").toList()
             assertIs<AgentEvent.RunFinished>(events.last())
+            assertEquals(2, requests)
             assertEquals("Ada was a mathematician.", events.filterIsInstance<AgentEvent.TextMessageEnd>().last().text)
         }
     }
