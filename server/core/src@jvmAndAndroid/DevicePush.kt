@@ -29,7 +29,7 @@ internal class WebPushDevices(private val peers: PeerRegistry, private val serve
 }) : DevicePush {
     override suspend fun send(notification: Notification) = coroutineScope {
         val message = notification.message(serverId)
-        val failures = peers.pushSubscriptions().map { subscription ->
+        val failures = peers.pushSubscriptions().filter { if (notification.urgent) it.urgent else it.activity }.map { subscription ->
             async {
                 try { deliver(subscription, message) }
                 catch (e: CancellationException) { throw e }

@@ -223,8 +223,8 @@ val GatewayDevicesTest by testSuite(testConfig = TestConfig.testScope(false)) {
             transport(phone).call(DeviceOperations.Tools, DeviceToolsParams(setOf(DeviceToolKind.Contacts)))
             assertEquals(setOf(DeviceToolKind.Contacts), server.auth.devices().single { it.id == phoneId }.tools)
 
-            assertCode(WireErrorCode.InvalidParams) { transport(phone).call(DeviceOperations.Push, PushParams(PushSubscription("http://push.example", "k", "a"))) }
-            val subscription = PushSubscription("https://push.example/phone", "k", "a")
+            assertCode(WireErrorCode.InvalidParams) { transport(phone).call(DeviceOperations.Push, PushParams(PushSubscription("http://push.example", "k", "a", urgent = true, activity = true))) }
+            val subscription = PushSubscription("https://push.example/phone", "k", "a", urgent = true, activity = true)
             transport(phone).call(DeviceOperations.Push, PushParams(subscription))
             assertEquals(subscription, server.auth.devices().single { it.id == phoneId }.push)
 

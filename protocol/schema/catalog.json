@@ -15659,6 +15659,20 @@
             "type": "string"
           },
           "optional": false
+        },
+        {
+          "name": "urgent",
+          "shape": {
+            "type": "boolean"
+          },
+          "optional": false
+        },
+        {
+          "name": "activity",
+          "shape": {
+            "type": "boolean"
+          },
+          "optional": false
         }
       ]
     },
@@ -23217,5 +23231,5 @@
       "definitions": {}
     }
   },
-  "catalogMajor": 1
+  "catalogMajor": 2
 }

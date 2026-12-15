@@ -16,7 +16,7 @@ import kotlin.test.assertTrue
 private fun device(id: String, hash: String, capabilities: Set<Capability> = setOf(Capability.Device), expiresAt: Long = 1_000, push: PushSubscription? = null) =
     NewDevice(id, "phone $id", pairedAt = 10, lastSeen = 10, tools = emptySet(), expiresAt = expiresAt, push = push, tailcatPhone = null, tokenId = "token-$id", tokenSha256 = hash, capabilities = capabilities)
 
-private fun subscription(endpoint: String) = PushSubscription(endpoint, "key", "auth")
+private fun subscription(endpoint: String) = PushSubscription(endpoint, "key", "auth", urgent = true, activity = true)
 
 val OwnershipStoreTest by testSuite(testConfig = TestConfig.testScope(true)) {
     suspend fun TestScope.store(block: suspend (OwnershipStore) -> Unit) = inMemoryDatabase().use { block(it.ownership) }

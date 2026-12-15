@@ -111,7 +111,7 @@ val HttpGatewayBrowserTest by testSuite(testConfig = TestConfig.testScope(false)
                     assertNull(response.headers[HttpHeaders.AccessControlAllowCredentials])
                 }
             }
-            val catalog = http.request("$url/catalog") { browser(cookie, origin = null); header(CatalogVersion.Header, 1) }
+            val catalog = http.request("$url/catalog") { browser(cookie, origin = null); header(CatalogVersion.Header, CatalogVersion.Current) }
             assertEquals(HttpStatusCode.OK, catalog.status)
             assertFalse(catalog.bodyAsText().contains(cookie.substringAfter('=')))
             assertEquals(HttpStatusCode.OK, http.post("$url/operations/agents.list") { browser(cookie); setBody("{}") }.status)
@@ -156,7 +156,7 @@ val HttpGatewayBrowserTest by testSuite(testConfig = TestConfig.testScope(false)
             for (origin in listOf(null, "https://kinuvo.example.com")) {
                 for ((forwarded, proto) in listOf("attacker.example" to "https", "kinuvo.example.com" to "http")) {
                     assertEquals(HttpStatusCode.Forbidden, http.request("$url/catalog") {
-                        browser(cookie, origin, forwarded = forwarded, proto = proto); header(CatalogVersion.Header, 1)
+                        browser(cookie, origin, forwarded = forwarded, proto = proto); header(CatalogVersion.Header, CatalogVersion.Current)
                     }.status)
                 }
             }

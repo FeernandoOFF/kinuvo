@@ -101,7 +101,7 @@ val HttpGatewayAdmissionTest by testSuite(testConfig = TestConfig.testScope(fals
                 assertEquals(HttpStatusCode.Unauthorized, http.post("http://127.0.0.1:$port/operations/agents.list") { setBody("{}") }.status)
                 for (route in listOf("auth/device", "catalog")) {
                     val response = if (route == "catalog") http.get("http://127.0.0.1:$port/$route") {
-                        bearerAuth(token); header(CatalogVersion.Header, 1); header("Origin", "https://attacker.example")
+                        bearerAuth(token); header(CatalogVersion.Header, CatalogVersion.Current); header("Origin", "https://attacker.example")
                         header("X-Forwarded-Proto", "https"); header("X-Forwarded-Host", "attacker.example")
                     } else http.post("http://127.0.0.1:$port/$route") {
                         bearerAuth(token); setBody("{}"); header("Origin", "https://attacker.example")
@@ -109,7 +109,7 @@ val HttpGatewayAdmissionTest by testSuite(testConfig = TestConfig.testScope(fals
                     }
                     assertEquals(HttpStatusCode.Forbidden, response.status, route)
                 }
-                assertEquals(HttpStatusCode.OK, http.get("http://127.0.0.1:$port/catalog") { bearerAuth(token); header(CatalogVersion.Header, 1) }.status)
+                assertEquals(HttpStatusCode.OK, http.get("http://127.0.0.1:$port/catalog") { bearerAuth(token); header(CatalogVersion.Header, CatalogVersion.Current) }.status)
             } finally {
                 http.close()
                 host.stop()

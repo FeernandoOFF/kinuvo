@@ -33,7 +33,7 @@ private val now = Instant.parse("2026-10-10T00:00:00Z")
 private fun hash(token: String) = sha256(token.encodeToByteArray()).joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
 
 private fun legacy(id: String, token: String, management: Boolean = false, expiresAt: Instant = now + 30.days, tools: Set<DeviceToolKind> = emptySet(), phone: String? = null) =
-    PairedDevice("phone $id", hash(token), "2026-09-01T00:00:00Z", tools, "2026-10-09T00:00:00Z", id, management, expiresAt.toString(), PushSubscription("https://relay.test/$id", "key", "auth").takeIf { id == "manager" }, phone)
+    PairedDevice("phone $id", hash(token), "2026-09-01T00:00:00Z", tools, "2026-10-09T00:00:00Z", id, management, expiresAt.toString(), PushSubscription("https://relay.test/$id", "key", "auth", urgent = true, activity = true).takeIf { id == "manager" }, phone)
 
 private class DevicesFixture(val home: TestHome = TestHome()) {
     val file = Path(home.files.home, DevicesImport.FILE)

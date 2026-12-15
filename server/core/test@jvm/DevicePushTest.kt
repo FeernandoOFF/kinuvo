@@ -22,6 +22,7 @@ import kinuvo.protocol.push.PushSubscription
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.approval.InteractionId
 import kinuvo.protocol.session.SessionId
+import kotlinx.coroutines.channels.Channel
 import java.security.interfaces.ECPublicKey
 import kotlin.test.*
 
@@ -36,7 +37,8 @@ private class DevicePushTestFixture {
 
     suspend fun open() = apply { auth.load(inMemoryDatabase(Path("unused"))) }
     suspend fun pair(name: String) = assertNotNull(auth.authenticate(name, null, auth.currentPairingCode()))
-    fun subscription(endpoint: String) = PushSubscription(endpoint, WebPush.base64(WebPush.encode(keys.public as ECPublicKey)), WebPush.base64(secret))
+    fun subscription(endpoint: String, urgent: Boolean = true, activity: Boolean = true) =
+        PushSubscription(endpoint, WebPush.base64(WebPush.encode(keys.public as ECPublicKey)), WebPush.base64(secret), urgent, activity)
 }
 
 val DevicePushTest by testSuite(testConfig = TestConfig.testScope(false)) {
@@ -73,6 +75,33 @@ val DevicePushTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     }))
                     push.send(Notification("Kinuvo", "Done", AgentId("agent"), SessionId("session"), kind = PushKind.Reply))
                     assertEquals(listOf<String?>("high"), urgency)
+                }
+            }
+        }
+
+        test("Devices receive only Notifications their enabled channels can show", testConfig = TestConfig.testScope(true)) {
+            with(open()) {
+                with(it.testScope) {
+                    auth.setPush(pair("approvals"), subscription("https://relay.test/urgent", activity = false))
+                    auth.setPush(pair("replies"), subscription("https://relay.test/activity", urgent = false))
+                    auth.setPush(pair("all"), subscription("https://relay.test/all"))
+                    auth.setPush(pair("none"), subscription("https://relay.test/none", urgent = false, activity = false))
+                    val sent = Channel<String>(Channel.UNLIMITED)
+                    WebPushDevices(auth, "server-1", HttpClient(MockEngine { request ->
+                        sent.send(request.url.toString())
+                        respond("", HttpStatusCode.Created)
+                    })).use { push ->
+                        for (notification in listOf(
+                            Notification("Approval", "Allow?", urgent = true, kind = PushKind.Approval),
+                            Notification("Question", "Which one?", urgent = true),
+                            Notification("Reply", "Done", kind = PushKind.Reply),
+                            Notification("Routine", "Done"),
+                        )) {
+                            assertEquals(Pushed(2), push.send(notification))
+                            val channel = if (notification.urgent) "urgent" else "activity"
+                            assertEquals(setOf("https://relay.test/$channel", "https://relay.test/all"), setOf(sent.receive(), sent.receive()))
+                        }
+                    }
                 }
             }
         }

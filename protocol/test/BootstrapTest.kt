@@ -9,7 +9,7 @@ import kotlin.test.assertFailsWith
 
 val BootstrapTest by testSuite {
     test("HTTP bootstrap requires an explicit catalog major independent of WebSocket versions") {
-        assertEquals(1, CatalogVersion.Current)
+        assertEquals(2, CatalogVersion.Current)
         assertFailsWith<SerializationException> { ProtocolJson.decodeFromString(BootstrapParams.serializer(), """{"device":"old"}""") }
         val params = BootstrapParams("phone", pairingCode = "123456", timeZone = "Europe/Dublin")
         assertEquals(params, ProtocolJson.decodeFromString(BootstrapParams.serializer(), ProtocolJson.encodeToString(BootstrapParams.serializer(), params)))
