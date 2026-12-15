@@ -9,6 +9,15 @@ import kinuvo.protocol.session.SessionId
 import kotlin.test.*
 
 val PushTest by testSuite {
+    test("subscriptions preserve channel availability") {
+        for (urgent in listOf(false, true)) {
+            for (activity in listOf(false, true)) {
+                val subscription = PushSubscription("https://relay.test/token", "key", "auth", urgent, activity)
+                assertEquals(subscription, ProtocolJson.decodeFromString(PushSubscription.serializer(), ProtocolJson.encodeToString(PushSubscription.serializer(), subscription)))
+            }
+        }
+    }
+
     test("old messages have no actions") {
         val push = ProtocolJson.decodeFromString(PushMessage.serializer(), """{"title":"t","body":"b"}""")
         assertEquals(PushKind.Other, push.kind)

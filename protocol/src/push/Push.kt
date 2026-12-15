@@ -5,9 +5,9 @@ import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.approval.InteractionId
 import kinuvo.protocol.session.SessionId
 
-/** Where and how a Device receives Notifications: a Web Push [endpoint], its P-256 public key and auth secret (base64url). */
+/** A Device's Web Push [endpoint], P-256 public key and auth secret (base64url). [urgent] allows urgent Notifications; [activity] allows the rest. */
 @Serializable
-data class PushSubscription(val endpoint: String, val p256dh: String, val auth: String)
+data class PushSubscription(val endpoint: String, val p256dh: String, val auth: String, val urgent: Boolean, val activity: Boolean)
 
 /** A null [subscription] stops pushes to this Device. */
 @Serializable

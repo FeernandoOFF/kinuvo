@@ -47,7 +47,7 @@ final class ApplePush: NSObject, NativePush, UNUserNotificationCenterDelegate {
         UNUserNotificationCenter.current().getNotificationSettings { settings in
             let allowed = [.authorized, .provisional, .ephemeral].contains(settings.authorizationStatus)
             let subscription = allowed ? PushKeys.saved(create: true).map {
-                PushSubscription(endpoint: endpoint, p256dh: $0.p256dh.base64URL, auth: $0.auth.base64URL)
+                PushSubscription(endpoint: endpoint, p256dh: $0.p256dh.base64URL, auth: $0.auth.base64URL, urgent: true, activity: true)
             } : nil
             DispatchQueue.main.async { update(subscription) }
         }

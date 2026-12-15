@@ -10,7 +10,7 @@ import kotlinx.serialization.Serializable
 
 /** HTTP catalog versions are independent of the WebSocket protocol. */
 object CatalogVersion {
-    const val Current = 1
+    const val Current = 2
     const val Header = "Kinuvo-Catalog"
 }
 

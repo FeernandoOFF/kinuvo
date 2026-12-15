@@ -57,8 +57,11 @@ internal class FcmPushChannel(private val context: Context, private val prefs: P
     /** Call when FCM hands out a [token] or the user may have changed the notification permission. */
     fun update(token: String? = this.token) {
         this.token = token
-        val allowed = context.getSystemService(NotificationManager::class.java).areNotificationsEnabled()
-        subscription.value = token?.takeIf { available && allowed }?.let { keys.subscription("$PUSH_RELAY/fcm/$it") }
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val urgent = manager.getNotificationChannel(URGENT)?.importance != NotificationManager.IMPORTANCE_NONE
+        val activity = manager.getNotificationChannel(ACTIVITY)?.importance != NotificationManager.IMPORTANCE_NONE
+        val allowed = manager.areNotificationsEnabled() && (urgent || activity)
+        subscription.value = token?.takeIf { available && allowed }?.let { keys.subscription("$PUSH_RELAY/fcm/$it", urgent, activity) }
     }
 
     /** Lets [request] ask from [activity], and notices permission changes made in Settings while it's shown. */
@@ -144,13 +147,10 @@ class KinuvoMessagingService : FirebaseMessagingService() {
         }
         manager.notify(tag, 0, builder.build())
     }
-
-    private companion object {
-        const val URGENT = "urgent"
-        const val ACTIVITY = "activity"
-    }
 }
 
+private const val URGENT = "urgent"
+private const val ACTIVITY = "activity"
 private const val PUSH = "push"
 private const val ACTION = "action"
 private const val REPLY = "reply"

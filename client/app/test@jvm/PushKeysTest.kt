@@ -48,6 +48,14 @@ val PushKeysTest by testSuite(testConfig = TestConfig.testScope(false)) {
             }
         }
 
+        test("channel changes keep the same endpoint and encryption keys") {
+            with(it) {
+                val subscription = keys.subscription("e")
+                assertEquals(subscription.copy(activity = false), keys.subscription("e", activity = false))
+                assertEquals(subscription.copy(urgent = false), keys.subscription("e", urgent = false))
+            }
+        }
+
         test("drops what it can't open") {
             with(it) {
                 assertNull(keys.open(push(PushMessage("x", ""), PushKeys(Prefs()))))

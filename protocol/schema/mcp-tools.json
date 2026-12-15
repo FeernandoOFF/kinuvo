@@ -4559,12 +4559,20 @@
               },
               "auth": {
                 "type": "string"
+              },
+              "urgent": {
+                "type": "boolean"
+              },
+              "activity": {
+                "type": "boolean"
               }
             },
             "required": [
               "endpoint",
               "p256dh",
-              "auth"
+              "auth",
+              "urgent",
+              "activity"
             ]
           }
         }

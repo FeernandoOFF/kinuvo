@@ -468,7 +468,7 @@ val WireErrorsTest by testSuite(testConfig = TestConfig.testScope(false)) {
         test("declared device and service errors reach the client with their code and message, keeping each credential's access") {
             with(it) {
                 val management = WireError(WireErrorCode.Forbidden, MANAGEMENT_REQUIRED, buildJsonObject { put("reason", WireErrorReason.Management) })
-                val push = PushParams(PushSubscription("http://relay.test/x", "key", "auth"))
+                val push = PushParams(PushSubscription("http://relay.test/x", "key", "auth", urgent = true, activity = true))
                 val pairing = WireError(WireErrorCode.Unavailable, "This Server can't pair Devices; pair with one started by `kinuvo serve` or the desktop app")
                 answers(management = true) { ask ->
                     assertEquals(pairing, ask(DeviceOperations.Pairing, PairingParams()).error)

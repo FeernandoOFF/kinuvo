@@ -25,7 +25,8 @@ class PushKeys(prefs: Preferences) {
         }
     }
 
-    fun subscription(endpoint: String) = PushSubscription(endpoint, WebPush.base64(WebPush.encode(keys.public as ECPublicKey)), WebPush.base64(auth))
+    fun subscription(endpoint: String, urgent: Boolean = true, activity: Boolean = true) =
+        PushSubscription(endpoint, WebPush.base64(WebPush.encode(keys.public as ECPublicKey)), WebPush.base64(auth), urgent, activity)
 
     /** The Notification in a pushed record (base64url); null when it isn't one for this install. */
     fun open(record: String): PushMessage? = try {

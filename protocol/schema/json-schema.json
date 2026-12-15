@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:kinuvo:catalog:1:protocol:9",
-  "title": "Kinuvo catalog 1, protocol 9",
+  "$id": "urn:kinuvo:catalog:2:protocol:9",
+  "title": "Kinuvo catalog 2, protocol 9",
   "operations": {
     "agent.create": {
       "kind": "Command",
@@ -11585,12 +11585,20 @@
         },
         "auth": {
           "type": "string"
+        },
+        "urgent": {
+          "type": "boolean"
+        },
+        "activity": {
+          "type": "boolean"
         }
       },
       "required": [
         "endpoint",
         "p256dh",
-        "auth"
+        "auth",
+        "urgent",
+        "activity"
       ]
     },
     "kinuvo.protocol.reflection.ReflectionMemoryChange": {
