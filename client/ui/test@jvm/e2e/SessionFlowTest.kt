@@ -21,6 +21,29 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 val SessionFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    test("pairing then opening an existing Session loads history and receives a reply") {
+        appTest("session-after-pairing", scenario = { agent ->
+            session(agent, "Saved chat") {
+                user("Saved question")
+                assistant("Saved answer")
+            }
+        }) {
+            openPairing(pairingCode)
+            tap("Agents and sessions")
+            tap("Saved chat")
+            await("Saved question")
+            await("Saved answer")
+            tap("Message")
+            type("Continue saved chat")
+            tap("Send")
+            await(REPLY)
+            requestsAtLeast(SessionOperations.Get)
+            requestsAtLeast(SessionOperations.Subscribe)
+            requests(SessionOperations.Create, 0)
+            requests(ChatOperations.Send, 1)
+        }
+    }
+
     test("expired pairing code stays on the connect screen") {
         appTest("pairing-rejected") {
             openPairing("000000")
