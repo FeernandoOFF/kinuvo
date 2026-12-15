@@ -7,11 +7,13 @@ import de.infix.testBalloon.framework.core.testScope
 import com.lemonappdev.konsist.api.Konsist
 import com.lemonappdev.konsist.api.declaration.KoClassDeclaration
 import com.lemonappdev.konsist.api.declaration.KoFunctionDeclaration
+import com.lemonappdev.konsist.api.declaration.KoFileDeclaration
 import com.lemonappdev.konsist.api.declaration.KoInterfaceDeclaration
 import com.lemonappdev.konsist.api.declaration.KoPropertyDeclaration
 import com.lemonappdev.konsist.api.provider.KoNameProvider
 import com.lemonappdev.konsist.api.provider.KoTextProvider
 import java.io.File
+import java.nio.file.Files
 import kotlin.test.assertTrue
 
 private class ArchitectureTestFixture {
@@ -52,24 +54,8 @@ val ArchitectureTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val seen = mutableMapOf<String, Int>()
                 for (file in roots.flatMap(::sources)) {
                     val path = File(file.path).relativeTo(root).invariantSeparatorsPath
-                    var audited = file.text
-                    for (declaration in file.declarations(true, true)) {
-                        if (declaration !is KoNameProvider || declaration !is KoTextProvider) continue
-                        val kind = when (declaration) {
-                            is KoFunctionDeclaration -> "fun"
-                            is KoClassDeclaration -> "class"
-                            is KoInterfaceDeclaration -> "interface"
-                            is KoPropertyDeclaration -> "property"
-                            else -> continue
-                        }
-                        val key = "$path#$kind:${declaration.name}"
-                        if (key in legacyTransportDeclarations) {
-                            seen[key] = (seen[key] ?: 0) + 1
-                            audited = audited.replace(declaration.text, "")
-                        }
-                    }
-                    val failures = transportViolations(audited, file.text != audited)
-                    assertTrue(failures.isEmpty(), "$path: $failures\n${audited.lines().filter { line -> failures.any { it in line } }.joinToString("\n")}")
+                    val failures = transportViolations(file, path, seen)
+                    assertTrue(failures.isEmpty(), "$path: $failures")
                 }
                 assertTrue(legacyTransportDeclarations.all { seen[it] == 1 }, "Stale or ambiguous transport allowlist: $seen")
             }
@@ -87,6 +73,28 @@ val ArchitectureTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 "val c = KinuvoClient(\"ws://localhost/ws\", \"client\")",
                 "val c = KinuvoClient(\"http://localhost/ws\", \"client\")",
             )) assertTrue(transportViolations(source).isNotEmpty(), source)
+        }
+
+        test("transport exemptions apply only to named declarations") {
+            val directory = Files.createTempDirectory("transport-rule").toFile()
+            try {
+                val file = File(directory, "CodexLiveCalls.kt")
+                val allowed = "suspend fun ktorSidebands() = http.webSocket(url) {}"
+                for (source in listOf(
+                    "import io.ktor.client.plugins.websocket.*\n$allowed",
+                    "import io.ktor.client.plugins.websocket.webSocket\n$allowed\nsuspend fun added() = http.webSocket(url) {}",
+                    "$allowed\nsuspend fun added() = io.ktor.client.plugins.websocket.webSocketSession(url)",
+                    "import io.ktor.client.plugins.websocket.webSocket as open\nsuspend fun ktorSidebands() = http.open(url) {}\nsuspend fun added() = http.open(url) {}",
+                    "import io.ktor.client.plugins.websocket.webSocketSession\n$allowed\nsuspend fun added() = http.webSocketSession(url)",
+                )) {
+                    file.writeText(source)
+                    val parsed = Konsist.scopeFromExternalDirectory(directory.absolutePath).files.single()
+                    assertTrue(transportViolations(parsed, "providers/codex/src/CodexLiveCalls.kt").isNotEmpty(), source)
+                }
+                file.writeText("import io.ktor.client.plugins.websocket.webSocket\n$allowed\nfun ordinary() = Unit")
+                val parsed = Konsist.scopeFromExternalDirectory(directory.absolutePath).files.single()
+                assertTrue(transportViolations(parsed, "providers/codex/src/CodexLiveCalls.kt").isEmpty())
+            } finally { directory.deleteRecursively() }
         }
 
         test("routes do not reach agent runtime") {
@@ -116,17 +124,36 @@ private val legacyTransportDeclarations = setOf(
     "providers/codex/src/CodexLiveCalls.kt#property:SIDEBAND_URL",
 )
 
-private fun transportViolations(source: String, hasExemption: Boolean = false): List<String> {
+private fun transportViolations(file: KoFileDeclaration, path: String, seen: MutableMap<String, Int> = mutableMapOf()): List<String> {
+    val exemptions = file.declarations(true, true).mapNotNull { declaration ->
+        if (declaration !is KoNameProvider || declaration !is KoTextProvider) return@mapNotNull null
+        val kind = when (declaration) {
+            is KoFunctionDeclaration -> "fun"
+            is KoClassDeclaration -> "class"
+            is KoInterfaceDeclaration -> "interface"
+            is KoPropertyDeclaration -> "property"
+            else -> return@mapNotNull null
+        }
+        val key = "$path#$kind:${declaration.name}"
+        if (key !in legacyTransportDeclarations) return@mapNotNull null
+        seen[key] = (seen[key] ?: 0) + 1
+        declaration.text
+    }
+    return transportViolations(file.text, exemptions)
+}
+
+private fun transportViolations(source: String, exemptions: List<String> = emptyList()): List<String> {
     val imports = Regex("(?m)^import ([^\\s]+)(?: as (\\w+))?[^\\n]*").findAll(source).toList()
-    var body = source
+    var body = exemptions.fold(source) { text, declaration -> text.replace(declaration, "") }
     val names = mutableSetOf("FrameConnection")
     val failures = mutableListOf<String>()
     for (match in imports) {
         val qualified = match.groupValues[1]
         if (qualified.startsWith("io.ktor.") && "websocket" in qualified.lowercase() ||
             qualified.endsWith(".FrameConnection") || qualified.endsWith("ServerRuntime.serve")) {
-            names += match.groupValues[2].ifEmpty { qualified.substringAfterLast('.') }
-            if (!hasExemption) failures += qualified
+            val name = match.groupValues[2].ifEmpty { qualified.substringAfterLast('.') }
+            names += name
+            if (name == "*" || exemptions.none { Regex("\\b${Regex.escape(name)}\\b").containsMatchIn(withoutComments(it, strings = true)) }) failures += qualified
         }
         body = body.replace(match.value, "")
     }
