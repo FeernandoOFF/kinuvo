@@ -132,7 +132,7 @@ val SessionFeatureTest by testSuite(testConfig = TestConfig.testScope(false)) {
         }
     }
 
-    test("unfinished calls are saved before the terminal error reaches clients", testConfig = TestConfig.testScope(true)) {
+    test("calls from a broken stream are never published or saved", testConfig = TestConfig.testScope(true)) {
         with(testScope) {
             val home = TestHome()
             val session = home.store.createSession(home.agent.id, "")
@@ -147,14 +147,14 @@ val SessionFeatureTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 seen += event
                 if (event is AgentEvent.RunError) {
                     failed = true
-                    val results = home.store.entries(home.agent.id, session.id).filterIsInstance<SessionEntry.ToolResult>()
-                    assertEquals(listOf("first", "second"), results.map { it.id.value })
-                    assertTrue(results.all { it.isError })
+                    val entries = home.store.entries(home.agent.id, session.id)
+                    assertTrue(entries.filterIsInstance<SessionEntry.ToolCall>().isEmpty())
+                    assertTrue(entries.filterIsInstance<SessionEntry.ToolResult>().isEmpty())
                 }
             }
             assertTrue(failed)
-            assertEquals(listOf("first", "second"), seen.filterIsInstance<AgentEvent.ToolCallStart>().map { it.toolCallId.value })
-            assertEquals(listOf("first", "second"), seen.filterIsInstance<AgentEvent.ToolCallResult>().map { it.toolCallId.value })
+            assertTrue(seen.filterIsInstance<AgentEvent.ToolCallStart>().isEmpty())
+            assertTrue(seen.filterIsInstance<AgentEvent.ToolCallResult>().isEmpty())
         }
     }
 
