@@ -18,6 +18,12 @@ val PushTest by testSuite {
         }
     }
 
+    test("a subscription saved before channel flags allows every channel") {
+        val saved = ProtocolJson.decodeFromString(PushSubscription.serializer(), """{"endpoint":"https://relay.test/token","p256dh":"key","auth":"auth"}""")
+        assertTrue(saved.urgent)
+        assertTrue(saved.activity)
+    }
+
     test("old messages have no actions") {
         val push = ProtocolJson.decodeFromString(PushMessage.serializer(), """{"title":"t","body":"b"}""")
         assertEquals(PushKind.Other, push.kind)

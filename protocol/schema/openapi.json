@@ -21759,9 +21759,7 @@
         "required": [
           "endpoint",
           "p256dh",
-          "auth",
-          "urgent",
-          "activity"
+          "auth"
         ]
       },
       "kinuvo.protocol.reflection.ReflectionMemoryChange": {
