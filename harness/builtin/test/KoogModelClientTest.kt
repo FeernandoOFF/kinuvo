@@ -152,6 +152,94 @@ val KoogModelClientTest by testSuite(testConfig = TestConfig.testScope(true)) {
         }
     }
 
+    test("header-first parallel calls from Koog's stream builder keep their identities and arguments") {
+        for (content in listOf("", null)) {
+            for (reason in listOf("stop", "tool_calls")) {
+                val events = mutableListOf<ModelEvent>()
+                val provider = FakeProvider { buildStreamFrameFlow {
+                    emitToolCallDelta("call-1", "echo", content, 0)
+                    emitToolCallDelta("call-2", "time", content, 1)
+                    assertTrue(events.isEmpty())
+                    emitToolCallDelta(null, null, "{\"value\":\"hi\"}", 0)
+                    emitToolCallDelta(null, null, "{\"zone\":\"UTC\"}", 1)
+                    emitEnd(reason, end(reason).metaInfo)
+                } }
+                client(provider).stream(request).collect { events += it }
+                assertEquals(listOf(
+                    ModelEvent.ToolCall("call-1", "echo", "{\"value\":\"hi\"}"),
+                    ModelEvent.ToolCall("call-2", "time", "{\"zone\":\"UTC\"}"),
+                    ModelEvent.Finished(FinishReason.ToolCalls),
+                ), events, "content=$content, finish=$reason")
+            }
+        }
+    }
+
+    test("zero-argument calls from Koog's stream builder are each emitted once") {
+        for (content in listOf("", null, "{}")) {
+            val events = mutableListOf<ModelEvent>()
+            val provider = FakeProvider { buildStreamFrameFlow {
+                emitToolCallDelta("call-1", "time", content, 0)
+                emitToolCallDelta("call-2", "time", content, 1)
+                if (content != "{}") assertTrue(events.isEmpty())
+                emitEnd("stop", end("stop").metaInfo)
+            } }
+            client(provider).stream(request).collect { events += it }
+            assertEquals(listOf(
+                ModelEvent.ToolCall("call-1", "time", "{}"),
+                ModelEvent.ToolCall("call-2", "time", "{}"),
+                ModelEvent.Finished(FinishReason.ToolCalls),
+            ), events)
+        }
+    }
+
+    test("a completion with empty identity fields uses the assembled ID and name") {
+        val provider = FakeProvider { flowOf(
+            StreamFrame.ToolCallDelta("call-1", "echo", "{}", 0),
+            StreamFrame.ToolCallComplete("", "", "{}", 0),
+            end("tool_calls"),
+        ) }
+        assertEquals(listOf(
+            ModelEvent.ToolCall("call-1", "echo", "{}"),
+            ModelEvent.Finished(FinishReason.ToolCalls),
+        ), client(provider).stream(request).toList())
+    }
+
+    test("Koog's complete frame before a length finish does not publish truncated arguments") {
+        val provider = FakeProvider { buildStreamFrameFlow {
+            emitToolCallDelta("call-1", "echo", "{\"value\":", 0)
+            emitEnd("length", end("length", 4, 2).metaInfo)
+        } }
+        assertEquals(listOf(ModelEvent.Finished(FinishReason.Length, ModelUsage(4, 2, 6))),
+            client(provider).stream(request).toList())
+    }
+
+    test("Koog's premature complete frames preserve interleaved parallel calls") {
+        val provider = FakeProvider { buildStreamFrameFlow {
+            emitToolCallDelta("call-1", "echo", "{\"value\":", 0)
+            emitToolCallDelta("call-2", "time", "{\"zone\":", 1)
+            emitToolCallDelta(null, null, "\"hi", 0)
+            emitToolCallDelta(null, null, "\"UTC", 1)
+            emitToolCallDelta(null, null, "\"}", 0)
+            emitToolCallDelta(null, null, "\"}", 1)
+            emitEnd("tool_calls", end("tool_calls").metaInfo)
+        } }
+        assertEquals(listOf(
+            ModelEvent.ToolCall("call-1", "echo", "{\"value\":\"hi\"}"),
+            ModelEvent.ToolCall("call-2", "time", "{\"zone\":\"UTC\"}"),
+            ModelEvent.Finished(FinishReason.ToolCalls),
+        ), client(provider).stream(request).toList())
+    }
+
+    test("complete frames without deltas also require a JSON object") {
+        for (arguments in listOf("{\"value\":", "{\"value\":\"cut", "[]", "null", "")) {
+            val provider = FakeProvider { flowOf(
+                StreamFrame.ToolCallComplete("call-1", "echo", arguments, 0),
+                end("length"),
+            ) }
+            assertEquals(listOf(ModelEvent.Finished(FinishReason.Length)), client(provider).stream(request).toList(), arguments)
+        }
+    }
+
     test("cancelling the collector cancels the provider's stream") {
         val started = CompletableDeferred<Unit>()
         val cancelled = CompletableDeferred<Throwable>()

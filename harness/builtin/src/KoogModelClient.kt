@@ -96,13 +96,17 @@ private class ToolCallAssembly {
 
     fun complete(frame: StreamFrame.ToolCallComplete): ModelEvent.ToolCall? {
         if (!complete(frame.content)) return null
-        val assembled = find(frame.index, frame.id)?.also { call ->
+        val assembled = find(frame.index, frame.id)
+        // Koog closes header-only calls on index switches, before their argument deltas arrive.
+        if (assembled?.arguments?.isEmpty() == true && frame.content.trim() == "{}") return null
+        assembled?.also { call ->
             pending -= call
             keys.values.removeAll { it === call }
             if (last === call) last = null
         }
         any = true
-        return ModelEvent.ToolCall(frame.id ?: assembled?.id ?: Uuid.random().toString(), frame.name, frame.content)
+        return ModelEvent.ToolCall(frame.id?.takeIf { it.isNotEmpty() } ?: assembled?.id ?: Uuid.random().toString(),
+            frame.name.ifEmpty { assembled?.name.orEmpty() }, frame.content)
     }
 
     fun rest(): List<ModelEvent.ToolCall> = pending.mapNotNull { call ->
