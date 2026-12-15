@@ -123,19 +123,28 @@ val GatewayLimitsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             }
         }) {
             val token = server.pairDevice()
+            suspend fun awaitCapacity(reserved: Boolean) = within {
+                var permit = gateway.admission.post(Credential(token), reserved)
+                while (permit == null) {
+                    delay(10)
+                    permit = gateway.admission.post(Credential(token), reserved)
+                }
+                permit.detach()
+            }
             val pending = scope.async { http.post("$url/operations/agents.list") { bearerAuth(token); setBody("{}") } }
             try {
                 within { entered.await() }
                 assertEquals(HttpStatusCode.ServiceUnavailable, http.post("$url/operations/agents.list") { bearerAuth(token); setBody("{}") }.status)
                 assertEquals(HttpStatusCode.OK, http.post("$url/operations/voice.cancel") { bearerAuth(token); setBody("""{"requestId":"missing"}""") }.status)
+                awaitCapacity(reserved = true)
                 assertEquals(HttpStatusCode.NotFound, http.post("$url/device-calls/missing") { bearerAuth(token); setBody("""{"generation":1,"result":{}}""") }.status)
                 // Another credential has its own budget.
                 val other = server.pairDevice("other")
                 assertEquals(HttpStatusCode.OK, http.post("$url/operations/voice.cancel") { bearerAuth(other); setBody("""{"requestId":"missing"}""") }.status)
             } finally { release.complete(Unit) }
             assertEquals(HttpStatusCode.OK, within { pending.await() }.status)
-            // The permit is released after the response is written, so the client can briefly see it still held.
-            within { while (http.post("$url/operations/agents.list") { bearerAuth(token); setBody("{}") }.status != HttpStatusCode.OK) delay(10) }
+            awaitCapacity(reserved = false)
+            assertEquals(HttpStatusCode.OK, http.post("$url/operations/agents.list") { bearerAuth(token); setBody("{}") }.status)
         }
     }
 }

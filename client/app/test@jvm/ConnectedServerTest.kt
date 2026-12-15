@@ -43,49 +43,61 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import kotlin.test.*
+import kotlin.time.Duration.Companion.seconds
 
 private class ConnectedServerTestFixture {
     val serverJobs = mutableListOf<Job>()
     val stores = mutableListOf<ViewModelStore>()
     fun store() = ViewModelStore().also(stores::add)
 
+    private var dispatcher: CoroutineDispatcher = Dispatchers.Default
+
     fun withOwner(prefs: Preferences = MemoryPreferences(), block: suspend (ConnectedServer, MutableList<Notice>, DeviceAccess) -> Unit) = runBlocking {
         Executors.newSingleThreadExecutor().asCoroutineDispatcher().use { main ->
             Dispatchers.setMain(main)
             try {
-                withContext(main) {
-                    withTimeout(15_000) {
-                        val reader = object : DeviceReader {
-                            override val kinds = emptyList<String>()
-                            override fun authorize(kind: String, completion: (String?) -> Unit) = completion(null)
-                            override fun read(requestJson: String, completion: (String) -> Unit) = error("Unused")
-                        }
-                        val notices = mutableListOf<Notice>()
-                        val access = DeviceAccess(prefs, reader)
-                        val owner = ConnectedServer(Notifications(listOf(Notifier { notices += it })), access, prefs = prefs)
-                        try { block(owner, notices, access) } finally {
-                            stores.forEach { it.clearAndJoin() }
-                            serverJobs += owner.scope.coroutineContext.job
-                            owner.close()
-                            serverJobs.forEach { it.join() }
-                        }
-                    }
-                }
+                withContext(main) { withTimeout(15_000) { own(prefs, block) } }
             } finally { Dispatchers.resetMain() }
         }
     }
 
+    fun withScheduledOwner(block: suspend (ConnectedServer, MutableList<Notice>, DeviceAccess) -> Unit) = runTest(timeout = 15.seconds) {
+        dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        try { own(MemoryPreferences(), block) } finally { Dispatchers.resetMain() }
+    }
+
+    private suspend fun own(prefs: Preferences, block: suspend (ConnectedServer, MutableList<Notice>, DeviceAccess) -> Unit) {
+        val reader = object : DeviceReader {
+            override val kinds = emptyList<String>()
+            override fun authorize(kind: String, completion: (String?) -> Unit) = completion(null)
+            override fun read(requestJson: String, completion: (String) -> Unit) = error("Unused")
+        }
+        val notices = mutableListOf<Notice>()
+        val access = DeviceAccess(prefs, reader)
+        val owner = ConnectedServer(Notifications(listOf(Notifier { notices += it })), access, prefs = prefs)
+        try { block(owner, notices, access) } finally {
+            stores.forEach { it.clearAndJoin() }
+            serverJobs += owner.scope.coroutineContext.job
+            owner.close()
+            serverJobs.forEach { it.join() }
+        }
+    }
+
     suspend fun connect(owner: ConnectedServer, script: Script) {
-        val client = KinuvoClient("local:test", "test", transport = DirectTransport(script, "", backgroundScoped = true))
+        val client = KinuvoClient("local:test", "test", dispatcher = dispatcher,
+            transport = DirectTransport(script, "", backgroundScoped = true, dispatcher = dispatcher))
         owner.open(client, "local:test")
         serverJobs += owner.scope.coroutineContext.job
         client.connect()
         owner.activate()
+        (dispatcher as? TestDispatcher)?.scheduler?.runCurrent()
     }
 
     class Script(
@@ -560,7 +572,7 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
         test("late pagination and history cannot alter shared ids or block new pages") {
             with(it) {
-                withOwner { owner, _, _ ->
+                withScheduledOwner { owner, _, _ ->
                     val a = Script("A")
                     connect(owner, a)
                     owner.sessions.loadSessions(AgentId("agent")).join()
@@ -851,7 +863,7 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
         test("native board uses the same repository and disposes and recreates its state observer") {
             with(it) {
-                withOwner { owner, _, _ ->
+                withScheduledOwner { owner, _, _ ->
                     val script = Script("native")
                     connect(owner, script)
                     val mainThread = Thread.currentThread()
