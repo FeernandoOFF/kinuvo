@@ -116,6 +116,11 @@ class Servers(
     var pairingRequired: Boolean = prefs["pairingRequired"] == "true"
         private set
 
+    fun acknowledgePairingRequired() {
+        pairingRequired = false
+        prefs["pairingRequired"] = null
+    }
+
     val tailcatSupported get() = tailcat.supported
 
     /** Pairs this Device's tunnel with the Server that showed [invite]; [code] then pairs the Device itself over it. */
@@ -168,8 +173,6 @@ class Servers(
     fun remember(server: Server, token: String, serverId: String? = null, serverName: String? = null): Server = when (server) {
         is Server.Remote -> {
             val all = remotes()
-            pairingRequired = false
-            prefs["pairingRequired"] = null
             fun same(it: Server.Remote) = it.url == server.url || serverId != null && it.serverId == serverId
             val known = all.firstOrNull { it.url == server.url } ?: all.firstOrNull(::same)
             val name = if (known?.serverId != null) known.name else known?.name ?: server.name ?: serverName

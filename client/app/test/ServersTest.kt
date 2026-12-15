@@ -71,7 +71,10 @@ val ServersTest by testSuite(testConfig = TestConfig.testScope(false)) {
             assertTrue(servers.pairingRequired)
             assertTrue(Servers(prefs, credentials = prefs.credentials).pairingRequired)
             servers.remember(Server.Remote("https://paired"), "fresh")
+            assertTrue(servers.pairingRequired)
+            servers.acknowledgePairingRequired()
             assertFalse(servers.pairingRequired)
+            assertFalse(Servers(prefs, credentials = prefs.credentials).pairingRequired)
         }
 
         test("embedded clients always use the direct transport") {

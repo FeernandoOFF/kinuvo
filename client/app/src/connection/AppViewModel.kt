@@ -449,6 +449,7 @@ class AppViewModel(
             currentCoroutineContext().ensureActive()
             if (owner.client !== client) throw CancellationException("Server changed")
             client.lastConnect?.let { result -> active = servers.remember(active, result.token, result.capabilities.serverId, result.serverName) }
+            if (code != null) servers.acknowledgePairingRequired()
             if (active.key != server.key) accessKey = active.key
             deviceAccess.attach(accessKey, client)
             if (active.key != server.key) client.updateDeviceTools()
