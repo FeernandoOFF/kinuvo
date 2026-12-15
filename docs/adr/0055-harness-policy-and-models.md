@@ -60,7 +60,8 @@ Every harness gets the same decisions and records, or doesn't run tools it can't
    - Requests are Session entries: Result limits replace a result's output, prompt notes are `Context` entries, and the adapter sends history as given. Like Koog's agents, it sends calls and results of tools a request doesn't offer as text.
    - Compaction is a step that summarizes through the same client in bounded chunks, with Koog's summary request; unlike the graph, the request carries the Agent's instructions.
    - Usage is measured per request from the stream and `TokenUsageCapture`. Spans come from a `RunTrace` the tracer opens per run: `invoke_agent`, `chat` and `execute_tool`, without payloads.
-3. **Routines.** Move Routine turns, gated on parity in Routine tests: gather, decide, deliver, quiet runs.
+3. **Routines** (done). Move Routine turns, gated on parity in Routine tests: gather, decide, deliver, quiet runs.
+   - A Routine turn logs its message, runs `ChatLoop`, decides its outcome from the closing reply and delivers it. The graph chat and Routine strategies, the Session feature and graph Compaction are gone; Reflection still runs `ToolLoop` on the graph.
 4. **Reflection and `Models`.** Add the `Models` service; move Reflection and the Workflow model step, override included, onto it with parity gates.
 5. **Graph removal.** Delete the graph strategies, Koog's features in `harness/builtin` and the scratch-Session completion.
 6. **Policy engine.** Add `Policy` with today's `ApprovalPolicy` tests unchanged; route ACP requests through it; add gate declarations, admission checks and derived modes.

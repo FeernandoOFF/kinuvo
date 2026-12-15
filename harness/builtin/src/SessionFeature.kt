@@ -3,14 +3,6 @@ package kinuvo.harness.builtin
 import kinuvo.sources.Sources
 import kinuvo.harness.modelText
 import kinuvo.harness.Agent
-import ai.koog.agents.core.agent.config.AIAgentConfig
-import ai.koog.agents.core.agent.entity.createStorageKey
-import ai.koog.agents.core.feature.AIAgentGraphFeature
-import ai.koog.agents.core.feature.config.FeatureConfig
-import ai.koog.agents.core.feature.pipeline.AIAgentGraphPipeline
-import ai.koog.prompt.Prompt
-import ai.koog.prompt.message.Message
-import ai.koog.prompt.message.RequestMetaInfo
 import kinuvo.harness.SessionStorage
 import kinuvo.harness.builtin.tools.toDescriptor
 import kinuvo.harness.ToolProvider
@@ -29,33 +21,6 @@ import kotlinx.coroutines.withContext
 import kinuvo.harness.ModelProfile
 import kinuvo.harness.PromptStyle
 import kinuvo.harness.liveVoiceInstructions
-
-class SessionFeature private constructor() {
-    class Config : FeatureConfig() {
-        internal lateinit var session: RunSession
-    }
-
-    companion object : AIAgentGraphFeature<Config, SessionFeature> {
-        override val key = createStorageKey<SessionFeature>("kinuvo-session")
-        override fun createInitialConfig(agentConfig: AIAgentConfig) = Config()
-        override fun install(config: Config, pipeline: AIAgentGraphPipeline): SessionFeature {
-            val session = config.session
-            pipeline.interceptStrategyStarting(this) { event ->
-                event.context.llm.writeSession {
-                    prompt = session.load()
-                    tools = session.tools
-                }
-            }
-            pipeline.interceptNodeExecutionStarting(this) {
-                if (it.node.name == COMPACT_HISTORY) it.context.llm.writeSession { prompt = session.beforeCompression(prompt) }
-            }
-            pipeline.interceptNodeExecutionCompleted(this) {
-                if (it.node.name == COMPACT_HISTORY) it.context.llm.writeSession { prompt = session.afterCompression(prompt) }
-            }
-            return SessionFeature()
-        }
-    }
-}
 
 internal class RunSession(
     private val agent: Agent,
@@ -91,16 +56,10 @@ internal class RunSession(
     private var responseSaved = true
     private val startedCalls = mutableSetOf<ToolCallId>()
     private var compressing = false
-    private var before: Prompt? = null
-    private var retained: List<Message> = emptyList()
-    private var systems: List<Message> = emptyList()
     private val budget = (contextTokens ?: model.model.contextLength?.toInt())?.let { it - minOf(4096, it / 4) }
     private var compressionSkipped = false
-    private var counted: Pair<Prompt, Int>? = null
     private val logger = KotlinLogging.logger("kinuvo.context")
     private val threshold = minOf(agent.config.compactAtTokens, budget ?: Int.MAX_VALUE)
-
-    val compressionStrategy get() = HistoryCompression(::compressionStrategyBudget)
 
     private fun compressionStrategyBudget() = (budget ?: 24_576) - instructions.length / 4
 
@@ -129,14 +88,6 @@ internal class RunSession(
         val history = if (latestTurnOnly) active.latestTurn(wakeIds) else active
         val missingWakes = wakeReports.values.filter { wake -> active.none { it.identity() == wake.identity() } }
         return (history + missingWakes).recentScreens() to earlierQuestions(entries.activeHistory())
-    }
-
-    suspend fun load(): Prompt {
-        val (history, note) = history()
-        val prompt = messages.limitedPrompt(instructions, history, profile.resultLimits, callablePaging)
-        return note?.let { note ->
-            prompt.withMessages { it.takeWhile { m -> m is Message.System } + Message.System(note, RequestMetaInfo.Empty) + it.dropWhile { m -> m is Message.System } }
-        } ?: prompt
     }
 
     /** The next chat request: the model's view of the log, Result-limited, with the earlier-questions note after the leading context. */
@@ -271,73 +222,6 @@ internal class RunSession(
         }
     }
 
-    suspend fun needsCompression(prompt: Prompt): Boolean {
-        val size = estimate(prompt)
-        if (size <= threshold || compressionSkipped && (budget == null || size <= budget)) return false
-        val older = olderMessages(prompt)
-        if (budget != null && size > budget) {
-            val fixed = prompt.withMessages { list -> list.filter { message -> older.none { it === message } } }
-            check(estimate(fixed) <= budget) { "Instructions, Memory, tools and the current request exceed this model's context window. ${diagnostics(fixed, estimate(fixed))}" }
-        }
-        // Summarizing a short exchange usually grows it. The hard input budget still applies.
-        if (older.isNotEmpty() && (budget != null && size > budget || messages.entries(older).estimatedTokens("") >= 512)) return true
-        check(budget == null || size <= budget) { "The current request and tools exceed this model's context window. ${diagnostics(prompt, size)} Shorten instructions, Memory or tool context, or select a larger model." }
-        return false
-    }
-
-    suspend fun beforeCompression(current: Prompt): Prompt {
-        val active = store.entries(agent.id, sessionId).activeHistory().activations()
-        val existing = messages.entries(current.messages).filterIsInstance<SessionEntry.Activation>().map { it.name }.toSet()
-        val prompt = current.withMessages { it + messages.messages(active.filterNot { it.name in existing }) }
-        before = current
-        systems = prompt.messages.filterIsInstance<Message.System>()
-        val older = olderMessages(prompt)
-        retained = prompt.messages.filter { message -> message !is Message.System && older.none { it === message } }
-        check(older.isNotEmpty()) { "The current request and tools exceed this model's context window. Shorten the request or select a larger model." }
-        compressing = true
-        return prompt.withMessages { older }
-    }
-
-    suspend fun afterCompression(prompt: Prompt): Prompt {
-        val original = requireNotNull(before)
-        val result = prompt.withMessages { systems + it + retained }
-        check(result.messages.any { it is Message.Assistant && it.textContent().isNotBlank() }) { "Compaction produced an empty summary" }
-        if (estimate(result) >= estimate(original) && (budget == null || estimate(original) <= budget)) {
-            compressing = false
-            before = null
-            compressionSkipped = true
-            return original
-        }
-        check(estimate(result) < estimate(original)) { "Compaction did not reduce the context. ${diagnostics(original, estimate(original))}" }
-        check(budget == null || estimate(result) <= budget) { "Compaction could not fit this request and tools in the model's context window. ${diagnostics(result, estimate(result))}" }
-        val summary = prompt.messages.filterIsInstance<Message.Assistant>().last().textContent()
-        append(SessionEntry.Compaction(summary, messages.entries(result.messages)))
-        compressing = false
-        before = null
-        emit(AgentEvent.Compacted(summary))
-        return result
-    }
-
-    private fun olderMessages(prompt: Prompt): List<Message> {
-        val userAt = prompt.messages.indexOfLast(messages::user)
-        var exchangeAt = prompt.messages.indexOfLast { message -> message.parts.any { it is ai.koog.prompt.message.MessagePart.Tool.Call } }
-        if (exchangeAt <= userAt) exchangeAt = prompt.messages.size
-        else while (exchangeAt > userAt + 1 && prompt.messages[exchangeAt - 1] is Message.Assistant) exchangeAt--
-        return prompt.messages.filterIndexed { index, message ->
-            message !is Message.System && index != userAt && index < exchangeAt
-        }
-    }
-
-    private suspend fun estimate(prompt: Prompt): Int {
-        counted?.takeIf { it.first === prompt }?.let { return it.second }
-        val size = model.estimateTokens?.invoke(prompt, tools) ?: messages.estimatedEntries(prompt.messages).estimatedTokens(instructions, tools)
-        logger.debug { diagnostics(prompt, size) }
-        counted = prompt to size
-        return size
-    }
-
-    private fun diagnostics(prompt: Prompt, total: Int): String = diagnostics(messages.entries(prompt.messages), total)
-
     private fun diagnostics(history: List<SessionEntry>, total: Int): String {
         val context = history.filterIsInstance<SessionEntry.Context>().sumOf { it.content.length } / 4
         val toolTokens = emptyList<SessionEntry>().estimatedTokens("", tools)
@@ -345,8 +229,6 @@ internal class RunSession(
         return "Input $total tokens; budget $budget. Estimated components: instructions ${instructions.length / 4}, Memory/capabilities $context, tools $toolTokens, history $conversation."
     }
 }
-
-internal const val COMPACT_HISTORY = "compactHistory"
 
 /** Entries the model reads as system context. */
 internal fun SessionEntry.system() = this is SessionEntry.Context || this is SessionEntry.Activation || this is SessionEntry.ToolReport

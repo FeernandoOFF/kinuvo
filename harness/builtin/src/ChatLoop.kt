@@ -192,7 +192,6 @@ internal class ChatLoop(
         session.emit(AgentEvent.ToolCallResult(result.id, result.output, result.isError, result.identity))
     }
 
-    /** Small models save facts they were asked about; they may write Memory only when the user asks them to remember something. */
     private suspend fun memoryUnasked() = callsPerTurn != null && !REMEMBER.containsMatchIn(session.latestUserText())
 
     private suspend fun hidden(): Set<String> = if (memoryUnasked()) setOf(ToolNames.MEMORY) else emptySet()
@@ -208,3 +207,7 @@ internal class ChatLoop(
         event.usage?.outputTokens?.let { set("gen_ai.usage.output_tokens", it) }
     }
 }
+
+/** Small models save facts they were asked about; they may write Memory only when the user asks them to remember something. */
+internal val REMEMBER = Regex("""(?i)\b(remember|memori[sz]e|don'?t forget|keep in mind|note (that|down)|save (that|this)|recuerda|acu[eé]rdate|no olvides|apunta|guarda)""")
+internal const val MEMORY_UNASKED = "Only save to Memory when the user asks you to remember something. Answer the user instead."
