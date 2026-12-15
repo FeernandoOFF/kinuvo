@@ -1,5 +1,7 @@
 package kinuvo.harness.builtin
 
+import ai.koog.prompt.message.ResponseMetaInfo
+import ai.koog.prompt.streaming.StreamFrame
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
 import de.infix.testBalloon.framework.core.testSuite
@@ -11,6 +13,7 @@ import kinuvo.harness.ModelError
 import kinuvo.harness.ModelEvent
 import kinuvo.harness.ModelRequest
 import kinuvo.harness.ModelUsage
+import kinuvo.harness.ModelProfile
 import kinuvo.harness.SessionStorage
 import kinuvo.harness.ToolGate
 import kinuvo.harness.ToolProvider
@@ -18,6 +21,7 @@ import kinuvo.harness.ToolSpec
 import kinuvo.harness.ToolTurn
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.model.ModelInfo
+import kinuvo.protocol.model.ModelTier
 import kinuvo.harness.SCREENSHOT_PREFIX
 import kinuvo.protocol.session.AgentEvent
 import kinuvo.protocol.session.Attachment
@@ -76,13 +80,100 @@ private fun call(id: String, path: String) = ModelEvent.ToolCall(id, "read", """
 private fun stop(usage: ModelUsage? = null) = ModelEvent.Finished(FinishReason.Stop, usage)
 private fun calls(usage: ModelUsage? = null) = ModelEvent.Finished(FinishReason.ToolCalls, usage)
 
-private fun run(client: ScriptedClient, store: MemoryStore, tools: Tools, steering: suspend () -> List<SessionEntry> = { emptyList() }) =
-    AgentRun(agent, store, scriptedModel { _, _ -> error("The loop must use its ModelClient") }, tools, tools, fixedSources(), client = client)
+private fun run(client: ScriptedClient, store: MemoryStore, tools: Tools, profile: ModelProfile = ModelProfile.of(ModelTier.Frontier), steering: suspend () -> List<SessionEntry> = { emptyList() }) =
+    AgentRun(agent, store, scriptedModel { _, _ -> error("The loop must use its ModelClient") }, tools, tools, fixedSources(), client = client, profile = profile)
         .run(session, "go", runId = RunId("run"), steering = steering)
 
 private fun ok(call: SessionEntry.ToolCall) = SessionEntry.ToolResult(call.id, call.name, "contents of ${call.args}")
 
 val ChatLoopTest by testSuite(testConfig = TestConfig.testScope(true)) {
+    for (tier in listOf(ModelTier.Micro, ModelTier.Small)) {
+        for (error in listOf(ModelError.Auth("Invalid credentials"), ModelError.Quota("Billing limit reached"), ModelError.Failed("Bad request"))) {
+            for (finalAnswer in listOf(false, true)) {
+                test("$tier surfaces ${error::class.simpleName} without retrying, final answer $finalAnswer") {
+                    val store = MemoryStore()
+                    val client = ScriptedClient({ flowOf(ModelEvent.Failed(error)) })
+                    val profile = ModelProfile.of(tier).let { if (finalAnswer) it.copy(maxSteps = 0) else it }
+                    val events = run(client, store, Tools(::ok), profile).toList()
+
+                    assertEquals(error.message, assertIs<AgentEvent.RunError>(events.last()).message)
+                    assertEquals(1, client.requests.size)
+                    assertEquals(listOf(false), store.log.filterIsInstance<SessionEntry.Measurement>().map { it.metrics.success })
+                }
+            }
+        }
+
+        for (output in listOf(ModelEvent.TextDelta("Partial reply"), ModelEvent.ReasoningDelta("Thinking"))) {
+            test("$tier does not retry a transient failure after ${output::class.simpleName}") {
+                val store = MemoryStore()
+                val error = ModelError.Unavailable("Connection reset")
+                val client = ScriptedClient({ flowOf(output, ModelEvent.Failed(error)) })
+                val events = run(client, store, Tools(::ok), ModelProfile.of(tier)).toList()
+
+                assertEquals(error.message, assertIs<AgentEvent.RunError>(events.last()).message)
+                assertEquals(1, client.requests.size)
+                if (output is ModelEvent.TextDelta) {
+                    assertEquals(listOf(output.text), events.filterIsInstance<AgentEvent.TextMessageContent>().map { it.delta })
+                    assertEquals("${output.text}\n\n[interrupted]", store.log.filterIsInstance<SessionEntry.AssistantMessage>().single().text)
+                }
+            }
+        }
+
+        for (error in listOf(ModelError.Unavailable("Service unavailable"), ModelError.RateLimited("Too many requests"))) {
+            test("$tier falls back without tools for ${error::class.simpleName} before output") {
+                val store = MemoryStore()
+                val client = ScriptedClient(
+                    { flowOf(ModelEvent.Failed(error)) },
+                    { flowOf(ModelEvent.TextDelta("Answer"), stop()) },
+                )
+                val events = run(client, store, Tools(::ok), ModelProfile.of(tier)).toList()
+
+                assertIs<AgentEvent.RunFinished>(events.last())
+                assertEquals(2, client.requests.size)
+                assertEquals(listOf("read"), client.requests.first().tools.map { it.name })
+                assertEquals(emptyList(), client.requests.last().tools)
+                assertEquals(ANSWER_NOW, assertIs<SessionEntry.Context>(client.requests.last().history.last()).content)
+                assertEquals(listOf(false, true), store.log.filterIsInstance<SessionEntry.Measurement>().map { it.metrics.success })
+            }
+        }
+    }
+
+    for (complete in listOf(false, true)) {
+        test("a length finish reports truncation after executing complete calls, complete $complete") {
+            val store = MemoryStore()
+            val tools = Tools(::ok)
+            var requests = 0
+            val model = scriptedModel { _, _ ->
+                requests++
+                flow {
+                    if (complete) emit(StreamFrame.ToolCallDelta("a", "read", """{"path":"one"}""", 0))
+                    emit(StreamFrame.ToolCallDelta("cut", "read", "{\"path\":", 1))
+                    emit(StreamFrame.End("length", ResponseMetaInfo.Empty))
+                }
+            }
+            val events = AgentRun(agent, store, model, tools, tools, fixedSources()).run(session, "go", runId = RunId("run")).toList()
+
+            val error = assertIs<AgentEvent.RunError>(events.last())
+            assertTrue("truncated" in error.message && "length limit" in error.message && "unfinished" in error.message)
+            assertEquals(1, requests)
+            assertEquals(if (complete) listOf("a") else emptyList(), tools.called)
+            assertEquals(tools.called, store.log.filterIsInstance<SessionEntry.ToolCall>().map { it.id.value })
+            assertEquals(tools.called, events.filterIsInstance<AgentEvent.ToolCallResult>().map { it.toolCallId.value })
+            assertTrue(store.log.filterIsInstance<SessionEntry.ToolResult>().none { it.isError })
+            assertEquals(listOf(false), store.log.filterIsInstance<SessionEntry.Measurement>().map { it.metrics.success })
+        }
+    }
+
+    test("a length finish after text ends with truncation rather than a successful turn") {
+        val store = MemoryStore()
+        val client = ScriptedClient({ flowOf(ModelEvent.TextDelta("Cut off"), ModelEvent.Finished(FinishReason.Length)) })
+        val events = run(client, store, Tools(::ok), ModelProfile.of(ModelTier.Small)).toList()
+
+        assertTrue("truncated" in assertIs<AgentEvent.RunError>(events.last()).message)
+        assertEquals(1, client.requests.size)
+        assertEquals("Cut off\n\n[interrupted]", store.log.filterIsInstance<SessionEntry.AssistantMessage>().single().text)
+    }
+
     test("a multi-tool turn runs each call in order and sends every result back") {
         val store = MemoryStore()
         val tools = Tools(::ok)

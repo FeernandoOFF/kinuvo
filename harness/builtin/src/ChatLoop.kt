@@ -1,6 +1,7 @@
 package kinuvo.harness.builtin
 
 import kinuvo.harness.ModelClient
+import kinuvo.harness.FinishReason
 import kinuvo.harness.ModelError
 import kinuvo.harness.ModelEvent
 import kinuvo.harness.ModelRequest
@@ -52,8 +53,10 @@ internal class ChatLoop(
             var request = session.request()
             if (session.needsCompaction(request)) request = session.compact(request, ::summarize)
             val pending = respond(request)
+            if (pending.isNotEmpty()) execute(pending)
+            if (session.response.finish == FinishReason.Length)
+                throw ModelFailure(ModelError.Incomplete("The model's response was truncated at its output length limit; the work is unfinished. Send another message to continue."))
             if (pending.isEmpty()) return
-            execute(pending)
         }
     }
 
@@ -73,9 +76,7 @@ internal class ChatLoop(
         try { stream(request, tools, notes) }
         catch (e: CancellationException) { throw e }
         catch (e: Exception) {
-            if (finalAnswer) throw RequestLimitReached()
-            if (!answerNudge) throw e
-            // Small models can fail mid-turn (Apple's guardrails refuse some requests): one try at answering without tools.
+            if (finalAnswer || !answerNudge || e !is ModelFailure || !e.error.retryable || session.response.visibleOutput || session.calls.isNotEmpty()) throw e
             tools = emptyList()
             notes += ANSWER_NOW
             answering = true
@@ -109,7 +110,7 @@ internal class ChatLoop(
                 session.saveResponse()
             }
             session.response.failure?.let { throw it }
-            if (!session.response.success) throw ModelFailure(ModelError.Incomplete("The model's stream ended without a finish"))
+            if (session.response.finish == null) throw ModelFailure(ModelError.Incomplete("The model's stream ended without a finish"))
         }
     }
 
