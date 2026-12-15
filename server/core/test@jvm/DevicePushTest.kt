@@ -62,6 +62,21 @@ val DevicePushTest by testSuite(testConfig = TestConfig.testScope(false)) {
             }
         }
 
+        test("a reply is pushed at high urgency so Doze doesn't hold it", testConfig = TestConfig.testScope(true)) {
+            with(open()) {
+                with(it.testScope) {
+                    auth.setPush(pair("phone"), subscription("https://relay.test/v1/fcm/a"))
+                    val urgency = mutableListOf<String?>()
+                    val push = WebPushDevices(auth, "server-1", HttpClient(MockEngine { request ->
+                        urgency += request.headers["Urgency"]
+                        respond("", HttpStatusCode.Created)
+                    }))
+                    push.send(Notification("Kinuvo", "Done", AgentId("agent"), SessionId("session"), kind = PushKind.Reply))
+                    assertEquals(listOf<String?>("high"), urgency)
+                }
+            }
+        }
+
         test("a gone endpoint is forgotten", testConfig = TestConfig.testScope(true)) {
             with(open()) {
                 with(it.testScope) {
