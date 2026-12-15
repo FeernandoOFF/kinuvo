@@ -52,7 +52,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlin.test.*
 import kotlin.time.Duration.Companion.seconds
 
-private class SessionRecoveryFixture(val scope: TestScope, backgroundScoped: Boolean = false) {
+private class SessionRecoveryFixture(val scope: TestScope, backgroundScoped: Boolean = false, private val browserPairing: Boolean = false) {
     val agent = AgentId("agent")
     val session = SessionId("session")
     val dispatcher = StandardTestDispatcher(scope.testScheduler)
@@ -60,6 +60,7 @@ private class SessionRecoveryFixture(val scope: TestScope, backgroundScoped: Boo
     val subscriptions = mutableListOf<SubscribeParams>()
     val ranges = mutableListOf<HistoryRangeParams>()
     val history = mutableListOf<SessionEntry>()
+    val pairings = mutableListOf<ConnectParams>()
     var rewrite: Long? = null
     var rangeGate: CompletableDeferred<Unit>? = null
     var bootstrapGate: CompletableDeferred<Unit>? = null
@@ -93,6 +94,11 @@ private class SessionRecoveryFixture(val scope: TestScope, backgroundScoped: Boo
                     assertTrue(registered.size <= StreamEvents.MaxViews)
                     bodies.send(body to registered)
                     respond(body, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "text/event-stream"))
+                } else if (name == "session") {
+                    pairings += ProtocolJson.decodeFromString(ConnectParams.serializer(), request.body.toByteArray().decodeToString())
+                    respond("", HttpStatusCode.NoContent)
+                } else if (name == "catalog") {
+                    respond(ProtocolJson.encodeToString(ConnectionDescription.serializer(), description))
                 } else if (name == "device") {
                     bootstrapGate?.await()
                     respond(ProtocolJson.encodeToString(BootstrapResult.serializer(), BootstrapResult("token", description)))
@@ -136,8 +142,8 @@ private class SessionRecoveryFixture(val scope: TestScope, backgroundScoped: Boo
             }
         }
     }
-    val transport = HttpTransport("https://test", "token", http, idleTimeout = 3600.seconds, reconnectDelay = { 0.seconds }, backgroundScoped = backgroundScoped)
-    val client = KinuvoClient("https://test", "Test", transport = transport, dispatcher = dispatcher)
+    val transport = HttpTransport("https://test", if (browserPairing) "" else "token", http, idleTimeout = 3600.seconds, reconnectDelay = { 0.seconds }, backgroundScoped = backgroundScoped, browserSession = browserPairing)
+    val client = KinuvoClient("https://test", "Test", pairingCode = "123456".takeIf { browserPairing }, transport = transport, dispatcher = dispatcher)
     val access = DeviceAccess(MemoryPreferences(), object : DeviceReader {
         override val kinds = emptyList<String>()
         override fun authorize(kind: String, completion: (String?) -> Unit) = completion(null)
@@ -151,7 +157,7 @@ private class SessionRecoveryFixture(val scope: TestScope, backgroundScoped: Boo
         val connecting = scope.async { client.connect() }
         open()
         connecting.await()
-        repository.attach(client)
+        if (browserPairing) owner.activate(client) else repository.attach(client)
         scope.runCurrent()
     }
 
@@ -202,13 +208,49 @@ private class SessionRecoveryFixture(val scope: TestScope, backgroundScoped: Boo
     }
 }
 
-private suspend fun recovery(scope: TestScope, block: suspend SessionRecoveryFixture.() -> Unit) {
+private suspend fun recovery(scope: TestScope, browserPairing: Boolean = false, block: suspend SessionRecoveryFixture.() -> Unit) {
     Dispatchers.setMain(StandardTestDispatcher(scope.testScheduler))
-    val fixture = SessionRecoveryFixture(scope)
+    val fixture = SessionRecoveryFixture(scope, browserPairing = browserPairing)
     try { fixture.block() } finally { fixture.close(); Dispatchers.resetMain() }
 }
 
 val SessionRecoveryTest by testSuite(testConfig = TestConfig.testScope(true)) {
+    test("opening an existing Session after browser pairing and resume loads history and live replies") {
+        recovery(testScope, browserPairing = true) {
+            start()
+            assertEquals("123456", pairings.single().pairingCode)
+            assertNull(pairings.single().token)
+            seed(2)
+            reset(resumed = true)
+            val store = ViewModelStore()
+            val vm = SessionViewModel(repository, Route.Chat(agent, session))
+            store.put("session", vm)
+            try {
+                testScope.runCurrent()
+                assertFalse(vm.state.value.resolving)
+                assertEquals(1, gets)
+                vm.shown()
+                testScope.runCurrent()
+                assertEquals(1, subscriptions.size)
+                snapshot(0)
+                assertTrue(vm.state.value.loaded)
+                assertEquals(history, vm.state.value.data?.entries)
+                change(SessionChange.Run(AgUiEvent.RunStarted(session.value, "run"), "run", 0))
+                change(SessionChange.Run(AgUiEvent.TextMessageContent("reply", "Live reply"), "run", 1))
+                assertTrue(vm.state.value.running)
+                assertEquals("Live reply", vm.state.value.items.filterIsInstance<ChatItem.Assistant>().single().text)
+                change(SessionChange.Entry(2, SessionEntry.AssistantMessage("Live reply", "reply"), "run"))
+                change(SessionChange.Run(AgUiEvent.RunFinished(session.value, "run"), "run", 2))
+                assertFalse(vm.state.value.running)
+                assertEquals("Live reply", vm.state.value.items.filterIsInstance<ChatItem.Assistant>().single().text)
+                val reads = gets
+                reset(resumed = true)
+                assertEquals(reads, gets)
+                assertEquals(1, subscriptions.size)
+            } finally { store.clearAndJoin() }
+        }
+    }
+
     test("resume retains subscriptions and reset uses only applied entries of a partial continuation") {
         recovery(testScope) {
             start(); watch(); seed(8)
@@ -629,6 +671,21 @@ val SessionRecoveryTest by testSuite(testConfig = TestConfig.testScope(true)) {
     test("family models refresh after a reset while resume preserves their reads") {
         recovery(testScope) {
             start()
+            var reads = 0
+            val collector = testScope.launch { client.refreshes { reads++ } }
+            testScope.runCurrent()
+            assertEquals(1, reads)
+            reset(resumed = true)
+            assertEquals(1, reads)
+            reset()
+            assertEquals(2, reads)
+            collector.cancelAndJoin()
+        }
+    }
+
+    test("a family observer attached after resume loads once and refreshes on reset") {
+        recovery(testScope) {
+            start(); reset(resumed = true)
             var reads = 0
             val collector = testScope.launch { client.refreshes { reads++ } }
             testScope.runCurrent()
