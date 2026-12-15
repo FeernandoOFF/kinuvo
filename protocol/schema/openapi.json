@@ -29,6 +29,28 @@
           "invalid_params",
           "not_found"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -85,6 +107,28 @@
           "invalid_params",
           "not_found"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -139,6 +183,28 @@
           "conflict",
           "invalid_params",
           "not_found"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -196,6 +262,28 @@
           "invalid_params",
           "not_found"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -250,6 +338,28 @@
           "conflict",
           "invalid_params",
           "not_found"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -311,6 +421,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -364,6 +496,28 @@
           "invalid_params",
           "not_found",
           "unavailable"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -421,6 +575,28 @@
           "invalid_params",
           "not_found"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -475,6 +651,28 @@
           "conflict",
           "invalid_params",
           "not_found"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -531,6 +729,28 @@
           "invalid_params",
           "not_found"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -585,6 +805,28 @@
           "conflict",
           "invalid_params",
           "not_found"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -642,6 +884,28 @@
           "invalid_params",
           "not_found"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -697,6 +961,28 @@
           "conflict",
           "invalid_params",
           "not_found"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": true,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -754,6 +1040,28 @@
           "invalid_params",
           "not_found"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -810,6 +1118,28 @@
           "invalid_params",
           "not_found"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": true,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -864,6 +1194,28 @@
           "conflict",
           "invalid_params",
           "not_found"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -922,6 +1274,28 @@
           "invalid_params",
           "not_found"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -977,6 +1351,28 @@
           "invalid_params",
           "not_found"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -1031,6 +1427,28 @@
         "x-kinuvo-error-codes": [
           "not_found",
           "unavailable"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -1093,6 +1511,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -1148,6 +1588,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -1201,6 +1663,28 @@
         "x-kinuvo-error-codes": [
           "not_found",
           "unavailable"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -1263,6 +1747,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -1320,6 +1826,28 @@
           "invalid_params",
           "not_found",
           "unavailable"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -1379,6 +1907,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -1434,6 +1984,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": true,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -1487,6 +2059,28 @@
         "x-kinuvo-retry": "Never",
         "x-kinuvo-error-codes": [
           "unavailable"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -1542,6 +2136,28 @@
         "x-kinuvo-error-codes": [
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -1596,6 +2212,28 @@
         "x-kinuvo-error-codes": [
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -1648,6 +2286,28 @@
         "x-kinuvo-since": 9,
         "x-kinuvo-error-codes": [
           "unavailable"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -1709,6 +2369,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -1765,6 +2447,28 @@
           "invalid_params",
           "not_found",
           "unavailable"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -1823,6 +2527,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -1878,6 +2604,28 @@
           "invalid_params",
           "not_found",
           "unavailable"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -1939,6 +2687,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -1994,6 +2764,28 @@
           "conflict",
           "invalid_params",
           "not_found"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -2053,6 +2845,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -2111,6 +2925,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -2167,6 +3003,28 @@
           "invalid_params",
           "not_found",
           "unavailable"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -2226,6 +3084,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -2282,6 +3162,28 @@
           "invalid_params",
           "not_found",
           "unavailable"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -2341,6 +3243,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -2398,6 +3322,28 @@
           "invalid_params",
           "not_found",
           "unavailable"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -2457,6 +3403,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -2515,6 +3483,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -2571,6 +3561,28 @@
           "invalid_params",
           "not_found",
           "unavailable"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -2633,6 +3645,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -2691,6 +3725,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -2747,6 +3803,28 @@
           "invalid_params",
           "not_found",
           "unavailable"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -2806,6 +3884,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -2863,6 +3963,28 @@
           "invalid_params",
           "not_found",
           "unavailable"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -2922,6 +4044,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -2979,6 +4123,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -3033,6 +4199,28 @@
           "conflict",
           "invalid_params",
           "not_found"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -3092,6 +4280,28 @@
           "invalid_params",
           "not_found"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -3148,6 +4358,28 @@
           "invalid_params",
           "not_found"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -3202,6 +4434,28 @@
           "conflict",
           "invalid_params",
           "not_found"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -3261,6 +4515,28 @@
           "invalid_params",
           "not_found"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -3315,6 +4591,28 @@
           "conflict",
           "invalid_params",
           "not_found"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -3372,6 +4670,28 @@
           "invalid_params",
           "not_found"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -3427,6 +4747,28 @@
           "invalid_params",
           "not_found",
           "unavailable"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -3488,6 +4830,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -3544,6 +4908,28 @@
           "invalid_params",
           "not_found",
           "unavailable"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -3602,6 +4988,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -3658,6 +5066,28 @@
           "invalid_params",
           "not_found",
           "unavailable"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -3716,6 +5146,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -3773,6 +5225,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -3828,6 +5302,28 @@
           "invalid_params",
           "not_found",
           "unavailable"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -3892,6 +5388,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -3948,6 +5466,28 @@
           "invalid_params",
           "not_found",
           "unavailable"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -4020,6 +5560,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -4076,6 +5638,28 @@
           "invalid_params",
           "not_found",
           "unavailable"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -4134,6 +5718,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -4189,6 +5795,28 @@
           "invalid_params",
           "not_found",
           "unavailable"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -4250,6 +5878,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -4305,6 +5955,28 @@
           "invalid_params",
           "not_found",
           "unavailable"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -4366,6 +6038,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -4422,6 +6116,28 @@
           "invalid_params",
           "not_found",
           "unavailable"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -4480,6 +6196,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -4536,6 +6274,28 @@
           "invalid_params",
           "not_found",
           "unavailable"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -4594,6 +6354,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -4651,6 +6433,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -4707,6 +6511,28 @@
           "invalid_params",
           "not_found",
           "unavailable"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -4766,6 +6592,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -4821,6 +6669,28 @@
           "invalid_params",
           "not_found",
           "unavailable"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -4878,6 +6748,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -4933,6 +6825,28 @@
           "invalid_params",
           "not_found",
           "unavailable"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -4990,6 +6904,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -5044,6 +6980,28 @@
           "invalid_params",
           "not_found",
           "unavailable"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -5104,6 +7062,28 @@
           "invalid_params",
           "not_found"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -5158,6 +7138,28 @@
           "conflict",
           "invalid_params",
           "not_found"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -5216,6 +7218,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": true,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -5272,6 +7296,28 @@
           "invalid_params",
           "not_found",
           "unavailable"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -5330,6 +7376,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": true,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -5387,6 +7455,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": true,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -5442,6 +7532,28 @@
           "invalid_params",
           "not_found",
           "unavailable"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -5510,6 +7622,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": true,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -5566,6 +7700,28 @@
           "invalid_params",
           "not_found",
           "unavailable"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -5624,6 +7780,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": true,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -5678,6 +7856,28 @@
           "invalid_params",
           "not_found",
           "unavailable"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -5738,6 +7938,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -5793,6 +8015,28 @@
           "invalid_params",
           "not_found",
           "unavailable"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -5850,6 +8094,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -5904,6 +8170,28 @@
           "invalid_params",
           "not_found",
           "unavailable"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -5962,6 +8250,28 @@
         "x-kinuvo-error-codes": [
           "invalid_params"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -6014,6 +8324,28 @@
         "x-kinuvo-since": 9,
         "x-kinuvo-error-codes": [
           "invalid_params"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -6068,6 +8400,28 @@
         "x-kinuvo-retry": "Never",
         "x-kinuvo-error-codes": [
           "invalid_params"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -6125,6 +8479,28 @@
           "invalid_params",
           "not_found",
           "unavailable"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -6184,6 +8560,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -6242,6 +8640,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -6299,6 +8719,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -6355,6 +8797,28 @@
           "invalid_params",
           "not_found",
           "unavailable"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -6416,6 +8880,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -6473,6 +8959,28 @@
           "invalid_params",
           "not_found",
           "unavailable"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -6532,6 +9040,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -6589,6 +9119,28 @@
           "invalid_params",
           "not_found",
           "unavailable"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -6648,6 +9200,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": true,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -6705,6 +9279,28 @@
           "invalid_params",
           "not_found",
           "unavailable"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -6764,6 +9360,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -6821,6 +9439,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -6876,6 +9516,28 @@
           "invalid_params",
           "not_found"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -6929,6 +9591,28 @@
         "x-kinuvo-error-codes": [
           "invalid_params",
           "not_found"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -6985,6 +9669,28 @@
           "invalid_params",
           "not_found"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -7038,6 +9744,28 @@
         "x-kinuvo-error-codes": [
           "invalid_params",
           "not_found"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -7097,6 +9825,28 @@
           "invalid_params",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": true,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -7150,6 +9900,28 @@
         "x-kinuvo-error-codes": [
           "invalid_params",
           "unavailable"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -7208,6 +9980,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -7265,6 +10059,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -7321,6 +10137,28 @@
           "invalid_params",
           "not_found",
           "unavailable"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -7381,6 +10219,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -7440,6 +10300,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -7498,6 +10380,28 @@
           "invalid_params",
           "not_found",
           "unavailable"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -7559,6 +10463,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -7614,6 +10540,28 @@
           "invalid_params",
           "not_found",
           "unavailable"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -7672,6 +10620,28 @@
           "invalid_params",
           "not_found"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -7729,6 +10699,28 @@
           "invalid_params",
           "not_found"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -7785,6 +10777,28 @@
           "invalid_params",
           "not_found"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -7840,6 +10854,28 @@
           "forbidden",
           "invalid_params",
           "not_found"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -7901,6 +10937,28 @@
           "invalid_params",
           "not_found"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -7957,6 +11015,28 @@
           "forbidden",
           "invalid_params",
           "not_found"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -8015,6 +11095,28 @@
           "invalid_params",
           "not_found"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -8071,6 +11173,28 @@
           "forbidden",
           "invalid_params",
           "not_found"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -8129,6 +11253,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -8185,6 +11331,28 @@
           "invalid_params",
           "not_found",
           "unavailable"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -8243,6 +11411,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -8299,6 +11489,28 @@
           "invalid_params",
           "not_found",
           "unavailable"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -8357,6 +11569,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": true,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -8413,6 +11647,28 @@
           "invalid_params",
           "not_found",
           "unavailable"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -8471,6 +11727,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -8527,6 +11805,28 @@
           "invalid_params",
           "not_found",
           "unavailable"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -8585,6 +11885,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -8642,6 +11964,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -8698,6 +12042,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -8753,6 +12119,28 @@
           "invalid_params",
           "not_found",
           "unavailable"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -8811,6 +12199,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -8868,6 +12278,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -8923,6 +12355,28 @@
           "invalid_params",
           "not_found",
           "unavailable"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -8981,6 +12435,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -9038,6 +12514,28 @@
           "not_found",
           "unavailable"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -9093,6 +12591,28 @@
           "conflict",
           "invalid_params",
           "not_found"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -9150,6 +12670,28 @@
           "invalid_params",
           "not_found"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -9206,6 +12748,28 @@
           "invalid_params",
           "not_found"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -9261,6 +12825,28 @@
           "invalid_params",
           "not_found"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -9315,6 +12901,28 @@
           "conflict",
           "invalid_params",
           "not_found"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -9375,6 +12983,28 @@
           "invalid_params",
           "not_found"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -9431,6 +13061,28 @@
           "invalid_params",
           "not_found"
         ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -9485,6 +13137,28 @@
           "conflict",
           "invalid_params",
           "not_found"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -9544,6 +13218,28 @@
           "conflict",
           "invalid_params",
           "not_found"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -9669,6 +13365,26 @@
           }
         ],
         "parameters": [
+          {
+            "name": "Last-Event-ID",
+            "in": "header",
+            "required": false,
+            "description": "The last SSE event id (stream:sequence), to resume a dropped connection and replay missed events.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Replace-Stream",
+            "in": "header",
+            "required": false,
+            "description": "On a fresh connection, the caller's previous stream id to retire before opening its replacement.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
           {
             "name": "views",
             "in": "query",
@@ -9887,6 +13603,16 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": true,
+            "description": "The id of the stream that received this Device call.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
             }
           }
         ],

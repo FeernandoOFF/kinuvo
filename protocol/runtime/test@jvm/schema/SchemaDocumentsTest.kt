@@ -6,6 +6,7 @@ import com.networknt.schema.InputFormat
 import com.networknt.schema.JsonSchemaFactory
 import com.networknt.schema.SpecVersion
 import de.infix.testBalloon.framework.core.testSuite
+import kinuvo.protocol.ProtocolVersion
 import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.WireError
 import kinuvo.protocol.capability.ServerFeature
@@ -58,6 +59,20 @@ val SchemaDocumentsTest by testSuite {
         } finally { directory.deleteRecursively() }
     }
 
+    test("a WebSocket version change preserves the HTTP baseline and still reports removals") {
+        val directory = Files.createTempDirectory("kinuvo-schema-baseline").toFile()
+        try {
+            val released = SchemaDocuments()
+            assertEquals(emptyList(), SchemaFiles(directory, released).run("release"))
+            val next = SchemaDocuments(operations = emptyList(), version = ProtocolVersion.Current + 1)
+            val files = SchemaFiles(directory, next)
+            assertEquals(released.files().getValue(SchemaDocuments.CATALOG), files.expected(release = false).getValue(SchemaDocuments.RELEASED))
+            assertTrue(files.run("generate").any { "operation removed" in it })
+            assertEquals(released.snapshot, SchemaDocuments.readSnapshot(directory.resolve(SchemaDocuments.RELEASED).readText()))
+            assertTrue(files.run("check").any { "operation removed" in it })
+        } finally { directory.deleteRecursively() }
+    }
+
     test("a union has an unknown fallback only when the module reads unknown variants") {
         val entries = SessionEntry.serializer().descriptor.toPayload()
         assertTrue((entries.definitions.getValue(SessionEntry.serializer().descriptor.serialName) as TypeDefinition.Union).fallback)
@@ -107,6 +122,31 @@ val SchemaDocumentsTest by testSuite {
         assertEquals(Catalog.operations.filter { it.kind == OperationKind.DeviceCall }.map { it.name }.toSet(), stream.getValue("x-kinuvo-device-calls").jsonObject.keys)
         val events = stream.getValue("responses").jsonObject.getValue("200").jsonObject.getValue("content").jsonObject.getValue("text/event-stream").jsonObject.getValue("x-kinuvo-events").jsonObject
         assertEquals(setOf(StreamEvents.Opened, StreamEvents.Snapshot, StreamEvents.Delta, StreamEvents.ViewFailed, StreamEvents.Event, StreamEvents.DeviceCall, StreamEvents.Closed), events.keys)
+    }
+
+    test("OpenAPI describes stream binding, request ids and optional resume headers") {
+        val paths = SchemaDocuments().openApi().getValue("paths").jsonObject
+        fun parameters(path: String, method: String = "post") = paths.getValue(path).jsonObject.getValue(method).jsonObject
+            .getValue("parameters").jsonArray.map { it.jsonObject }.associateBy { it.getValue("name").jsonPrimitive.content }
+        fun header(path: String, name: String, required: Boolean, method: String = "post") {
+            val parameter = parameters(path, method).getValue(name)
+            assertEquals("header", parameter.getValue("in").jsonPrimitive.content)
+            assertEquals(required.toString(), parameter.getValue("required").jsonPrimitive.content, "$path $name")
+            assertEquals("string", parameter.getValue("schema").jsonObject.getValue("type").jsonPrimitive.content)
+        }
+        val required = setOf(
+            "client.presence", "session.subscribe", "surfaces.catalogs", "artifact.state.watch", "artifact.state.set",
+            "voice.call.start", "screens.open", "screens.watch", "screens.ack", "screens.control", "screens.input",
+        )
+        Catalog.operations.filter { it.kind == OperationKind.Query || it.kind == OperationKind.Command }.forEach { operation ->
+            header("/operations/${operation.name}", StreamEvents.StreamHeader, operation.name in required)
+            header("/operations/${operation.name}", StreamEvents.RequestHeader, false)
+        }
+        header("/device-calls/{id}", StreamEvents.StreamHeader, true)
+        assertEquals("path", parameters("/device-calls/{id}").getValue("id").getValue("in").jsonPrimitive.content)
+        header("/events", "Last-Event-ID", false, "get")
+        header("/events", StreamEvents.ReplaceHeader, false, "get")
+        assertEquals(setOf(StreamEvents.ViewsParameter, StreamEvents.EventsParameter, "Last-Event-ID", StreamEvents.ReplaceHeader), parameters("/events", "get").keys)
     }
 
     test("every MCP tool is a query or command with an object input schema") {

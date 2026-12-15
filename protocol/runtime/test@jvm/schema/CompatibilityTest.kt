@@ -77,16 +77,21 @@ private val allowed = mapOf(
     "a nullable field is added" to (released to released.copy(item = released.item + Field("parent", Nullable(Text)))),
     "a required field becomes optional" to (released to released.copy(item = released.item.map { if (it.name == "id") it.copy(optional = true) else it })),
     "a variant is added to a union with a fallback" to (Fixture(fallback = true) to Fixture(fallback = true, shapes = listOf("dot", "square"))),
+    "a union gains an unknown fallback" to (released to released.copy(fallback = true)),
+    "a list starts dropping unknown values" to (stateAt(Field("states", TypeShape.ListOf(Ref(STATE)))) to stateAt(Field("states", TypeShape.ListOf(Ref(STATE), dropsUnknown = true)))),
     "a capability is dropped" to (released to released.copy(capabilities = emptySet())),
     "an error code is added" to (released to released.copy(codes = released.codes + "conflict")),
     "the error envelope gains an optional field" to (released to released.copy(error = released.error!! + Field("trace", Text, optional = true))),
     "an enum value is added at an optional field" to stateAt(Field("state", Ref(STATE), optional = true)).let { it to it.withState() },
     "an enum value is added at a nullable field" to stateAt(Field("state", Nullable(Ref(STATE)))).let { it to it.withState() },
     "an enum value is added in a KnownEnumSet" to stateAt(Field("states", TypeShape.ListOf(Ref(STATE), dropsUnknown = true))).let { it to it.withState() },
-    "the protocol version changes, resetting the baseline" to (released to released.copy(version = 10, item = emptyList(), event = false)),
+    "only the WebSocket protocol version changes" to (released to released.copy(version = 10)),
 )
 
 private val breaking = mapOf(
+    "an operation is removed while the WebSocket protocol version changes" to (Fixture(extraOperation = true) to released.copy(version = 10)),
+    "a union loses its unknown fallback" to (Fixture(fallback = true) to released),
+    "a list stops dropping unknown values" to (stateAt(Field("states", TypeShape.ListOf(Ref(STATE), dropsUnknown = true))) to stateAt(Field("states", TypeShape.ListOf(Ref(STATE))))),
     "an operation is removed" to (Fixture(extraOperation = true) to released),
     "an event is removed" to (released to released.copy(event = false)),
     "a field is removed" to (released to released.copy(item = released.item.filter { it.name != "note" })),

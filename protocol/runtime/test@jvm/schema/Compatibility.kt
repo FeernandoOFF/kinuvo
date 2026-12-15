@@ -14,15 +14,15 @@ data class Break(val path: String, val reason: String) {
 }
 
 /**
- * Compares a catalog with the last release's (ADR 0051): operations, events and the envelopes around them. Within one protocol
+ * Compares a catalog with the last release's (ADR 0051): operations, events and the envelopes around them. Within one HTTP catalog major
  * version a change may only add operations and events, optional or nullable fields, enum values where every use tolerates
  * unknowns (an optional or nullable field, or a [KnownEnumSet][kinuvo.protocol.KnownEnumSet]), and union variants where the
  * union has an unknown fallback. Types are compared by shape, not serial name, since only
- * discriminator tags are on the wire. A different protocol or catalog major version resets the baseline.
+ * discriminator tags are on the wire. A different HTTP catalog major version resets the baseline.
  */
 object Compatibility {
     fun breaks(released: CatalogSnapshot, current: CatalogSnapshot): List<Break> {
-        if (released.protocolVersion != current.protocolVersion || released.catalogMajor != current.catalogMajor) return emptyList()
+        if (released.catalogMajor != current.catalogMajor) return emptyList()
         val breaks = mutableListOf<Break>()
         val comparison = Comparison(released, current)
         val operations = current.operations.associateBy { it.name }
@@ -83,7 +83,10 @@ object Compatibility {
         fun shape(old: TypeShape, new: TypeShape, path: String, tolerant: Boolean) {
             when {
                 old is TypeShape.Nullable && new is TypeShape.Nullable -> shape(old.of, new.of, path, tolerant)
-                old is TypeShape.ListOf && new is TypeShape.ListOf -> shape(old.element, new.element, "$path[]", tolerant = old.dropsUnknown)
+                old is TypeShape.ListOf && new is TypeShape.ListOf -> {
+                    if (old.dropsUnknown && !new.dropsUnknown) breaks += Break(path, "list no longer drops unknown values")
+                    shape(old.element, new.element, "$path[]", tolerant = old.dropsUnknown)
+                }
                 old is TypeShape.MapOf && new is TypeShape.MapOf -> {
                     shape(old.key, new.key, "$path{key}", tolerant = false)
                     shape(old.value, new.value, "$path{}", tolerant = false)
@@ -105,6 +108,7 @@ object Compatibility {
                     if (!tolerant) (new.values - old.values.toSet()).forEach { breaks += Break(path, "enum value '$it' added where unknowns aren't tolerated") }
                 }
                 old is TypeDefinition.Union && new is TypeDefinition.Union -> {
+                    if (old.fallback && !new.fallback) breaks += Break(path, "union unknown fallback removed")
                     val variants = new.variants.associateBy { it.tag }
                     old.variants.forEach { variant ->
                         val match = variants[variant.tag] ?: return@forEach run { breaks += Break(path, "variant '${variant.tag}' removed") }

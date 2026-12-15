@@ -1,5 +1,11 @@
 package kinuvo.protocol.schema
 
+import kinuvo.protocol.artifact.ArtifactOperations
+import kinuvo.protocol.device.DeviceOperations
+import kinuvo.protocol.screen.ScreenOperations
+import kinuvo.protocol.session.SessionOperations
+import kinuvo.protocol.surface.SurfaceOperations
+import kinuvo.protocol.voice.VoiceOperations
 import kinuvo.protocol.Frame
 import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.ProtocolVersion
@@ -176,6 +182,10 @@ class SchemaDocuments(
                 putJsonObject("/operations/${operation.name}") {
                     putJsonObject("post") {
                         operationFields(operation, refs)
+                        putJsonArray("parameters") {
+                            add(headerParameter(StreamEvents.StreamHeader, operation.name in streamRequired, "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls."))
+                            add(headerParameter(StreamEvents.RequestHeader, false, "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id."))
+                        }
                         jsonBody("requestBody", shapes.getValue("params"), refs)
                         putJsonObject("responses") {
                             putJsonObject("200") { put("description", "The result"); jsonContent(shapes.getValue("result"), refs) }
@@ -214,6 +224,8 @@ class SchemaDocuments(
                     put("summary", "The caller's shared event stream")
                     bearer()
                     putJsonArray("parameters") {
+                        add(headerParameter("Last-Event-ID", false, "The last SSE event id (stream:sequence), to resume a dropped connection and replay missed events."))
+                        add(headerParameter(StreamEvents.ReplaceHeader, false, "On a fresh connection, the caller's previous stream id to retire before opening its replacement."))
                         add(buildJsonObject {
                             put("name", StreamEvents.ViewsParameter); put("in", "query")
                             putJsonObject("content") { putJsonObject("application/json") {
@@ -250,7 +262,11 @@ class SchemaDocuments(
             }
             putJsonObject("/device-calls/{id}") {
                 putJsonObject("post") {
-                    put("operationId", "answerDeviceCall"); bearer(); pathParameter("id")
+                    put("operationId", "answerDeviceCall"); bearer()
+                    putJsonArray("parameters") {
+                        add(pathParameter("id"))
+                        add(headerParameter(StreamEvents.StreamHeader, true, "The id of the stream that received this Device call."))
+                    }
                     jsonBody("requestBody", envelopes.getValue("deviceCallAnswer"), refs)
                     putJsonObject("responses") {
                         putJsonObject("200") { put("description", "Answer accepted as an empty JSON object") }
@@ -260,13 +276,15 @@ class SchemaDocuments(
             }
             putJsonObject("/events/{id}/close") {
                 putJsonObject("post") {
-                    put("operationId", "closeStream"); bearer(); pathParameter("id")
+                    put("operationId", "closeStream"); bearer()
+                    putJsonArray("parameters") { add(pathParameter("id")) }
                     putJsonObject("responses") { putJsonObject("204") { put("description", "Stream closed") } }
                 }
             }
             putJsonObject("/agui/agents/{agent}/sessions/{session}") {
                 putJsonObject("post") {
-                    put("operationId", "runSession"); bearer(); pathParameter("agent", "session")
+                    put("operationId", "runSession"); bearer()
+                    putJsonArray("parameters") { add(pathParameter("agent")); add(pathParameter("session")) }
                     jsonBody("requestBody", envelopes.getValue("runInput"), refs)
                     putJsonObject("responses") {
                         stream("200", "AG-UI events", mapOf("message" to envelopes.getValue("runEvent")), refs)
@@ -285,11 +303,14 @@ class SchemaDocuments(
 
     private fun JsonObjectBuilder.bearer() = putJsonArray("security") { add(buildJsonObject { putJsonArray("bearer") {} }) }
 
-    private fun JsonObjectBuilder.pathParameter(vararg names: String) = putJsonArray("parameters") {
-        names.forEach { name -> add(buildJsonObject {
-            put("name", name); put("in", "path"); put("required", true)
-            putJsonObject("schema") { put("type", "string") }
-        }) }
+    private fun pathParameter(name: String) = buildJsonObject {
+        put("name", name); put("in", "path"); put("required", true)
+        putJsonObject("schema") { put("type", "string") }
+    }
+
+    private fun headerParameter(name: String, required: Boolean, description: String) = buildJsonObject {
+        put("name", name); put("in", "header"); put("required", required); put("description", description)
+        putJsonObject("schema") { put("type", "string"); put("minLength", 1) }
     }
 
     /**
@@ -379,6 +400,12 @@ class SchemaDocuments(
     companion object {
         const val CATALOG = "catalog.json"
         const val RELEASED = "released/$CATALOG"
+
+        private val streamRequired = setOf(
+            DeviceOperations.Presence, SessionOperations.Subscribe, SurfaceOperations.Catalogs,
+            ArtifactOperations.WatchState, ArtifactOperations.SetState, VoiceOperations.CallStart,
+            ScreenOperations.Open, ScreenOperations.Watch, ScreenOperations.Ack, ScreenOperations.Control, ScreenOperations.Input,
+        ).map { it.name }.toSet()
 
         private val pretty = Json(ProtocolJson) { prettyPrint = true; prettyPrintIndent = "  " }
 

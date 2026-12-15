@@ -23,19 +23,19 @@ After changing a protocol type or operation, run:
 
 and commit `protocol/schema/`. `./gradlew :protocol:checkSchemas` fails when the committed files differ from the catalog or when the catalog breaks the baseline. `:protocol:jvmTest` depends on it, so CI runs it with the JVM tests.
 
-When cutting a release, record the baseline with `./gradlew :protocol:generateSchemas -PreleaseSchemas`. Bumping the HTTP `CatalogVersion.Current` or the legacy `ProtocolVersion.Current` resets the baseline on the next generation.
+When cutting a release, record the baseline with `./gradlew :protocol:generateSchemas -PreleaseSchemas`. Bumping the HTTP `CatalogVersion.Current` resets the baseline on the next generation. A legacy WebSocket `ProtocolVersion.Current` bump preserves the HTTP baseline.
 
 ## What the check enforces
 
-Within matching protocol and HTTP catalog major versions, a change against the baseline may only add:
+Within the same HTTP catalog major version, a change against the baseline may only add:
 
 - operations and events;
 - optional fields, or nullable ones, which read as null when absent;
 - enum values, where every use of the enum is an optional or nullable object field (readers fall back to the default or null) or a `KnownEnumSet` (readers drop unknown values);
 - union variants, where readers have an unknown fallback (for example `SessionEntry.Unknown`); the JSON Schema accepts unknown tags there.
 
-Anything else breaks: removing or renaming an operation, event, field, enum value or variant; changing a type or kind; adding a required field or making one required; requiring another capability; removing an error code; changing `since` or retry semantics. Types compare by shape, not Kotlin name, so renaming a class without changing its wire form passes.
+Anything else breaks: removing or renaming an operation, event, field, enum value or variant; changing a type or kind; adding a required field or making one required; requiring another capability; removing an error code; changing `since` or retry semantics; removing a union's unknown fallback or a list's unknown-value tolerance. Types compare by shape, not Kotlin name, so renaming a class without changing its wire form passes.
 
 The envelopes are compared like payloads. An enum in a list, a map or a nullable list element is intolerant: unknown values coerce only at object fields. The check ignores direction, so an addition that only appears in params is still treated as one old readers must decode.
 
-A break needs the corresponding catalog or protocol major version bump (a `!` commit). Removals are deprecated for one release first.
+A break needs the HTTP catalog major version bump (a `!` commit). Removals are deprecated for one release first.
