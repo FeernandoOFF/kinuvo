@@ -31,6 +31,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
@@ -60,7 +61,94 @@ private val request = ModelRequest("scripted", "Be brief.", listOf(SessionEntry.
 private fun end(reason: String?, input: Int? = null, output: Int? = null) =
     StreamFrame.End(reason, ResponseMetaInfo(Instant.fromEpochMilliseconds(0), output?.let { (input ?: 0) + it }, input, output))
 
+private data class ToolCallSequence(
+    val name: String,
+    val deltas: List<StreamFrame.ToolCallDelta>,
+    val calls: List<ModelEvent.ToolCall>,
+    val reason: String = "stop",
+    val finish: FinishReason = FinishReason.ToolCalls,
+    val withoutIndices: Boolean = false,
+)
+
+private val toolCallSequences = buildList {
+    fun delta(id: String?, name: String?, args: String?, index: Int? = 0) = StreamFrame.ToolCallDelta(id, name, args, index)
+    val echo = ModelEvent.ToolCall("c1", "echo", "{\"value\":1}")
+    val time = ModelEvent.ToolCall("c2", "time", "{}")
+    for (header in listOf(null, "")) {
+        add(ToolCallSequence("truncated header $header", listOf(delta("c1", "echo", header)), emptyList(), "length", FinishReason.Length))
+        add(ToolCallSequence("reused index after header $header", listOf(
+            delta("c2", "time", header), delta("c1", "echo", echo.arguments),
+        ), listOf(time, echo)))
+        for (reason in listOf("stop", "tool_calls")) {
+            add(ToolCallSequence("parallel headers $header then $reason", listOf(
+                delta("c1", "echo", header), delta("c2", "time", header, 1),
+                delta(null, null, "{\"value\":", 0), delta(null, null, "{", 1),
+                delta(null, null, "1}", 0), delta(null, null, "}", 1),
+            ), listOf(echo, time), reason))
+        }
+    }
+    for (args in listOf(null, "", "{}")) {
+        add(ToolCallSequence("zero arguments $args", listOf(
+            delta("c1", "time", args), delta("c2", "time", args, 1),
+        ), listOf(time.copy(id = "c1"), time)))
+    }
+    for (args in listOf("{\"value\":", "{\"value\":\"cut", "[]", "null")) {
+        for (reason in listOf("stop", "length")) {
+            add(ToolCallSequence("invalid arguments $args then $reason", listOf(delta("c1", "echo", args)), emptyList(), reason,
+                if (reason == "length") FinishReason.Length else FinishReason.Stop))
+        }
+    }
+    add(ToolCallSequence("identifier-free call", listOf(delta(null, "time", "{}")), listOf(time.copy(id = "generated")), withoutIndices = true))
+    add(ToolCallSequence("parallel argument chunks", listOf(
+        delta("c1", "echo", "{\"va"), delta("c2", "time", "{", 1),
+        delta(null, null, "lue\":1}"), delta(null, null, "}", 1),
+    ), listOf(echo, time)))
+    for (index in listOf(0, 1)) {
+        add(ToolCallSequence("explicit empty object then another call at index $index", listOf(
+            delta("c2", "time", "{}"), delta("c1", "echo", echo.arguments, index),
+        ), listOf(time, echo)))
+    }
+    add(ToolCallSequence("reused index with continuation by id", listOf(
+        delta("c1", "echo", "{\"value\":"), delta("c2", "time", "{}"), delta("c1", null, "1}"),
+    ), listOf(echo, time)))
+    add(ToolCallSequence("id-only header", listOf(delta("c1", null, null), delta(null, "echo", echo.arguments)), listOf(echo)))
+    add(ToolCallSequence("empty name before valid name", listOf(delta("c1", "", null), delta(null, "echo", echo.arguments)), listOf(echo)))
+    add(ToolCallSequence("empty id before valid id", listOf(delta("", "echo", null), delta("c1", null, echo.arguments)), listOf(echo)))
+    add(ToolCallSequence("empty identity fields in continuation", listOf(delta("c1", "echo", "{\"value\":"), delta("", "", "1}")), listOf(echo)))
+    add(ToolCallSequence("missing name", listOf(delta("c1", "", "{}")), emptyList(), finish = FinishReason.Stop))
+    add(ToolCallSequence("length preserves only complete arguments", listOf(
+        delta("c1", "echo", echo.arguments), delta("c2", "time", null, 1),
+    ), listOf(echo), "length", FinishReason.Length))
+}
+
 val KoogModelClientTest by testSuite(testConfig = TestConfig.testScope(true)) {
+    for (sequence in toolCallSequences) {
+        test("Koog builder - ${sequence.name}") {
+            var ended = false
+            val provider = FakeProvider { buildStreamFrameFlow {
+                for (delta in sequence.deltas) emitToolCallDelta(delta.id, delta.name, delta.content, delta.index)
+                emitEnd(sequence.reason, end(sequence.reason).metaInfo)
+            }.map { frame ->
+                if (frame is StreamFrame.End) ended = true
+                // The builder requires an initial index or ID; this provider omits indices on the wire.
+                if (!sequence.withoutIndices) frame else when (frame) {
+                    is StreamFrame.ToolCallDelta -> frame.copy(index = null)
+                    is StreamFrame.ToolCallComplete -> frame.copy(index = null)
+                    else -> frame
+                }
+            } }
+            val events = mutableListOf<ModelEvent>()
+            client(provider).stream(request).collect { event ->
+                if (event is ModelEvent.ToolCall) assertTrue(ended)
+                events += if (sequence.withoutIndices && event is ModelEvent.ToolCall) {
+                    assertTrue(event.id.isNotBlank())
+                    event.copy(id = "generated")
+                } else event
+            }
+            assertEquals(sequence.calls + ModelEvent.Finished(sequence.finish), events)
+        }
+    }
+
     test("streams text deltas in order and finishes with usage") {
         val provider = FakeProvider { flowOf(StreamFrame.TextDelta("Hel"), StreamFrame.TextDelta("lo"), StreamFrame.TextComplete("Hello"), end("stop", 4, 2)) }
         assertEquals(listOf(ModelEvent.TextDelta("Hel"), ModelEvent.TextDelta("lo"), ModelEvent.Finished(FinishReason.Stop, ModelUsage(4, 2, 6))),
@@ -91,8 +179,8 @@ val KoogModelClientTest by testSuite(testConfig = TestConfig.testScope(true)) {
             end("tool_calls"),
         ) }
         assertEquals(listOf(
-            ModelEvent.ToolCall("call-1", "echo", "{\"value\":1}"),
             ModelEvent.Reasoning("thinking", "r1", "encrypted"),
+            ModelEvent.ToolCall("call-1", "echo", "{\"value\":1}"),
             ModelEvent.Finished(FinishReason.ToolCalls),
         ), client(provider).stream(request).toList())
     }
@@ -240,6 +328,25 @@ val KoogModelClientTest by testSuite(testConfig = TestConfig.testScope(true)) {
         }
     }
 
+    test("completion arguments are used when the provider sends no argument deltas") {
+        for (header in listOf(false, true)) {
+            val provider = FakeProvider { flow {
+                if (header) emit(StreamFrame.ToolCallDelta("call-1", null, null, 0))
+                emit(StreamFrame.ToolCallComplete("call-1", "echo", "{\"value\":1}", 0))
+                emit(end("length"))
+            } }
+            assertEquals(listOf(
+                ModelEvent.ToolCall("call-1", "echo", "{\"value\":1}"),
+                ModelEvent.Finished(FinishReason.Length),
+            ), client(provider).stream(request).toList())
+        }
+    }
+
+    test("a completion without a stream end never publishes a call") {
+        val events = client(FakeProvider { flowOf(StreamFrame.ToolCallComplete("call-1", "time", "{}", 0)) }).stream(request).toList()
+        assertTrue((events.single() as ModelEvent.Failed).error is ModelError.Incomplete)
+    }
+
     test("cancelling the collector cancels the provider's stream") {
         val started = CompletableDeferred<Unit>()
         val cancelled = CompletableDeferred<Throwable>()
@@ -294,8 +401,8 @@ val KoogModelClientTest by testSuite(testConfig = TestConfig.testScope(true)) {
             end(null),
         ) }
         assertEquals(listOf(
-            ModelEvent.ToolCall("c2", "time", "{}"),
             ModelEvent.ToolCall("c1", "echo", "{\"value\":1}"),
+            ModelEvent.ToolCall("c2", "time", "{}"),
             ModelEvent.Finished(FinishReason.ToolCalls),
         ), client(provider).stream(request).toList())
     }

@@ -38,11 +38,13 @@ class KoogModelClient(private val model: AgentModel, private val list: suspend (
                 is StreamFrame.ReasoningComplete -> emit(ModelEvent.Reasoning(
                     (frame.summary?.takeIf { it.isNotEmpty() } ?: frame.content).joinToString("\n\n"), frame.id, frame.encrypted))
                 is StreamFrame.ToolCallDelta -> calls.delta(frame)
-                is StreamFrame.ToolCallComplete -> calls.complete(frame)?.let { emit(it) }
+                is StreamFrame.ToolCallComplete -> calls.complete(frame)
                 is StreamFrame.End -> {
-                    calls.rest().forEach { emit(it) }
+                    val reason = finishReason(frame.finishReason, false)
+                    val completed = calls.finish(reason)
+                    completed.forEach { emit(it) }
                     ended = true
-                    emit(ModelEvent.Finished(finishReason(frame.finishReason, calls.any), frame.metaInfo.let {
+                    emit(ModelEvent.Finished(finishReason(frame.finishReason, completed.isNotEmpty()), frame.metaInfo.let {
                         ModelUsage(it.inputTokensCount, it.outputTokensCount, it.totalTokensCount)
                     }.takeIf { it != ModelUsage() }))
                 }
@@ -72,49 +74,53 @@ class KoogModelClient(private val model: AgentModel, private val list: suspend (
 /** [list] is the provider's own model list; Koog's discovery isn't implemented by every client. */
 fun AgentModel.modelClient(list: suspend () -> List<ModelInfo> = { listOf(model.info()) }): ModelClient = KoogModelClient(this, list)
 
-/** Tool calls some providers stream only in parts. A call is known by its index and its ID alike, whichever a frame carries. */
 private class ToolCallAssembly {
-    private class Pending(var id: String? = null, var name: String? = null, val arguments: StringBuilder = StringBuilder())
+    private class Pending(var id: String? = null, var name: String? = null) {
+        val arguments = StringBuilder()
+        var sawDelta = false
+        var completion: String? = null
+    }
 
     private val pending = mutableListOf<Pending>()
-    private val keys = mutableMapOf<String, Pending>()
+    private val ids = mutableMapOf<String, Pending>()
+    private val indices = mutableMapOf<Int, Pending>()
     private var last: Pending? = null
-    var any = false
-        private set
 
-    private fun find(index: Int?, id: String?) = index?.let { keys["#$it"] } ?: id?.let { keys["@$it"] }
-        ?: last?.takeIf { index == null && id == null }
+    private fun call(index: Int?, rawId: String?, rawName: String?): Pending {
+        val id = rawId?.takeIf { it.isNotEmpty() }
+        val call = id?.let { ids[it] }
+            ?: index?.let { indices[it] }?.takeIf { id == null || it.id == null || it.id == id }
+            ?: last?.takeIf { index == null && id == null }
+            ?: Pending().also { pending += it }
+        if (call.id == null) call.id = id
+        if (call.name == null) call.name = rawName?.takeIf { it.isNotEmpty() }
+        call.id?.let { ids[it] = call }
+        index?.let { indices[it] = call }
+        last = call
+        return call
+    }
 
     fun delta(frame: StreamFrame.ToolCallDelta) {
-        val call = find(frame.index, frame.id) ?: Pending().also { pending += it }
-        frame.index?.let { keys["#$it"] = call }
-        frame.id?.let { keys["@$it"] = call; if (call.id == null) call.id = it }
-        if (call.name == null) call.name = frame.name
+        val call = call(frame.index, frame.id, frame.name)
+        call.sawDelta = true
         frame.content?.let { call.arguments.append(it) }
-        last = call
     }
 
-    fun complete(frame: StreamFrame.ToolCallComplete): ModelEvent.ToolCall? {
-        if (!complete(frame.content)) return null
-        val assembled = find(frame.index, frame.id)
-        // Koog closes header-only calls on index switches, before their argument deltas arrive.
-        if (assembled?.arguments?.isEmpty() == true && frame.content.trim() == "{}") return null
-        assembled?.also { call ->
-            pending -= call
-            keys.values.removeAll { it === call }
-            if (last === call) last = null
-        }
-        any = true
-        return ModelEvent.ToolCall(frame.id?.takeIf { it.isNotEmpty() } ?: assembled?.id ?: Uuid.random().toString(),
-            frame.name.ifEmpty { assembled?.name.orEmpty() }, frame.content)
+    fun complete(frame: StreamFrame.ToolCallComplete) {
+        val call = call(frame.index, frame.id, frame.name)
+        if (complete(frame.content)) call.completion = frame.content
     }
 
-    fun rest(): List<ModelEvent.ToolCall> = pending.mapNotNull { call ->
+    fun finish(reason: FinishReason): List<ModelEvent.ToolCall> = pending.mapNotNull { call ->
         val name = call.name ?: return@mapNotNull null
-        val arguments = call.arguments.toString().ifEmpty { "{}" }
+        // Deltas span Koog's segment snapshots; {} in a header's snapshot may be synthetic.
+        val arguments = if (call.sawDelta) call.arguments.toString().ifEmpty {
+            call.completion?.takeUnless { it.trim() == "{}" }
+                ?: if (reason == FinishReason.Stop || reason == FinishReason.ToolCalls) "{}" else return@mapNotNull null
+        } else call.completion ?: return@mapNotNull null
         if (!complete(arguments)) return@mapNotNull null
         ModelEvent.ToolCall(call.id ?: Uuid.random().toString(), name, arguments)
-    }.also { if (it.isNotEmpty()) any = true; pending.clear(); keys.clear(); last = null }
+    }
 }
 
 private fun complete(arguments: String) = runCatching { Json.parseToJsonElement(arguments) }.getOrNull() is JsonObject
