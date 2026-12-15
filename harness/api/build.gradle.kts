@@ -11,6 +11,7 @@ kotlin {
                 api(projects.protocol)
                 api(projects.libs.sources)
                 api(libs.kotlinx.io.core)
+                api(libs.arrow.core)
             }
         }
         commonTest {

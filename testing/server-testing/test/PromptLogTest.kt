@@ -19,6 +19,7 @@ import kotlin.test.assertEquals
 
 private class EchoHarness : NativeHarness {
     override fun runner(run: NativeRun): AgentRunner = error("unused")
+    override fun modelClient(selection: ModelSelection): ModelClient = error("unused")
     override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession =
         object : ExecutionSession {
             override val capabilities = ExecutionCapabilities()

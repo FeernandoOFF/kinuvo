@@ -6,6 +6,10 @@ import de.infix.testBalloon.framework.core.testScope
 
 import kinuvo.testing.harness.TemporaryDirectories
 import kinuvo.harness.AgentConfig
+import kinuvo.harness.FinishReason
+import kinuvo.harness.ModelEvent
+import kinuvo.harness.ModelRequest
+import kinuvo.harness.ModelUsage
 import kinuvo.server.plugin.ModelProviderConfig
 import kinuvo.server.plugin.PrivateFile
 import kinuvo.server.plugin.ProviderKeys
@@ -16,7 +20,19 @@ import ai.koog.prompt.llm.LLMCapability
 import ai.koog.prompt.message.MessagePart
 import kotlinx.coroutines.flow.toList
 import ai.koog.prompt.streaming.StreamFrame
+import io.ktor.client.engine.HttpClientEngineBase
+import io.ktor.client.engine.HttpClientEngineConfig
+import io.ktor.client.engine.callContext
+import io.ktor.client.request.HttpRequestData
+import io.ktor.client.request.HttpResponseData
+import io.ktor.util.date.GMTDate
+import io.ktor.utils.io.ByteReadChannel
+import io.ktor.utils.io.InternalAPI
 import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.plugins.HttpTimeoutCapability
+import io.ktor.client.plugins.sse.DefaultClientSSESession
+import io.ktor.client.plugins.sse.SSECapability
+import io.ktor.client.plugins.sse.SSEClientContent
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.*
 import io.ktor.http.content.TextContent
@@ -33,6 +49,17 @@ import java.io.File
 import kotlinx.io.files.Path
 import kotlinx.serialization.json.*
 import kotlin.test.*
+
+/** Answers every request with [body] as a server-sent event stream, which MockEngine can't. */
+private class SseEngine(private val body: String) : HttpClientEngineBase("sse-test") {
+    override val config = HttpClientEngineConfig()
+    override val supportedCapabilities = setOf(SSECapability, HttpTimeoutCapability)
+
+    @OptIn(InternalAPI::class)
+    override suspend fun execute(data: HttpRequestData) = HttpResponseData(HttpStatusCode.OK, GMTDate(),
+        headersOf(HttpHeaders.ContentType, "text/event-stream"), HttpProtocolVersion.HTTP_1_1,
+        DefaultClientSSESession(data.body as SSEClientContent, ByteReadChannel(body)), callContext())
+}
 
 private class CompatibleProviderTestFixture {
     val temporaryDirectories = TemporaryDirectories()
@@ -88,6 +115,32 @@ val CompatibleProviderTest by testSuite(testConfig = TestConfig.testScope(false)
                         model.executor.execute(continuation, model.model)
                         assertParallelToolMessages(assertNotNull(sent))
                         assertTrue(sent?.get("tools")?.jsonArray.orEmpty().isEmpty())
+                    } finally { provider.close(); home.deleteRecursively() }
+                }
+            }
+        }
+
+        test("a compatible provider streams through its ModelClient, assembling partial tool calls", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    val home = temporaryDirectories.create("koog-client").toFile()
+                    val files = AgentFiles(Path(home.path))
+                    fun chunk(delta: String, finish: String = "null", usage: String = "") =
+                        "data: {\"id\":\"t\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"local\",\"choices\":[{\"index\":0,\"delta\":$delta,\"finish_reason\":$finish}]$usage}\n\n"
+                    val stream = chunk("""{"role":"assistant","content":"Checking"}""") +
+                        chunk("""{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"echo","arguments":""}}]}""") +
+                        chunk("""{"tool_calls":[{"index":0,"function":{"arguments":"{\"value\":"}}]}""") +
+                        chunk("""{"tool_calls":[{"index":0,"function":{"arguments":"\"hi\"}"}}]}""") +
+                        chunk("{}", "\"tool_calls\"", ""","usage":{"prompt_tokens":4,"completion_tokens":2,"total_tokens":6}""") + "data: [DONE]\n\n"
+                    val provider = CompatibleProvider("local", ModelProviderConfig(baseUrl = "http://localhost:1234/v1", apiKeyRequired = false), keys(files), null, SseEngine(stream))
+                    try {
+                        val client = provider.client(AgentConfig(provider = "local", model = "local"), ModelInfo("local", tools = true, reasoning = emptyList()))
+                        val events = client.stream(ModelRequest("local", "", listOf(SessionEntry.UserMessage("hi")))).toList()
+                        assertEquals(listOf(
+                            ModelEvent.TextDelta("Checking"),
+                            ModelEvent.ToolCall("call_1", "echo", """{"value":"hi"}"""),
+                            ModelEvent.Finished(FinishReason.ToolCalls, ModelUsage(4, 2, 6)),
+                        ), events)
                     } finally { provider.close(); home.deleteRecursively() }
                 }
             }

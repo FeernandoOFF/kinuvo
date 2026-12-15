@@ -9,6 +9,7 @@ import kinuvo.harness.NativeHarness
 import kinuvo.harness.NativeHarnessHost
 import kinuvo.harness.NativeReflection
 import kinuvo.harness.NativeRun
+import kinuvo.harness.ModelClient
 import kinuvo.harness.ModelSelection
 import kinuvo.harness.builtin.knowledge.runReflection
 import kinuvo.harness.builtin.plugin.ModelSource
@@ -60,7 +61,13 @@ class NativeExecutionFactory(
         AgentRun(run.agent, run.store, model(run.model), run.tools, run.gate, host.sources, run.warnings, run.context, run.contextTokens, tracing = tracing(run.traces), routine = run.routine, profile = run.profile)
 
     internal fun model(selection: ModelSelection): AgentModel = modelFactory?.invoke(selection.config)
-        ?: (models().firstOrNull { it.id == selection.config.provider } ?: error("No model provider '${selection.config.provider}'")).model(selection.config, selection.info)
+        ?: source(selection).model(selection.config, selection.info)
+
+    override fun modelClient(selection: ModelSelection): ModelClient = modelFactory?.invoke(selection.config)?.modelClient()
+        ?: source(selection).client(selection.config, selection.info)
+
+    private fun source(selection: ModelSelection) =
+        models().firstOrNull { it.id == selection.config.provider } ?: error("No model provider '${selection.config.provider}'")
 
     internal fun resolve(reflection: NativeReflection): Pair<Agent, AgentModel> =
         try { reflection.agent to model(reflection.model) }
