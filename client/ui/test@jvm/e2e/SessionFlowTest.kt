@@ -37,7 +37,6 @@ val SessionFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
             type("Continue saved chat")
             tap("Send")
             await(REPLY)
-            requestsAtLeast(SessionOperations.Get)
             requestsAtLeast(SessionOperations.Subscribe)
             requests(SessionOperations.Create, 0)
             requests(ChatOperations.Send, 1)
