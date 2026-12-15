@@ -39,6 +39,7 @@ import com.composables.icons.lucide.ArrowLeft
 
 import kinuvo.protocol.capability.ServerFeature
 import kinuvo.protocol.capability.supports
+import kinuvo.protocol.computer.ComputerOperations
 import kinuvo.protocol.privateNetworkHost
 import kinuvo.protocol.requireSecureTransport
 
@@ -259,7 +260,7 @@ fun KinuvoApp(app: AppViewModel = koinViewModel(), initialRoute: Route? = null, 
             val teams by teamRepository.state.collectAsState()
             val shellState = ShellState(appState.agents, agent, appState.sessions.lists, appState.sessions.finished, top,
                 ServerMenuState(appState.servers, (connection as? Connection.Ready)?.server), appState.capabilities, appState.routines,
-                (connection as? Connection.Ready)?.client?.lastConnect?.management != false, appState.home, teams.values.map { it.team }.sortedBy { it.name.lowercase() }, appState.sessions.settled)
+                appState.allows(ComputerOperations.Watch), appState.home, teams.values.map { it.team }.sortedBy { it.name.lowercase() }, appState.sessions.settled)
             // Home's Routines and Tools open on the shown Agent, or the first that Kinuvo runs itself.
             val homePage = { section: SettingsSection ->
                 (agent?.takeIf { !it.external } ?: appState.agents.firstOrNull { !it.external })?.let { guardLeave { history.switchTo(Route.Settings(it.id, section)) } }
@@ -670,6 +671,7 @@ fun KinuvoApp(app: AppViewModel = koinViewModel(), initialRoute: Route? = null, 
                     val linked by client.state.collectAsState()
                     ConnectionStrip(linked, appState.syncedAt)
                 }
+                if (appState.pairingRequired && connection !is Connection.Unpaired) PairingRequiredStrip(app::addServer, app::acknowledgePairingRequired)
             }
             appState.notice?.let { notice ->
                 Row(Modifier.align(Alignment.BottomCenter).padding(Spacing.space16), verticalAlignment = Alignment.CenterVertically) {

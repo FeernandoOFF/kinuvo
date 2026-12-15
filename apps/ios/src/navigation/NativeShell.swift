@@ -98,13 +98,25 @@ struct NativeShell: View {
                                 Button(agent.name) { model.selectAgent(agent.key) }
                             }
                         }
-                        Section("Servers") {
+                        Section {
                             ForEach(Array(model.state.servers.enumerated()), id: \.offset) { _, server in
                                 Button(server is ServerEmbedded ? "This device" : ((server as? ServerRemote)?.name ?? (server as? ServerRemote)?.url ?? "Server")) {
                                     model.app.viewModel.use(server: server)
                                 }
                             }
                             Button("Add server") { model.app.viewModel.addServer() }
+                        } header: {
+                            Text("Servers")
+                        } footer: {
+                            if model.state.pairingRequired {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Text("A saved Server needs pairing again for its HTTP address.")
+                                    HStack {
+                                        Button("Pair") { model.app.viewModel.addServer() }
+                                        Button("Dismiss") { model.app.viewModel.acknowledgePairingRequired() }
+                                    }
+                                }
+                            }
                         }
                     }
                 }

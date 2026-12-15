@@ -110,6 +110,8 @@ class KinuvoClient(
     val streamOpenings get() = transport.opening
 
     fun servesView(name: String): Boolean = transport.catalog.value?.operations?.any { it.name == name } == true
+    /** What the Server serves this Device, and what it may call; null while not connected. */
+    val catalog: StateFlow<ConnectionDescription?> get() = transport.catalog
 
     suspend fun <P, S, D> watch(view: View<P, S, D, *>, params: P, apply: (S, D) -> S): WatchedView<S> =
         transport.watch(view, params, apply)

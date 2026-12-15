@@ -28,6 +28,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import com.composables.ui.theme.onBackgroundColor
 import com.composables.ui.theme.panelColor
 import androidx.compose.ui.unit.dp
@@ -222,5 +223,17 @@ internal fun PairedDevices(state: DevicesState, onRevoke: (PairedDeviceInfo) -> 
                     "Revoke", true, { asking = false }) { asking = false; onRevoke(device) }
             } }
         }
+    }
+}
+
+/** A saved Server was dropped because it used the old WebSocket address: a strip offering to pair it again, until dismissed. */
+@Composable
+internal fun PairingRequiredStrip(onPair: () -> Unit, onDismiss: () -> Unit) {
+    val tint = Tone.Warning.color()
+    Strip("pairing-required", tint, priority = 40) {
+        Icon(Lucide.Link2Off, Modifier.size(16.dp), tint = tint)
+        Text("Server address changed", Modifier.weight(1f), style = TextStyles.label, color = color(onBackgroundColor), singleLine = true, overflow = TextOverflow.Ellipsis)
+        Button(onPair, style = ButtonStyle.Primary, buttonSize = ButtonSize.Small) { Text("Pair") }
+        IconButton(onClick = onDismiss, style = ButtonStyle.Ghost, shape = CircleShape, contentColor = color(mutedColor), modifier = Modifier.size(36.dp)) { Icon(Lucide.X, Modifier.size(16.dp), contentDescription = "Dismiss") }
     }
 }

@@ -69,7 +69,7 @@ fun SettingsScreen(
     val edits = LocalSettingsEdits.current
     val show = { r: Route.Settings -> edits?.saved(); onNavigate(r, false) }
     SettingsContent(
-        SettingsUi(state, appState.agents, now, appState.capabilities, (appState.connection as? Connection.Ready)?.server, appState.pairing, appState.pairingBase, appState.pairingError, appState.devices, (appState.connection as? Connection.Ready)?.client?.lastConnect?.management == true, appState.servers, appState.sharing,
+        SettingsUi(state, appState.agents, now, appState.capabilities, (appState.connection as? Connection.Ready)?.server, appState.pairing, appState.pairingBase, appState.pairingError, appState.devices, appState.connection is Connection.Ready && appState.management, appState.servers, appState.sharing,
             (appState.connection as? Connection.Ready)?.let { serverLabel(it) } ?: "this Server", sharingOptions = appState.sharingOptions, sharesInBackground = appState.sharesInBackground),
         SettingsActions(
             onBack = onBack,

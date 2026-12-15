@@ -1,5 +1,7 @@
 package kinuvo.protocol.operation
 
+import kotlin.experimental.ExperimentalObjCName
+import kotlin.native.ObjCName
 import kotlin.reflect.KClass
 import kinuvo.protocol.EventStream
 import kinuvo.protocol.RequestType
@@ -128,7 +130,9 @@ class Unary<P, R, E : OperationError> internal constructor(
     override fun toString() = name
 }
 
-/** A view: a [S] snapshot, then [D] deltas. */
+/** A view: a [S] snapshot, then [D] deltas. Renamed for Swift, where `View` is SwiftUI's. */
+@OptIn(ExperimentalObjCName::class)
+@ObjCName(swiftName = "OperationView")
 class View<P, S, D, E : OperationError> internal constructor(
     override val name: String,
     override val params: KSerializer<P>,
