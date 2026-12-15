@@ -362,6 +362,63 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
             }
         }
 
+        test("a delayed Stop retry finishes before the next turn is admitted", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    val agent = AgentId("a")
+                    val log = SessionLog(TestHome(fixedSources()).store, clock = testClock)
+                    val accept = CompletableDeferred<Unit>()
+                    val cancelling = CompletableDeferred<Unit>()
+                    val continueCancel = CompletableDeferred<Unit>()
+                    val prompts = mutableListOf<String>()
+                    val cancelled = mutableListOf<String>()
+                    var cancellations = 0
+                    lateinit var state: ExecutionState
+                    val factory = object : ExecutionFactory {
+                        override suspend fun open(config: HarnessConnection, registration: AgentRegistration, execution: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession {
+                            state = execution
+                            return object : ExecutionSession {
+                                override val capabilities = ExecutionCapabilities(cancel = true)
+                                override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance {
+                                    prompts += input.text
+                                    if (input.text == "first") accept.await()
+                                    return ExecutionAcceptance()
+                                }
+                                override suspend fun cancel() {
+                                    if (++cancellations == 1) return
+                                    cancelling.complete(Unit)
+                                    continueCancel.await()
+                                    cancelled += prompts.last()
+                                }
+                                override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
+                            }
+                        }
+                    }
+                    val coordinator = ExecutionCoordinator(registry(), factory, backgroundScope, log, newRecovery())
+                    val id = coordinator.create(agent).id
+                    coordinator.send(SendParams(agent, id, "first"))
+                    coordinator.stop(id)
+                    assertEquals(1, cancellations)
+                    accept.complete(Unit)
+                    cancelling.await()
+                    state.boundSink().publish(AgentEvent.ExecutionPhaseChanged(ExecutionPhase.Idle))
+                    coordinator.join(id)
+                    val next = async { coordinator.send(SendParams(agent, id, "next")) }
+                    runCurrent()
+                    assertFalse(next.isCompleted)
+                    assertEquals(listOf("first"), prompts)
+                    continueCancel.complete(Unit)
+                    next.await()
+                    assertEquals(listOf("first"), cancelled)
+                    assertEquals(listOf("first", "next"), prompts)
+                    assertEquals(2, cancellations)
+                    assertTrue(coordinator.isActive(id))
+                    state.boundSink().publish(AgentEvent.ExecutionPhaseChanged(ExecutionPhase.Idle))
+                    coordinator.join(id)
+                }
+            }
+        }
+
         test("durable output precedes terminal and submission retry does not resend", testConfig = TestConfig.testScope(true)) {
             with(it) {
                 with(it.testScope) {
