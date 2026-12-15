@@ -57,7 +57,7 @@ val ArchitectureTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val failures = transportViolations(file, path, seen)
                     assertTrue(failures.isEmpty(), "$path: $failures")
                 }
-                assertTrue(legacyTransportDeclarations.all { seen[it] == 1 }, "Stale or ambiguous transport allowlist: $seen")
+                assertTrue(sidebandDeclarations.all { seen[it] == 1 }, "Stale or ambiguous transport allowlist: $seen")
             }
         }
 
@@ -109,16 +109,8 @@ val ArchitectureTest by testSuite(testConfig = TestConfig.testScope(false)) {
     }
 }
 
-// Step 8 removes these declarations; the provider's voice sideband remains.
-private val legacyTransportDeclarations = setOf(
-    "protocol/src/FrameConnection.kt#interface:FrameConnection",
-    "server/core/src/ServerRuntime.kt#class:Client",
-    "server/core/src/ServerRuntime.kt#fun:serve",
-    "server/core/src/ServerRuntime.kt#fun:serveConnection",
-    "server/core/src/NetworkListener.kt#fun:legacySocketPlugin",
-    "server/core/src/NetworkListener.kt#fun:legacyWebSocket",
-    "server/core/src/NetworkListener.kt#fun:connection",
-    "server/embedded/src/EmbeddedServerHost.kt#fun:connect",
+// Provider voice sidebands are independent of the Device transport.
+private val sidebandDeclarations = setOf(
     "providers/codex/src/CodexLiveCalls.kt#fun:codexLiveHttpClient",
     "providers/codex/src/CodexLiveCalls.kt#fun:ktorSidebands",
     "providers/codex/src/CodexLiveCalls.kt#property:SIDEBAND_URL",
@@ -135,7 +127,7 @@ private fun transportViolations(file: KoFileDeclaration, path: String, seen: Mut
             else -> return@mapNotNull null
         }
         val key = "$path#$kind:${declaration.name}"
-        if (key !in legacyTransportDeclarations) return@mapNotNull null
+        if (key !in sidebandDeclarations) return@mapNotNull null
         seen[key] = (seen[key] ?: 0) + 1
         declaration.text
     }

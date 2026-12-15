@@ -136,7 +136,7 @@ private class ConnectedServerTestFixture {
 
         private suspend fun respond(request: ScriptRequest) {
             when (request.method) {
-                ConnectionOperations.Connect.name -> reply(request, ConnectionOperations.Connect, ConnectResult("token", name, capabilities = ServerCapabilities(serverId, serverFeatures), management = true))
+                Bootstrap.name -> reply(request, Bootstrap, bootstrapResult("token", name, capabilities = ServerCapabilities(serverId, serverFeatures), management = true))
                 DeviceOperations.Presence.name -> {
                     presences.send(ProtocolJson.decodeFromJsonElement(DeviceOperations.Presence.params, request.params))
                     reply(request, DeviceOperations.Presence, Unit)
@@ -723,7 +723,7 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(true)) {
                         val store = store()
                         val app = AppViewModel(servers, Device("test"), owner, access, dispatcher = dispatcher)
                         store.put("app", app)
-                        if (!preparing) a.hold(ConnectionOperations.Connect.name, error = true)
+                        if (!preparing) a.hold(Bootstrap.name, error = true)
                         app.use(Server.Embedded)
                         if (preparing) entered.await() else a.blocked.receive()
                         app.use(Server.Embedded)

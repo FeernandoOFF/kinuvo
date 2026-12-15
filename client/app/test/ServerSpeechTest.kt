@@ -61,7 +61,7 @@ val ServerSpeechTest by testSuite(testConfig = TestConfig.testScope(false)) {
                             calls += r.method
                             if (r.method == drop) return
                             val payload = when (r.method) {
-                                "connect" -> ProtocolJson.encodeToJsonElement(ConnectResult("token", "Server", capabilities = ServerCapabilities("server"), management = true))
+                                "bootstrap" -> ProtocolJson.encodeToJsonElement(bootstrapResult("token", "Server", capabilities = ServerCapabilities("server"), management = true))
                                 VoiceOperations.Setup.name -> ProtocolJson.encodeToJsonElement(setup)
                                 VoiceOperations.Transcribe.name -> JsonPrimitive("Server words")
                                 VoiceOperations.Synthesize.name -> ProtocolJson.encodeToJsonElement(SpeechAudio("AQI="))

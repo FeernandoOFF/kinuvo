@@ -26,8 +26,7 @@ import kinuvo.protocol.connection.BootstrapParams
 import kinuvo.protocol.connection.BootstrapResult
 import kinuvo.protocol.connection.CatalogVersion
 import kinuvo.protocol.connection.ConnectionDescription
-import kinuvo.protocol.connection.ConnectParams
-import kinuvo.protocol.connection.ProtocolRange
+import kinuvo.protocol.connection.BrowserSessionParams
 import kinuvo.protocol.device.DeviceOperations
 import kinuvo.protocol.operation.Retry
 import kinuvo.protocol.operation.Unary
@@ -42,6 +41,8 @@ import kinuvo.protocol.runtime.StreamPosition
 import kinuvo.protocol.runtime.ViewEvent
 import kinuvo.protocol.runtime.ViewFailed
 import kinuvo.protocol.runtime.ViewRequest
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.intOrNull
 import kinuvo.sources.Sources
 import kinuvo.sources.system
 import kotlin.time.Clock
@@ -148,7 +149,7 @@ class HttpTransport(
     override suspend fun bootstrap(params: BootstrapParams): BootstrapResult {
         checkOpen()
         if (browserSession) {
-            exchangeBrowserSession(ConnectParams(params.device, credential.takeUnless { it.isEmpty() || it == "browser-session" },
+            exchangeBrowserSession(BrowserSessionParams(params.device, credential.takeUnless { it.isEmpty() || it == "browser-session" },
                 params.pairingCode.takeIf { credential.isEmpty() }, params.timeZone))
             replaceCredential("browser-session")
             return BootstrapResult("browser-session", discover())
@@ -178,21 +179,21 @@ class HttpTransport(
     override suspend fun rotateToken(): String = rotation.withLock {
         checkOpen()
         if (browserSession) {
-            exchangeBrowserSession(ConnectParams(""), rotate = true)
+            exchangeBrowserSession(BrowserSessionParams(""), rotate = true)
             lock.withLock { invalidate(StreamReset.Credential) }
             return@withLock "browser-session"
         }
         call(DeviceOperations.RotateToken, Unit).also { replaceCredential(it) }
     }
 
-    private suspend fun exchangeBrowserSession(params: ConnectParams, rotate: Boolean = false) {
+    private suspend fun exchangeBrowserSession(params: BrowserSessionParams, rotate: Boolean = false) {
         val response = http.post("${root()}/auth/${if (rotate) "rotate" else "session"}") {
             gatewayAuth(baseUrl, credential, browserSession)
             contentType(ContentType.Application.Json)
-            setBody(ProtocolJson.encodeToString(ConnectParams.serializer(), params))
+            setBody(ProtocolJson.encodeToString(BrowserSessionParams.serializer(), params))
         }
         if (response.status == HttpStatusCode.Conflict) throw ProtocolMismatchException(
-            runCatching { ProtocolJson.decodeFromString(ProtocolRange.serializer(), response.bodyAsText()) }.getOrNull())
+            runCatching { ProtocolJson.decodeFromString(WireError.serializer(), response.bodyAsText()).data?.jsonPrimitive?.intOrNull }.getOrNull())
         if (response.status.value in listOf(401, 403)) throw AuthException("Invalid or expired browser session; pair this Device again")
         response.success()
     }

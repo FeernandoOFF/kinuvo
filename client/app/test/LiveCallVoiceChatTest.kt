@@ -79,7 +79,7 @@ private class LiveCallVoiceChatTestFixture {
                 log += "call ${r.method}"
                 var failure: String? = null
                 val payload = when (r.method) {
-                    "connect" -> ProtocolJson.encodeToJsonElement(ConnectResult("token", "Server", capabilities = ServerCapabilities("server"), management = true))
+                    "bootstrap" -> ProtocolJson.encodeToJsonElement(bootstrapResult("token", "Server", capabilities = ServerCapabilities("server"), management = true))
                     VoiceOperations.CallStart.name -> {
                         offers += ProtocolJson.decodeFromJsonElement(VoiceOperations.CallStart.params, r.params)
                         failure = answerFailure

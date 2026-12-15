@@ -7,7 +7,6 @@ import kinuvo.protocol.session.ChatOperations
 import kinuvo.protocol.session.SessionOperations
 import kinuvo.protocol.session.SessionPage
 import kinuvo.protocol.session.AttachmentOperations
-import kinuvo.protocol.session.forLegacyClient
 import kinuvo.server.MAX_PAGE
 import kinuvo.server.ViewSource
 import kinuvo.server.forAgent
@@ -22,15 +21,8 @@ internal fun RouteBuilder.sessionRoutes() {
             server.log.subscribe(it.agentId, it.sessionId, it.after, it.limit.coerceIn(1, MAX_PAGE), caller.subscriber, it.rewrite)
         }
         bind(Unsubscribe, ordered = true) { server.log.unsubscribe(it.sessionId, caller.subscriber) }
-        bind(HistoryRange) { params ->
-            server.log.historyRange(params).let { page ->
-                if (caller.tolerantEntries) page else page.copy(entries = page.entries.map { it.copy(entry = it.entry.forLegacyClient()) })
-            }
-        }
-        bind(History) {
-            server.log.history(it.agentId, it.sessionId, it.before, it.limit.coerceIn(1, MAX_PAGE))
-                .let { page -> if (caller.tolerantEntries) page else page.map { e -> e.copy(entry = e.entry.forLegacyClient()) } }
-        }
+        bind(HistoryRange) { server.log.historyRange(it) }
+        bind(History) { server.log.history(it.agentId, it.sessionId, it.before, it.limit.coerceIn(1, MAX_PAGE)) }
         bind(Create) { refusing { forAgent { server.dispatch.open(it.agentId) } } }
         bind(Configure) { refusing { forAgent { server.sessions.configure(it) } }.also { server.capabilitiesChanged() } }
         bind(Update) { server.sessions.update(it) }

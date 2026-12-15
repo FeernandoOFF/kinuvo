@@ -7,17 +7,13 @@ import kinuvo.protocol.session.AgentEvent
 import kinuvo.protocol.approval.PendingInteraction
 import kinuvo.protocol.session.SessionChange
 import kinuvo.protocol.session.SessionUpdate
-import kinuvo.protocol.session.forLegacyClient
 import kinuvo.protocol.tool.ToolNames
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 
-/**
- * This update as a caller sees it: without [management], an Agent wait's preview body is withheld; without [tolerantEntries], entry
- * types an older client doesn't know are rewritten for it.
- */
-internal fun SessionUpdate.forCaller(management: Boolean, tolerantEntries: Boolean): SessionUpdate {
+/** Withholds an Agent wait's preview body from callers without management access. */
+internal fun SessionUpdate.forCaller(management: Boolean): SessionUpdate {
     fun approval(interaction: PendingInteraction): PendingInteraction {
         if (interaction !is PendingInteraction.Approval || interaction.toolCallName != ToolNames.AGENTS_WAIT) return interaction
         val preview = interaction.preview ?: return interaction
@@ -38,7 +34,7 @@ internal fun SessionUpdate.forCaller(management: Boolean, tolerantEntries: Boole
         return if (event is AgUiEvent.RunFinished && outcome != null) event.copy(outcome = RunOutcome.Interrupted(outcome.interrupts.map(::interrupt))) else event
     }
 
-    val change = when (val change = if (tolerantEntries) change else change.forLegacyClient()) {
+    val change = when (val change = change) {
         is SessionChange.Item -> (change.event as? AgentEvent.InteractionRequested)?.let { change.copy(event = it.copy(interaction = approval(it.interaction))) } ?: change
         is SessionChange.Snapshot -> change.copy(snapshot = change.snapshot.copy(state = change.snapshot.state.copy(pending = change.snapshot.state.pending.map(::approval)), run = change.snapshot.run.map { it.copy(event = runEvent(it.event)) }))
         is SessionChange.Run -> change.copy(event = runEvent(change.event))
@@ -46,12 +42,4 @@ internal fun SessionUpdate.forCaller(management: Boolean, tolerantEntries: Boole
         else -> change
     }
     return copy(change = change)
-}
-
-private fun SessionChange.forLegacyClient(): SessionChange = when (this) {
-    is SessionChange.Entry -> copy(entry = entry.forLegacyClient())
-    is SessionChange.Snapshot -> copy(snapshot = snapshot.copy(entries = snapshot.entries.map { it.forLegacyClient() }, state = snapshot.state.copy(entries = snapshot.state.entries.map { it.forLegacyClient() })))
-    is SessionChange.Continued -> copy(entries = entries.map { it.forLegacyClient() })
-    is SessionChange.Item -> (event as? AgentEvent.ExecutionEntryChanged)?.let { copy(event = it.copy(entry = it.entry.forLegacyClient())) } ?: this
-    else -> this
 }

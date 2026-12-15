@@ -32,8 +32,8 @@ val RoutineRepositoryTest by testSuite(testConfig = TestConfig.testScope(false))
             var drop = false
             val transport = object : ScriptRuntime(frames) {
                 override suspend fun handle(request: ScriptRequest) {
-                    if (request.method == ConnectionOperations.Connect.name) {
-                        request.complete(Outcome.Ok(ProtocolJson.encodeToJsonElement(ConnectResult("token", "Server", capabilities = ServerCapabilities("server"), management = true))))
+                    if (request.method == Bootstrap.name) {
+                        request.complete(Outcome.Ok(ProtocolJson.encodeToJsonElement(bootstrapResult("token", "Server", capabilities = ServerCapabilities("server"), management = true))))
                     } else if (request.method == DeviceOperations.Presence.name) {
                         request.complete(Outcome.Ok(buildJsonObject {}))
                     } else if (!drop) {

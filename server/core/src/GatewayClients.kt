@@ -66,7 +66,6 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.channels.Channel
@@ -88,10 +87,8 @@ internal interface GatewayHost {
     /** Marks [holder] as watching [sessionId], or nothing when null. */
     suspend fun setViewing(holder: SessionLog.Subscriber, sessionId: SessionId?)
     val surfaces: SurfaceCatalogs
-    /** Devices with a WebSocket connection or an attached gateway stream. */
+    /** Devices with an attached gateway stream. */
     fun connectedDevices(): Set<String>
-    /** Ends every WebSocket connection of Device [id]; gateway streams end by their credential. */
-    fun disconnect(id: String)
     fun devicesChanged()
     fun capabilitiesChanged()
     /** A gateway holder stopped or started watching; a foreground-only Server stops runs nobody watches. */
@@ -115,7 +112,7 @@ internal typealias ComputerAct = suspend (ComputerRequest) -> ComputerResult
 /**
  * Gateway callers (ADR 0053 step 4): their Device identity, presence and the Server's event families. Presence is held per SDK instance,
  * one per stream: it exists while the stream has a connection attached (*connected*), is *foreground* as the instance's
- * `client.presence` reports say (true until one says otherwise, as on the WebSocket), and watches a Session only in the foreground. A
+ * `client.presence` reports say (true until one says otherwise), and watches a Session only in the foreground. A
  * Device watches when any of its instances does. Detaching, or the credential going invalid, drops the instance's state.
  */
 internal class GatewayClients(
@@ -158,7 +155,7 @@ internal class GatewayClients(
     /** One stream's outbox, and the subscriber its Session subscriptions deliver to. */
     private inner class Listener(val instance: Instance, val names: Set<String>, val management: Boolean, val channel: Channel<ServerEvent>) : SessionLog.Subscriber {
         override fun offer(update: SessionUpdate) =
-            send(ServerEvent(SessionOperations.Updates.name, ProtocolJson.encodeToJsonElement(SessionUpdate.serializer(), update.forCaller(management, tolerantEntries = true))))
+            send(ServerEvent(SessionOperations.Updates.name, ProtocolJson.encodeToJsonElement(SessionUpdate.serializer(), update.forCaller(management))))
         override val watching get() = lock.withLock { instances[instance]?.watching } == true
 
         /** Where the stream's live call and voice requests run; it ends with the stream. */
@@ -194,7 +191,7 @@ internal class GatewayClients(
         }
 
         /**
-         * Counts a screen acknowledgement, and a refused one, against the WebSocket's per-minute budgets; false, and the stream
+         * Counts a screen acknowledgement, and a refused one, against its per-minute budgets; false, and the stream
          * starts over, when one is spent.
          */
         fun countAck(refusedAck: Boolean): Boolean {
@@ -328,8 +325,8 @@ internal class GatewayClients(
     }
 
     /**
-     * Runs the screen acknowledgement [block] of the stream [stream] within the WebSocket's budgets: acknowledgements a minute, and
-     * refused ones against its invalid-message budget. Spending either ends the stream, as it ends a WebSocket connection.
+     * Runs the screen acknowledgement [block] of the stream [stream] within its budgets: acknowledgements a minute, and
+     * refused ones against its invalid-message budget. Spending either ends the stream.
      */
     suspend fun screenAck(credential: Credential, stream: String?, block: suspend () -> Outcome<JsonElement>): Outcome<JsonElement> {
         val listener = stream?.let { lock.withLock { streams[Instance(credential, it)] } } ?: return block()
@@ -514,7 +511,6 @@ internal class GatewayClients(
         override suspend fun revokeDevice(id: String, requestId: String) {
             if (!management && deviceId != id) raise(DeviceError.ManagementRequired)
             if (!host.auth.revoke(id)) raise(DeviceError.NotFound(id))
-            host.disconnect(id)
             host.devicesChanged()
         }
 
@@ -522,7 +518,6 @@ internal class GatewayClients(
         override suspend fun rotateToken(): String {
             if (browser) raise(DeviceError.BrowserCredentials)
             val replacement = host.auth.rotate(token)
-            deviceId?.let(host::disconnect)
             return replacement
         }
 

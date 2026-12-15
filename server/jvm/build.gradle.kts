@@ -1,4 +1,4 @@
-// Assembles the engine (AgentRuntime) and serves it to clients over WebSocket.
+// Assembles the engine (AgentRuntime) and serves it to clients over HTTP/SSE.
 plugins {
     id("kinuvo.jvm-lib")
 }
@@ -35,7 +35,6 @@ dependencies {
     testImplementation(projects.testing.serverTesting)
     testImplementation(projects.client.sdk)
     testImplementation(libs.ktor.server.cio)
-    testImplementation(libs.ktor.server.websockets)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.turbine)
 }

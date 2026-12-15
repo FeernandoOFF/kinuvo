@@ -15,6 +15,7 @@ import kinuvo.app.device.*
 import kinuvo.app.session.*
 import androidx.lifecycle.ViewModelStore
 import kinuvo.protocol.*
+import kinuvo.protocol.connection.CatalogVersion
 import kinuvo.protocol.runtime.Outcome
 import kinuvo.protocol.runtime.Credential
 import kinuvo.protocol.agent.*
@@ -80,7 +81,7 @@ private class ClientCacheTestFixture {
 
         override suspend fun handle(request: ScriptRequest) {
             when (request.method) {
-                ConnectionOperations.Connect.name -> reply(request, ConnectionOperations.Connect, ConnectResult("token", "Home", capabilities = ServerCapabilities("home"), management = false))
+                Bootstrap.name -> reply(request, Bootstrap, bootstrapResult("token", "Home", capabilities = ServerCapabilities("home"), management = false))
                 DeviceOperations.Presence.name -> reply(request, DeviceOperations.Presence, Unit)
                 AgentOperations.List.name -> reply(request, AgentOperations.List, listOf(AgentInfo(AgentId("agent"), "Live", "none")))
                 SessionOperations.List.name -> reply(request, SessionOperations.List, SessionPage(listOf(SessionInfo(SessionId("session"), AgentId("agent"), "Live chat")), false))
@@ -103,7 +104,7 @@ private class ClientCacheTestFixture {
 
 val ClientCacheTest by testSuite(testConfig = TestConfig.testScope(false)) {
     testFixture { ClientCacheTestFixture() } closeWith { deleteTemporaryDirectories() } asContextForEach {
-        test("files keep snapshots per server and drop other protocols") {
+        test("files keep snapshots per server and drop other catalog majors") {
             with(it) {
                 val dir = temporaryDirectories.create("client-cache").toFile()
                 try {
@@ -112,7 +113,7 @@ val ClientCacheTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     cache.write("http://other", cached.copy(syncedAt = 2_000))
                     assertEquals(cached, deviceCache(dir.path).read(url))
                     assertEquals(2_000, cache.read("http://other")?.syncedAt)
-                    cache.write(url, cached.copy(protocol = ProtocolVersion.Current - 1))
+                    cache.write(url, cached.copy(catalogMajor = CatalogVersion.Current - 1))
                     assertNull(cache.read(url))
                     cache.write(url, cached.copy(schema = 0))
                     assertNull(cache.read(url))

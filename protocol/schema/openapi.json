@@ -2,7 +2,7 @@
   "openapi": "3.1.1",
   "info": {
     "title": "Kinuvo Server",
-    "version": "2",
+    "version": "3",
     "description": "Generated from the operation catalog. Views and Device calls share GET /events; Session runs use the AG-UI route."
   },
   "jsonSchemaDialect": "https://json-schema.org/draft/2020-12/schema",
@@ -13793,7 +13793,7 @@
             "required": true,
             "schema": {
               "type": "integer",
-              "const": 2
+              "const": 3
             }
           }
         ],
@@ -15532,23 +15532,6 @@
           "values"
         ]
       },
-      "event": {
-        "type": "object",
-        "properties": {
-          "event": {
-            "type": "string"
-          },
-          "payload": {},
-          "seq": {
-            "type": "integer"
-          }
-        },
-        "required": [
-          "event",
-          "payload",
-          "seq"
-        ]
-      },
       "every": {
         "type": "object",
         "properties": {
@@ -15771,43 +15754,6 @@
         },
         "required": [
           "serverId"
-        ]
-      },
-      "kinuvo.protocol.Frame": {
-        "oneOf": [
-          {
-            "$ref": "#/components/schemas/event",
-            "properties": {
-              "type": {
-                "const": "event"
-              }
-            },
-            "required": [
-              "type"
-            ]
-          },
-          {
-            "$ref": "#/components/schemas/req",
-            "properties": {
-              "type": {
-                "const": "req"
-              }
-            },
-            "required": [
-              "type"
-            ]
-          },
-          {
-            "$ref": "#/components/schemas/res",
-            "properties": {
-              "type": {
-                "const": "res"
-              }
-            },
-            "required": [
-              "type"
-            ]
-          }
         ]
       },
       "kinuvo.protocol.WireError": {
@@ -19001,6 +18947,51 @@
         "required": [
           "token",
           "connection"
+        ]
+      },
+      "kinuvo.protocol.connection.BrowserSessionParams": {
+        "type": "object",
+        "properties": {
+          "device": {
+            "type": "string"
+          },
+          "token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pairingCode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "timeZone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "catalogMajor": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "device",
+          "catalogMajor"
         ]
       },
       "kinuvo.protocol.connection.ConnectionDescription": {
@@ -27147,48 +27138,6 @@
         },
         "required": [
           "value"
-        ]
-      },
-      "req": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "method": {
-            "type": "string"
-          },
-          "params": {}
-        },
-        "required": [
-          "id",
-          "method"
-        ]
-      },
-      "res": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "ok": {
-            "type": "boolean"
-          },
-          "payload": {},
-          "error": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/kinuvo.protocol.WireError"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        },
-        "required": [
-          "id",
-          "ok"
         ]
       },
       "review": {

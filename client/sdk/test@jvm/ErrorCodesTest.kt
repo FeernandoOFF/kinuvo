@@ -13,9 +13,6 @@ import kinuvo.protocol.capability.ServerCapabilities
 import kinuvo.protocol.connection.BootstrapParams
 import kinuvo.protocol.connection.BootstrapResult
 import kinuvo.protocol.connection.ConnectionDescription
-import kinuvo.protocol.connection.ConnectResult
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.receiveAsFlow
 import kinuvo.protocol.operation.Capability
 import kinuvo.protocol.operation.OperationDescriptor
 import kotlinx.coroutines.awaitCancellation
@@ -157,7 +154,7 @@ val ErrorCodesTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val rejected = client(null, WireError(WireErrorCode.Forbidden, "This device was unpaired"))
                 try { assertEquals("This device was unpaired", assertFailsWith<AuthException> { withTimeout(5_000) { rejected.connect() } }.message) }
                 finally { rejected.close() }
-                val mismatch = client(null, WireError(WireErrorCode.ProtocolMismatch, ProtocolVersion.Mismatch))
+                val mismatch = client(null, WireError(WireErrorCode.ProtocolMismatch, "Incompatible catalog major"))
                 try { assertFailsWith<ProtocolMismatchException> { withTimeout(5_000) { mismatch.connect() } } }
                 finally { mismatch.close() }
             }

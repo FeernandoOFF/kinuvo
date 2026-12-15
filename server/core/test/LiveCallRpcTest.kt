@@ -76,13 +76,13 @@ private class LiveCallRpcTestFixture {
         val updates = Channel<LiveCallUpdate>(Channel.UNLIMITED)
         private val collecting = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             client.events.collect { event ->
-                if (event.event == VoiceOperations.CallUpdate.name)
+                if (event.name == VoiceOperations.CallUpdate.name)
                     updates.send(ProtocolJson.decodeFromJsonElement(VoiceOperations.CallUpdate.payload, event.payload))
             }
         }
         suspend fun connect() { client.connect() }
         suspend fun close() { client.dispose(); collecting.cancelAndJoin(); updates.close() }
-        suspend fun <P, R> response(method: RequestType<P, R>, params: P): Frame.Response =
+        suspend fun <P, R> response(method: RequestType<P, R>, params: P): TestReply =
             server.operations.reply(method, params, Credential("test"), transport.connectedStream.value)
         suspend fun <P, R> call(method: RequestType<P, R>, params: P): R {
             val response = response(method, params)

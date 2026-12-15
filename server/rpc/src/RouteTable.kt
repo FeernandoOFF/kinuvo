@@ -1,7 +1,6 @@
 package kinuvo.server.rpc
 
 import arrow.core.raise.Raise
-import kinuvo.protocol.Frame
 import kinuvo.protocol.WireError
 import kinuvo.protocol.WireErrorCode
 import kinuvo.protocol.operation.View
@@ -17,12 +16,11 @@ import kinuvo.protocol.operation.Unary
 import kinuvo.server.Call
 import kinuvo.server.Requirement
 import kinuvo.server.Routes
-import kinuvo.server.failure
 import kinuvo.server.refusal
 import kinuvo.server.respond
 
 internal class Route(val requirement: Requirement, val ordered: Boolean, val open: (suspend (Call, JsonElement) -> Outcome<Flow<ViewUpdate>>)? = null,
-    val handle: suspend (Call, Frame.Request) -> Frame.Response)
+    val handle: suspend (Call, JsonElement) -> Outcome<JsonElement>)
 
 private class RouteTable(private val routes: Map<String, Route>) : Routes {
     override val methods get() = routes.keys
@@ -31,10 +29,10 @@ private class RouteTable(private val routes: Map<String, Route>) : Routes {
 
     override fun ordered(method: String) = routes[method]?.ordered == true
 
-    override suspend fun dispatch(call: Call, request: Frame.Request): Frame.Response {
-        val route = routes[request.method]
-        refusal(call.caller.capabilities, request.method, route?.requirement)?.let { return request.failure(it) }
-        return requireNotNull(route).handle(call, request)
+    override suspend fun dispatch(call: Call, operation: String, params: JsonElement): Outcome<JsonElement> {
+        val route = routes[operation]
+        refusal(call.caller.capabilities, operation, route?.requirement)?.let { return Outcome.Failed(it.toWireError()) }
+        return requireNotNull(route).handle(call, params)
     }
 
     override suspend fun open(call: Call, operation: String, params: JsonElement): Outcome<Flow<ViewUpdate>> {
@@ -45,7 +43,7 @@ private class RouteTable(private val routes: Map<String, Route>) : Routes {
     }
 }
 
-/** Registers one handler per method; a method registered twice fails the build. An `ordered` route runs on the connection's loop in arrival order; the rest run concurrently. */
+/** Registers one handler per method; a method registered twice fails the build. Ordered routes run one at a time per Device; the rest run concurrently. */
 class RouteBuilder internal constructor() {
     private val routes = LinkedHashMap<String, Route>()
 
@@ -53,12 +51,12 @@ class RouteBuilder internal constructor() {
 
     /** Binds a catalog operation: the caller needs its declared capabilities, and [handler] may raise only its declared errors. */
     fun <P, R, E : OperationError> bind(operation: Unary<P, R, E>, ordered: Boolean = false, handler: suspend context(Raise<E>) Call.(P) -> R) =
-        add(operation.name, Route(Requirement.of(operation.capabilities), ordered) { call, request -> respond(request, operation) { call.handler(it) } })
+        add(operation.name, Route(Requirement.of(operation.capabilities), ordered) { call, params -> respond(params, operation) { call.handler(it) } })
 
     /** Binds a view: the caller needs its declared capabilities to open it over an event stream; a request for it is refused. */
     fun <P, S, D, E : OperationError> bind(view: View<P, S, D, E>, handler: suspend context(Raise<E>) Call.(P) -> ViewSource<S, D>) =
         add(view.name, Route(Requirement.of(view.capabilities), ordered = false,
-            handle = { _, request -> Frame.Response(request.id, ok = false, error = WireError(WireErrorCode.InvalidParams, "Open ${view.name} on the event stream")) },
+            handle = { _, _ -> Outcome.Failed(WireError(WireErrorCode.InvalidParams, "Open ${view.name} on the event stream")) },
             open = { call, params -> openView(view, params) { call.handler(it) } }))
 
     internal fun build(): Routes = RouteTable(routes.toMap())

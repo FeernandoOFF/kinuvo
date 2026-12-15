@@ -60,7 +60,7 @@ private class SessionRecoveryFixture(val scope: TestScope, backgroundScoped: Boo
     val subscriptions = mutableListOf<SubscribeParams>()
     val ranges = mutableListOf<HistoryRangeParams>()
     val history = mutableListOf<SessionEntry>()
-    val pairings = mutableListOf<ConnectParams>()
+    val pairings = mutableListOf<BrowserSessionParams>()
     var rewrite: Long? = null
     var rangeGate: CompletableDeferred<Unit>? = null
     var bootstrapGate: CompletableDeferred<Unit>? = null
@@ -95,7 +95,7 @@ private class SessionRecoveryFixture(val scope: TestScope, backgroundScoped: Boo
                     bodies.send(body to registered)
                     respond(body, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "text/event-stream"))
                 } else if (name == "session") {
-                    pairings += ProtocolJson.decodeFromString(ConnectParams.serializer(), request.body.toByteArray().decodeToString())
+                    pairings += ProtocolJson.decodeFromString(BrowserSessionParams.serializer(), request.body.toByteArray().decodeToString())
                     respond("", HttpStatusCode.NoContent)
                 } else if (name == "catalog") {
                     respond(ProtocolJson.encodeToString(ConnectionDescription.serializer(), description))

@@ -2,7 +2,6 @@
 
 package kinuvo.app
 
-import kinuvo.protocol.connection.ConnectionOperations
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -20,8 +19,7 @@ import kinuvo.client.DirectTransport
 import kinuvo.protocol.runtime.Outcome
 import kinuvo.protocol.runtime.ServerEvent
 import kinuvo.protocol.device.*
-import kinuvo.protocol.connection.ConnectParams
-import kinuvo.protocol.connection.ConnectResult
+import kinuvo.protocol.connection.BrowserSessionParams
 import kinuvo.protocol.capability.ServerCapabilities
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.*
@@ -118,7 +116,7 @@ val PairingFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     override suspend fun handle(request: ScriptRequest) {
                         methods += request.method
                         val payload = when (request.method) {
-                            ConnectionOperations.Connect.name -> ProtocolJson.encodeToJsonElement(ConnectionOperations.Connect.result, ConnectResult("token", "Server", capabilities = ServerCapabilities("server"), management = true))
+                            Bootstrap.name -> ProtocolJson.encodeToJsonElement(Bootstrap.result, bootstrapResult("token", "Server", capabilities = ServerCapabilities("server"), management = true))
                             DeviceOperations.Paired.name -> ProtocolJson.encodeToJsonElement(DeviceOperations.Paired.result, listOf(PairedDeviceInfo("device", "test", "now", current = true)))
                             else -> ProtocolJson.encodeToJsonElement(DeviceOperations.Revoke.result, Unit)
                         }
@@ -145,13 +143,13 @@ val PairingFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
             with(it) {
                 Dispatchers.setMain(Dispatchers.Unconfined)
                 val prefs = MemoryPreferences()
-                val connects = Channel<ConnectParams>(Channel.UNLIMITED)
+                val connects = Channel<BrowserSessionParams>(Channel.UNLIMITED)
                 val frames = Channel<ServerEvent>(Channel.UNLIMITED)
                 val wire = object : ScriptRuntime(frames) {
                     override suspend fun handle(request: ScriptRequest) {
-                        val payload = if (request.method == ConnectionOperations.Connect.name) {
-                            connects.send(ProtocolJson.decodeFromJsonElement(ConnectionOperations.Connect.params, request.params))
-                            ProtocolJson.encodeToJsonElement(ConnectionOperations.Connect.result, ConnectResult("device-token", "Server", capabilities = ServerCapabilities("server"), management = false))
+                        val payload = if (request.method == Bootstrap.name) {
+                            connects.send(ProtocolJson.decodeFromJsonElement(Bootstrap.params, request.params))
+                            ProtocolJson.encodeToJsonElement(Bootstrap.result, bootstrapResult("device-token", "Server", capabilities = ServerCapabilities("server"), management = false))
                         } else ProtocolJson.encodeToJsonElement(DeviceOperations.Revoke.result, Unit)
                         request.complete(Outcome.Ok(payload))
                     }
@@ -222,13 +220,13 @@ val PairingFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 prefs.credentials.write("ws://old/ws", "old-token")
                 prefs.credentials.write("tailcat:retained", "retained-token")
                 prefs.credentials.write("tailcat:retained.link", "private-link")
-                val connects = Channel<ConnectParams>(Channel.UNLIMITED)
+                val connects = Channel<BrowserSessionParams>(Channel.UNLIMITED)
                 val servers = Servers(prefs, credentials = prefs.credentials, sdkTransport = { url ->
                     val wire = object : ScriptRuntime() {
                         override suspend fun handle(request: ScriptRequest) {
-                            val payload = if (request.method == ConnectionOperations.Connect.name) {
-                                connects.send(ProtocolJson.decodeFromJsonElement(ConnectionOperations.Connect.params, request.params))
-                                ProtocolJson.encodeToJsonElement(ConnectionOperations.Connect.result, ConnectResult("fresh-token", "Server", capabilities = ServerCapabilities(if (url == "tailcat:retained") "retained" else "paired"), management = false))
+                            val payload = if (request.method == Bootstrap.name) {
+                                connects.send(ProtocolJson.decodeFromJsonElement(Bootstrap.params, request.params))
+                                ProtocolJson.encodeToJsonElement(Bootstrap.result, bootstrapResult("fresh-token", "Server", capabilities = ServerCapabilities(if (url == "tailcat:retained") "retained" else "paired"), management = false))
                             } else ProtocolJson.encodeToJsonElement(DeviceOperations.Revoke.result, Unit)
                             request.complete(Outcome.Ok(payload))
                         }

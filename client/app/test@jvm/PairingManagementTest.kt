@@ -66,7 +66,7 @@ private class PairingManagementTestFixture {
 
         override suspend fun handle(request: ScriptRequest) {
             when (request.method) {
-                ConnectionOperations.Connect.name -> respond(request, ConnectionOperations.Connect, ConnectResult("token", "test", capabilities = ServerCapabilities("test"), management = management))
+                Bootstrap.name -> respond(request, Bootstrap, bootstrapResult("token", "test", capabilities = ServerCapabilities("test"), management = management))
                 DeviceOperations.Presence.name -> respond(request, DeviceOperations.Presence, Unit)
                 DeviceOperations.Paired.name -> {
                     listed.complete(Unit)

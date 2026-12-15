@@ -3,7 +3,6 @@ package kinuvo.server
 import kinuvo.protocol.connection.*
 import kinuvo.protocol.runtime.GatewayLimits
 import kinuvo.protocol.runtime.BootstrapRuntime
-import kinuvo.protocol.Frame
 import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.screen.ScreenOperations
 import kinuvo.protocol.voice.VoiceOperations
@@ -59,12 +58,10 @@ internal class KernelRuntime(
 
     override suspend fun invoke(operation: String, params: JsonElement, credential: Credential, stream: String?, request: String?): Outcome<JsonElement> {
         val caller = caller(credential, stream) ?: return Unauthenticated
-        // As on the WebSocket, cancelling a voice request is answered here and never reaches the route table.
         if (operation == VoiceOperations.Cancel.name) return cancelVoice(caller, params, credential, stream)
         suspend fun dispatch(): Outcome<JsonElement> {
             val id = requestIds()
-            val response = routes.dispatch(Call(services(), caller, id), Frame.Request(id, operation, params))
-            return if (response.ok) Outcome.Ok(response.payload) else Outcome.Failed(response.error ?: WireError(WireErrorCode.Internal, "The Server failed"))
+            return routes.dispatch(Call(services(), caller, id), operation, params)
         }
         val voice = operation == VoiceOperations.Transcribe.name || operation == VoiceOperations.Synthesize.name
         if (voice && request != null && request.length > MaxVoiceRequestId) return Outcome.Failed(oversizedVoiceRequestId)

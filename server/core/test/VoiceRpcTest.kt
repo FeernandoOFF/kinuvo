@@ -1,5 +1,6 @@
 package kinuvo.server
 
+import kinuvo.protocol.runtime.GatewayLimits
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -26,7 +27,6 @@ import kinuvo.protocol.session.*
 import kinuvo.protocol.voice.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.receiveAsFlow
 import kotlin.io.encoding.Base64
 import kotlin.test.*
 
@@ -46,7 +46,7 @@ val VoiceRpcTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 override fun toolDevices() = emptyList<ToolDevice>()
                 override suspend fun setTools(token: String, tools: Set<DeviceToolKind>) = "test"
             }
-            val server = ServerRuntime(RuntimeFixture(voice = voice).runtime(), peers, serverRoutes(), security = ConnectionSecurity(concurrentRequests = 1), executionStorage = testExecutionRecovery(), inboxJournal = testInboxJournal())
+            val server = ServerRuntime(RuntimeFixture(voice = voice).runtime(), peers, serverRoutes(), security = ConnectionSecurity(gateway = GatewayLimits(concurrentPosts = 1)), executionStorage = testExecutionRecovery(), inboxJournal = testInboxJournal())
             val client = KinuvoClient("local:test", "test", transport = DirectTransport(server.operations, "token", backgroundScoped = true, dispatcher = StandardTestDispatcher(testScheduler)), dispatcher = StandardTestDispatcher(testScheduler))
             server.start()
             try {
@@ -88,7 +88,7 @@ val VoiceRpcTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 override suspend fun setTools(token: String, tools: Set<DeviceToolKind>) = "test"
             }
             val server = ServerRuntime(RuntimeFixture(voice = voice).runtime(), peers, serverRoutes(), executionStorage = testExecutionRecovery(), inboxJournal = testInboxJournal())
-            suspend fun <P, R> call(method: RequestType<P, R>, params: P): Frame.Response =
+            suspend fun <P, R> call(method: RequestType<P, R>, params: P): TestReply =
                 server.operations.reply(method, params, Credential("token"))
             server.start()
             try {

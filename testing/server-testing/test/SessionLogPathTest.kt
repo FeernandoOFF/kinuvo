@@ -6,15 +6,7 @@ import de.infix.testBalloon.framework.core.testScope
 import kotlin.time.Duration.Companion.seconds
 import kinuvo.testing.harness.awaitValue
 import kinuvo.testing.harness.awaitCondition
-import io.ktor.client.HttpClient
-import io.ktor.client.plugins.websocket.WebSockets
-import io.ktor.client.plugins.websocket.webSocketSession
-import io.ktor.websocket.Frame as WebSocketFrame
-import io.ktor.websocket.close
-import io.ktor.websocket.readText
 import kinuvo.client.KinuvoClient
-import kinuvo.protocol.Frame
-import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.agent.AgentRef
 import kinuvo.protocol.approval.ApprovalDecision
@@ -23,8 +15,6 @@ import kinuvo.protocol.approval.Question
 import kinuvo.protocol.approval.QuestionKind
 import kinuvo.protocol.approval.RespondParams
 import kinuvo.protocol.approval.Risk
-import kinuvo.protocol.connection.ConnectParams
-import kinuvo.protocol.connection.ConnectionOperations
 import kinuvo.protocol.execution.*
 import kinuvo.protocol.session.*
 import kotlinx.coroutines.CompletableDeferred
@@ -33,7 +23,6 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.builtins.ListSerializer
 import kinuvo.server.execution.ExecutionRecovery
 import kinuvo.server.execution.ExecutionRecoveryStore
 import kinuvo.testing.harness.TemporaryDirectories
@@ -145,42 +134,6 @@ val SessionLogPathTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val decision = entries.filterIsInstance<SessionEntry.InteractionResolved>().single()
                 assertEquals(InteractionAuthority.Kinuvo, decision.authority)
                 assertEquals("answered", decision.decision)
-            }
-        }
-    }
-
-    test("a client that doesn't tolerate new entry types gets empty context in their place", testConfig = TestConfig.testScope(true)) {
-        val server = TestServer.start(script = { on("Hello") { reply("Hi") } })
-        server.use {
-            withContext(Dispatchers.Default) {
-                val agent = AgentId("default")
-                val modern = server.client().also { it.connect() }
-                val session = modern.call(SessionOperations.Create, AgentRef(agent))
-                modern.call(ChatOperations.Send, SendParams(agent, session.id, "Hello"))
-                awaitCondition("the run to end", 5.seconds) { modern.history(agent, session.id).any { it is SessionEntry.RunEnded } }
-                val current = modern.history(agent, session.id)
-
-                val legacyClient = HttpClient { install(WebSockets) }
-                val legacy = legacyClient.webSocketSession(server.listen().replace("http://", "ws://") + "/ws")
-                suspend fun request(id: String, method: String, params: kotlinx.serialization.json.JsonElement): Frame.Response {
-                    legacy.send(WebSocketFrame.Text(ProtocolJson.encodeToString(Frame.serializer(), Frame.Request(id, method, params))))
-                    while (true) {
-                        val received = legacy.incoming.receive() as? WebSocketFrame.Text ?: continue
-                        val response = ProtocolJson.decodeFromString(Frame.serializer(), received.readText())
-                        if (response is Frame.Response && response.id == id) return response
-                    }
-                }
-                val connect = ConnectParams("legacy", pairingCode = server.pairingCode)
-                assertTrue(request("1", ConnectionOperations.Connect.name, ProtocolJson.encodeToJsonElement(ConnectParams.serializer(), connect)).ok)
-                val page = request("2", SessionOperations.History.name, ProtocolJson.encodeToJsonElement(HistoryParams.serializer(), HistoryParams(agent, session.id, 100)))
-                val old = ProtocolJson.decodeFromJsonElement(ListSerializer(SessionChange.Entry.serializer()), page.payload).map { it.entry }
-                assertEquals(current.size, old.size)
-                current.zip(old).forEach { (now, seen) ->
-                    if (now is SessionEntry.RunStarted || now is SessionEntry.RunEnded) assertEquals(SessionEntry.Context("", now.writtenAt), seen)
-                    else assertEquals(now, seen)
-                }
-                legacy.close()
-                legacyClient.close()
             }
         }
     }

@@ -1,5 +1,7 @@
 package kinuvo.testing.server
 
+import kinuvo.protocol.runtime.Outcome
+import kotlinx.serialization.json.JsonElement
 import kinuvo.gateways.http.HttpGateway
 import kinuvo.gateways.http.httpGateway
 import kinuvo.testing.testNow
@@ -9,7 +11,6 @@ import de.infix.testBalloon.framework.core.testSuite
 import kinuvo.client.KinuvoClient
 import kinuvo.harness.*
 import kinuvo.harness.remote.RemoteExecutionFactory
-import kinuvo.protocol.Frame
 import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.device.DeviceOperations
@@ -33,7 +34,6 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicLong
 import kotlin.test.*
 
 private class Source(val server: TestServer, val directory: java.io.File, val hold: CompletableDeferred<Unit>, val snapshots: SnapshotGate) : AutoCloseable {
@@ -51,16 +51,16 @@ private class Source(val server: TestServer, val directory: java.io.File, val ho
         val table = serverRoutes()
         val gate = snapshots
         val routes = object : Routes by table {
-            override suspend fun dispatch(call: Call, request: Frame.Request): Frame.Response {
-                if (request.method == ExecutionOperations.CallRemote.name) {
-                    val input = ProtocolJson.decodeFromJsonElement(ExecutionOperations.CallRemote.params, request.params)
+            override suspend fun dispatch(call: Call, operation: String, params: JsonElement): Outcome<JsonElement> {
+                if (operation == ExecutionOperations.CallRemote.name) {
+                    val input = ProtocolJson.decodeFromJsonElement(ExecutionOperations.CallRemote.params, params)
                     if (input.action == "send") sends += input.text
                     if (input.action == "snapshot") gate.before()
-                    val response = table.dispatch(call, request)
+                    val response = table.dispatch(call, operation, params)
                     if (input.action == "snapshot") gate.after()
                     return response
                 }
-                return table.dispatch(call, request)
+                return table.dispatch(call, operation, params)
             }
         }
         val database = requireNotNull(server.harness.database)

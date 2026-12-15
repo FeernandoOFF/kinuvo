@@ -73,7 +73,6 @@ internal class RecordingHost(private val watchingGate: CompletableDeferred<Unit>
     var devicesChanged = 0
     var capabilitiesChanged = 0
     var watchingChanged = 0
-    val disconnected = mutableListOf<String>()
     override val auth = object : PeerRegistry {
         override suspend fun authenticate(device: String, token: String?, pairingCode: String?) = token
         override fun toolDevices() = emptyList<ToolDevice>()
@@ -85,7 +84,6 @@ internal class RecordingHost(private val watchingGate: CompletableDeferred<Unit>
         if (sessionId == null) viewing.remove(holder) else viewing[holder] = sessionId
     }
     override fun connectedDevices() = emptySet<String>()
-    override fun disconnect(id: String) { disconnected += id }
     override fun devicesChanged() { devicesChanged++ }
     override fun capabilitiesChanged() { capabilitiesChanged++ }
     val subscribers = mutableListOf<SessionLog.Subscriber>()

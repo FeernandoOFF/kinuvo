@@ -1,5 +1,7 @@
 package kinuvo.server
 
+import kinuvo.protocol.runtime.Outcome
+import kotlinx.serialization.json.JsonElement
 import kinuvo.protocol.execution.ExecutionOperations
 import kinuvo.testing.testNow
 import de.infix.testBalloon.framework.core.testSuite
@@ -27,7 +29,6 @@ import kinuvo.server.tools.AgentManageTools
 import kotlinx.serialization.json.jsonObject
 import kinuvo.protocol.agent.AgentId
 import kinuvo.client.KinuvoClient
-import kinuvo.protocol.Frame
 import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.approval.*
 import kinuvo.protocol.execution.AgentRegistration
@@ -623,17 +624,17 @@ val SubAgentsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val releaseSnapshot = CompletableDeferred<Unit>()
                 val routeTable = serverRoutes()
                 val cancelOnSend = object : Routes by routeTable {
-                    override suspend fun dispatch(call: Call, request: Frame.Request): Frame.Response {
-                        if (request.method != ExecutionOperations.CallRemote.name) return routeTable.dispatch(call, request)
-                        val input = ProtocolJson.decodeFromJsonElement(ExecutionOperations.CallRemote.params, request.params)
+                    override suspend fun dispatch(call: Call, operation: String, params: JsonElement): Outcome<JsonElement> {
+                        if (operation != ExecutionOperations.CallRemote.name) return routeTable.dispatch(call, operation, params)
+                        val input = ProtocolJson.decodeFromJsonElement(ExecutionOperations.CallRemote.params, params)
                         if (input.action == "send") sourceSending.complete(Unit)
                         if (input.action == "snapshot" && sourceSending.isCompleted) sourceSession.await()
                         if (input.action == "snapshot" && holdSnapshot.isCompleted) {
                             snapshotHeld.complete(Unit)
                             releaseSnapshot.await()
                         }
-                        val response = routeTable.dispatch(call, request)
-                        if (response.ok && input.action == "send") {
+                        val response = routeTable.dispatch(call, operation, params)
+                        if (response is Outcome.Ok && input.action == "send") {
                             val id = requireNotNull(input.sessionId)
                             call.server.dispatch.stop(id)
                             call.server.dispatch.join(id)

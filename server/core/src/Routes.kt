@@ -1,6 +1,5 @@
 package kinuvo.server
 
-import kinuvo.protocol.Frame
 import kinuvo.protocol.operation.Capability
 import kinuvo.protocol.runtime.Outcome
 import kinuvo.protocol.runtime.ViewUpdate
@@ -10,7 +9,7 @@ import kotlinx.serialization.json.JsonElement
 /** One request being answered: the Server's services and the connection it arrived on. */
 class Call(val server: ServerServices, val caller: Caller, val requestId: String)
 
-/** Answers requests by method, checking the caller's capabilities first. `server/rpc` implements it; [ServerRuntime] keeps the connection, authentication and frames. */
+/** Answers requests by method, checking the caller's capabilities first. `server/rpc` implements it; [ServerRuntime] owns authentication and gateway callers. */
 interface Routes {
     /** Every method with a route. */
     val methods: Set<String>
@@ -18,10 +17,10 @@ interface Routes {
     /** What a caller needs for [method], or null when it has no route. */
     fun requirement(method: String): Requirement?
 
-    /** Whether the method must finish, in arrival order, before the connection reads the next request. */
+    /** Whether the method must finish before the next ordered operation for the same Device. */
     fun ordered(method: String): Boolean
 
-    suspend fun dispatch(call: Call, request: Frame.Request): Frame.Response
+    suspend fun dispatch(call: Call, operation: String, params: JsonElement): Outcome<JsonElement>
 
     /** Opens the view [operation] for [call]'s caller, checking its capabilities first. */
     suspend fun open(call: Call, operation: String, params: JsonElement): Outcome<Flow<ViewUpdate>>

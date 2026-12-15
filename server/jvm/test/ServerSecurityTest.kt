@@ -1,4 +1,9 @@
+@file:RealTime
+
 package kinuvo.server.jvm
+
+import kinuvo.testing.RealTime
+import java.net.Socket
 
 import kinuvo.protocol.agent.AgentOperations
 import kinuvo.protocol.provider.ProviderOperations
@@ -9,17 +14,8 @@ import de.infix.testBalloon.framework.core.testScope
 import kinuvo.testing.harness.TemporaryDirectories
 import kinuvo.server.rpc.serverRoutes
 import kinuvo.server.devices.*
-import kinuvo.protocol.runtime.BrowserAuth
-import io.ktor.client.HttpClient
-import io.ktor.client.plugins.websocket.DefaultClientWebSocketSession
-import io.ktor.client.plugins.websocket.WebSockets
-import io.ktor.client.plugins.websocket.webSocketSession
 import io.ktor.client.request.*
-import io.ktor.client.statement.bodyAsText
 import io.ktor.http.*
-import io.ktor.websocket.Frame as WsFrame
-import io.ktor.websocket.readText
-import io.ktor.websocket.close
 import kinuvo.client.DirectTransport
 import kinuvo.client.KinuvoClient
 import kinuvo.protocol.*
@@ -29,8 +25,6 @@ import kinuvo.protocol.device.*
 import kinuvo.protocol.model.*
 import kinuvo.protocol.session.*
 import kotlinx.coroutines.*
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.io.files.Path
 import kotlin.test.*
 import kinuvo.server.ConnectionSecurity
@@ -39,14 +33,6 @@ import kinuvo.server.NetworkSecurity
 import kinuvo.server.ServerRuntime
 import kinuvo.server.execution.RoomExecutionRecoveryStore
 import kinuvo.server.execution.RoomInboxJournal
-
-private suspend fun DefaultClientWebSocketSession.sendUnlessClosed(frame: WsFrame) {
-    try { send(frame) } catch (e: CancellationException) { currentCoroutineContext().ensureActive() }
-}
-
-private suspend fun DefaultClientWebSocketSession.awaitClosed() = withTimeout(5_000) {
-    try { closeReason.await() } catch (e: CancellationException) { currentCoroutineContext().ensureActive() }
-}
 
 private class ServerSecurityTestFixture {
     val temporaryDirectories = TemporaryDirectories()
@@ -85,10 +71,29 @@ val ServerSecurityTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertIs<kinuvo.client.ConnectionState.Connected>(client.state.value)
                     release.countDown()
                     withTimeout(5_000) { rotated.await() }
-                    assertEquals(replacement, client.lastConnect?.token)
+                    assertEquals(replacement, client.token)
                     assertFalse(auth.valid(token))
                     assertTrue(client.call(AgentOperations.List, Unit).isNotEmpty())
                 } finally { release.countDown(); client.dispose(); runtime.close() }
+            }
+        }
+
+        test("the retired socket route returns 404 without upgrading") {
+            with(it) {
+                val server = JvmServerHost(JvmAgentRuntime(Path(temporaryDirectories.create("http-only").toString())))
+                val port = server.start("127.0.0.1", 0, schedule = false)
+                try {
+                    Socket("127.0.0.1", port).use { socket ->
+                        socket.soTimeout = 5_000
+                        socket.getOutputStream().write(("GET /ws HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n" +
+                            "Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\n" +
+                            "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n").toByteArray())
+                        val reader = socket.getInputStream().bufferedReader()
+                        assertEquals("404", reader.readLine().split(' ')[1])
+                        val headers = generateSequence(reader::readLine).takeWhile { it.isNotEmpty() }.toList()
+                        assertFalse(headers.any { it.startsWith("Upgrade:", ignoreCase = true) })
+                    }
+                } finally { server.stop() }
             }
         }
 
@@ -178,180 +183,5 @@ val ServerSecurityTest by testSuite(testConfig = TestConfig.testScope(false)) {
             }
         }
 
-        test("unauthenticated connections time out and authentication failures close") {
-            with(it) {
-                val server = JvmServerHost(JvmAgentRuntime(Path(temporaryDirectories.create("ws-security").toString())), security = ConnectionSecurity(authenticationTimeoutMillis = 200))
-                val port = server.start("127.0.0.1", 0, schedule = false)
-                val http = HttpClient { install(WebSockets) }
-                try {
-                    val idle = http.webSocketSession("ws://127.0.0.1:$port/ws")
-                    idle.awaitClosed()
-                    val rejected = http.webSocketSession("ws://127.0.0.1:$port/ws")
-                    rejected.send(WsFrame.Text(ProtocolJson.encodeToString(Frame.serializer(), Frame.Request("auth", ConnectionOperations.Connect.name,
-                        ProtocolJson.encodeToJsonElement(ConnectParams.serializer(), ConnectParams("attacker", pairingCode = "wrong"))))))
-                    val response = ProtocolJson.decodeFromString(Frame.serializer(), (rejected.incoming.receive() as WsFrame.Text).readText()) as Frame.Response
-                    assertFalse(response.ok)
-                    rejected.awaitClosed()
-                    Unit
-                } finally { http.close(); server.stop() }
-            }
-        }
-
-        test("queued connect cannot retry after failure and oversized preauth frames close") {
-            with(it) {
-                val server = JvmServerHost(JvmAgentRuntime(Path(temporaryDirectories.create("preauth-security").toString())))
-                val port = server.start("127.0.0.1", 0, schedule = false)
-                val http = HttpClient { install(WebSockets) }
-                try {
-                    val code = server.auth.currentPairingCode()
-                    val socket = http.webSocketSession("ws://127.0.0.1:$port/ws")
-                    for ((id, secret) in listOf("bad" to "wrong", "retry" to code)) {
-                        socket.sendUnlessClosed(WsFrame.Text(ProtocolJson.encodeToString(Frame.serializer(), Frame.Request(id, ConnectionOperations.Connect.name,
-                            ProtocolJson.encodeToJsonElement(ConnectParams.serializer(), ConnectParams("attacker", pairingCode = secret))))))
-                    }
-                    socket.awaitClosed()
-                    assertTrue(server.auth.devices().isEmpty())
-                    assertEquals(code, server.auth.pairingCode)
-                    val oversized = http.webSocketSession("ws://127.0.0.1:$port/ws")
-                    oversized.send(WsFrame.Text("x".repeat(4097)))
-                    oversized.awaitClosed()
-                    assertTrue(server.auth.devices().isEmpty())
-                    Unit
-                } finally { http.close(); server.stop() }
-            }
-        }
-
-        test("authenticated message flood closes the socket") {
-            with(it) {
-                val server = JvmServerHost(JvmAgentRuntime(Path(temporaryDirectories.create("message-security").toString())), security = ConnectionSecurity(messagesPerMinute = 2))
-                val port = server.start("127.0.0.1", 0, schedule = false)
-                val http = HttpClient { install(WebSockets) }
-                try {
-                    val socket = http.webSocketSession("ws://127.0.0.1:$port/ws")
-                    socket.send(WsFrame.Text(ProtocolJson.encodeToString(Frame.serializer(), Frame.Request("auth", ConnectionOperations.Connect.name,
-                        ProtocolJson.encodeToJsonElement(ConnectParams.serializer(), ConnectParams("owner", token = server.auth.sessionToken()))))))
-                    assertTrue((ProtocolJson.decodeFromString(Frame.serializer(), (socket.incoming.receive() as WsFrame.Text).readText()) as Frame.Response).ok)
-                    socket.send(WsFrame.Text(ProtocolJson.encodeToString(Frame.serializer(), Frame.Request("one", AgentOperations.List.name))))
-                    socket.incoming.receive()
-                    socket.send(WsFrame.Text(ProtocolJson.encodeToString(Frame.serializer(), Frame.Request("two", AgentOperations.List.name))))
-                    socket.awaitClosed()
-                    Unit
-                } finally { http.close(); server.stop() }
-            }
-        }
-
-        test("browser credentials persist rotate and stay in secure cookies") {
-            with(it) {
-                val home = temporaryDirectories.create("browser-security")
-                fun newServer() = JvmServerHost(JvmAgentRuntime(Path(home.toString())), network = NetworkSecurity("https://kinuvo.example.com"))
-                var server = newServer()
-                val available = java.net.ServerSocket(0).use { it.localPort }
-                val port = server.start("127.0.0.1", available, schedule = false)
-                val http = HttpClient { install(WebSockets) }
-                suspend fun browserSocket(cookie: String) = http.webSocketSession("ws://127.0.0.1:$port/ws") {
-                    header("Origin", "https://kinuvo.example.com"); header("X-Forwarded-Proto", "https")
-                        header("X-Forwarded-Host", "kinuvo.example.com"); header(BrowserAuth.ClientHeader, BrowserAuth.ClientVersion)
-                    header(HttpHeaders.Cookie, cookie.substringBefore(';'))
-                }.also { socket ->
-                    socket.send(WsFrame.Text(ProtocolJson.encodeToString(Frame.serializer(), Frame.Request("auth", ConnectionOperations.Connect.name,
-                        ProtocolJson.encodeToJsonElement(ConnectParams.serializer(), ConnectParams("browser"))))))
-                    val response = ProtocolJson.decodeFromString(Frame.serializer(), (socket.incoming.receive() as WsFrame.Text).readText()) as Frame.Response
-                    assertTrue(response.ok)
-                    assertEquals("browser-session", ProtocolJson.decodeFromJsonElement(ConnectResult.serializer(), response.payload).token)
-                }
-                try {
-                    val code = server.auth.currentPairingCode()
-                    val forbidden = http.post("http://127.0.0.1:$port/auth/session") {
-                        header("Origin", "https://evil.test"); header("X-Forwarded-Proto", "https")
-                        setBody(ProtocolJson.encodeToString(ConnectParams.serializer(), ConnectParams("browser", pairingCode = code)))
-                    }
-                    assertEquals(HttpStatusCode.Forbidden, forbidden.status)
-                    assertEquals(code, server.auth.pairingCode)
-                    val incompatible = http.post("http://127.0.0.1:$port/auth/session") {
-                        header("Origin", "https://kinuvo.example.com"); header("X-Forwarded-Proto", "https")
-                        header("X-Forwarded-Host", "kinuvo.example.com"); header(BrowserAuth.ClientHeader, BrowserAuth.ClientVersion)
-                        header(HttpHeaders.ContentType, "application/json")
-                        setBody("""{"device":"legacy","pairingCode":"$code"}""")
-                    }
-                    assertEquals(HttpStatusCode.Conflict, incompatible.status)
-                    assertEquals(ProtocolRange(ProtocolVersion.Minimum, ProtocolVersion.Current), ProtocolJson.decodeFromString(ProtocolRange.serializer(), incompatible.bodyAsText()))
-                    assertNull(incompatible.headers[HttpHeaders.SetCookie])
-                    assertEquals(code, server.auth.pairingCode)
-                    val accepted = http.post("http://127.0.0.1:$port/auth/session") {
-                        header("Origin", "https://kinuvo.example.com"); header("X-Forwarded-Proto", "https")
-                        header("X-Forwarded-Host", "kinuvo.example.com"); header(BrowserAuth.ClientHeader, BrowserAuth.ClientVersion)
-                        header(HttpHeaders.ContentType, "application/json")
-                        setBody(ProtocolJson.encodeToString(ConnectParams.serializer(), ConnectParams("browser", pairingCode = code)))
-                    }
-                    assertEquals(HttpStatusCode.NoContent, accepted.status)
-                    assertEquals("", accepted.bodyAsText())
-                    val cookie = assertNotNull(accepted.headers[HttpHeaders.SetCookie])
-                    assertTrue(cookie.contains("HttpOnly", ignoreCase = true))
-                    assertTrue(cookie.contains("Secure", ignoreCase = true))
-                    assertTrue(cookie.contains("SameSite=Strict", ignoreCase = true))
-                    assertTrue(cookie.contains("__Host-kinuvo-session="))
-                    assertTrue(parseServerSetCookieHeader(cookie).maxAge in 7_775_990..7_776_000)
-                    val token = cookie.substringBefore(';').substringAfter('=')
-                    val id = server.auth.devices().single().id
-                    val socket = browserSocket(cookie)
-                    socket.send(WsFrame.Text(ProtocolJson.encodeToString(Frame.serializer(), Frame.Request("rotate", DeviceOperations.RotateToken.name))))
-                    var denied: Frame
-                    do { denied = ProtocolJson.decodeFromString(Frame.serializer(), (socket.incoming.receive() as WsFrame.Text).readText()) }
-                    while (denied !is Frame.Response || denied.id != "rotate")
-                    assertFalse(denied.ok)
-                    assertTrue(server.auth.valid(token))
-                    socket.close()
-
-                    server.stop()
-                    server = newServer()
-                    server.start("127.0.0.1", port, schedule = false)
-                    assertTrue(server.auth.valid(token))
-                    val resumed = http.post("http://127.0.0.1:$port/auth/session") {
-                        header("Origin", "https://kinuvo.example.com"); header("X-Forwarded-Proto", "https")
-                        header("X-Forwarded-Host", "kinuvo.example.com"); header(BrowserAuth.ClientHeader, BrowserAuth.ClientVersion)
-                        header(HttpHeaders.Cookie, cookie.substringBefore(';'))
-                        setBody(ProtocolJson.encodeToString(ConnectParams.serializer(), ConnectParams("browser")))
-                    }
-                    assertEquals(HttpStatusCode.NoContent, resumed.status)
-                    assertNull(resumed.headers[HttpHeaders.SetCookie], "Reloading must not extend expiry")
-                    val other = browserSocket(cookie)
-                    val foreignRotation = http.post("http://127.0.0.1:$port/auth/rotate") {
-                        header("Origin", "https://evil.test"); header("X-Forwarded-Proto", "https")
-                        header(HttpHeaders.Cookie, cookie.substringBefore(';'))
-                        setBody(ProtocolJson.encodeToString(ConnectParams.serializer(), ConnectParams("browser")))
-                    }
-                    assertEquals(HttpStatusCode.Forbidden, foreignRotation.status)
-                    assertTrue(server.auth.valid(token))
-                    val rotated = http.post("http://127.0.0.1:$port/auth/rotate") {
-                        header("Origin", "https://kinuvo.example.com"); header("X-Forwarded-Proto", "https")
-                        header("X-Forwarded-Host", "kinuvo.example.com"); header(BrowserAuth.ClientHeader, BrowserAuth.ClientVersion)
-                        header(HttpHeaders.Cookie, cookie.substringBefore(';'))
-                        setBody(ProtocolJson.encodeToString(ConnectParams.serializer(), ConnectParams("browser")))
-                    }
-                    assertEquals(HttpStatusCode.NoContent, rotated.status)
-                    assertEquals("", rotated.bodyAsText())
-                    val replacementCookie = assertNotNull(rotated.headers[HttpHeaders.SetCookie])
-                    assertTrue(parseServerSetCookieHeader(replacementCookie).maxAge in 7_775_990..7_776_000)
-                    val replacement = replacementCookie.substringBefore(';').substringAfter('=')
-                    assertFalse(server.auth.valid(token))
-                    assertTrue(server.auth.valid(replacement))
-                    assertEquals(id, server.auth.devices().single().id)
-                    other.awaitClosed()
-                    val reconnected = browserSocket(replacementCookie)
-                    val replay = http.post("http://127.0.0.1:$port/auth/session") {
-                        header("Origin", "https://kinuvo.example.com"); header("X-Forwarded-Proto", "https")
-                        header("X-Forwarded-Host", "kinuvo.example.com"); header(BrowserAuth.ClientHeader, BrowserAuth.ClientVersion)
-                        header(HttpHeaders.Cookie, cookie.substringBefore(';'))
-                        setBody(ProtocolJson.encodeToString(ConnectParams.serializer(), ConnectParams("browser")))
-                    }
-                    assertEquals(HttpStatusCode.Unauthorized, replay.status)
-                    server.auth.revoke(id)
-                    assertFalse(server.auth.valid(replacement))
-                    reconnected.sendUnlessClosed(WsFrame.Text(ProtocolJson.encodeToString(Frame.serializer(), Frame.Request("revoked", AgentOperations.List.name))))
-                    reconnected.awaitClosed()
-                    Unit
-                } finally { http.close(); server.stop() }
-            }
-        }
     }
 }

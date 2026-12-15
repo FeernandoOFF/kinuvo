@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:kinuvo:catalog:2:protocol:9",
-  "title": "Kinuvo catalog 2, protocol 9",
+  "$id": "urn:kinuvo:catalog:3",
+  "title": "Kinuvo catalog 3",
   "operations": {
     "agent.create": {
       "kind": "Command",
@@ -4326,6 +4326,9 @@
     "bootstrapResult": {
       "$ref": "#/$defs/kinuvo.protocol.connection.BootstrapResult"
     },
+    "browserSessionParams": {
+      "$ref": "#/$defs/kinuvo.protocol.connection.BrowserSessionParams"
+    },
     "connection": {
       "$ref": "#/$defs/kinuvo.protocol.connection.ConnectionDescription"
     },
@@ -4334,9 +4337,6 @@
     },
     "deviceCallAnswer": {
       "$ref": "#/$defs/kinuvo.protocol.runtime.DeviceCallAnswer"
-    },
-    "frame": {
-      "$ref": "#/$defs/kinuvo.protocol.Frame"
     },
     "runEvent": {
       "$ref": "#/$defs/kinuvo.protocol.agui.AgUiEvent"
@@ -5694,23 +5694,6 @@
         "values"
       ]
     },
-    "event": {
-      "type": "object",
-      "properties": {
-        "event": {
-          "type": "string"
-        },
-        "payload": {},
-        "seq": {
-          "type": "integer"
-        }
-      },
-      "required": [
-        "event",
-        "payload",
-        "seq"
-      ]
-    },
     "every": {
       "type": "object",
       "properties": {
@@ -5933,43 +5916,6 @@
       },
       "required": [
         "serverId"
-      ]
-    },
-    "kinuvo.protocol.Frame": {
-      "oneOf": [
-        {
-          "$ref": "#/$defs/event",
-          "properties": {
-            "type": {
-              "const": "event"
-            }
-          },
-          "required": [
-            "type"
-          ]
-        },
-        {
-          "$ref": "#/$defs/req",
-          "properties": {
-            "type": {
-              "const": "req"
-            }
-          },
-          "required": [
-            "type"
-          ]
-        },
-        {
-          "$ref": "#/$defs/res",
-          "properties": {
-            "type": {
-              "const": "res"
-            }
-          },
-          "required": [
-            "type"
-          ]
-        }
       ]
     },
     "kinuvo.protocol.WireError": {
@@ -9163,6 +9109,51 @@
       "required": [
         "token",
         "connection"
+      ]
+    },
+    "kinuvo.protocol.connection.BrowserSessionParams": {
+      "type": "object",
+      "properties": {
+        "device": {
+          "type": "string"
+        },
+        "token": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pairingCode": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "timeZone": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "catalogMajor": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "device",
+        "catalogMajor"
       ]
     },
     "kinuvo.protocol.connection.ConnectionDescription": {
@@ -17309,48 +17300,6 @@
       },
       "required": [
         "value"
-      ]
-    },
-    "req": {
-      "type": "object",
-      "properties": {
-        "id": {
-          "type": "string"
-        },
-        "method": {
-          "type": "string"
-        },
-        "params": {}
-      },
-      "required": [
-        "id",
-        "method"
-      ]
-    },
-    "res": {
-      "type": "object",
-      "properties": {
-        "id": {
-          "type": "string"
-        },
-        "ok": {
-          "type": "boolean"
-        },
-        "payload": {},
-        "error": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/kinuvo.protocol.WireError"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "required": [
-        "id",
-        "ok"
       ]
     },
     "review": {

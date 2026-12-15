@@ -61,7 +61,7 @@ If you contact support, the publisher receives your email address, correspondenc
 
 ## Security
 
-Use a trusted Server and secure network connection. Ordinary Device-to-Server connections require secure WebSockets for public addresses, but LAN or Tailscale connections can use cleartext WebSockets. Separately configured Server-to-Server harness connections also permit public cleartext WebSockets; a secure Device connection does not secure that onward connection. Consequently, this policy does not claim that every transmission is encrypted or end-to-end encrypted. Protect the Server, its files and backups; revoke lost Devices and unnecessary service credentials.
+Use a trusted Server and secure network connection. Ordinary Device-to-Server connections require HTTPS for public addresses, but LAN or Tailscale connections can use cleartext HTTP. Separately configured Server-to-Server harness connections also permit public cleartext HTTP; a secure Device connection does not secure that onward connection. Consequently, this policy does not claim that every transmission is encrypted or end-to-end encrypted. Protect the Server, its files and backups; revoke lost Devices and unnecessary service credentials.
 
 ## Documentation website
 

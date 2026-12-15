@@ -45,7 +45,7 @@ private class RemoteServerTestFixture {
             var localPort = local.start("127.0.0.1", 0, schedule = false)
             val origin = KinuvoClient("http://127.0.0.1:$sourcePort", "manager", pairingCode = source.auth.pairing(false, true)!!.code).also { clients.add(it); it.connect() }
             var destination = KinuvoClient("http://127.0.0.1:$localPort", "manager", pairingCode = local.auth.pairing(false, true)!!.code).also { clients.add(it); it.connect() }
-            val managerToken = requireNotNull(destination.lastConnect).token
+            val managerToken = requireNotNull(destination.token)
             val token = origin.call(ExecutionOperations.Grant, ExposureGrant("link", setOf(AgentId("default"))))
             destination.call(ExecutionOperations.SaveRemote, SaveRemoteLink("source", "http://127.0.0.1:$sourcePort", token))
             destination.call(ExecutionOperations.SaveConnection, HarnessConnection("remote", "Source", ExecutionConnection.Remote("source")))
@@ -151,7 +151,7 @@ val RemoteServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     waitFor { it.phase == ExecutionPhase.Idle }
                     destination.call(ChatOperations.Send, SendParams(AgentId("alias"), id, "permission"))
                     waitFor { it.pending.isNotEmpty() }
-                    val reconnectToken = requireNotNull(destination.lastConnect).token
+                    val reconnectToken = requireNotNull(destination.token)
                     destination.close()
                     destination = KinuvoClient("http://127.0.0.1:$localPort", "manager", token = reconnectToken).also { clients.add(it); it.connect() }
                     val approval = snapshot().pending.single()

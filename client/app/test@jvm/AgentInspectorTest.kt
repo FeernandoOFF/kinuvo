@@ -93,7 +93,7 @@ private class AgentInspectorTestFixture {
         )
         override suspend fun handle(request: ScriptRequest) {
             when (request.method) {
-                ConnectionOperations.Connect.name -> reply(request, ConnectionOperations.Connect, ConnectResult("token", "inspector", capabilities = ServerCapabilities("test"), management = true))
+                Bootstrap.name -> reply(request, Bootstrap, bootstrapResult("token", "inspector", capabilities = ServerCapabilities("test"), management = true))
                 DeviceOperations.Presence.name -> reply(request, DeviceOperations.Presence, Unit)
                 AgentOperations.List.name -> reply(request, AgentOperations.List, details.values.map { it.info })
                 AgentOperations.Get.name -> reply(request, AgentOperations.Get, details.getValue(ProtocolJson.decodeFromJsonElement(AgentOperations.Get.params, request.params).agentId.value))

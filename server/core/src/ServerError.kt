@@ -3,7 +3,6 @@ package kinuvo.server
 import arrow.core.getOrElse
 import arrow.core.raise.Raise
 import arrow.core.raise.context.either
-import kinuvo.protocol.Frame
 import kinuvo.protocol.WireError
 import kinuvo.protocol.WireErrorCode
 import kinuvo.protocol.WireErrorReason
@@ -32,8 +31,6 @@ fun Throwable.toWireError(): WireError = when (this) {
     is IllegalArgumentException -> WireError(WireErrorCode.InvalidParams, message ?: toString())
     else -> WireError(WireErrorCode.Internal, message ?: toString())
 }
-
-fun Frame.Request.failure(error: ServerError) = Frame.Response(id, ok = false, error = error.toWireError())
 
 /** Who may make a request; a refusal that needs management access says so in its data. */
 sealed class AccessError(override val code: String, override val message: String, override val data: JsonElement? = null) : ServerError {

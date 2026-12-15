@@ -39,7 +39,7 @@ private class ProviderSignInTestFixture {
             override suspend fun handle(request: ScriptRequest) {
                 requests += request.method
                 val payload = when (request.method) {
-                    "connect" -> ProtocolJson.encodeToJsonElement(ConnectResult("token", "Server", capabilities = ServerCapabilities("server"), management = true))
+                    "bootstrap" -> ProtocolJson.encodeToJsonElement(bootstrapResult("token", "Server", capabilities = ServerCapabilities("server"), management = true))
                     DeviceOperations.Presence.name -> buildJsonObject {}
                     ProviderOperations.SignInCancel.name -> { cancels++; buildJsonObject {} }
                     ProviderOperations.SignIn.name -> {

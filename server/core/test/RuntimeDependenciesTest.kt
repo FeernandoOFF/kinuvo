@@ -2,7 +2,6 @@
 
 package kinuvo.server
 
-import kinuvo.protocol.provider.ProviderOperations
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -32,10 +31,8 @@ import kinuvo.protocol.agent.AgentId
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.toList
-import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.serialization.json.JsonObject
 import kotlin.test.*
-import kinuvo.server.providers.ModelProvider
 
 private class RuntimeDependenciesTestFixture {
 
@@ -120,48 +117,6 @@ val RuntimeDependenciesTest by testSuite(testConfig = TestConfig.testScope(false
                     owner.close()
                     owner.release(AgentId("test"))
                     assertEquals(listOf("release first", "release second", "close first", "close second", "close network"), actions)
-                }
-            }
-        }
-
-        test("active protocol requests finish before resources close", testConfig = TestConfig.testScope(true)) {
-            with(it) {
-                with(it.testScope) {
-                    val entered = CompletableDeferred<Unit>()
-                    val actions = mutableListOf<String>()
-                    val provider = object : TestModelProvider {
-                        override val id = "test"
-                        override suspend fun models(): List<ModelInfo> {
-                            entered.complete(Unit)
-                            try { awaitCancellation() } finally { actions += "request stopped" }
-                        }
-                        override fun model(config: AgentConfig): AgentModel = error("Not used")
-                    }
-                    val fixture = RuntimeFixture(providers = listOf(provider), closeNetwork = { actions += "resources closed" })
-                    val peers = object : PeerRegistry {
-                        override suspend fun authenticate(device: String, token: String?, pairingCode: String?) = "token"
-                        override fun toolDevices() = emptyList<ToolDevice>()
-                        override suspend fun setTools(token: String, tools: Set<DeviceToolKind>) = "test"
-                    }
-                    val requests = kotlinx.coroutines.channels.Channel<Frame>(kotlinx.coroutines.channels.Channel.UNLIMITED)
-                    val responses = kotlinx.coroutines.channels.Channel<Frame>(kotlinx.coroutines.channels.Channel.UNLIMITED)
-                    val connection = object : FrameConnection {
-                        override val incoming = requests.receiveAsFlow()
-                        override suspend fun send(frame: Frame) { responses.send(frame) }
-                        override suspend fun close() { requests.close(); responses.close() }
-                    }
-                    val server = ServerRuntime(fixture.runtime(), peers, serverRoutes(), executionStorage = testExecutionRecovery(), inboxJournal = testInboxJournal())
-                    server.start()
-                    val serving = launch { server.serve(connection) }
-                    try {
-                        requests.send(Frame.Request("connect", ConnectionOperations.Connect.name, ProtocolJson.encodeToJsonElement(ConnectParams.serializer(), ConnectParams("test"))))
-                        assertTrue(assertIs<Frame.Response>(responses.receive()).ok)
-                        requests.send(Frame.Request("models", ProviderOperations.Models.name, ProtocolJson.encodeToJsonElement(ModelsParams.serializer(), ModelsParams())))
-                        entered.await()
-                        server.close()
-                        serving.join()
-                        assertEquals(listOf("request stopped", "resources closed"), actions)
-                    } finally { server.close(); serving.cancelAndJoin() }
                 }
             }
         }
