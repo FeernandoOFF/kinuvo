@@ -10,6 +10,9 @@ import kinuvo.protocol.operation.Capability
 import kinuvo.protocol.operation.OperationDescriptor
 import kinuvo.protocol.device.DeviceToolsParams
 import kinuvo.protocol.runtime.*
+import kinuvo.sources.Sources
+import kinuvo.sources.system
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
@@ -68,7 +71,7 @@ internal abstract class ScriptRuntime(val frames: Channel<ServerEvent> = Channel
     override suspend fun awaitInvalid(credential: Credential): Unit = awaitCancellation()
 }
 
-internal fun scriptTransport(open: suspend () -> ScriptRuntime): SdkTransport {
+internal fun scriptTransport(dispatcher: CoroutineDispatcher = Sources.system().dispatchers.default, open: suspend () -> ScriptRuntime): SdkTransport {
     val runtime = object : OperationRuntime, BootstrapRuntime {
         lateinit var current: ScriptRuntime
         var attached = false
@@ -90,5 +93,5 @@ internal fun scriptTransport(open: suspend () -> ScriptRuntime): SdkTransport {
         }
         override suspend fun awaitInvalid(credential: Credential) = current.awaitInvalid(credential)
     }
-    return DirectTransport(runtime, "token", backgroundScoped = true)
+    return DirectTransport(runtime, "token", backgroundScoped = true, dispatcher = dispatcher)
 }

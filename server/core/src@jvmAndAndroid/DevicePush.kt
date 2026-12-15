@@ -31,7 +31,7 @@ internal class WebPushDevices(private val peers: PeerRegistry, private val serve
         val message = notification.message(serverId)
         val failures = peers.pushSubscriptions().map { subscription ->
             async {
-                try { deliver(subscription, message, notification.urgent) }
+                try { deliver(subscription, message) }
                 catch (e: CancellationException) { throw e }
                 catch (e: Exception) { "${subscription.endpoint.substringBefore("/v1/")}: ${e.message}".also { log.warn { "Push to $it failed" } } }
             }
@@ -39,14 +39,17 @@ internal class WebPushDevices(private val peers: PeerRegistry, private val serve
         Pushed(failures.count { it == null }, failures.filterNotNull())
     }
 
-    /** Null when the endpoint took [message], else why not; one that's gone is forgotten. */
-    private suspend fun deliver(subscription: PushSubscription, message: ByteArray, urgent: Boolean): String? {
+    /**
+     * Null when the endpoint took [message], else why not; one that's gone is forgotten. Always high urgency: every push shows a
+     * notification, and a normal one waits out Android Doze.
+     */
+    private suspend fun deliver(subscription: PushSubscription, message: ByteArray): String? {
         val body = WebPush.encrypt(message, WebPush.base64(subscription.p256dh), WebPush.base64(subscription.auth))
         val response = http.post(subscription.endpoint) {
             header("Content-Encoding", "aes128gcm")
             header("Content-Type", "application/octet-stream")
             header("TTL", "86400")
-            header("Urgency", if (urgent) "high" else "normal")
+            header("Urgency", "high")
             setBody(body)
         }
         if (response.status == HttpStatusCode.NotFound || response.status == HttpStatusCode.Gone) {
