@@ -13306,6 +13306,23 @@
         "instance"
       ]
     },
+    "kinuvo.protocol.service.ServiceConfiguration": {
+      "type": "object",
+      "properties": {
+        "options": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "configuredSecrets": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
     "kinuvo.protocol.service.ServiceKind": {
       "type": "string",
       "enum": [
@@ -13373,6 +13390,12 @@
           "type": "object",
           "additionalProperties": {
             "$ref": "#/$defs/kinuvo.protocol.service.ServiceAccess"
+          }
+        },
+        "configurations": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/kinuvo.protocol.service.ServiceConfiguration"
           }
         }
       },

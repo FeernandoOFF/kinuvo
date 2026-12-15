@@ -52,13 +52,15 @@ import kinuvo.protocol.service.ServiceAccess
 import kinuvo.protocol.service.ServiceError
 import kinuvo.protocol.service.ServiceKind
 import kinuvo.protocol.service.ServiceSettings
+import kinuvo.protocol.service.ServiceConfiguration
 import kinuvo.protocol.service.ServiceSetup
 import kinuvo.protocol.service.ServiceTestResult
 import kinuvo.protocol.service.TestServiceParams
 import kinuvo.protocol.settings.SecretUpdate
 import kinuvo.protocol.settings.SettingsProvider
 import kinuvo.server.store.serviceConfig
-import kinuvo.server.store.saveServiceConfig
+import kinuvo.server.store.InstallationConfig
+import kinuvo.server.store.ServerConfig
 import kinuvo.server.store.config
 import kinuvo.server.store.updateConfig
 import kotlinx.datetime.TimeZone
@@ -80,20 +82,21 @@ internal class FileServerSettings(
     private val hosts: PluginHosts,
     private val inProcess: InProcessPlugins,
     sources: Sources,
+    private val updateConfig: ((ServerConfig) -> ServerConfig) -> Unit = files::updateConfig,
 ) : ServerSettings {
     override var liveVoiceEnabled: Boolean
         get() = files.config().liveVoiceEnabled
-        set(value) { files.updateConfig { it.copy(liveVoiceEnabled = value) } }
+        set(value) { updateConfig { it.copy(liveVoiceEnabled = value) } }
 
     override var imageModel: ProviderModelRef?
         get() = files.config().imageModel
-        set(value) { files.updateConfig { it.copy(imageModel = value) } }
+        set(value) { updateConfig { it.copy(imageModel = value) } }
 
     override var timeZone: TimeZone = files.config().timezone?.let { id -> runCatching { TimeZone.of(id) }.getOrNull() } ?: sources.timeZone()
         set(value) {
             if (value == field) return
             field = value
-            files.updateConfig { it.copy(timezone = value.id) }
+            updateConfig { it.copy(timezone = value.id) }
         }
     override val reflectionModel get() = files.config().reflection
     override val reflectionEnabled get() = files.knowledgeConfig().reflection
@@ -122,8 +125,8 @@ internal class FileServerSettings(
     )
     override val installations = Installations(inProcess, object : InstallationStore {
         override fun read() = files.config().plugins
-        override fun update(transform: (PluginsConfig) -> PluginsConfig) = files.updateConfig { it.copy(plugins = transform(it.plugins)) }
-    }).also { installations -> files.updateConfig(installations::migrate) }
+        override fun update(transform: (PluginsConfig) -> PluginsConfig) = updateConfig { it.copy(plugins = transform(it.plugins)) }
+    }).also { installations -> updateConfig(installations::migrate) }
     private val searchProviders get() = installations.services(ServiceKind.Search)
     private val notificationProviders get() = installations.services(ServiceKind.Notifications)
     override val integrations: Map<Integration, Set<String>> get() {
@@ -231,20 +234,34 @@ internal class FileServerSettings(
 
     override fun serviceSetup(kind: ServiceKind): ServiceSetup {
         val c = serviceConfig(kind)
-        val provider = serviceProviders(kind).firstOrNull { it.id == c.provider }
+        val providers = serviceProviders(kind)
+        val provider = providers.firstOrNull { it.id == c.provider }
         return ServiceSetup(kind, c.copy(options = maskedOptions(provider?.settings?.fields.orEmpty(), c.options)),
-            serviceProviders(kind).map { p -> SettingsProvider(p.id, p.name, p.settings, p.instance) },
+            providers.map { p -> SettingsProvider(p.id, p.name, p.settings, p.instance) },
             provider?.configuredSecrets(c.options).orEmpty(),
-            serviceProviders(kind).associate { p -> p.id to ServiceAccess(p.instance, p.hostAccess, installations.approved(p.instance)) })
+            providers.associate { p -> p.id to ServiceAccess(p.instance, p.hostAccess, installations.approved(p.instance)) },
+            providers.associate { p ->
+                val options = installations.installed(p.instance)?.options.orEmpty()
+                p.id to ServiceConfiguration(maskedOptions(p.settings.fields, options), p.configuredSecrets(options))
+            })
     }
 
     /** Saves [s] once its provider accepts its options; unchanged secret options are kept. */
     context(_: Raise<ServiceError>)
     override fun saveService(kind: ServiceKind, s: ServiceSettings, secretUpdates: Map<String, SecretUpdate>): ServiceSetup {
-        val settings = checked(kind, s, secretUpdates)
-        val provider = serviceProviders(kind).firstOrNull { it.id == settings.provider }
-        if (provider != null) either { installations.saveFromService(provider.instance, s.options, secretUpdates) }.getOrElse { raise(ServiceError.Invalid(it.message)) }
-        files.saveServiceConfig(kind, settings.copy(options = if (provider != null) emptyMap() else settings.options))
+        updateConfig { config ->
+            val settings = checked(kind, s, secretUpdates, config.plugins)
+            val provider = serviceProviders(kind).firstOrNull { it.id == settings.provider }
+            if (provider == null) config.service(kind, settings)
+            else {
+                val current = config.plugins.installations
+                val installed = current.firstOrNull { it.instance == provider.instance }
+                val updated = installed?.copy(options = settings.options) ?: InstallationConfig(provider.instance, settings.options)
+                config.service(kind, settings.copy(options = emptyMap())).copy(plugins = config.plugins.copy(
+                    installations = if (installed == null) current + updated else current.map { if (it.instance == provider.instance) updated else it },
+                ))
+            }
+        }
         return serviceSetup(kind)
     }
 
@@ -313,7 +330,7 @@ internal class FileServerSettings(
     private fun providerIds(kind: ServiceKind) = serviceProviders(kind).map { it.id }
 
     context(_: Raise<ServiceError>)
-    private fun checked(kind: ServiceKind, s: ServiceSettings, updates: Map<String, SecretUpdate>): ServiceSettings {
+    private fun checked(kind: ServiceKind, s: ServiceSettings, updates: Map<String, SecretUpdate>, plugins: PluginsConfig = files.config().plugins): ServiceSettings {
         val provider = s.provider?.ifBlank { null }
         if (provider == null) {
             ensure(s.options.isEmpty() && updates.isEmpty()) { ServiceError.Invalid("Pick a provider before configuring settings") }
@@ -322,7 +339,7 @@ internal class FileServerSettings(
         val definition = serviceProviders(kind).firstOrNull { it.id == provider }
             ?: raise(ServiceError.Invalid("No provider '$provider'; available: ${providerIds(kind).joinToString()}"))
         // Kept secrets come from the picked provider's own installation, whichever provider was saved before.
-        val old = installations.installed(definition.instance)?.options.orEmpty()
+        val old = plugins.installations.firstOrNull { it.instance == definition.instance }?.options.orEmpty()
         // A provider's merged is a plugin edge that rejects options with require.
         val options = try { definition.merged(old, s.options, updates) } catch (e: IllegalArgumentException) { raise(ServiceError.Invalid(e.message ?: "Invalid $provider settings")) }
         return ServiceSettings(provider, options, s.push)

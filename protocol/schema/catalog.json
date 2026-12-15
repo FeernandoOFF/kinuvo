@@ -18021,6 +18021,35 @@
         }
       ]
     },
+    "kinuvo.protocol.service.ServiceConfiguration": {
+      "type": "object",
+      "fields": [
+        {
+          "name": "options",
+          "shape": {
+            "type": "map",
+            "key": {
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "optional": true
+        },
+        {
+          "name": "configuredSecrets",
+          "shape": {
+            "type": "list",
+            "element": {
+              "type": "string"
+            },
+            "dropsUnknown": false
+          },
+          "optional": true
+        }
+      ]
+    },
     "kinuvo.protocol.service.ServiceKind": {
       "type": "enum",
       "values": [
@@ -18128,6 +18157,20 @@
             "value": {
               "type": "ref",
               "name": "kinuvo.protocol.service.ServiceAccess"
+            }
+          },
+          "optional": true
+        },
+        {
+          "name": "configurations",
+          "shape": {
+            "type": "map",
+            "key": {
+              "type": "string"
+            },
+            "value": {
+              "type": "ref",
+              "name": "kinuvo.protocol.service.ServiceConfiguration"
             }
           },
           "optional": true

@@ -22,6 +22,14 @@ import kotlinx.io.files.Path
 import kotlinx.io.files.SystemTemporaryDirectory
 import arrow.core.raise.either
 import kinuvo.server.plugin.Notification
+import kinuvo.server.plugin.PluginHosts
+import kinuvo.server.plugins.InProcessPlugins
+import kinuvo.app.settings.ProviderSettingsForm
+import kinuvo.app.settings.testParams
+import kinuvo.testing.fixedSources
+import kinuvo.testing.testSources
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
 import kotlin.test.*
 import kotlin.uuid.Uuid
 
@@ -65,8 +73,8 @@ private class ServiceSettingsTestFixture {
         server.installations.approve(ApprovePluginParams(PluginInstanceId(plugin.manifest.plugin.id), plugin.manifest.access))
     }.getOrNull()!!
 
-    suspend fun settings(plugins: List<Plugin> = listOf(plugin), block: suspend (ServerSettings) -> Unit) {
-        val installation = ServerInstallation.assemble(files, inProcess = plugins, sources = Sources.system(), database = inMemoryDatabase)
+    suspend fun settings(plugins: List<Plugin> = listOf(plugin), sources: Sources = Sources.system(), block: suspend (ServerSettings) -> Unit) {
+        val installation = ServerInstallation.assemble(files, inProcess = plugins, sources = sources, database = inMemoryDatabase)
         try { block(installation.settings) } finally { installation.resources.close() }
     }
 }
@@ -166,6 +174,91 @@ val ServiceSettingsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         assertEquals("first-only", options(plugin.manifest.plugin.id)["password"])
                         assertEquals("second", files.serviceConfig(kind).provider)
                     }
+                }
+            }
+        }
+
+        test("selecting a saved installation tests its saved host and key", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                settings(sources = it.testScope.testSources()) { server ->
+                    val instance = PluginInstanceId(plugin.manifest.plugin.id, "work")
+                    either<PluginError, PluginInstallation> {
+                        server.installations.install(InstallPluginParams(instance, mapOf("topic" to "work", "url" to "https://private.example"),
+                            mapOf("password" to SecretUpdate.Replace("private-key")), plugin.manifest.access))
+                    }.getOrNull()!!
+                    val form = ProviderSettingsForm(server.serviceSetup(ServiceKind.Notifications)).select("first/work")
+                    assertEquals("https://private.example", form.value("url"))
+                    assertTrue(form.configured("password"))
+                    assertEquals("", form.value("password"))
+                    assertEquals("Sent", server.testService(form.testParams(ServiceKind.Notifications)).summary)
+                    assertEquals("https://private.example", sentOptions["url"])
+                    assertEquals("private-key", sentOptions["password"])
+                    server.saveServiceOrThrow(ServiceKind.Notifications, form.settings(), form.secretUpdates())
+                    assertEquals("https://private.example", server.serviceSetup(ServiceKind.Notifications).settings.options["url"])
+                }
+            }
+        }
+
+        test("changed hosts cannot test or save kept secrets", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                val networked = object : Plugin by plugin {
+                    override val manifest = plugin.manifest.copy(access = plugin.manifest.access.copy(network = setOf("url")))
+                }
+                settings(listOf(networked), sources = it.testScope.testSources()) { server ->
+                    val kind = ServiceKind.Notifications
+                    val saved = ServiceSettings("first", mapOf("topic" to "news", "url" to "https://private.example"))
+                    server.saveServiceOrThrow(kind, saved, mapOf("password" to SecretUpdate.Replace("private-key")))
+                    either<PluginError, PluginInstallation> {
+                        server.installations.approve(ApprovePluginParams(PluginInstanceId(plugin.manifest.plugin.id), networked.manifest.access))
+                    }.getOrNull()!!
+                    for (draftOptions in listOf(mapOf("topic" to "news"), saved.options + ("url" to "https://other.example"))) {
+                        val draft = saved.copy(options = draftOptions)
+                        val keep = mapOf("password" to SecretUpdate.Keep)
+                        assertEquals("Re-enter secrets when changing connection settings", server.testService(TestServiceParams(kind, draft, secretUpdates = keep)).error)
+                        assertFailsWith<IllegalArgumentException> { server.saveServiceOrThrow(kind, draft, keep) }
+                        assertEquals("https://private.example", options()["url"])
+                        assertEquals("private-key", options()["password"])
+                        assertEquals(0, configured)
+                    }
+                    assertEquals("Sent", server.testService(TestServiceParams(kind)).summary)
+                    assertEquals("private-key", sentOptions["password"])
+                    val changed = saved.copy(options = saved.options + ("url" to "https://other.example"))
+                    server.saveServiceOrThrow(kind, changed, mapOf("password" to SecretUpdate.Replace("new-key")))
+                    assertEquals("https://other.example", options()["url"])
+                    assertEquals("new-key", options()["password"])
+                }
+            }
+        }
+
+        test("interleaved service saves commit options and selection together") {
+            with(it) {
+                val sources = fixedSources()
+                val http = HttpClient(MockEngine { error("No request expected") })
+                val hosts = PluginHosts(http)
+                val commits = mutableListOf<ServerConfig>()
+                var afterCommit: () -> Unit = {}
+                try {
+                    val server = FileServerSettings(files, files.home, fileStoreOverMemory(files, sources), emptyList(), Secrets(), hosts,
+                        InProcessPlugins(listOf(plugin)), sources, updateConfig = { transform ->
+                            files.updateConfig(transform)
+                            commits += files.config()
+                            afterCommit()
+                        })
+                    val a = ServiceSettings("first", mapOf("topic" to "a"), push = false)
+                    val b = ServiceSettings("second", mapOf("topic" to "b"), push = true)
+                    commits.clear()
+                    afterCommit = {
+                        afterCommit = {}
+                        server.saveServiceOrThrow(ServiceKind.Notifications, b)
+                    }
+                    server.saveServiceOrThrow(ServiceKind.Notifications, a)
+                    assertEquals(listOf(a, b), commits.map { config ->
+                        config.notifications.copy(options = config.plugins.installations.single().options)
+                    })
+                    assertEquals(b, server.serviceSetup(ServiceKind.Notifications).settings)
+                } finally {
+                    hosts.close()
+                    http.close()
                 }
             }
         }

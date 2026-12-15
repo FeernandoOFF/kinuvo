@@ -67,6 +67,20 @@ val ProviderSettingsFormTest by testSuite(testConfig = TestConfig.testScope(fals
             }
         }
 
+        test("selecting a configured installation loads its host and secret status before testing or saving") {
+            with(it) {
+                val saved = ServiceConfiguration(mapOf("url" to "https://private.example", "password" to KnowledgeSettings.SECRET), setOf("password"))
+                val form = ProviderSettingsForm(setup.copy(configurations = mapOf("second" to saved))).select("second")
+                assertEquals("https://private.example", form.value("url"))
+                assertEquals("", form.value("password"))
+                assertTrue(form.configured("password"))
+                assertEquals("https://private.example", form.testParams(setup.kind).settings!!.options["url"])
+                assertEquals(SecretUpdate.Keep, form.saveParams(setup.kind).secretUpdates["password"])
+                val edited = form.change("url", "https://edited.example").select("first").select("second")
+                assertEquals("https://edited.example", edited.value("url"))
+            }
+        }
+
         test("generic generators and links do not expose saved secrets or resolve references") {
             with(it) {
                 val form = ProviderSettingsForm(setup)

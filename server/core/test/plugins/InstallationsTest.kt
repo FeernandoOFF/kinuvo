@@ -65,7 +65,7 @@ val InstallationsTest by testSuite {
         attempt {
             installations.install(InstallPluginParams(home, secretUpdates = mapOf("token" to SecretUpdate.Replace("a")), approved = all))
             installations.install(InstallPluginParams(work, mapOf("url" to "https://work.example"), mapOf("token" to SecretUpdate.Replace("b")), PluginAccess(secrets = setOf("token"))))
-            installations.configure(ConfigurePluginParams(work, mapOf("url" to "https://office.example"), mapOf("token" to SecretUpdate.Keep)))
+            installations.configure(ConfigurePluginParams(work, mapOf("url" to "https://office.example"), mapOf("token" to SecretUpdate.Replace("b"))))
         }.getOrNull()!!
         assertEquals(mapOf("token" to "a"), installations.installed(home)!!.options)
         assertEquals(InstallationConfig(work, mapOf("url" to "https://office.example", "token" to "b"), PluginAccess(secrets = setOf("token"))), installations.installed(work))
@@ -112,14 +112,14 @@ val InstallationsTest by testSuite {
         // Another admin rotates the token between this request's read and its write.
         val racing = object : InstallationStore by store {
             override fun update(transform: (PluginsConfig) -> PluginsConfig) = store.update { config ->
-                transform(config.copy(installations = config.installations.map { it.copy(options = mapOf("token" to "rotated")) }))
+                transform(config.copy(installations = config.installations.map { it.copy(options = mapOf("token" to "rotated", "url" to "https://a.example")) }))
             }
         }
         val installations = Installations(InProcessPlugins(listOf(Notifying())), racing)
         attempt { installations.configure(ConfigurePluginParams(home, mapOf("url" to "https://a.example"), mapOf("token" to SecretUpdate.Keep))) }.getOrNull()!!
         assertEquals(mapOf("url" to "https://a.example", "token" to "rotated"), installations.installed(home)!!.options)
-        attempt { installations.saveFromService(home, emptyMap(), mapOf("token" to SecretUpdate.Keep)) }.getOrNull()!!
-        assertEquals(mapOf("token" to "rotated"), installations.installed(home)!!.options)
+        attempt { installations.saveFromService(home, mapOf("url" to "https://a.example"), mapOf("token" to SecretUpdate.Keep)) }.getOrNull()!!
+        assertEquals(mapOf("token" to "rotated", "url" to "https://a.example"), installations.installed(home)!!.options)
     }
 
     test("rejects an instance whose provider ID another service already has") {

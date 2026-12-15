@@ -24,25 +24,27 @@ data class ProviderSettingsForm(
     val push: Boolean = saved.push,
     private val drafts: Map<String, Map<String, String>> = emptyMap(),
     private val changes: Map<String, Map<String, SecretUpdate>> = emptyMap(),
+    val configurations: Map<String, ServiceConfiguration> = emptyMap(),
 ) {
-    constructor(setup: ServiceSetup) : this(setup.providers, setup.settings, setup.configuredSecrets)
+    constructor(setup: ServiceSetup) : this(setup.providers, setup.settings, setup.configuredSecrets, configurations = setup.configurations)
     constructor(setup: TasksSetup) : this(setup.providers, ServiceSettings(setup.settings.provider, setup.settings.options), setup.configuredSecrets)
 
     val definition get() = providers.firstOrNull { it.id == provider }
     val editable get() = provider == null || definition?.schema?.supported == true
     val fields get() = definition?.schema?.fields.orEmpty()
+    private val options get() = configurations[provider]?.options ?: saved.options.takeIf { provider == saved.provider }.orEmpty()
 
     fun select(id: String?) = copy(provider = id)
 
     fun value(key: String): String {
         if (fields.none { it.key == key }) return ""
-        return drafts[provider]?.get(key) ?: saved.options[key]?.takeIf { provider == saved.provider && it != KnowledgeSettings.SECRET }
+        return drafts[provider]?.get(key) ?: options[key]?.takeIf { it != KnowledgeSettings.SECRET }
             ?: ""
     }
 
     fun effectiveValue(key: String) = value(key).ifBlank { fields.firstOrNull { it.key == key }?.defaultValue.orEmpty() }
 
-    fun configured(key: String) = provider == saved.provider && key in configuredSecrets
+    fun configured(key: String) = key in (configurations[provider]?.configuredSecrets ?: configuredSecrets.takeIf { provider == saved.provider }.orEmpty())
 
     fun secretUpdate(key: String) = changes[provider]?.get(key) ?: SecretUpdate.Keep
 

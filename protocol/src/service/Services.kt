@@ -27,7 +27,12 @@ data class ServiceSetup(
     val configuredSecrets: Set<String> = emptySet(),
     /** What each plugin provider, by ID, requests and has been approved to reach; allow it with `plugin.approve`. */
     val access: Map<String, ServiceAccess> = emptyMap(),
+    val configurations: Map<String, ServiceConfiguration> = emptyMap(),
 )
+
+/** Each selectable provider's saved installation settings, with secrets masked. */
+@Serializable
+data class ServiceConfiguration(val options: Map<String, String> = emptyMap(), val configuredSecrets: Set<String> = emptySet())
 
 /** What the installation behind a provider requests and what an admin approved. */
 @Serializable
