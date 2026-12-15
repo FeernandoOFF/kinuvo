@@ -68,7 +68,7 @@ val AgentRunTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         val events = AgentRun(home.agent, home.store, model, listOf(tool),
                             profile = ModelProfile.of(ModelTier.Frontier).copy(maxSteps = 1)).run(session.id, "go").toList()
                         assertEquals(2, requests)
-                        if (fails) assertEquals("The work is unfinished; send another message to continue.", assertIs<AgentEvent.RunError>(events.last()).message)
+                        if (fails) assertEquals("failed final answer", assertIs<AgentEvent.RunError>(events.last()).message)
                         else assertIs<AgentEvent.RunFinished>(events.last())
                     }
                 }

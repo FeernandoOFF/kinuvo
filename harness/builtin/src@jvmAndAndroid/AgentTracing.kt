@@ -2,7 +2,15 @@ package kinuvo.harness.builtin
 
 import ai.koog.agents.core.agent.GraphAIAgent
 import ai.koog.agents.features.opentelemetry.feature.OpenTelemetry
+import io.opentelemetry.api.common.AttributeKey
 import io.opentelemetry.api.common.Attributes
+import io.opentelemetry.api.trace.Span
+import io.opentelemetry.api.trace.StatusCode
+import io.opentelemetry.context.Context
+import io.opentelemetry.sdk.resources.Resource
+import io.opentelemetry.sdk.trace.SdkTracerProvider
+import io.opentelemetry.sdk.trace.export.SimpleSpanProcessor
+import java.util.concurrent.TimeUnit
 import io.opentelemetry.kotlin.export.OperationResultCode
 import io.opentelemetry.kotlin.tracing.export.batchSpanProcessor
 import io.opentelemetry.kotlin.tracing.export.SpanProcessor
@@ -65,9 +73,10 @@ class FileTracing(private val traces: Path, private val limit: Int = 4 * 1024 * 
         }
     }
 
-    override fun install(context: GraphAIAgent.FeatureContext, agentId: AgentId, sessionId: SessionId, runId: RunId, kind: RequestKind) {
+    /** The shared file exporter, without payloads, messages, events or links; shutting it down leaves the file open. */
+    private fun privateExporter(): SpanExporter {
         val delegate = exporter()
-        val privateExporter = object : SpanExporter {
+        return object : SpanExporter {
             override fun export(spans: Collection<SpanData>) = delegate.export(spans.map { span ->
                 object : SpanData by span {
                     override fun getAttributes(): Attributes = span.attributes.toBuilder().removeIf { it.key !in traceAttributes }.build()
@@ -79,6 +88,48 @@ class FileTracing(private val traces: Path, private val limit: Int = 4 * 1024 * 
             override fun flush() = delegate.flush()
             override fun shutdown(): CompletableResultCode = CompletableResultCode.ofSuccess()
         }
+    }
+
+    override fun run(agentId: AgentId, sessionId: SessionId, runId: RunId, kind: RequestKind): RunTrace {
+        val resource = Resource.getDefault().merge(Resource.create(Attributes.builder()
+            .put("service.name", "kinuvo").put("service.version", "unknown")
+            .put("kinuvo.agent.id", agentId.value).put("kinuvo.session.id", sessionId.value)
+            .put("kinuvo.run.id", runId.value).put("kinuvo.request.kind", kind.name).build()))
+        val provider = SdkTracerProvider.builder().setResource(resource).addSpanProcessor(SimpleSpanProcessor.create(privateExporter())).build()
+        val tracer = provider.get("kinuvo")
+        return object : RunTrace {
+            override fun start(name: String, parent: TraceSpan?, attributes: Map<String, Any>): TraceSpan {
+                val builder = tracer.spanBuilder(name)
+                val parentSpan = (parent as? OtelSpan)?.span
+                if (parentSpan != null) builder.setParent(Context.root().with(parentSpan)) else builder.setNoParent()
+                return OtelSpan(builder.startSpan()).also { span -> attributes.forEach { (key, value) -> span.set(key, value) } }
+            }
+
+            override fun close() { provider.shutdown().join(10, TimeUnit.SECONDS) }
+        }
+    }
+
+    private class OtelSpan(val span: Span) : TraceSpan {
+        override fun set(key: String, value: Any) {
+            when (value) {
+                is Int -> span.setAttribute(key, value.toLong())
+                is Long -> span.setAttribute(key, value)
+                is List<*> -> span.setAttribute(AttributeKey.stringArrayKey(key), value.map { it.toString() })
+                else -> span.setAttribute(key, value.toString())
+            }
+        }
+
+        override fun end(error: String?) {
+            if (error != null) {
+                span.setAttribute("error.type", error)
+                span.setStatus(StatusCode.ERROR)
+            }
+            span.end()
+        }
+    }
+
+    override fun install(context: GraphAIAgent.FeatureContext, agentId: AgentId, sessionId: SessionId, runId: RunId, kind: RequestKind) {
+        val privateExporter = privateExporter()
         context.install(OpenTelemetry) {
             setServiceInfo("kinuvo", "unknown")
             setVerbose(false)

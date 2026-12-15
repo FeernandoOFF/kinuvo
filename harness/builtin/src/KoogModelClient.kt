@@ -1,5 +1,7 @@
 package kinuvo.harness.builtin
 
+import ai.koog.agents.core.agent.config.MissingToolsConversionStrategy
+import ai.koog.agents.core.agent.config.ToolCallDescriber
 import ai.koog.prompt.Prompt
 import ai.koog.prompt.llm.LLMCapability
 import ai.koog.prompt.llm.LLModel
@@ -12,7 +14,9 @@ import kinuvo.harness.ModelRequest
 import kinuvo.harness.ModelUsage
 import kinuvo.harness.builtin.tools.toDescriptor
 import kinuvo.protocol.model.ModelInfo
+import kinuvo.protocol.tool.ToolNames
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
@@ -30,8 +34,13 @@ class KoogModelClient(private val model: AgentModel, private val list: suspend (
     override fun stream(request: ModelRequest): Flow<ModelEvent> = flow {
         val calls = ToolCallAssembly()
         var ended = false
-        val frames = flow { emitAll(model.executor.executeStreaming(prompt(request), llModel(request.model), request.tools.map { it.toDescriptor() })) }
+        val tools = request.tools.map { it.toDescriptor() }
+        // As Koog's agents do by default: calls and results of tools this request doesn't offer are sent as text, which every provider accepts.
+        val frames = flow { emitAll(model.executor.executeStreaming(missingTools.convertPrompt(prompt(request), tools), llModel(request.model), tools)) }
+        val capture = currentCoroutineContext()[TokenUsageCapture]
         emitAll(frames.transformWhile { frame ->
+            // Raw frames time the first token, e.g. a tool call's first delta, before a complete call is assembled.
+            capture?.recordFrame?.invoke(frame)
             when (frame) {
                 is StreamFrame.TextDelta -> if (frame.text.isNotEmpty()) emit(ModelEvent.TextDelta(frame.text))
                 is StreamFrame.ReasoningDelta -> (frame.summary ?: frame.text)?.let { emit(ModelEvent.ReasoningDelta(it)) }
@@ -60,7 +69,7 @@ class KoogModelClient(private val model: AgentModel, private val list: suspend (
     }
 
     private fun prompt(request: ModelRequest): Prompt {
-        val prompt = SessionMessages(model).prompt(request.instructions, request.history)
+        val prompt = SessionMessages(model, request.tools.any { it.name == ToolNames.GENERATE_IMAGE }).request(request.instructions, request.history)
         val overrides = request.parameters
         if (overrides.temperature == null && overrides.maxOutputTokens == null) return prompt
         val params = prompt.params
@@ -70,6 +79,8 @@ class KoogModelClient(private val model: AgentModel, private val list: suspend (
 
     private fun llModel(id: String): LLModel = if (id == model.model.id) model.model else model.model.copy(id = id)
 }
+
+private val missingTools = MissingToolsConversionStrategy.Missing(ToolCallDescriber.JSON)
 
 /** [list] is the provider's own model list; Koog's discovery isn't implemented by every client. */
 fun AgentModel.modelClient(list: suspend () -> List<ModelInfo> = { listOf(model.info()) }): ModelClient = KoogModelClient(this, list)

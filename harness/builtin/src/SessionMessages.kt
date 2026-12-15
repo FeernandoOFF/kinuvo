@@ -17,14 +17,17 @@ import kinuvo.harness.modelText
 class SessionMessages(private val model: AgentModel, private val imageReferences: Boolean = false) {
     private val entries = mutableListOf<Pair<Message, List<SessionEntry>>>()
 
-    fun prompt(instructions: String, history: List<SessionEntry>): Prompt {
+    fun prompt(instructions: String, history: List<SessionEntry>): Prompt = request(instructions, history.activeHistory())
+
+    /** The prompt for [history] as given, which the caller has already made the model's view of the Session. */
+    fun request(instructions: String, history: List<SessionEntry>): Prompt {
         entries.clear()
         val initial = prompt("kinuvo", model.parameters(instructions)) {
             if (model.instructionsInPrompt && instructions.isNotBlank()) system(instructions)
         }
         val system = initial.messages.map { (it as Message.System).copy(metaInfo = RequestMetaInfo.Empty) }
         system.forEach { entries += it to emptyList() }
-        return initial.withMessages { system + messages(history.activeHistory()) }
+        return initial.withMessages { system + messages(history) }
     }
 
     suspend fun limitedPrompt(instructions: String, history: List<SessionEntry>, limits: ResultLimits, paging: Set<String>): Prompt {
@@ -45,6 +48,29 @@ class SessionMessages(private val model: AgentModel, private val imageReferences
             }
         }
         return original.withMessages { limited }
+    }
+
+    /** [history] with each tool result cut to its Result limit: the latest turn's to the whole budget, older ones to their share. */
+    internal suspend fun limited(history: List<SessionEntry>, limits: ResultLimits, paging: Set<String>): List<ChatItem> {
+        val latest = history.indexOfLast { it is SessionEntry.UserMessage }
+        return history.mapIndexed { index, entry ->
+            if (entry !is SessionEntry.ToolResult || entry.parent != null) ChatItem(entry) else {
+                val budget = if (index < latest) (limits.maxTokens * limits.olderShare).toInt() else limits.maxTokens
+                val text = entry.output.limitResult(budget, entry.name in paging) { value ->
+                    model.estimateTokens?.invoke(prompt("tool-result") { user(value) }, emptyList()) ?: ((value.length + 3) / 4)
+                }
+                ChatItem(if (text == entry.output) entry else entry.copy(output = text), entry)
+            }
+        }
+    }
+
+    /** Whether [entry] becomes any message. */
+    internal fun renders(entry: SessionEntry): Boolean = when (entry) {
+        is SessionEntry.ToolCall -> entry.parent == null
+        is SessionEntry.ToolResult -> entry.parent == null
+        is SessionEntry.Reasoning -> model.replayReasoning && entry.encrypted != null
+        is SessionEntry.Context, is SessionEntry.UserMessage, is SessionEntry.AssistantMessage, is SessionEntry.Activation, is SessionEntry.ToolReport -> true
+        else -> false
     }
 
     fun messages(history: List<SessionEntry>): List<Message> = history.flatMap { entry ->

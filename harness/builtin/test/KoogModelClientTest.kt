@@ -34,6 +34,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlin.time.Instant
@@ -174,6 +175,14 @@ val KoogModelClientTest by testSuite(testConfig = TestConfig.testScope(true)) {
         val provider = FakeProvider { flowOf(StreamFrame.TextDelta("Hel"), StreamFrame.TextDelta("lo"), StreamFrame.TextComplete("Hello"), end("stop", 4, 2)) }
         assertEquals(listOf(ModelEvent.TextDelta("Hel"), ModelEvent.TextDelta("lo"), ModelEvent.Finished(FinishReason.Stop, ModelUsage(4, 2, 6))),
             client(provider).stream(request).toList())
+    }
+
+    test("passes each raw frame to the run's usage capture before the event it becomes") {
+        val seen = mutableListOf<String>()
+        val provider = FakeProvider { flowOf(StreamFrame.ToolCallDelta("call-1", "write", "{\"a\":", 0), StreamFrame.ToolCallDelta(null, null, "1}", 0), end(null)) }
+        val capture = TokenUsageCapture().apply { recordFrame = { seen += "frame:${it::class.simpleName}" } }
+        withContext(capture) { client(provider).stream(request).collect { seen += "event:${it::class.simpleName}" } }
+        assertEquals(listOf("frame:ToolCallDelta", "frame:ToolCallDelta", "frame:End", "event:ToolCall", "event:Finished"), seen)
     }
 
     test("assembles tool calls streamed only in partial deltas") {

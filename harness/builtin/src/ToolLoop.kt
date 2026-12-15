@@ -25,6 +25,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.*
 import kotlin.uuid.Uuid
 import kinuvo.harness.queryWords
+import kinuvo.harness.ModelEvent
+import kinuvo.harness.FinishReason
 
 internal class StreamResponse(private val identity: (String) -> ToolIdentity? = { null }) {
     var messageId: String? = null
@@ -34,10 +36,28 @@ internal class StreamResponse(private val identity: (String) -> ToolIdentity? = 
     val calls get() = entries.filterIsInstance<SessionEntry.ToolCall>()
     var end: StreamFrame.End? = null
         private set
+    var finish: FinishReason? = null
+        private set
+    var visibleOutput = false
+        private set
     var failure: Throwable? = null
-    val success get() = end != null && failure == null
+    val success get() = (end != null || finish != null) && finish != FinishReason.Length && failure == null
 
-    fun reset() { text.clear(); entries.clear(); end = null; failure = null }
+    fun reset() { text.clear(); entries.clear(); end = null; finish = null; visibleOutput = false; failure = null }
+
+    fun event(event: ModelEvent) {
+        when (event) {
+            is ModelEvent.TextDelta -> { text.append(event.text); if (event.text.isNotEmpty()) visibleOutput = true }
+            is ModelEvent.Reasoning -> {
+                entries += SessionEntry.Reasoning(event.text, event.id, event.encrypted, messageId)
+                if (event.text.isNotEmpty()) visibleOutput = true
+            }
+            is ModelEvent.ToolCall -> entries += SessionEntry.ToolCall(ToolCallId(event.id), event.name, event.arguments, identity(event.name))
+            is ModelEvent.Finished -> finish = event.reason
+            is ModelEvent.Failed -> failure = ModelFailure(event.error)
+            is ModelEvent.ReasoningDelta -> if (event.text.isNotEmpty()) visibleOutput = true
+        }
+    }
 
     fun frame(frame: StreamFrame) {
         when (frame) {

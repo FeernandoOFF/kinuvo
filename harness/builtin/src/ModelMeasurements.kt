@@ -1,6 +1,7 @@
 package kinuvo.harness.builtin
 
 import kinuvo.harness.AgentConfig
+import kinuvo.harness.ModelEvent
 import ai.koog.prompt.streaming.StreamFrame
 import ai.koog.prompt.message.Message
 import kinuvo.protocol.usage.RequestKind
@@ -39,6 +40,8 @@ internal class ModelRequests(
 
     fun frame(frame: StreamFrame) { measurement?.frame(frame) }
 
+    fun event(event: ModelEvent) { measurement?.event(event) }
+
     fun metadata(response: Message.Assistant) {
         measurement?.capture?.let {
             it.input = it.input ?: response.metaInfo.inputTokensCount
@@ -65,6 +68,14 @@ internal class ModelMeasurement(private val config: AgentConfig, private val kin
         if (frame is StreamFrame.End) {
             capture.input = capture.input ?: frame.metaInfo.inputTokensCount
             capture.output = capture.output ?: frame.metaInfo.outputTokensCount
+        }
+    }
+
+    fun event(event: ModelEvent) {
+        if (first == null && (event is ModelEvent.TextDelta || event is ModelEvent.ReasoningDelta || event is ModelEvent.ToolCall)) first = start.elapsedNow().inWholeMilliseconds
+        if (event is ModelEvent.Finished) {
+            capture.input = capture.input ?: event.usage?.inputTokens
+            capture.output = capture.output ?: event.usage?.outputTokens
         }
     }
 

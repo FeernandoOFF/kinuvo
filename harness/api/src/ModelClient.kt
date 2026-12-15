@@ -14,7 +14,7 @@ interface ModelClient {
     fun stream(request: ModelRequest): Flow<ModelEvent>
 }
 
-/** One model request: [history] is the conversation as the Session log records it, after [instructions]. */
+/** One model request: [history] is the conversation in Session entries, sent as given after [instructions]; the caller picks it from the log. */
 data class ModelRequest(
     val model: String,
     val instructions: String,
