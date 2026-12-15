@@ -122,6 +122,7 @@ class HttpTransport(
     private var nextView = 0L
     private var generation = 0L
     private var position: StreamPosition? = null
+    private var predecessor: String? = null
     private var families = emptySet<String>()
     private var reset = StreamReset.Initial
     private data class Lifecycle(val active: Boolean = true, val leases: Set<String> = emptySet(), val version: Long = 0, val closed: Boolean = false)
@@ -367,7 +368,7 @@ class HttpTransport(
 
     private suspend fun attempt(onEvent: suspend (ServerEvent) -> Unit, onOpened: suspend (StreamOpening) -> Unit, onDeviceCall: suspend (DeviceCall) -> Unit): StreamEnd {
         val (requests, last, names, previous) = lock.withLock {
-            StreamRequest(views.values.map { it.request }, position, families, stream.value?.stream)
+            StreamRequest(views.values.map { it.request }, position, families, predecessor)
         }
         var lease: TailcatForward? = null
         try {
@@ -384,6 +385,12 @@ class HttpTransport(
                 if (response.status != HttpStatusCode.OK) {
                     val error = response.error()
                     if (error.code == WireErrorCode.ProtocolMismatch) throw ProtocolMismatchException()
+                    if (response.status == HttpStatusCode.Conflict && error.code == WireErrorCode.Conflict) {
+                        (last?.stream ?: previous)?.let { id ->
+                            lock.withLock { position = null; predecessor = null }
+                            releaseStream(id)
+                        }
+                    }
                     return@execute if (response.status.value in listOf(401, 403)) StreamEnd.Closed(error) else StreamEnd.Dropped
                 }
                 readEventStream(response.bodyAsChannel(), idleTimeout, queueCapacity) { event ->
@@ -399,14 +406,14 @@ class HttpTransport(
                                     reset != StreamReset.Initial -> reset
                                     else -> StreamReset.Lost
                                 }
-                                if (!opened.resumed) position = null
+                                if (!opened.resumed) position = StreamPosition(opened.stream, 0)
+                                predecessor = opened.stream
                                 stream.value = opened
                                 connectedStream.value = opened.stream
                                 reset = StreamReset.Initial
                                 StreamOpening(opened, reason, ++generation).also { opening.value = it }
                             }
                             onOpened(notification)
-                            if (!opened.resumed) lock.withLock { position = StreamPosition(opened.stream, 0) }
                         }
                         StreamEvents.Snapshot, StreamEvents.Delta -> {
                             val update = ProtocolJson.decodeFromString(ViewEvent.serializer(), event.data)
@@ -440,8 +447,8 @@ class HttpTransport(
         }
     }
 
-    private suspend fun releaseStream() {
-        val id = stream.value?.stream ?: return
+    private suspend fun releaseStream(id: String? = stream.value?.stream) {
+        if (id == null) return
         val base = if (tailcat == null) baseUrl.trimEnd('/') else tailcat?.currentUrl() ?: return
         withTimeoutOrNull(5.seconds) {
             runCatching { http.post("$base/events/$id/close") { gatewayAuth(baseUrl, credential, browserSession) } }
@@ -474,6 +481,7 @@ class HttpTransport(
             catalog.value = null
             connectedStream.value = null
             position = null
+            predecessor = null
         }
     }
 
