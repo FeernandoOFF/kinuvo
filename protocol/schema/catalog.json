@@ -16196,14 +16196,14 @@
           "shape": {
             "type": "boolean"
           },
-          "optional": false
+          "optional": true
         },
         {
           "name": "activity",
           "shape": {
             "type": "boolean"
           },
-          "optional": false
+          "optional": true
         }
       ]
     },
