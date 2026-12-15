@@ -77,6 +77,7 @@ fun AgentModel.modelClient(list: suspend () -> List<ModelInfo> = { listOf(model.
 private class ToolCallAssembly {
     private class Pending(var id: String? = null, var name: String? = null) {
         val arguments = StringBuilder()
+        var completionName: String? = null
         var sawDelta = false
         var completion: String? = null
     }
@@ -86,14 +87,13 @@ private class ToolCallAssembly {
     private val indices = mutableMapOf<Int, Pending>()
     private var last: Pending? = null
 
-    private fun call(index: Int?, rawId: String?, rawName: String?): Pending {
+    private fun call(index: Int?, rawId: String?): Pending {
         val id = rawId?.takeIf { it.isNotEmpty() }
         val call = id?.let { ids[it] }
             ?: index?.let { indices[it] }?.takeIf { id == null || it.id == null || it.id == id }
             ?: last?.takeIf { index == null && id == null }
             ?: Pending().also { pending += it }
         if (call.id == null) call.id = id
-        if (call.name == null) call.name = rawName?.takeIf { it.isNotEmpty() }
         call.id?.let { ids[it] = call }
         index?.let { indices[it] = call }
         last = call
@@ -101,18 +101,20 @@ private class ToolCallAssembly {
     }
 
     fun delta(frame: StreamFrame.ToolCallDelta) {
-        val call = call(frame.index, frame.id, frame.name)
+        val call = call(frame.index, frame.id)
+        frame.name?.takeIf { it.isNotEmpty() }?.let { call.name = call.name.orEmpty() + it }
         call.sawDelta = true
         frame.content?.let { call.arguments.append(it) }
     }
 
     fun complete(frame: StreamFrame.ToolCallComplete) {
-        val call = call(frame.index, frame.id, frame.name)
+        val call = call(frame.index, frame.id)
+        if (call.completionName == null) call.completionName = frame.name.takeIf { it.isNotEmpty() }
         if (complete(frame.content)) call.completion = frame.content
     }
 
     fun finish(reason: FinishReason): List<ModelEvent.ToolCall> = pending.mapNotNull { call ->
-        val name = call.name ?: return@mapNotNull null
+        val name = call.name ?: call.completionName ?: return@mapNotNull null
         // Deltas span Koog's segment snapshots; {} in a header's snapshot may be synthetic.
         val arguments = if (call.sawDelta) call.arguments.toString().ifEmpty {
             call.completion?.takeUnless { it.trim() == "{}" }

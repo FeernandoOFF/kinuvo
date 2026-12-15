@@ -74,6 +74,8 @@ private val toolCallSequences = buildList {
     fun delta(id: String?, name: String?, args: String?, index: Int? = 0) = StreamFrame.ToolCallDelta(id, name, args, index)
     val echo = ModelEvent.ToolCall("c1", "echo", "{\"value\":1}")
     val time = ModelEvent.ToolCall("c2", "time", "{}")
+    add(ToolCallSequence("split name", listOf(delta("c1", "get_", ""), delta(null, "weather", "{}")),
+        listOf(ModelEvent.ToolCall("c1", "get_weather", "{}")), "tool_calls"))
     for (header in listOf(null, "")) {
         add(ToolCallSequence("truncated header $header", listOf(delta("c1", "echo", header)), emptyList(), "length", FinishReason.Length))
         add(ToolCallSequence("reused index after header $header", listOf(
@@ -122,6 +124,25 @@ private val toolCallSequences = buildList {
 }
 
 val KoogModelClientTest by testSuite(testConfig = TestConfig.testScope(true)) {
+    for ((name, fragments, completion) in listOf(
+        Triple("split name", listOf("get_", "weather"), null),
+        Triple("split name followed by full completion", listOf("get_", "weather"), "get_weather"),
+        Triple("single-fragment name", listOf("get_weather"), null),
+    )) {
+        test("tool names - $name") {
+            val provider = FakeProvider { flow {
+                for ((index, fragment) in fragments.withIndex()) {
+                    emit(StreamFrame.ToolCallDelta(if (index == 0) "c1" else null, fragment,
+                        if (index == fragments.lastIndex) "{}" else "", 0))
+                }
+                if (completion != null) emit(StreamFrame.ToolCallComplete("c1", completion, "{}", 0))
+                emit(end("tool_calls"))
+            } }
+            assertEquals(listOf(ModelEvent.ToolCall("c1", "get_weather", "{}"), ModelEvent.Finished(FinishReason.ToolCalls)),
+                client(provider).stream(request).toList())
+        }
+    }
+
     for (sequence in toolCallSequences) {
         test("Koog builder - ${sequence.name}") {
             var ended = false
