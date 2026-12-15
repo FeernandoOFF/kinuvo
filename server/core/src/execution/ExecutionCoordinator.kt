@@ -174,7 +174,7 @@ class ExecutionCoordinator(
         change(current).also { recovery.save(it); lock.withLock { records[id] = it } }
     }
     private val admissions = mutableMapOf<SessionId, Mutex>()
-    /** Serializes run admission with native session restarts. */
+    /** Serializes run admission with native session restarts and cancellation retries. */
     private suspend fun admission(id: SessionId) = lock.withLock { admissions.getOrPut(id) { Mutex() } }
     /** The generation each Session's handoff prompt went to, until that native session shows it saw it. */
     private val handoffSent = mutableMapOf<SessionId, String>()
@@ -424,6 +424,10 @@ class ExecutionCoordinator(
                         if (handoff != null) lock.withLock { handoffSent[id] = state.generation }
                         val accepted = session.prompt(ExecutionInput(text, attachments, p.action, options = options))
                         if (handoff != null) lock.withLock { clearHandoffSent(id, state.generation) }
+                        // A Stop that came before the harness had this prompt was lost to it, so it is repeated now.
+                        admission(id).withLock {
+                            if (lock.withLock { turn.cancelled && !turn.finishing && turns[id] === turn }) session.cancel()
+                        }
                         if (lock.withLock { states[id] === state }) mutate(id) { current -> current.copy(submissions = current.submissions + (submission to accepted.messageId), acceptedSubmissions = current.acceptedSubmissions + submission,
                             handoff = if (handoff != null) null else current.handoff) }
                     } catch (e: Exception) {

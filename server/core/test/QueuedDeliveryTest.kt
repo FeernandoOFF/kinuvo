@@ -181,6 +181,68 @@ val QueuedDeliveryTest by testSuite(testConfig = TestConfig.testScope(false)) {
             }
         }
 
+        test("a send once the Session shows idle waits out the last run's cleanup and keeps its steering") {
+            with(it) {
+                val cleaning = CompletableDeferred<Unit>()
+                val cleanup = CompletableDeferred<Unit>()
+                observers.register(object : RunObserver {
+                    override suspend fun ended(agent: AgentId, session: SessionId, cancelled: Boolean, error: String?) {
+                        if (cleaning.complete(Unit)) cleanup.await()
+                    }
+                })
+                exercise { native, started, release, runs, session ->
+                    val waiting = CompletableDeferred<Unit>()
+                    runs.awaitingEnd = { waiting.complete(Unit) }
+                    native.send(SendParams(agent, session, "first"))
+                    assertEquals("first", started.receive())
+                    release.send(Unit)
+                    cleaning.await()
+                    assertEquals(SessionStatus.Idle, log.status(session))
+                    val second = async { native.send(SendParams(agent, session, "second")) }
+                    // Released either way, so a send that never waits fails here rather than hanging the run's cleanup.
+                    try { waiting.await() } finally { cleanup.complete(Unit) }
+                    second.await()
+                    assertEquals("second", started.receive())
+                    // The first run's end closed only its own steering, so this one still takes it.
+                    native.send(SendParams(agent, session, "adjust", delivery = SendDelivery.Steer))
+                    release.send(Unit)
+                    runs.join(session)
+                    assertTrue(started.tryReceive().isFailure)
+                    assertEquals(listOf("first", "second", "adjust"), entries(session).filterIsInstance<SessionEntry.UserMessage>().map { m -> m.text })
+                }
+            }
+        }
+
+        test("a send once a stopped run shows idle resumes the inbox after that run's end paused it") {
+            with(it) {
+                val cleaning = CompletableDeferred<Unit>()
+                val cleanup = CompletableDeferred<Unit>()
+                observers.register(object : RunObserver {
+                    override suspend fun ended(agent: AgentId, session: SessionId, cancelled: Boolean, error: String?) {
+                        if (cleaning.complete(Unit)) cleanup.await()
+                    }
+                })
+                exercise { native, started, release, runs, session ->
+                    val waiting = CompletableDeferred<Unit>()
+                    runs.awaitingEnd = { waiting.complete(Unit) }
+                    native.send(SendParams(agent, session, "first"))
+                    assertEquals("first", started.receive())
+                    native.stop(session)
+                    cleaning.await()
+                    assertEquals(SessionStatus.Idle, log.status(session))
+                    val second = async { native.send(SendParams(agent, session, "second")) }
+                    // Released either way, so a send that never waits fails here rather than hanging the run's cleanup.
+                    try { waiting.await() } finally { cleanup.complete(Unit) }
+                    second.await()
+                    assertEquals("second", started.receive())
+                    native.send(SendParams(agent, session, "third", delivery = SendDelivery.Queue))
+                    release.send(Unit)
+                    assertEquals("third", started.receive())
+                    release.send(Unit)
+                }
+            }
+        }
+
         test("a run stopped while it is set up ends without deadlocking its sender") {
             with(it) {
                 opening = CompletableDeferred()

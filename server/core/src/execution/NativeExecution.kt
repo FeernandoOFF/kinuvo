@@ -342,6 +342,8 @@ class NativeExecution(
 
     context(_: Raise<AgentError>, _: Raise<SessionError>)
     private suspend fun send(p: SendParams, requested: List<UiCatalog>?, onEvent: suspend (AgentEvent) -> Unit, runKind: Runs.Kind, unsteered: (suspend () -> Unit)?, steerAllowed: suspend () -> Boolean = { true }): SendResult? {
+        // Outside the lock: the ended run's cleanup takes it.
+        if (p.delivery == SendDelivery.Turn && unsteered == null) p.sessionId?.let { runs.awaitEnded(it) }
         return deliveryLock.withLock {
             receipts.get(p)?.let { receipt ->
                 if (!receipts.matches(receipt, p)) raise(SessionError.Conflict("Submission identity reused with different content"))
