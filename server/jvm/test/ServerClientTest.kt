@@ -7,7 +7,6 @@ import kinuvo.sources.system
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
-
 import kinuvo.testing.harness.TemporaryDirectories
 import app.cash.turbine.ReceiveTurbine
 import app.cash.turbine.testIn
@@ -15,9 +14,7 @@ import app.cash.turbine.turbineScope
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration.Companion.seconds
 import kotlin.test.assertNotNull
-
 import kinuvo.testing.harness.*
-
 import ai.koog.prompt.streaming.StreamFrame
 import kinuvo.client.AuthException
 import kinuvo.client.KinuvoClient
@@ -68,9 +65,9 @@ import kinuvo.server.providers.ModelProviders
 private val systemSources = Sources.system()
 
 private fun KinuvoClient.approvals() =
-    events(Api.Update).mapNotNull { (it.change as? SessionChange.Item)?.event?.approval }
+    events(SessionOperations.Updates).mapNotNull { (it.change as? SessionChange.Item)?.event?.approval }
 
-private fun KinuvoClient.statuses(sessionId: SessionId) = events(Api.SessionChanged).filter { it.id == sessionId }.map { it.status }
+private fun KinuvoClient.statuses(sessionId: SessionId) = events(SessionOperations.SessionChanged).filter { it.id == sessionId }.map { it.status }
 
 private val EVENT_TIMEOUT = 10.seconds
 
@@ -85,7 +82,7 @@ private data class CaughtUp(val firstSeq: Int, val entries: List<SessionEntry>, 
 private suspend fun KinuvoClient.catchUp(sessionId: SessionId, after: Int? = 0, limit: Int = 100): CaughtUp {
     lateinit var snapshot: SessionSnapshot
     turbineScope {
-        val changes = events(Api.Update).filter { it.sessionId == sessionId }.map { it.change }.testIn(this, EVENT_TIMEOUT)
+        val changes = events(SessionOperations.Updates).filter { it.sessionId == sessionId }.map { it.change }.testIn(this, EVENT_TIMEOUT)
         call(SessionOperations.Subscribe, SubscribeParams(AgentId("default"), sessionId, after, limit))
         snapshot = (changes.awaitUntil { it is SessionChange.Snapshot }.last() as SessionChange.Snapshot).snapshot
         changes.cancel()
@@ -187,7 +184,7 @@ val ServerClientTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         assertTrue(devices.all { it.connected })
                         assertTrue(devices.all { it.lastSeen != null })
 
-                        val changed = async(start = CoroutineStart.UNDISPATCHED) { phone.events(Api.DevicesChanged).first() }
+                        val changed = async(start = CoroutineStart.UNDISPATCHED) { phone.events(DeviceOperations.DevicesChanged).first() }
                         phone.call(DeviceOperations.Revoke, DeviceRef(devices.single { it.name == "laptop" }.id))
                         changed.await()
                         assertEquals(listOf("phone"), server.auth.devices().map { it.name })
@@ -218,13 +215,13 @@ val ServerClientTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         val heartbeat = client.call(RoutineOperations.List, AgentRef(AgentId("default"))).single()
                         assertEquals("America/New_York", heartbeat.timeZone)
 
-                        val changed = async(start = CoroutineStart.UNDISPATCHED) { client.events(Api.RoutinesChanged).first() }
+                        val changed = async(start = CoroutineStart.UNDISPATCHED) { client.events(RoutineOperations.RoutinesChanged).first() }
                         val updated = client.call(RoutineOperations.Update, UpdateRoutineParams(AgentId("default"), heartbeat.id, RoutineSpec(approvals = RoutineApprovals.Auto)))
                         assertEquals(RoutineApprovals.Auto, updated.approvals)
                         assertEquals(updated, changed.await().routines.single())
 
                         val routine = server.harness.routines.create(server.harness.store.agents().single(), "Greet", "Say hello", kinuvo.protocol.routine.Trigger.Every(60))
-                        val ran = async(start = CoroutineStart.UNDISPATCHED) { client.events(Api.RoutineRan).first() }
+                        val ran = async(start = CoroutineStart.UNDISPATCHED) { client.events(RoutineOperations.RoutineRan).first() }
                         client.call(RoutineOperations.Run, RoutineParams(AgentId("default"), routine.id))
                         val result = ran.await()
                         assertEquals(RunStatus.Ok, result.status)
@@ -289,7 +286,7 @@ val ServerClientTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         val client = KinuvoClient("http://127.0.0.1:$port", "cli", token = server.auth.sessionToken(), timeZone = "UTC")
                         client.connect()
 
-                        val agentsChanged = async(start = CoroutineStart.UNDISPATCHED) { client.events(Api.AgentsChanged).first() }
+                        val agentsChanged = async(start = CoroutineStart.UNDISPATCHED) { client.events(AgentOperations.AgentsChanged).first() }
                         assertEquals(AgentInfo(AgentId("work"), "Work", "none"), client.call(AgentOperations.Create, CreateAgentParams(AgentId("work"), name = "Work", cloneFrom = AgentId("default"))))
                         assertEquals(listOf("default", "work"), agentsChanged.await().map { it.id.value })
                         val details = client.call(AgentOperations.Update, UpdateAgentParams(AgentId("work"), model = "gpt-x", tools = listOf("memory"), soul = "Be brief.", avatar = "Lilac Cloud", userNotes = "Name: Alex\nOccupation: Designer"))
@@ -301,7 +298,7 @@ val ServerClientTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         assertEquals("This Server can't run a shell on 'moon'", assertFailsWith<KinuvoException.InvalidParams> { client.call(AgentOperations.Update, UpdateAgentParams(AgentId("work"), exec = "moon")) }.message)
                         assertFailsWith<KinuvoException.InvalidParams> { client.call(AgentOperations.Create, CreateAgentParams(AgentId("Not Valid"))) }
                         assertEquals("Agent 'work' already exists", assertFailsWith<KinuvoException.Conflict> { client.call(AgentOperations.Create, CreateAgentParams(AgentId("work"))) }.message)
-                        val renamed = async(start = CoroutineStart.UNDISPATCHED) { client.events(Api.AgentsChanged).first() }
+                        val renamed = async(start = CoroutineStart.UNDISPATCHED) { client.events(AgentOperations.AgentsChanged).first() }
                         client.call(AgentOperations.Update, UpdateAgentParams(AgentId("work"), name = "Office"))
                         assertEquals("Office", renamed.await().first { it.id.value == "work" }.name)
 
@@ -368,7 +365,7 @@ val ServerClientTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         lateinit var sent: SendResult
                         lateinit var changes: List<SessionChange>
                         turbineScope {
-                            val streamed = client.events(Api.Update).map { it.change }.testIn(this, EVENT_TIMEOUT)
+                            val streamed = client.events(SessionOperations.Updates).map { it.change }.testIn(this, EVENT_TIMEOUT)
                             val statuses = client.statuses(sessionId).testIn(this, EVENT_TIMEOUT)
                             val approvalRequest = client.approvals().testIn(this, EVENT_TIMEOUT)
                             val result = client.call(ChatOperations.Send, SendParams(AgentId("default"), sessionId, "make a skill"))
@@ -498,17 +495,17 @@ val ServerClientTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     withTimeout(30_000) {
                         val phone = KinuvoClient(url, "phone", token = server.auth.sessionToken()).also { it.connect() }
                         val desktop = KinuvoClient(url, "desktop", token = server.auth.sessionToken()).also { it.connect() }
-                        val created = async(start = CoroutineStart.UNDISPATCHED) { phone.events(Api.SessionChanged).first() }
+                        val created = async(start = CoroutineStart.UNDISPATCHED) { phone.events(SessionOperations.SessionChanged).first() }
                         val sessionId = desktop.newSession()
                         assertEquals(sessionId, created.await().id)
 
-                        val phoneUpdates = async(start = CoroutineStart.UNDISPATCHED) { phone.events(Api.Update).first() }
+                        val phoneUpdates = async(start = CoroutineStart.UNDISPATCHED) { phone.events(SessionOperations.Updates).first() }
                         phone.catchUp(sessionId)
                         phone.call(SessionOperations.Unsubscribe, UnsubscribeParams(sessionId))
-                        val phoneUpdatesAfter = async(start = CoroutineStart.UNDISPATCHED) { withTimeoutOrNull(1_000) { phone.events(Api.Update).first() } }
+                        val phoneUpdatesAfter = async(start = CoroutineStart.UNDISPATCHED) { withTimeoutOrNull(1_000) { phone.events(SessionOperations.Updates).first() } }
                         desktop.catchUp(sessionId)
                         val seen = async(start = CoroutineStart.UNDISPATCHED) {
-                            desktop.events(Api.Update).mapNotNull { (it.change as? SessionChange.Entry)?.entry as? SessionEntry.UserMessage }.first()
+                            desktop.events(SessionOperations.Updates).mapNotNull { (it.change as? SessionChange.Entry)?.entry as? SessionEntry.UserMessage }.first()
                         }
                         desktop.call(ChatOperations.Send, SendParams(AgentId("default"), sessionId, "hello"))
                         val message = seen.await()

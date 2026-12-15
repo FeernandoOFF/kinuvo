@@ -6,11 +6,9 @@ import kinuvo.sources.Sources
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
-
 import kinuvo.harness.Agent
 import kinuvo.harness.AgentDoc
 import kinuvo.harness.acp.AcpExecutionFactory
-import kinuvo.protocol.Api
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.agent.AgentRef
 import kinuvo.protocol.agent.UpdateAgentParams

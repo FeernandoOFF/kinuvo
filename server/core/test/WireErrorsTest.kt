@@ -341,7 +341,7 @@ val WireErrorsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val missing = ask(AgentOperations.Get, AgentRef(AgentId("nobody"))).error
                     assertEquals(WireError(WireErrorCode.NotFound, "No agent 'nobody'"), missing)
                     assertNull(missing?.reason)
-                    assertEquals(WireError(WireErrorCode.NotFound, "Unknown method nope"), ask(Method("nope", Unit.serializer(), Unit.serializer()), Unit).error)
+                    assertEquals(WireError(WireErrorCode.NotFound, "Unknown method nope"), ask(RawRequest("nope", Unit.serializer(), Unit.serializer()), Unit).error)
                 }
             }
         }
@@ -350,7 +350,7 @@ val WireErrorsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             with(it) {
                 val management = WireError(WireErrorCode.Forbidden, MANAGEMENT_REQUIRED, buildJsonObject { put("reason", WireErrorReason.Management) })
                 val restricted = WireError(WireErrorCode.Forbidden, "Execution link does not allow this operation")
-                val nope = Method("nope", Unit.serializer(), Unit.serializer())
+                val nope = RawRequest("nope", Unit.serializer(), Unit.serializer())
                 fun unknown(method: RequestType<*, *>) = WireError(WireErrorCode.NotFound, "Unknown method ${method.name}")
                 val presence = PresenceParams(active = true)
                 val remote = RemoteExecutionCall()
@@ -712,7 +712,7 @@ val WireErrorsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         put("scheme", buildJsonObject { put("nested", SENTINEL) })
                         put("token", SENTINEL)
                     }
-                    val response = ask(Method(SecretOperations.Connect.name, JsonObject.serializer(), Unit.serializer()), malformed)
+                    val response = ask(RawRequest(SecretOperations.Connect.name, JsonObject.serializer(), Unit.serializer()), malformed)
                     assertEquals(WireErrorCode.InvalidParams, response.error?.code)
                     assertEquals("Invalid params for secrets.connect", response.error?.message)
                     assertFalse(SENTINEL in response.toString())
@@ -882,7 +882,7 @@ val WireErrorsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         val trace = assertNotNull((error.data as? JsonObject)?.get("traceId")?.jsonPrimitive?.content)
                         assertEquals("The Server failed (trace $trace)", error.message)
                     }
-                    assertEquals(WireErrorCode.InvalidParams, ask(Method(Probes.Find.name, Int.serializer(), Unit.serializer()), 1).error?.code)
+                    assertEquals(WireErrorCode.InvalidParams, ask(RawRequest(Probes.Find.name, Int.serializer(), Unit.serializer()), 1).error?.code)
                     assertEquals(6, ran)
                 }
             }

@@ -1,8 +1,8 @@
 package kinuvo.client
 
+import kinuvo.protocol.operation.Event
 import kinuvo.sources.Sources
 import kinuvo.sources.system
-
 import kotlin.time.Duration
 import kotlin.random.Random
 import kotlin.time.Duration.Companion.minutes
@@ -164,7 +164,7 @@ class KinuvoClient(
 
     private suspend fun sendPresence() = presence.withLock { if (deviceCaller) dispatchRequest(DeviceOperations.Presence, PresenceParams(foreground.value, viewing.value.takeIf { foreground.value })) }
 
-    fun <T> events(type: EventStream<T>): Flow<T> =
+    fun <T> events(type: Event<T>): Flow<T> =
         _events.filter { it.event == type.name }.map { ProtocolJson.decodeFromJsonElement(type.payload, it.payload) }
 
     fun acquireConnectionLease(): ConnectionLease = transport.acquireConnectionLease()
@@ -184,19 +184,18 @@ class KinuvoClient(
         loop?.cancelAndJoin()
     }
 
-    private suspend fun <P, R> dispatchRequest(method: RequestType<P, R>, params: P): R =
-        if (method == Api.Connect) exchange(method, params) else {
-            check(registerDeviceTools || method != DeviceOperations.Tools) { "This client does not register Device tools" }
-            val connected = ready ?: throw DisconnectedException()
-            val instance = transport.stream.value?.stream
-            connected.await()
-            suspend fun send(): R {
-                if (ready !== connected || transport.connectedStream.value == null ||
-                        instance != null && instance != transport.connectedStream.value) throw DisconnectedException()
-                return exchange(method, params)
-            }
-            if (method == VoiceOperations.Cancel) send() else slots.withPermit { send() }
+    private suspend fun <P, R> dispatchRequest(method: RequestType<P, R>, params: P): R {
+        check(registerDeviceTools || method != DeviceOperations.Tools) { "This client does not register Device tools" }
+        val connected = ready ?: throw DisconnectedException()
+        val instance = transport.stream.value?.stream
+        connected.await()
+        suspend fun send(): R {
+            if (ready !== connected || transport.connectedStream.value == null ||
+                    instance != null && instance != transport.connectedStream.value) throw DisconnectedException()
+            return exchange(method, params)
         }
+        return if (method == VoiceOperations.Cancel) send() else slots.withPermit { send() }
+    }
 
     private suspend fun <P, R> exchange(method: RequestType<P, R>, params: P): R = transport.call(method, params)
 

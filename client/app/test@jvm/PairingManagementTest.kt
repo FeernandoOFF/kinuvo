@@ -3,16 +3,13 @@
 package kinuvo.app
 
 import kinuvo.app.PairingManagementTestFixture.DeviceConnection
-
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
-
 import kinuvo.app.agent.*
 import kinuvo.app.connection.*
 import kinuvo.app.device.*
 import kinuvo.app.navigation.Route
-
 import androidx.lifecycle.ViewModelStore
 import kinuvo.client.KinuvoClient
 import kinuvo.protocol.*
@@ -69,7 +66,7 @@ private class PairingManagementTestFixture {
 
         override suspend fun handle(request: ScriptRequest) {
             when (request.method) {
-                Api.Connect.name -> respond(request, Api.Connect, ConnectResult("token", "test", capabilities = ServerCapabilities("test"), management = management))
+                ConnectionOperations.Connect.name -> respond(request, ConnectionOperations.Connect, ConnectResult("token", "test", capabilities = ServerCapabilities("test"), management = management))
                 DeviceOperations.Presence.name -> respond(request, DeviceOperations.Presence, Unit)
                 DeviceOperations.Paired.name -> {
                     listed.complete(Unit)

@@ -6,7 +6,6 @@ import kinuvo.protocol.device.DeviceOperations
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
-
 import androidx.lifecycle.ViewModelStore
 import kinuvo.app.artifacts.*
 import kinuvo.app.connection.*
@@ -79,7 +78,7 @@ val ArtifactsViewModelTest by testSuite(testConfig = TestConfig.testScope(false)
                 assertFalse(vm.state.value.stale)
 
                 info = info.copy(updated = 2); content = "<p>agent</p>"
-                frames.send(ServerEvent(Api.ArtifactChanged.name, ProtocolJson.encodeToJsonElement(ArtifactChange("a1", info))))
+                frames.send(ServerEvent(ArtifactOperations.ArtifactChanged.name, ProtocolJson.encodeToJsonElement(ArtifactChange("a1", info))))
                 runCurrent()
                 assertEquals("<p>mine</p>", vm.state.value.draft?.text)
                 assertTrue(vm.state.value.stale)

@@ -7,8 +7,6 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kinuvo.protocol.*
 import kinuvo.protocol.operation.Unary
 import kotlinx.coroutines.CancellationException
-import kotlinx.serialization.ExperimentalSerializationApi
-import kotlinx.serialization.MissingFieldException
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlin.uuid.Uuid
@@ -16,22 +14,6 @@ import kotlin.uuid.Uuid
 const val MAX_PAGE = 200
 
 private val log = KotlinLogging.logger("kinuvo.server.rpc")
-
-/** Decodes [r]'s params for [method] and encodes what [block] returns; a raised [ServerError] or a failure becomes an error response. */
-@OptIn(ExperimentalSerializationApi::class)
-suspend fun <P, R> respond(r: Frame.Request, method: Method<P, R>, block: suspend context(Raise<ServerError>) (P) -> R): Frame.Response =
-    try {
-        val params = ProtocolJson.decodeFromJsonElement(method.params, r.params)
-        either { block(params) }.fold(
-            { r.failure(it) },
-            { Frame.Response(r.id, ok = true, payload = ProtocolJson.encodeToJsonElement(method.result, it)) },
-        )
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        val mismatch = method == Api.Connect && e is MissingFieldException && "protocolVersion" in e.missingFields
-        Frame.Response(r.id, ok = false, error = if (mismatch) ConnectError.ProtocolMismatch.toWireError() else e.toWireError())
-    }
 
 /**
  * Answers [r] with [operation], one phase at a time: params that don't decode are `invalid_params`, and an [E] is sent by

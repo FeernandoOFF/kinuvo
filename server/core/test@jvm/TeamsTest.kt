@@ -4,9 +4,7 @@ import kinuvo.protocol.agent.AgentOperations
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
-
 import kinuvo.client.KinuvoException
-import kinuvo.protocol.Api
 import kinuvo.protocol.agent.AgentRef
 import kinuvo.protocol.WireErrorReason
 import kinuvo.protocol.agent.AgentId

@@ -1,9 +1,9 @@
 package kinuvo.server
 
+import kinuvo.protocol.connection.ConnectionOperations
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
 import de.infix.testBalloon.framework.core.testSuite
-import kinuvo.protocol.Api
 import kinuvo.protocol.Frame
 import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.connection.ConnectParams
@@ -50,7 +50,7 @@ private class Link(val name: String, val status: DeviceToolStatus) {
     }
 
     suspend fun connect(tools: Set<DeviceToolKind>) {
-        requests.send(Frame.Request("connect-$name", Api.Connect.name, ProtocolJson.encodeToJsonElement(ConnectParams.serializer(), ConnectParams("phone", token = "token", deviceTools = tools))))
+        requests.send(Frame.Request("connect-$name", ConnectionOperations.Connect.name, ProtocolJson.encodeToJsonElement(ConnectParams.serializer(), ConnectParams("phone", token = "token", deviceTools = tools))))
         val answer = sent.receiveAsFlow().first { it is Frame.Response && it.id == "connect-$name" } as Frame.Response
         assertTrue(answer.ok)
     }

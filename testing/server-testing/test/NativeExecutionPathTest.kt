@@ -6,7 +6,6 @@ import de.infix.testBalloon.framework.core.testSuite
 import kinuvo.protocol.routine.RoutineOperations
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
-
 import app.cash.turbine.ReceiveTurbine
 import app.cash.turbine.test
 import kinuvo.client.KinuvoClient
@@ -14,7 +13,6 @@ import kinuvo.harness.AgentDoc
 import kinuvo.harness.RunKind
 import kinuvo.testing.harness.awaitCondition
 import kinuvo.protocol.agent.AgentRef
-import kinuvo.protocol.Api
 import kinuvo.protocol.approval.ApprovalDecision
 import kinuvo.protocol.session.SubscribeParams
 import kinuvo.protocol.session.HistoryParams
@@ -50,7 +48,7 @@ private class NativeExecutionPathTestFixture {
     val deploy = FakeTool("deploy", Risk.High, reason = "Pushes to production") { "deployed" }
 
     fun KinuvoClient.entries(sessionId: SessionId) =
-        events(Api.Update).filter { it.sessionId == sessionId }.mapNotNull { (it.change as? SessionChange.Entry)?.entry }
+        events(SessionOperations.Updates).filter { it.sessionId == sessionId }.mapNotNull { (it.change as? SessionChange.Entry)?.entry }
 
     suspend inline fun <reified E : SessionEntry> ReceiveTurbine<SessionEntry>.awaitEntry(): E {
         while (true) (awaitItem() as? E)?.let { return it }
@@ -70,7 +68,7 @@ val NativeExecutionPathTest by testSuite(testConfig = TestConfig.testScope(false
                 server.use {
                     withContext(Dispatchers.Default) {
                         val client = server.client().also { it.connect() }
-                        val approvals = client.events(Api.Update).mapNotNull { (it.change as? SessionChange.Item)?.event?.approval }
+                        val approvals = client.events(SessionOperations.Updates).mapNotNull { (it.change as? SessionChange.Item)?.event?.approval }
                         approvals.test {
                             client.call(SessionOperations.Subscribe, SubscribeParams(AgentId("work"), session.id))
                             client.call(ChatOperations.Send, SendParams(AgentId("work"), session.id, "please deploy"))
@@ -108,7 +106,7 @@ val NativeExecutionPathTest by testSuite(testConfig = TestConfig.testScope(false
                     withContext(Dispatchers.Default) {
                         val client = server.client().also { it.connect() }
                         val routine = client.call(RoutineOperations.List, AgentRef(AgentId("work"))).single { it.name == "Brief" }
-                        val ran = async(start = CoroutineStart.UNDISPATCHED) { client.events(Api.RoutineRan).first() }
+                        val ran = async(start = CoroutineStart.UNDISPATCHED) { client.events(RoutineOperations.RoutineRan).first() }
                         client.call(RoutineOperations.Run, RoutineParams(AgentId("work"), routine.id))
                         val result = ran.await()
                         assertEquals(RunStatus.Ok, result.status)

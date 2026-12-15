@@ -19,6 +19,7 @@ import kinuvo.protocol.browser.BrowserError
 import kinuvo.protocol.browser.BrowserOperations
 import kinuvo.protocol.computer.ComputerError
 import kinuvo.protocol.computer.ComputerOperations
+import kinuvo.protocol.connection.ConnectionOperations
 import kinuvo.protocol.device.DeviceError
 import kinuvo.protocol.device.DeviceOperations
 import kinuvo.protocol.secret.SecretError
@@ -79,6 +80,37 @@ val CatalogTest by testSuite {
             assertTrue(it.errors.name.isNotBlank() && it.errors.descriptor.codes.isNotEmpty(), "${it.name} declares no error codes")
             assertTrue(it.since in 1..ProtocolVersion.Current, "${it.name} since ${it.since}")
         }
+    }
+
+    test("the legacy handshake is runtime-only and absent from the advertised catalog") {
+        assertTrue(ConnectionOperations.Connect !in Catalog.operations)
+        assertEquals("connect", ConnectionOperations.Connect.name)
+        assertEquals(Retry.Never, ConnectionOperations.Connect.retry)
+        assertEquals(emptySet(), ConnectionOperations.Connect.capabilities)
+    }
+
+    test("every event is declared once, by one family") {
+        val names = Catalog.events.map { it.name }
+        assertEquals(emptyList(), names.groupBy { it }.filterValues { it.size > 1 }.keys.toList())
+        assertEquals(
+            setOf(
+                "agents.changed", "session.update", "session.changed", "usage", "providers.changed", "routines.changed", "routine.ran", "knowledge.changed",
+                "artifact.changed", "artifact.state", "task.changed", "devices.changed", "computer.frame", "computers.changed", "workflows.changed", "workflows.runChanged",
+                "teams.changed", "screens.changed", "screens.frame", "screens.status", "browser.changed", "capabilities.changed", "execution.catalog.changed", "voice.call.update",
+            ),
+            names.toSet(),
+        )
+        assertEquals(names.size, Catalog.families.sumOf { it.events.size })
+    }
+
+    test("events reach Devices, and only the management events reach management access alone") {
+        val management = Catalog.events.filter { Capability.Management in it.capabilities }.map { it.name }.toSet()
+        assertEquals(
+            setOf("execution.catalog.changed", "screens.changed", "screens.frame", "screens.status", "browser.changed", "computers.changed", "computer.frame"),
+            management,
+        )
+        Catalog.events.filter { it.name !in management }.forEach { assertEquals(setOf(Capability.Device), it.capabilities, it.name) }
+        Catalog.events.forEach { assertTrue(Capability.Link !in it.capabilities, "${it.name} is never sent over an execution link") }
     }
 
     test("commands declare retry semantics and queries don't") {

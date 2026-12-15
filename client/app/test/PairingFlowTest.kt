@@ -2,14 +2,13 @@
 
 package kinuvo.app
 
+import kinuvo.protocol.connection.ConnectionOperations
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
-
 import kinuvo.app.connection.*
 import kinuvo.app.device.*
 import kinuvo.app.navigation.*
-
 import androidx.lifecycle.ViewModelStore
 import kinuvo.protocol.device.Links
 import kinuvo.protocol.device.PairLink
@@ -119,7 +118,7 @@ val PairingFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     override suspend fun handle(request: ScriptRequest) {
                         methods += request.method
                         val payload = when (request.method) {
-                            Api.Connect.name -> ProtocolJson.encodeToJsonElement(Api.Connect.result, ConnectResult("token", "Server", capabilities = ServerCapabilities("server"), management = true))
+                            ConnectionOperations.Connect.name -> ProtocolJson.encodeToJsonElement(ConnectionOperations.Connect.result, ConnectResult("token", "Server", capabilities = ServerCapabilities("server"), management = true))
                             DeviceOperations.Paired.name -> ProtocolJson.encodeToJsonElement(DeviceOperations.Paired.result, listOf(PairedDeviceInfo("device", "test", "now", current = true)))
                             else -> ProtocolJson.encodeToJsonElement(DeviceOperations.Revoke.result, Unit)
                         }
@@ -150,9 +149,9 @@ val PairingFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val frames = Channel<ServerEvent>(Channel.UNLIMITED)
                 val wire = object : ScriptRuntime(frames) {
                     override suspend fun handle(request: ScriptRequest) {
-                        val payload = if (request.method == Api.Connect.name) {
-                            connects.send(ProtocolJson.decodeFromJsonElement(Api.Connect.params, request.params))
-                            ProtocolJson.encodeToJsonElement(Api.Connect.result, ConnectResult("device-token", "Server", capabilities = ServerCapabilities("server"), management = false))
+                        val payload = if (request.method == ConnectionOperations.Connect.name) {
+                            connects.send(ProtocolJson.decodeFromJsonElement(ConnectionOperations.Connect.params, request.params))
+                            ProtocolJson.encodeToJsonElement(ConnectionOperations.Connect.result, ConnectResult("device-token", "Server", capabilities = ServerCapabilities("server"), management = false))
                         } else ProtocolJson.encodeToJsonElement(DeviceOperations.Revoke.result, Unit)
                         request.complete(Outcome.Ok(payload))
                     }
@@ -227,9 +226,9 @@ val PairingFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val servers = Servers(prefs, credentials = prefs.credentials, sdkTransport = { url ->
                     val wire = object : ScriptRuntime() {
                         override suspend fun handle(request: ScriptRequest) {
-                            val payload = if (request.method == Api.Connect.name) {
-                                connects.send(ProtocolJson.decodeFromJsonElement(Api.Connect.params, request.params))
-                                ProtocolJson.encodeToJsonElement(Api.Connect.result, ConnectResult("fresh-token", "Server", capabilities = ServerCapabilities(if (url == "tailcat:retained") "retained" else "paired"), management = false))
+                            val payload = if (request.method == ConnectionOperations.Connect.name) {
+                                connects.send(ProtocolJson.decodeFromJsonElement(ConnectionOperations.Connect.params, request.params))
+                                ProtocolJson.encodeToJsonElement(ConnectionOperations.Connect.result, ConnectResult("fresh-token", "Server", capabilities = ServerCapabilities(if (url == "tailcat:retained") "retained" else "paired"), management = false))
                             } else ProtocolJson.encodeToJsonElement(DeviceOperations.Revoke.result, Unit)
                             request.complete(Outcome.Ok(payload))
                         }

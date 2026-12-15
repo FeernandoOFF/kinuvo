@@ -25,7 +25,7 @@ class DevicesRepository(internal val connection: ConnectedServer) : ServerBound 
                 catch (e: CancellationException) { throw e }
                 catch (e: Exception) { state.value = state.value.copy(error = e.userMessage) }
             }
-            launch { client.events(Api.DevicesChanged).collect { load() } }
+            launch { client.events(DeviceOperations.DevicesChanged).collect { load() } }
             client.refreshes {
                 if (client.lastConnect?.capabilities?.supports(ServerFeature.Pairing) == true) load()
             }

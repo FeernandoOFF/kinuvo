@@ -3,6 +3,7 @@
 
 package kinuvo.gateways.http
 
+import kinuvo.protocol.agent.AgentOperations
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
 import de.infix.testBalloon.framework.core.testSuite
@@ -40,7 +41,6 @@ import kinuvo.protocol.computer.ComputerResult
 import kinuvo.protocol.device.DeviceToolStatus
 import kinuvo.client.KinuvoException
 import kinuvo.client.StreamEnd
-import kinuvo.protocol.Api
 import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.RequestType
 import kinuvo.protocol.WireError
@@ -145,7 +145,7 @@ val GatewayDevicesTest by testSuite(testConfig = TestConfig.testScope(false)) {
             within { source.connect() }
             val ref = ScreenRef("computer", server.auth.devices().single { it.name == "source" }.id)
             val viewer = transport(token)
-            val observer = stream(token, Api.DevicesChanged.name)
+            val observer = stream(token, DeviceOperations.DevicesChanged.name)
             val independent = observer.opened().stream
             val openings = Channel<Pair<StreamOpening, List<ScreenSubscription>>>(Channel.UNLIMITED)
             val frames = Channel<ScreenFrame>(Channel.UNLIMITED)
@@ -157,7 +157,7 @@ val GatewayDevicesTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     viewer.call(ScreenOperations.Control, ScreenControlRequest(ref, screen.control.generation, take = true))
                     openings.send(opening to watches)
                 }, onEvent = { event ->
-                    if (event.name == Api.ScreenFrame.name) frames.send(ProtocolJson.decodeFromJsonElement(ScreenFrame.serializer(), event.payload))
+                    if (event.name == ScreenOperations.ScreenFrame.name) frames.send(ProtocolJson.decodeFromJsonElement(ScreenFrame.serializer(), event.payload))
                 })
             }
             try {
@@ -202,7 +202,7 @@ val GatewayDevicesTest by testSuite(testConfig = TestConfig.testScope(false)) {
             assertEquals(HttpStatusCode.Conflict, invalidResume.status, "an invalid replay cursor cannot retire an attached stream either")
             assertEquals(null, presence(a, old, true, null), "another instance cannot replace an attached stream")
             assertTrue(original.job.isActive)
-            val watcher = stream(b, Api.DevicesChanged.name)
+            val watcher = stream(b, DeviceOperations.DevicesChanged.name)
             watcher.opened()
             original.job.cancelAndJoin()
             until(watcher) { !paired(b).single { it.name == "a" }.connected }
@@ -263,7 +263,7 @@ val GatewayDevicesTest by testSuite(testConfig = TestConfig.testScope(false)) {
             val manager = server.pairDevice("manager")
             val phone = server.pairDevice("phone")
             val session = transport(manager).call(SessionOperations.Create, AgentRef(Default)).id
-            val watcher = stream(manager, Api.DevicesChanged.name)
+            val watcher = stream(manager, DeviceOperations.DevicesChanged.name)
             watcher.opened()
             suspend fun phoneConnected() = paired(manager).single { it.name == "phone" }.connected
             suspend fun viewed() = server.harness.log.viewed(session)
@@ -295,7 +295,7 @@ val GatewayDevicesTest by testSuite(testConfig = TestConfig.testScope(false)) {
         gateway(StreamLimits(heartbeat = 100.milliseconds)) {
             val manager = server.pairDevice("manager")
             val phone = server.pairDevice("phone")
-            val watcher = stream(manager, Api.DevicesChanged.name)
+            val watcher = stream(manager, DeviceOperations.DevicesChanged.name)
             watcher.opened()
             val phoneStream = stream(phone)
             val id = phoneStream.opened().stream
@@ -312,36 +312,36 @@ val GatewayDevicesTest by testSuite(testConfig = TestConfig.testScope(false)) {
         gateway {
             val manager = server.pairDevice("manager")
             val phone = server.pairDevice("phone")
-            val events = stream(manager, Api.SessionChanged.name)
+            val events = stream(manager, SessionOperations.SessionChanged.name)
             events.opened()
             transport(phone).call(DeviceOperations.Tools, DeviceToolsParams(setOf(DeviceToolKind.Sleep)))
             transport(manager).call(SessionOperations.Create, AgentRef(Default))
             // device.tools announced devices.changed first; the stream didn't ask for it.
-            assertEquals(Api.SessionChanged.name, events.event().name)
+            assertEquals(SessionOperations.SessionChanged.name, events.event().name)
         }
     }
 
     test("a dropped connection replays the events it missed, and another set of families starts over") {
         gateway(StreamLimits(heartbeat = 100.milliseconds)) {
             val manager = server.pairDevice("manager")
-            val watcher = stream(server.pairDevice("observer"), Api.DevicesChanged.name)
+            val watcher = stream(server.pairDevice("observer"), DeviceOperations.DevicesChanged.name)
             watcher.opened()
-            val first = stream(manager, Api.SessionChanged.name)
+            val first = stream(manager, SessionOperations.SessionChanged.name)
             val opened = first.opened()
             first.job.cancelAndJoin()
             until(watcher) { !paired(manager).single { it.current }.connected }
             transport(manager).call(SessionOperations.Create, AgentRef(Default))
             within { gateway.streams[opened.stream]!!.sequence.first { it >= 1 } }
 
-            val resumed = stream(manager, Api.SessionChanged.name, last = "${opened.stream}:0")
+            val resumed = stream(manager, SessionOperations.SessionChanged.name, last = "${opened.stream}:0")
             assertEquals(opened.copy(resumed = true), resumed.opened())
             val replayed = resumed.next(StreamEvents.Event)
             assertEquals("${opened.stream}:1", replayed.id)
-            assertEquals(Api.SessionChanged.name, ProtocolJson.decodeFromString(ServerEvent.serializer(), replayed.data).name)
+            assertEquals(SessionOperations.SessionChanged.name, ProtocolJson.decodeFromString(ServerEvent.serializer(), replayed.data).name)
             resumed.job.cancelAndJoin()
             until(watcher) { !paired(manager).single { it.current }.connected }
 
-            val other = stream(manager, Api.SessionChanged.name, Api.AgentsChanged.name, last = "${opened.stream}:1")
+            val other = stream(manager, SessionOperations.SessionChanged.name, AgentOperations.AgentsChanged.name, last = "${opened.stream}:1")
             val reopened = other.opened()
             assertTrue(!reopened.resumed && reopened.stream != opened.stream)
         }
@@ -350,15 +350,15 @@ val GatewayDevicesTest by testSuite(testConfig = TestConfig.testScope(false)) {
     test("a connection further behind than the buffer starts a new stream") {
         gateway(StreamLimits(buffer = 2, heartbeat = 100.milliseconds)) {
             val manager = server.pairDevice("manager")
-            val watcher = stream(server.pairDevice("observer"), Api.DevicesChanged.name)
+            val watcher = stream(server.pairDevice("observer"), DeviceOperations.DevicesChanged.name)
             watcher.opened()
-            val first = stream(manager, Api.SessionChanged.name)
+            val first = stream(manager, SessionOperations.SessionChanged.name)
             val opened = first.opened()
             first.job.cancelAndJoin()
             until(watcher) { !paired(manager).single { it.current }.connected }
             repeat(3) { transport(manager).call(SessionOperations.Create, AgentRef(Default)) }
             within { gateway.streams[opened.stream]!!.sequence.first { it >= 3 } }
-            val reopened = stream(manager, Api.SessionChanged.name, last = "${opened.stream}:0").opened()
+            val reopened = stream(manager, SessionOperations.SessionChanged.name, last = "${opened.stream}:0").opened()
             assertTrue(!reopened.resumed && reopened.stream != opened.stream)
         }
     }

@@ -1,6 +1,6 @@
 package kinuvo.gateways.http
 
-import kinuvo.protocol.Api
+import kinuvo.protocol.screen.ScreenOperations
 import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.WireError
 import kinuvo.protocol.WireErrorCode
@@ -172,7 +172,7 @@ internal class Stream(val id: String, val credential: Credential, val events: Se
                     // Never replayed: a call sent before a drop may have failed since, and its Device mustn't act on it.
                     StreamEvents.DeviceCall -> append(StreamEvents.DeviceCall, ProtocolJson.encodeToString(it.payload), replays = false)
                     // Only a subscription's latest frame replays; it is the one awaiting acknowledgement. Its end supersedes it.
-                    Api.ScreenFrame.name, Api.ScreenStatus.name -> append(StreamEvents.Event, ProtocolJson.encodeToString(ServerEvent.serializer(), it),
+                    ScreenOperations.ScreenFrame.name, ScreenOperations.ScreenStatus.name -> append(StreamEvents.Event, ProtocolJson.encodeToString(ServerEvent.serializer(), it),
                         supersedes = "frame:" + (it.payload as? JsonObject)?.get("subscription")?.jsonPrimitive?.contentOrNull)
                     else -> append(StreamEvents.Event, ProtocolJson.encodeToString(ServerEvent.serializer(), it))
                 }

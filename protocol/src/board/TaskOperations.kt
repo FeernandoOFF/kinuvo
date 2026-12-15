@@ -36,4 +36,6 @@ object TaskOperations : OperationFamily<TaskError>(TaskError, since = 9) {
     val ProviderLists = query("tasks.providerLists", TaskProviderRef.serializer(), ListSerializer(TaskListInfo.serializer()), Management)
     /** Asks the provider for access, then returns its lists. A resend can show the system's permission prompt again. */
     val Authorize = command("tasks.authorize", TaskProviderRef.serializer(), ListSerializer(TaskListInfo.serializer()), Retry.Never, Management)
+    /** A Task changed on the Board, e.g. an Agent started or finished it. */
+    val TaskChanged = event("task.changed", TaskInfo.serializer(), Device)
 }

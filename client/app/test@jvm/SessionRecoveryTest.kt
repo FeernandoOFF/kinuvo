@@ -172,15 +172,15 @@ private class SessionRecoveryFixture(val scope: TestScope, backgroundScoped: Boo
     }
 
     suspend fun change(change: SessionChange, agentId: AgentId = agent) {
-        val update = ProtocolJson.encodeToJsonElement(Api.Update.payload, SessionUpdate(agentId, session, change))
-        val payload = "{\"name\":\"${Api.Update.name}\",\"payload\":$update}"
+        val update = ProtocolJson.encodeToJsonElement(SessionOperations.Updates.payload, SessionUpdate(agentId, session, change))
+        val payload = "{\"name\":\"${SessionOperations.Updates.name}\",\"payload\":$update}"
         body!!.writeStringUtf8("event: kinuvo:event\nid: stream-$stream:${++sequence}\ndata: $payload\n\n")
         scope.runCurrent()
     }
 
     suspend fun changed(info: SessionInfo) {
-        val update = ProtocolJson.encodeToJsonElement(Api.SessionChanged.payload, info)
-        body!!.writeStringUtf8("event: kinuvo:event\nid: stream-$stream:${++sequence}\ndata: {\"name\":\"${Api.SessionChanged.name}\",\"payload\":$update}\n\n")
+        val update = ProtocolJson.encodeToJsonElement(SessionOperations.SessionChanged.payload, info)
+        body!!.writeStringUtf8("event: kinuvo:event\nid: stream-$stream:${++sequence}\ndata: {\"name\":\"${SessionOperations.SessionChanged.name}\",\"payload\":$update}\n\n")
         scope.runCurrent()
     }
 

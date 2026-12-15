@@ -61,6 +61,9 @@ object SessionOperations : OperationFamily<SessionError>(SessionError, since = 9
     val ReviewReflection = command("reflection.review", ReviewReflectionParams.serializer(), Unit.serializer(), Retry.Idempotent, Management)
     /** An Agent's chats: the first page, then the changes to it; apply deltas with [SessionPage.apply]. */
     val Sessions = view("sessions.view", SessionListParams.serializer(), SessionPage.serializer(), ListSerializer(SessionPageChange.serializer()), Device)
+    val SessionChanged = event("session.changed", SessionInfo.serializer(), Device)
+    val Updates = event("session.update", SessionUpdate.serializer(), Device)
+    val CapabilitiesChanged = event("capabilities.changed", Unit.serializer(), Device)
 }
 
 object ChatOperations : OperationFamily<SessionError>(SessionError, since = 9) {

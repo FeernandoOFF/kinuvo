@@ -1,10 +1,10 @@
 package kinuvo.server
 
+import kinuvo.protocol.session.SessionOperations
 import arrow.core.raise.context.either
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
 import de.infix.testBalloon.framework.core.testSuite
-import kinuvo.protocol.Api
 import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.WireErrorCode
 import kinuvo.protocol.device.DeviceToolKind
@@ -204,7 +204,7 @@ val GatewayDeviceCallsTest by testSuite(testConfig = TestConfig.testScope(true))
             val update = SessionUpdate(AgentId("default"), SessionId("s1"), SessionChange.Continued())
             assertTrue(caller.subscriber.offer(update))
             val event = device.outbox.receive()
-            assertEquals(Api.Update.name, event.name)
+            assertEquals(SessionOperations.Updates.name, event.name)
             assertEquals(update, ProtocolJson.decodeFromJsonElement(SessionUpdate.serializer(), event.payload))
         }
     }

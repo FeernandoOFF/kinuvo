@@ -7,7 +7,6 @@ import kinuvo.protocol.provider.ProviderOperations
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
-
 import androidx.lifecycle.ViewModelStore
 import kinuvo.app.connection.*
 import kinuvo.app.device.*
@@ -131,12 +130,12 @@ val OnboardingRefreshTest by testSuite(testConfig = TestConfig.testScope(false))
                     withOnboarding {
                         vm.edit { it.copy(provider = "codex", model = "obsolete", deviceCode = DeviceCode("https://example.com", "code", 100)) }
                         accounts = listOf(ProviderInfo("codex", "Codex", account = ProviderAccount(true)))
-                        frames.send(ServerEvent(Api.ProvidersChanged.name, ProtocolJson.encodeToJsonElement(accounts)))
+                        frames.send(ServerEvent(ProviderOperations.ProvidersChanged.name, ProtocolJson.encodeToJsonElement(accounts)))
                         runCurrent()
                         assertNull(vm.state.value.deviceCode)
                         assertEquals("first", vm.state.value.model)
                         assertEquals(1, refreshes)
-                        frames.send(ServerEvent(Api.ProvidersChanged.name, ProtocolJson.encodeToJsonElement(accounts)))
+                        frames.send(ServerEvent(ProviderOperations.ProvidersChanged.name, ProtocolJson.encodeToJsonElement(accounts)))
                         runCurrent()
                         assertEquals(1, refreshes)
                     }

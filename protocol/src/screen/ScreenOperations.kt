@@ -45,4 +45,7 @@ object ScreenOperations : OperationFamily<ScreenError>(ScreenError, since = 9) {
     val Input = command("screens.input", ScreenInputRequest.serializer(), ScreenInputResult.serializer(), Retry.Never, Management)
     /** Navigates, resizes or closes a tab. Not bound to a frame, so a resend repeats it on whatever the tab shows by then. */
     val Command = command("screens.command", ScreenCommand.serializer(), Unit.serializer(), Retry.Never, Management)
+    val ScreensChanged = event("screens.changed", BrowserOwner.serializer().nullable, Management)
+    val ScreenFrame = event("screens.frame", kinuvo.protocol.screen.ScreenFrame.serializer(), Management)
+    val ScreenStatus = event("screens.status", ScreenStreamStatus.serializer(), Management)
 }

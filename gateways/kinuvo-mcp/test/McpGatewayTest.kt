@@ -3,10 +3,8 @@ package kinuvo.gateways.mcp
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
-
 import arrow.core.raise.context.either
 import kinuvo.harness.*
-import kinuvo.protocol.Api
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.approval.*
 import kinuvo.protocol.session.*

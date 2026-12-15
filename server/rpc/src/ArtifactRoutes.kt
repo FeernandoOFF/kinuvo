@@ -2,7 +2,6 @@ package kinuvo.server.rpc
 
 import arrow.core.raise.Raise
 import arrow.core.raise.context.raise
-import kinuvo.protocol.Api
 import kinuvo.protocol.artifact.ArtifactError
 import kinuvo.protocol.artifact.ArtifactOperations
 import kinuvo.protocol.artifact.ArtifactState
@@ -18,7 +17,7 @@ internal fun RouteBuilder.artifactRoutes() = with(ArtifactOperations) {
     bind(WatchState, ordered = true) {
         server.artifacts.get(it.id)
         if (!caller.subscribes) raise(ArtifactError.NotWatching(it.id))
-        ArtifactState(it.id, server.artifacts.states.watch(it.id, caller.subscriber) { change -> caller.offer(Api.ArtifactStateChanged, change) })
+        ArtifactState(it.id, server.artifacts.states.watch(it.id, caller.subscriber) { change -> caller.offer(ArtifactOperations.ArtifactStateChanged, change) })
     }
     bind(UnwatchState, ordered = true) { server.artifacts.states.unwatch(it.id, caller.subscriber) }
     bind(SetState, ordered = true) {

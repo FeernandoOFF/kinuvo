@@ -3,7 +3,6 @@ package kinuvo.app
 import kinuvo.client.DirectTransport
 import kinuvo.client.DisconnectedException
 import kinuvo.client.SdkTransport
-import kinuvo.protocol.Api
 import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.connection.*
 import kinuvo.protocol.device.DeviceOperations
@@ -36,10 +35,10 @@ internal abstract class ScriptRuntime(val frames: Channel<ServerEvent> = Channel
     override suspend fun capabilities(credential: Credential) = setOf(Capability.Device, Capability.Management)
     override suspend fun bootstrap(params: BootstrapParams, credential: Credential?, peer: String?): Outcome<BootstrapResult> {
         val request = ConnectParams(params.device, token = credential?.value, pairingCode = params.pairingCode, timeZone = params.timeZone)
-        return when (val result = invoke(Api.Connect.name, ProtocolJson.encodeToJsonElement(Api.Connect.params, request), credential ?: Credential(""))) {
+        return when (val result = invoke(ConnectionOperations.Connect.name, ProtocolJson.encodeToJsonElement(ConnectionOperations.Connect.params, request), credential ?: Credential(""))) {
             is Outcome.Failed -> result
             is Outcome.Ok -> {
-                val connected = ProtocolJson.decodeFromJsonElement(Api.Connect.result, result.value)
+                val connected = ProtocolJson.decodeFromJsonElement(ConnectionOperations.Connect.result, result.value)
                 Outcome.Ok(BootstrapResult(connected.token, ConnectionDescription(operations = catalog, events = emptyList(),
                     granted = if (connected.management) setOf(Capability.Device, Capability.Management) else setOf(Capability.Device),
                     serverName = connected.serverName, capabilities = connected.capabilities, deviceId = connected.deviceId, usage = connected.usage)))

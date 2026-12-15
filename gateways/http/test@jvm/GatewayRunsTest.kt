@@ -3,6 +3,7 @@
 
 package kinuvo.gateways.http
 
+import kinuvo.protocol.agent.AgentOperations
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
 import de.infix.testBalloon.framework.core.testSuite
@@ -11,7 +12,6 @@ import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.http.HttpStatusCode
-import kinuvo.protocol.Api
 import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.WireErrorCode
 import kinuvo.protocol.agent.AgentRef
@@ -44,7 +44,7 @@ import kotlinx.serialization.json.put
 
 private suspend fun RawStream.update(): SessionUpdate {
     val event = event()
-    assertEquals(Api.Update.name, event.name)
+    assertEquals(SessionOperations.Updates.name, event.name)
     return ProtocolJson.decodeFromJsonElement(SessionUpdate.serializer(), event.payload)
 }
 
@@ -78,7 +78,7 @@ val GatewayRunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
     test("a dropped connection replays the run it missed; a new stream catches up by subscribing again") {
         gateway(StreamLimits(heartbeat = 100.milliseconds)) {
             val token = server.pairDevice("manager")
-            val watcher = stream(server.pairDevice("observer"), Api.DevicesChanged.name)
+            val watcher = stream(server.pairDevice("observer"), DeviceOperations.DevicesChanged.name)
             watcher.opened()
             val session = transport(token).call(SessionOperations.Create, AgentRef(Default))
             val first = stream(token)
@@ -96,7 +96,7 @@ val GatewayRunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             resumed.job.cancelAndJoin()
             until(watcher) { !paired(token).single { it.current }.connected }
 
-            val reset = stream(token, Api.AgentsChanged.name, last = resumed.lastId)
+            val reset = stream(token, AgentOperations.AgentsChanged.name, last = resumed.lastId)
             val reopened = reset.opened()
             assertTrue(!reopened.resumed && reopened.stream != opened.stream)
             assertNull(post(SessionOperations.Subscribe, SubscribeParams(Default, session.id, after = 0), token, reopened.stream))

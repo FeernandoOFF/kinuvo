@@ -5,7 +5,6 @@ import kinuvo.app.connection.ConnectedServer
 import kinuvo.app.connection.refreshes
 import kinuvo.app.connection.catching
 import kinuvo.client.KinuvoClient
-import kinuvo.protocol.Api
 import kinuvo.protocol.approval.InteractionAnswer
 import kinuvo.protocol.approval.InteractionId
 import kinuvo.protocol.team.*
@@ -25,7 +24,7 @@ class TeamRepository(internal val connection: ConnectedServer) : ServerBound {
     override fun attach(client: KinuvoClient) {
         attached?.cancel()
         attached = connection.scope.launch {
-            launch { client.events(Api.TeamChanged).collect { change ->
+            launch { client.events(TeamOperations.TeamChanged).collect { change ->
                 val snapshot = change.snapshot
                 state.update { if (snapshot == null) it - change.id else it + (change.id to snapshot) }
             } }

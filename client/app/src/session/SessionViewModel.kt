@@ -2,11 +2,9 @@ package kinuvo.app.session
 
 import kinuvo.protocol.session.MessageInput
 import kinuvo.protocol.surface.SurfaceAction
-
 import kinuvo.app.connection.*
 import kinuvo.app.agent.*
 import kinuvo.app.navigation.*
-
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kinuvo.client.ConnectionState
@@ -371,10 +369,10 @@ class SessionViewModel(
                 .collect { (agent, session, _) -> agent?.let { loadCapabilities(it, session, state.value.settings) } }
         }
         viewModelScope.launch {
-            client.events(Api.CapabilitiesChanged).collect { route.agentId?.let { loadCapabilities(it, route.sessionId, state.value.settings) } }
+            client.events(SessionOperations.CapabilitiesChanged).collect { route.agentId?.let { loadCapabilities(it, route.sessionId, state.value.settings) } }
         }
         viewModelScope.launch {
-            client.events(Api.SessionChanged).collect { info ->
+            client.events(SessionOperations.SessionChanged).collect { info ->
                 if (info.id == route.sessionId && !ordered.isLocked) state.update { it.copy(info = info, settings = info.settings) }
             }
         }

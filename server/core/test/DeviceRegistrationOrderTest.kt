@@ -4,7 +4,6 @@ import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
 import de.infix.testBalloon.framework.core.coroutineContext
-
 import kinuvo.protocol.*
 import kinuvo.protocol.approval.*
 import kinuvo.protocol.connection.*
@@ -60,7 +59,7 @@ val DeviceRegistrationOrderTest by testSuite(testConfig = TestConfig.testScope(f
             withTimeout(10_000) {
                 val read = async { tool.execute(buildJsonObject { put("query", "Ada") }, "call") }
                 parked.await()
-                requests.send(Frame.Request("connect", Api.Connect.name,
+                requests.send(Frame.Request("connect", ConnectionOperations.Connect.name,
                     ProtocolJson.encodeToJsonElement(ConnectParams.serializer(), ConnectParams("phone", token = "token", deviceTools = device.tools))))
                 val first = sent.receive()
                 assertTrue(first is Frame.Response && first.id == "connect", "The Connect answer must reach the client first, got $first")

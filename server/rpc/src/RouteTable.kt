@@ -2,7 +2,6 @@ package kinuvo.server.rpc
 
 import arrow.core.raise.Raise
 import kinuvo.protocol.Frame
-import kinuvo.protocol.Method
 import kinuvo.protocol.WireError
 import kinuvo.protocol.WireErrorCode
 import kinuvo.protocol.operation.View
@@ -13,13 +12,11 @@ import kinuvo.server.openView
 import kinuvo.server.toWireError
 import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.json.JsonElement
-import kinuvo.protocol.operation.Capability
 import kinuvo.protocol.operation.OperationError
 import kinuvo.protocol.operation.Unary
 import kinuvo.server.Call
 import kinuvo.server.Requirement
 import kinuvo.server.Routes
-import kinuvo.server.ServerError
 import kinuvo.server.failure
 import kinuvo.server.refusal
 import kinuvo.server.respond
@@ -63,18 +60,6 @@ class RouteBuilder internal constructor() {
         add(view.name, Route(Requirement.of(view.capabilities), ordered = false,
             handle = { _, request -> Frame.Response(request.id, ok = false, error = WireError(WireErrorCode.InvalidParams, "Open ${view.name} on the event stream")) },
             open = { call, params -> openView(view, params) { call.handler(it) } }))
-
-    fun <P, R> route(method: Method<P, R>, requirement: Requirement, ordered: Boolean = false, handler: suspend context(Raise<ServerError>) Call.(P) -> R) =
-        add(method.name, Route(requirement, ordered) { call, request -> respond(request, method) { call.handler(it) } })
-
-    /** A route that needs management access. */
-    fun <P, R> handle(method: Method<P, R>, ordered: Boolean = false, handler: suspend context(Raise<ServerError>) Call.(P) -> R) = route(method, Requirement.all(setOf(Capability.Management)), ordered, handler)
-
-    /** A route any paired Device may call. */
-    fun <P, R> device(method: Method<P, R>, ordered: Boolean = false, handler: suspend context(Raise<ServerError>) Call.(P) -> R) = route(method, Requirement.all(setOf(Capability.Device)), ordered, handler)
-
-    /** A route a paired Device or an execution link may call. */
-    fun <P, R> deviceOrLinked(method: Method<P, R>, ordered: Boolean = false, handler: suspend context(Raise<ServerError>) Call.(P) -> R) = route(method, Requirement.DeviceOrLink, ordered, handler)
 
     internal fun build(): Routes = RouteTable(routes.toMap())
 }

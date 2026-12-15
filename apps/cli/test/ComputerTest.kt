@@ -3,7 +3,6 @@ package kinuvo.cli
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
-
 import kinuvo.testing.harness.TemporaryDirectories
 import com.github.ajalt.clikt.core.CliktError
 import kinuvo.client.DirectTransport
@@ -69,7 +68,7 @@ val ComputerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         assertEquals("Server desktop", computer.name)
                         assertTrue(computer.available)
                         val ref = ScreenRef("computer", computer.id)
-                        val frames = async(start = CoroutineStart.UNDISPATCHED) { observer.events(Api.ScreenFrame).first() }
+                        val frames = async(start = CoroutineStart.UNDISPATCHED) { observer.events(ScreenOperations.ScreenFrame).first() }
                         val watch = observer.call(ScreenOperations.Watch, ScreenWatch(ref))
                         val frame = frames.await()
                         assertEquals(watch.id, frame.subscription)

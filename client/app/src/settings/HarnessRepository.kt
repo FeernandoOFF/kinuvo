@@ -2,7 +2,6 @@ package kinuvo.app.settings
 
 import kinuvo.app.agent.*
 import kinuvo.app.connection.*
-
 import kinuvo.client.KinuvoClient
 import kinuvo.protocol.*
 import kinuvo.protocol.agent.*
@@ -31,7 +30,7 @@ class HarnessRepository(internal val connection: ConnectedServer) : ServerBound 
     override fun attach(client: KinuvoClient) {
         detach()
         attached = connection.scope.launch {
-            launch { client.events(Api.ExecutionCatalogChanged).collect { c -> state.update { it.copy(catalog = c) } } }
+            launch { client.events(ExecutionOperations.ExecutionCatalogChanged).collect { c -> state.update { it.copy(catalog = c) } } }
             client.refreshes { load() }
         }
     }
