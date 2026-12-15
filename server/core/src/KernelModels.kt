@@ -2,6 +2,7 @@ package kinuvo.server
 
 import arrow.core.raise.Raise
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kinuvo.harness.FinishReason
 import kinuvo.harness.ModelChoice
 import kinuvo.harness.ModelError
 import kinuvo.harness.ModelEvent
@@ -63,6 +64,7 @@ internal class KernelModels(
                 if (first == null && (event is ModelEvent.TextDelta || event is ModelEvent.ReasoningDelta)) first = start.elapsedNow().inWholeMilliseconds
                 if (event is ModelEvent.Finished) usage = event.usage
             }
+            if (response.finish == FinishReason.Length) raise.raise(ModelError.Incomplete("The model's response was truncated at its output length limit"))
             success = true
             return response.text
         } finally {

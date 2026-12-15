@@ -21,15 +21,27 @@ import kinuvo.protocol.session.SessionEntry
 import kinuvo.protocol.session.SessionSettings
 import kinuvo.protocol.usage.RequestKind
 import kinuvo.protocol.usage.RequestMetrics
+import kinuvo.protocol.workflow.StepId
+import kinuvo.protocol.workflow.StepStatus
+import kinuvo.protocol.workflow.Workflow
+import kinuvo.protocol.workflow.WorkflowEdge
+import kinuvo.protocol.workflow.WorkflowId
+import kinuvo.protocol.workflow.WorkflowRun
+import kinuvo.protocol.workflow.WorkflowRunStatus
+import kinuvo.protocol.workflow.WorkflowStep
 import kinuvo.server.store.ReflectionConfig
+import kinuvo.testing.testSources
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** Each model answers with its own ID, unless it is [failing]; [unavailable] models report themselves offline. */
-private class ScriptedModels(private val unavailable: Set<String> = emptySet(), private val failing: Set<String> = emptySet()) : TestModelProvider {
+private class ScriptedModels(private val unavailable: Set<String> = emptySet(), private val failing: Set<String> = emptySet(), private val finish: FinishReason = FinishReason.Stop) : TestModelProvider {
     val requests = mutableListOf<ModelRequest>()
     var clients = 0
     override val id = "test"
@@ -41,12 +53,53 @@ private class ScriptedModels(private val unavailable: Set<String> = emptySet(), 
         override fun stream(request: ModelRequest): Flow<ModelEvent> {
             requests += request
             return if (request.model in failing) flowOf(ModelEvent.Failed(ModelError.Auth("Signed out")))
-            else flowOf(ModelEvent.TextDelta(request.model), ModelEvent.Finished(FinishReason.Stop, ModelUsage(7, 1)))
+            else flowOf(ModelEvent.TextDelta(request.model), ModelEvent.Finished(finish, ModelUsage(7, 1)))
         }
     } }
 }
 
 val KernelModelsTest by testSuite(testConfig = TestConfig.testScope(true)) {
+    test("truncated Workflow and Reflection requests raise Incomplete and record failed usage") {
+        val fixture = RuntimeFixture(providers = listOf(ScriptedModels(finish = FinishReason.Length)), sources = testScope.testSources())
+        val harness = fixture.runtime()
+        try {
+            val usage = mutableListOf<RequestMetrics>()
+            val models = KernelModels(harness, harness.composer, unmanagedModels = false) { _, metrics -> usage += metrics }
+            for (purpose in listOf(ModelPurpose.WorkflowStep, ModelPurpose.Reflection)) {
+                assertIs<ModelError.Incomplete>(either {
+                    models.complete(ModelUse(purpose, fixture.agent.id), "", listOf(SessionEntry.UserMessage("hi")))
+                }.leftOrNull())
+            }
+            assertEquals(listOf(RequestKind.Chat, RequestKind.Reflection), usage.map { it.kind })
+            assertTrue(usage.all { !it.success && it.inputTokens == 7 && it.outputTokens == 1 })
+        } finally { harness.close() }
+    }
+
+    test("a truncated model step fails the Workflow and skips dependent steps") {
+        val provider = ScriptedModels(finish = FinishReason.Length)
+        val fixture = RuntimeFixture(providers = listOf(provider), sources = testScope.testSources())
+        val harness = fixture.runtime()
+        try {
+            val scope = testScope.backgroundScope
+            val runs = Runs(harness.log, scope, harness.native, harness.sources.ids)
+            val finished = CompletableDeferred<WorkflowRun>()
+            val workflows = Workflows(harness, runs, scope, runChanged = { if (it.status != WorkflowRunStatus.Running) finished.complete(it) }, stopSession = {})
+            val model = StepId("model")
+            val dependent = StepId("dependent")
+            val workflow = Workflow(WorkflowId("truncated"), "Truncated", listOf(
+                WorkflowStep.Model(model, "hi"), WorkflowStep.Model(dependent, "Use {{steps.model.output}}"),
+            ), listOf(WorkflowEdge(model, dependent)), agentId = fixture.agent.id)
+            assertTrue(either { workflows.save(workflow, create = true); workflows.run(workflow.id) }.isRight())
+            val failed = finished.await()
+            assertEquals(WorkflowRunStatus.Failed, failed.status)
+            assertEquals(StepStatus.Failed, failed.steps.getValue(model).status)
+            assertTrue(failed.steps.getValue(model).error.orEmpty().contains("truncated"))
+            assertNull(failed.steps.getValue(model).output)
+            assertEquals(StepStatus.Skipped, failed.steps.getValue(dependent).status)
+            assertEquals(1, provider.requests.size)
+        } finally { harness.close() }
+    }
+
     test("a Workflow step's override answers, else the Agent's own model, and usage names the use") {
         val provider = ScriptedModels()
         val fixture = RuntimeFixture(providers = listOf(provider))
