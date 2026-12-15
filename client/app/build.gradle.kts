@@ -9,6 +9,7 @@ kotlin {
         commonMain {
             dependencies {
                 api(projects.client.sdk)
+                implementation(projects.libs.sources)
                 api(libs.jetbrains.markdown)
                 implementation(libs.a2ui.core)
                 api(libs.lifecycle.viewmodel)

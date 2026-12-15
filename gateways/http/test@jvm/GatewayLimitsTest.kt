@@ -20,10 +20,13 @@ import kinuvo.protocol.runtime.BootstrapRuntime
 import kinuvo.protocol.runtime.Credential
 import kinuvo.protocol.runtime.GatewayLimits
 import kinuvo.protocol.runtime.OperationRuntime
+import kinuvo.protocol.runtime.Outcome
 import kinuvo.protocol.runtime.StreamPosition
 import kinuvo.testing.RealTime
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.serialization.json.JsonElement
@@ -109,41 +112,35 @@ val GatewayLimitsTest by testSuite(testConfig = TestConfig.testScope(false)) {
     }
 
     test("concurrent POSTs are bounded but voice cancel and Device answers retain capacity") {
-        val entered = CompletableDeferred<Unit>()
+        val entered = CompletableDeferred<Job>()
         val release = CompletableDeferred<Unit>()
+        val cancelHandler = CompletableDeferred<Job>()
         gateway(runtime = { original ->
             object : OperationRuntime by original {
                 override val limits = GatewayLimits(concurrentPosts = 1, reservedPosts = 1)
-                override suspend fun invoke(operation: String, params: JsonElement, credential: Credential, stream: String?, request: String?) =
+                override suspend fun invoke(operation: String, params: JsonElement, credential: Credential, stream: String?, request: String?): Outcome<JsonElement> {
                     if (operation == "agents.list") {
-                        entered.complete(Unit)
+                        entered.complete(currentCoroutineContext().job)
                         release.await()
-                        original.invoke(operation, params, credential, stream, request)
-                    } else original.invoke(operation, params, credential, stream, request)
+                    } else cancelHandler.complete(currentCoroutineContext().job)
+                    return original.invoke(operation, params, credential, stream, request)
+                }
             }
         }) {
             val token = server.pairDevice()
-            suspend fun awaitCapacity(reserved: Boolean) = within {
-                var permit = gateway.admission.post(Credential(token), reserved)
-                while (permit == null) {
-                    delay(10)
-                    permit = gateway.admission.post(Credential(token), reserved)
-                }
-                permit.detach()
-            }
             val pending = scope.async { http.post("$url/operations/agents.list") { bearerAuth(token); setBody("{}") } }
             try {
                 within { entered.await() }
                 assertEquals(HttpStatusCode.ServiceUnavailable, http.post("$url/operations/agents.list") { bearerAuth(token); setBody("{}") }.status)
                 assertEquals(HttpStatusCode.OK, http.post("$url/operations/voice.cancel") { bearerAuth(token); setBody("""{"requestId":"missing"}""") }.status)
-                awaitCapacity(reserved = true)
+                within { cancelHandler.await().join() }
                 assertEquals(HttpStatusCode.NotFound, http.post("$url/device-calls/missing") { bearerAuth(token); setBody("""{"generation":1,"result":{}}""") }.status)
                 // Another credential has its own budget.
                 val other = server.pairDevice("other")
                 assertEquals(HttpStatusCode.OK, http.post("$url/operations/voice.cancel") { bearerAuth(other); setBody("""{"requestId":"missing"}""") }.status)
             } finally { release.complete(Unit) }
             assertEquals(HttpStatusCode.OK, within { pending.await() }.status)
-            awaitCapacity(reserved = false)
+            within { entered.await().join() }
             assertEquals(HttpStatusCode.OK, http.post("$url/operations/agents.list") { bearerAuth(token); setBody("{}") }.status)
         }
     }
