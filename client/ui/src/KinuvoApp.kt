@@ -39,7 +39,7 @@ import com.composables.icons.lucide.ArrowLeft
 
 import kinuvo.protocol.capability.ServerFeature
 import kinuvo.protocol.capability.supports
-import kinuvo.protocol.computer.ComputerOperations
+import kinuvo.protocol.screen.ScreenOperations
 import kinuvo.protocol.privateNetworkHost
 import kinuvo.protocol.requireSecureTransport
 
@@ -260,7 +260,7 @@ fun KinuvoApp(app: AppViewModel = koinViewModel(), initialRoute: Route? = null, 
             val teams by teamRepository.state.collectAsState()
             val shellState = ShellState(appState.agents, agent, appState.sessions.lists, appState.sessions.finished, top,
                 ServerMenuState(appState.servers, (connection as? Connection.Ready)?.server), appState.capabilities, appState.routines,
-                appState.allows(ComputerOperations.Watch), appState.home, teams.values.map { it.team }.sortedBy { it.name.lowercase() }, appState.sessions.settled)
+                LiveView.all(appState::allows), appState.home, teams.values.map { it.team }.sortedBy { it.name.lowercase() }, appState.sessions.settled)
             // Home's Routines and Tools open on the shown Agent, or the first that Kinuvo runs itself.
             val homePage = { section: SettingsSection ->
                 (agent?.takeIf { !it.external } ?: appState.agents.firstOrNull { !it.external })?.let { guardLeave { history.switchTo(Route.Settings(it.id, section)) } }
@@ -682,6 +682,9 @@ fun KinuvoApp(app: AppViewModel = koinViewModel(), initialRoute: Route? = null, 
         }
     } }
 }
+
+/** What watching and taking over a Computer calls. */
+private val LiveView = listOf(ScreenOperations.List, ScreenOperations.Watch, ScreenOperations.Unwatch, ScreenOperations.Ack, ScreenOperations.Control, ScreenOperations.Input)
 
 private val NumberKeys = listOf(Key.One, Key.Two, Key.Three, Key.Four, Key.Five, Key.Six, Key.Seven, Key.Eight, Key.Nine)
 

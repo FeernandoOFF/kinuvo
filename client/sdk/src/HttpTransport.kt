@@ -88,6 +88,8 @@ sealed interface StreamEnd {
     data object Overflow : StreamEnd
     data object Idle : StreamEnd
     data class Closed(val error: WireError) : StreamEnd
+    /** The Server and this Device share no protocol version; the transport retries every [IncompatibleRetry]. */
+    data class Incompatible(val reason: String) : StreamEnd
 }
 
 enum class StreamReset { Initial, Resumed, Lost, Epoch, Gap, Overflow, Configuration, Credential, Background }
@@ -303,6 +305,7 @@ class HttpTransport(
             catch (e: AuthException) { throw e }
             catch (e: Exception) {
                 if (!retry) throw e
+                if (e is ProtocolMismatchException) onEnded(StreamEnd.Incompatible(e.message.orEmpty()))
                 backoff(if (e is ProtocolMismatchException) IncompatibleRetry else reconnectDelay(tries++))
             }
         }
@@ -318,6 +321,7 @@ class HttpTransport(
                 val end = try { attempt(onEvent, { onOpened(it); established = true; tries = 0 }, onDeviceCall) }
                 catch (e: ProtocolMismatchException) {
                     if (!established && !retry) throw e
+                    onEnded(StreamEnd.Incompatible(e.message.orEmpty()))
                     delay(IncompatibleRetry)
                     continue
                 }

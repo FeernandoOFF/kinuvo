@@ -11,6 +11,9 @@ import kinuvo.protocol.WireError
 import kinuvo.protocol.WireErrorCode
 import kinuvo.protocol.connection.ProtocolRange
 import kinuvo.protocol.ProtocolVersion
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import kotlin.test.*
 
@@ -28,6 +31,20 @@ val ProtocolMismatchTest by testSuite(testConfig = TestConfig.testScope(false)) 
             assertFalse(state.rejected)
             assertEquals("/auth/device", f.requests.receive().url.encodedPath)
             assertTrue(f.requests.tryReceive().isFailure)
+        } finally { client.dispose(); f.close() }
+    }
+    test("a retried connect shows the mismatch instead of staying offline") {
+        val f = ClientHttpFixture()
+        f.bootstrap = { HttpStatusCode.Conflict to ProtocolJson.encodeToString(WireError.serializer(), WireError(WireErrorCode.ProtocolMismatch, "Update the Server")) }
+        val client = KinuvoClient("https://test", "Device", token = "saved", transport = f.transport())
+        try {
+            coroutineScope {
+                val connecting = launch { client.connect(retry = true) }
+                val state = withTimeout(5_000) { client.state.first { it is ConnectionState.Disconnected } }
+                assertTrue(assertIs<ConnectionState.Disconnected>(state).incompatible)
+                assertFalse(state.rejected)
+                connecting.cancel()
+            }
         } finally { client.dispose(); f.close() }
     }
     test("the mismatch says which side to update") {

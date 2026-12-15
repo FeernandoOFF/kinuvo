@@ -133,7 +133,7 @@ internal fun ConnectionSettingsPane(p: Pane) {
         val remotes = p.ui.servers.filterIsInstance<Server.Remote>()
         val shown = remotes.firstOrNull { it.key == p.ui.state.server } ?: connected as? Server.Remote
         // Adding a device leads, in its own group, so it never sinks below a long device list.
-        if (p.ui.management && p.ui.capabilities.supports(ServerFeature.Pairing)) RowGroup("Add a device") {
+        if (p.ui.management && p.ui.canPair && p.ui.capabilities.supports(ServerFeature.Pairing)) RowGroup("Add a device") {
             val info = p.ui.pairing
             if (info != null) GroupBox { PairingPanel(info, p.ui.pairingBase, p.actions.onPairingBase, { p.actions.onRefreshPairing(true) }, p.ui.pairingError) }
             else {
@@ -187,8 +187,8 @@ internal fun ConnectionSettingsPane(p: Pane) {
                     detail = "Every Device that connects through Tailcat stops reaching this Server until it pairs again. Devices on your network are not affected.")
             }
         }
-        if (p.ui.capabilities.supports(ServerFeature.Pairing)) {
-            PairedDevices(p.ui.devices, p.actions.onRevokeDevice, p.ui.management, "Devices using ${connected?.label ?: "this Server"}")
+        if (p.ui.listsDevices && p.ui.capabilities.supports(ServerFeature.Pairing)) {
+            PairedDevices(p.ui.devices, p.actions.onRevokeDevice, p.ui.management, "Devices using ${connected?.label ?: "this Server"}", p.ui.canRevoke)
             Text("Revoking takes effect right away; the device needs a new code to connect again.", Modifier.padding(horizontal = Spacing.space6), style = TextStyles.caption, color = color(mutedColor))
         }
         RowGroup("Data on this device") {
@@ -202,7 +202,7 @@ internal fun ConnectionSettingsPane(p: Pane) {
 
 /** One row per paired Device: what it is, when it was last seen, and Revoke. */
 @Composable
-internal fun PairedDevices(state: DevicesState, onRevoke: (PairedDeviceInfo) -> Unit, management: Boolean = true, title: String = "Paired devices") {
+internal fun PairedDevices(state: DevicesState, onRevoke: (PairedDeviceInfo) -> Unit, management: Boolean = true, title: String = "Paired devices", revocable: Boolean = true) {
     val devices = state.devices
     RowGroup(title) {
         state.error?.let { GroupBox { Pill(it, tone = Tone.Danger, icon = Lucide.CircleX) } }
@@ -216,7 +216,7 @@ internal fun PairedDevices(state: DevicesState, onRevoke: (PairedDeviceInfo) -> 
                     subtitle = listOfNotNull(seen, "Management".takeIf { device.management }).joinToString(" · "),
                     icon = if (device.management) Lucide.ShieldCheck else Lucide.Smartphone, chevron = false) {
                     device.tools.forEach { Icon(it.icon(), Modifier.size(14.dp), tint = color(mutedColor), contentDescription = it.name) }
-                    if (management || device.current) Button({ asking = true }, style = ButtonStyle.Ghost, buttonSize = ButtonSize.Small,
+                    if (revocable && (management || device.current)) Button({ asking = true }, style = ButtonStyle.Ghost, buttonSize = ButtonSize.Small,
                         contentColor = color(destructiveColor)) { Text("Revoke") }
                 }
                 ConfirmPopover(asking, "Revoke ${if (device.current) "this Device" else device.name}?", "It will need to pair again. Paired ${device.pairedAt.substringBefore('T')}.",
