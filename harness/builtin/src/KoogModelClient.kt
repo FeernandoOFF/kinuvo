@@ -38,7 +38,7 @@ class KoogModelClient(private val model: AgentModel, private val list: suspend (
                 is StreamFrame.ReasoningComplete -> emit(ModelEvent.Reasoning(
                     (frame.summary?.takeIf { it.isNotEmpty() } ?: frame.content).joinToString("\n\n"), frame.id, frame.encrypted))
                 is StreamFrame.ToolCallDelta -> calls.delta(frame)
-                is StreamFrame.ToolCallComplete -> emit(calls.complete(frame))
+                is StreamFrame.ToolCallComplete -> calls.complete(frame)?.let { emit(it) }
                 is StreamFrame.End -> {
                     calls.rest().forEach { emit(it) }
                     ended = true
@@ -94,7 +94,8 @@ private class ToolCallAssembly {
         last = call
     }
 
-    fun complete(frame: StreamFrame.ToolCallComplete): ModelEvent.ToolCall {
+    fun complete(frame: StreamFrame.ToolCallComplete): ModelEvent.ToolCall? {
+        if (!complete(frame.content)) return null
         val assembled = find(frame.index, frame.id)?.also { call ->
             pending -= call
             keys.values.removeAll { it === call }
@@ -107,10 +108,12 @@ private class ToolCallAssembly {
     fun rest(): List<ModelEvent.ToolCall> = pending.mapNotNull { call ->
         val name = call.name ?: return@mapNotNull null
         val arguments = call.arguments.toString().ifEmpty { "{}" }
-        if (runCatching { Json.parseToJsonElement(arguments) }.getOrNull() !is JsonObject) return@mapNotNull null
+        if (!complete(arguments)) return@mapNotNull null
         ModelEvent.ToolCall(call.id ?: Uuid.random().toString(), name, arguments)
     }.also { if (it.isNotEmpty()) any = true; pending.clear(); keys.clear(); last = null }
 }
+
+private fun complete(arguments: String) = runCatching { Json.parseToJsonElement(arguments) }.getOrNull() is JsonObject
 
 private fun finishReason(reason: String?, calls: Boolean): FinishReason = when (reason?.lowercase()) {
     null, "stop", "end_turn", "completed", "stop_sequence" -> if (calls) FinishReason.ToolCalls else FinishReason.Stop

@@ -9,6 +9,7 @@ import ai.koog.prompt.llm.LLModel
 import ai.koog.prompt.message.Message
 import ai.koog.prompt.message.ResponseMetaInfo
 import ai.koog.prompt.streaming.StreamFrame
+import ai.koog.prompt.streaming.buildStreamFrameFlow
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
 import de.infix.testBalloon.framework.core.testSuite
@@ -118,6 +119,27 @@ val KoogModelClientTest by testSuite(testConfig = TestConfig.testScope(true)) {
             ModelEvent.ToolCall("call-1", "echo", "{}"),
             ModelEvent.Finished(FinishReason.Length, ModelUsage(4, 2, 6)),
         ), client(provider).stream(request).toList())
+    }
+
+    test("a completed call with truncated arguments from Koog's stream builder is never published") {
+        val provider = FakeProvider { buildStreamFrameFlow {
+            emitToolCallDelta("call-1", "echo", "{\"value\":", 0)
+            emitEnd("length", ResponseMetaInfo(Instant.fromEpochMilliseconds(0)))
+        } }
+        assertEquals(listOf(ModelEvent.Finished(FinishReason.Length)), client(provider).stream(request).toList())
+    }
+
+    test("interleaved parallel calls from Koog's stream builder are each emitted once, complete") {
+        val provider = FakeProvider { buildStreamFrameFlow {
+            emitToolCallDelta("call-1", "echo", "{\"va", 0)
+            emitToolCallDelta("call-2", "time", "{", 1)
+            emitToolCallDelta(null, null, "lue\":1}", 0)
+            emitToolCallDelta(null, null, "}", 1)
+            emitEnd("tool_calls", ResponseMetaInfo(Instant.fromEpochMilliseconds(0)))
+        } }
+        val calls = client(provider).stream(request).toList().filterIsInstance<ModelEvent.ToolCall>()
+        assertEquals(setOf(ModelEvent.ToolCall("call-1", "echo", "{\"value\":1}"), ModelEvent.ToolCall("call-2", "time", "{}")), calls.toSet())
+        assertEquals(2, calls.size)
     }
 
     test("pending tool arguments must be a complete JSON object regardless of finish reason") {
