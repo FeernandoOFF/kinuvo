@@ -86,6 +86,7 @@ private class KinuvoAgentTestFixture {
         val approval = CompletableDeferred<Unit>()
         val form = CompletableDeferred<Unit>()
         val link = CompletableDeferred<Unit>()
+        val linkRetried = CompletableDeferred<Unit>()
         override suspend fun create(agentId: AgentId) = kinuvo.protocol.session.SessionInfo(SessionId("s"), agentId, "ACP")
         override suspend fun snapshot(agentId: AgentId, sessionId: SessionId) = state
         override suspend fun send(params: SendParams): SendResult { edit { it.copy(phase = ExecutionPhase.Running) }; started.complete(Unit); return SendResult(SessionId("s"), RunId("run"), "accepted") }
@@ -106,7 +107,7 @@ private class KinuvoAgentTestFixture {
             edit { it.copy(phase = ExecutionPhase.Running, pending = emptyList()) }
             when (answer.requestId) {
                 InteractionId("approval") -> approval.complete(Unit)
-                InteractionId("link") -> Unit
+                InteractionId("link") -> linkRetried.complete(Unit)
                 else -> form.complete(Unit)
             }
             return true
@@ -150,7 +151,8 @@ val KinuvoAgentTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         backend.edit { it.copy(phase = ExecutionPhase.RequiresAction, pending = listOf(PendingInteraction.Connect(InteractionId("link"), ToolCallId("tool"), AgentId("native"), "service"))) }
                         backend.link.await()
                         assertEquals(InteractionAnswer.Connect(false), backend.answers.last().answer)
-                        while (backend.answers.count { it.requestId == InteractionId("link") } < 2) delay(50)
+                        backend.linkRetried.await()
+                        assertEquals(2, backend.answers.count { it.requestId == InteractionId("link") })
                         assertEquals(ExecutionPhase.Running, backend.state.phase, "a failed answer is retried while the interaction is pending")
                         backend.state = ExecutionSnapshot(SessionId("s"), messages = listOf(ExecutionMessage("u", "user", "hello"), ExecutionMessage("a", "assistant", "reply"), ExecutionMessage("t", "tool", "tool", ProtocolJson.encodeToJsonElement(SessionEntry.serializer(), SessionEntry.ToolCall(ToolCallId("t"), "tool", "{}")))))
                         val received = mutableListOf<SessionUpdate>()
