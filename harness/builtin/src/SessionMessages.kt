@@ -30,26 +30,6 @@ class SessionMessages(private val model: AgentModel, private val imageReferences
         return initial.withMessages { system + messages(history) }
     }
 
-    suspend fun limitedPrompt(instructions: String, history: List<SessionEntry>, limits: ResultLimits, paging: Set<String>): Prompt {
-        val original = prompt(instructions, history)
-        val latest = original.messages.indexOfLast(::user)
-        val limited = original.messages.mapIndexed { index, message ->
-            val result = entry(message)?.singleOrNull() as? SessionEntry.ToolResult
-            if (result == null) message else {
-                val budget = if (index < latest) (limits.maxTokens * limits.olderShare).toInt() else limits.maxTokens
-                val text = result.output.limitResult(budget, result.name in paging) { value ->
-                    model.estimateTokens?.invoke(prompt("tool-result") { user(value) }, emptyList()) ?: ((value.length + 3) / 4)
-                }
-                if (text == result.output) message else {
-                    val replacement = prompt("tool-result") { toolResult(MessagePart.Tool.Result(result.id.value, result.name, text, result.isError)) }.messages.single()
-                    entries += replacement to listOf(result)
-                    replacement
-                }
-            }
-        }
-        return original.withMessages { limited }
-    }
-
     /** [history] with each tool result cut to its Result limit: the latest turn's to the whole budget, older ones to their share. */
     internal suspend fun limited(history: List<SessionEntry>, limits: ResultLimits, paging: Set<String>): List<ChatItem> {
         val latest = history.indexOfLast { it is SessionEntry.UserMessage }

@@ -14,6 +14,8 @@ import kinuvo.harness.Agent
 import kinuvo.harness.AgentConfig
 import kinuvo.harness.AgentDoc
 import kinuvo.harness.AgentDocs
+import kinuvo.harness.ModelChoice
+import kinuvo.harness.ModelSelection
 import kinuvo.server.plugin.ServerPlugin
 import kinuvo.server.plugin.Notifier
 import kinuvo.harness.builtin.plugin.*
@@ -53,9 +55,11 @@ internal class RuntimeFixture(plugins: List<ServerPlugin> = emptyList(), private
     private val clock: () -> Long = { sources.clock.now().toEpochMilliseconds() }
     val agent = Agent(AgentId("test"), "Test", AgentConfig(provider = "test", model = "tools", tools = emptyList()))
     val transcripts: Store = TestHome(sources).store
+    /** Sessions whose metadata reads fail, as a broken store would. */
+    var unreadable = emptySet<SessionId>()
     val store = object : Store by transcripts {
         override suspend fun agents() = listOf(agent)
-        override suspend fun session(agentId: AgentId, sessionId: SessionId) = transcripts.session(agentId, sessionId).copy(settings = transcripts.entries(agentId, sessionId).filterIsInstance<SessionEntry.Settings>().lastOrNull()?.settings ?: SessionSettings())
+        override suspend fun session(agentId: AgentId, sessionId: SessionId) = if (sessionId in unreadable) error("Session store unavailable") else transcripts.session(agentId, sessionId).copy(settings = transcripts.entries(agentId, sessionId).filterIsInstance<SessionEntry.Settings>().lastOrNull()?.settings ?: SessionSettings())
     }
     val documents = mutableMapOf<AgentDoc, String>()
     val docs = object : AgentDocs {
@@ -172,6 +176,6 @@ internal fun testRuntime(
 /** [Reflection.turn] run on the built-in harness's Reflection graph with [model]. */
 internal suspend fun Reflection.reflect(agent: Agent, model: AgentModel, sessionId: SessionId, entries: List<SessionEntry>, prompt: String = DEFAULT_REFLECTION_PROMPT, review: ReflectionRevision? = null, tracing: AgentTracing? = null): ReflectionResult {
     val run = turn(agent, sessionId, entries, prompt, review)
-    runReflection(run, agent, model, sessionId, tracing, fixedSources())
+    runReflection(run, ModelChoice(agent, ModelSelection(agent.config.copy(model = model.model.id), null), model.modelClient()), sessionId, tracing, fixedSources())
     return run.finish()
 }

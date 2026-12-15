@@ -30,6 +30,7 @@ import kotlinx.coroutines.sync.withLock
 import kinuvo.protocol.agent.AgentId
 import kotlinx.coroutines.currentCoroutineContext
 import kinuvo.protocol.reflection.ReflectionResult
+import kinuvo.harness.Models
 import kinuvo.protocol.session.SessionEntry
 import kinuvo.harness.with
 import kinuvo.server.tools.AgentManagement
@@ -123,6 +124,9 @@ open class AgentRuntime(
     /** The built-in harness, run with this runtime's tools, instructions and models. */
     val composer = RunComposer(this, dependencies, platformDescription, routineApprovalWait, unmanagedModels)
     val native: NativeHarness = nativeSessions(composer)
+
+    /** One-shot model requests without a Session: Reflection, Workflow model steps. */
+    val models: Models = KernelModels(this, composer, unmanagedModels)
 
     /** Saves what's worth keeping from [entries] of a Session. */
     suspend fun reflect(agent: Agent, sessionId: SessionId, entries: List<SessionEntry>, review: ReflectionRevision? = null): ReflectionResult {

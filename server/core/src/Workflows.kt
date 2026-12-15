@@ -13,6 +13,10 @@ import kinuvo.harness.with
 import kinuvo.harness.Agent
 import kinuvo.harness.ExecutionInput
 import kinuvo.harness.ToolTurn
+import kinuvo.harness.ModelPurpose
+import kinuvo.harness.ModelUse
+import arrow.core.raise.either
+import arrow.core.getOrElse
 import kinuvo.protocol.WireErrorCode
 import kinuvo.protocol.approval.*
 import kinuvo.protocol.routine.Routine
@@ -387,15 +391,15 @@ class Workflows internal constructor(
                     val agent = runsAs(run)
                     update(run.id, step.id, StepRun(StepStatus.Running))
                     val refs = outputs(run.id)
-                    val request = harness.composer.completion(agent, step.system?.let { WorkflowReferences.render(it, refs) }, step.model)
-                    model = ProviderModelRef(request.agent.config.provider, request.agent.config.model)
+                    val use = ModelUse(ModelPurpose.WorkflowStep, agent.id, model = step.model)
+                    val chosen = harness.models.choose(use)
+                    model = chosen.agent.config.let { ProviderModelRef(it.provider, it.model) }
                     update(run.id, step.id, StepRun(StepStatus.Running, model = model))
-                    val scratch = SessionId(Uuid.random().toString())
-                    var failure: String? = null
-                    harness.native.runner(request).run(scratch, messageText(WorkflowReferences.render(step.prompt, refs), step.inputs.map { (name, text) -> MessageInput(name, WorkflowReferences.render(text, refs)) })).collect { if (it is AgentEvent.RunError) failure = it.message }
-                    failure?.let { error(it) }
-                    val output = request.store.entries(request.agent.id, scratch).filterIsInstance<SessionEntry.AssistantMessage>().lastOrNull()?.text.orEmpty()
-                    update(run.id, step.id, StepRun(StepStatus.Done, output = output, model = model))
+                    val system = step.system?.let { harness.secrets.redact(WorkflowReferences.render(it, refs)) }?.takeIf { it.isNotBlank() }
+                    val message = messageText(WorkflowReferences.render(step.prompt, refs), step.inputs.map { (name, text) -> MessageInput(name, WorkflowReferences.render(text, refs)) })
+                    val answer = either { harness.models.complete(use, "", listOfNotNull(system?.let { SessionEntry.Context(it) }, SessionEntry.UserMessage(message)), chosen) }
+                        .getOrElse { error(it.message) }
+                    update(run.id, step.id, StepRun(StepStatus.Done, output = answer, model = model))
                 }
             }
         } catch (e: CancellationException) {

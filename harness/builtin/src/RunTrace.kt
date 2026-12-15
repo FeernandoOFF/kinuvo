@@ -1,5 +1,6 @@
 package kinuvo.harness.builtin
 
+import kinuvo.harness.ModelEvent
 import kotlinx.coroutines.CancellationException
 
 /** Where the built-in loop records spans. Attributes carry names, ids and counts only, never payloads. */
@@ -39,4 +40,14 @@ internal suspend fun <T> RunTrace.span(name: String, parent: TraceSpan?, attribu
     } finally {
         span.end(error)
     }
+}
+
+internal fun chatAttributes(provider: String, model: String) = mapOf<String, Any>("gen_ai.operation.name" to "chat", "gen_ai.provider.name" to provider, "gen_ai.request.model" to model)
+
+/** Records a request's [event] end on a `chat` span. */
+internal fun TraceSpan.finished(model: String, event: ModelEvent.Finished) {
+    set("gen_ai.response.model", model)
+    set("gen_ai.response.finish_reasons", listOf(event.reason.name.lowercase()))
+    event.usage?.inputTokens?.let { set("gen_ai.usage.input_tokens", it) }
+    event.usage?.outputTokens?.let { set("gen_ai.usage.output_tokens", it) }
 }

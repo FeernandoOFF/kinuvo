@@ -26,9 +26,6 @@ import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.withContext
 import kotlin.uuid.Uuid
 
-/** Koog's default, for each Reflection stage. */
-internal const val STAGE_ITERATIONS = 50
-
 /** One turn of an Agent, with a fresh Koog graph and a durable Session. */
 class AgentRun(
     private val agent: Agent,

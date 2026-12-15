@@ -3,7 +3,6 @@ package kinuvo.harness.builtin
 import kinuvo.harness.AgentConfig
 import kinuvo.harness.ModelEvent
 import ai.koog.prompt.streaming.StreamFrame
-import ai.koog.prompt.message.Message
 import kinuvo.protocol.usage.RequestKind
 import kinuvo.protocol.usage.RequestMetrics
 import kotlin.coroutines.AbstractCoroutineContextElement
@@ -38,16 +37,7 @@ internal class ModelRequests(
         measurement = ModelMeasurement(config, kind(), capture, sources)
     }
 
-    fun frame(frame: StreamFrame) { measurement?.frame(frame) }
-
     fun event(event: ModelEvent) { measurement?.event(event) }
-
-    fun metadata(response: Message.Assistant) {
-        measurement?.capture?.let {
-            it.input = it.input ?: response.metaInfo.inputTokensCount
-            it.output = it.output ?: response.metaInfo.outputTokensCount
-        }
-    }
 
     suspend fun finish(success: Boolean) {
         val current = measurement ?: return
