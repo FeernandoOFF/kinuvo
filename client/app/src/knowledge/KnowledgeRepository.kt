@@ -1,7 +1,6 @@
 package kinuvo.app.knowledge
 
 import kinuvo.app.connection.*
-
 import kinuvo.client.KinuvoClient
 import kinuvo.protocol.*
 import kinuvo.protocol.knowledge.*
@@ -22,7 +21,7 @@ class KnowledgeRepository(internal val connection: ConnectedServer) : ServerBoun
     override fun attach(client: KinuvoClient) {
         clear()
         attached = scope.launch {
-            launch { client.events(Api.KnowledgeChanged).collect(::put) }
+            launch { client.events(KnowledgeOperations.KnowledgeChanged).collect(::put) }
             client.refreshes { if (changes.value != null) load() }
         }
     }

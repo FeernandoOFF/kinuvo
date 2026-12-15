@@ -3,8 +3,6 @@ package kinuvo.ui.e2e
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
-
-import kinuvo.protocol.Api
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.workflow.*
 

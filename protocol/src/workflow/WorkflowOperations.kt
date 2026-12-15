@@ -1,6 +1,7 @@
 package kinuvo.protocol.workflow
 
 import kinuvo.protocol.WireErrorCode
+import kinuvo.protocol.operation.Capability.Device
 import kinuvo.protocol.operation.Capability.Management
 import kinuvo.protocol.operation.ErrorType
 import kinuvo.protocol.operation.OperationError
@@ -32,4 +33,7 @@ object WorkflowOperations : OperationFamily<WorkflowError>(WorkflowError, since 
     val RetryRun = command("workflows.retry", WorkflowRunId.serializer(), WorkflowRun.serializer(), Retry.Never, Management)
     val Cancel = command("workflows.cancel", WorkflowRunId.serializer(), WorkflowRun.serializer(), Retry.Idempotent, Management)
     val Runs = query("workflows.runs", WorkflowId.serializer(), ListSerializer(WorkflowRun.serializer()), Management)
+    /** Every Workflow, after one was created, updated or deleted. */
+    val WorkflowsChanged = event("workflows.changed", ListSerializer(Workflow.serializer()), Device)
+    val WorkflowRunChanged = event("workflows.runChanged", WorkflowRun.serializer(), Device)
 }

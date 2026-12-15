@@ -140,7 +140,7 @@ val HttpDeviceVoiceScreensTest by testSuite(testConfig = TestConfig.testScope(tr
                 val connecting = async { client.connect() }
                 val body = f.open(); connecting.await()
                 f.call(body, deadline = 100)
-                val event = async(start = CoroutineStart.UNDISPATCHED) { client.events(Api.DevicesChanged).first() }
+                val event = async(start = CoroutineStart.UNDISPATCHED) { client.events(DeviceOperations.DevicesChanged).first() }
                 body.writeStringUtf8("event: kinuvo:event\nid: s:2\ndata: {\"name\":\"devices.changed\",\"payload\":{}}\n\n")
                 event.await()
                 advanceTimeBy(100); runCurrent()

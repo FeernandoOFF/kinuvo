@@ -3,7 +3,6 @@ package kinuvo.server
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
-
 import kinuvo.server.rpc.serverRoutes
 import kinuvo.server.devices.*
 import kinuvo.protocol.*
@@ -38,7 +37,7 @@ val FrameDeliveryTest by testSuite(testConfig = TestConfig.testScope(false)) {
             override suspend fun send(frame: Frame) {
                 when (frame) {
                     is Frame.Response -> responses.send(frame)
-                    is Frame.Event -> if (frame.event == Api.ScreenFrame.name)
+                    is Frame.Event -> if (frame.event == ScreenOperations.ScreenFrame.name)
                         frames.send(ProtocolJson.decodeFromJsonElement(ScreenFrame.serializer(), frame.payload))
                     else -> Unit
                 }
@@ -48,7 +47,7 @@ val FrameDeliveryTest by testSuite(testConfig = TestConfig.testScope(false)) {
         val serving = launch { runtime.serve(connection) }
         try {
             withTimeout(10_000) {
-                requests.send(Frame.Request("connect", Api.Connect.name,
+                requests.send(Frame.Request("connect", ConnectionOperations.Connect.name,
                     ProtocolJson.encodeToJsonElement(ConnectParams.serializer(), ConnectParams("viewer", token = "token"))))
                 val connected = responses.receive()
                 assertTrue(connected.ok)
@@ -89,7 +88,7 @@ val FrameDeliveryTest by testSuite(testConfig = TestConfig.testScope(false)) {
             }
             val serving = launch { runtime.serve(connection) }
             try {
-                requests.send(Frame.Request("connect", Api.Connect.name, ProtocolJson.parseToJsonElement(params)))
+                requests.send(Frame.Request("connect", ConnectionOperations.Connect.name, ProtocolJson.parseToJsonElement(params)))
                 val rejected = withTimeout(5_000) { response.await() }
                 assertFalse(rejected.ok)
                 assertEquals(ConnectError.ProtocolMismatch.toWireError(), rejected.error)
@@ -116,7 +115,7 @@ val FrameDeliveryTest by testSuite(testConfig = TestConfig.testScope(false)) {
         val serving = launch { runtime.serve(connection) }
         try {
             val params = """{"device":"future","token":"t","protocolVersion":${ProtocolVersion.Current + 1},"minProtocolVersion":${ProtocolVersion.Current},"deviceTools":["Contacts","FutureTool"]}"""
-            requests.send(Frame.Request("connect", Api.Connect.name, ProtocolJson.parseToJsonElement(params)))
+            requests.send(Frame.Request("connect", ConnectionOperations.Connect.name, ProtocolJson.parseToJsonElement(params)))
             val accepted = withTimeout(5_000) { response.await() }
             assertTrue(accepted.ok, accepted.error?.message)
             assertEquals(ProtocolVersion.Current, ProtocolJson.decodeFromJsonElement(ConnectResult.serializer(), accepted.payload).protocolVersion)
@@ -139,7 +138,7 @@ val FrameDeliveryTest by testSuite(testConfig = TestConfig.testScope(false)) {
         }
         val serving = launch { runtime.serve(connection) }
         try {
-            requests.send(Frame.Request("connect", Api.Connect.name,
+            requests.send(Frame.Request("connect", ConnectionOperations.Connect.name,
                 ProtocolJson.encodeToJsonElement(ConnectParams.serializer(), ConnectParams("device", token = "token"))))
             withTimeout(5_000) { closed.await(); serving.join() }
             assertTrue(closed.isCompleted)

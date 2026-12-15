@@ -34,4 +34,6 @@ object KnowledgeOperations : OperationFamily<KnowledgeError>(KnowledgeError, sin
     val SaveSettings = command("knowledge.saveSettings", KnowledgeSettings.serializer(), KnowledgeSetup.serializer(), Retry.Idempotent, Management)
     /** Reads the schema with unsaved settings, so a broken setup shows in Settings rather than to Agents. */
     val Test = query("knowledge.test", KnowledgeSettings.serializer(), KnowledgeTestResult.serializer(), Management)
+    /** An Agent changed Knowledge, or a change was undone. */
+    val KnowledgeChanged = event("knowledge.changed", KnowledgeChange.serializer(), Device)
 }

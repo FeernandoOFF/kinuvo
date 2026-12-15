@@ -2,23 +2,22 @@
 
 package kinuvo.app
 
+import kinuvo.protocol.operation.Event
+
 import kinuvo.protocol.device.DeviceOperations
 import kinuvo.protocol.mcp.McpOperations
 import kinuvo.protocol.skill.SkillOperations
 import kinuvo.protocol.provider.ProviderOperations
 import kinuvo.app.AgentDefaultsTestFixture.Script
-
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
-
 import kinuvo.app.connection.*
 import kinuvo.app.device.*
 import kinuvo.app.session.*
 import kinuvo.app.agent.*
 import kinuvo.app.board.*
 import kinuvo.app.navigation.*
-
 import androidx.lifecycle.ViewModelStore
 import kinuvo.client.KinuvoClient
 import kinuvo.protocol.*
@@ -91,11 +90,11 @@ private class AgentDefaultsTestFixture {
         var deliverySupported = false
         val deliveries = Channel<SendParams>(Channel.UNLIMITED)
         val cancellations = Channel<CancelQueuedParams>(Channel.UNLIMITED)
-        suspend fun <T> event(type: EventType<T>, payload: T) = frames.send(ServerEvent(type.name, ProtocolJson.encodeToJsonElement(type.payload, payload)))
+        suspend fun <T> event(type: Event<T>, payload: T) = frames.send(ServerEvent(type.name, ProtocolJson.encodeToJsonElement(type.payload, payload)))
         val reviews = Channel<ReviewReflectionParams>(Channel.UNLIMITED)
         override suspend fun handle(request: ScriptRequest) {
             when (request.method) {
-                Api.Connect.name -> reply(request, Api.Connect, ConnectResult("token", "defaults", capabilities = ServerCapabilities("test"), management = true))
+                ConnectionOperations.Connect.name -> reply(request, ConnectionOperations.Connect, ConnectResult("token", "defaults", capabilities = ServerCapabilities("test"), management = true))
                 DeviceOperations.Presence.name -> reply(request, DeviceOperations.Presence, Unit)
                 AgentOperations.List.name -> reply(request, AgentOperations.List, listOf(AgentInfo(AgentId("agent"), "Agent", "none")))
                 AgentOperations.Get.name -> {
@@ -151,12 +150,12 @@ val AgentDefaultsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     vm.send("blocked", delivery = SendDelivery.Queue)
                     assertTrue(script.deliveries.isEmpty)
                     script.deliverySupported = true
-                    script.event(Api.CapabilitiesChanged, Unit)
+                    script.event(SessionOperations.CapabilitiesChanged, Unit)
                     vm.state.first { it.canQueue && it.canSteer }
                     vm.shown()
                     vm.state.first { it.data != null }
                     val waiting = QueuedMessage("queued", "waiting")
-                    script.event(Api.Update, SessionUpdate(AgentId("agent"), SessionId("session"), SessionChange.Snapshot(SessionSnapshot(0, 0, emptyList(), LiveState(running = true, queued = listOf(waiting))))))
+                    script.event(SessionOperations.Updates, SessionUpdate(AgentId("agent"), SessionId("session"), SessionChange.Snapshot(SessionSnapshot(0, 0, emptyList(), LiveState(running = true, queued = listOf(waiting))))))
                     vm.state.first { it.running && it.queued.size == 1 }
                     vm.send("blocked turn")
                     assertTrue(script.deliveries.isEmpty)
@@ -168,7 +167,7 @@ val AgentDefaultsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     vm.state.first { !it.sending }
                     vm.cancelQueued("queued")
                     assertEquals("queued", script.cancellations.receive().id)
-                    script.event(Api.Update, SessionUpdate(AgentId("agent"), SessionId("session"), SessionChange.Item(AgentEvent.QueueChanged(emptyList()))))
+                    script.event(SessionOperations.Updates, SessionUpdate(AgentId("agent"), SessionId("session"), SessionChange.Item(AgentEvent.QueueChanged(emptyList()))))
                     vm.state.first { it.queued.isEmpty() }
                 }
             }

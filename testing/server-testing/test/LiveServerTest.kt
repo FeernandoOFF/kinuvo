@@ -5,9 +5,7 @@ package kinuvo.testing.server
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
-
 import kinuvo.client.KinuvoClient
-import kinuvo.protocol.Api
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.agent.AgentRef
 import kinuvo.protocol.session.*
@@ -94,7 +92,7 @@ val LiveServerTest by testSuite(testConfig = TestConfig.onlyIfEnv("KINUVO_LIVE_S
                         client.call(SessionOperations.Subscribe, SubscribeParams(agent, session))
                         val updates = mutableListOf<SessionUpdate>()
                         coroutineScope {
-                            val collecting = launch { client.events(Api.Update).collect { updates += it } }
+                            val collecting = launch { client.events(SessionOperations.Updates).collect { updates += it } }
                             client.call(ChatOperations.Send, SendParams(agent, session, "Hello"))
                             val ended = awaitValue("the run to end", 1.minutes) {
                                 client.call(SessionOperations.History, HistoryParams(agent, session, Int.MAX_VALUE, 1_000))

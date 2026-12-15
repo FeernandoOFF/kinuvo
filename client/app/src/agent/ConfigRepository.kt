@@ -2,7 +2,6 @@ package kinuvo.app.agent
 
 import kinuvo.protocol.provider.ProviderOperations
 import kinuvo.app.connection.*
-
 import kinuvo.client.ConnectionState
 import kinuvo.client.KinuvoClient
 import kinuvo.protocol.*
@@ -49,7 +48,7 @@ class ConfigRepository(internal val connection: ConnectedServer) : ServerBound {
         clear()
         var initial = true
         attached = scope.launch {
-            launch { client.events(Api.ProvidersChanged).collect { providers.value = offered(it) } }
+            launch { client.events(ProviderOperations.ProvidersChanged).collect { providers.value = offered(it) } }
             launch { client.state.collect { connected.value = it is ConnectionState.Connected } }
             client.refreshes {
                 val opening = client.streamOpenings?.value?.opened?.stream

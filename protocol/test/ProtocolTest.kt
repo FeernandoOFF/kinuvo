@@ -1,7 +1,6 @@
 package kinuvo.protocol
 
 import de.infix.testBalloon.framework.core.testSuite
-
 import kinuvo.protocol.approval.InteractionId
 import kinuvo.protocol.approval.ApprovalDecision
 import kinuvo.protocol.approval.InteractionAnswer
@@ -15,9 +14,11 @@ import kinuvo.protocol.device.PairLink
 import kinuvo.protocol.device.TailcatPayload
 import kinuvo.protocol.device.Platform
 import kinuvo.protocol.knowledge.KnowledgeSettings
+import kinuvo.protocol.provider.ProviderOperations
 import kinuvo.protocol.reflection.ReflectionResult
 import kinuvo.protocol.routine.ActiveHours
 import kinuvo.protocol.routine.Routine
+import kinuvo.protocol.routine.RoutineOperations
 import kinuvo.protocol.routine.RoutinesChanged
 import kinuvo.protocol.routine.RunStatus
 import kinuvo.protocol.routine.Trigger
@@ -25,6 +26,7 @@ import kinuvo.protocol.session.AgentEvent
 import kinuvo.protocol.session.LiveState
 import kinuvo.protocol.session.SessionChange
 import kinuvo.protocol.session.SessionEntry
+import kinuvo.protocol.session.SessionOperations
 import kinuvo.protocol.session.SessionStatus
 import kinuvo.protocol.session.SessionUpdate
 import kinuvo.protocol.usage.RequestKind
@@ -63,10 +65,10 @@ val ProtocolTest by testSuite {
 
     test("frames and payloads round trip") {
         val event = SessionUpdate(AgentId("default"), SessionId("s1"), SessionChange.Item(AgentEvent.InteractionRequested(PendingInteraction.Approval(InteractionId("a1"), ToolCallId("c1"), "shell", "{}", "git status"))))
-        val frame = Frame.Event(Api.Update.name, ProtocolJson.encodeToJsonElement(Api.Update.payload, event), 7)
+        val frame = Frame.Event(SessionOperations.Updates.name, ProtocolJson.encodeToJsonElement(SessionOperations.Updates.payload, event), 7)
         val text = ProtocolJson.encodeToString(Frame.serializer(), frame)
         val decoded = ProtocolJson.decodeFromString(Frame.serializer(), text) as Frame.Event
-        assertEquals(event, ProtocolJson.decodeFromJsonElement(Api.Update.payload, decoded.payload))
+        assertEquals(event, ProtocolJson.decodeFromJsonElement(SessionOperations.Updates.payload, decoded.payload))
         assertEquals(7, decoded.seq)
 
         listOf(
@@ -82,14 +84,14 @@ val ProtocolTest by testSuite {
             assertEquals(params, ProtocolJson.decodeFromString(RespondParams.serializer(), ProtocolJson.encodeToString(RespondParams.serializer(), params)))
         }
         val entry = SessionUpdate(AgentId("default"), SessionId("s1"), SessionChange.Entry(3, SessionEntry.Activation("tdd", "x")))
-        assertEquals(entry, ProtocolJson.decodeFromJsonElement(Api.Update.payload, ProtocolJson.encodeToJsonElement(Api.Update.payload, entry)))
+        assertEquals(entry, ProtocolJson.decodeFromJsonElement(SessionOperations.Updates.payload, ProtocolJson.encodeToJsonElement(SessionOperations.Updates.payload, entry)))
         val usage = Usage("codex", listOf(Usage.Window("primary", 42.0, 300)))
-        assertEquals(usage, ProtocolJson.decodeFromJsonElement(Api.Usage.payload, ProtocolJson.encodeToJsonElement(Api.Usage.payload, usage)))
+        assertEquals(usage, ProtocolJson.decodeFromJsonElement(ProviderOperations.Usage.payload, ProtocolJson.encodeToJsonElement(ProviderOperations.Usage.payload, usage)))
         val routines = RoutinesChanged(AgentId("default"), listOf(
             Routine("r1", AgentId("default"), "Brief", "Summarize", Trigger.Cron("0 9 * * *"), "Europe/Dublin", activeHours = ActiveHours("08:00", "22:00")),
             Routine("r2", AgentId("default"), "Call", "Remind", Trigger.Once(1_790_000_000_000), "UTC", sessionId = SessionId("s1"), lastStatus = RunStatus.Error, lastError = "x"),
         ))
-        assertEquals(routines, ProtocolJson.decodeFromJsonElement(Api.RoutinesChanged.payload, ProtocolJson.encodeToJsonElement(Api.RoutinesChanged.payload, routines)))
+        assertEquals(routines, ProtocolJson.decodeFromJsonElement(RoutineOperations.RoutinesChanged.payload, ProtocolJson.encodeToJsonElement(RoutineOperations.RoutinesChanged.payload, routines)))
     }
 
     test("reflection prompt settings round trip and unset prompts use the default") {

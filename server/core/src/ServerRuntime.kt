@@ -1,5 +1,10 @@
 package kinuvo.server
 
+import kinuvo.protocol.provider.ProviderOperations
+import kinuvo.protocol.operation.Event
+import kinuvo.protocol.knowledge.KnowledgeOperations
+import kinuvo.protocol.board.TaskOperations
+import kinuvo.protocol.artifact.ArtifactOperations
 import arrow.core.raise.Raise
 import arrow.core.raise.context.ensure
 import arrow.core.raise.context.raise
@@ -16,6 +21,8 @@ import kinuvo.harness.ToolReports
 import kinuvo.harness.Agent
 import kinuvo.server.execution.*
 import kinuvo.harness.*
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.MissingFieldException
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.serializer
@@ -97,7 +104,7 @@ class ServerRuntime(
         override val capabilities: ServerCapabilities get() = this@ServerRuntime.capabilities
         override val scheduling: Boolean get() = this@ServerRuntime.scheduling
         override val sequence: Long get() = seq.load()
-        override fun <T> broadcast(type: EventStream<T>, payload: T) = this@ServerRuntime.broadcast(type, payload)
+        override fun <T> broadcast(type: Event<T>, payload: T) = this@ServerRuntime.broadcast(type, payload)
         override fun changedCapabilities() = this@ServerRuntime.changedCapabilities()
         override suspend fun notifyVoice(sessionId: SessionId, text: String) {
             clients.block { it.toList() }.filter { it.voiceSessionId == sessionId }.forEach { it.liveCall?.notify(text) }
@@ -121,7 +128,7 @@ class ServerRuntime(
         override val surfaces get() = harness.uiCatalogs
         override fun connectedDevices() = this@ServerRuntime.connectedDevices()
         override fun disconnect(id: String) = clients.block { it.filter { c -> c.deviceId == id } }.forEach { it.disconnect() }
-        override fun devicesChanged() = broadcast(Api.DevicesChanged, Unit)
+        override fun devicesChanged() = broadcast(DeviceOperations.DevicesChanged, Unit)
         override fun capabilitiesChanged() = changedCapabilities()
         override suspend fun watchingChanged() { if (foregroundOnly && unwatched()) stopWaiting() }
         override suspend fun unsubscribe(subscriber: SessionLog.Subscriber) {
@@ -188,7 +195,7 @@ class ServerRuntime(
     private suspend fun connecting(sessionId: SessionId) = harness.log.pending(sessionId).any { it is PendingInteraction.Connect }
 
     private fun changedCapabilities() {
-        broadcast(Api.CapabilitiesChanged, Unit)
+        broadcast(SessionOperations.CapabilitiesChanged, Unit)
         if (started) scope.launch { assembly.dispatch.retry() }
     }
     init {
@@ -216,20 +223,20 @@ class ServerRuntime(
             external.recover()
             harness.log.recoverOrphanedToolCalls(external::owns)
             assembly.dispatch.recoverInbox()
-            scope.launch { harness.usage.filterNotNull().collect { broadcast(Api.Usage, it) } }
-            harness.log.onChange { if (!it.hidden) broadcast(Api.SessionChanged, it) }
+            scope.launch { harness.usage.filterNotNull().collect { broadcast(ProviderOperations.Usage, it) } }
+            harness.log.onChange { if (!it.hidden) broadcast(SessionOperations.SessionChanged, it) }
             harness.log.onEvent(assembly.notifications::on)
             harness.mcp.onSignInNeeded(assembly.notifications::mcpSignInNeeded)
-            harness.routines.onChange { agent, routines -> broadcast(Api.RoutinesChanged, RoutinesChanged(agent.id, routines)) }
-            harness.knowledge.onChange { broadcast(Api.KnowledgeChanged, it) }
-            harness.tasks.onChange { broadcast(Api.TaskChanged, it) }
-            harness.artifacts.onChange { broadcast(Api.ArtifactChanged, it) }
-            harness.browser?.onChange { broadcast(Api.BrowserChanged, it); broadcast(Api.ScreensChanged, it) }
-            harness.computers.onChange = { broadcast(Api.ComputersChanged, it); broadcast(Api.ScreensChanged, null) }
+            harness.routines.onChange { agent, routines -> broadcast(RoutineOperations.RoutinesChanged, RoutinesChanged(agent.id, routines)) }
+            harness.knowledge.onChange { broadcast(KnowledgeOperations.KnowledgeChanged, it) }
+            harness.tasks.onChange { broadcast(TaskOperations.TaskChanged, it) }
+            harness.artifacts.onChange { broadcast(ArtifactOperations.ArtifactChanged, it) }
+            harness.browser?.onChange { broadcast(BrowserOperations.BrowserChanged, it); broadcast(ScreenOperations.ScreensChanged, it) }
+            harness.computers.onChange = { broadcast(ComputerOperations.ComputersChanged, it); broadcast(ScreenOperations.ScreensChanged, null) }
             harness.modelProviders.mapNotNull { it.downloads }.forEach { downloads -> scope.launch {
                 var installed: Set<String>? = null
                 downloads.changes.collect { state ->
-                    broadcast(Api.ProvidersChanged, assembly.logins.list())
+                    broadcast(ProviderOperations.ProvidersChanged, assembly.logins.list())
                     val now = state.models.filter { it.installed }.mapTo(mutableSetOf()) { it.id }
                     if (installed != null && now != installed) changedCapabilities()
                     installed = now
@@ -281,7 +288,7 @@ class ServerRuntime(
         val outbox = Channel<Frame>(OUTBOX_SIZE)
         val screenFrames = ScreenFrameLane()
         override val screens = Screens(harness.computers, { harness.browser }, { owner -> assembly.browserAccess.validateScreen(owner) }, scope, { requireNotNull(deviceId) }, assembly.screenBudget,
-            screenFrames::offer, { screenFrames.remove(it.subscription); offer(frame(Api.ScreenStatus, it)) })
+            screenFrames::offer, { screenFrames.remove(it.subscription); offer(frame(ScreenOperations.ScreenStatus, it)) })
         @Volatile override var watching = true
         @Volatile override var tolerantEntries = false
         @Volatile var token: String? = null
@@ -319,7 +326,7 @@ class ServerRuntime(
             } finally { pending.remove(id) }
         }
 
-        val watcher: (ComputerFrame) -> Unit = { offer(frame(Api.ComputerFrameEvent, it)) }
+        val watcher: (ComputerFrame) -> Unit = { offer(frame(ComputerOperations.ComputerFrameEvent, it)) }
 
         fun response(response: Frame.Response) { pending.remove(response.id)?.complete(response) }
 
@@ -359,7 +366,7 @@ class ServerRuntime(
             pending.block { map -> map.values.toList().also { map.clear() } }.forEach { it.completeExceptionally(IllegalStateException("Device disconnected")) }
         }
 
-        override fun <T> offer(type: EventStream<T>, payload: T): Boolean = offer(frame(type, payload))
+        override fun <T> offer(type: Event<T>, payload: T): Boolean = offer(frame(type, payload))
 
         override fun requireDevice() = requireNotNull(deviceId)
 
@@ -380,14 +387,14 @@ class ServerRuntime(
         override suspend fun setDeviceTools(tools: Set<DeviceToolKind>) {
             refreshTools(tools)
             changedCapabilities()
-            broadcast(Api.DevicesChanged, Unit)
+            broadcast(DeviceOperations.DevicesChanged, Unit)
         }
 
         context(_: Raise<DeviceError>)
         override suspend fun setPush(subscription: PushSubscription?) {
             ensure(subscription == null || subscription.endpoint.startsWith("https://")) { DeviceError.Invalid("Push endpoints must use HTTPS") }
             auth.setPush(authenticated { it }, subscription)
-            broadcast(Api.DevicesChanged, Unit)
+            broadcast(DeviceOperations.DevicesChanged, Unit)
         }
 
         override fun pairedDevices(): List<PairedDeviceInfo> {
@@ -402,7 +409,7 @@ class ServerRuntime(
             if (!auth.revoke(id)) raise(DeviceError.NotFound(id))
             clients.block { it.filter { c -> c.deviceId == id && c !== this } }.forEach { it.disconnect() }
             if (deviceId == id) closeAfterResponse = requestId
-            broadcast(Api.DevicesChanged, Unit)
+            broadcast(DeviceOperations.DevicesChanged, Unit)
         }
 
         context(_: Raise<DeviceError>)
@@ -433,7 +440,7 @@ class ServerRuntime(
         context(_: Raise<ExecutionError>)
         override suspend fun remoteExecution(call: RemoteExecutionCall) = assembly.execution.remoteExecution(requireNotNull(token), call)
 
-        override fun offer(update: SessionUpdate): Boolean = offer(frame(Api.Update, update.forCaller(management, tolerantEntries)))
+        override fun offer(update: SessionUpdate): Boolean = offer(frame(SessionOperations.Updates, update.forCaller(management, tolerantEntries)))
 
         fun offer(text: Frame): Boolean {
             if (linked && text is Frame.Event) return true
@@ -474,6 +481,7 @@ class ServerRuntime(
         return replacement
     }
 
+    @OptIn(ExperimentalSerializationApi::class)
     private suspend fun serveConnection(connection: FrameConnection, tailcatPeer: String?) {
         val client = Client(connection)
         val requests = CoroutineScope(currentCoroutineContext() + SupervisorJob(currentCoroutineContext()[Job]))
@@ -491,7 +499,7 @@ class ServerRuntime(
             val next = client.outbox.tryReceive().getOrNull()?.let { false to it } ?: select<Pair<Boolean, Frame?>> {
                 client.outbox.onReceiveCatching { it.isClosed to it.getOrNull() }
                 client.screenFrames.ready.onReceiveCatching { signal ->
-                    signal.isClosed to if (signal.isClosed) null else client.screenFrames.poll()?.let { frame(Api.ScreenFrame, it) }
+                    signal.isClosed to if (signal.isClosed) null else client.screenFrames.poll()?.let { frame(ScreenOperations.ScreenFrame, it) }
                 }
             }
             val frame = next.second ?: if (next.first) break else continue
@@ -520,9 +528,14 @@ class ServerRuntime(
                 if (client.closeAfterResponse != null) return@collect
                 if (decoded is Frame.Response && authed) { client.response(decoded); return@collect }
                 val request = decoded as? Frame.Request ?: return@collect
-                if (!authed && request.method != Api.Connect.name) { connection.close(); return@collect }
-                if (request.method == Api.Connect.name) {
-                    val response = respond(request, Api.Connect) { p ->
+                if (!authed && request.method != ConnectionOperations.Connect.name) { connection.close(); return@collect }
+                if (request.method == ConnectionOperations.Connect.name) {
+                    val mismatch = try {
+                        ProtocolJson.decodeFromJsonElement(ConnectionOperations.Connect.params, request.params); null
+                    } catch (e: MissingFieldException) {
+                        ConnectError.ProtocolMismatch.takeIf { "protocolVersion" in e.missingFields }
+                    } catch (_: Exception) { null }
+                    val response = mismatch?.let { request.failure(it) } ?: respond(request, ConnectionOperations.Connect) { p ->
                         if (authed) raise(ConnectError.AlreadyConnected)
                         val version = ProtocolVersion.negotiate(p.protocolVersion, p.minProtocolVersion ?: p.protocolVersion) ?: raise(ConnectError.ProtocolMismatch)
                         val supplied = connection.credential ?: p.token
@@ -544,7 +557,7 @@ class ServerRuntime(
                         timeout.cancel()
                         if (client.deviceId != null) client.registerTools()
                         clients.add(client)
-                        broadcast(Api.DevicesChanged, Unit)
+                        broadcast(DeviceOperations.DevicesChanged, Unit)
                     }
                     return@collect
                 }
@@ -575,7 +588,7 @@ class ServerRuntime(
             client.liveCall?.close()
             clients.remove(client)
             client.detachTools()
-            if (authed) broadcast(Api.DevicesChanged, Unit)
+            if (authed) broadcast(DeviceOperations.DevicesChanged, Unit)
             client.outbox.close()
             requests.cancel()
             withContext(NonCancellable) { harness.log.unsubscribeAll(client); connection.close() }
@@ -584,18 +597,18 @@ class ServerRuntime(
 
     private suspend fun handle(r: Frame.Request, client: Client) = routes.dispatch(Call(services, client, r.id), r)
 
-    private fun <T> broadcast(type: EventStream<T>, payload: T) {
+    private fun <T> broadcast(type: Event<T>, payload: T) {
         val text = frame(type, payload)
-        val managementOnly = type.name in setOf(Api.ExecutionCatalogChanged.name, Api.ScreensChanged.name, Api.BrowserChanged.name, Api.ComputersChanged.name)
+        val managementOnly = Capability.Management in type.capabilities
         clients.block { it.toList() }.filter { !managementOnly || it.management }.forEach { it.offer(text) }
         gateway.publish(text.event, text.payload, managementOnly)
     }
 
-    private fun <T> frame(type: EventStream<T>, payload: T): Frame.Event = Frame.Event(type.name, ProtocolJson.encodeToJsonElement(type.payload, payload), seq.incrementAndFetch())
+    private fun <T> frame(type: Event<T>, payload: T): Frame.Event = Frame.Event(type.name, ProtocolJson.encodeToJsonElement(type.payload, payload), seq.incrementAndFetch())
 
     companion object {
         /** Methods the runtime answers itself, before any route: the handshake and cancelling a voice request on this connection. */
-        val handledMethods = setOf(Api.Connect.name, VoiceOperations.Cancel.name)
+        val handledMethods = setOf(ConnectionOperations.Connect.name, VoiceOperations.Cancel.name)
 
         private const val OUTBOX_SIZE = 1024
         // Five seconds of 40 ms packets, leaving most of the outbox to other events.

@@ -2,11 +2,9 @@ package kinuvo.server
 
 import kinuvo.protocol.execution.ExecutionOperations
 import kinuvo.testing.testNow
-
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
-
 import arrow.core.raise.Raise
 import arrow.core.raise.context.either
 import kinuvo.harness.Agent
@@ -29,7 +27,6 @@ import kinuvo.server.tools.AgentManageTools
 import kotlinx.serialization.json.jsonObject
 import kinuvo.protocol.agent.AgentId
 import kinuvo.client.KinuvoClient
-import kinuvo.protocol.Api
 import kinuvo.protocol.Frame
 import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.approval.*
@@ -1032,14 +1029,14 @@ val SubAgentsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val catchUpParams = SubscribeParams(cloud.id, parent.id)
                     viewer.call(SessionOperations.Subscribe, catchUpParams)
                     val liveApproval = async(start = CoroutineStart.UNDISPATCHED) {
-                        viewer.events(Api.Update).mapNotNull {
+                        viewer.events(SessionOperations.Updates).mapNotNull {
                             ((it.change as? SessionChange.Item)?.event as? AgentEvent.InteractionRequested)
                                 ?.interaction as? PendingInteraction.Approval
                         }.first()
                     }
                     suspend fun catchUpApproval(viewer: KinuvoClient): PendingInteraction.Approval = coroutineScope {
                         val pending = async(start = CoroutineStart.UNDISPATCHED) {
-                            viewer.events(Api.Update).mapNotNull {
+                            viewer.events(SessionOperations.Updates).mapNotNull {
                                 (it.change as? SessionChange.Snapshot)?.snapshot?.state?.pending?.filterIsInstance<PendingInteraction.Approval>()?.singleOrNull()
                             }.first()
                         }

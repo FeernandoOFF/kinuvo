@@ -1,5 +1,8 @@
 package kinuvo.server
 
+import kinuvo.protocol.session.SessionOperations
+import kinuvo.protocol.screen.ScreenOperations
+import kinuvo.protocol.operation.Event
 import arrow.core.getOrElse
 import arrow.core.raise.Raise
 import arrow.core.raise.context.either
@@ -7,8 +10,6 @@ import arrow.core.raise.context.ensure
 import arrow.core.raise.context.raise
 import co.touchlab.stately.concurrency.Lock
 import co.touchlab.stately.concurrency.withLock
-import kinuvo.protocol.Api
-import kinuvo.protocol.EventStream
 import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.WireError
 import kinuvo.protocol.WireErrorCode
@@ -157,7 +158,7 @@ internal class GatewayClients(
     /** One stream's outbox, and the subscriber its Session subscriptions deliver to. */
     private inner class Listener(val instance: Instance, val names: Set<String>, val management: Boolean, val channel: Channel<ServerEvent>) : SessionLog.Subscriber {
         override fun offer(update: SessionUpdate) =
-            send(ServerEvent(Api.Update.name, ProtocolJson.encodeToJsonElement(SessionUpdate.serializer(), update.forCaller(management, tolerantEntries = true))))
+            send(ServerEvent(SessionOperations.Updates.name, ProtocolJson.encodeToJsonElement(SessionUpdate.serializer(), update.forCaller(management, tolerantEntries = true))))
         override val watching get() = lock.withLock { instances[instance]?.watching } == true
 
         /** Where the stream's live call and voice requests run; it ends with the stream. */
@@ -176,8 +177,8 @@ internal class GatewayClients(
         /** The stream's Screens, made on first use; after the stream ends, one that refuses watches and control. */
         fun screens(): Screens = lock.withLock {
             screens ?: host.screens(work, { requireNotNull(deviceId) { "This credential has no Device" } },
-                { send(ServerEvent(Api.ScreenFrame.name, ProtocolJson.encodeToJsonElement(ScreenFrame.serializer(), it))) },
-                { send(ServerEvent(Api.ScreenStatus.name, ProtocolJson.encodeToJsonElement(ScreenStreamStatus.serializer(), it))) }, !ended)
+                { send(ServerEvent(ScreenOperations.ScreenFrame.name, ProtocolJson.encodeToJsonElement(ScreenFrame.serializer(), it))) },
+                { send(ServerEvent(ScreenOperations.ScreenStatus.name, ProtocolJson.encodeToJsonElement(ScreenStreamStatus.serializer(), it))) }, !ended)
                 .also { if (!ended) screens = it }
         }
 
@@ -463,7 +464,7 @@ internal class GatewayClients(
         override val subscribes get() = listener != null
         override val screens: Screens get() = listener?.screens() ?: host.screens(scope, ::requireDevice, {}, {}, watchable = false)
         override val surfaceCatalogs: List<UiCatalog> get() = connected(instance)?.let(host.surfaces::forRun).orEmpty()
-        override fun <T> offer(type: EventStream<T>, payload: T) =
+        override fun <T> offer(type: Event<T>, payload: T) =
             listener?.send(ServerEvent(type.name, ProtocolJson.encodeToJsonElement(type.payload, payload))) ?: false
         override fun requireDevice(): String = requireNotNull(deviceId) { "This credential has no Device" }
         context(_: Raise<SurfaceError>)
@@ -527,7 +528,7 @@ internal class GatewayClients(
 
         /** Tells the stream the subscription ended, so its last frame leaves the replay buffer. */
         override fun unwatchScreen(id: String) {
-            listener?.send(ServerEvent(Api.ScreenStatus.name, ProtocolJson.encodeToJsonElement(ScreenStreamStatus.serializer(), ScreenStreamStatus(id, ScreenStatus.Unavailable, "Screen unwatched"))))
+            listener?.send(ServerEvent(ScreenOperations.ScreenStatus.name, ProtocolJson.encodeToJsonElement(ScreenStreamStatus.serializer(), ScreenStreamStatus(id, ScreenStatus.Unavailable, "Screen unwatched"))))
         }
         context(_: Raise<VoiceError>)
         override suspend fun startLiveCall(params: LiveCallParams): LiveCallAnswer {

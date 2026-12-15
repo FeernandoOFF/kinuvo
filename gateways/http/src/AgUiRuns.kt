@@ -2,7 +2,6 @@ package kinuvo.gateways.http
 
 import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.writeStringUtf8
-import kinuvo.protocol.Api
 import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.RequestType
 import kinuvo.protocol.WireError
@@ -248,4 +247,4 @@ private suspend fun ByteWriteChannel.event(event: AgUiEvent) {
 
 /** The Session updates of [session] among a stream's events. */
 internal fun sessionUpdate(name: String, payload: JsonElement, session: SessionId): SessionUpdate? =
-    if (name != Api.Update.name) null else ProtocolJson.decodeFromJsonElement(SessionUpdate.serializer(), payload).takeIf { it.sessionId == session }
+    if (name != SessionOperations.Updates.name) null else ProtocolJson.decodeFromJsonElement(SessionUpdate.serializer(), payload).takeIf { it.sessionId == session }

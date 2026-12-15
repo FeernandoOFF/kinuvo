@@ -2,7 +2,7 @@ package kinuvo.server
 
 import kinuvo.protocol.agent.AgentError
 import arrow.core.raise.Raise
-import kinuvo.protocol.EventStream
+import kinuvo.protocol.operation.Event
 import kinuvo.protocol.device.DeviceError
 import kinuvo.protocol.device.DeviceToolKind
 import kinuvo.protocol.device.PairedDeviceInfo
@@ -39,7 +39,7 @@ interface Caller {
     val surfaceCatalogs: List<UiCatalog>
 
     /** Sends this connection an event; false when it can no longer take one. */
-    fun <T> offer(type: EventStream<T>, payload: T): Boolean
+    fun <T> offer(type: Event<T>, payload: T): Boolean
     fun requireDevice(): String
     context(_: Raise<SurfaceError>)
     fun setSurfaceCatalogs(catalogs: List<UiCatalog>)

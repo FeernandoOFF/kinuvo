@@ -7,7 +7,6 @@ import kinuvo.client.ConnectionState
 import kinuvo.client.KinuvoClient
 import kinuvo.client.StreamOpening
 import kinuvo.client.userMessage
-import kinuvo.protocol.Api
 import kinuvo.protocol.RequestType
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.session.SessionId

@@ -10,6 +10,9 @@ import kinuvo.protocol.operation.OperationFamily
 import kinuvo.protocol.operation.Retry
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
+import kinuvo.protocol.operation.Capability.Device
+import kinuvo.protocol.routine.RoutinesChanged as RoutinesChangedValue
+import kinuvo.protocol.routine.RoutineRan as RoutineRanValue
 
 sealed class RoutineError(override val code: String, override val message: String) : OperationError {
     data class NotFound(val id: String) : RoutineError(WireErrorCode.NotFound, "No routine '$id'")
@@ -30,4 +33,6 @@ object RoutineOperations : OperationFamily<RoutineError>(RoutineError, since = 9
     /** A replay after the scheduler took the request starts another run. */
     val Run = command("routine.run", RoutineParams.serializer(), Unit.serializer(), Retry.Never, Management)
     val Remove = command("routine.remove", RoutineParams.serializer(), Unit.serializer(), Retry.Idempotent, Management)
+    val RoutinesChanged = event("routines.changed", RoutinesChangedValue.serializer(), Device)
+    val RoutineRan = event("routine.ran", RoutineRanValue.serializer(), Device)
 }

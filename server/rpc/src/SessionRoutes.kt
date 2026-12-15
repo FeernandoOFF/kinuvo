@@ -1,7 +1,6 @@
 package kinuvo.server.rpc
 
 import arrow.core.raise.context.ensure
-import kinuvo.protocol.Api
 import kinuvo.protocol.runtime.StreamEvents
 import kinuvo.protocol.session.SessionError
 import kinuvo.protocol.session.ChatOperations

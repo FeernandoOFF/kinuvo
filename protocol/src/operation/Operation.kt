@@ -3,7 +3,6 @@ package kinuvo.protocol.operation
 import kotlin.experimental.ExperimentalObjCName
 import kotlin.native.ObjCName
 import kotlin.reflect.KClass
-import kinuvo.protocol.EventStream
 import kinuvo.protocol.RequestType
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
@@ -188,7 +187,7 @@ class DeviceCall<P, R, E : OperationError> internal constructor(
 }
 
 /** An event the Server sends to callers holding [capabilities]. */
-class Event<T> internal constructor(override val name: String, override val payload: KSerializer<T>, val capabilities: Set<Capability>, val since: Int, val deprecated: Deprecation?) : EventStream<T> {
+class Event<T> internal constructor(val name: String, val payload: KSerializer<T>, val capabilities: Set<Capability>, val since: Int, val deprecated: Deprecation?) {
     val descriptor by lazy { EventDescriptor(name, payload.descriptor.toPayload(), capabilities, since, deprecated) }
 
     override fun toString() = name

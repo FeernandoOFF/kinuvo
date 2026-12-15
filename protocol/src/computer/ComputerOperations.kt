@@ -29,4 +29,8 @@ object ComputerOperations : OperationFamily<ComputerError>(ComputerError, since 
     val Input = command("computer.input", ComputerInputParams.serializer(), ComputerFrame.serializer(), Retry.Never, Management, sensitive = true)
     /** Refused; use `screens.control`. Never resent: a late resend would take control back from a handover. */
     val Takeover = command("computer.takeover", TakeoverParams.serializer(), ComputerFrame.serializer(), Retry.Never, Management)
+    /** A Live view frame, or a change of who controls a Computer, sent to the connections watching it. */
+    val ComputerFrameEvent = event("computer.frame", ComputerFrame.serializer(), Management)
+    /** A Computer became available, changed control or an Agent asked for a Takeover. */
+    val ComputersChanged = event("computers.changed", ListSerializer(ComputerInfo.serializer()), Management)
 }

@@ -6,16 +6,13 @@ import kinuvo.protocol.device.DeviceOperations
 import kinuvo.app.ClientCacheTestFixture.MemoryCache
 import kinuvo.protocol.routine.RoutineOperations
 import kinuvo.app.ClientCacheTestFixture.FakeServer
-
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
-
 import kinuvo.testing.harness.TemporaryDirectories
 import kinuvo.app.connection.*
 import kinuvo.app.device.*
 import kinuvo.app.session.*
-
 import androidx.lifecycle.ViewModelStore
 import kinuvo.protocol.*
 import kinuvo.protocol.runtime.Outcome
@@ -83,7 +80,7 @@ private class ClientCacheTestFixture {
 
         override suspend fun handle(request: ScriptRequest) {
             when (request.method) {
-                Api.Connect.name -> reply(request, Api.Connect, ConnectResult("token", "Home", capabilities = ServerCapabilities("home"), management = false))
+                ConnectionOperations.Connect.name -> reply(request, ConnectionOperations.Connect, ConnectResult("token", "Home", capabilities = ServerCapabilities("home"), management = false))
                 DeviceOperations.Presence.name -> reply(request, DeviceOperations.Presence, Unit)
                 AgentOperations.List.name -> reply(request, AgentOperations.List, listOf(AgentInfo(AgentId("agent"), "Live", "none")))
                 SessionOperations.List.name -> reply(request, SessionOperations.List, SessionPage(listOf(SessionInfo(SessionId("session"), AgentId("agent"), "Live chat")), false))

@@ -7,15 +7,12 @@ import kinuvo.protocol.mcp.McpOperations
 import kinuvo.protocol.skill.SkillOperations
 import kinuvo.protocol.provider.ProviderOperations
 import kinuvo.app.AgentInspectorTestFixture.Script
-
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
-
 import kinuvo.app.agent.*
 import kinuvo.app.connection.*
 import kinuvo.app.device.*
-
 import androidx.lifecycle.ViewModelStore
 import kinuvo.client.KinuvoClient
 import kinuvo.protocol.*
@@ -96,7 +93,7 @@ private class AgentInspectorTestFixture {
         )
         override suspend fun handle(request: ScriptRequest) {
             when (request.method) {
-                Api.Connect.name -> reply(request, Api.Connect, ConnectResult("token", "inspector", capabilities = ServerCapabilities("test"), management = true))
+                ConnectionOperations.Connect.name -> reply(request, ConnectionOperations.Connect, ConnectResult("token", "inspector", capabilities = ServerCapabilities("test"), management = true))
                 DeviceOperations.Presence.name -> reply(request, DeviceOperations.Presence, Unit)
                 AgentOperations.List.name -> reply(request, AgentOperations.List, details.values.map { it.info })
                 AgentOperations.Get.name -> reply(request, AgentOperations.Get, details.getValue(ProtocolJson.decodeFromJsonElement(AgentOperations.Get.params, request.params).agentId.value))

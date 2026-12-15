@@ -28,4 +28,5 @@ object BrowserOperations : OperationFamily<BrowserError>(BrowserError, since = 9
     val Tabs = query("browser.tabs", BrowserOwner.serializer(), ListSerializer(BrowserTab.serializer()), Management)
     /** Refused; use `screens.command`. Never resent: a repeated navigation, click or typing acts twice. */
     val Command = command("browser.command", kinuvo.protocol.browser.BrowserCommand.serializer(), BrowserFrame.serializer().nullable, Retry.Never, Management, sensitive = true)
+    val BrowserChanged = event("browser.changed", BrowserOwner.serializer(), Management)
 }

@@ -9,8 +9,6 @@ import kinuvo.protocol.agent.AgentOperations
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
-
-import kinuvo.protocol.Api
 import kinuvo.protocol.session.SendParams
 import kotlinx.coroutines.CompletableDeferred
 import kotlin.test.assertEquals

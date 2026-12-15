@@ -2,15 +2,15 @@
 
 package kinuvo.app
 
+import kinuvo.protocol.operation.Event
+
 import kinuvo.protocol.device.DeviceOperations
 import kinuvo.protocol.mcp.McpOperations
 import kinuvo.protocol.provider.ProviderOperations
 import kinuvo.app.ConnectedServerTestFixture.Script
-
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
-
 import kinuvo.app.connection.*
 import kinuvo.app.device.*
 import kinuvo.app.session.*
@@ -18,7 +18,6 @@ import kinuvo.app.agent.*
 import kinuvo.app.settings.*
 import kinuvo.app.board.*
 import kinuvo.app.navigation.*
-
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewModelScope
 import kinuvo.client.KinuvoClient
@@ -43,10 +42,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
-import kotlinx.coroutines.test.runTest
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.Executors
 import kotlin.test.*
 
 private class ConnectedServerTestFixture {
@@ -54,38 +52,41 @@ private class ConnectedServerTestFixture {
     val stores = mutableListOf<ViewModelStore>()
     fun store() = ViewModelStore().also(stores::add)
 
-    fun withOwner(prefs: Preferences = MemoryPreferences(), block: suspend (ConnectedServer, MutableList<Notice>, DeviceAccess) -> Unit) = runBlocking {
-        Executors.newSingleThreadExecutor().asCoroutineDispatcher().use { main ->
-            Dispatchers.setMain(main)
-            try {
-                withContext(main) {
-                    withTimeout(15_000) {
-                        val reader = object : DeviceReader {
-                            override val kinds = emptyList<String>()
-                            override fun authorize(kind: String, completion: (String?) -> Unit) = completion(null)
-                            override fun read(requestJson: String, completion: (String) -> Unit) = error("Unused")
-                        }
-                        val notices = mutableListOf<Notice>()
-                        val access = DeviceAccess(prefs, reader)
-                        val owner = ConnectedServer(Notifications(listOf(Notifier { notices += it })), access, prefs = prefs)
-                        try { block(owner, notices, access) } finally {
-                            stores.forEach { it.clearAndJoin() }
-                            serverJobs += owner.scope.coroutineContext.job
-                            owner.close()
-                            serverJobs.forEach { it.join() }
-                        }
-                    }
-                }
-            } finally { Dispatchers.resetMain() }
+    lateinit var dispatcher: CoroutineDispatcher
+    private lateinit var scope: TestScope
+
+    suspend fun withOwner(scope: TestScope, prefs: Preferences = MemoryPreferences(), block: suspend (ConnectedServer, MutableList<Notice>, DeviceAccess) -> Unit) {
+        this.scope = scope
+        dispatcher = StandardTestDispatcher(scope.testScheduler)
+        Dispatchers.setMain(dispatcher)
+        try { own(prefs, block) } finally { Dispatchers.resetMain() }
+    }
+
+    private suspend fun own(prefs: Preferences, block: suspend (ConnectedServer, MutableList<Notice>, DeviceAccess) -> Unit) {
+        val reader = object : DeviceReader {
+            override val kinds = emptyList<String>()
+            override fun authorize(kind: String, completion: (String?) -> Unit) = completion(null)
+            override fun read(requestJson: String, completion: (String) -> Unit) = error("Unused")
+        }
+        val notices = mutableListOf<Notice>()
+        val access = DeviceAccess(prefs, reader)
+        val owner = ConnectedServer(Notifications(listOf(Notifier { notices += it })), access, prefs = prefs)
+        try { block(owner, notices, access) } finally {
+            stores.forEach { it.clearAndJoin() }
+            serverJobs += owner.scope.coroutineContext.job
+            owner.close()
+            serverJobs.forEach { it.join() }
         }
     }
 
     suspend fun connect(owner: ConnectedServer, script: Script) {
-        val client = KinuvoClient("local:test", "test", transport = DirectTransport(script, "", backgroundScoped = true))
+        val client = KinuvoClient("local:test", "test", dispatcher = dispatcher,
+            transport = DirectTransport(script, "", backgroundScoped = true, dispatcher = dispatcher))
         owner.open(client, "local:test")
         serverJobs += owner.scope.coroutineContext.job
         client.connect()
         owner.activate()
+        scope.runCurrent()
     }
 
     class Script(
@@ -135,7 +136,7 @@ private class ConnectedServerTestFixture {
 
         private suspend fun respond(request: ScriptRequest) {
             when (request.method) {
-                Api.Connect.name -> reply(request, Api.Connect, ConnectResult("token", name, capabilities = ServerCapabilities(serverId, serverFeatures), management = true))
+                ConnectionOperations.Connect.name -> reply(request, ConnectionOperations.Connect, ConnectResult("token", name, capabilities = ServerCapabilities(serverId, serverFeatures), management = true))
                 DeviceOperations.Presence.name -> {
                     presences.send(ProtocolJson.decodeFromJsonElement(DeviceOperations.Presence.params, request.params))
                     reply(request, DeviceOperations.Presence, Unit)
@@ -161,7 +162,7 @@ private class ConnectedServerTestFixture {
                 SessionOperations.Update.name -> {
                     val params = ProtocolJson.decodeFromJsonElement(SessionOperations.Update.params, request.params)
                     sessionInfo = sessionInfo.copy(settled = params.settled ?: sessionInfo.settled, unread = sessionInfo.unread && params.seen != true)
-                    if (broadcastSessionUpdates) event(Api.SessionChanged, sessionInfo)
+                    if (broadcastSessionUpdates) event(SessionOperations.SessionChanged, sessionInfo)
                     reply(request, SessionOperations.Update, sessionInfo)
                     inboxUpdates.send(params)
                 }
@@ -178,7 +179,7 @@ private class ConnectedServerTestFixture {
                     after = params.after
                     val snapshot = if (params.after == null) SessionSnapshot(20, 21, listOf(SessionEntry.UserMessage(name)), LiveState())
                         else SessionSnapshot(params.after!!, params.after!!, emptyList(), LiveState())
-                    event(Api.Update, SessionUpdate(AgentId("agent"), SessionId("session"), SessionChange.Snapshot(snapshot)))
+                    event(SessionOperations.Updates, SessionUpdate(AgentId("agent"), SessionId("session"), SessionChange.Snapshot(snapshot)))
                     reply(request, SessionOperations.Subscribe, Unit)
                     caughtUp.complete(Unit)
                 }
@@ -190,21 +191,21 @@ private class ConnectedServerTestFixture {
         private suspend fun <P, R> reply(request: ScriptRequest, method: RequestType<P, R>, result: R) {
             request.complete(Outcome.Ok(ProtocolJson.encodeToJsonElement(method.result, result)))
         }
-        suspend fun <T> event(type: EventType<T>, payload: T) {
+        suspend fun <T> event(type: Event<T>, payload: T) {
             frames.send(ServerEvent(type.name, ProtocolJson.encodeToJsonElement(type.payload, payload)))
         }
         override suspend fun close() { closed.complete(true) }
     }
 }
 
-val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
+val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(true)) {
     testFixture { ConnectedServerTestFixture() } asContextForEach {
         test("settled sessions persist per server and return on activity") {
             with(it) {
                 val prefs = MemoryPreferences()
                 val agent = AgentId("agent")
                 val session = SessionId("session")
-                withOwner(prefs) { owner, _, _ ->
+                withOwner(it.testScope, prefs) { owner, _, _ ->
                     connect(owner, Script("A"))
                     owner.sessions.settle(session, settled = true)
                     assertEquals(setOf(session), owner.sessions.state.value.settled)
@@ -214,10 +215,10 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     connect(owner, Script("B", serverId = "other"))
                     assertTrue(owner.sessions.state.value.settled.isEmpty())
                 }
-                withOwner(prefs) { owner, _, _ ->
+                withOwner(it.testScope, prefs) { owner, _, _ ->
                     val script = Script("A")
                     val sessions = owner.sessions
-                    val client = KinuvoClient("local:test", "test", transport = DirectTransport(script, "", backgroundScoped = true))
+                    val client = KinuvoClient("local:test", "test", dispatcher = dispatcher, transport = DirectTransport(script, "", backgroundScoped = true, dispatcher = dispatcher))
                     owner.open(client, "local:test", serverId = "test")
                     owner.restore(Snapshot(syncedAt = 1))
                     assertEquals(setOf(session), sessions.state.value.settled)
@@ -227,18 +228,18 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     sessions.loadSessions(agent).join()
                     val info = sessions.state.value.lists.getValue(agent).sessions.single()
                     assertEquals(1, sessions.state.value.lists.getValue(agent).settledCount)
-                    script.event(Api.SessionChanged, info.copy(status = SessionStatus.Running))
+                    script.event(SessionOperations.SessionChanged, info.copy(status = SessionStatus.Running))
                     sessions.state.first { it.lists[agent]?.sessions?.single()?.status == SessionStatus.Running }
                     assertTrue(sessions.state.value.settled.isEmpty())
                     assertEquals(0, sessions.state.value.lists.getValue(agent).settledCount)
 
                     sessions.settle(session, settled = true)
-                    script.event(Api.SessionChanged, info.copy(status = SessionStatus.Waiting))
+                    script.event(SessionOperations.SessionChanged, info.copy(status = SessionStatus.Waiting))
                     sessions.state.first { it.lists[agent]?.sessions?.single()?.status == SessionStatus.Waiting }
                     assertTrue(sessions.state.value.settled.isEmpty())
 
                     sessions.settle(session, settled = true)
-                    script.event(Api.SessionChanged, info)
+                    script.event(SessionOperations.SessionChanged, info)
                     assertTrue(sessions.state.first { session in it.finished }.settled.isEmpty())
 
                     sessions.settle(session, settled = true)
@@ -252,7 +253,7 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
         test("server inbox syncs settled and unread") {
             with(it) {
-                withOwner { owner, _, _ ->
+                withOwner(it.testScope) { owner, _, _ ->
                     val script = Script("A", serverFeatures = setOf(ServerFeature.SessionInbox))
                     connect(owner, script)
                     val sessions = owner.sessions
@@ -276,7 +277,7 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
                     requireNotNull(owner.client).setActive(false)
                     script.sessionInfo = script.sessionInfo.copy(settled = false, unread = true)
-                    script.event(Api.SessionChanged, script.sessionInfo)
+                    script.event(SessionOperations.SessionChanged, script.sessionInfo)
                     sessions.state.first { id in it.finished && id !in it.settled && it.lists[agent]?.settledCount == 1 }
                     assertTrue(script.inboxUpdates.tryReceive().isFailure)
                     requireNotNull(owner.client).setActive(true)
@@ -289,7 +290,7 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
         test("older page does not double count a settle already included on reconnect") {
             with(it) {
-                withOwner { owner, _, _ ->
+                withOwner(it.testScope) { owner, _, _ ->
                     val features = setOf(ServerFeature.SessionInbox)
                     val first = Script("A", serverFeatures = features)
                     val second = Script("Reconnected", serverFeatures = features)
@@ -300,7 +301,7 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     second.olderSession = settled
                     val sockets = Channel<Script>(Channel.UNLIMITED)
                     sockets.send(first); sockets.send(second)
-                    val client = KinuvoClient("local:test", "test", transport = scriptTransport { sockets.receive() })
+                    val client = KinuvoClient("local:test", "test", dispatcher = dispatcher, transport = scriptTransport(dispatcher) { sockets.receive() })
                     owner.open(client, "local:test")
                     client.connect()
                     owner.activate()
@@ -323,7 +324,7 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
                     val favorite = settled.copy(favorite = true)
                     second.olderSession = favorite
-                    second.event(Api.SessionChanged, favorite)
+                    second.event(SessionOperations.SessionChanged, favorite)
                     sessions.state.first { it.lists[agent]?.settledCount == 0 }
                     assertTrue(older.id in sessions.state.value.settled)
                 }
@@ -332,7 +333,7 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
         test("settling refreshes only the total from the first page") {
             with(it) {
-                withOwner { owner, _, _ ->
+                withOwner(it.testScope) { owner, _, _ ->
                     val script = Script("A", serverFeatures = setOf(ServerFeature.SessionInbox), broadcastSessionUpdates = false)
                     val agent = script.sessionInfo.agentId
                     val id = script.sessionInfo.id
@@ -358,10 +359,10 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
         test("restores the server settled count before connecting") {
             with(it) {
-                withOwner { owner, _, _ ->
+                withOwner(it.testScope) { owner, _, _ ->
                     val script = Script("A")
                     val agent = script.sessionInfo.agentId
-                    owner.open(KinuvoClient("local:test", "test", transport = DirectTransport(script, "", backgroundScoped = true)), "local:test", serverId = "test")
+                    owner.open(KinuvoClient("local:test", "test", dispatcher = dispatcher, transport = DirectTransport(script, "", backgroundScoped = true, dispatcher = dispatcher)), "local:test", serverId = "test")
                     owner.restore(Snapshot(syncedAt = 1, capabilities = ServerCapabilities("test", setOf(ServerFeature.SessionInbox)),
                         lists = mapOf(agent to SessionList(listOf(script.sessionInfo), hasMore = true, settledCount = 1))))
                     assertEquals(1, owner.sessions.state.value.lists.getValue(agent).settledCount)
@@ -371,7 +372,7 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
         test("presence follows viewed session and foreground") {
             with(it) {
-                withOwner { owner, _, _ ->
+                withOwner(it.testScope) { owner, _, _ ->
                     val script = Script("A", serverFeatures = setOf(ServerFeature.SessionInbox))
                     connect(owner, script)
                     val client = requireNotNull(owner.client)
@@ -399,7 +400,7 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val key = "sessions.settled.test"
                 prefs.set(key, """["session","deleted"]""")
                 prefs.set("sessions.settled.other", """["other-session"]""")
-                withOwner(prefs) { owner, _, _ ->
+                withOwner(it.testScope, prefs) { owner, _, _ ->
                     val script = Script("A", serverFeatures = setOf(ServerFeature.SessionInbox))
                     connect(owner, script)
                     val info = script.sessionInfo
@@ -417,7 +418,7 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
         test("mutable transcript windows publish atomically and retain message ids") {
             with(it) {
-                withOwner { owner, _, _ ->
+                withOwner(it.testScope) { owner, _, _ ->
                     val script = Script("A")
                     connect(owner, script)
                     owner.sessions.loadSessions(AgentId("agent")).join()
@@ -430,7 +431,7 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val history = List(2000) { SessionEntry.AssistantMessage("history $it", "m$it") }
                     repeat(20) { token ->
                         val entries = history + SessionEntry.AssistantMessage("token $token", "stream")
-                        script.event(Api.Update, SessionUpdate(AgentId("agent"), SessionId("session"), SessionChange.Snapshot(SessionSnapshot(0, entries.size, entries, LiveState(running = token < 19)))))
+                        script.event(SessionOperations.Updates, SessionUpdate(AgentId("agent"), SessionId("session"), SessionChange.Snapshot(SessionSnapshot(0, entries.size, entries, LiveState(running = token < 19)))))
                         owner.sessions.state.first { it.sessions[SessionId("session")]?.entries == entries }
                     }
                     observer.cancelAndJoin()
@@ -446,7 +447,7 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
         test("a parked snapshot keeps the approval without duplicating buffered transcript items") {
             with(it) {
-                withOwner { owner, _, _ ->
+                withOwner(it.testScope) { owner, _, _ ->
                     val script = Script("A")
                     connect(owner, script)
                     owner.sessions.loadSessions(AgentId("agent")).join()
@@ -463,7 +464,7 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         AgUiEvent.RunFinished(session.value, "run", outcome),
                     ).mapIndexed { index, event -> SessionChange.Run(event, "run", index) }
                     val live = LiveState(running = true, pending = listOf(approval))
-                    script.event(Api.Update, SessionUpdate(AgentId("agent"), session, SessionChange.Snapshot(SessionSnapshot(0, entries.size, entries, live, run))))
+                    script.event(SessionOperations.Updates, SessionUpdate(AgentId("agent"), session, SessionChange.Snapshot(SessionSnapshot(0, entries.size, entries, live, run))))
                     val data = owner.sessions.state.first { it.sessions[session]?.run?.outcome == outcome }.sessions.getValue(session)
                     assertFalse(data.run.running)
                     assertTrue(data.run.messages.isEmpty())
@@ -478,7 +479,7 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
         test("continued frames render each committed item once") {
             with(it) {
-                withOwner { owner, _, _ ->
+                withOwner(it.testScope) { owner, _, _ ->
                     val script = Script("A")
                     connect(owner, script)
                     owner.sessions.loadSessions(AgentId("agent")).join()
@@ -492,9 +493,9 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         AgUiEvent.RunStarted(session.value, "run"), AgUiEvent.TextMessageStart("m1"), AgUiEvent.TextMessageContent("m1", "first"),
                         AgUiEvent.TextMessageStart("m2"), AgUiEvent.TextMessageContent("m2", "second"), AgUiEvent.TextMessageStart("m3"), AgUiEvent.TextMessageContent("m3", "live"),
                     ).mapIndexed { index, event -> SessionChange.Run(event, "run", index) }
-                    script.event(Api.Update, update(SessionChange.Snapshot(SessionSnapshot(0, 3, listOf(first), LiveState(running = true), run.take(3)))))
-                    script.event(Api.Update, update(SessionChange.Continued(1, entries = listOf(second, SessionEntry.UserMessage("third")))))
-                    script.event(Api.Update, update(SessionChange.Continued(run = run.drop(3))))
+                    script.event(SessionOperations.Updates, update(SessionChange.Snapshot(SessionSnapshot(0, 3, listOf(first), LiveState(running = true), run.take(3)))))
+                    script.event(SessionOperations.Updates, update(SessionChange.Continued(1, entries = listOf(second, SessionEntry.UserMessage("third")))))
+                    script.event(SessionOperations.Updates, update(SessionChange.Continued(run = run.drop(3))))
                     val data = owner.sessions.state.first { it.sessions[session]?.run?.messages?.any { m -> m.id == "m3" } == true }.sessions.getValue(session)
                     assertEquals(listOf("first", "second", "third"), data.entries.map { (it as? SessionEntry.AssistantMessage)?.text ?: (it as SessionEntry.UserMessage).text })
                     assertEquals(listOf("m3"), data.run.messages.map { it.id })
@@ -504,7 +505,7 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
         test("selected attachments respect legacy and explicit server support") {
             with(it) {
-                withOwner { owner, _, _ ->
+                withOwner(it.testScope) { owner, _, _ ->
                     val legacy = SessionCapabilities(server = ServerCapabilities("test", setOf(ServerFeature.Attachments)), inputs = mapOf(
                         "text" to CapabilityState(), "image" to CapabilityState(), "file" to CapabilityState.unsupported("No native files"),
                     ))
@@ -536,7 +537,7 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
         test("late board loads and errors cannot replace the new server") {
             with(it) {
-                withOwner { owner, _, _ ->
+                withOwner(it.testScope) { owner, _, _ ->
                     for (error in listOf(false, true)) {
                         val a = Script("A")
                         connect(owner, a)
@@ -560,7 +561,7 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
         test("late pagination and history cannot alter shared ids or block new pages") {
             with(it) {
-                withOwner { owner, _, _ ->
+                withOwner(it.testScope) { owner, _, _ ->
                     val a = Script("A")
                     connect(owner, a)
                     owner.sessions.loadSessions(AgentId("agent")).join()
@@ -590,7 +591,7 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
         test("pending create and update cannot publish or turn cancellation into ui errors") {
             with(it) {
-                withOwner { owner, _, _ ->
+                withOwner(it.testScope) { owner, _, _ ->
                     for (method in listOf(TaskOperations.Create.name, TaskOperations.Update.name)) {
                         for (error in listOf(false, true)) {
                             val a = Script("A")
@@ -623,7 +624,7 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
         test("pending session creation cannot send to either server after switching") {
             with(it) {
-                withOwner { owner, _, _ ->
+                withOwner(it.testScope) { owner, _, _ ->
                     val a = Script("A")
                     connect(owner, a)
                     a.hold(SessionOperations.Create.name)
@@ -645,8 +646,8 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
             }
         }
 
-        test("initial config refresh does not duplicate a load started after activation", testConfig = TestConfig.testScope(false)) {
-            runTest {
+        test("initial config refresh does not duplicate a load started after activation") {
+            with(it.testScope) {
                 Dispatchers.setMain(StandardTestDispatcher(testScheduler))
                 val access = DeviceAccess(MemoryPreferences(), object : DeviceReader {
                     override val kinds = emptyList<String>()
@@ -655,7 +656,7 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 })
                 val owner = ConnectedServer(Notifications(emptyList()), access)
                 val script = Script("Initial")
-                val client = KinuvoClient("local:test", "test", transport = DirectTransport(script, "", backgroundScoped = true),
+                val client = KinuvoClient("local:test", "test", transport = DirectTransport(script, "", backgroundScoped = true, dispatcher = StandardTestDispatcher(testScheduler)),
                     dispatcher = StandardTestDispatcher(testScheduler))
                 try {
                     owner.open(client, "local:test")
@@ -675,7 +676,7 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
         test("pending config mutations cannot edit or request followups on the new server") {
             with(it) {
-                withOwner { owner, _, _ ->
+                withOwner(it.testScope) { owner, _, _ ->
                     for (method in listOf(AgentOperations.Update.name, SkillOperations.Save.name)) {
                         val a = Script("A")
                         connect(owner, a)
@@ -702,7 +703,7 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
         test("late open and connect failures cannot replace the new ready server") {
             with(it) {
-                withOwner { owner, _, access ->
+                withOwner(it.testScope) { owner, _, access ->
                     for (preparing in listOf(false, true)) {
                         val a = Script("A")
                         val b = Script("B")
@@ -711,18 +712,18 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         var first = true
                         val embedded = object : EmbeddedServer {
                             override suspend fun endpoint(): Endpoint {
-                                if (!first) return Endpoint("local:test", "token", transport = { DirectTransport(b, "", backgroundScoped = true) })
+                                if (!first) return Endpoint("local:test", "token", transport = { DirectTransport(b, "", backgroundScoped = true, dispatcher = dispatcher) })
                                 first = false
                                 if (preparing) withContext(NonCancellable) { entered.complete(Unit); release.await() }
-                                return Endpoint("local:test", "token", transport = { DirectTransport(a, "", backgroundScoped = true) })
+                                return Endpoint("local:test", "token", transport = { DirectTransport(a, "", backgroundScoped = true, dispatcher = dispatcher) })
                             }
                         }
                         val prefs = MemoryPreferences()
                         val servers = Servers(prefs, embedded, prefs.credentials)
                         val store = store()
-                        val app = AppViewModel(servers, Device("test"), owner, access)
+                        val app = AppViewModel(servers, Device("test"), owner, access, dispatcher = dispatcher)
                         store.put("app", app)
-                        if (!preparing) a.hold(Api.Connect.name, error = true)
+                        if (!preparing) a.hold(ConnectionOperations.Connect.name, error = true)
                         app.use(Server.Embedded)
                         if (preparing) entered.await() else a.blocked.receive()
                         app.use(Server.Embedded)
@@ -741,7 +742,7 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
         test("direct session rpc cannot publish after the screen server ends") {
             with(it) {
-                withOwner { owner, _, _ ->
+                withOwner(it.testScope) { owner, _, _ ->
                     val a = Script("A")
                     connect(owner, a)
                     a.hold(ProviderOperations.Models.name, error = true)
@@ -763,12 +764,12 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
         test("reconnect catches up cached sessions without resetting them") {
             with(it) {
-                withOwner { owner, _, _ ->
+                withOwner(it.testScope) { owner, _, _ ->
                     val first = Script("A")
                     val second = Script("A")
                     val sockets = Channel<Script>(Channel.UNLIMITED)
                     sockets.send(first); sockets.send(second)
-                    val client = KinuvoClient("local:test", "test", transport = scriptTransport { sockets.receive() })
+                    val client = KinuvoClient("local:test", "test", dispatcher = dispatcher, transport = scriptTransport(dispatcher) { sockets.receive() })
                     owner.open(client, "local:test")
                     serverJobs += owner.scope.coroutineContext.job
                     client.connect()
@@ -788,13 +789,13 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
         test("settings reconnect does not retain disconnect errors or clear validation errors") {
             with(it) {
-                withOwner { owner, _, _ ->
+                withOwner(it.testScope) { owner, _, _ ->
                     val first = Script("A")
                     val second = Script("A")
                     val third = Script("A")
                     val sockets = Channel<Script>(Channel.UNLIMITED)
                     sockets.send(first); sockets.send(second); sockets.send(third)
-                    val client = KinuvoClient("local:test", "test", transport = scriptTransport { sockets.receive() })
+                    val client = KinuvoClient("local:test", "test", dispatcher = dispatcher, transport = scriptTransport(dispatcher) { sockets.receive() })
                     owner.open(client, "local:test")
                     serverJobs += owner.scope.coroutineContext.job
                     client.connect()
@@ -825,7 +826,7 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
         test("close cancels pending work collectors and notifications and clears caches") {
             with(it) {
-                withOwner { owner, notices, _ ->
+                withOwner(it.testScope) { owner, notices, _ ->
                     val a = Script("A")
                     connect(owner, a)
                     owner.board.load().join()
@@ -835,8 +836,8 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     owner.close()
                     a.release.complete(Unit)
                     load.join()
-                    a.event(Api.TaskChanged, TaskInfo("task", "list", "List", "late", status = TaskStatus.Waiting))
-                    a.event(Api.SessionChanged, SessionInfo(SessionId("session"), AgentId("agent"), "late", SessionStatus.Waiting))
+                    a.event(TaskOperations.TaskChanged, TaskInfo("task", "list", "List", "late", status = TaskStatus.Waiting))
+                    a.event(SessionOperations.SessionChanged, SessionInfo(SessionId("session"), AgentId("agent"), "late", SessionStatus.Waiting))
                     yield()
                     assertEquals(BoardData(), owner.board.state.value)
                     assertEquals(RepositoryState(), owner.sessions.state.value)
@@ -851,7 +852,7 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
         test("native board uses the same repository and disposes and recreates its state observer") {
             with(it) {
-                withOwner { owner, _, _ ->
+                withOwner(it.testScope) { owner, _, _ ->
                     val script = Script("native")
                     connect(owner, script)
                     val mainThread = Thread.currentThread()
@@ -868,7 +869,7 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     destination.close()
                     destinationJob.join()
                     val count = states.size
-                    script.event(Api.TaskChanged, TaskInfo("task", "list", "List", "changed", status = TaskStatus.Waiting))
+                    script.event(TaskOperations.TaskChanged, TaskInfo("task", "list", "List", "changed", status = TaskStatus.Waiting))
                     owner.board.state.first { it.tasks?.firstOrNull { task -> task.id == "task" }?.status == TaskStatus.Waiting }
                     assertEquals(count, states.size)
                     val cached = owner.board.state.value
@@ -886,7 +887,7 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertEquals(owner.board.state.value, recreated.state.board)
                     val task = TaskInfo("task", "list", "List", "after refresh", status = TaskStatus.Waiting)
                     val updated = refreshed.copy(tasks = listOf(task))
-                    script.event(Api.TaskChanged, task)
+                    script.event(TaskOperations.TaskChanged, task)
                     owner.board.state.first { it == updated }
                     recreated.viewModel.state.first { it.board == updated }
                     assertEquals(owner.board.state.value, recreated.state.board)
@@ -900,7 +901,7 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
         test("older agent resolution cannot override quick chat selection or back") {
             with(it) {
-                withOwner { owner, _, access ->
+                withOwner(it.testScope) { owner, _, access ->
                     val script = Script("selection")
                     connect(owner, script)
                     val prefs = MemoryPreferences()
@@ -936,7 +937,7 @@ val ConnectedServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
         test("quick send keeps its agent when selection changes during creation") {
             with(it) {
-                withOwner { owner, _, access ->
+                withOwner(it.testScope) { owner, _, access ->
                     val script = Script("send")
                     connect(owner, script)
                     val prefs = MemoryPreferences()

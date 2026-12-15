@@ -6,7 +6,6 @@ import kinuvo.app.session.*
 import kinuvo.app.agent.*
 import kinuvo.app.routine.*
 import kinuvo.app.navigation.*
-
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kinuvo.client.ConnectionState
@@ -19,6 +18,7 @@ import kinuvo.protocol.capability.*
 import kinuvo.protocol.connection.ConnectionDescription
 import kinuvo.protocol.operation.Operation
 import kinuvo.protocol.device.*
+import kinuvo.protocol.provider.ProviderOperations
 import kinuvo.protocol.routine.*
 import kinuvo.protocol.session.*
 import kinuvo.protocol.surface.*
@@ -27,6 +27,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
+import kinuvo.sources.Sources
+import kinuvo.sources.system
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Job
@@ -109,6 +112,7 @@ class AppViewModel(
     private val cache: ClientCache = ClientCache.None,
     private val notificationPermission: NotificationPermission = NotificationPermission.None,
     private val uiCatalogs: List<UiCatalog> = emptyList(),
+    private val dispatcher: CoroutineDispatcher = Sources.system().dispatchers.default,
 ) : ViewModel() {
     private val repo get() = owner.sessions
     private val routines get() = owner.routines
@@ -230,7 +234,7 @@ class AppViewModel(
         var temporary: KinuvoClient? = null
         val revoked = server.token == null || withTimeoutOrNull(3.seconds) {
             try {
-                val client = ready?.client?.takeIf { ready.server.key == server.key } ?: servers.endpoint(server).let { endpoint -> KinuvoClient(endpoint.url, device.name, token = endpoint.token, transport = endpoint.transport?.invoke()).also { temporary = it; it.connect() } }
+                val client = ready?.client?.takeIf { ready.server.key == server.key } ?: servers.endpoint(server).let { endpoint -> KinuvoClient(endpoint.url, device.name, token = endpoint.token, transport = endpoint.transport?.invoke(), dispatcher = dispatcher).also { temporary = it; it.connect() } }
                 client.call(DeviceOperations.Paired, Unit).firstOrNull { it.current }?.let { client.call(DeviceOperations.Revoke, DeviceRef(it.id)) }
                 true
             } catch (e: CancellationException) { throw e }
@@ -454,7 +458,7 @@ class AppViewModel(
             currentCoroutineContext().ensureActive()
             client = KinuvoClient(endpoint.url, device.name, token = endpoint.token, pairingCode = code, timeZone = device.timeZone,
                 deviceTools = { deviceAccess.tools(accessKey) }, uiCatalogs = uiCatalogs, deviceRead = { deviceAccess.read(accessKey, it) },
-                computer = { deviceAccess.act(accessKey, it) }, transport = endpoint.transport?.invoke())
+                computer = { deviceAccess.act(accessKey, it) }, transport = endpoint.transport?.invoke(), dispatcher = dispatcher)
             owner.open(client, endpoint.url, servers.idOf(server))
             snapshot = if (code == null) cacheFor(server).read(server.key) else null
             currentCoroutineContext().ensureActive()
@@ -497,9 +501,9 @@ class AppViewModel(
         if (!owner.activate(client)) return
         if (state.value.onboarding && (server is Server.Remote || client.lastConnect?.management == false)) finishOnboarding()
         watching = owner.scope.launch {
-            launch { client.events(Api.Usage).collect { u -> state.update { it.copy(usage = u) } } }
-            launch { client.events(Api.AgentsChanged).collect(::setAgents) }
-            launch { client.events(Api.DevicesChanged).collect { state.update { it.copy(pairing = null) } } }
+            launch { client.events(ProviderOperations.Usage).collect { u -> state.update { it.copy(usage = u) } } }
+            launch { client.events(AgentOperations.AgentsChanged).collect(::setAgents) }
+            launch { client.events(DeviceOperations.DevicesChanged).collect { state.update { it.copy(pairing = null) } } }
             launch { save(cacheFor(server)) }
             launch { client.refreshes { refreshAgents() } }
             launch { client.catalog.filterNotNull().collect { c -> state.update { it.copy(catalog = c) } } }

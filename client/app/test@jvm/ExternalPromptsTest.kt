@@ -2,17 +2,17 @@
 
 package kinuvo.app
 
+import kinuvo.protocol.operation.Event
+
 import kinuvo.protocol.device.DeviceOperations
 import kinuvo.protocol.provider.ProviderOperations
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
-
 import kinuvo.app.connection.*
 import kinuvo.app.device.*
 import kinuvo.app.session.*
 import kinuvo.app.navigation.*
-
 import androidx.lifecycle.ViewModelStore
 import kinuvo.client.KinuvoClient
 import kinuvo.protocol.*
@@ -81,7 +81,7 @@ private class ExternalPromptsTestFixture {
         val notices = mutableListOf<Notice>()
         override suspend fun handle(request: ScriptRequest) {
             when (request.method) {
-                Api.Connect.name -> reply(request, Api.Connect, ConnectResult("token", "test", capabilities = ServerCapabilities("test"), management = true))
+                ConnectionOperations.Connect.name -> reply(request, ConnectionOperations.Connect, ConnectResult("token", "test", capabilities = ServerCapabilities("test"), management = true))
                 DeviceOperations.Presence.name -> reply(request, DeviceOperations.Presence, Unit)
                 AgentOperations.List.name -> reply(request, AgentOperations.List, listOf(wren))
                 ProviderOperations.Models.name -> reply(request, ProviderOperations.Models, ModelsCatalog())
@@ -104,24 +104,24 @@ private class ExternalPromptsTestFixture {
                     }
                     snapshot = snapshot.copy(executionPhase = ExecutionPhase.Idle)
                     reply(request, ExecutionOperations.Resume, ExecutionSnapshot(SessionId("s1")))
-                    event(Api.Update, SessionUpdate(AgentId("wren"), SessionId("s1"), SessionChange.Snapshot(SessionSnapshot(0, 0, emptyList(), snapshot))))
+                    event(SessionOperations.Updates, SessionUpdate(AgentId("wren"), SessionId("s1"), SessionChange.Snapshot(SessionSnapshot(0, 0, emptyList(), snapshot))))
                 }
                 ExecutionOperations.Close.name -> {
                     actions += request.method
                     snapshot = snapshot.copy(executionPhase = ExecutionPhase.Lost)
                     reply(request, ExecutionOperations.Close, Unit)
-                    event(Api.Update, SessionUpdate(AgentId("wren"), SessionId("s1"), SessionChange.Snapshot(SessionSnapshot(0, 0, emptyList(), snapshot))))
+                    event(SessionOperations.Updates, SessionUpdate(AgentId("wren"), SessionId("s1"), SessionChange.Snapshot(SessionSnapshot(0, 0, emptyList(), snapshot))))
                 }
                 SessionOperations.Get.name -> reply(request, SessionOperations.Get, SessionInfo(SessionId("s1"), AgentId("wren"), "Slack"))
                 SessionOperations.Capabilities.name -> reply(request, SessionOperations.Capabilities, SessionCapabilities(0, ServerCapabilities("test", features = setOf(ServerFeature.Attachments)), attachments = mapOf("text/plain" to CapabilityState()), chat = if (snapshot.executionPhase == ExecutionPhase.Lost) CapabilityState.unavailable("Execution ended", "session_lost") else CapabilityState(), execution = ExecutionCapabilities(resume = true, supportedMimeTypes = setOf("text/plain"))))
                 SessionOperations.Subscribe.name -> {
                     reply(request, SessionOperations.Subscribe, Unit)
-                    event(Api.Update, SessionUpdate(AgentId("wren"), SessionId("s1"), SessionChange.Snapshot(SessionSnapshot(0, 0, emptyList(), snapshot))))
+                    event(SessionOperations.Updates, SessionUpdate(AgentId("wren"), SessionId("s1"), SessionChange.Snapshot(SessionSnapshot(0, 0, emptyList(), snapshot))))
                 }
                 else -> request.complete(Outcome.Failed(WireError(WireErrorCode.Internal, "Unsupported in test: ${request.method}")))
             }
         }
-        suspend fun <T> event(type: EventType<T>, payload: T) = frames.send(ServerEvent(type.name, ProtocolJson.encodeToJsonElement(type.payload, payload)))
+        suspend fun <T> event(type: Event<T>, payload: T) = frames.send(ServerEvent(type.name, ProtocolJson.encodeToJsonElement(type.payload, payload)))
         private suspend fun <P, R> reply(request: ScriptRequest, method: RequestType<P, R>, result: R) {
             request.complete(Outcome.Ok(ProtocolJson.encodeToJsonElement(method.result, result)))
         }
@@ -142,13 +142,13 @@ val ExternalPromptsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                             vm.shown()
                             assertIs<PendingInteraction.HarnessApproval>(vm.state.first { it.pending.isNotEmpty() }.pending.single())
                             val request = PendingInteraction.Questions(InteractionId("q"), ToolCallId("t"), "Details", listOf(Question("when", "When?", QuestionKind.Text, default = listOf("Tomorrow"))))
-                            script.event(Api.Update, SessionUpdate(AgentId("wren"), SessionId("s1"), SessionChange.Item(AgentEvent.InteractionRequested(request))))
+                            script.event(SessionOperations.Updates, SessionUpdate(AgentId("wren"), SessionId("s1"), SessionChange.Item(AgentEvent.InteractionRequested(request))))
                             assertEquals(listOf("open", "q").map(::InteractionId), vm.state.first { it.pending.size == 2 }.pending.map { it.id })
                             script.acceptAnswer = false
                             vm.answerExternal(urlApproval, approvalAnswer("accept"))
                             assertTrue(vm.state.first { it.errors.isNotEmpty() }.errors.last().contains("Already answered"))
                             assertEquals(2, vm.state.value.pending.size)
-                            script.event(Api.Update, SessionUpdate(AgentId("wren"), SessionId("s1"), SessionChange.Item(AgentEvent.InteractionResolved(InteractionId("open")))))
+                            script.event(SessionOperations.Updates, SessionUpdate(AgentId("wren"), SessionId("s1"), SessionChange.Item(AgentEvent.InteractionResolved(InteractionId("open")))))
                             assertEquals(InteractionId("q"), vm.state.first { it.pending.size == 1 }.pending.single().id)
                             assertEquals(0, script.snapshotReads)
                         } finally { clearAndJoin() }
@@ -263,12 +263,12 @@ val ExternalPromptsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 withServer(LiveState(executionPhase = ExecutionPhase.Running, running = true)) { owner, script ->
                     owner.sessions.view(AgentId("wren"), SessionId("s1")).join()
                     owner.sessions.state.first { it.sessions[SessionId("s1")]?.loaded == true }
-                    script.event(Api.SessionChanged, SessionInfo(SessionId("s1"), AgentId("wren"), "Test", SessionStatus.Running))
-                    script.event(Api.Update, SessionUpdate(AgentId("wren"), SessionId("s1"), SessionChange.Item(AgentEvent.ExecutionPhaseChanged(ExecutionPhase.Lost))))
-                    script.event(Api.SessionChanged, SessionInfo(SessionId("s1"), AgentId("wren"), "Test", SessionStatus.Idle))
+                    script.event(SessionOperations.SessionChanged, SessionInfo(SessionId("s1"), AgentId("wren"), "Test", SessionStatus.Running))
+                    script.event(SessionOperations.Updates, SessionUpdate(AgentId("wren"), SessionId("s1"), SessionChange.Item(AgentEvent.ExecutionPhaseChanged(ExecutionPhase.Lost))))
+                    script.event(SessionOperations.SessionChanged, SessionInfo(SessionId("s1"), AgentId("wren"), "Test", SessionStatus.Idle))
                     owner.sessions.state.first { it.sessions[SessionId("s1")]?.live?.executionPhase == ExecutionPhase.Lost }
-                    script.event(Api.Update, SessionUpdate(AgentId("wren"), SessionId("s1"), SessionChange.Item(AgentEvent.RunFinished(RunId("lost")))))
-                    script.event(Api.Update, SessionUpdate(AgentId("wren"), SessionId("s1"), SessionChange.Item(AgentEvent.InteractionRequested(urlApproval))))
+                    script.event(SessionOperations.Updates, SessionUpdate(AgentId("wren"), SessionId("s1"), SessionChange.Item(AgentEvent.RunFinished(RunId("lost")))))
+                    script.event(SessionOperations.Updates, SessionUpdate(AgentId("wren"), SessionId("s1"), SessionChange.Item(AgentEvent.InteractionRequested(urlApproval))))
                     owner.sessions.state.first { it.sessions[SessionId("s1")]?.live?.pending?.isNotEmpty() == true }
                     assertTrue(script.notices.none { it is Notice.RunFinished })
                 }
@@ -284,9 +284,9 @@ val ExternalPromptsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     owner.sessions.state.first { it.sessions[session]?.loaded == true }
                     owner.sessions.view(agent, null).join()
                     val reply = SessionEntry.AssistantMessage("Partial reply", "partial")
-                    script.event(Api.Update, SessionUpdate(agent, session, SessionChange.Entry(0, reply)))
-                    script.event(Api.Update, SessionUpdate(agent, session, SessionChange.Item(AgentEvent.RunFinished(RunId("cancelled"), cancelled = true))))
-                    script.event(Api.Update, SessionUpdate(agent, session, SessionChange.Item(AgentEvent.InteractionRequested(urlApproval))))
+                    script.event(SessionOperations.Updates, SessionUpdate(agent, session, SessionChange.Entry(0, reply)))
+                    script.event(SessionOperations.Updates, SessionUpdate(agent, session, SessionChange.Item(AgentEvent.RunFinished(RunId("cancelled"), cancelled = true))))
+                    script.event(SessionOperations.Updates, SessionUpdate(agent, session, SessionChange.Item(AgentEvent.InteractionRequested(urlApproval))))
                     val state = owner.sessions.state.first { it.sessions[session]?.live?.pending?.isNotEmpty() == true }
                     assertEquals(listOf(reply), state.sessions.getValue(session).entries)
                     assertFalse(session in state.finished)

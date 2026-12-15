@@ -2,18 +2,18 @@
 
 package kinuvo.app
 
+import kinuvo.protocol.operation.Event
+
 import kinuvo.protocol.execution.ExecutionOperations
 import kinuvo.protocol.device.DeviceOperations
 import kinuvo.protocol.provider.ProviderOperations
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
-
 import kinuvo.app.connection.*
 import kinuvo.app.device.*
 import kinuvo.app.session.*
 import kinuvo.app.navigation.*
-
 import androidx.lifecycle.ViewModelStore
 import kinuvo.client.KinuvoClient
 import kinuvo.protocol.*
@@ -90,7 +90,7 @@ private class StagedInteractionsTestFixture {
         override suspend fun handle(request: ScriptRequest) {
             methods += request.method
             when (request.method) {
-                Api.Connect.name -> reply(request, Api.Connect, ConnectResult("token", "test", capabilities = ServerCapabilities("test"), management = true))
+                ConnectionOperations.Connect.name -> reply(request, ConnectionOperations.Connect, ConnectResult("token", "test", capabilities = ServerCapabilities("test"), management = true))
                 DeviceOperations.Presence.name -> reply(request, DeviceOperations.Presence, Unit)
                 AgentOperations.List.name -> reply(request, AgentOperations.List, listOf(main))
                 ProviderOperations.Models.name -> reply(request, ProviderOperations.Models, ModelsCatalog())
@@ -99,19 +99,19 @@ private class StagedInteractionsTestFixture {
                 SessionOperations.Capabilities.name -> reply(request, SessionOperations.Capabilities, SessionCapabilities(0, ServerCapabilities("test", features = setOf(ServerFeature.Attachments)), attachments = mapOf("text/plain" to CapabilityState())))
                 SessionOperations.Subscribe.name -> {
                     reply(request, SessionOperations.Subscribe, Unit)
-                    event(Api.Update, SessionUpdate(AgentId("main"), SessionId("s1"), SessionChange.Snapshot(SessionSnapshot(0, 0, emptyList(), snapshot))))
+                    event(SessionOperations.Updates, SessionUpdate(AgentId("main"), SessionId("s1"), SessionChange.Snapshot(SessionSnapshot(0, 0, emptyList(), snapshot))))
                 }
                 SessionOperations.Respond.name -> {
                     val params = ProtocolJson.decodeFromJsonElement(SessionOperations.Respond.params, request.params)
                     responded += params.requestId
                     answered.send(Unit)
                     reply(request, SessionOperations.Respond, true)
-                    event(Api.Update, SessionUpdate(AgentId("main"), SessionId("s1"), SessionChange.Item(AgentEvent.InteractionStaged(params.requestId))))
+                    event(SessionOperations.Updates, SessionUpdate(AgentId("main"), SessionId("s1"), SessionChange.Item(AgentEvent.InteractionStaged(params.requestId))))
                 }
                 else -> request.complete(Outcome.Failed(WireError(WireErrorCode.Internal, "Unsupported in test: ${request.method}")))
             }
         }
-        suspend fun <T> event(type: EventType<T>, payload: T) = frames.send(ServerEvent(type.name, ProtocolJson.encodeToJsonElement(type.payload, payload)))
+        suspend fun <T> event(type: Event<T>, payload: T) = frames.send(ServerEvent(type.name, ProtocolJson.encodeToJsonElement(type.payload, payload)))
         private suspend fun <P, R> reply(request: ScriptRequest, method: RequestType<P, R>, result: R) {
             request.complete(Outcome.Ok(ProtocolJson.encodeToJsonElement(method.result, result)))
         }

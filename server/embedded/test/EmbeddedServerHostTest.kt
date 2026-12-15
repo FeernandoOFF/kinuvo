@@ -4,7 +4,6 @@ import kinuvo.protocol.provider.ProviderOperations
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
-
 import kinuvo.harness.AgentConfig
 import kinuvo.harness.AgentDoc
 import kinuvo.server.plugin.ServerPlugin
@@ -20,7 +19,6 @@ import kinuvo.harness.builtin.plugin.*
 import kinuvo.server.plugin.*
 import kinuvo.testing.harness.*
 import ai.koog.prompt.message.Message
-
 import ai.koog.prompt.streaming.StreamFrame
 import kinuvo.client.DirectTransport
 import kinuvo.client.KinuvoClient
@@ -78,7 +76,7 @@ private class EmbeddedServerHostTestFixture {
         lateinit var changes: List<SessionChange>
         turbineScope {
             client.call(SessionOperations.Subscribe, SubscribeParams(AgentId("default"), SessionId(id)))
-            val updates = client.events(Api.Update).filter { it.sessionId.value == id }.map { it.change }.testIn(this, 10.seconds)
+            val updates = client.events(SessionOperations.Updates).filter { it.sessionId.value == id }.map { it.change }.testIn(this, 10.seconds)
             client.call(ChatOperations.Send, SendParams(AgentId("default"), SessionId(id), text))
             changes = buildList { do { add(updates.awaitItem()) } while (((last() as? SessionChange.Run)?.event as? AgUiEvent.RunFinished)?.outcome != RunOutcome.Success()) }
             updates.cancel()
@@ -219,7 +217,7 @@ val EmbeddedServerHostTest by testSuite(testConfig = TestConfig.testScope(false)
                         client.call(SessionOperations.Configure, ConfigureSessionParams(AgentId("default"), id, SessionSettings(approvals = "strict")))
                         client.call(SessionOperations.Subscribe, SubscribeParams(AgentId("default"), id))
                         val request = async(start = CoroutineStart.UNDISPATCHED) {
-                            client.events(Api.Update).mapNotNull { (it.change as? SessionChange.Item)?.event?.approval }.first()
+                            client.events(SessionOperations.Updates).mapNotNull { (it.change as? SessionChange.Item)?.event?.approval }.first()
                         }
                         client.call(ChatOperations.Send, SendParams(AgentId("default"), id, "remember tea"))
                         val approval = request.await()
@@ -251,7 +249,7 @@ val EmbeddedServerHostTest by testSuite(testConfig = TestConfig.testScope(false)
                         client.call(SessionOperations.Configure, ConfigureSessionParams(AgentId("default"), id, SessionSettings(approvals = "strict")))
                         client.call(SessionOperations.Subscribe, SubscribeParams(AgentId("default"), id))
                         val waiting = async(start = CoroutineStart.UNDISPATCHED) {
-                            client.events(Api.Update).mapNotNull { (it.change as? SessionChange.Item)?.event?.approval }.first()
+                            client.events(SessionOperations.Updates).mapNotNull { (it.change as? SessionChange.Item)?.event?.approval }.first()
                         }
                         client.call(ChatOperations.Send, SendParams(AgentId("default"), id, "remember tea"))
                         waiting.await()
@@ -313,7 +311,7 @@ val EmbeddedServerHostTest by testSuite(testConfig = TestConfig.testScope(false)
                     val client = client(server)
                     try {
                         assertEquals(ProviderAccount(false), client.call(ProviderOperations.List, Unit).single().account)
-                        val changed = async(start = CoroutineStart.UNDISPATCHED) { client.events(Api.ProvidersChanged).first() }
+                        val changed = async(start = CoroutineStart.UNDISPATCHED) { client.events(ProviderOperations.ProvidersChanged).first() }
                         assertEquals("ABCD", client.call(ProviderOperations.Login, ProviderRef("test")).code)
                         approve.complete(Unit)
                         assertEquals(ProviderAccount(true, "me@example.com"), changed.await().single().account)
@@ -336,7 +334,7 @@ val EmbeddedServerHostTest by testSuite(testConfig = TestConfig.testScope(false)
                 val client = client(server)
                 try {
                     assertFalse(client.call(ProviderOperations.List, Unit).single().apiKey!!.configured)
-                    val changed = async(start = CoroutineStart.UNDISPATCHED) { client.events(Api.ProvidersChanged).first() }
+                    val changed = async(start = CoroutineStart.UNDISPATCHED) { client.events(ProviderOperations.ProvidersChanged).first() }
                     client.call(ProviderOperations.ApiKey, SetProviderApiKeyParams("test", "test-key"))
                     assertEquals("test-key", value)
                     val info = changed.await().single()

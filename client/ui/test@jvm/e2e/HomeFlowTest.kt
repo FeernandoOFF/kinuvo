@@ -4,8 +4,6 @@ import de.infix.testBalloon.framework.core.testSuite
 import kinuvo.protocol.board.TaskOperations
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
-
-import kinuvo.protocol.Api
 import kinuvo.protocol.board.TaskError
 import kinuvo.protocol.board.TaskInfo
 import kinuvo.protocol.board.TaskStatus

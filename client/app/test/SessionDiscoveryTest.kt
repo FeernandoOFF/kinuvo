@@ -5,7 +5,6 @@ package kinuvo.app
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
-
 import androidx.lifecycle.ViewModelStore
 import kinuvo.app.connection.*
 import kinuvo.app.device.*
@@ -19,6 +18,7 @@ import kinuvo.protocol.runtime.ServerEvent
 import kinuvo.protocol.agent.*
 import kinuvo.protocol.capability.ServerCapabilities
 import kinuvo.protocol.connection.ConnectResult
+import kinuvo.protocol.connection.ConnectionOperations
 import kinuvo.protocol.session.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
@@ -38,7 +38,7 @@ val SessionDiscoveryTest by testSuite(testConfig = TestConfig.testScope(false)) 
             val wire = object : ScriptRuntime(frames) {
                 override suspend fun handle(frame: ScriptRequest) {
                     val payload = when (frame.method) {
-                        Api.Connect.name -> ProtocolJson.encodeToJsonElement(ConnectResult("token", "Server", capabilities = ServerCapabilities("server"), management = true))
+                        ConnectionOperations.Connect.name -> ProtocolJson.encodeToJsonElement(ConnectResult("token", "Server", capabilities = ServerCapabilities("server"), management = true))
                         AgentOperations.List.name -> ProtocolJson.encodeToJsonElement(AgentOperations.List.result, listOf(AgentInfo(agent, "Agent", "model")))
                         SessionOperations.Create.name, SessionOperations.Get.name -> ProtocolJson.encodeToJsonElement(SessionInfo(session, agent, "Chat"))
                         ChatOperations.Send.name -> {

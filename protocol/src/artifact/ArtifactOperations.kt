@@ -48,4 +48,8 @@ object ArtifactOperations : OperationFamily<ArtifactError>(ArtifactError, since 
      * resend would put back an earlier state over a newer one, and a resend after an unwatch answers conflict.
      */
     val SetState = command("artifact.state.set", ArtifactStateSet.serializer(), Unit.serializer(), Retry.Never, Device)
+    /** An Artifact was saved or deleted. */
+    val ArtifactChanged = event("artifact.changed", ArtifactChange.serializer(), Device)
+    /** Another connection set the state of an Artifact page this one watches. */
+    val ArtifactStateChanged = event("artifact.state", ArtifactState.serializer(), Device)
 }

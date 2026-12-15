@@ -6,7 +6,6 @@ import kinuvo.protocol.provider.ProviderOperations
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
-
 import kinuvo.server.rpc.serverRoutes
 import kinuvo.server.plugin.toolSpec
 import kinuvo.harness.AgentConfig
@@ -19,7 +18,6 @@ import kinuvo.harness.builtin.plugin.*
 import kinuvo.server.plugin.*
 import kinuvo.testing.harness.*
 import ai.koog.prompt.message.Message
-
 import ai.koog.prompt.streaming.StreamFrame
 import kinuvo.harness.builtin.*
 import kinuvo.server.plugin.Tool
@@ -156,7 +154,7 @@ val RuntimeDependenciesTest by testSuite(testConfig = TestConfig.testScope(false
                     server.start()
                     val serving = launch { server.serve(connection) }
                     try {
-                        requests.send(Frame.Request("connect", Api.Connect.name, ProtocolJson.encodeToJsonElement(ConnectParams.serializer(), ConnectParams("test"))))
+                        requests.send(Frame.Request("connect", ConnectionOperations.Connect.name, ProtocolJson.encodeToJsonElement(ConnectParams.serializer(), ConnectParams("test"))))
                         assertTrue(assertIs<Frame.Response>(responses.receive()).ok)
                         requests.send(Frame.Request("models", ProviderOperations.Models.name, ProtocolJson.encodeToJsonElement(ModelsParams.serializer(), ModelsParams())))
                         entered.await()

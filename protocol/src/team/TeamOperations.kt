@@ -3,6 +3,7 @@ package kinuvo.protocol.team
 import kinuvo.protocol.WireErrorCode
 import kinuvo.protocol.WireErrorReason
 import kinuvo.protocol.agent.AgentId
+import kinuvo.protocol.team.TeamChanged as TeamChangedValue
 import kinuvo.protocol.operation.Capability.Device
 import kinuvo.protocol.operation.ErrorType
 import kinuvo.protocol.operation.OperationError
@@ -42,4 +43,5 @@ object TeamOperations : OperationFamily<TeamError>(TeamError, since = 9) {
     val Stop = command("teams.stop", TeamId.serializer(), Unit.serializer(), Retry.Never, Device)
     /** Answers an Approval only for a management Device. A resend answers `false`, because the interaction is already settled. */
     val Respond = command("teams.respond", TeamRespondParams.serializer(), Boolean.serializer(), Retry.Idempotent, Device)
+    val TeamChanged = event("teams.changed", TeamChangedValue.serializer(), Device)
 }

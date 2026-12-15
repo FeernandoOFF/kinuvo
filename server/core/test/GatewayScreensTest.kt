@@ -3,7 +3,6 @@ package kinuvo.server
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
 import de.infix.testBalloon.framework.core.testSuite
-import kinuvo.protocol.Api
 import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.RequestType
 import kinuvo.protocol.WireErrorCode
@@ -64,7 +63,7 @@ private class Viewer(val operations: OperationRuntime, val streams: CoroutineSco
 
 private suspend fun ReceiveChannel<ServerEvent>.frame(): ScreenFrame {
     val event = receive()
-    assertEquals(Api.ScreenFrame.name, event.name)
+    assertEquals(ScreenOperations.ScreenFrame.name, event.name)
     return ProtocolJson.decodeFromJsonElement(ScreenFrame.serializer(), event.payload)
 }
 
@@ -94,7 +93,7 @@ val GatewayScreensTest by testSuite(testConfig = TestConfig.testScope(true)) {
                 assertEquals(WireErrorCode.NotFound, (viewer.invoke(ScreenOperations.Ack, ack, "b") as Outcome.Failed).error.code, "another stream has no such watch")
                 assertIs<Outcome.Ok<*>>(viewer.invoke(ScreenOperations.Unwatch, subscription.id, "a"))
                 runCurrent()
-                val ended = generateSequence { outbox.tryReceive().getOrNull() }.last { it.name == Api.ScreenStatus.name }
+                val ended = generateSequence { outbox.tryReceive().getOrNull() }.last { it.name == ScreenOperations.ScreenStatus.name }
                 assertEquals(subscription.id, ProtocolJson.decodeFromJsonElement(ScreenStreamStatus.serializer(), ended.payload).subscription, "its end reaches the stream, so replay drops its frame")
             }
         }

@@ -6,7 +6,6 @@ import kinuvo.app.connection.ConnectedServer
 import kinuvo.app.connection.refreshes
 import kinuvo.app.connection.catching
 import kinuvo.client.KinuvoClient
-import kinuvo.protocol.Api
 import kinuvo.protocol.approval.*
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.capability.CapabilitiesParams
@@ -32,8 +31,8 @@ class WorkflowRepository(internal val connection: ConnectedServer) : ServerBound
     override fun attach(client: KinuvoClient) {
         attached?.cancel()
         attached = connection.scope.launch {
-            launch { client.events(Api.WorkflowsChanged).collect { workflows -> revision++; state.update { it.copy(workflows = workflows) } } }
-            launch { client.events(Api.WorkflowRunChanged).collect { run ->
+            launch { client.events(WorkflowOperations.WorkflowsChanged).collect { workflows -> revision++; state.update { it.copy(workflows = workflows) } } }
+            launch { client.events(WorkflowOperations.WorkflowRunChanged).collect { run ->
                 state.update { it.copy(runs = it.runs + (run.workflowId to (it.runs[run.workflowId].orEmpty().filterNot { it.id == run.id } + run).sortedByDescending { it.startedAt })) }
             } }
             client.refreshes { load() }

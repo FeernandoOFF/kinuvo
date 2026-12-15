@@ -7,10 +7,8 @@ import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.disable
 import de.infix.testBalloon.framework.core.testScope
-
 import kinuvo.client.KinuvoClient
 import kinuvo.harness.acp.AcpExecutionFactory
-import kinuvo.protocol.Api
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.agent.AgentRef
 import kinuvo.protocol.capability.CapabilitiesParams

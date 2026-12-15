@@ -294,7 +294,7 @@ val LiveCallRpcTest by testSuite(testConfig = TestConfig.testScope(false)) {
             with(it) {
                 with(it.testScope) {
                     withCall(FakeCalls()) { device, _, _ ->
-                        val start = device.response(Method("voice.live.start", Unit.serializer(), Unit.serializer()), Unit)
+                        val start = device.response(RawRequest("voice.live.start", Unit.serializer(), Unit.serializer()), Unit)
                         assertFalse(start.ok)
                         assertTrue(device.call(VoiceOperations.Setup, Unit).liveCalls)
                     }

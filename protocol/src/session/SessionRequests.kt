@@ -1,6 +1,5 @@
 package kinuvo.protocol.session
 
-import kinuvo.protocol.Api
 import kinuvo.protocol.routine.Routine
 import kinuvo.protocol.surface.SurfaceAction
 import kinuvo.protocol.agent.AgentId
@@ -58,7 +57,7 @@ data class SessionListParams(val agentId: AgentId, val limit: Int = 30)
 data class SessionParams(val agentId: AgentId, val sessionId: SessionId)
 
 /**
- * Subscribes to a Session: the server sends a [SessionChange.Snapshot] as an [Api.Update], then frames until
+ * Subscribes to a Session: the server sends a [SessionChange.Snapshot] as an [SessionOperations.Updates], then frames until
  * [SessionOperations.Unsubscribe]. The snapshot holds the entries from [after] on, or only the last [limit] when there is no [after]
  * or more than [limit] entries are behind; older ones load with [SessionOperations.History]. [rewrite] is the
  * [SessionSnapshot.rewrite] the client holds: entries before [after] rewritten since then come back as a new snapshot.

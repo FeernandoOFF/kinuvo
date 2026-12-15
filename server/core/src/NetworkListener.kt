@@ -104,7 +104,7 @@ class NetworkListener(private val runtime: ServerRuntime, private val auth: Devi
                 if (browser && credential == null) { closeWebSocket(); return@webSocket }
                 val tailcatPeer = if (remoteOnly && peer == "127.0.0.1") auth.tailcatPeer(call.request.local.remotePort) else null
                 val connection = connection(credential) { frame ->
-                    val params = (frame as? Frame.Request)?.takeIf { it.method == Api.Connect.name }?.let {
+                    val params = (frame as? Frame.Request)?.takeIf { it.method == ConnectionOperations.Connect.name }?.let {
                         runCatching { ProtocolJson.decodeFromJsonElement(ConnectParams.serializer(), it.params) }.getOrNull()
                     }
                     credential?.let(auth::valid) == true || params?.token?.let(auth::valid) == true || limits.authenticate(source)

@@ -3,7 +3,6 @@ package kinuvo.app
 import kinuvo.client.DirectTransport
 import kinuvo.client.DisconnectedException
 import kinuvo.client.SdkTransport
-import kinuvo.protocol.Api
 import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.connection.*
 import kinuvo.protocol.device.DeviceOperations
@@ -11,6 +10,9 @@ import kinuvo.protocol.operation.Capability
 import kinuvo.protocol.operation.OperationDescriptor
 import kinuvo.protocol.device.DeviceToolsParams
 import kinuvo.protocol.runtime.*
+import kinuvo.sources.Sources
+import kinuvo.sources.system
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
@@ -36,10 +38,10 @@ internal abstract class ScriptRuntime(val frames: Channel<ServerEvent> = Channel
     override suspend fun capabilities(credential: Credential) = setOf(Capability.Device, Capability.Management)
     override suspend fun bootstrap(params: BootstrapParams, credential: Credential?, peer: String?): Outcome<BootstrapResult> {
         val request = ConnectParams(params.device, token = credential?.value, pairingCode = params.pairingCode, timeZone = params.timeZone)
-        return when (val result = invoke(Api.Connect.name, ProtocolJson.encodeToJsonElement(Api.Connect.params, request), credential ?: Credential(""))) {
+        return when (val result = invoke(ConnectionOperations.Connect.name, ProtocolJson.encodeToJsonElement(ConnectionOperations.Connect.params, request), credential ?: Credential(""))) {
             is Outcome.Failed -> result
             is Outcome.Ok -> {
-                val connected = ProtocolJson.decodeFromJsonElement(Api.Connect.result, result.value)
+                val connected = ProtocolJson.decodeFromJsonElement(ConnectionOperations.Connect.result, result.value)
                 Outcome.Ok(BootstrapResult(connected.token, ConnectionDescription(operations = catalog, events = emptyList(),
                     granted = if (connected.management) setOf(Capability.Device, Capability.Management) else setOf(Capability.Device),
                     serverName = connected.serverName, capabilities = connected.capabilities, deviceId = connected.deviceId, usage = connected.usage)))
@@ -69,7 +71,7 @@ internal abstract class ScriptRuntime(val frames: Channel<ServerEvent> = Channel
     override suspend fun awaitInvalid(credential: Credential): Unit = awaitCancellation()
 }
 
-internal fun scriptTransport(open: suspend () -> ScriptRuntime): SdkTransport {
+internal fun scriptTransport(dispatcher: CoroutineDispatcher = Sources.system().dispatchers.default, open: suspend () -> ScriptRuntime): SdkTransport {
     val runtime = object : OperationRuntime, BootstrapRuntime {
         lateinit var current: ScriptRuntime
         var attached = false
@@ -91,5 +93,5 @@ internal fun scriptTransport(open: suspend () -> ScriptRuntime): SdkTransport {
         }
         override suspend fun awaitInvalid(credential: Credential) = current.awaitInvalid(credential)
     }
-    return DirectTransport(runtime, "token", backgroundScoped = true)
+    return DirectTransport(runtime, "token", backgroundScoped = true, dispatcher = dispatcher)
 }

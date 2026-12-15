@@ -12,6 +12,7 @@ import kinuvo.harness.builtin.AgentModel
 import kinuvo.harness.builtin.NativeExecutionFactory
 import kinuvo.server.*
 import kinuvo.server.store.*
+import kinuvo.protocol.model.ModelsCatalog
 import kotlinx.coroutines.runBlocking
 import kotlinx.io.files.Path
 import kinuvo.protocol.device.currentPlatform
@@ -26,12 +27,16 @@ class JvmAgentRuntime private constructor(home: Path, installed: Installed, mode
     constructor(home: Path = kinuvoHome(), store: Store? = null, providers: ModelProviders<ModelSource>? = null,
         modelFactory: ((AgentConfig) -> AgentModel)? = null, sources: Sources = Sources.system(),
         plugins: List<ServerPlugin>? = null, secretProviders: List<SecretProvider>? = null,
-    ) : this(home, install(home, store, providers, plugins, secretProviders, sources), modelFactory)
+        /** Overrides the model catalog; a scripted [modelFactory] defaults to an empty, network-free one unless given its own. */
+        modelCatalog: (suspend (refresh: Boolean) -> ModelsCatalog)? = null,
+    ) : this(home, install(home, store, providers, plugins, secretProviders, sources,
+        modelCatalog ?: if (modelFactory != null) ({ _: Boolean -> ModelsCatalog() }) else null), modelFactory)
 
     private class Installed(val dependencies: RuntimeDependencies, val sources: () -> List<ModelSource>)
 
     private companion object {
-        private fun install(home: Path, store: Store?, providers: ModelProviders<ModelSource>?, plugins: List<ServerPlugin>?, secretProviders: List<SecretProvider>?, systemSources: Sources): Installed = runBlocking {
+        private fun install(home: Path, store: Store?, providers: ModelProviders<ModelSource>?, plugins: List<ServerPlugin>?, secretProviders: List<SecretProvider>?, systemSources: Sources,
+            modelCatalog: (suspend (refresh: Boolean) -> ModelsCatalog)?): Installed = runBlocking {
             val files = AgentFiles(home)
             val secrets = Secrets(secretProviders ?: jvmSecretProviders(files))
             val owned = mutableListOf<ServerPlugin>()
@@ -43,7 +48,7 @@ class JvmAgentRuntime private constructor(home: Path, installed: Installed, mode
                 throw e
             }
             ServerInstallation.assemble(files, store, selected, modelSources = sources,
-                secrets = secrets, userHome = Path(System.getProperty("user.home")), sources = systemSources).let { Installed(it, sources) }
+                secrets = secrets, userHome = Path(System.getProperty("user.home")), sources = systemSources, modelCatalog = modelCatalog).let { Installed(it, sources) }
         }
     }
 }

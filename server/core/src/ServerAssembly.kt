@@ -12,7 +12,12 @@ import kinuvo.protocol.agent.*
 import kinuvo.protocol.browser.*
 import kinuvo.protocol.capability.*
 import kinuvo.protocol.execution.*
+import kinuvo.protocol.provider.ProviderOperations
+import kinuvo.protocol.routine.RoutineOperations
 import kinuvo.protocol.session.*
+import kinuvo.protocol.team.TeamOperations
+import kinuvo.protocol.workflow.WorkflowOperations
+import kinuvo.protocol.operation.Event
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.sync.Mutex
 
@@ -21,7 +26,7 @@ internal interface ServerHub {
     val capabilities: ServerCapabilities
     val scheduling: Boolean
     val sequence: Long
-    fun <T> broadcast(type: EventStream<T>, payload: T)
+    fun <T> broadcast(type: Event<T>, payload: T)
     fun changedCapabilities()
     suspend fun notifyVoice(sessionId: SessionId, text: String)
 }
@@ -85,11 +90,11 @@ internal class ServerAssembly(
     val runs = Runs(harness.log, scope, nativeFactory, harness.sources.ids, runObservers)
     val devicePush = devicePush(auth, harness.serverId)
     val notifications = Notifications(harness, scope, runs::routine, { external.registrationOrArchived(AgentId(it))?.name }, devicePush)
-    val workflows: Workflows = Workflows(harness, runs, scope, { hub.broadcast(Api.WorkflowsChanged, it) }, { hub.broadcast(Api.WorkflowRunChanged, it) }, stopSession = { dispatch.stop(it) }, wakeScheduler = { scheduler.wakeUp() }).also { harness.workflows = it }
-    val scheduler: Scheduler = Scheduler(harness, runs, scope, onRan = { hub.broadcast(Api.RoutineRan, it); notifications.routineRan(it) }, workflowTick = workflows::tick)
-    val admin = Admin(harness, runs) { hub.broadcast(Api.AgentsChanged, it) }.also { harness.agentManagement = AgentManagement(harness, it) }
+    val workflows: Workflows = Workflows(harness, runs, scope, { hub.broadcast(WorkflowOperations.WorkflowsChanged, it) }, { hub.broadcast(WorkflowOperations.WorkflowRunChanged, it) }, stopSession = { dispatch.stop(it) }, wakeScheduler = { scheduler.wakeUp() }).also { harness.workflows = it }
+    val scheduler: Scheduler = Scheduler(harness, runs, scope, onRan = { hub.broadcast(RoutineOperations.RoutineRan, it); notifications.routineRan(it) }, workflowTick = workflows::tick)
+    val admin = Admin(harness, runs) { hub.broadcast(AgentOperations.AgentsChanged, it) }.also { harness.agentManagement = AgentManagement(harness, it) }
     private val reflectionReview = ReflectionReview(harness)
-    val logins = ProviderLogins(harness.modelProviders, scope) { hub.broadcast(Api.ProvidersChanged, it); hub.changedCapabilities() }
+    val logins = ProviderLogins(harness.modelProviders, scope) { hub.broadcast(ProviderOperations.ProvidersChanged, it); hub.changedCapabilities() }
     private val reflector = Reflector(harness, scope, runs::isActive)
     val dispatch: AgentExecution = AgentExecution(executions, external,
         NativeExecution(harness, runs, scope, { admin.agent(it) }, { hub.capabilities }, reflector::ran, reported = { sessionId, text -> hub.notifyVoice(sessionId, text) }, journal = inboxJournal),
@@ -100,14 +105,14 @@ internal class ServerAssembly(
     val browserAccess = BrowserAccess(harness, executions, admin)
     val voice = VoiceService(harness, hub::changedCapabilities)
     val execution: ExecutionService = ExecutionService(harness, admin, executions, external, dispatch, executionManagement, installedFactory, remoteFactory, remoteLinks, RemoteInvites(remoteLinks, auth), remoteGateway, name, { hub.capabilities }, { hub.sequence }) { catalog, agents ->
-        hub.broadcast(Api.ExecutionCatalogChanged, catalog)
-        hub.broadcast(Api.AgentsChanged, agents)
+        hub.broadcast(ExecutionOperations.ExecutionCatalogChanged, catalog)
+        hub.broadcast(AgentOperations.AgentsChanged, agents)
         hub.changedCapabilities()
     }
     private val subAgents = SubAgents(harness, dispatch, scope, execution::agents).also {
         harness.subAgents = it; dispatch.subAgents = it
     }
-    private val teams = Teams(harness, dispatch, scope, dispatch::join, execution::agents) { hub.broadcast(Api.TeamChanged, it) }.also { teams ->
+    private val teams = Teams(harness, dispatch, scope, dispatch::join, execution::agents) { hub.broadcast(TeamOperations.TeamChanged, it) }.also { teams ->
         harness.teams = teams
     }
     val services = ServerServices(harness, auth, admin, execution, dispatch, sessions, teams, routines, workflows, browserAccess, voice, reflectionReview, logins, notifications, harness.log, harness.knowledge, harness.tasks, harness.artifacts, harness.mcp, harness.secrets, harness.computers, harness, prepareAttachment, hub::changedCapabilities)

@@ -21,6 +21,7 @@ import kinuvo.protocol.operation.Retry
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.nullable
 import kotlinx.serialization.builtins.serializer
+import kinuvo.protocol.usage.Usage as UsageValue
 
 /** Where a provider's own failure, such as a refused sign-in or a bad endpoint, has a message for the user, it is [Invalid], [Conflict] or [Failed] with that message. */
 sealed class ProviderError(override val code: String, override val message: String) : OperationError {
@@ -60,4 +61,6 @@ object ProviderOperations : OperationFamily<ProviderError>(ProviderError, since 
     val RemoveModel = command("providers.removeModel", ProviderModelRef.serializer(), Unit.serializer(), Retry.Idempotent, Management)
     val ImageModel = query("models.image", Unit.serializer(), ProviderModelRef.serializer().nullable, Management)
     val SaveImageModel = command("models.saveImage", ProviderModelRef.serializer().nullable, ProviderModelRef.serializer().nullable, Retry.Idempotent, Management)
+    val Usage = event("usage", UsageValue.serializer(), Device)
+    val ProvidersChanged = event("providers.changed", ListSerializer(ProviderInfo.serializer()), Device)
 }

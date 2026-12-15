@@ -7,7 +7,6 @@ import com.github.ajalt.clikt.parameters.types.choice
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
 import kinuvo.protocol.agent.AgentRef
-import kinuvo.protocol.Api
 import kinuvo.protocol.agent.CreateAgentParams
 import kinuvo.protocol.agent.UpdateAgentParams
 import kinuvo.protocol.agent.AgentId
