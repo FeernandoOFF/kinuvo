@@ -110,6 +110,8 @@ class KinuvoClient(
     val streamOpenings get() = transport.opening
 
     fun servesView(name: String): Boolean = transport.catalog.value?.operations?.any { it.name == name } == true
+    /** What the Server serves this Device, and what it may call; null while not connected. */
+    val catalog: StateFlow<ConnectionDescription?> get() = transport.catalog
 
     suspend fun <P, S, D> watch(view: View<P, S, D, *>, params: P, apply: (S, D) -> S): WatchedView<S> =
         transport.watch(view, params, apply)
@@ -243,7 +245,8 @@ class KinuvoClient(
                     connected.completeExceptionally(DisconnectedException())
                     connected = CompletableDeferred<Unit>().also { ready = it }
                     val closed = end as? StreamEnd.Closed
-                    _state.value = ConnectionState.Disconnected(closed?.error?.message ?: "Connection lost", rejected = closed != null)
+                    val incompatible = end as? StreamEnd.Incompatible
+                    _state.value = ConnectionState.Disconnected(incompatible?.reason ?: closed?.error?.message ?: "Connection lost", rejected = closed != null, incompatible = incompatible != null)
                     if (closed != null) first.completeExceptionally(AuthException(closed.error.message))
                 })
             } catch (e: CancellationException) { throw e }

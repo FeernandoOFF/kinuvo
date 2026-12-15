@@ -16,6 +16,8 @@ import kinuvo.client.userMessage
 import kinuvo.protocol.*
 import kinuvo.protocol.agent.*
 import kinuvo.protocol.capability.*
+import kinuvo.protocol.connection.ConnectionDescription
+import kinuvo.protocol.operation.Operation
 import kinuvo.protocol.device.*
 import kinuvo.protocol.routine.*
 import kinuvo.protocol.session.*
@@ -34,6 +36,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -86,7 +89,16 @@ data class AppState(
     val online: Boolean = false,
     val agentsLoaded: Boolean = false,
     val syncedAt: Long? = null,
+    /** The connected Server's catalog, as of the last connect; kept while offline. */
+    val catalog: ConnectionDescription? = null,
 )
+
+/** Whether this Device may call [operation] on the Server, per its catalog; true until one arrives. */
+fun AppState.allows(operation: Operation<*, *>): Boolean =
+    catalog?.let { c -> c.operations.any { it.name == operation.name && c.granted.containsAll(it.capabilities) } } ?: true
+
+/** Whether this Device may change the Server's settings; true until its catalog arrives. */
+val AppState.management: Boolean get() = catalog?.management ?: true
 
 /** App-scoped: owns the Server connection so it outlives screens and configuration changes. */
 class AppViewModel(
@@ -208,6 +220,11 @@ class AppViewModel(
 
     fun dismissNotice() { state.update { it.copy(notice = null) } }
 
+    fun acknowledgePairingRequired() {
+        servers.acknowledgePairingRequired()
+        state.update { it.copy(pairingRequired = false) }
+    }
+
     fun forget(server: Server.Remote) = viewModelScope.launch {
         val ready = connected
         var temporary: KinuvoClient? = null
@@ -243,7 +260,7 @@ class AppViewModel(
                         cache.remove(saved.key)
                         if (currentServer?.key == saved.key) {
                             disconnect()
-                            state.update { it.copy(connection = Connection.Unpaired("Unpaired by the server", unpaired), servers = servers.all, pendingPair = null) }
+                            state.update { it.copy(connection = Connection.Unpaired("This Device was unpaired by the Server. Pair it again.", unpaired), servers = servers.all, pendingPair = null) }
                         }
                         state.update { it.copy(servers = servers.all) }
                     }
@@ -474,7 +491,7 @@ class AppViewModel(
         state.update {
             it.copy(connection = Connection.Ready(client, server), pairingRequired = servers.pairingRequired, servers = servers.all, usage = client.lastConnect?.usage, pendingPair = null, returnTo = null,
                 capabilities = client.lastConnect?.capabilities ?: snapshot?.capabilities, sharing = servers.sharing?.enabled, sharingOptions = sharingStates(),
-                agents = snapshot?.agents ?: it.agents, syncedAt = snapshot?.syncedAt)
+                agents = snapshot?.agents ?: it.agents, syncedAt = snapshot?.syncedAt, catalog = client.catalog.value)
         }
 
         if (!owner.activate(client)) return
@@ -485,6 +502,7 @@ class AppViewModel(
             launch { client.events(Api.DevicesChanged).collect { state.update { it.copy(pairing = null) } } }
             launch { save(cacheFor(server)) }
             launch { client.refreshes { refreshAgents() } }
+            launch { client.catalog.filterNotNull().collect { c -> state.update { it.copy(catalog = c) } } }
             client.state.collect {
                 state.update { s -> s.copy(online = it is ConnectionState.Connected) }
                 if (it is ConnectionState.Disconnected && it.rejected) {
@@ -492,7 +510,7 @@ class AppViewModel(
                     val unpaired = servers.unpair(remote)
                     cache.remove(remote.key)
                     disconnect()
-                    state.update { s -> s.copy(connection = Connection.Unpaired("Unpaired by the server", unpaired), servers = servers.all, pendingPair = null) }
+                    state.update { s -> s.copy(connection = Connection.Unpaired("This Device was unpaired by the Server. Pair it again.", unpaired), servers = servers.all, pendingPair = null) }
                     return@collect
                 }
                 if (it !is ConnectionState.Connected) return@collect
@@ -557,7 +575,7 @@ class AppViewModel(
     }
 
     private fun AppState.cleared() = copy(agents = emptyList(), sessions = RepositoryState(), routines = emptyMap(), devices = DevicesState(), usage = null,
-        pairing = null, pairingBase = null, pairingError = null, capabilities = null, online = false, agentsLoaded = false, syncedAt = null)
+        pairing = null, pairingBase = null, pairingError = null, capabilities = null, online = false, agentsLoaded = false, syncedAt = null, catalog = null)
 
     private suspend fun refreshAgents() {
         if (connected == null) return

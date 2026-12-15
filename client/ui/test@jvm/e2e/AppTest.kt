@@ -19,6 +19,7 @@ import kinuvo.app.connection.EmbeddedServer
 import kinuvo.app.connection.Endpoint
 import kinuvo.app.connection.DeviceCredentials
 import kinuvo.app.connection.Preferences
+import kinuvo.app.connection.Server
 import kinuvo.app.connection.Servers
 import kinuvo.harness.Agent
 import kinuvo.server.plugin.ServerPlugin
@@ -71,6 +72,10 @@ internal fun appTest(
     /** Delays every streamed frame of the model's reply, to widen a run's live window. */
     modelDelayMillis: Long = 0,
     logSharing: LogSharing? = null,
+    /** Starts already paired with the Server, as an app reopened after pairing. */
+    paired: Boolean = false,
+    /** Starts with a saved Server dropped for its old WebSocket address. */
+    pairingRequired: Boolean = false,
     block: suspend AppTest.() -> Unit,
 ) = (if (desktop) ::runDesktopTest else ::runPhoneTest) {
     val server = withContext(Dispatchers.Default) {
@@ -80,12 +85,15 @@ internal fun appTest(
             scenario(agent)
         })
     }
+    val saved = if (paired) withContext(Dispatchers.Default) { server.pairDevice() } else null
     try {
         runApp({ server.transport() }, AppTest(this, server, flow), block, if (desktop) InteractionMode.Pointer else InteractionMode.Touch, dark = dark,
             embedded = if (onboarding) object : EmbeddedServer {
                 private var token: String? = null
                 override suspend fun endpoint() = Endpoint("local://test-server", token ?: server.pairDevice().also { token = it }, transport = { server.transport() })
-            } else null, logSharing = logSharing)
+            } else null, logSharing = logSharing,
+            preferences = if (pairingRequired) mapOf("pairingRequired" to "true") else emptyMap(),
+            prepare = { servers -> saved?.let { servers.select(servers.remember(Server.Remote(SERVER_URL), it)) } })
     } finally {
         withContext(Dispatchers.Default + NonCancellable) { server.stop() }
     }
@@ -95,10 +103,11 @@ internal fun appTest(
 internal const val REPLY = "Hello from the scripted model"
 
 @OptIn(ExperimentalTestApi::class)
-private suspend fun <T : AppDriver> ComposeUiTest.runApp(connect: (String) -> SdkTransport, app: T, block: suspend T.() -> Unit, mode: InteractionMode = InteractionMode.Touch, dark: Boolean = false, embedded: EmbeddedServer? = null, logSharing: LogSharing? = null) {
-    val values = mutableMapOf<String, String>()
+private suspend fun <T : AppDriver> ComposeUiTest.runApp(connect: (String) -> SdkTransport, app: T, block: suspend T.() -> Unit, mode: InteractionMode = InteractionMode.Touch, dark: Boolean = false, embedded: EmbeddedServer? = null, logSharing: LogSharing? = null,
+    preferences: Map<String, String> = emptyMap(), prepare: (Servers) -> Unit = {}) {
+    val values = preferences.toMutableMap()
     val tokens = mutableMapOf<String, String>()
-    val preferences = object : Preferences {
+    val stored = object : Preferences {
         override fun get(key: String) = values[key]
         override fun set(key: String, value: String?) { if (value == null) values.remove(key) else values[key] = value }
         override fun clear() = values.clear()
@@ -115,11 +124,12 @@ private suspend fun <T : AppDriver> ComposeUiTest.runApp(connect: (String) -> Sd
             override fun dismissCrash() {}
             override suspend fun bundle(): String = error("No logs in tests")
         } }
-        single<Preferences> { preferences }
+        single<Preferences> { stored }
         single<DeviceCredentials> { credentials }
         single { Device("Test phone", "UTC", SERVER_URL) }
         single { Servers(get(), embedded, get(), sdkTransport = connect).apply { onboardingComplete = embedded == null } }
     })
+    prepare(koin.koin.get())
     mainClock.autoAdvance = false
     try {
         setContent {

@@ -157,6 +157,7 @@ class DirectTransport(
             catch (e: AuthException) { throw e }
             catch (e: Exception) {
                 if (!retry) throw e
+                if (e is ProtocolMismatchException) onEnded(StreamEnd.Incompatible(e.message.orEmpty()))
                 backoff(if (e is ProtocolMismatchException) IncompatibleRetry else reconnectWait(500.milliseconds * (1 shl tries++.coerceAtMost(5))))
             }
         }

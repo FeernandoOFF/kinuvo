@@ -69,8 +69,9 @@ fun SettingsScreen(
     val edits = LocalSettingsEdits.current
     val show = { r: Route.Settings -> edits?.saved(); onNavigate(r, false) }
     SettingsContent(
-        SettingsUi(state, appState.agents, now, appState.capabilities, (appState.connection as? Connection.Ready)?.server, appState.pairing, appState.pairingBase, appState.pairingError, appState.devices, (appState.connection as? Connection.Ready)?.client?.lastConnect?.management == true, appState.servers, appState.sharing,
-            (appState.connection as? Connection.Ready)?.let { serverLabel(it) } ?: "this Server", sharingOptions = appState.sharingOptions, sharesInBackground = appState.sharesInBackground),
+        SettingsUi(state, appState.agents, now, appState.capabilities, (appState.connection as? Connection.Ready)?.server, appState.pairing, appState.pairingBase, appState.pairingError, appState.devices, appState.connection is Connection.Ready && appState.management, appState.servers, appState.sharing,
+            (appState.connection as? Connection.Ready)?.let { serverLabel(it) } ?: "this Server", sharingOptions = appState.sharingOptions, sharesInBackground = appState.sharesInBackground,
+            canPair = appState.allows(DeviceOperations.Pairing), listsDevices = appState.allows(DeviceOperations.Paired), canRevoke = appState.allows(DeviceOperations.Revoke)),
         SettingsActions(
             onBack = onBack,
             onRenameServer = app::rename,
@@ -165,6 +166,8 @@ data class SettingsUi(val state: SettingsState, val agents: List<AgentInfo> = em
     val sharingOptions: Map<SharingOption, SharingState> = emptyMap(),
     /** Whether other Devices still reach this embedded Server while the app is in the background. */
     val sharesInBackground: Boolean = true,
+    /** What the Server's catalog lets this Device do with Devices: get pairing codes, list them and revoke them. */
+    val canPair: Boolean = true, val listsDevices: Boolean = true, val canRevoke: Boolean = true,
 ) {
     fun available(section: SettingsSection) = capabilities.allows(section) && (section != SettingsSection.Harnesses || state.harnesses.catalog != null)
     val route get() = state.route

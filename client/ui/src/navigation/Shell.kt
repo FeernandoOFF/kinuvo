@@ -97,8 +97,8 @@ data class ShellState(
     val servers: ServerMenuState = ServerMenuState(),
     val capabilities: ServerCapabilities? = null,
     val routines: Map<AgentId, List<Routine>> = emptyMap(),
-    /** Whether this Device has management access, which watching and taking over Computers needs. */
-    val management: Boolean = true,
+    /** Whether the Server's catalog lets this Device watch and take over Computers. */
+    val computers: Boolean = true,
     val home: Boolean = false,
     val teams: List<Team> = emptyList(),
     /** Sessions the user settled on this Device, which leave the inbox until there's news. */
@@ -334,7 +334,7 @@ private fun HomeColumn(state: ShellState, actions: ShellActions, bottom: Dp) {
             }
             item(key = "server-rows") {
                 Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                    if (state.management && state.capabilities?.features?.contains(ServerFeature.Computer) == true)
+                    if (state.computers && state.capabilities?.features?.contains(ServerFeature.Computer) == true)
                         Pinned(Lucide.MonitorSmartphone, "Computers", view is Route.Computers, true, actions.onComputers)
                     // Routines need one of Kinuvo's own Agents; otherwise this is just Workflows.
                     val routines = state.capabilities.supports(ServerFeature.Routines) && state.agents.any { !it.external }
