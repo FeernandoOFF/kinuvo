@@ -5,7 +5,7 @@ import kotlin.system.exitProcess
 
 /**
  * `generate <dir>` writes the schema files, `release <dir>` also records them as the released baseline, and `check <dir>` fails
- * on drift or on a break against the baseline. The baseline resets when the protocol version changes.
+ * on drift or on a break against the baseline. The baseline resets when the protocol or catalog major version changes.
  */
 fun main(args: Array<String>) {
     val (mode, path) = args
@@ -21,7 +21,8 @@ class SchemaFiles(private val dir: File, private val documents: SchemaDocuments)
     fun expected(release: Boolean): Map<String, String> {
         val files = documents.files()
         val baseline = dir.resolve(SchemaDocuments.RELEASED).takeIf { it.isFile }?.readText()
-        val reset = release || baseline == null || SchemaDocuments.readSnapshot(baseline).protocolVersion != documents.snapshot.protocolVersion
+        val previous = baseline?.let(SchemaDocuments::readSnapshot)
+        val reset = release || previous == null || previous.protocolVersion != documents.snapshot.protocolVersion || previous.catalogMajor != documents.snapshot.catalogMajor
         return files + (SchemaDocuments.RELEASED to if (reset) files.getValue(SchemaDocuments.CATALOG) else baseline!!)
     }
 

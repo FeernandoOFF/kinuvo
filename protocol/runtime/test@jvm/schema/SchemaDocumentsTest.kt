@@ -1,5 +1,7 @@
 package kinuvo.protocol.schema
 
+import java.nio.file.Files
+import kinuvo.protocol.connection.CatalogVersion
 import com.networknt.schema.InputFormat
 import com.networknt.schema.JsonSchemaFactory
 import com.networknt.schema.SpecVersion
@@ -8,6 +10,7 @@ import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.WireError
 import kinuvo.protocol.capability.ServerFeature
 import kinuvo.protocol.capability.ServerFeatures
+import kinuvo.protocol.runtime.StreamEvents
 import kinuvo.protocol.operation.Catalog
 import kinuvo.protocol.operation.JsonSchema
 import kinuvo.protocol.operation.OperationKind
@@ -41,6 +44,20 @@ val SchemaDocumentsTest by testSuite {
         assertEquals(SchemaDocuments().files(), SchemaDocuments().files())
     }
 
+    test("an HTTP catalog major change resets compatibility and the recorded baseline") {
+        val directory = Files.createTempDirectory("kinuvo-schema-baseline").toFile()
+        try {
+            val released = SchemaDocuments()
+            assertEquals(emptyList(), SchemaFiles(directory, released).run("release"))
+            val removed = SchemaDocuments(operations = emptyList(), events = emptyList())
+            assertTrue(Compatibility.breaks(released.snapshot, removed.snapshot).isNotEmpty())
+            val next = SchemaDocuments(operations = emptyList(), events = emptyList(), catalogMajor = CatalogVersion.Current + 1)
+            assertEquals(emptyList(), Compatibility.breaks(released.snapshot, next.snapshot))
+            assertEquals(emptyList(), SchemaFiles(directory, next).run("generate"))
+            assertEquals(next.snapshot, SchemaDocuments.readSnapshot(directory.resolve(SchemaDocuments.RELEASED).readText()))
+        } finally { directory.deleteRecursively() }
+    }
+
     test("a union has an unknown fallback only when the module reads unknown variants") {
         val entries = SessionEntry.serializer().descriptor.toPayload()
         assertTrue((entries.definitions.getValue(SessionEntry.serializer().descriptor.serialName) as TypeDefinition.Union).fallback)
@@ -65,8 +82,8 @@ val SchemaDocumentsTest by testSuite {
 
     test("the snapshot and bundle carry the envelopes no operation references") {
         val documents = SchemaDocuments()
-        assertEquals(setOf("frame", "wireError"), documents.snapshot.envelopes.keys)
-        assertEquals(setOf("frame", "wireError"), documents.jsonSchema().getValue("envelopes").jsonObject.keys)
+        assertTrue(documents.snapshot.envelopes.keys.containsAll(setOf("frame", "wireError", "connection", "streamOpened", "viewEvent", "deviceCallAnswer")))
+        assertEquals(documents.snapshot.envelopes.keys, documents.jsonSchema().getValue("envelopes").jsonObject.keys)
     }
 
     test("the bundle covers every operation and event, and its references resolve") {
@@ -78,12 +95,18 @@ val SchemaDocumentsTest by testSuite {
         assertEquals(emptySet(), refs - definitions)
     }
 
-    test("OpenAPI has a POST per operation but Device calls, which are webhooks") {
+    test("OpenAPI describes bootstrap, unary calls and shared SSE views and Device calls") {
         val openApi = SchemaDocuments().openApi()
-        val calls = Catalog.operations.filter { it.kind == OperationKind.DeviceCall }.map { it.name }.toSet()
-        val paths = openApi.getValue("paths").jsonObject.keys
-        assertEquals(Catalog.operations.map { "/operations/${it.name}" }.filter { it.removePrefix("/operations/") !in calls }.toSet() + "/events", paths)
-        assertEquals(calls, openApi.getValue("webhooks").jsonObject.keys)
+        val paths = openApi.getValue("paths").jsonObject
+        val unary = Catalog.operations.filter { it.kind == OperationKind.Query || it.kind == OperationKind.Command }
+        assertEquals(unary.map { "/operations/${it.name}" }.toSet() + setOf("/auth/device", "/catalog", "/events", "/events/{id}/close", "/device-calls/{id}", "/agui/agents/{agent}/sessions/{session}"), paths.keys)
+        assertFalse("/operations/connect" in paths)
+        assertFalse("webhooks" in openApi)
+        val stream = paths.getValue("/events").jsonObject.getValue("get").jsonObject
+        assertEquals(Catalog.operations.filter { it.kind == OperationKind.View }.map { it.name }.toSet(), stream.getValue("x-kinuvo-views").jsonObject.keys)
+        assertEquals(Catalog.operations.filter { it.kind == OperationKind.DeviceCall }.map { it.name }.toSet(), stream.getValue("x-kinuvo-device-calls").jsonObject.keys)
+        val events = stream.getValue("responses").jsonObject.getValue("200").jsonObject.getValue("content").jsonObject.getValue("text/event-stream").jsonObject.getValue("x-kinuvo-events").jsonObject
+        assertEquals(setOf(StreamEvents.Opened, StreamEvents.Snapshot, StreamEvents.Delta, StreamEvents.ViewFailed, StreamEvents.Event, StreamEvents.DeviceCall, StreamEvents.Closed), events.keys)
     }
 
     test("every MCP tool is a query or command with an object input schema") {

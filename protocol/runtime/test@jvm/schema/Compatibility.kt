@@ -18,11 +18,11 @@ data class Break(val path: String, val reason: String) {
  * version a change may only add operations and events, optional or nullable fields, enum values where every use tolerates
  * unknowns (an optional or nullable field, or a [KnownEnumSet][kinuvo.protocol.KnownEnumSet]), and union variants where the
  * union has an unknown fallback. Types are compared by shape, not serial name, since only
- * discriminator tags are on the wire. A different protocol version resets the baseline.
+ * discriminator tags are on the wire. A different protocol or catalog major version resets the baseline.
  */
 object Compatibility {
     fun breaks(released: CatalogSnapshot, current: CatalogSnapshot): List<Break> {
-        if (released.protocolVersion != current.protocolVersion) return emptyList()
+        if (released.protocolVersion != current.protocolVersion || released.catalogMajor != current.catalogMajor) return emptyList()
         val breaks = mutableListOf<Break>()
         val comparison = Comparison(released, current)
         val operations = current.operations.associateBy { it.name }

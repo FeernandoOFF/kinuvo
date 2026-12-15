@@ -4,6 +4,20 @@ import kinuvo.protocol.Frame
 import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.ProtocolVersion
 import kinuvo.protocol.WireError
+import kinuvo.protocol.agui.AgUiEvent
+import kinuvo.protocol.agui.RunAgentInput
+import kinuvo.protocol.connection.BootstrapParams
+import kinuvo.protocol.connection.BootstrapResult
+import kinuvo.protocol.connection.CatalogVersion
+import kinuvo.protocol.connection.ConnectionDescription
+import kinuvo.protocol.runtime.DeviceCallAnswer
+import kinuvo.protocol.runtime.ServerEvent
+import kinuvo.protocol.runtime.StreamEvents
+import kinuvo.protocol.runtime.StreamOpened
+import kinuvo.protocol.runtime.ViewEvent
+import kinuvo.protocol.runtime.ViewFailed
+import kinuvo.protocol.runtime.ViewRequest
+import kinuvo.protocol.runtime.DeviceCall as RuntimeDeviceCall
 import kinuvo.protocol.operation.Catalog
 import kinuvo.protocol.operation.DeviceCall
 import kinuvo.protocol.operation.ErrorTypeDescriptor
@@ -46,6 +60,7 @@ data class CatalogSnapshot(
     val events: List<EventDescriptor>,
     val definitions: Map<String, TypeDefinition> = emptyMap(),
     val envelopes: Map<String, PayloadDescriptor> = emptyMap(),
+    val catalogMajor: Int = CatalogVersion.Current,
 )
 
 /** The committed contract documents under `protocol/schema/`, generated from the catalog. */
@@ -53,6 +68,7 @@ class SchemaDocuments(
     operations: List<Operation<*, *>> = Catalog.operations,
     events: List<Event<*>> = Catalog.events,
     private val version: Int = ProtocolVersion.Current,
+    private val catalogMajor: Int = CatalogVersion.Current,
 ) {
     private val operations = operations.sortedBy { it.name }
     private val events = events.sortedBy { it.name }
@@ -61,7 +77,21 @@ class SchemaDocuments(
     private val slots = this.operations.associate { operation -> operation.name to operation.slots().associate { (slot, serializer) -> slot to payloads.shape(serializer.descriptor) } }
     private val eventShapes = this.events.associate { it.name to payloads.shape(it.payload.descriptor) }
     private val wireError = payloads.shape(WireError.serializer().descriptor)
-    private val envelopes = sortedMapOf("frame" to payloads.shape(Frame.serializer().descriptor), "wireError" to wireError)
+    private val envelopes = sortedMapOf(
+        "frame" to payloads.shape(Frame.serializer().descriptor), "wireError" to wireError,
+        "bootstrapParams" to payloads.shape(BootstrapParams.serializer().descriptor),
+        "bootstrapResult" to payloads.shape(BootstrapResult.serializer().descriptor),
+        "connection" to payloads.shape(ConnectionDescription.serializer().descriptor),
+        "streamOpened" to payloads.shape(StreamOpened.serializer().descriptor),
+        "viewRequest" to payloads.shape(ViewRequest.serializer().descriptor),
+        "viewEvent" to payloads.shape(ViewEvent.serializer().descriptor),
+        "viewFailed" to payloads.shape(ViewFailed.serializer().descriptor),
+        "serverEvent" to payloads.shape(ServerEvent.serializer().descriptor),
+        "deviceCall" to payloads.shape(RuntimeDeviceCall.serializer().descriptor),
+        "deviceCallAnswer" to payloads.shape(DeviceCallAnswer.serializer().descriptor),
+        "runInput" to payloads.shape(RunAgentInput.serializer().descriptor),
+        "runEvent" to payloads.shape(AgUiEvent.serializer().descriptor),
+    )
     private val definitions = payloads.definitionsByKey.entries.sortedBy { it.key }
 
     /** The catalog's descriptors, their payloads sharing [CatalogSnapshot.definitions]. */
@@ -84,6 +114,7 @@ class SchemaDocuments(
         this.events.map { it.descriptor.copy(payload = PayloadDescriptor(eventShapes.getValue(it.name)), capabilities = it.capabilities.sorted().toSet()) },
         definitions.associate { it.key to it.value },
         envelopes.mapValues { PayloadDescriptor(it.value) },
+        catalogMajor = catalogMajor,
     )
 
     /** Relative path to content, for every generated file. */
@@ -98,8 +129,8 @@ class SchemaDocuments(
     fun jsonSchema(): JsonObject = buildJsonObject {
         val refs = "#/\$defs/"
         put("\$schema", JsonSchema.DIALECT)
-        put("\$id", "urn:kinuvo:protocol:$version")
-        put("title", "Kinuvo protocol $version")
+        put("\$id", "urn:kinuvo:catalog:$catalogMajor:protocol:$version")
+        put("title", "Kinuvo catalog $catalogMajor, protocol $version")
         putJsonObject("operations") {
             operations.forEach { operation ->
                 val descriptor = operation.descriptor
@@ -129,56 +160,117 @@ class SchemaDocuments(
         putJsonObject("\$defs") { definitions(refs) }
     }
 
-    /** The operations as the HTTP gateway exposes them (ADR 0053): unary as POST, views and runs as SSE, Device calls as webhooks. */
+    /** The HTTP gateway's bootstrap, unary calls and shared SSE stream (ADR 0053). */
     fun openApi(): JsonObject = buildJsonObject {
         val refs = "#/components/schemas/"
         put("openapi", "3.1.1")
         putJsonObject("info") {
             put("title", "Kinuvo Server")
-            put("version", "$version")
-            put("description", "Generated from the operation catalog. Each SSE `data` line is one JSON value of the schema its event name maps to in `x-kinuvo-events`.")
+            put("version", "$catalogMajor")
+            put("description", "Generated from the operation catalog. Views and Device calls share GET /events; Session runs use the AG-UI route.")
         }
         put("jsonSchemaDialect", JsonSchema.DIALECT)
         putJsonObject("paths") {
-            operations.filter { it.kind != OperationKind.DeviceCall }.forEach { operation ->
+            operations.filterIsInstance<Unary<*, *, *>>().forEach { operation ->
                 val shapes = slots.getValue(operation.name)
                 putJsonObject("/operations/${operation.name}") {
                     putJsonObject("post") {
                         operationFields(operation, refs)
                         jsonBody("requestBody", shapes.getValue("params"), refs)
                         putJsonObject("responses") {
-                            when (operation) {
-                                is Unary<*, *, *> -> putJsonObject("200") { put("description", "The result"); jsonContent(shapes.getValue("result"), refs) }
-                                is View<*, *, *, *> -> stream("200", "A snapshot, then deltas", mapOf("snapshot" to shapes.getValue("snapshot"), "delta" to shapes.getValue("delta")), refs)
-                                is Run<*, *, *> -> stream("200", "The run's events", mapOf("event" to shapes.getValue("event")), refs)
-                                is DeviceCall<*, *, *> -> error("Device calls are webhooks")
-                            }
+                            putJsonObject("200") { put("description", "The result"); jsonContent(shapes.getValue("result"), refs) }
                             putJsonObject("default") { put("description", "A WireError"); jsonContent(wireError, refs) }
                         }
+                    }
+                }
+            }
+            putJsonObject("/auth/device") {
+                putJsonObject("post") {
+                    put("operationId", "bootstrap")
+                    jsonBody("requestBody", envelopes.getValue("bootstrapParams"), refs)
+                    putJsonObject("responses") {
+                        putJsonObject("200") { put("description", "The credential and connection catalog"); jsonContent(envelopes.getValue("bootstrapResult"), refs) }
+                        putJsonObject("default") { put("description", "A WireError"); jsonContent(wireError, refs) }
+                    }
+                }
+            }
+            putJsonObject("/catalog") {
+                putJsonObject("get") {
+                    put("operationId", "catalog")
+                    bearer()
+                    putJsonArray("parameters") { add(buildJsonObject {
+                        put("name", CatalogVersion.Header); put("in", "header"); put("required", true)
+                        putJsonObject("schema") { put("type", "integer"); put("const", catalogMajor) }
+                    }) }
+                    putJsonObject("responses") {
+                        putJsonObject("200") { put("description", "The connection catalog"); jsonContent(envelopes.getValue("connection"), refs) }
+                        putJsonObject("default") { put("description", "A WireError"); jsonContent(wireError, refs) }
                     }
                 }
             }
             putJsonObject("/events") {
                 putJsonObject("get") {
                     put("operationId", "events")
-                    put("summary", "The caller's event stream; each event reaches callers holding its capabilities")
-                    putJsonArray("security") { add(buildJsonObject { putJsonArray("bearer") {} }) }
+                    put("summary", "The caller's shared event stream")
+                    bearer()
+                    putJsonArray("parameters") {
+                        add(buildJsonObject {
+                            put("name", StreamEvents.ViewsParameter); put("in", "query")
+                            putJsonObject("content") { putJsonObject("application/json") {
+                                putJsonObject("schema") { put("type", "array"); put("items", JsonSchema.shape(envelopes.getValue("viewRequest"), refs)) }
+                            } }
+                        })
+                        add(buildJsonObject {
+                            put("name", StreamEvents.EventsParameter); put("in", "query")
+                            putJsonObject("content") { putJsonObject("application/json") {
+                                putJsonObject("schema") { put("type", "array"); putJsonObject("items") { put("type", "string") } }
+                            } }
+                        })
+                    }
+                    putJsonObject("x-kinuvo-views") { operations.filterIsInstance<View<*, *, *, *>>().forEach { operation ->
+                        putJsonObject(operation.name) { slots.getValue(operation.name).forEach { (slot, shape) -> put(slot, JsonSchema.shape(shape, refs)) } }
+                    } }
+                    putJsonObject("x-kinuvo-device-calls") { operations.filterIsInstance<DeviceCall<*, *, *>>().forEach { operation ->
+                        putJsonObject(operation.name) { slots.getValue(operation.name).forEach { (slot, shape) -> put(slot, JsonSchema.shape(shape, refs)) } }
+                    } }
+                    putJsonObject("x-kinuvo-event-payloads") { eventShapes.forEach { (name, shape) -> put(name, JsonSchema.shape(shape, refs)) } }
                     putJsonObject("responses") {
-                        stream("200", "Server-sent events", events.associate { it.name to eventShapes.getValue(it.name) }, refs)
+                        stream("200", "Server-sent events", mapOf(
+                            StreamEvents.Opened to envelopes.getValue("streamOpened"),
+                            StreamEvents.Snapshot to envelopes.getValue("viewEvent"),
+                            StreamEvents.Delta to envelopes.getValue("viewEvent"),
+                            StreamEvents.ViewFailed to envelopes.getValue("viewFailed"),
+                            StreamEvents.Event to envelopes.getValue("serverEvent"),
+                            StreamEvents.DeviceCall to envelopes.getValue("deviceCall"),
+                            StreamEvents.Closed to wireError,
+                        ), refs)
                         putJsonObject("default") { put("description", "A WireError"); jsonContent(wireError, refs) }
                     }
                 }
             }
-        }
-        putJsonObject("webhooks") {
-            operations.filterIsInstance<DeviceCall<*, *, *>>().forEach { operation ->
-                val shapes = slots.getValue(operation.name)
-                putJsonObject(operation.name) {
-                    putJsonObject("post") {
-                        operationFields(operation, refs)
-                        put("description", "Sent to the Device's receiving stream; the Device answers with the reply.")
-                        jsonBody("requestBody", shapes.getValue("request"), refs)
-                        putJsonObject("responses") { putJsonObject("200") { put("description", "The reply"); jsonContent(shapes.getValue("reply"), refs) } }
+            putJsonObject("/device-calls/{id}") {
+                putJsonObject("post") {
+                    put("operationId", "answerDeviceCall"); bearer(); pathParameter("id")
+                    jsonBody("requestBody", envelopes.getValue("deviceCallAnswer"), refs)
+                    putJsonObject("responses") {
+                        putJsonObject("200") { put("description", "Answer accepted as an empty JSON object") }
+                        putJsonObject("default") { put("description", "A WireError"); jsonContent(wireError, refs) }
+                    }
+                }
+            }
+            putJsonObject("/events/{id}/close") {
+                putJsonObject("post") {
+                    put("operationId", "closeStream"); bearer(); pathParameter("id")
+                    putJsonObject("responses") { putJsonObject("204") { put("description", "Stream closed") } }
+                }
+            }
+            putJsonObject("/agui/agents/{agent}/sessions/{session}") {
+                putJsonObject("post") {
+                    put("operationId", "runSession"); bearer(); pathParameter("agent", "session")
+                    jsonBody("requestBody", envelopes.getValue("runInput"), refs)
+                    putJsonObject("responses") {
+                        stream("200", "AG-UI events", mapOf("message" to envelopes.getValue("runEvent")), refs)
+                        putJsonObject("default") { put("description", "A WireError"); jsonContent(wireError, refs) }
                     }
                 }
             }
@@ -186,12 +278,18 @@ class SchemaDocuments(
         putJsonObject("components") {
             putJsonObject("schemas") { definitions(refs) }
             putJsonObject("securitySchemes") {
-                putJsonObject("bearer") {
-                    put("type", "http"); put("scheme", "bearer")
-                    put("description", "A capability-scoped token; an operation's security roles are the capabilities it requires.")
-                }
+                putJsonObject("bearer") { put("type", "http"); put("scheme", "bearer") }
             }
         }
+    }
+
+    private fun JsonObjectBuilder.bearer() = putJsonArray("security") { add(buildJsonObject { putJsonArray("bearer") {} }) }
+
+    private fun JsonObjectBuilder.pathParameter(vararg names: String) = putJsonArray("parameters") {
+        names.forEach { name -> add(buildJsonObject {
+            put("name", name); put("in", "path"); put("required", true)
+            putJsonObject("schema") { put("type", "string") }
+        }) }
     }
 
     /**

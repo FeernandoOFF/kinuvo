@@ -20,25 +20,16 @@ kotlin {
     }
 }
 
-val schemaDir = layout.projectDirectory.dir("schema")
-val schemaCompilation = kotlin.jvm().compilations.getByName("test")
-
-fun JavaExec.schemaFiles(mode: String) {
+tasks.register("generateSchemas") {
     group = "verification"
-    classpath(schemaCompilation.output.allOutputs, schemaCompilation.runtimeDependencyFiles)
-    mainClass = "kinuvo.protocol.schema.SchemaFilesKt"
-    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
-    args(mode, schemaDir.asFile.absolutePath)
+    description = "Writes protocol/schema; -PreleaseSchemas also records the released baseline."
+    dependsOn(":protocol:runtime:generateSchemas")
 }
 
-tasks.register<JavaExec>("generateSchemas") {
-    description = "Writes protocol/schema; -PreleaseSchemas also records it as the released baseline."
-    schemaFiles(if (providers.gradleProperty("releaseSchemas").isPresent) "release" else "generate")
-}
-
-val checkSchemas = tasks.register<JavaExec>("checkSchemas") {
+val checkSchemas = tasks.register("checkSchemas") {
+    group = "verification"
     description = "Fails when protocol/schema is out of date or breaks the released baseline."
-    schemaFiles("check")
+    dependsOn(":protocol:runtime:checkSchemas")
 }
 
 tasks.named("jvmTest") { dependsOn(checkSchemas) }
