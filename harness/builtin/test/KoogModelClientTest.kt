@@ -96,6 +96,40 @@ val KoogModelClientTest by testSuite(testConfig = TestConfig.testScope(true)) {
         ), client(provider).stream(request).toList())
     }
 
+    test("an identifier-free completed tool call replaces its deltas") {
+        val provider = FakeProvider { flowOf(
+            StreamFrame.ToolCallDelta(null, "echo", "{}", null),
+            StreamFrame.ToolCallComplete(null, "echo", "{}", null),
+            end("tool_calls"),
+        ) }
+        val events = client(provider).stream(request).toList()
+        val call = events.filterIsInstance<ModelEvent.ToolCall>().single()
+        assertTrue(call.id.isNotBlank())
+        assertEquals(listOf(call.copy(name = "echo", arguments = "{}"), ModelEvent.Finished(FinishReason.ToolCalls)), events)
+    }
+
+    test("a length finish keeps complete calls but does not publish truncated arguments") {
+        val provider = FakeProvider { flowOf(
+            StreamFrame.ToolCallDelta("call-1", "echo", "{}", 0),
+            StreamFrame.ToolCallDelta("call-2", "echo", "{\"value\":", 1),
+            end("length", 4, 2),
+        ) }
+        assertEquals(listOf(
+            ModelEvent.ToolCall("call-1", "echo", "{}"),
+            ModelEvent.Finished(FinishReason.Length, ModelUsage(4, 2, 6)),
+        ), client(provider).stream(request).toList())
+    }
+
+    test("pending tool arguments must be a complete JSON object regardless of finish reason") {
+        for (arguments in listOf("{\"value\":", "{\"value\":\"cut", "[]", "null")) {
+            val provider = FakeProvider { flowOf(
+                StreamFrame.ToolCallDelta("call-1", "echo", arguments, 0),
+                end("stop"),
+            ) }
+            assertEquals(listOf(ModelEvent.Finished(FinishReason.Stop)), client(provider).stream(request).toList(), arguments)
+        }
+    }
+
     test("cancelling the collector cancels the provider's stream") {
         val started = CompletableDeferred<Unit>()
         val cancelled = CompletableDeferred<Throwable>()

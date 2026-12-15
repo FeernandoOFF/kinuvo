@@ -19,6 +19,8 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.transformWhile
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlin.uuid.Uuid
 
 /** [ModelClient] over a provider's Koog executor, the one place Koog meets the port. Retries are the executor's: only before output. */
@@ -81,9 +83,10 @@ private class ToolCallAssembly {
         private set
 
     private fun find(index: Int?, id: String?) = index?.let { keys["#$it"] } ?: id?.let { keys["@$it"] }
+        ?: last?.takeIf { index == null && id == null }
 
     fun delta(frame: StreamFrame.ToolCallDelta) {
-        val call = find(frame.index, frame.id) ?: last?.takeIf { frame.index == null && frame.id == null } ?: Pending().also { pending += it }
+        val call = find(frame.index, frame.id) ?: Pending().also { pending += it }
         frame.index?.let { keys["#$it"] = call }
         frame.id?.let { keys["@$it"] = call; if (call.id == null) call.id = it }
         if (call.name == null) call.name = frame.name
@@ -102,7 +105,10 @@ private class ToolCallAssembly {
     }
 
     fun rest(): List<ModelEvent.ToolCall> = pending.mapNotNull { call ->
-        call.name?.let { ModelEvent.ToolCall(call.id ?: Uuid.random().toString(), it, call.arguments.toString().ifEmpty { "{}" }) }
+        val name = call.name ?: return@mapNotNull null
+        val arguments = call.arguments.toString().ifEmpty { "{}" }
+        if (runCatching { Json.parseToJsonElement(arguments) }.getOrNull() !is JsonObject) return@mapNotNull null
+        ModelEvent.ToolCall(call.id ?: Uuid.random().toString(), name, arguments)
     }.also { if (it.isNotEmpty()) any = true; pending.clear(); keys.clear(); last = null }
 }
 
