@@ -152,7 +152,7 @@ internal class IosEmbeddedServer(private val model: AppleLanguageModel, private 
                 knowledge.path?.let(moved::get)?.let { files.saveKnowledgeConfig(knowledge.copy(path = it)) }
             }
             val embedded = embeddedPlugins(home, sources, ModelProviders.of(AppleProvider(model)), listOf(ApplePlugin(apple, sources.dispatchers.io)))
-            EmbeddedServerHost.create(home, plugins = embedded.plugins, modelSources = embedded.modelSources,
+            EmbeddedServerHost.create(home, plugins = embedded.plugins, inProcess = embedded.inProcess, modelSources = embedded.modelSources,
                 features = setOf(ServerFeature.Attachments, ServerFeature.DeviceTools, ServerFeature.Computer), peers = { SharedPeers(it, auth) }, forwarder = Tailcat, sources = sources).also { host ->
                 server = host
                 localHost = host

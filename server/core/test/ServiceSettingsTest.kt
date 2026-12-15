@@ -8,9 +8,8 @@ import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
 
-import kinuvo.server.plugin.ServerPlugin
-import kinuvo.server.plugin.NotificationProvider
-import kinuvo.server.plugin.Notifier
+import kinuvo.server.plugin.format2.*
+import kinuvo.server.plugin.format2.Call
 import kinuvo.server.plugin.deleteTree
 import kinuvo.server.plugin.readTextOrNull
 import kinuvo.harness.builtin.*
@@ -36,24 +35,23 @@ private class ServiceSettingsTestFixture {
         SettingsField("enabled", "Enabled", SettingsFieldType.Boolean),
         SettingsField("format", "Format", SettingsFieldType.Choice, choices = listOf("text", "json")),
     ))
-    fun provider(id: String) = object : NotificationProvider {
-        override val id = id
-        override val name = "Provider $id"
-        override val settings = schema
-        override fun configured(options: Map<String, String>, host: kinuvo.server.plugin.PluginHost): Notifier {
-            configured++
-            return Notifier { sentOptions = options }
+    inner class PluginFixture(id: String, vararg services: String) : Plugin {
+        override val manifest = Manifest(PluginDefinition(id, "Test"),
+            services.map { Contribution.Service(ServiceKind.Notifications, it, "Provider $it") }, schema, PluginAccess(secrets = setOf("password")))
+        override suspend fun handle(message: Envelope, call: Call) = message.answer { payload ->
+            if (payload is Notify) {
+                configured++
+                sentOptions = payload.settings + listOfNotNull(Ports(call).secret("password")?.let { "password" to it })
+            }
+            Done
         }
     }
-    inner class PluginFixture : ServerPlugin  {
-        override val definition = kinuvo.protocol.plugin.PluginDefinition("test.servicesettingstest.1", "Test")
-            override val notifications = listOf(provider("first"), provider("second")) }
-    val plugin = PluginFixture()
+    val plugin = PluginFixture("test.servicesettingstest.1", "first", "second")
 
      fun cleanup() = deleteTree(files.home)
 
     suspend fun settings(block: suspend (ServerSettings) -> Unit) {
-        val installation = ServerInstallation.assemble(files, plugins = listOf(plugin), sources = Sources.system(), database = inMemoryDatabase)
+        val installation = ServerInstallation.assemble(files, inProcess = listOf(plugin), sources = Sources.system(), database = inMemoryDatabase)
         try { block(installation.settings) } finally { installation.resources.close() }
     }
 }
@@ -172,10 +170,8 @@ val ServiceSettingsTest by testSuite(testConfig = TestConfig.testScope(false)) {
         test("duplicate provider ids fail during assembly", testConfig = TestConfig.testScope(true)) {
             with(it) {
                 with(it.testScope) {
-                    val duplicate = object : ServerPlugin {
-                        override val definition = kinuvo.protocol.plugin.PluginDefinition("test.servicesettingstest.2", "Test")
-                        override val notifications = listOf(provider("same"), provider("same")) }
-                    assertFailsWith<IllegalArgumentException> { ServerInstallation.assemble(files, plugins = listOf(duplicate), sources = Sources.system(), database = inMemoryDatabase) }
+                    val duplicate = PluginFixture("test.servicesettingstest.2", "same", "same")
+                    assertFailsWith<IllegalArgumentException> { ServerInstallation.assemble(files, inProcess = listOf(duplicate), sources = Sources.system(), database = inMemoryDatabase) }
                 }
             }
         }

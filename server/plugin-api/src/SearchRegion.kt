@@ -1,5 +1,8 @@
 package kinuvo.server.plugin
 
+import kotlinx.serialization.Serializable
+
+@Serializable
 data class SearchRegion(val country: String, val location: String?) {
     companion object {
         fun fromTimeZone(zone: String): SearchRegion? {

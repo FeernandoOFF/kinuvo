@@ -14,6 +14,7 @@ import kinuvo.harness.ExecutionFactory
 import kinuvo.client.TailcatForwarder
 import kinuvo.client.UnsupportedTailcatForwarder
 import kinuvo.server.plugin.ServerPlugin
+import kinuvo.server.plugin.format2.Plugin
 import kinuvo.server.plugin.exists
 import kinuvo.server.devices.*
 import kinuvo.harness.builtin.NativeExecutionFactory
@@ -81,7 +82,7 @@ class EmbeddedServerHost(val runtime: ServerRuntime, val token: String, dispatch
          * A [continuous] Server keeps running and scheduling Routines while its app is in the background.
          * [database] opens the database file in [home]; Android passes one bound to its Context.
          */
-        suspend fun create(home: Path, providers: List<ModelProvider> = emptyList(), plugins: List<ServerPlugin> = emptyList(), modelSources: () -> List<ModelSource> = { emptyList() }, continuous: Boolean = false,
+        suspend fun create(home: Path, providers: List<ModelProvider> = emptyList(), plugins: List<ServerPlugin> = emptyList(), inProcess: List<Plugin> = emptyList(), modelSources: () -> List<ModelSource> = { emptyList() }, continuous: Boolean = false,
                            features: Set<ServerFeature> = setOf(ServerFeature.DeviceTools, ServerFeature.Computer),
                            peers: (PeerRegistry) -> PeerRegistry = { it }, executionFactory: ExecutionFactory? = null, forwarder: TailcatForwarder = UnsupportedTailcatForwarder, sources: Sources = Sources.system(),
                            database: suspend (Path) -> KinuvoDatabase = { KinuvoDatabase.open(it.toString(), sources.dispatchers.io) }): EmbeddedServerHost {
@@ -90,7 +91,7 @@ class EmbeddedServerHost(val runtime: ServerRuntime, val token: String, dispatch
                 ServerResources(plugins).close()
                 throw e
             }
-            val dependencies = ServerInstallation.assemble(files, plugins = plugins, modelProviders = providers, modelSources = modelSources, sources = sources, database = database)
+            val dependencies = ServerInstallation.assemble(files, plugins = plugins, inProcess = inProcess, modelProviders = providers, modelSources = modelSources, sources = sources, database = database)
             try {
                 val harness = AgentRuntime(dependencies, { NativeExecutionFactory(it, modelSources) }, builtInFeatures = features)
                 if (fresh) {

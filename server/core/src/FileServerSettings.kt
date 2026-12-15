@@ -11,7 +11,6 @@ import kinuvo.server.plugin.ConfigurableProvider
 import kinuvo.server.plugin.ServerPlugin
 import kinuvo.server.plugin.NoPluginHost
 import kinuvo.server.plugin.Notification
-import kinuvo.server.plugin.NotificationProvider
 import kinuvo.server.plugin.Notifier
 import kinuvo.server.plugin.PluginHost
 import kinuvo.server.plugin.PluginHosts
@@ -63,7 +62,8 @@ import kinuvo.server.store.config
 import kinuvo.server.store.updateConfig
 import kotlinx.datetime.TimeZone
 import kotlinx.io.files.Path
-import kinuvo.server.plugin.WebSearchProvider
+import kinuvo.server.plugins.InProcessPlugins
+import kinuvo.server.plugins.ServiceContribution
 import kinuvo.protocol.reflection.DEFAULT_REFLECTION_PROMPT
 import kotlin.concurrent.Volatile
 
@@ -74,6 +74,7 @@ internal class FileServerSettings(
     private val external: List<ServerPlugin>,
     private val secrets: Secrets,
     private val hosts: PluginHosts,
+    private val inProcess: InProcessPlugins,
     sources: Sources,
 ) : ServerSettings {
     override var liveVoiceEnabled: Boolean
@@ -115,15 +116,15 @@ internal class FileServerSettings(
         today = { sources.clock.todayIn(timeZone) },
         host = { p, options -> external.firstOrNull { p in it.taskProviders }?.let { host(it, p, options) } ?: NoPluginHost },
     )
-    private val searchProviders = external.flatMap { it.webSearch }.uniqueProviders()
-    private val notificationProviders = external.flatMap { it.notifications }.uniqueProviders()
+    private val searchProviders = inProcess.services(ServiceKind.Search)
+    private val notificationProviders = inProcess.services(ServiceKind.Notifications)
     override val integrations: Map<Integration, Set<String>> get() {
         val own = mapOf(
             Integration.Secrets to secrets.providers.map { it.scheme }.toSet(),
             Integration.Knowledge to knowledgeSources.map { it.id }.toSet(),
             Integration.Tasks to tasks.providers.map { it.id }.toSet(),
-            Integration.Search to searchProviders.keys,
-            Integration.Notifications to notificationProviders.keys,
+            Integration.Search to searchProviders.map { it.id }.toSet(),
+            Integration.Notifications to notificationProviders.map { it.id }.toSet(),
         )
         return (own.entries + external.flatMap { it.integrations.entries }).groupBy({ it.key }, { it.value }).mapValues { (_, v) -> v.flatten().toSet() }
     }
@@ -217,7 +218,7 @@ internal class FileServerSettings(
         val c = files.serviceConfig(kind)
         val provider = serviceProviders(kind).firstOrNull { it.id == c.provider }
         return ServiceSetup(kind, c.copy(options = maskedOptions(provider?.settings?.fields.orEmpty(), c.options)),
-            serviceProviders(kind).map { p -> SettingsProvider(p.id, p.name, p.settings, owner(kind, p).instance) },
+            serviceProviders(kind).map { p -> SettingsProvider(p.id, p.name, p.settings, p.instance) },
             provider?.configuredSecrets(c.options).orEmpty())
     }
 
@@ -271,16 +272,12 @@ internal class FileServerSettings(
 
     private fun configure(kind: ServiceKind, provider: String, options: Map<String, String>): Any {
         val definition = serviceProviders(kind).firstOrNull { it.id == provider } ?: error("No provider '$provider'")
-        val effective = definition.effectiveOptions(options)
-        val host = host(owner(kind, definition), definition, options)
+        definition.checkOptions(options)
         return when (kind) {
-            ServiceKind.Search -> (definition as WebSearchProvider).configured(effective, host)
-            ServiceKind.Notifications -> (definition as NotificationProvider).configured(effective, host)
+            ServiceKind.Search -> definition.webSearch(options, hosts)
+            ServiceKind.Notifications -> definition.notifier(options, hosts)
         }
     }
-
-    private fun owner(kind: ServiceKind, provider: ConfigurableProvider) =
-        external.single { plugin -> (if (kind == ServiceKind.Search) plugin.webSearch else plugin.notifications).any { it === provider } }
 
     /** [plugin]'s host, granting what [options] for its [provider] let it reach. */
     private fun host(plugin: ServerPlugin, provider: ConfigurableProvider, options: Map<String, String>): PluginHost {
@@ -288,9 +285,9 @@ internal class FileServerSettings(
         return hosts.bind(plugin.manifest, plugin.instance) { grant }
     }
 
-    private fun serviceProviders(kind: ServiceKind): List<ConfigurableProvider> = when (kind) {
-        ServiceKind.Search -> searchProviders.values.toList()
-        ServiceKind.Notifications -> notificationProviders.values.toList()
+    private fun serviceProviders(kind: ServiceKind): List<ServiceContribution> = when (kind) {
+        ServiceKind.Search -> searchProviders
+        ServiceKind.Notifications -> notificationProviders
     }
 
     private fun providerIds(kind: ServiceKind) = serviceProviders(kind).map { it.id }
@@ -308,10 +305,6 @@ internal class FileServerSettings(
         // A provider's merged is a plugin edge that rejects options with require.
         val options = try { definition.merged(old, s.options, updates) } catch (e: IllegalArgumentException) { raise(ServiceError.Invalid(e.message ?: "Invalid $provider settings")) }
         return ServiceSettings(provider, options, s.push)
-    }
-
-    private fun <T : ConfigurableProvider> List<T>.uniqueProviders(): Map<String, T> = associateBy { it.id }.also {
-        require(it.size == size) { "Duplicate service provider IDs" }
     }
 
     private fun masked(option: String, value: String) = if (secret(option) && value.isNotEmpty() && !SecretReferences.isReference(value)) KnowledgeSettings.SECRET else value

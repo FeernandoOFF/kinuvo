@@ -143,7 +143,7 @@ internal class RuntimeFixture(plugins: List<ServerPlugin> = emptyList(), private
     }, { TasksConfig() }, { setOf(agent.id.value) }, { sources.clock.now().toLocalDateTime(sources.timeZone()).date })
     var progress = emptyMap<SessionId, Int>()
     var catalogReads = 0
-    val resources = ServerResources(plugins, closeNetwork)
+    val resources = ServerResources(plugins, closeNetwork = closeNetwork)
     var fetch: (WebSearch?) -> Tool = { error("Web fetch must be injected") }
     val dependencies = RuntimeDependencies(store, docs, skills, trust, routines, artifacts, knowledge, tasks,
         object : Attachments {

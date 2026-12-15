@@ -14,6 +14,8 @@ import kinuvo.server.embedded.sharedProviders
 import kinuvo.providers.litert.LiteRtProvider
 import kinuvo.server.system
 import kinuvo.server.plugin.ServerPlugin
+import kinuvo.server.plugin.format2.Plugin
+import kinuvo.server.embedded.sharedInProcessPlugins
 import kinuvo.server.plugin.PrivateFile
 import kinuvo.server.plugin.Keychain
 import kinuvo.server.plugin.ProviderKeys
@@ -23,9 +25,7 @@ import kinuvo.server.store.AgentFiles
 import kinuvo.server.store.FileAttachments
 import kinuvo.plugins.exec.ExecPlugin
 import kinuvo.plugins.executor.ExecutorPlugin
-import kinuvo.plugins.firecrawl.FirecrawlPlugin
 import kinuvo.plugins.mcp.McpPlugin
-import kinuvo.plugins.ntfy.NtfyPlugin
 import kinuvo.plugins.onepassword.OnePassword
 import kinuvo.plugins.protonpass.ProtonPass
 import kinuvo.plugins.todoist.TodoistPlugin
@@ -50,8 +50,11 @@ fun jvmPlugins(files: AgentFiles, sources: Sources, secrets: Secrets, providers:
     providers.plugins.onEach(installed) + listOf(
         { BrowserPlugin(File(files.home.toString(), "browser"), sources.dispatchers.io) },
         { ExecPlugin(files, sources, secrets) }, { McpPlugin(files, sources, secrets, Keychain.system("kinuvo", "mcp-oauth")) }, { ApplePlugin(loadAppleSystem(), sources.dispatchers.io) }, { TodoistPlugin(sources) }, { CalDavPlugin(sources) },
-        { AnytypePlugin(files, secrets) }, { FirecrawlPlugin() }, { NtfyPlugin() }, { ExecutorPlugin(sources) }, { DownloadedVoice(File(files.home.toString()), sources) },
+        { AnytypePlugin(files, secrets) }, { ExecutorPlugin(sources) }, { DownloadedVoice(File(files.home.toString()), sources) },
     ).map { it().also(installed) }
+
+/** The format-2 plugins a JVM host runs in process. */
+fun jvmInProcessPlugins(): List<Plugin> = sharedInProcessPlugins()
 
 /** The password managers Secret references can point into. */
 fun jvmSecretProviders(files: AgentFiles): List<SecretProvider> =

@@ -3,6 +3,8 @@ package kinuvo.server
 import kinuvo.server.plugin.ServerPlugin
 import kinuvo.server.plugin.PluginHosts
 import kinuvo.server.plugin.checkPluginInstances
+import kinuvo.server.plugin.format2.Plugin
+import kinuvo.server.plugins.InProcessPlugins
 import kinuvo.server.plugin.readTextOrNull
 import kinuvo.server.plugin.writeAtomically
 import kinuvo.server.plugin.*
@@ -44,6 +46,8 @@ object ServerInstallation {
         files: AgentFiles,
         store: Store? = null,
         plugins: List<ServerPlugin> = emptyList(),
+        /** Format-2 plugins, run in process. */
+        inProcess: List<Plugin> = emptyList(),
         modelProviders: List<ModelProvider> = emptyList(),
         modelSources: () -> List<ModelPolicy> = { emptyList() },
         secrets: Secrets = Secrets(),
@@ -59,9 +63,14 @@ object ServerInstallation {
         var http: HttpClient? = null
         var hosts: PluginHosts? = null
         var voice: OpenAICompatibleVoice? = null
-        val resources = ServerResources(plugins) { try { voice?.close() } finally { try { hosts?.close() } finally { try { http?.close() } finally { opened?.close() } } } }
+        val tier = try { InProcessPlugins(inProcess) } catch (e: Throwable) {
+            ServerResources(plugins).close()
+            throw e
+        }
+        val resources = ServerResources(plugins, tier) { try { voice?.close() } finally { try { hosts?.close() } finally { try { http?.close() } finally { opened?.close() } } } }
         try {
             plugins.checkPluginInstances()
+            require(plugins.none { it.instance in tier.instances }) { "Duplicate plugin instances" }
             checkModelSources(modelSources())
             SystemFileSystem.createDirectories(files.home)
             val kinuvoDatabase = database(Path(files.home, KinuvoDatabase.FILE_NAME)).also { opened = it }
@@ -92,7 +101,8 @@ object ServerInstallation {
             val voiceProviders = OpenAICompatibleVoice(client) { value ->
                 secrets.expand(value, files.loadEnv(), "Kinuvo: voice provider")
             }.also { voice = it }.providers(files.config().voice).let { VoiceProviders(it.transcriber, it.processor, it.synthesizer, plugins.firstNotNullOfOrNull { plugin -> plugin.liveCalls }) }
-            val settings = FileServerSettings(files, userHome, installedStore, plugins, secrets, pluginHosts, sources)
+            val settings = FileServerSettings(files, userHome, installedStore, plugins, secrets, pluginHosts, tier, sources)
+            tier.activate()
             val catalog = ModelCatalog(Path(files.home, "cache", "models.json"), providers, {
                 val response = client.get("https://models.dev/api.json")
                 check(response.status.value == 200) { "Models.dev request failed" }

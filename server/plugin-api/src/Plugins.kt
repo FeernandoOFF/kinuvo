@@ -29,12 +29,10 @@ interface ServerPlugin {
     val definition: PluginDefinition
     val instanceId: String get() = "default"
     val manifest: PluginManifest get() {
-        val configurable = webSearch + notifications + taskProviders
+        val configurable = taskProviders
         return PluginManifest(definition, discoversTools = true,
             providers = taskProviders.map { PluginProviderDefinition(it.id, it.name, PluginProviderKind.Tasks, it.settings) } +
-                knowledgeSources.map { PluginProviderDefinition(it.id, it.id, PluginProviderKind.Knowledge) } +
-                webSearch.map { PluginProviderDefinition(it.id, it.name, PluginProviderKind.WebSearch, it.settings) } +
-                notifications.map { PluginProviderDefinition(it.id, it.name, PluginProviderKind.Notifications, it.settings) },
+                knowledgeSources.map { PluginProviderDefinition(it.id, it.id, PluginProviderKind.Knowledge) },
             access = PluginAccess(configurable.flatMap { it.hostAccess.network }.toSet(),
                 configurable.flatMap { it.hostAccess.files.entries }.groupBy { it.key }.mapValues { (_, entries) ->
                     if (entries.any { it.value == PluginFileAccess.ReadWrite }) PluginFileAccess.ReadWrite else PluginFileAccess.Read
@@ -45,8 +43,6 @@ interface ServerPlugin {
     val customEndpoints: CustomEndpoints? get() = null
     val taskProviders: List<TaskProvider> get() = emptyList()
     val knowledgeSources: List<KnowledgeSource> get() = emptyList()
-    val webSearch: List<WebSearchProvider> get() = emptyList()
-    val notifications: List<NotificationProvider> get() = emptyList()
     val apps: McpApps? get() = null
     val mcp: McpManagement? get() = null
     val execCheck: ExecCheck? get() = null
