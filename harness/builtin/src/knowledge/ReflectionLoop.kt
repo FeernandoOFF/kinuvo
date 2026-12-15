@@ -86,8 +86,9 @@ internal class ReflectionLoop(
     suspend fun run() {
         while (true) {
             val pending = respond()
-            if (pending.isEmpty()) return
             pending.forEach { execute(it) }
+            response.checkLength()
+            if (pending.isEmpty()) return
         }
     }
 
@@ -122,9 +123,9 @@ internal class ReflectionLoop(
                     if (event is ModelEvent.Finished) span.finished(id, event)
                 }
                 response.failure?.let { throw it }
-                if (!response.success) throw ModelFailure(ModelError.Incomplete("The model's stream ended without a finish"))
+                if (response.finish == null) throw ModelFailure(ModelError.Incomplete("The model's stream ended without a finish"))
             }
-            success = true
+            success = response.success
         } finally {
             withContext(NonCancellable) { requests.finish(success) }
         }

@@ -1,7 +1,6 @@
 package kinuvo.harness.builtin
 
 import kinuvo.harness.ModelClient
-import kinuvo.harness.FinishReason
 import kinuvo.harness.ModelError
 import kinuvo.harness.ModelEvent
 import kinuvo.harness.ModelRequest
@@ -54,8 +53,7 @@ internal class ChatLoop(
             if (session.needsCompaction(request)) request = session.compact(request, ::summarize)
             val pending = respond(request)
             if (pending.isNotEmpty()) execute(pending)
-            if (session.response.finish == FinishReason.Length)
-                throw ModelFailure(ModelError.Incomplete("The model's response was truncated at its output length limit; the work is unfinished. Send another message to continue."))
+            session.response.checkLength()
             if (pending.isEmpty()) return
         }
     }

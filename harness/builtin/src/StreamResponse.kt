@@ -7,6 +7,7 @@ import kotlinx.serialization.json.*
 import kinuvo.harness.queryWords
 import kinuvo.harness.ModelEvent
 import kinuvo.harness.FinishReason
+import kinuvo.harness.ModelError
 
 internal class StreamResponse(private val identity: (String) -> ToolIdentity? = { null }) {
     var messageId: String? = null
@@ -22,6 +23,11 @@ internal class StreamResponse(private val identity: (String) -> ToolIdentity? = 
     val success get() = finish != null && finish != FinishReason.Length && failure == null
 
     fun reset() { text.clear(); entries.clear(); finish = null; visibleOutput = false; failure = null }
+
+    fun checkLength() {
+        if (finish == FinishReason.Length)
+            throw ModelFailure(ModelError.Incomplete("The model's response was truncated at its output length limit; the work is unfinished. Send another message to continue."))
+    }
 
     fun event(event: ModelEvent) {
         when (event) {

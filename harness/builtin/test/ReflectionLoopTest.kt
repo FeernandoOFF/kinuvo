@@ -74,6 +74,22 @@ private val calling = ModelEvent.Finished(FinishReason.ToolCalls)
 private suspend fun reflect(turn: ReflectionTurn, client: ModelClient) = runReflection(turn, choice(client), SessionId("s"), null, fixedSources())
 
 val ReflectionLoopTest by testSuite(testConfig = TestConfig.testScope(true)) {
+    for (complete in listOf(false, true)) {
+        test("a length finish reports truncation after complete calls, complete $complete") {
+            val tools = StageTools { SessionEntry.ToolResult(it.id, it.name, "saved") }
+            val turn = Turn(tools)
+            val client = Scripted { _, _ ->
+                listOfNotNull(call("c1", "{}").takeIf { complete }, ModelEvent.Finished(FinishReason.Length))
+            }
+            reflect(turn, client)
+
+            assertEquals(1, client.requests.size)
+            assertEquals(if (complete) listOf("{}") else emptyList(), tools.called)
+            assertTrue("truncated" in turn.errors.single())
+            assertEquals(listOf(false), turn.metrics.map { it.success })
+        }
+    }
+
     test("a stage runs calls through its gate and sends them back with the reasoning") {
         val tools = StageTools { SessionEntry.ToolResult(it.id, it.name, "saved") }
         val turn = Turn(tools)
