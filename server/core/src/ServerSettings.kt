@@ -11,6 +11,9 @@ import kinuvo.protocol.service.*
 import kinuvo.protocol.settings.*
 import kotlinx.datetime.TimeZone
 import kinuvo.server.store.ReflectionConfig
+import kinuvo.server.plugins.InProcessPlugins
+import kinuvo.server.plugins.InstallationStore
+import kinuvo.server.plugins.Installations
 
 interface ServerSettings {
     var liveVoiceEnabled: Boolean
@@ -43,4 +46,6 @@ interface ServerSettings {
     fun notifier(): Notifier?
     /** Whether Notifications are also pushed to paired Devices. */
     val pushNotifications: Boolean get() = true
+    /** Plugin installation instances, with their settings and approved access. */
+    val installations: Installations get() = Installations(InProcessPlugins(), InstallationStore.Memory())
 }

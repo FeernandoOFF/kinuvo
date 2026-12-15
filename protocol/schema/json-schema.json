@@ -1686,6 +1686,138 @@
         "$ref": "#/$defs/kinuvo.protocol.device.PairingCode"
       }
     },
+    "plugin.approve": {
+      "kind": "Command",
+      "capabilities": [
+        "Management"
+      ],
+      "errors": {
+        "type": "plugins",
+        "codes": [
+          "conflict",
+          "invalid_params",
+          "not_found"
+        ]
+      },
+      "since": 9,
+      "retry": "Idempotent",
+      "params": {
+        "$ref": "#/$defs/kinuvo.protocol.plugin.ApprovePluginParams"
+      },
+      "result": {
+        "$ref": "#/$defs/kinuvo.protocol.plugin.PluginInstallation"
+      }
+    },
+    "plugin.configure": {
+      "kind": "Command",
+      "capabilities": [
+        "Management"
+      ],
+      "errors": {
+        "type": "plugins",
+        "codes": [
+          "conflict",
+          "invalid_params",
+          "not_found"
+        ]
+      },
+      "since": 9,
+      "retry": "Idempotent",
+      "sensitive": true,
+      "params": {
+        "$ref": "#/$defs/kinuvo.protocol.plugin.ConfigurePluginParams"
+      },
+      "result": {
+        "$ref": "#/$defs/kinuvo.protocol.plugin.PluginInstallation"
+      }
+    },
+    "plugin.install": {
+      "kind": "Command",
+      "capabilities": [
+        "Management"
+      ],
+      "errors": {
+        "type": "plugins",
+        "codes": [
+          "conflict",
+          "invalid_params",
+          "not_found"
+        ]
+      },
+      "since": 9,
+      "retry": "Never",
+      "sensitive": true,
+      "params": {
+        "$ref": "#/$defs/kinuvo.protocol.plugin.InstallPluginParams"
+      },
+      "result": {
+        "$ref": "#/$defs/kinuvo.protocol.plugin.PluginInstallation"
+      }
+    },
+    "plugin.installation": {
+      "kind": "Query",
+      "capabilities": [
+        "Management"
+      ],
+      "errors": {
+        "type": "plugins",
+        "codes": [
+          "conflict",
+          "invalid_params",
+          "not_found"
+        ]
+      },
+      "since": 9,
+      "params": {
+        "$ref": "#/$defs/kinuvo.protocol.plugin.PluginInstanceRef"
+      },
+      "result": {
+        "$ref": "#/$defs/kinuvo.protocol.plugin.PluginInstallation"
+      }
+    },
+    "plugin.installations": {
+      "kind": "Query",
+      "capabilities": [
+        "Management"
+      ],
+      "errors": {
+        "type": "plugins",
+        "codes": [
+          "conflict",
+          "invalid_params",
+          "not_found"
+        ]
+      },
+      "since": 9,
+      "params": {
+        "$ref": "#/$defs/kotlin.Unit"
+      },
+      "result": {
+        "$ref": "#/$defs/kinuvo.protocol.plugin.PluginInstallations"
+      }
+    },
+    "plugin.uninstall": {
+      "kind": "Command",
+      "capabilities": [
+        "Management"
+      ],
+      "errors": {
+        "type": "plugins",
+        "codes": [
+          "conflict",
+          "invalid_params",
+          "not_found"
+        ]
+      },
+      "since": 9,
+      "retry": "Idempotent",
+      "params": {
+        "$ref": "#/$defs/kinuvo.protocol.plugin.PluginInstanceRef"
+      },
+      "result": {
+        "$ref": "#/$defs/kotlin.Unit"
+      }
+    },
     "providers.apiKey": {
       "kind": "Command",
       "capabilities": [
@@ -11530,6 +11662,188 @@
         "shape"
       ]
     },
+    "kinuvo.protocol.plugin.ApprovePluginParams": {
+      "type": "object",
+      "properties": {
+        "instance": {
+          "$ref": "#/$defs/kinuvo.protocol.plugin.PluginInstanceId"
+        },
+        "approved": {
+          "$ref": "#/$defs/kinuvo.protocol.plugin.PluginAccess"
+        }
+      },
+      "required": [
+        "instance",
+        "approved"
+      ]
+    },
+    "kinuvo.protocol.plugin.AvailablePlugin": {
+      "type": "object",
+      "properties": {
+        "plugin": {
+          "$ref": "#/$defs/kinuvo.protocol.plugin.PluginDefinition"
+        },
+        "schema": {
+          "$ref": "#/$defs/kinuvo.protocol.settings.SettingsSchema"
+        },
+        "requested": {
+          "$ref": "#/$defs/kinuvo.protocol.plugin.PluginAccess"
+        }
+      },
+      "required": [
+        "plugin"
+      ]
+    },
+    "kinuvo.protocol.plugin.ConfigurePluginParams": {
+      "type": "object",
+      "properties": {
+        "instance": {
+          "$ref": "#/$defs/kinuvo.protocol.plugin.PluginInstanceId"
+        },
+        "values": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "secretUpdates": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/kinuvo.protocol.settings.SecretUpdate"
+          }
+        }
+      },
+      "required": [
+        "instance"
+      ]
+    },
+    "kinuvo.protocol.plugin.InstallPluginParams": {
+      "type": "object",
+      "properties": {
+        "instance": {
+          "$ref": "#/$defs/kinuvo.protocol.plugin.PluginInstanceId"
+        },
+        "values": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "secretUpdates": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/kinuvo.protocol.settings.SecretUpdate"
+          }
+        },
+        "approved": {
+          "$ref": "#/$defs/kinuvo.protocol.plugin.PluginAccess"
+        }
+      },
+      "required": [
+        "instance"
+      ]
+    },
+    "kinuvo.protocol.plugin.PluginAccess": {
+      "type": "object",
+      "properties": {
+        "network": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "files": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/kinuvo.protocol.plugin.PluginFileAccess"
+          }
+        },
+        "secrets": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "kinuvo.protocol.plugin.PluginDefinition": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ]
+    },
+    "kinuvo.protocol.plugin.PluginFileAccess": {
+      "type": "string",
+      "enum": [
+        "Read",
+        "ReadWrite"
+      ]
+    },
+    "kinuvo.protocol.plugin.PluginInstallation": {
+      "type": "object",
+      "properties": {
+        "instance": {
+          "$ref": "#/$defs/kinuvo.protocol.plugin.PluginInstanceId"
+        },
+        "name": {
+          "type": "string"
+        },
+        "schema": {
+          "$ref": "#/$defs/kinuvo.protocol.settings.SettingsSchema"
+        },
+        "values": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "configuredSecrets": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "requested": {
+          "$ref": "#/$defs/kinuvo.protocol.plugin.PluginAccess"
+        },
+        "approved": {
+          "$ref": "#/$defs/kinuvo.protocol.plugin.PluginAccess"
+        },
+        "effective": {
+          "$ref": "#/$defs/kinuvo.protocol.plugin.PluginAccess"
+        }
+      },
+      "required": [
+        "instance",
+        "name"
+      ]
+    },
+    "kinuvo.protocol.plugin.PluginInstallations": {
+      "type": "object",
+      "properties": {
+        "available": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/kinuvo.protocol.plugin.AvailablePlugin"
+          }
+        },
+        "installations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/kinuvo.protocol.plugin.PluginInstallation"
+          }
+        }
+      }
+    },
     "kinuvo.protocol.plugin.PluginInstanceId": {
       "type": "object",
       "properties": {
@@ -11542,6 +11856,17 @@
       },
       "required": [
         "pluginId"
+      ]
+    },
+    "kinuvo.protocol.plugin.PluginInstanceRef": {
+      "type": "object",
+      "properties": {
+        "instance": {
+          "$ref": "#/$defs/kinuvo.protocol.plugin.PluginInstanceId"
+        }
+      },
+      "required": [
+        "instance"
       ]
     },
     "kinuvo.protocol.plugin.ToolIdentity": {
@@ -12972,6 +13297,40 @@
         "settings"
       ]
     },
+    "kinuvo.protocol.service.ServiceAccess": {
+      "type": "object",
+      "properties": {
+        "instance": {
+          "$ref": "#/$defs/kinuvo.protocol.plugin.PluginInstanceId"
+        },
+        "requested": {
+          "$ref": "#/$defs/kinuvo.protocol.plugin.PluginAccess"
+        },
+        "approved": {
+          "$ref": "#/$defs/kinuvo.protocol.plugin.PluginAccess"
+        }
+      },
+      "required": [
+        "instance"
+      ]
+    },
+    "kinuvo.protocol.service.ServiceConfiguration": {
+      "type": "object",
+      "properties": {
+        "options": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "configuredSecrets": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
     "kinuvo.protocol.service.ServiceKind": {
       "type": "string",
       "enum": [
@@ -13033,6 +13392,18 @@
           "type": "array",
           "items": {
             "type": "string"
+          }
+        },
+        "access": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/kinuvo.protocol.service.ServiceAccess"
+          }
+        },
+        "configurations": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/kinuvo.protocol.service.ServiceConfiguration"
           }
         }
       },

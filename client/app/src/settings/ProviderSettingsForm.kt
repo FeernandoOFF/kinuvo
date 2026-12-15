@@ -7,6 +7,7 @@ import io.ktor.http.appendPathSegments
 import kinuvo.protocol.board.*
 import kinuvo.protocol.knowledge.*
 import kinuvo.protocol.service.*
+import kinuvo.protocol.plugin.PluginAccess
 import kinuvo.protocol.settings.*
 import kotlin.uuid.Uuid
 
@@ -23,25 +24,27 @@ data class ProviderSettingsForm(
     val push: Boolean = saved.push,
     private val drafts: Map<String, Map<String, String>> = emptyMap(),
     private val changes: Map<String, Map<String, SecretUpdate>> = emptyMap(),
+    val configurations: Map<String, ServiceConfiguration> = emptyMap(),
 ) {
-    constructor(setup: ServiceSetup) : this(setup.providers, setup.settings, setup.configuredSecrets)
+    constructor(setup: ServiceSetup) : this(setup.providers, setup.settings, setup.configuredSecrets, configurations = setup.configurations)
     constructor(setup: TasksSetup) : this(setup.providers, ServiceSettings(setup.settings.provider, setup.settings.options), setup.configuredSecrets)
 
     val definition get() = providers.firstOrNull { it.id == provider }
     val editable get() = provider == null || definition?.schema?.supported == true
     val fields get() = definition?.schema?.fields.orEmpty()
+    private val options get() = configurations[provider]?.options ?: saved.options.takeIf { provider == saved.provider }.orEmpty()
 
     fun select(id: String?) = copy(provider = id)
 
     fun value(key: String): String {
         if (fields.none { it.key == key }) return ""
-        return drafts[provider]?.get(key) ?: saved.options[key]?.takeIf { provider == saved.provider && it != KnowledgeSettings.SECRET }
+        return drafts[provider]?.get(key) ?: options[key]?.takeIf { it != KnowledgeSettings.SECRET }
             ?: ""
     }
 
     fun effectiveValue(key: String) = value(key).ifBlank { fields.firstOrNull { it.key == key }?.defaultValue.orEmpty() }
 
-    fun configured(key: String) = provider == saved.provider && key in configuredSecrets
+    fun configured(key: String) = key in (configurations[provider]?.configuredSecrets ?: configuredSecrets.takeIf { provider == saved.provider }.orEmpty())
 
     fun secretUpdate(key: String) = changes[provider]?.get(key) ?: SecretUpdate.Keep
 
@@ -81,6 +84,16 @@ data class ProviderSettingsForm(
         require(fields.any { it.key == key && it.sensitive }) { "Not a sensitive setting" }
         return copy(changes = changes + (id to (changes[id].orEmpty() + (key to update))))
     }
+}
+
+/** What [provider]'s installation requests that an admin hasn't allowed yet, or null when nothing is waiting. */
+fun ServiceSetup.pendingAccess(provider: String?): ServiceAccess? = access[provider]?.takeIf { it.pending != PluginAccess() }
+
+/** [access] in words, one title and subtitle per resource: the host it connects to, or the secret it reads. */
+fun ProviderSettingsForm.accessRows(access: PluginAccess): List<Pair<String, String>> {
+    fun label(key: String) = fields.firstOrNull { it.key == key }?.label ?: key
+    return access.network.map { key -> "Connects to " + effectiveValue(key).ifBlank { label(key) } to label(key) } +
+        access.secrets.map { key -> "Reads ${label(key)}" to "Secret" }
 }
 
 fun ProviderSettingsForm.saveParams(kind: ServiceKind) = SaveServiceParams(kind, settings(), secretUpdates())

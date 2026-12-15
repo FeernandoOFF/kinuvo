@@ -47,7 +47,13 @@ interface ConfigurableProvider {
                 }
             }
         }
-        return merged.filterValues { it.isNotEmpty() }.also(::checkOptions)
+        val result = merged.filterValues { it.isNotEmpty() }
+        if (updates.any { (key, update) -> update == SecretUpdate.Keep && !saved[key].isNullOrBlank() }) {
+            val before = effectiveOptions(saved)
+            val after = effectiveOptions(result)
+            require(hostAccess.network.all { before[it] == after[it] }) { "Re-enter secrets when changing connection settings" }
+        }
+        return result.also(::checkOptions)
     }
 
     /** Validates without starting resources, resolving Secret references or making requests. */

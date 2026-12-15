@@ -2,6 +2,7 @@ package kinuvo.server.plugins
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kinuvo.protocol.agent.AgentId
+import kinuvo.protocol.plugin.PluginAccess
 import kinuvo.protocol.plugin.PluginInstanceId
 import kinuvo.protocol.service.ServiceKind
 import kinuvo.server.plugin.ConfigurableProvider
@@ -22,7 +23,7 @@ private val log = KotlinLogging.logger("kinuvo.plugins")
 
 /** The in-process tier (ADR 0054): first-party Kotlin format-2 plugins, sent envelopes unencoded. */
 @OptIn(ExperimentalAtomicApi::class)
-class InProcessPlugins(val plugins: List<Plugin> = emptyList()) {
+class InProcessPlugins(val plugins: List<Plugin> = emptyList(), val policy: PluginPolicy = PluginPolicy.Unrestricted) {
     private val ids = AtomicLong(0)
 
     init {
@@ -33,10 +34,25 @@ class InProcessPlugins(val plugins: List<Plugin> = emptyList()) {
 
     val instances get() = plugins.map { it.instance }
 
-    /** Every [kind] service the plugins contribute. */
-    fun services(kind: ServiceKind): List<ServiceContribution> = plugins.flatMap { plugin ->
-        plugin.manifest.contributions.filterIsInstance<Contribution.Service>().filter { it.kind == kind }.map { ServiceContribution(this, plugin, it) }
-    }.also { services -> require(services.map { it.id }.distinct().size == services.size) { "Duplicate service provider IDs" } }
+    fun plugin(pluginId: String) = plugins.firstOrNull { it.manifest.plugin.id == pluginId }
+
+    /** Every [kind] service the plugins contribute, once per instance [instances] names for each plugin. */
+    fun services(kind: ServiceKind, instances: (Plugin) -> List<PluginInstanceId> = { listOf(it.instance) }): List<ServiceContribution> =
+        contributions(kind, instances).also { services -> require(services.map { it.id }.distinct().size == services.size) { "Duplicate service provider IDs" } }
+
+    /** A provider ID that the services of [instances] would give twice within one kind. */
+    fun serviceCollision(instances: (Plugin) -> List<PluginInstanceId>): String? = ServiceKind.entries.firstNotNullOfOrNull { kind ->
+        contributions(kind, instances).map { it.id }.groupBy { it }.filterValues { it.size > 1 }.keys.firstOrNull()
+    }
+
+    private fun contributions(kind: ServiceKind, instances: (Plugin) -> List<PluginInstanceId>) = plugins.flatMap { plugin ->
+        plugin.manifest.contributions.filterIsInstance<Contribution.Service>().filter { it.kind == kind }.flatMap { service ->
+            instances(plugin).map { ServiceContribution(this, plugin, service, it) }
+        }
+    }
+
+    /** What [instance] of [plugin] may reach once an admin [approved] access: requested ∩ approved ∩ [policy]. */
+    fun allowed(plugin: Plugin, instance: PluginInstanceId, approved: PluginAccess) = effectiveAccess(instance, plugin.manifest.access, approved, policy)
 
     suspend fun activate() = plugins.forEach { send(it, Envelope.LIFECYCLE, Activate) }
 
@@ -60,7 +76,7 @@ class InProcessPlugins(val plugins: List<Plugin> = emptyList()) {
     }
 
     /** Sends [payload] to [plugin]'s [target] and returns its result; [call] holds the ports the invocation may use. */
-    suspend fun send(plugin: Plugin, target: String, payload: Message, call: Call = ports(plugin, null, PluginGrants(plugin.instance))): Message {
+    suspend fun send(plugin: Plugin, target: String, payload: Message, call: Call = ports(plugin, null) { PortAccess(PluginAccess(), PluginGrants(plugin.instance)) }): Message {
         val id = ids.incrementAndFetch()
         val answer = plugin.handle(Envelope(id, Envelope.Kind.Call, target, payload), call)
         check(answer.id == id && answer.target == target) { "${plugin.instance} answered another message" }
@@ -71,23 +87,33 @@ class InProcessPlugins(val plugins: List<Plugin> = emptyList()) {
         }
     }
 
-    /** The ports of one invocation of [plugin]: what [grants] bind, reached through [host]. Refusals are logged. */
-    fun ports(plugin: Plugin, host: PluginHost?, grants: PluginGrants): Call = Call { message ->
-        val access = plugin.manifest.access
-        fun refuse(resource: String) = message.failure(Refused(resource)).also { log.warn { "Refused ${plugin.instance} $resource" } }
+    /**
+     * The ports of one invocation of [plugin], reached through [host]. [access] is read on every port call, and [host]
+     * reads its grants again after resolving references, so a revoked approval refuses calls already under way.
+     * A resource outside the effective access is refused, and refusals are logged.
+     */
+    fun ports(plugin: Plugin, host: PluginHost?, access: () -> PortAccess): Call = Call { message ->
+        val (allowed, grants) = access()
+        val payload = message.payload
+        val resource = when (payload) {
+            is HttpCall -> "network ${payload.request.network}"
+            is SecretCall -> "secret ${payload.name}"
+            else -> message.target
+        }
+        fun refuse() = message.failure(Refused(resource)).also { log.warn { "Refused ${grants.instance.pluginId}/${grants.instance.instanceId} $resource" } }
         try {
-            when (val payload = message.payload) {
-                is HttpCall -> if (host == null || payload.request.network !in grants.network) refuse("network ${payload.request.network}")
+            when (payload) {
+                is HttpCall -> if (host == null || payload.request.network !in allowed.network || payload.request.network !in grants.network) refuse()
                     else message.result(HttpResult(host.http(payload.request)))
                 is SecretCall -> when {
-                    payload.name !in access.secrets -> refuse("secret ${payload.name}")
+                    payload.name !in allowed.secrets -> refuse()
                     payload.name !in grants.secrets || host == null -> message.result(SecretValue(null))
                     else -> message.result(SecretValue(host.secret(payload.name)))
                 }
-                else -> refuse(message.target)
+                else -> refuse()
             }
         } catch (_: PluginAccessDenied) {
-            refuse(message.target)
+            refuse()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -98,31 +124,38 @@ class InProcessPlugins(val plugins: List<Plugin> = emptyList()) {
 
 val Plugin.instance get() = PluginInstanceId(manifest.plugin.id)
 
-/** A service a format-2 plugin contributes, configured like the Server's other providers. */
-class ServiceContribution internal constructor(private val tier: InProcessPlugins, val plugin: Plugin, val service: Contribution.Service) : ConfigurableProvider {
-    override val id get() = service.id
-    override val name get() = service.name
+/** What a port call may reach: the effective access, and what the installation's settings bind within it. */
+data class PortAccess(val allowed: PluginAccess, val grants: PluginGrants)
+
+/** A service one installation instance of a format-2 plugin contributes, configured like the Server's other providers. */
+class ServiceContribution internal constructor(private val tier: InProcessPlugins, val plugin: Plugin, val service: Contribution.Service, val instance: PluginInstanceId) : ConfigurableProvider {
+    private val default get() = instance.instanceId == PluginInstanceId(instance.pluginId).instanceId
+    override val id get() = if (default) service.id else "${service.id}/${instance.instanceId}"
+    override val name get() = if (default) service.name else "${service.name} (${instance.instanceId})"
     override val settings get() = plugin.manifest.settings
     override val hostAccess get() = plugin.manifest.access
-    val instance get() = plugin.instance
 
-    fun webSearch(options: Map<String, String>, hosts: PluginHosts): WebSearch = object : WebSearch {
-        private val send = sender(options, hosts)
+    /** A search through this service with [options]; [approved] is read on every call, so a changed approval applies at once. */
+    fun webSearch(options: Map<String, String>, hosts: PluginHosts, approved: () -> PluginAccess): WebSearch = object : WebSearch {
+        private val send = sender(options, hosts, approved)
         override suspend fun search(query: String, limit: Int, news: Boolean, region: SearchRegion?) =
             (send { Search(query, limit, news, region, it) } as SearchResults).results
         override suspend fun read(url: String) = (send { ReadPage(url, it) } as Page).markdown
     }
 
-    fun notifier(options: Map<String, String>, hosts: PluginHosts): Notifier {
-        val send = sender(options, hosts)
+    fun notifier(options: Map<String, String>, hosts: PluginHosts, approved: () -> PluginAccess): Notifier {
+        val send = sender(options, hosts, approved)
         return Notifier { notification -> send { Notify(notification, it) } }
     }
 
-    /** Sends to the service with [options]: what they bind as grants, the rest as plain settings. */
-    private fun sender(options: Map<String, String>, hosts: PluginHosts): suspend ((Map<String, String>) -> Message) -> Message {
-        val grants = grants(instance, options)
-        val call = tier.ports(plugin, hosts.bind(hostAccess, instance) { grants }, grants)
+    /** Sends to the service with [options]: what they bind as grants within the effective access, the rest as plain settings. */
+    private fun sender(options: Map<String, String>, hosts: PluginHosts, approved: () -> PluginAccess): suspend ((Map<String, String>) -> Message) -> Message {
         val plain = effectiveOptions(options) - hostAccess.network - hostAccess.secrets
+        val access = {
+            val allowed = tier.allowed(plugin, instance, approved())
+            PortAccess(allowed, grants(instance, options).within(allowed))
+        }
+        val call = tier.ports(plugin, hosts.bind(hostAccess, instance) { access().grants }, access)
         return { payload -> tier.send(plugin, service.target, payload(plain), call) }
     }
 }

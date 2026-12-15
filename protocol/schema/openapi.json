@@ -5616,6 +5616,472 @@
         }
       }
     },
+    "/operations/plugin.approve": {
+      "post": {
+        "operationId": "plugin.approve",
+        "tags": [
+          "plugins"
+        ],
+        "summary": "Command plugin.approve",
+        "security": [
+          {
+            "bearer": [
+              "Management"
+            ]
+          }
+        ],
+        "x-kinuvo-kind": "Command",
+        "x-kinuvo-since": 9,
+        "x-kinuvo-retry": "Idempotent",
+        "x-kinuvo-error-codes": [
+          "conflict",
+          "invalid_params",
+          "not_found"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/kinuvo.protocol.plugin.ApprovePluginParams"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/kinuvo.protocol.plugin.PluginInstallation"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A WireError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/kinuvo.protocol.WireError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/operations/plugin.configure": {
+      "post": {
+        "operationId": "plugin.configure",
+        "tags": [
+          "plugins"
+        ],
+        "summary": "Command plugin.configure",
+        "security": [
+          {
+            "bearer": [
+              "Management"
+            ]
+          }
+        ],
+        "x-kinuvo-kind": "Command",
+        "x-kinuvo-since": 9,
+        "x-kinuvo-retry": "Idempotent",
+        "x-kinuvo-error-codes": [
+          "conflict",
+          "invalid_params",
+          "not_found"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/kinuvo.protocol.plugin.ConfigurePluginParams"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/kinuvo.protocol.plugin.PluginInstallation"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A WireError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/kinuvo.protocol.WireError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/operations/plugin.install": {
+      "post": {
+        "operationId": "plugin.install",
+        "tags": [
+          "plugins"
+        ],
+        "summary": "Command plugin.install",
+        "security": [
+          {
+            "bearer": [
+              "Management"
+            ]
+          }
+        ],
+        "x-kinuvo-kind": "Command",
+        "x-kinuvo-since": 9,
+        "x-kinuvo-retry": "Never",
+        "x-kinuvo-error-codes": [
+          "conflict",
+          "invalid_params",
+          "not_found"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/kinuvo.protocol.plugin.InstallPluginParams"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/kinuvo.protocol.plugin.PluginInstallation"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A WireError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/kinuvo.protocol.WireError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/operations/plugin.installation": {
+      "post": {
+        "operationId": "plugin.installation",
+        "tags": [
+          "plugins"
+        ],
+        "summary": "Query plugin.installation",
+        "security": [
+          {
+            "bearer": [
+              "Management"
+            ]
+          }
+        ],
+        "x-kinuvo-kind": "Query",
+        "x-kinuvo-since": 9,
+        "x-kinuvo-error-codes": [
+          "conflict",
+          "invalid_params",
+          "not_found"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/kinuvo.protocol.plugin.PluginInstanceRef"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/kinuvo.protocol.plugin.PluginInstallation"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A WireError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/kinuvo.protocol.WireError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/operations/plugin.installations": {
+      "post": {
+        "operationId": "plugin.installations",
+        "tags": [
+          "plugins"
+        ],
+        "summary": "Query plugin.installations",
+        "security": [
+          {
+            "bearer": [
+              "Management"
+            ]
+          }
+        ],
+        "x-kinuvo-kind": "Query",
+        "x-kinuvo-since": 9,
+        "x-kinuvo-error-codes": [
+          "conflict",
+          "invalid_params",
+          "not_found"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/kotlin.Unit"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/kinuvo.protocol.plugin.PluginInstallations"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A WireError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/kinuvo.protocol.WireError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/operations/plugin.uninstall": {
+      "post": {
+        "operationId": "plugin.uninstall",
+        "tags": [
+          "plugins"
+        ],
+        "summary": "Command plugin.uninstall",
+        "security": [
+          {
+            "bearer": [
+              "Management"
+            ]
+          }
+        ],
+        "x-kinuvo-kind": "Command",
+        "x-kinuvo-since": 9,
+        "x-kinuvo-retry": "Idempotent",
+        "x-kinuvo-error-codes": [
+          "conflict",
+          "invalid_params",
+          "not_found"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/kinuvo.protocol.plugin.PluginInstanceRef"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/kotlin.Unit"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A WireError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/kinuvo.protocol.WireError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/operations/providers.apiKey": {
       "post": {
         "operationId": "providers.apiKey",
@@ -21034,6 +21500,188 @@
           "shape"
         ]
       },
+      "kinuvo.protocol.plugin.ApprovePluginParams": {
+        "type": "object",
+        "properties": {
+          "instance": {
+            "$ref": "#/components/schemas/kinuvo.protocol.plugin.PluginInstanceId"
+          },
+          "approved": {
+            "$ref": "#/components/schemas/kinuvo.protocol.plugin.PluginAccess"
+          }
+        },
+        "required": [
+          "instance",
+          "approved"
+        ]
+      },
+      "kinuvo.protocol.plugin.AvailablePlugin": {
+        "type": "object",
+        "properties": {
+          "plugin": {
+            "$ref": "#/components/schemas/kinuvo.protocol.plugin.PluginDefinition"
+          },
+          "schema": {
+            "$ref": "#/components/schemas/kinuvo.protocol.settings.SettingsSchema"
+          },
+          "requested": {
+            "$ref": "#/components/schemas/kinuvo.protocol.plugin.PluginAccess"
+          }
+        },
+        "required": [
+          "plugin"
+        ]
+      },
+      "kinuvo.protocol.plugin.ConfigurePluginParams": {
+        "type": "object",
+        "properties": {
+          "instance": {
+            "$ref": "#/components/schemas/kinuvo.protocol.plugin.PluginInstanceId"
+          },
+          "values": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "secretUpdates": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/kinuvo.protocol.settings.SecretUpdate"
+            }
+          }
+        },
+        "required": [
+          "instance"
+        ]
+      },
+      "kinuvo.protocol.plugin.InstallPluginParams": {
+        "type": "object",
+        "properties": {
+          "instance": {
+            "$ref": "#/components/schemas/kinuvo.protocol.plugin.PluginInstanceId"
+          },
+          "values": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "secretUpdates": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/kinuvo.protocol.settings.SecretUpdate"
+            }
+          },
+          "approved": {
+            "$ref": "#/components/schemas/kinuvo.protocol.plugin.PluginAccess"
+          }
+        },
+        "required": [
+          "instance"
+        ]
+      },
+      "kinuvo.protocol.plugin.PluginAccess": {
+        "type": "object",
+        "properties": {
+          "network": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "files": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/kinuvo.protocol.plugin.PluginFileAccess"
+            }
+          },
+          "secrets": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "kinuvo.protocol.plugin.PluginDefinition": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ]
+      },
+      "kinuvo.protocol.plugin.PluginFileAccess": {
+        "type": "string",
+        "enum": [
+          "Read",
+          "ReadWrite"
+        ]
+      },
+      "kinuvo.protocol.plugin.PluginInstallation": {
+        "type": "object",
+        "properties": {
+          "instance": {
+            "$ref": "#/components/schemas/kinuvo.protocol.plugin.PluginInstanceId"
+          },
+          "name": {
+            "type": "string"
+          },
+          "schema": {
+            "$ref": "#/components/schemas/kinuvo.protocol.settings.SettingsSchema"
+          },
+          "values": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "configuredSecrets": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "requested": {
+            "$ref": "#/components/schemas/kinuvo.protocol.plugin.PluginAccess"
+          },
+          "approved": {
+            "$ref": "#/components/schemas/kinuvo.protocol.plugin.PluginAccess"
+          },
+          "effective": {
+            "$ref": "#/components/schemas/kinuvo.protocol.plugin.PluginAccess"
+          }
+        },
+        "required": [
+          "instance",
+          "name"
+        ]
+      },
+      "kinuvo.protocol.plugin.PluginInstallations": {
+        "type": "object",
+        "properties": {
+          "available": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/kinuvo.protocol.plugin.AvailablePlugin"
+            }
+          },
+          "installations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/kinuvo.protocol.plugin.PluginInstallation"
+            }
+          }
+        }
+      },
       "kinuvo.protocol.plugin.PluginInstanceId": {
         "type": "object",
         "properties": {
@@ -21046,6 +21694,17 @@
         },
         "required": [
           "pluginId"
+        ]
+      },
+      "kinuvo.protocol.plugin.PluginInstanceRef": {
+        "type": "object",
+        "properties": {
+          "instance": {
+            "$ref": "#/components/schemas/kinuvo.protocol.plugin.PluginInstanceId"
+          }
+        },
+        "required": [
+          "instance"
         ]
       },
       "kinuvo.protocol.plugin.ToolIdentity": {
@@ -22476,6 +23135,40 @@
           "settings"
         ]
       },
+      "kinuvo.protocol.service.ServiceAccess": {
+        "type": "object",
+        "properties": {
+          "instance": {
+            "$ref": "#/components/schemas/kinuvo.protocol.plugin.PluginInstanceId"
+          },
+          "requested": {
+            "$ref": "#/components/schemas/kinuvo.protocol.plugin.PluginAccess"
+          },
+          "approved": {
+            "$ref": "#/components/schemas/kinuvo.protocol.plugin.PluginAccess"
+          }
+        },
+        "required": [
+          "instance"
+        ]
+      },
+      "kinuvo.protocol.service.ServiceConfiguration": {
+        "type": "object",
+        "properties": {
+          "options": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "configuredSecrets": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "kinuvo.protocol.service.ServiceKind": {
         "type": "string",
         "enum": [
@@ -22537,6 +23230,18 @@
             "type": "array",
             "items": {
               "type": "string"
+            }
+          },
+          "access": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/kinuvo.protocol.service.ServiceAccess"
+            }
+          },
+          "configurations": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/kinuvo.protocol.service.ServiceConfiguration"
             }
           }
         },

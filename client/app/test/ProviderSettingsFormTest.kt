@@ -7,6 +7,8 @@ import de.infix.testBalloon.framework.core.testScope
 import kinuvo.app.settings.*
 import kinuvo.protocol.knowledge.*
 import kinuvo.protocol.service.*
+import kinuvo.protocol.plugin.PluginAccess
+import kinuvo.protocol.plugin.PluginInstanceId
 import kinuvo.protocol.settings.*
 import kotlin.test.*
 
@@ -37,6 +39,21 @@ val ProviderSettingsFormTest by testSuite(testConfig = TestConfig.testScope(fals
             }
         }
 
+        test("pending access names the host and secrets the picked provider still needs allowed") {
+            with(it) {
+                val instance = PluginInstanceId("test.plugin")
+                val requested = PluginAccess(setOf("url"), secrets = setOf("password"))
+                val waiting = setup.copy(access = mapOf("first" to ServiceAccess(instance, requested, PluginAccess(setOf("url"))), "second" to ServiceAccess(instance, requested, requested)))
+                val access = assertNotNull(waiting.pendingAccess("first"))
+                assertEquals(PluginAccess(secrets = setOf("password")), access.pending)
+                assertNull(waiting.pendingAccess("second"))
+                assertNull(waiting.pendingAccess(null))
+                val form = ProviderSettingsForm(waiting)
+                assertEquals(listOf("Connects to https://example.org" to "URL", "Reads Password" to "Secret"), form.accessRows(requested))
+                assertEquals(listOf("Connects to https://self.example" to "URL"), form.change("url", "https://self.example").accessRows(PluginAccess(setOf("url"))))
+            }
+        }
+
         test("switching providers keeps independent drafts and defaults") {
             with(it) {
                 val first = ProviderSettingsForm(setup).change("password", "first-secret").change("url", "https://first.example")
@@ -47,6 +64,20 @@ val ProviderSettingsFormTest by testSuite(testConfig = TestConfig.testScope(fals
                 assertEquals("https://example.org", second.effectiveValue("url"))
                 assertEquals("first-secret", second.change("password", "second-secret").select("first").value("password"))
                 assertEquals(ServiceSettings(), second.select(null).saveParams(ServiceKind.Notifications).settings)
+            }
+        }
+
+        test("selecting a configured installation loads its host and secret status before testing or saving") {
+            with(it) {
+                val saved = ServiceConfiguration(mapOf("url" to "https://private.example", "password" to KnowledgeSettings.SECRET), setOf("password"))
+                val form = ProviderSettingsForm(setup.copy(configurations = mapOf("second" to saved))).select("second")
+                assertEquals("https://private.example", form.value("url"))
+                assertEquals("", form.value("password"))
+                assertTrue(form.configured("password"))
+                assertEquals("https://private.example", form.testParams(setup.kind).settings!!.options["url"])
+                assertEquals(SecretUpdate.Keep, form.saveParams(setup.kind).secretUpdates["password"])
+                val edited = form.change("url", "https://edited.example").select("first").select("second")
+                assertEquals("https://edited.example", edited.value("url"))
             }
         }
 

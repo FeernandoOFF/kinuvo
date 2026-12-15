@@ -51,7 +51,7 @@ sealed interface Contribution {
     /** A Server-wide service set up in Settings, e.g. web search or notifications. */
     @Serializable @SerialName("service")
     data class Service(val kind: ServiceKind, val id: String, val name: String = id) : Contribution {
-        init { require(id.isNotBlank()) { "A service needs an ID" } }
+        init { require(id.isNotBlank() && '/' !in id) { "A service needs an ID without '/', which separates installation instances" } }
         override val target get() = Envelope.service(id)
     }
 }

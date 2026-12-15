@@ -9,6 +9,7 @@ import kinuvo.protocol.execution.ExecutionOperations
 import kinuvo.protocol.device.DeviceOperations
 import kinuvo.protocol.knowledge.KnowledgeOperations
 import kinuvo.protocol.mcp.McpOperations
+import kinuvo.protocol.plugin.PluginOperations
 import kinuvo.protocol.provider.ProviderOperations
 import kinuvo.protocol.routine.RoutineOperations
 import kinuvo.protocol.secret.SecretOperations
@@ -25,7 +26,7 @@ import kinuvo.protocol.workflow.WorkflowOperations
 
 /** Every operation a Server binds, by family. A plugin's operations join the runtime catalog as descriptors. */
 object Catalog {
-    val families: List<OperationFamily<*>> = listOf(KnowledgeOperations, WorkflowOperations, TaskOperations, RoutineOperations, TeamOperations, ArtifactOperations, ScreenOperations, SecretOperations, VoiceOperations, SkillOperations, McpOperations, ProviderOperations, AgentOperations, ComputerOperations, BrowserOperations, DeviceOperations, ServiceOperations, AttachmentOperations, SurfaceOperations, ExecutionOperations, SessionOperations, ChatOperations)
+    val families: List<OperationFamily<*>> = listOf(KnowledgeOperations, WorkflowOperations, TaskOperations, RoutineOperations, TeamOperations, ArtifactOperations, ScreenOperations, SecretOperations, VoiceOperations, SkillOperations, McpOperations, ProviderOperations, AgentOperations, ComputerOperations, BrowserOperations, DeviceOperations, ServiceOperations, PluginOperations, AttachmentOperations, SurfaceOperations, ExecutionOperations, SessionOperations, ChatOperations)
     val operations: List<Operation<*, *>> get() = families.flatMap { it.operations }
     val descriptors: List<OperationDescriptor> get() = operations.map { it.descriptor }
     val events: List<Event<*>> get() = families.flatMap { it.events }

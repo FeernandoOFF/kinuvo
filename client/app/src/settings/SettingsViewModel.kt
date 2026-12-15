@@ -21,6 +21,7 @@ import kinuvo.protocol.model.*
 import kinuvo.protocol.routine.*
 import kinuvo.protocol.secret.*
 import kinuvo.protocol.service.*
+import kinuvo.protocol.plugin.ApprovePluginParams
 import kinuvo.protocol.session.*
 import kinuvo.protocol.skill.*
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -440,6 +441,12 @@ class SettingsViewModel(
     fun saveService(params: SaveServiceParams) = attempt {
         val saved = config.saveService(params)
         state.update { it.copy(services = it.services + (params.kind to saved), saved = true) }
+    }
+
+    /** Allows what [access]'s installation requests, then reloads [kind] so its form can test and save. */
+    fun approveService(kind: ServiceKind, access: ServiceAccess) = attempt {
+        config.approvePlugin(ApprovePluginParams(access.instance, access.requested))
+        config.service(kind).let { s -> state.update { it.copy(services = it.services + (kind to s)) } }
     }
 
     fun testService(params: TestServiceParams) = attempt {

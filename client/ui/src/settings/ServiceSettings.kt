@@ -16,6 +16,9 @@ import com.composables.ui.components.*
 import kinuvo.app.settings.ProviderSettingsForm
 import kinuvo.app.settings.saveParams
 import kinuvo.app.settings.testParams
+import kinuvo.app.settings.accessRows
+import kinuvo.app.settings.pendingAccess
+import kinuvo.protocol.plugin.PluginAccess
 import kinuvo.protocol.capability.*
 import kinuvo.protocol.device.*
 import kinuvo.protocol.routine.*
@@ -31,17 +34,19 @@ private fun ServiceKind.title() = if (this == ServiceKind.Search) "Web search" e
 @Composable
 internal fun ServiceSettingsPane(p: Pane, kind: ServiceKind) {
     val setup = p.ui.state.services[kind] ?: return ServerLoading(p, kind.title())
-    key(setup) { ServiceForm(setup, p) }
+    // Approving access reloads the setup; the form keeps its draft across that.
+    key(setup.copy(access = emptyMap())) { ServiceForm(setup, p) }
 }
 
 @Composable
 private fun ServiceForm(setup: ServiceSetup, p: Pane) {
     var form by remember { mutableStateOf(ProviderSettingsForm(setup)) }
     val kind = setup.kind
+    val pending = (p.ui.state.services[kind] ?: setup).pendingAccess(form.provider)
     val info = if (kind == ServiceKind.Search) "Lets Agents with the Web tools search the web, and read pages as clean text."
         else "Tells your phone when an Agent needs an Approval or an answer, replies, or a Routine has news, while the app isn't open."
     DetailPane(p.back, kind.title(), error = p.ui.error, info = info, trailing = {
-        FormActions("Save", form.editable, p.ui.state.saved, onSave = { p.actions.onSaveService(form.saveParams(kind)) }, dirty = formChanged(form, p.ui.state.saved))
+        FormActions("Save", form.editable && pending == null, p.ui.state.saved, onSave = { p.actions.onSaveService(form.saveParams(kind)) }, dirty = formChanged(form, p.ui.state.saved))
     }) {
         val push = kind == ServiceKind.Notifications && p.ui.capabilities.supports(ServerFeature.Push)
         RowGroup {
@@ -51,10 +56,22 @@ private fun ServiceForm(setup: ServiceSetup, p: Pane) {
                 if (kind == ServiceKind.Search) Lucide.Search else Lucide.Bell)
             if (!form.editable) GroupRow(if (form.definition == null) "This provider is not installed on the Server." else "Update this client to configure this provider.", tint = color(mutedColor))
         }
+        pending?.let { access -> AccessGroup(form, access.pending) { p.actions.onApproveService(kind, access) } }
         ProviderSettingsFields("Settings", form, p) { update -> form = update(form) }
         if (form.provider != null || push && form.push) TestGroup(if (p.ui.state.testing) "Testing…" else if (kind == ServiceKind.Search) "Test search" else "Send test notification",
-            form.editable && !p.ui.state.testing, { p.actions.onTestService(form.testParams(kind)) },
+            form.editable && pending == null && !p.ui.state.testing, { p.actions.onTestService(form.testParams(kind)) },
             p.ui.state.serviceTest?.let { t -> t.error?.let { "Didn't work: $it" } to if (kind == ServiceKind.Notifications) "Test notification sent" else "Works: ${t.summary}" })
+    }
+}
+
+/** What the picked provider will reach once allowed; nothing is tested or saved until then. */
+@Composable
+private fun AccessGroup(form: ProviderSettingsForm, access: PluginAccess, onAllow: () -> Unit) = RowGroup("Access") {
+    form.accessRows(access).forEach { (title, subtitle) ->
+        GroupRow(title, subtitle = subtitle, icon = if (subtitle == "Secret") Lucide.KeyRound else Lucide.Globe)
+    }
+    GroupRow("${form.definition?.name ?: "This provider"} needs your permission", subtitle = "Allow it before testing or saving", icon = Lucide.ShieldCheck) {
+        Button(onAllow, style = ButtonStyle.Primary, buttonSize = ButtonSize.Small) { Text("Allow") }
     }
 }
 
