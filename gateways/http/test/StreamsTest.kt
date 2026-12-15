@@ -30,6 +30,7 @@ import kinuvo.protocol.session.SessionChange
 import kinuvo.protocol.session.SessionId
 import kinuvo.protocol.session.SessionUpdate
 import kotlin.test.assertFalse
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -133,6 +134,27 @@ private class Written(scope: CoroutineScope, connection: Connection, heartbeat: 
 private fun String.count(event: String) = lineSequence().count { it == "event: $event" }
 
 val StreamsTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    test("an owner can explicitly close its attached predecessor without closing another instance", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            val runtime = ScriptedRuntime()
+            var next = 0
+            val streams = Streams(runtime, backgroundScope, StreamLimits(), { "stream-${++next}" }, runtime.limits)
+            val first = assertNotNull(streams.attach(credential, emptyList(), null))
+            val other = assertNotNull(streams.attach(credential, emptyList(), null))
+            assertFailsWith<AttachedStream> { streams.attach(credential, emptyList(), null, replace = first.stream.id) }
+            assertFailsWith<AttachedStream> { streams.attach(credential, emptyList(), StreamPosition(first.stream.id, 1)) }
+            assertFalse(streams.close(Credential("other"), first.stream.id))
+            assertFalse(first.ended.isCompleted)
+            assertFalse(other.ended.isCompleted)
+            assertTrue(streams.close(credential, first.stream.id))
+            assertTrue(first.ended.isCompleted)
+            assertNull(streams[first.stream.id])
+            assertFalse(other.ended.isCompleted)
+            assertEquals(other.stream, streams[other.stream.id])
+            assertNotNull(streams.attach(credential, emptyList(), null))
+        }
+    }
+
     test("an event arriving at the heartbeat deadline is delivered", testConfig = TestConfig.testScope(true)) {
         with(testScope) {
             val connection = assertNotNull(streams(ScriptedRuntime()).attach(credential, emptyList(), null))

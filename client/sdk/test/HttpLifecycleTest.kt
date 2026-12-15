@@ -133,6 +133,27 @@ val HttpLifecycleTest by testSuite(testConfig = TestConfig.testScope(true)) {
         }
     }
 
+    test("cancelling an opening callback resumes before any event was accepted") {
+        with(testScope) {
+            val f = HttpFixture(this)
+            var openings = 0
+            val owner = launch { f.transport.run(onOpened = { if (++openings == 1) awaitCancellation() }) }
+            try {
+                f.open(); runCurrent()
+                f.requests.receive()
+                assertEquals(1, openings)
+                f.transport.watch(SessionOperations.Sessions, SessionListParams(AgentId("a")), SessionPage::apply)
+                runCurrent()
+                val resumed = f.requests.receive()
+                assertEquals("s:0", resumed.headers[HttpHeaders.LastEventID])
+                assertNull(resumed.headers[StreamEvents.ReplaceHeader])
+                f.open(resumed = true); runCurrent()
+                assertEquals(2, openings)
+                assertEquals("s", f.transport.connectedStream.value)
+            } finally { owner.cancelAndJoin(); f.close() }
+        }
+    }
+
     test("overflow resets the cursor rather than skipping events") {
         with(testScope) {
             val f = HttpFixture(this, capacity = 1)
@@ -204,18 +225,34 @@ val HttpLifecycleTest by testSuite(testConfig = TestConfig.testScope(true)) {
         }
     }
 
-    test("an attached predecessor conflict retries through the connection owner") {
+    for (source in listOf("resume", "configuration", "background")) for (closing in listOf("success", "failure", "timeout")) test("an attached $source conflict opens afresh after close $closing") {
         with(testScope) {
+            val resume = source == "resume"
             val requests = Channel<HttpRequestData>(Channel.UNLIMITED)
             val bodies = Channel<ByteChannel>(Channel.UNLIMITED)
             var attempts = 0
+            var attached = true
+            var closes = 0
+            val ends = mutableListOf<StreamEnd>()
             val http = HttpClient(MockEngine) {
                 engine {
                     dispatcher = StandardTestDispatcher(testScheduler)
                     addHandler { request ->
-                        if (request.url.encodedPath.endsWith("/close")) return@addHandler respond("", HttpStatusCode.NoContent)
+                        if (request.url.encodedPath.endsWith("/close")) {
+                            assertEquals("/events/old/close", request.url.encodedPath)
+                            assertEquals("Bearer token", request.headers[HttpHeaders.Authorization])
+                            closes++
+                            if (source == "background" && closes == 1) return@addHandler respond("offline", HttpStatusCode.ServiceUnavailable)
+                            when (closing) {
+                                "timeout" -> awaitCancellation()
+                                "failure" -> return@addHandler respond("unavailable", HttpStatusCode.ServiceUnavailable)
+                                else -> { attached = false; return@addHandler respond("", HttpStatusCode.NoContent) }
+                            }
+                        }
                         requests.send(request)
-                        if (++attempts == 2) respond("{\"code\":\"conflict\",\"message\":\"The predecessor is still attached\"}", HttpStatusCode.Conflict)
+                        attempts++
+                        val previous = request.headers[StreamEvents.ReplaceHeader] ?: request.headers[HttpHeaders.LastEventID]?.substringBefore(':')
+                        if (previous == "old" && attached) respond("{\"code\":\"conflict\",\"message\":\"The predecessor is still attached\"}", HttpStatusCode.Conflict)
                         else ByteChannel(autoFlush = true).let { body ->
                             bodies.send(body)
                             respond(body, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "text/event-stream"))
@@ -225,25 +262,41 @@ val HttpLifecycleTest by testSuite(testConfig = TestConfig.testScope(true)) {
                 install(HttpRequestRetry) { retryOnServerErrors(maxRetries = 5) }
             }
             val transport = HttpTransport("https://example.test", "token", http, reconnectDelay = { 1.seconds })
-            val owner = launch { transport.run() }
+            val owner = launch { transport.run(onEnded = { ends += it }) }
             try {
                 bodies.receive().writeStringUtf8("event: kinuvo:stream\ndata: {\"stream\":\"old\",\"epoch\":\"e\",\"resumed\":false}\n\n")
                 runCurrent()
                 requests.receive()
-                transport.setActive(false); runCurrent()
-                transport.setActive(true); runCurrent()
-                assertEquals("old", requests.receive().headers[StreamEvents.ReplaceHeader])
+                if (resume) {
+                    advanceTimeBy(30.seconds); runCurrent()
+                    advanceTimeBy(1.seconds); runCurrent()
+                } else if (source == "background") {
+                    transport.setActive(false); runCurrent()
+                    transport.setActive(true); runCurrent()
+                } else {
+                    transport.eventFamilies(setOf("devices.changed")); runCurrent()
+                }
+                val refused = requests.receive()
+                assertEquals(if (resume) "old:0" else null, refused.headers[HttpHeaders.LastEventID])
+                assertEquals(if (resume) null else "old", refused.headers[StreamEvents.ReplaceHeader])
                 assertEquals(2, attempts)
                 assertNull(transport.connectedStream.value)
+                if (closing == "timeout") { advanceTimeBy(5.seconds); runCurrent() }
+                assertEquals(if (source == "background") 2 else 1, closes)
+                assertEquals(StreamEnd.Dropped, ends.last())
                 advanceTimeBy(1.seconds); runCurrent()
                 assertEquals(3, attempts)
                 val retry = requests.receive()
-                assertEquals("old", retry.headers[StreamEvents.ReplaceHeader])
+                assertNull(retry.headers[StreamEvents.ReplaceHeader])
                 assertNull(retry.headers[HttpHeaders.LastEventID])
                 bodies.receive().writeStringUtf8("event: kinuvo:stream\ndata: {\"stream\":\"new\",\"epoch\":\"e\",\"resumed\":false}\n\n")
                 runCurrent()
                 assertEquals("new", transport.connectedStream.value)
-                assertEquals(StreamReset.Background, transport.opening.value?.reason)
+                assertEquals(when (source) {
+                    "resume" -> StreamReset.Lost
+                    "background" -> StreamReset.Background
+                    else -> StreamReset.Configuration
+                }, transport.opening.value?.reason)
             } finally { owner.cancelAndJoin(); transport.dispose(); http.close() }
         }
     }
