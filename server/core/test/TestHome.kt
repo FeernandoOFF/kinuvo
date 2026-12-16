@@ -5,6 +5,7 @@ import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.routine.RoutineRef
 import kinuvo.protocol.session.SessionEntry
 import kinuvo.protocol.session.SessionId
+import kinuvo.server.storage.KinuvoDatabase
 import kinuvo.server.store.AgentFiles
 import kinuvo.server.store.FileAgentDocs
 import kinuvo.server.store.FileRoutineRepository
@@ -45,9 +46,9 @@ internal class LazySessions(private val open: suspend () -> Sessions) : Sessions
 internal fun fileStoreOverMemory(files: AgentFiles, sources: Sources = Sources.system()) = FileStore(files, LazySessions { RoomSessions(inMemoryDatabase(files.home), sources) })
 
 /** A fresh Kinuvo home in a temp folder with file-backed repositories and in-memory Sessions. */
-class TestHome(sources: Sources = Sources.system()) {
+class TestHome(sources: Sources = Sources.system(), database: KinuvoDatabase? = null) {
     val files = AgentFiles(Path(SystemTemporaryDirectory, "kinuvo-test-${Random.nextLong().toULong().toString(16)}"))
-    private val sessions: Sessions = LazySessions { RoomSessions(inMemoryDatabase(files.home), sources) }
+    private val sessions: Sessions = LazySessions { RoomSessions(database ?: inMemoryDatabase(files.home), sources) }
     val store = FileStore(files, sessions)
     val docs = FileAgentDocs(files)
     val trustRules = FileTrustRules(files)

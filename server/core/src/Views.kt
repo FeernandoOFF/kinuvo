@@ -26,6 +26,11 @@ class ViewSource<S, D>(val watch: (onChange: () -> Unit) -> AutoCloseable, val s
 /** Opens [view] with [params]: params that don't decode are `invalid_params`, and an [E] the handler raises is sent by its code. */
 suspend fun <P, S, D, E : OperationError> openView(view: View<P, S, D, E>, params: JsonElement,
     block: suspend context(Raise<E>) (P) -> ViewSource<S, D>): Outcome<Flow<ViewUpdate>> {
+    return openViewStream(view, params) { block(it).updates(view) }
+}
+
+suspend fun <P, S, D, E : OperationError> openViewStream(view: View<P, S, D, E>, params: JsonElement,
+    block: suspend context(Raise<E>) (P) -> Flow<ViewUpdate>): Outcome<Flow<ViewUpdate>> {
     val decoded = try {
         ProtocolJson.decodeFromJsonElement(view.params, params)
     } catch (e: CancellationException) {
@@ -35,7 +40,7 @@ suspend fun <P, S, D, E : OperationError> openView(view: View<P, S, D, E>, param
     }
     return when (val source = either { block(decoded) }) {
         is Either.Left -> Outcome.Failed(source.value.toWireError())
-        is Either.Right -> Outcome.Ok(source.value.updates(view))
+        is Either.Right -> Outcome.Ok(source.value)
     }
 }
 

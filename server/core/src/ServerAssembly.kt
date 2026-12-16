@@ -73,7 +73,8 @@ internal class ServerAssembly(
         { agent, id, text, action -> dispatch.send(SendParams(AgentId(agent), SessionId(id), text, action = action)); Unit },
         { _, id -> dispatch.stop(SessionId(id)) },
         { _, answer -> dispatch.answer(answer) },
-        { _, id -> if (external.owns(SessionId(id))) external.discard(SessionId(id)) else dispatch.stop(SessionId(id)) })
+        { _, id -> if (external.owns(SessionId(id))) external.discard(SessionId(id)) else dispatch.stop(SessionId(id)) },
+        createOwned = { id, claim -> throwing<AgentError, _> { dispatch.open(AgentId(id)) { claim(it.id) } }.let { dispatch.snapshot(AgentId(id), it.id) } })
     private val executionManagement = Mutex()
     /** Told of every run, built-in or external, in the order registered at the end of assembly. */
     private val runObservers = RunObservers()
@@ -115,7 +116,7 @@ internal class ServerAssembly(
     private val teams = Teams(harness, dispatch, scope, dispatch::join, execution::agents) { hub.broadcast(TeamOperations.TeamChanged, it) }.also { teams ->
         harness.teams = teams
     }
-    val services = ServerServices(harness, auth, admin, execution, dispatch, sessions, teams, routines, workflows, browserAccess, voice, reflectionReview, logins, notifications, harness.log, harness.knowledge, harness.tasks, harness.artifacts, harness.mcp, harness.secrets, harness.computers, harness, prepareAttachment, hub::changedCapabilities)
+    val services = ServerServices(harness, auth, admin, execution, dispatch, RemoteSessions(remoteLinks, execution::agents, dispatch, harness.log), sessions, teams, routines, workflows, browserAccess, voice, reflectionReview, logins, notifications, harness.log, harness.knowledge, harness.tasks, harness.artifacts, harness.mcp, harness.secrets, harness.computers, harness, prepareAttachment, hub::changedCapabilities)
 
     init {
         runObservers.register(subAgents.observer, teams.observer, dispatch.observer)

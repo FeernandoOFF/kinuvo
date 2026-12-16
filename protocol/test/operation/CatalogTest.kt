@@ -370,7 +370,8 @@ val CatalogTest by testSuite {
     test("execution declares its errors, gates Link and Device apart from management, and retries only what a resend leaves unchanged") {
         assertEquals(
             listOf("execution.catalog", "execution.connection.check", "execution.connection.save", "execution.connection.delete", "execution.agent.save", "execution.agent.delete", "execution.snapshot", "execution.resume",
-                "execution.close", "execution.exposure.list", "execution.exposure.grant", "execution.exposure.invite", "execution.exposure.revoke", "execution.remote.discover", "execution.remote.save", "execution.remote.join", "execution.remote.call"),
+                "execution.close", "execution.exposure.list", "execution.exposure.grant", "execution.exposure.invite", "execution.exposure.revoke", "execution.remote.discover", "execution.remote.save", "execution.remote.join", "execution.remote.call", "execution.remote.agents", "execution.remote.session.create", "execution.remote.send",
+                "execution.remote.cancel", "execution.remote.answer", "execution.remote.session.view", "execution.remote.session.historyRange"),
             ExecutionOperations.operations.map { it.name },
         )
         assertTrue(ExecutionOperations.operations.all { it in Catalog.operations })
@@ -379,11 +380,13 @@ val CatalogTest by testSuite {
             assertEquals(ErrorTypeDescriptor("execution", setOf(WireErrorCode.Unavailable, WireErrorCode.Conflict, WireErrorCode.Forbidden, WireErrorCode.InvalidParams, WireErrorCode.NotFound)), it.errors, it.name)
         }
         assertEquals(setOf("execution.snapshot", "execution.resume", "execution.close"), descriptors.filterValues { it.capabilities == setOf(Capability.Device) }.keys)
-        assertEquals(setOf("execution.remote.call"), descriptors.filterValues { it.capabilities == setOf(Capability.Link) }.keys)
-        assertTrue(descriptors.filterKeys { it !in setOf("execution.snapshot", "execution.resume", "execution.close", "execution.remote.call") }.all { it.value.capabilities == setOf(Capability.Management) })
-        assertEquals(setOf("execution.catalog", "execution.connection.check", "execution.snapshot", "execution.exposure.list", "execution.remote.discover"), descriptors.filterValues { it.kind == OperationKind.Query }.keys)
+        val linked = setOf("execution.remote.call", "execution.remote.agents", "execution.remote.session.create", "execution.remote.send", "execution.remote.cancel", "execution.remote.answer", "execution.remote.session.view", "execution.remote.session.historyRange")
+        assertEquals(linked, descriptors.filterValues { it.capabilities == setOf(Capability.Link) }.keys)
+        assertTrue(descriptors.filterKeys { it !in (linked + setOf("execution.snapshot", "execution.resume", "execution.close")) }.all { it.value.capabilities == setOf(Capability.Management) })
+        assertEquals(setOf("execution.catalog", "execution.connection.check", "execution.snapshot", "execution.exposure.list", "execution.remote.discover", "execution.remote.agents", "execution.remote.session.historyRange"), descriptors.filterValues { it.kind == OperationKind.Query }.keys)
         assertEquals(
-            mapOf("execution.resume" to Retry.Never, "execution.exposure.grant" to Retry.Never, "execution.exposure.invite" to Retry.Never, "execution.remote.join" to Retry.Never, "execution.remote.call" to Retry.Never,
+            mapOf("execution.resume" to Retry.Never, "execution.exposure.grant" to Retry.Never, "execution.exposure.invite" to Retry.Never, "execution.remote.join" to Retry.Never, "execution.remote.call" to Retry.Never, "execution.remote.session.create" to Retry.Never, "execution.remote.send" to Retry.Never,
+                "execution.remote.cancel" to Retry.Idempotent, "execution.remote.answer" to Retry.Idempotent,
                 "execution.connection.save" to Retry.Idempotent, "execution.connection.delete" to Retry.Idempotent, "execution.agent.save" to Retry.Idempotent, "execution.agent.delete" to Retry.Idempotent,
                 "execution.close" to Retry.Idempotent, "execution.exposure.revoke" to Retry.Idempotent, "execution.remote.save" to Retry.Idempotent),
             descriptors.filterValues { it.kind == OperationKind.Command }.mapValues { it.value.retry },

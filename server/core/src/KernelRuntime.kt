@@ -19,6 +19,8 @@ import kinuvo.protocol.runtime.Outcome
 import kinuvo.protocol.runtime.ServerEvent
 import kinuvo.protocol.runtime.ViewUpdate
 import kotlin.time.Duration
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
@@ -89,7 +91,14 @@ internal class KernelRuntime(
 
     override suspend fun open(operation: String, params: JsonElement, credential: Credential): Outcome<Flow<ViewUpdate>> {
         val caller = caller(credential) ?: return Unauthenticated
-        return routes.open(Call(services(), caller, requestIds()), operation, params)
+        val opened = routes.open(Call(services(), caller, requestIds()), operation, params)
+        if (!caller.linked || opened !is Outcome.Ok) return opened
+        return Outcome.Ok(channelFlow {
+            val collecting = launch { opened.value.collect { send(it) } }
+            awaitInvalid(credential)
+            collecting.cancel()
+            throw ServerException(AccessError.LinkRestricted)
+        })
     }
 
     override suspend fun events(names: Set<String>, credential: Credential, stream: String): Outcome<Flow<ServerEvent>> {
@@ -104,8 +113,8 @@ internal class KernelRuntime(
         if (capabilities(credential) == null) Attachment {} else gateway.attach(credential, stream)
 
     override suspend fun awaitInvalid(credential: Credential) {
-        val granted = capabilities(credential) ?: return
-        fun invalid() = credentials.capabilities(credential) != granted
+        val revision = credentials.revision(credential) ?: return
+        fun invalid() = credentials.revision(credential) != revision
         while (!invalid()) withTimeoutOrNull(validationInterval) { credentials.changes.first { invalid() } }
     }
 

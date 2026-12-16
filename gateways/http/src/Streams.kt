@@ -1,5 +1,6 @@
 package kinuvo.gateways.http
 
+import kinuvo.protocol.operation.Capability
 import kinuvo.protocol.screen.ScreenOperations
 import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.WireError
@@ -72,6 +73,7 @@ internal class Stream(val id: String, val credential: Credential, val events: Se
     /** The last buffered event dropped for space; a connection that hadn't seen it can't resume. */
     private var evicted = 0L
     private val views = HashMap<String, Pair<ViewRequest, Job>>()
+    private val authorizedViews = HashMap<String, ViewRequest>()
     private var current: Connection? = null
     private var expiry: Job? = null
     private var closed = false
@@ -99,30 +101,46 @@ internal class Stream(val id: String, val credential: Credential, val events: Se
     }
 
     /** Attaches a connection that last saw [last], or a fresh one when null; null when the buffer no longer covers [last]. */
-    suspend fun connect(requests: List<ViewRequest>, last: Long?): Connection? = lock.withLock {
-        if (closed || last != null && (last > sequence.value || last < evicted)) return null
-        expiry?.cancel()
-        current?.end(null)
-        try {
-            if (!listening) {
-                // Opened before the connection writes its opening, so the client misses nothing after it.
-                val opened = runtime.events(events, credential, id)
-                listening = true
-                scope.launch { serveEvents(opened) }
+    suspend fun connect(requests: List<ViewRequest>, last: Long?): Connection? {
+        if (!authorize()) return null
+        return lock.withLock {
+            if (closed || last != null && (last > sequence.value || last < evicted)) return null
+            expiry?.cancel()
+            current?.end(null)
+            try {
+                if (!listening) {
+                    // Opened before the connection writes its opening, so the client misses nothing after it.
+                    val opened = runtime.events(events, credential, id)
+                    listening = true
+                    scope.launch { serveEvents(opened) }
+                }
+                if (attachment == null) attachment = runtime.attach(credential, id)
+            } catch (e: Throwable) {
+                // Left without a connection, the stream expires like a dropped one.
+                detach()
+                throw e
             }
-            if (attachment == null) attachment = runtime.attach(credential, id)
-        } catch (e: Throwable) {
-            // Left without a connection, the stream expires like a dropped one.
-            detach()
-            throw e
+            val replay = if (last != null) buffer.filter { it.sequence > last } else emptyList()
+            views.keys.filter { id -> requests.none { it.id == id } }.forEach { views.remove(it)?.second?.cancel(); authorizedViews.remove(it) }
+            requests.filter { views[it.id]?.first != it }.forEach { request ->
+                views.remove(request.id)?.second?.cancel()
+                authorizedViews.remove(request.id)
+                views[request.id] = request to scope.launch { serve(request) }
+            }
+            Connection(this, last != null, replay, Channel(limits.buffer)).also { current = it }
         }
-        val replay = if (last != null) buffer.filter { it.sequence > last } else emptyList()
-        views.keys.filter { id -> requests.none { it.id == id } }.forEach { views.remove(it)?.second?.cancel() }
-        requests.filter { views[it.id]?.first != it }.forEach { request ->
-            views.remove(request.id)?.second?.cancel()
-            views[request.id] = request to scope.launch { serve(request) }
-        }
-        Connection(this, last != null, replay, Channel(limits.buffer)).also { current = it }
+    }
+
+    suspend fun authorize(): Boolean = authorize(lock.withLock { authorizedViews.values.toList() })
+
+    private suspend fun authorize(requests: List<ViewRequest>): Boolean {
+        val granted = runtime.capabilities(credential)
+        val error = if (granted == null) Unauthenticated else if (Capability.Link in granted) requests.firstNotNullOfOrNull {
+            (runtime.authorizeView(it.operation, it.params, credential) as? Outcome.Failed)?.error
+        } else null
+        if (error == null) return true
+        close(ProtocolJson.encodeToString(WireError.serializer(), error))
+        return false
     }
 
     suspend fun disconnect(connection: Connection) {
@@ -189,16 +207,19 @@ internal class Stream(val id: String, val credential: Credential, val events: Se
         try {
             when (val opened = runtime.open(request.operation, request.params, credential)) {
                 is Outcome.Failed -> failed(request, opened.error)
-                is Outcome.Ok -> opened.value.collect { update ->
-                    val (event, base) = when (update) {
-                        is ViewUpdate.Snapshot -> StreamEvents.Snapshot to null
-                        is ViewUpdate.Delta -> StreamEvents.Delta to update.base
+                is Outcome.Ok -> {
+                    lock.withLock { authorizedViews[request.id] = request }
+                    opened.value.collect { update ->
+                        val (event, base) = when (update) {
+                            is ViewUpdate.Snapshot -> StreamEvents.Snapshot to null
+                            is ViewUpdate.Delta -> StreamEvents.Delta to update.base
+                        }
+                        val payload = when (update) {
+                            is ViewUpdate.Snapshot -> update.payload
+                            is ViewUpdate.Delta -> update.payload
+                        }
+                        append(event, ProtocolJson.encodeToString(ViewEvent.serializer(), ViewEvent(request.id, runtime.epoch, update.revision, base, payload)))
                     }
-                    val payload = when (update) {
-                        is ViewUpdate.Snapshot -> update.payload
-                        is ViewUpdate.Delta -> update.payload
-                    }
-                    append(event, ProtocolJson.encodeToString(ViewEvent.serializer(), ViewEvent(request.id, runtime.epoch, update.revision, base, payload)))
                 }
             }
         } catch (e: CancellationException) {

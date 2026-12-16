@@ -72,6 +72,12 @@ interface OperationRuntime {
      */
     suspend fun open(operation: String, params: JsonElement, credential: Credential): Outcome<Flow<ViewUpdate>>
 
+    /** Rechecks a view's resource access before resume and buffered delivery, without collecting its flow. */
+    suspend fun authorizeView(operation: String, params: JsonElement, credential: Credential): Outcome<Unit> = when (val result = open(operation, params, credential)) {
+        is Outcome.Ok -> Outcome.Ok(Unit)
+        is Outcome.Failed -> result
+    }
+
     /**
      * What the stream [stream] receives: the Server's events among [names] that [credential] may receive, updates of the Sessions it
      * subscribes to, and Device calls once it is its Device's elected stream. Names the Server lacks are ignored. The flow fails when

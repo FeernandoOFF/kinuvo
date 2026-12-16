@@ -25,6 +25,7 @@ interface Caller {
     /** What this connection's credential grants. */
     val capabilities: Set<Capability>
     val management: Boolean get() = Capability.Management in capabilities
+    val executionToken: String? get() = null
     val linked: Boolean
     val browser: Boolean
     val deviceId: String?

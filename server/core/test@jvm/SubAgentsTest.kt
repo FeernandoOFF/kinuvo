@@ -611,11 +611,12 @@ val SubAgentsTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
         test("remote child settles when source cancels before writing entries") {
             with(it) {
-                val fixture = RuntimeFixture()
+                val database = inMemoryDatabase(Path("unused"))
+                val fixture = RuntimeFixture(database = database)
                 val source = fixture.runtime(ModelScript().model)
                 val directory = Files.createTempDirectory("subagent-remote-source").toFile()
                 val auth = DeviceAuth { testNow() }
-                val links = testRemoteLinks()
+                val links = testRemoteLinks(database = database)
                 val token = links.grant(ExposureGrant("test", setOf(fixture.agent.id)))
                 val sourceSending = CompletableDeferred<Unit>()
                 val sourceSession = CompletableDeferred<SessionId>()
@@ -690,6 +691,7 @@ val SubAgentsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     listener.stop()
                     gatewayScope.cancel()
                     runtime.close()
+                    database.close()
                     directory.deleteRecursively()
                 }
             }

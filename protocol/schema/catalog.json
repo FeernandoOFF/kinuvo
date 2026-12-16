@@ -1742,6 +1742,82 @@
       "sensitive": false
     },
     {
+      "name": "execution.remote.agents",
+      "kind": "Query",
+      "capabilities": [
+        "Link"
+      ],
+      "errors": {
+        "name": "execution",
+        "codes": [
+          "conflict",
+          "forbidden",
+          "invalid_params",
+          "not_found",
+          "unavailable"
+        ]
+      },
+      "since": 9,
+      "payloads": {
+        "type": "unary",
+        "params": {
+          "root": {
+            "type": "ref",
+            "name": "kotlin.Unit"
+          },
+          "definitions": {}
+        },
+        "result": {
+          "root": {
+            "type": "list",
+            "element": {
+              "type": "ref",
+              "name": "kinuvo.protocol.agent.AgentInfo"
+            },
+            "dropsUnknown": false
+          },
+          "definitions": {}
+        }
+      },
+      "sensitive": false
+    },
+    {
+      "name": "execution.remote.answer",
+      "kind": "Command",
+      "capabilities": [
+        "Link"
+      ],
+      "errors": {
+        "name": "execution",
+        "codes": [
+          "conflict",
+          "forbidden",
+          "invalid_params",
+          "not_found",
+          "unavailable"
+        ]
+      },
+      "since": 9,
+      "payloads": {
+        "type": "unary",
+        "params": {
+          "root": {
+            "type": "ref",
+            "name": "kinuvo.protocol.execution.RemoteAnswerParams"
+          },
+          "definitions": {}
+        },
+        "result": {
+          "root": {
+            "type": "boolean"
+          },
+          "definitions": {}
+        }
+      },
+      "retry": "Idempotent",
+      "sensitive": false
+    },
+    {
       "name": "execution.remote.call",
       "kind": "Command",
       "capabilities": [
@@ -1776,6 +1852,43 @@
         }
       },
       "retry": "Never",
+      "sensitive": false
+    },
+    {
+      "name": "execution.remote.cancel",
+      "kind": "Command",
+      "capabilities": [
+        "Link"
+      ],
+      "errors": {
+        "name": "execution",
+        "codes": [
+          "conflict",
+          "forbidden",
+          "invalid_params",
+          "not_found",
+          "unavailable"
+        ]
+      },
+      "since": 9,
+      "payloads": {
+        "type": "unary",
+        "params": {
+          "root": {
+            "type": "ref",
+            "name": "kinuvo.protocol.session.SessionParams"
+          },
+          "definitions": {}
+        },
+        "result": {
+          "root": {
+            "type": "ref",
+            "name": "kotlin.Unit"
+          },
+          "definitions": {}
+        }
+      },
+      "retry": "Idempotent",
       "sensitive": false
     },
     {
@@ -1887,6 +2000,159 @@
       },
       "retry": "Idempotent",
       "sensitive": true
+    },
+    {
+      "name": "execution.remote.send",
+      "kind": "Command",
+      "capabilities": [
+        "Link"
+      ],
+      "errors": {
+        "name": "execution",
+        "codes": [
+          "conflict",
+          "forbidden",
+          "invalid_params",
+          "not_found",
+          "unavailable"
+        ]
+      },
+      "since": 9,
+      "payloads": {
+        "type": "unary",
+        "params": {
+          "root": {
+            "type": "ref",
+            "name": "kinuvo.protocol.session.SendParams"
+          },
+          "definitions": {}
+        },
+        "result": {
+          "root": {
+            "type": "ref",
+            "name": "kinuvo.protocol.session.SendResult"
+          },
+          "definitions": {}
+        }
+      },
+      "retry": "Never",
+      "sensitive": false
+    },
+    {
+      "name": "execution.remote.session.create",
+      "kind": "Command",
+      "capabilities": [
+        "Link"
+      ],
+      "errors": {
+        "name": "execution",
+        "codes": [
+          "conflict",
+          "forbidden",
+          "invalid_params",
+          "not_found",
+          "unavailable"
+        ]
+      },
+      "since": 9,
+      "payloads": {
+        "type": "unary",
+        "params": {
+          "root": {
+            "type": "ref",
+            "name": "kinuvo.protocol.agent.AgentRef"
+          },
+          "definitions": {}
+        },
+        "result": {
+          "root": {
+            "type": "ref",
+            "name": "kinuvo.protocol.session.SessionInfo"
+          },
+          "definitions": {}
+        }
+      },
+      "retry": "Never",
+      "sensitive": false
+    },
+    {
+      "name": "execution.remote.session.historyRange",
+      "kind": "Query",
+      "capabilities": [
+        "Link"
+      ],
+      "errors": {
+        "name": "execution",
+        "codes": [
+          "conflict",
+          "forbidden",
+          "invalid_params",
+          "not_found",
+          "unavailable"
+        ]
+      },
+      "since": 9,
+      "payloads": {
+        "type": "unary",
+        "params": {
+          "root": {
+            "type": "ref",
+            "name": "kinuvo.protocol.session.HistoryRangeParams"
+          },
+          "definitions": {}
+        },
+        "result": {
+          "root": {
+            "type": "ref",
+            "name": "kinuvo.protocol.session.HistoryRangePage"
+          },
+          "definitions": {}
+        }
+      },
+      "sensitive": false
+    },
+    {
+      "name": "execution.remote.session.view",
+      "kind": "View",
+      "capabilities": [
+        "Link"
+      ],
+      "errors": {
+        "name": "execution",
+        "codes": [
+          "conflict",
+          "forbidden",
+          "invalid_params",
+          "not_found",
+          "unavailable"
+        ]
+      },
+      "since": 9,
+      "payloads": {
+        "type": "view",
+        "params": {
+          "root": {
+            "type": "ref",
+            "name": "kinuvo.protocol.session.SubscribeParams"
+          },
+          "definitions": {}
+        },
+        "snapshot": {
+          "root": {
+            "type": "ref",
+            "name": "kinuvo.protocol.session.SessionSnapshot"
+          },
+          "definitions": {}
+        },
+        "delta": {
+          "root": {
+            "type": "ref",
+            "name": "kinuvo.protocol.execution.RemoteSessionDelta"
+          },
+          "definitions": {}
+        }
+      },
+      "sensitive": false
     },
     {
       "name": "execution.resume",
@@ -13775,6 +14041,26 @@
         }
       ]
     },
+    "kinuvo.protocol.execution.RemoteAnswerParams": {
+      "type": "object",
+      "fields": [
+        {
+          "name": "agentId",
+          "shape": {
+            "type": "string"
+          },
+          "optional": false
+        },
+        {
+          "name": "response",
+          "shape": {
+            "type": "ref",
+            "name": "kinuvo.protocol.approval.RespondParams"
+          },
+          "optional": false
+        }
+      ]
+    },
     "kinuvo.protocol.execution.RemoteExecutionCall": {
       "type": "object",
       "fields": [
@@ -13881,6 +14167,26 @@
             "type": "boolean"
           },
           "optional": true
+        }
+      ]
+    },
+    "kinuvo.protocol.execution.RemoteSessionDelta": {
+      "type": "object",
+      "fields": [
+        {
+          "name": "seq",
+          "shape": {
+            "type": "integer"
+          },
+          "optional": false
+        },
+        {
+          "name": "change",
+          "shape": {
+            "type": "ref",
+            "name": "kinuvo.protocol.session.SessionChange"
+          },
+          "optional": false
         }
       ]
     },

@@ -82,7 +82,7 @@ open class AgentRuntime(
     val sources = dependencies.sources
     val database = dependencies.database
     internal val submissionReceipts = SubmissionReceipts(database?.submissions) { sources.clock.now().toEpochMilliseconds() }
-    val log = SessionLog(dependencies.store, clock = dependencies.clock)
+    val log = SessionLog(dependencies.store, clock = dependencies.clock, database = database)
     val store: Store = log
     val docs = dependencies.docs
     val skills = dependencies.skills
@@ -138,8 +138,8 @@ open class AgentRuntime(
         return turn.finish()
     }
 
-    suspend fun newSession(agent: Agent, routine: RoutineRef? = null): SessionInfo {
-        return store.createSession(agent.id, instructionsFor(agent, docs), routine)
+    suspend fun newSession(agent: Agent, routine: RoutineRef? = null, claim: (suspend (SessionInfo) -> Unit)? = null): SessionInfo {
+        return log.createSession(agent.id, instructionsFor(agent, docs), routine, claim)
     }
 
     /** Replaces [sessionId]'s own settings, keeping its Harness connection when [settings] names none and its harness options; its next run uses them. */

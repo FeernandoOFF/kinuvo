@@ -286,7 +286,7 @@ private suspend fun ApplicationCall.body(limit: Long): ByteArray? {
 internal suspend fun Connection.write(out: ByteWriteChannel, epoch: String, heartbeat: Duration) = coroutineScope {
     val writing = Mutex()
     suspend fun event(event: String, data: String, id: StreamPosition?): Boolean = writing.withLock {
-        if (ended.isCompleted) return false
+        if (ended.isCompleted || !stream.authorize()) return false
         out.send(event, data, id)
         true
     }

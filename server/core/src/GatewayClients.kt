@@ -454,6 +454,7 @@ internal class GatewayClients(
     private inner class GatewayCaller(private val credential: Credential, override val capabilities: Set<Capability>, override val deviceId: String?,
         private val instance: Instance?) : Caller {
         private val token get() = credential.value
+        override val executionToken get() = token.takeIf { linked }
         override val linked = Capability.Link in capabilities
         override val browser = credential.mode == CredentialMode.Cookie
         private val listener get() = instance?.let { lock.withLock { streams[it] } }

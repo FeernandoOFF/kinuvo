@@ -26,6 +26,7 @@ import kinuvo.harness.builtin.knowledge.*
 import kinuvo.server.knowledge.*
 import kinuvo.server.routines.*
 import kinuvo.server.skills.*
+import kinuvo.server.storage.KinuvoDatabase
 import kinuvo.server.store.Store
 import kinuvo.server.tasks.*
 import kinuvo.server.plugin.Tool
@@ -51,10 +52,10 @@ import kinuvo.server.providers.ModelProvider
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 
-internal class RuntimeFixture(plugins: List<ServerPlugin> = emptyList(), private val providers: List<ModelProvider> = emptyList(), closeNetwork: () -> Unit = {}, voice: VoiceProviders = VoiceProviders(), taskApp: TaskApp? = null, secrets: Secrets = Secrets(), val sources: Sources = fixedSources().copy(dispatchers = Sources.system().dispatchers)) {
+internal class RuntimeFixture(plugins: List<ServerPlugin> = emptyList(), private val providers: List<ModelProvider> = emptyList(), closeNetwork: () -> Unit = {}, voice: VoiceProviders = VoiceProviders(), taskApp: TaskApp? = null, secrets: Secrets = Secrets(), val sources: Sources = fixedSources().copy(dispatchers = Sources.system().dispatchers), database: KinuvoDatabase? = null) {
     private val clock: () -> Long = { sources.clock.now().toEpochMilliseconds() }
     val agent = Agent(AgentId("test"), "Test", AgentConfig(provider = "test", model = "tools", tools = emptyList()))
-    val transcripts: Store = TestHome(sources).store
+    val transcripts: Store = TestHome(sources, database).store
     /** Sessions whose metadata reads fail, as a broken store would. */
     var unreadable = emptySet<SessionId>()
     val store = object : Store by transcripts {
@@ -160,7 +161,7 @@ internal class RuntimeFixture(plugins: List<ServerPlugin> = emptyList(), private
         }, "in-memory-server", resources, providers, {
             catalogReads++
             ModelsCatalog(providers.map { ProviderModels(it.id, it.name, it.models(), false) })
-        }, { fetch(it) }, voice = voice, sources = sources)
+        }, { fetch(it) }, voice = voice, sources = sources, database = database)
     fun runtime(model: AgentModel? = null, features: Set<ServerFeature> = BUILT_IN_FEATURES) =
         testRuntime(dependencies, { providers.filterIsInstance<ModelSource>() }, model?.let { { _: AgentConfig -> it } }, builtInFeatures = features)
 }

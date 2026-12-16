@@ -10,6 +10,7 @@ import kinuvo.protocol.session.LiveState
 import kinuvo.protocol.approval.PendingInteraction
 import kinuvo.protocol.execution.ExecutionPhase
 import kinuvo.protocol.routine.RoutineRef
+import kinuvo.server.storage.KinuvoDatabase
 import kinuvo.protocol.session.HistoryRangePage
 import kinuvo.protocol.session.HistoryRangeParams
 import kinuvo.protocol.session.SessionError
@@ -64,6 +65,7 @@ class SessionLog(
     private val store: Store,
     /** How many bytes of history, and of the active run, a Snapshot carries; the rest follows as Entry and Run frames, so no frame nears the client's limit. */
     private val snapshotEntryBytes: Int = 4 * 1024 * 1024,
+    private val database: KinuvoDatabase? = null,
     private val clock: () -> Long,
 ) : Store by store {
     /** Receives one client's updates; returns false when it can't keep up, which unsubscribes it everywhere. */
@@ -178,7 +180,14 @@ class SessionLog(
     }
 
     override suspend fun createSession(agentId: AgentId, instructions: String, routine: RoutineRef?): SessionInfo =
-        store.createSession(agentId, instructions, routine).also { info -> lock.withLock { changed(info) } }
+        createSession(agentId, instructions, routine, null)
+
+    internal suspend fun createSession(agentId: AgentId, instructions: String, routine: RoutineRef?, claim: (suspend (SessionInfo) -> Unit)?): SessionInfo {
+        val info = if (claim == null) store.createSession(agentId, instructions, routine) else
+            checkNotNull(database).transaction { store.createSession(agentId, instructions, routine).also { claim(it) } }
+        lock.withLock { changed(info) }
+        return info
+    }
 
     suspend fun createChild(agentId: AgentId, parent: SessionParent, settings: SessionSettings? = null): SessionInfo = lock.withLock {
         val info = store.createSession(agentId, "")
