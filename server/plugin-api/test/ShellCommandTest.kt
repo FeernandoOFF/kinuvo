@@ -48,6 +48,54 @@ val ShellCommandTest by testSuite(testConfig = TestConfig.testScope(false)) {
             }
         }
 
+        test("git execution options depend on the subcommand and stop at option values") {
+            with(it) {
+                for (line in listOf(
+                    "git switch -c topic", "git log -Stext", "git log -Gtext", "git commit -m x",
+                    "git log -S--exec", "git log -G--textconv", "git log --grep --textconv",
+                    "git rebase --onto --exec main", "git rebase -Sx main", "git clone -btopic host:repo",
+                    "git -C -config switch -c topic", "git --git-dir --exec-path log -Stext",
+                    "git log -- --textconv", "git rebase -- --exec", "git clone -- -c", "git -- switch -c topic",
+                    "git diff -Oindex", "git log --format=!literal",
+                    "git rebase -C0x10 main", "git difftool -Stext", "git difftool -Gregex",
+                    "git submodule add --branch foreach host:repo", "git submodule -- foreach",
+                )) assertTrue(ShellCommand.parse(line).assess(roots).actions.single().checked, line)
+                for (line in listOf(
+                    "git -c core.pager=script log", "git -ccore.editor=script commit", "git -C . --exec-path=bin log",
+                    "git rebase --exec script", "git rebase -ixscript", "git rebase -S --exec script",
+                    "git fetch --upload-pack=script", "git pull --upload-pack script", "git clone -uscript host:repo",
+                    "git ls-remote --upload-pack script", "git push --receive-pack=script", "git push -u script",
+                    "git clone -ccore.sshCommand=script host:repo", "git clone --config core.sshCommand=script host:repo",
+                    "git difftool --extcmd=script", "git mergetool -t script", "git grep -Oscript pattern",
+                    "git diff --ext-diff", "git show --textconv", "git bisect run script", "git submodule foreach script",
+                    "git submodule --quiet foreach script",
+                    "git log --format --ext-diff",
+                )) assertFalse(ShellCommand.parse(line).assess(roots).actions.single().checked, line)
+            }
+        }
+
+        test("archive and sync commands are unchecked only when they execute commands") {
+            with(it) {
+                for (line in listOf(
+                    "tar -tf a.tar", "tar -czf a.tgz dir", "tar tf a.tar", "tar --version", "rsync --version", "rsync -av a b",
+                    "tar -f--to-command -t", "tar --exclude --to-command -tf a.tar", "tar -tf a.tar -- --to-command=literal",
+                    "rsync --exclude --rsh a b", "rsync -fexclude a b", "rsync -av -- --rsh=literal b",
+                    "tar --checkpoint-action=echo=hello -tf a.tar",
+                    "tar -VINFO -tf a.tar",
+                    "socat -V", "socat - TCP:localhost:8080", "socat - OPEN:system.txt",
+                )) assertTrue(ShellCommand.parse(line).assess(roots).actions.single().checked, line)
+                for (line in listOf(
+                    "tar --to-command=script -xf a.tar", "tar -I script -tf a.tar", "tar -xIscript -f a.tar",
+                    "tar -F script -cf a.tar dir", "tar cfI a.tar script dir", "tar --use-compress-program=script -tf a.tar",
+                    "tar --checkpoint-action=exec=script -tf a.tar", "tar --checkpoint-action exec=script -tf a.tar",
+                    "tar --info-script script -tf a.tar", "tar --new-volume-script=script -tf a.tar", "tar --rsh-command=script -tf a.tar",
+                    "tar --checkpoint --to-command=script -xf a.tar",
+                    "rsync -e script a b", "rsync -avescript a b", "rsync --rsh=script a b", "rsync --rsync-path script a b",
+                    "socat - EXEC:script", "socat - system:script", "socat - SHELL", "socat - 'STDIN!!EXEC:script'",
+                )) assertFalse(ShellCommand.parse(line).assess(roots).actions.single().checked, line)
+            }
+        }
+
         test("only resolved literal words can be trusted") {
             with(it) {
                 for (line in listOf(

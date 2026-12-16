@@ -88,6 +88,8 @@ val ToolPolicyPathTest by testSuite(testConfig = TestConfig.testScope(false)) {
             val commands = listOf(
                 "julia -e 'println(1)'", "swift -e 'print(1)'", "kotlin -e 'println(1)'",
                 "git -c core.pager='!sh -c \"git push\"' log", "git fetch --upload-pack script",
+                "git rebase --exec script", "tar --to-command=script -xf a.tar", "tar -I script -tf a.tar", "rsync -e script a b",
+                "socat - EXEC:script",
                 """Rscript -e 'system("git push origin main")'""",
                 """/usr/bin/ENV python3 -c 'import os; os.system("git push origin main")'""",
                 "printf 'git push origin main' | Bash -o posix",
@@ -100,16 +102,23 @@ val ToolPolicyPathTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 "git \"pu\\\nsh\" origin main", "git [p]ush origin main", "git p?sh origin main", "git pu* origin main",
             )
             server.harness.trustRules.update(agent.id) { it.copy(deny = DenyRules(shell = listOf("git push *"))) }
-            for (command in listOf("ls -la", "git status", "cat file.txt", "grep -rn foo src", "cargo build", "npm test", "jq .",
-                "true", "date", "unknown-program argument", "python3 script.py", "./gradlew test", "bash script.sh")) {
-                assertIs<Verdict.Run>(policy.decide(HarnessToolCall("Run", command)), command)
-                assertIs<Verdict.Run>(policy.decide(shell, buildJsonObject { put("command", command) }.toString()), command)
+            val literalCommands = listOf("ls -la", "git status", "cat file.txt", "grep -rn foo src", "cargo build", "npm test", "jq .",
+                "true", "date", "unknown-program argument", "python3 script.py", "./gradlew test", "bash script.sh",
+                "git switch -c topic", "git log -Stext", "git commit -m x", "tar -tf a.tar", "tar -czf a.tgz dir", "rsync -av a b", "rsync --version",
+                "socat - TCP:localhost:8080")
+            suspend fun literalsRun() {
+                for (command in literalCommands) {
+                    assertIs<Verdict.Run>(policy.decide(HarnessToolCall("Run", command)), command)
+                    assertIs<Verdict.Run>(policy.decide(shell, buildJsonObject { put("command", command) }.toString()), command)
+                }
             }
+            literalsRun()
             for (command in commands) {
                 assertIs<Verdict.Block>(policy.decide(HarnessToolCall("Run", command)), command)
                 assertIs<Verdict.Block>(policy.decide(shell, buildJsonObject { put("command", command) }.toString()), command)
             }
             server.harness.trustRules.update(agent.id) { it.copy(deny = DenyRules()) }
+            literalsRun()
             for (command in commands) {
                 val ask = assertIs<Verdict.Ask>(policy.decide(HarnessToolCall("Run", command)), command)
                 assertTrue(ask.trustKeys.isEmpty(), command)

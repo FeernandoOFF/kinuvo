@@ -252,17 +252,7 @@ internal object ShellRisk {
     fun canonical(words: List<String>): List<String>? {
         val name = program(words.firstOrNull() ?: return null)
         if (name != "git") return listOf(name) + words.drop(1)
-        var i = 1
-        while (i < words.size && words[i].startsWith("-")) {
-            val option = words[i]
-            when {
-                option in GIT_VALUED -> i++
-                option in GIT_FLAGS || GIT_VALUED.any { it.startsWith("--") && option.startsWith("$it=") } || (option.startsWith("-C") && option.length > 2) -> Unit
-                else -> return null
-            }
-            i++
-        }
-        return if (i < words.size) listOf("git") + words.drop(i) else null
+        return gitSubcommand(words, allowConfig = true)?.let { (sub, rest) -> listOf("git", sub) + rest }
     }
 
     /** Every exactly extracted command, including intermediate wrappers. */
@@ -316,16 +306,75 @@ internal object ShellRisk {
             "fd", "fdfind" -> args.any { it.startsWith("--exec") || short(it, "xX") }
             "rg" -> args.any { abbreviates(it, "--pre") || abbreviates(it, "--pre-glob") }
             "sort" -> args.any { abbreviates(it, "--compress-program") }
-            "git" -> args.any { arg ->
-                arg.startsWith('!') || arg.startsWith("-c") || short(arg, "Ox") ||
-                    GIT_EXECUTION_OPTIONS.any { abbreviates(arg, it) }
-            } || gitSubcommand(words)?.let { (sub, rest) ->
-                sub == "filter-branch" || sub == "bisect" && rest.firstOrNull() == "run" ||
-                    sub == "submodule" && "foreach" in rest
-            } == true
+            "git" -> gitExecution(words)
+            "tar" -> args.firstOrNull()?.let { !it.startsWith("-") && it.any { c -> c in "IF" } } == true || commandOptions(
+                if (args.firstOrNull()?.startsWith("-") == false) listOf("-${args.first()}") + args.drop(1) else args,
+                "bfgCHIKLNFTVX", TAR_VALUED,
+            ).any { (option, value) ->
+                option in setOf("-I", "-F") || TAR_EXECUTION_OPTIONS.any { abbreviates(option, it) } ||
+                    abbreviates(option, "--checkpoint-action") && value?.startsWith("exec") == true
+            }
+            "rsync" -> commandOptions(args, "efBTM", RSYNC_VALUED).any { (option, _) ->
+                option == "-e" || abbreviates(option, "--rsh") || abbreviates(option, "--rsync-path")
+            }
+            "socat" -> args.any { arg -> arg.split("!!").any { it.substringBefore(':').substringBefore(',').lowercase() in setOf("exec", "system", "shell") } }
             else -> false
         }
         return if (runs) "$name can execute commands that can't be checked" else null
+    }
+
+    /** Options without their values, stopping at `--`; an attached short-option value ends its bundle. */
+    private fun commandOptions(args: List<String>, shortValues: String, longValues: Set<String>, optionalShortValues: String = ""): List<Pair<String, String?>> = buildList {
+        var i = 0
+        while (i < args.size) {
+            val arg = args[i++]
+            if (arg == "--") break
+            if (arg.startsWith("--")) {
+                val value = if ('=' in arg) arg.substringAfter('=') else if (arg in longValues) args.getOrNull(i++) else null
+                add(arg.substringBefore('=') to value)
+            } else if (arg.startsWith("-")) {
+                for (j in 1 until arg.length) {
+                    val letter = arg[j]
+                    if (letter in shortValues || letter in optionalShortValues) {
+                        add("-$letter" to (arg.substring(j + 1).ifEmpty { if (letter in shortValues) args.getOrNull(i++).orEmpty() else "" }))
+                        break
+                    }
+                    add("-$letter" to null)
+                }
+            }
+        }
+    }
+
+    private fun gitExecution(words: List<String>): Boolean {
+        val (sub, rest) = gitSubcommand(words) ?: return true
+        val shortValues = when (sub) {
+            "clone" -> "bcuoj"
+            "fetch", "ls-remote" -> "uj"
+            "pull" -> "usXj"
+            "push" -> "uo"
+            "rebase" -> "xsXC"
+            "difftool", "mergetool" -> "xtOSG"
+            "grep" -> "efmABC"
+            else -> "SGOL"
+        }
+        val optionalShortValues = when (sub) {
+            "rebase" -> "S"
+            "grep" -> "O"
+            else -> "U"
+        }
+        val options = commandOptions(rest, shortValues, GIT_SUBCOMMAND_VALUED, optionalShortValues)
+        fun has(vararg names: String) = options.any { (option, _) -> names.any { option == it || abbreviates(option, it) } }
+        return when (sub) {
+            "fetch", "pull", "clone", "ls-remote", "push" -> has("--upload-pack", "--receive-pack", "-u") || sub == "clone" && has("-c", "--config")
+            "rebase" -> has("--exec", "-x")
+            "bisect" -> rest.firstOrNull() == "run"
+            "difftool", "mergetool" -> has("-x", "--extcmd", "-t", "--tool")
+            "submodule" -> rest.dropWhile { it in setOf("-q", "--quiet", "--cached") }.firstOrNull() == "foreach"
+            "filter-branch" -> true
+            "grep" -> has("-O", "--open-files-in-pager", "--ext-diff", "--textconv")
+            "log", "diff", "show", "blame", "cat-file", "whatchanged" -> has("--ext-diff", "--textconv")
+            else -> sub.startsWith('!')
+        }
     }
 
     /** Whether [a] is a short option bundle like `-vf` holding any of [letters]. */
@@ -407,18 +456,19 @@ internal object ShellRisk {
     }
 
     /** The subcommand after known global options; null if configuration or an unknown option can change execution. */
-    private fun gitSubcommand(words: List<String>): Pair<String, List<String>>? {
+    private fun gitSubcommand(words: List<String>, allowConfig: Boolean = false): Pair<String, List<String>>? {
         var i = 1
         while (i < words.size && words[i].startsWith("-")) {
             val option = words[i]
             when {
+                option == "--" -> { i++; break }
                 option in setOf("--version", "--help", "-v", "-h") -> return option to words.drop(i + 1)
-                option in setOf("-C", "--git-dir", "--work-tree", "--namespace") -> {
+                !allowConfig && (option.startsWith("-c") || GIT_CONFIG.any { option == it || option.startsWith("$it=") }) -> return null
+                option in GIT_VALUED -> {
                     if (words.getOrNull(++i) == null) return null
                 }
-                option.startsWith("-C") || option.startsWith("--git-dir=") || option.startsWith("--work-tree=") || option.startsWith("--namespace=") -> Unit
-                option in setOf("-P", "--no-pager", "--bare", "--no-optional-locks", "--no-replace-objects",
-                    "--literal-pathspecs", "--glob-pathspecs", "--noglob-pathspecs", "--icase-pathspecs", "--no-lazy-fetch", "--no-advice") -> Unit
+                option.startsWith("-C") || option.startsWith("-c") || GIT_VALUED.any { it.startsWith("--") && option.startsWith("$it=") } -> Unit
+                option in GIT_FLAGS -> Unit
                 else -> return null
             }
             i++
@@ -443,10 +493,17 @@ internal object ShellRisk {
     private val OTHER_SHELLS = setOf("cmd", "powershell", "pwsh", "csh", "tcsh", "wsl", "nu", "elvish", "xonsh", "osh", "oil")
     private val VERSIONED = Regex("(python|ruby|perl|node|php|lua)[0-9.]*")
     private val GIT_VALUED = setOf("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env", "--super-prefix")
+    private val GIT_CONFIG = setOf("--exec-path", "--config-env", "--super-prefix")
     private val GIT_FLAGS = setOf("-P", "-p", "--paginate", "--no-pager", "--bare", "--no-optional-locks", "--no-replace-objects",
         "--literal-pathspecs", "--glob-pathspecs", "--noglob-pathspecs", "--icase-pathspecs", "--no-lazy-fetch", "--no-advice")
     private val INTERPRETERS = setOf("python", "python3", "node", "ruby", "perl", "php", "deno", "bun", "osascript", "lua", "rscript", "r", "julia", "swift", "kotlin")
-    private val GIT_EXECUTION_OPTIONS = setOf("--upload-pack", "--receive-pack", "--exec", "--config", "--ext-diff", "--textconv", "--open-files-in-pager")
+    private val GIT_SUBCOMMAND_VALUED = setOf(
+        "--upload-pack", "--receive-pack", "--exec", "--config", "--extcmd", "--tool", "--message", "--file", "--author",
+        "--grep", "--output", "--onto", "--strategy", "--strategy-option", "--branch", "--origin", "--depth", "--filter", "--template",
+    )
+    private val TAR_EXECUTION_OPTIONS = setOf("--to-command", "--use-compress-program", "--info-script", "--new-volume-script", "--rsh-command")
+    private val TAR_VALUED = TAR_EXECUTION_OPTIONS + setOf("--checkpoint-action", "--file", "--directory", "--exclude", "--files-from", "--exclude-from", "--format")
+    private val RSYNC_VALUED = setOf("--rsh", "--rsync-path", "--filter", "--exclude", "--include", "--exclude-from", "--include-from", "--files-from", "--log-file", "--out-format", "--remote-option")
     private val AWK = setOf("awk", "gawk", "mawk", "nawk")
     private val WRAPPERS = setOf("time", "nohup", "builtin", "nice", "exec", "timeout", "env", "command")
     private val DURATION = Regex("[0-9]+(?:\\.[0-9]+)?[smhd]?")
@@ -455,7 +512,7 @@ internal object ShellRisk {
         "setsid", "runuser", "nsenter", "pkexec", "busybox", "toybox", "expect", "tclsh", "wish", "sshpass", "at", "batch",
         "taskset", "numactl", "ionice", "chronic", "daemon", "start-stop-daemon", "open", "xdg-open", "sensible-browser", "!",
         "trap", "fc", "fg", "bg", "mapfile", "readarray", "alias", "unalias", "hash", "enable", "set", "shopt",
-        "export", "declare", "typeset", "local", "tar", "rsync", "socat",
+        "export", "declare", "typeset", "local",
     )
     private val READ_ONLY = setOf(
         "ls", "cat", "head", "tail", "wc", "grep", "egrep", "fgrep", "rg", "tree", "du", "df", "pwd", "echo", "printf", "which",
