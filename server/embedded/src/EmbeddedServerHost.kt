@@ -33,8 +33,6 @@ import kinuvo.protocol.device.*
 import kinuvo.protocol.tool.*
 import kinuvo.protocol.agent.AgentId
 import kotlinx.coroutines.*
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.io.files.Path
@@ -59,21 +57,6 @@ class EmbeddedServerHost(val runtime: ServerRuntime, val token: String, dispatch
             httpGateway(admit, resolve = { gatewayCredential() }, peer = { gatewayPeer() }) { gateway }
         })
 
-    suspend fun connect(): FrameConnection {
-        val requests = Channel<Frame>(1024)
-        val responses = Channel<Frame>(1024)
-        val server = object : FrameConnection {
-            override val incoming = requests.receiveAsFlow()
-            override suspend fun send(frame: Frame) { responses.send(frame) }
-            override suspend fun close() { requests.close(); responses.close() }
-        }
-        val job = scope.launch { runtime.serve(server) }
-        return object : FrameConnection {
-            override val incoming = responses.receiveAsFlow()
-            override suspend fun send(frame: Frame) { requests.send(frame) }
-            override suspend fun close() { requests.close(); job.cancelAndJoin(); responses.close() }
-        }
-    }
     suspend fun close() { runtime.close(); scope.cancel() }
 
     companion object {

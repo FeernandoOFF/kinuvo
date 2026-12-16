@@ -1,7 +1,7 @@
 name: Live server
 
 # Opt-in only: boots the real Server as a separate process (testing/fixture-server) and talks to it over a real
-# WebSocket. Never part of the default pull_request/push suites; see testing/server-testing/test/LiveServerTest.kt
+# HTTP/SSE. Never part of the default pull_request/push suites; see testing/server-testing/test/LiveServerTest.kt
 # and docs/local-testing.md.
 on:
   workflow_dispatch:

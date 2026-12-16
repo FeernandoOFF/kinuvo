@@ -42,7 +42,7 @@ private class NotificationActionsTestFixture {
         override suspend fun handle(request: ScriptRequest) {
             requests += request
             when (request.method) {
-                ConnectionOperations.Connect.name -> respond(request, ConnectionOperations.Connect, ConnectResult("saved-token", "Home", capabilities = ServerCapabilities(serverId), management = true))
+                Bootstrap.name -> respond(request, Bootstrap, bootstrapResult("saved-token", "Home", capabilities = ServerCapabilities(serverId), management = true))
                 DeviceOperations.Presence.name -> respond(request, DeviceOperations.Presence, Unit)
                 ChatOperations.Send.name -> respond(request, ChatOperations.Send, SendResult(SessionId("session"), RunId("run"), "hello"))
                 SessionOperations.Respond.name -> respond(request, SessionOperations.Respond, accept)
@@ -63,8 +63,8 @@ val NotificationActionsTest by testSuite(testConfig = TestConfig.testScope(false
                 with(it.testScope) {
                     remember()
                     assertTrue(actions.perform(reply, NotificationAction.Reply("hello")))
-                    val connect = wire.requests.first { it.method == ConnectionOperations.Connect.name }
-                    val params = ProtocolJson.decodeFromJsonElement(ConnectionOperations.Connect.params, connect.params)
+                    val connect = wire.requests.first { it.method == Bootstrap.name }
+                    val params = ProtocolJson.decodeFromJsonElement(Bootstrap.params, connect.params)
                     assertEquals("saved-token", params.token)
                     assertTrue(wire.toolRegistrations.isEmpty())
                     val send = wire.requests.single { it.method == ChatOperations.Send.name }
@@ -80,7 +80,7 @@ val NotificationActionsTest by testSuite(testConfig = TestConfig.testScope(false
                 with(it.testScope) {
                     servers.remember(Server.Remote("tailcat:notification", transport = RemoteTransport.Tailcat, tailcatLink = "private-link"), "saved-token", "server", "Home")
                     assertTrue(actions.perform(reply, NotificationAction.Reply("hello")))
-                    val params = ProtocolJson.decodeFromJsonElement(ConnectionOperations.Connect.params, wire.requests.first { it.method == ConnectionOperations.Connect.name }.params)
+                    val params = ProtocolJson.decodeFromJsonElement(Bootstrap.params, wire.requests.first { it.method == Bootstrap.name }.params)
                     assertEquals("saved-token", params.token)
                     assertNull(servers.current)
                 }

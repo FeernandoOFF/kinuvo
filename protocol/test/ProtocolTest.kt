@@ -63,13 +63,10 @@ val ProtocolTest by testSuite {
         assertEquals(null, metrics.copy(cachedTokens = null).cachedTokens)
     }
 
-    test("frames and payloads round trip") {
+    test("event payloads round trip") {
         val event = SessionUpdate(AgentId("default"), SessionId("s1"), SessionChange.Item(AgentEvent.InteractionRequested(PendingInteraction.Approval(InteractionId("a1"), ToolCallId("c1"), "shell", "{}", "git status"))))
-        val frame = Frame.Event(SessionOperations.Updates.name, ProtocolJson.encodeToJsonElement(SessionOperations.Updates.payload, event), 7)
-        val text = ProtocolJson.encodeToString(Frame.serializer(), frame)
-        val decoded = ProtocolJson.decodeFromString(Frame.serializer(), text) as Frame.Event
-        assertEquals(event, ProtocolJson.decodeFromJsonElement(SessionOperations.Updates.payload, decoded.payload))
-        assertEquals(7, decoded.seq)
+        assertEquals(event, ProtocolJson.decodeFromJsonElement(SessionOperations.Updates.payload,
+            ProtocolJson.encodeToJsonElement(SessionOperations.Updates.payload, event)))
 
         listOf(
             InteractionAnswer.Approval(ApprovalDecision.Deny("no")),

@@ -281,7 +281,7 @@ class AppViewModel(
             try {
                 connectedCall(ready) { it.rotateToken() }
                 val result = requireNotNull(ready.client.lastConnect)
-                val saved = servers.remember(ready.server, result.token, result.capabilities.serverId, result.serverName)
+                val saved = servers.remember(ready.server, requireNotNull(ready.client.token), result.capabilities.serverId, result.serverName)
                 state.update { it.copy(connection = if (connected?.client === ready.client) Connection.Ready(ready.client, saved) else it.connection,
                     servers = servers.all, notice = "Device credential rotated") }
             } catch (e: CancellationException) { throw e }
@@ -469,7 +469,7 @@ class AppViewModel(
             } else withTimeoutOrNull(ConnectTimeout) { owner.run { client.connect() } } ?: error("Timed out connecting to ${server.label}")
             currentCoroutineContext().ensureActive()
             if (owner.client !== client) throw CancellationException("Server changed")
-            client.lastConnect?.let { result -> active = servers.remember(active, result.token, result.capabilities.serverId, result.serverName) }
+            client.lastConnect?.let { result -> active = servers.remember(active, requireNotNull(client.token), result.capabilities.serverId, result.serverName) }
             if (code != null) servers.acknowledgePairingRequired()
             if (active.key != server.key) accessKey = active.key
             deviceAccess.attach(accessKey, client)
@@ -520,7 +520,7 @@ class AppViewModel(
                 if (it !is ConnectionState.Connected) return@collect
                 client.lastConnect?.let { result ->
                     val current = connected?.server ?: return@let
-                    val remembered = servers.remember(current, result.token, result.capabilities.serverId, result.serverName)
+                    val remembered = servers.remember(current, requireNotNull(client.token), result.capabilities.serverId, result.serverName)
                     state.update { s -> s.copy(connection = Connection.Ready(client, remembered), servers = servers.all, capabilities = result.capabilities, usage = s.usage ?: result.usage) }
                 }
             }

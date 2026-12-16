@@ -16,7 +16,7 @@ Server features, transports and harness behaviour grew inside `server/core`, eac
 **Kernel.** Users and roles, Agents, Devices, secrets, Sessions and their log, the SessionRunner and run inbox, sub-agents, the policy engine, the operation catalog, the plugin host, durable subscriptions, the scheduler, storage and the `Models` service (title generation, workflows, reflection). Everything else is a first-party plugin on the same plugin API as third parties: routines, workflows, board, knowledge, artifacts, voice, browser, reflection, skills, device tools, computer use, model provider implementations and every harness adapter except the built-in one.
 
 **Operation catalog and gateways.** Operations and their types are defined once, code first, as `@Serializable` Kotlin plus a small operation DSL in `protocol`. JSON Schema, OpenAPI, MCP tool definitions and plugin message schemas are generated from it, with a CI check for drift. Gateways map the catalog and contain no hand-written routes:
-- one HTTP gateway: AG-UI runs over SSE, Kinuvo extensions as `CUSTOM` events and `STATE_SNAPSHOT`/`STATE_DELTA`, other operations as request/response. The WebSocket goes; calls from the Server to a Device are SSE events answered by POST;
+- one HTTP gateway: AG-UI runs over SSE, Kinuvo extensions as `CUSTOM` events and `STATE_SNAPSHOT`/`STATE_DELTA`, other operations as request/response. The WebSocket transport is removed (ADR 0053 step 8); calls from the Server to a Device are SSE events answered by POST;
 - MCP, ACP-as-agent and in-process.
 
 The catalog has a major version and capabilities negotiated on connect; changes within a major are additive, and removals are deprecated for one release first.

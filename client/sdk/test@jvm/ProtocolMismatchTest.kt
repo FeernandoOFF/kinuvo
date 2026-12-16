@@ -9,8 +9,7 @@ import io.ktor.http.HttpStatusCode
 import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.WireError
 import kinuvo.protocol.WireErrorCode
-import kinuvo.protocol.connection.ProtocolRange
-import kinuvo.protocol.ProtocolVersion
+import kinuvo.protocol.connection.CatalogVersion
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -48,7 +47,7 @@ val ProtocolMismatchTest by testSuite(testConfig = TestConfig.testScope(false)) 
         } finally { client.dispose(); f.close() }
     }
     test("the mismatch says which side to update") {
-        assertEquals("This Server is too old for this app. Update the Server.", ProtocolMismatchException(ProtocolRange(ProtocolVersion.Minimum - 2, ProtocolVersion.Minimum - 1)).message)
-        assertEquals("This app is too old for this Server. Update the app.", ProtocolMismatchException(ProtocolRange(ProtocolVersion.Current + 1, ProtocolVersion.Current + 2)).message)
+        assertEquals("This Server is too old for this app. Update the Server.", ProtocolMismatchException(CatalogVersion.Current - 1).message)
+        assertEquals("This app is too old for this Server. Update the app.", ProtocolMismatchException(CatalogVersion.Current + 1).message)
     }
 }

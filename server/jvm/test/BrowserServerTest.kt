@@ -114,7 +114,8 @@ val BrowserServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         bootstrap.call(DeviceOperations.Pairing, PairingParams(refresh = true, management = true)).code
                     } finally { bootstrap.close() }
                     client = KinuvoClient(address, "Paired Browser proof", pairingCode = pairingCode)
-                    val pairedToken = client.connect().token
+                    client.connect()
+                    val pairedToken = requireNotNull(client.token)
                     assertTrue(ServerFeature.Browser in client.lastConnect!!.capabilities.features)
                     val agent = client.call(AgentOperations.List, Unit).first()
                     val session = client.call(SessionOperations.Create, AgentRef(agent.id))

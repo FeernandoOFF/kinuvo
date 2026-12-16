@@ -116,7 +116,7 @@ val GatewayScreensTest by testSuite(testConfig = TestConfig.testScope(true)) {
         }
     }
 
-    test("screen acknowledgements a minute are limited as on the WebSocket; spending the budget ends the stream") {
+    test("screen acknowledgements a minute are limited; spending the budget ends the stream") {
         with(testScope) {
             withViewer(ConnectionSecurity(screenAcksPerMinute = 3)) { viewer ->
                 val outbox = viewer.open("a")
@@ -137,7 +137,7 @@ val GatewayScreensTest by testSuite(testConfig = TestConfig.testScope(true)) {
 
     test("refused screen acknowledgements count against the invalid-message budget; spending it ends the stream") {
         with(testScope) {
-            withViewer(ConnectionSecurity(messagesPerMinute = 2)) { viewer ->
+            withViewer(ConnectionSecurity(invalidScreenAcksPerMinute = 2)) { viewer ->
                 val outbox = viewer.open("a")
                 val unknown = ScreenFrameAck("nobody", "epoch", 1)
                 repeat(2) { assertEquals(WireErrorCode.NotFound, (viewer.invoke(ScreenOperations.Ack, unknown, "a") as Outcome.Failed).error.code) }
@@ -151,7 +151,7 @@ val GatewayScreensTest by testSuite(testConfig = TestConfig.testScope(true)) {
 
     test("duplicate and malformed acknowledgements spend the invalid-message budget, which resets each minute") {
         with(testScope) {
-            withViewer(ConnectionSecurity(messagesPerMinute = 2)) { viewer ->
+            withViewer(ConnectionSecurity(invalidScreenAcksPerMinute = 2)) { viewer ->
                 val outbox = viewer.open("a")
                 viewer.watch("a")
                 val first = outbox.frame()

@@ -229,8 +229,8 @@ val DeviceToolsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 var action: kinuvo.client.KinuvoClient? = null
                 try {
                     withTimeout(10_000) {
-                        val connected = client.connect()
-                        val temporary = kinuvo.client.KinuvoClient("http://127.0.0.1:$port", "iPhone", token = connected.token,
+                        client.connect()
+                        val temporary = kinuvo.client.KinuvoClient("http://127.0.0.1:$port", "iPhone", token = requireNotNull(client.token),
                             registerDeviceTools = false, deviceRead = { error("Action connection must not read") })
                         action = temporary
                         temporary.setActive(false)

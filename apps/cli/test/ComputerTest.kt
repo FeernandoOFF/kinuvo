@@ -104,7 +104,7 @@ val ComputerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val connected = assertNotNull(client.lastConnect)
                 assertTrue(connected.management)
                 val device = assertNotNull(connected.deviceId)
-                assertEquals(device, server.auth.deviceOf(connected.token))
+                assertEquals(device, server.auth.deviceOf(requireNotNull(client.token)))
                 assertTrue(client.call(AgentOperations.List, Unit).isNotEmpty())
                 assertNotNull(client.call(DeviceOperations.Pairing, PairingParams(refresh = true, management = true)))
                 assertNull(server.gatewayPort)

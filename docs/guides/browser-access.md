@@ -22,7 +22,7 @@ kinuvo service install --tailscale
 kinuvo pair --manage
 ```
 
-`--tailscale` discovers this machine's full Tailscale DNS name, configures [Tailscale Serve](https://tailscale.com/docs/reference/tailscale-cli/serve), and sets Kinuvo's accepted HTTPS origin. Serve manages the certificate and proxies HTTPS/WebSocket connections to Kinuvo on `127.0.0.1`. The HTTPS address and pairing links remain private to your tailnet. Pairing and Approvals still belong to Kinuvo; Tailscale connectivity does not grant access by itself.
+`--tailscale` discovers this machine's full Tailscale DNS name, configures [Tailscale Serve](https://tailscale.com/docs/reference/tailscale-cli/serve), and sets Kinuvo's accepted HTTPS origin. Serve manages the certificate and proxies HTTPS connections to Kinuvo on `127.0.0.1`. The HTTPS address and pairing links remain private to your tailnet. Pairing and Approvals still belong to Kinuvo; Tailscale connectivity does not grant access by itself.
 
 Open the **Web link** printed by `kinuvo pair` in the browser you want to pair. Use `kinuvo pair --manage` for Server configuration and Approvals, or `kinuvo pair` for ordinary access.
 
@@ -72,7 +72,7 @@ Visit `http://localhost:18787` while the tunnel stays open. Run `kinuvo pair` on
 - **HTTP loads the page but cannot pair:** use `--tailscale`, another HTTPS proxy, or the native app. Loading the web assets is separate from authenticated access.
 - **HTTPS opens but authentication is refused:** the proxy and Kinuvo must agree on the exact origin, including a non-default port. `--tailscale` configures both; for a manual proxy, configure `--public-url`, trusted proxy addresses and `X-Forwarded-Proto: https`.
 - **The browser asks to pair again:** the cookie expired or was discarded, or the Device was revoked or its credential rotated elsewhere. This does not mean the Server lost your Agents or Sessions. Browser sessions created before persistent Device credentials were introduced require one new pairing.
-- **iOS reports "TLS sessions are not supported on Native platform":** update or rebuild the iOS app. Older builds selected a networking engine without native TLS support; the iOS client now uses Apple's networking engine for HTTPS and secure WebSockets.
+- **iOS reports "TLS sessions are not supported on Native platform":** update or rebuild the iOS app. Older builds selected a networking engine without native TLS support; the iOS client now uses Apple's networking engine for HTTPS and streaming responses.
 
 ## Let an Agent browse
 

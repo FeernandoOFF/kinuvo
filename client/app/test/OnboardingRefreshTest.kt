@@ -48,7 +48,7 @@ private class OnboardingRefreshTestFixture {
         val transport = object : ScriptRuntime(f.frames) {
             override suspend fun handle(request: ScriptRequest) {
                 val payload = when (request.method) {
-                    "connect" -> ProtocolJson.encodeToJsonElement(ConnectResult("token", "Server", capabilities = ServerCapabilities("server"), management = true))
+                    "bootstrap" -> ProtocolJson.encodeToJsonElement(bootstrapResult("token", "Server", capabilities = ServerCapabilities("server"), management = true))
                     DeviceOperations.Presence.name -> buildJsonObject {}
                     ProviderOperations.List.name -> ProtocolJson.encodeToJsonElement(f.accounts)
                     ProviderOperations.Models.name -> {

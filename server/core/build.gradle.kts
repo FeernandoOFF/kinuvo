@@ -21,7 +21,6 @@ kotlin {
                 implementation(libs.a2ui.core)
                 implementation(libs.stately.concurrent.collections)
                 implementation(libs.ktor.server.cio)
-                implementation(libs.ktor.server.websockets)
             }
         }
         getByName("jvmAndAndroidMain").dependencies {

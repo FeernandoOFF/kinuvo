@@ -188,43 +188,18 @@ func TestRevokedPhoneIsAnsweredAndNeverProxied(t *testing.T) {
 		return client
 	}
 
-	web := connect("nodekey:revoked")
-	web.SetDeadline(time.Now().Add(5 * time.Second))
-	go io.WriteString(web, "GET /ws HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n")
-	reader := bufio.NewReader(web)
-	resp, err := http.ReadResponse(reader, nil)
-	if err != nil || resp.StatusCode != 101 || resp.Header.Get("Sec-WebSocket-Accept") != "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=" {
-		t.Fatalf("handshake: %v %+v", err, resp)
-	}
-	request := []byte(`{"type":"req","id":"7","method":"connect","params":{}}`)
-	mask := []byte{1, 2, 3, 4}
-	masked := make([]byte, len(request))
-	for i := range request {
-		masked[i] = request[i] ^ mask[i%4]
-	}
-	go web.Write(append(append([]byte{0x81, 0x80 | byte(len(request))}, mask...), masked...))
-	opcode, payload, ok := readServerFrame(reader)
-	if !ok || opcode != 1 {
-		t.Fatalf("frame: %d %v", opcode, ok)
-	}
-	var answer struct {
-		Type, ID string
-		Ok       bool
-		Error    struct{ Code, Message string }
-	}
-	if json.Unmarshal(payload, &answer) != nil || answer.Type != "res" || answer.ID != "7" || answer.Ok || answer.Error.Code != "forbidden" || answer.Error.Message != revokedMessage {
-		t.Fatalf("answer: %s", payload)
-	}
-	if opcode, _, ok = readServerFrame(reader); !ok || opcode != 8 {
-		t.Fatal("not closed after the answer")
-	}
-
 	plain := connect("nodekey:revoked")
 	plain.SetDeadline(time.Now().Add(5 * time.Second))
-	go io.WriteString(plain, "GET /api HTTP/1.1\r\nHost: x\r\n\r\n")
-	if resp, err = http.ReadResponse(bufio.NewReader(plain), nil); err != nil || resp.StatusCode != 401 {
-		t.Fatalf("plain request: %v %+v", err, resp)
+	go io.WriteString(plain, "POST /auth/device HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\n\r\n")
+	resp, err := http.ReadResponse(bufio.NewReader(plain), nil)
+	if err != nil || resp.StatusCode != 401 {
+		t.Fatalf("bootstrap refusal: %v %+v", err, resp)
 	}
+	var answer struct{ Code, Message string }
+	if err := json.NewDecoder(resp.Body).Decode(&answer); err != nil || answer.Code != "unauthenticated" || answer.Message != revokedMessage {
+		t.Fatalf("refusal: %+v %v", answer, err)
+	}
+	resp.Body.Close()
 
 	select {
 	case <-dials:
@@ -313,16 +288,6 @@ func TestRevokingPhoneLetsItsOpenBridgeDeliverTheReply(t *testing.T) {
 	if _, err := client.Read(reply); err != io.EOF {
 		t.Fatalf("expected the old bridge to close after the reply: %v", err)
 	}
-}
-
-func readServerFrame(r io.Reader) (byte, []byte, bool) {
-	var head [2]byte
-	if _, err := io.ReadFull(r, head[:]); err != nil {
-		return 0, nil, false
-	}
-	payload := make([]byte, head[1]&0x7f)
-	_, err := io.ReadFull(r, payload)
-	return head[0] & 0x0f, payload, err == nil
 }
 
 func TestStopIsBoundedAndRetainsLockUntilClosed(t *testing.T) {
@@ -453,18 +418,6 @@ func TestLivePairForwardRevoke(t *testing.T) {
 		t.Fatalf("revoked phone is not refused with a 401: %v %v", resp, err)
 	}
 	resp.Body.Close()
-	ws, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", opened.Port))
-	if err != nil {
-		t.Fatal(err)
-	}
-	ws.SetDeadline(time.Now().Add(40 * time.Second))
-	io.WriteString(ws, "GET /ws HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n")
-	wsReader := bufio.NewReader(ws)
-	upgraded, err := http.ReadResponse(wsReader, nil)
-	if err != nil || upgraded.StatusCode != 101 {
-		t.Fatalf("revoked websocket upgrade: %v %v", upgraded, err)
-	}
-	ws.Close()
 	dispatch("stop", request{Handle: opened.Handle})
 	dispatch("stop", request{Handle: host.Handle})
 	raw, _ := os.ReadFile(filepath.Join(dir, stateFile))

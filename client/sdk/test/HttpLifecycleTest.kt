@@ -23,7 +23,7 @@ import io.ktor.utils.io.writeStringUtf8
 import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.connection.BootstrapResult
 import kinuvo.protocol.connection.BootstrapParams
-import kinuvo.protocol.connection.ConnectParams
+import kinuvo.protocol.connection.BrowserSessionParams
 import kinuvo.protocol.connection.CatalogVersion
 import kinuvo.protocol.connection.ConnectionDescription
 import kinuvo.protocol.capability.ServerCapabilities
@@ -450,7 +450,8 @@ val HttpLifecycleTest by testSuite(testConfig = TestConfig.testScope(true)) {
                 val connecting = async { client.connect() }
                 var body = bodies.receive()
                 body.writeStringUtf8("event: kinuvo:stream\ndata: {\"stream\":\"s\",\"epoch\":\"e\",\"resumed\":false}\n\n")
-                assertEquals("fresh", connecting.await().token)
+                connecting.await()
+                assertEquals("fresh", client.token)
                 client.setViewing(SessionId("session")); runCurrent()
                 val lease = client.acquireConnectionLease()
                 client.setActive(false); runCurrent()
@@ -467,6 +468,31 @@ val HttpLifecycleTest by testSuite(testConfig = TestConfig.testScope(true)) {
                 runCurrent()
                 assertEquals(StreamReset.Background, client.streamOpenings?.value?.reason)
             } finally { client.close(); transport.dispose(); http.close(); runCurrent() }
+        }
+    }
+
+    test("browser bootstrap forwards the requested catalog major and decodes the mismatch") {
+        with(testScope) {
+            val requested = CatalogVersion.Current + 1
+            val http = HttpClient(MockEngine) {
+                engine {
+                    dispatcher = StandardTestDispatcher(testScheduler)
+                    addHandler { request ->
+                        assertEquals("/auth/session", request.url.encodedPath)
+                        val params = ProtocolJson.decodeFromString(BrowserSessionParams.serializer(), request.body.toByteArray().decodeToString())
+                        assertEquals(requested, params.catalogMajor)
+                        respond("""{"code":"protocol_mismatch","message":"Incompatible catalog major","data":${CatalogVersion.Current}}""", HttpStatusCode.Conflict)
+                    }
+                }
+            }
+            val transport = HttpTransport("https://example.test", "", http, browserSession = true)
+            try {
+                val mismatch = assertFailsWith<ProtocolMismatchException> {
+                    transport.bootstrap(BootstrapParams("browser", pairingCode = "pair", catalogMajor = requested))
+                }
+                assertEquals(CatalogVersion.Current, mismatch.server)
+                assertNull(transport.catalog.value)
+            } finally { transport.dispose(); http.close() }
         }
     }
 
@@ -491,7 +517,7 @@ val HttpLifecycleTest by testSuite(testConfig = TestConfig.testScope(true)) {
                         assertEquals(cookie?.let { "${BrowserAuth.Cookie}=$it" }, request.headers[HttpHeaders.Cookie])
                         when (request.url.encodedPath) {
                             "/auth/session" -> {
-                                val params = ProtocolJson.decodeFromString(ConnectParams.serializer(), request.body.toByteArray().decodeToString())
+                                val params = ProtocolJson.decodeFromString(BrowserSessionParams.serializer(), request.body.toByteArray().decodeToString())
                                 assertNull(params.token)
                                 assertEquals(if (paired || paths.size > 1) null else "pair", params.pairingCode)
                                 cookie = cookie ?: "paired"
@@ -524,7 +550,8 @@ val HttpLifecycleTest by testSuite(testConfig = TestConfig.testScope(true)) {
             try {
                 val connecting = async { client.connect() }
                 bodies.receive().writeStringUtf8("event: kinuvo:stream\ndata: {\"stream\":\"s\",\"epoch\":\"e\",\"resumed\":false}\n\n")
-                assertEquals("browser-session", connecting.await().token)
+                connecting.await()
+                assertEquals("browser-session", client.token)
                 assertEquals(listOf("/auth/session", "/catalog", "/events"), paths.take(3))
                 val rotating = async { client.rotateToken() }
                 bodies.receive().writeStringUtf8("event: kinuvo:stream\ndata: {\"stream\":\"new\",\"epoch\":\"e\",\"resumed\":false}\n\n")
@@ -532,7 +559,7 @@ val HttpLifecycleTest by testSuite(testConfig = TestConfig.testScope(true)) {
                 rotating.await()
                 assertEquals(StreamReset.Credential, client.streamOpenings?.value?.reason)
                 assertEquals(listOf("browser-session", "browser-session"), tokens)
-                assertEquals("browser-session", client.lastConnect?.token)
+                assertEquals("browser-session", client.token)
                 assertEquals("rotated", cookie)
                 assertEquals("browser-session", transport.bootstrap(BootstrapParams("Browser", "stale")).token)
             } finally { client.close(); transport.dispose(); http.close(); runCurrent() }

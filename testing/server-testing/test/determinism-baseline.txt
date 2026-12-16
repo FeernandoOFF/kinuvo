@@ -92,7 +92,6 @@ providers/apple/src/AppleProvider.kt#Dispatchers.Main
 providers/apple/test@jvm/FmLanguageModelTest.kt#Dispatchers.IO
 providers/apple/test@jvm/FmLanguageModelTest.kt#delay
 providers/codex/src/CodexClient.kt#Dispatchers.Unconfined
-server/core/test/DeviceRegistrationOrderTest.kt#Dispatchers.Default
 server/core/test/ExecutionCoordinatorTest.kt#Dispatchers.Default
 server/core/test/LiveCallRpcTest.kt#Dispatchers.Default
 server/core/test/QueuedDeliveryTest.kt#delay
@@ -109,8 +108,6 @@ server/jvm/test/ReflectionActivityTest.kt#Dispatchers.Default
 server/jvm/test/ReflectorTest.kt#Dispatchers.Default
 server/jvm/test/ServerClientTest.kt#ServerSocket
 server/jvm/test/ServerLifecycleTest.kt#ServerSocket
-server/jvm/test/ServerSecurityTest.kt#ServerSocket
-server/jvm/test/ServerSecurityTest.kt#delay
 server/jvm/test/SessionSettingsTest.kt#Dispatchers.Default
 server/plugin-api/src@jvmAndAndroid/Process.kt#Dispatchers.IO
 testing/harness-testing/src/Await.kt#Dispatchers.Default

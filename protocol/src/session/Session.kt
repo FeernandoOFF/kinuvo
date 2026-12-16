@@ -343,17 +343,6 @@ enum class InteractionAuthority { @SerialName("kinuvo") Kinuvo, @SerialName("har
 @Serializable
 enum class ToolKind { @SerialName("execute") Execute, @SerialName("edit") Edit, @SerialName("read") Read, @SerialName("fetch") Fetch, @SerialName("other") Other }
 
-/**
- * What a client that didn't advertise `tolerantEntries` gets instead of entry types it may not know: an empty
- * [SessionEntry.Context], which every client ignores, so positions stay the same.
- */
-fun SessionEntry.forLegacyClient(): SessionEntry = when (this) {
-    is SessionEntry.RunStarted, is SessionEntry.RunEnded, is SessionEntry.InteractionResolved, is SessionEntry.Discarded,
-    is SessionEntry.ContextHandoff, is SessionEntry.Unknown -> SessionEntry.Context("", writtenAt)
-    is SessionEntry.Notice -> copy(draft = draft.map { it.forLegacyClient() })
-    else -> this
-}
-
 /** Reads [SessionEntry] types this build doesn't know as [SessionEntry.Unknown] and writes them back; every Json that reads or writes Session entries installs it. */
 val SessionEntryModule = SerializersModule {
     polymorphicDefaultDeserializer(SessionEntry::class) { kind -> kind?.let(::UnknownEntryReader) }

@@ -2,7 +2,6 @@
 
 package kinuvo.app
 
-import kinuvo.protocol.connection.ConnectionOperations
 import kinuvo.client.DirectTransport
 import kinuvo.protocol.runtime.Outcome
 import kinuvo.protocol.runtime.ServerEvent
@@ -11,7 +10,6 @@ import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
 import androidx.lifecycle.ViewModelStore
 import kinuvo.protocol.ProtocolJson
-import kinuvo.protocol.connection.ConnectResult
 import kinuvo.protocol.capability.ServerCapabilities
 import kinuvo.client.KinuvoClient
 import kotlinx.coroutines.channels.Channel
@@ -130,8 +128,8 @@ val WorkflowStateTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val transport = object : ScriptRuntime(frames) {
                         override suspend fun handle(request: ScriptRequest) {
                             val result = when (request.method) {
-                                ConnectionOperations.Connect.name -> ProtocolJson.encodeToJsonElement(ConnectionOperations.Connect.result,
-                                    ConnectResult("token", "Server", capabilities = ServerCapabilities("server"), management = true))
+                                Bootstrap.name -> ProtocolJson.encodeToJsonElement(Bootstrap.result,
+                                    bootstrapResult("token", "Server", capabilities = ServerCapabilities("server"), management = true))
                                 WorkflowOperations.List.name -> ProtocolJson.encodeToJsonElement(WorkflowOperations.List.result, listOf(seed))
                                 WorkflowOperations.Runs.name -> { history = request; return }
                                 WorkflowOperations.Update.name -> ProtocolJson.encodeToJsonElement(WorkflowOperations.Update.result, renamed)

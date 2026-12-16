@@ -2,7 +2,6 @@ package kinuvo.protocol.operation
 
 import de.infix.testBalloon.framework.core.testSuite
 import kinuvo.protocol.ProtocolJson
-import kinuvo.protocol.ProtocolVersion
 import kinuvo.protocol.WireErrorCode
 import kinuvo.protocol.WireErrorReason
 import kinuvo.protocol.board.TaskError
@@ -19,7 +18,6 @@ import kinuvo.protocol.browser.BrowserError
 import kinuvo.protocol.browser.BrowserOperations
 import kinuvo.protocol.computer.ComputerError
 import kinuvo.protocol.computer.ComputerOperations
-import kinuvo.protocol.connection.ConnectionOperations
 import kinuvo.protocol.device.DeviceError
 import kinuvo.protocol.device.DeviceOperations
 import kinuvo.protocol.secret.SecretError
@@ -83,15 +81,8 @@ val CatalogTest by testSuite {
         Catalog.operations.forEach {
             assertTrue(it.capabilities.isNotEmpty() || it == DeviceOperations.Presence, "${it.name} declares no capability")
             assertTrue(it.errors.name.isNotBlank() && it.errors.descriptor.codes.isNotEmpty(), "${it.name} declares no error codes")
-            assertTrue(it.since in 1..ProtocolVersion.Current, "${it.name} since ${it.since}")
+            assertTrue(it.since > 0, "${it.name} since ${it.since}")
         }
-    }
-
-    test("the legacy handshake is runtime-only and absent from the advertised catalog") {
-        assertTrue(ConnectionOperations.Connect !in Catalog.operations)
-        assertEquals("connect", ConnectionOperations.Connect.name)
-        assertEquals(Retry.Never, ConnectionOperations.Connect.retry)
-        assertEquals(emptySet(), ConnectionOperations.Connect.capabilities)
     }
 
     test("every event is declared once, by one family") {
@@ -648,7 +639,7 @@ private data object ProbeError : OperationError {
 
 private object ProbeErrors : ErrorType<ProbeError>(ProbeError::class, "probe", WireErrorCode.NotFound)
 
-private object Probes : OperationFamily<ProbeError>(ProbeErrors, since = ProtocolVersion.Current) {
+private object Probes : OperationFamily<ProbeError>(ProbeErrors, since = 1) {
     val Watch = view("probe.watch", String.serializer(), ListSerializer(String.serializer()), ListSerializer(String.serializer()), Capability.Device)
     val Stream = run("probe.run", String.serializer(), Shape.serializer(), Capability.Device)
     val Read = deviceCall("probe.read", String.serializer(), Boolean.serializer(), Capability.Device)

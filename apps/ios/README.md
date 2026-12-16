@@ -74,7 +74,7 @@ Device-held Live voice links `StreamWebRTC` (about 13 MB on device, roughly 6 MB
 
 In the desktop app, open the Server menu and choose **Pair a phone**. For a headless Server, run `kinuvo pair` on that machine (`kinuvo pair --manage` also grants Server configuration and Approvals). Open the iOS link or enter the advertised address and pairing code in the iOS app. Codes expire after ten minutes and work once.
 
-With `--tailscale`, use the advertised `https://<machine>.<tailnet>.ts.net` address and connect the iPhone to the same tailnet. HTTPS and secure WebSockets use Apple's networking engine. See [browser access](../../docs/browser-access.md) for the Server setup. For direct private-network addresses, use the same Wi-Fi or VPN and allow local-network access when iOS asks. `localhost` on an iPhone refers to the phone, so use the Server machine's address. The simulator can reach a Server on the Mac through `127.0.0.1`.
+With `--tailscale`, use the advertised `https://<machine>.<tailnet>.ts.net` address and connect the iPhone to the same tailnet. HTTPS and streaming responses use Apple's networking engine. See [browser access](../../docs/browser-access.md) for the Server setup. For direct private-network addresses, use the same Wi-Fi or VPN and allow local-network access when iOS asks. `localhost` on an iPhone refers to the phone, so use the Server machine's address. The simulator can reach a Server on the Mac through `127.0.0.1`.
 
 Private-tunnel pairing links (`kinuvo://pair?tailcat=…`) work too: one scan pairs the tunnel and then the Device. The app links `libs/tailcat/prebuilt/KinuvoTailcat.xcframework` (downloaded by the "Fetch native libraries" build phase through `scripts/libs.sh fetch`) (Go, TailPocket) with `-lresolv -framework Security -framework CoreFoundation`; no Swift package is needed, and the first build needs network access to fetch the library. `AppleTailcat.swift` installs the library's entry point into the shared Kotlin bindings at launch. The tunnel stops while the app is suspended and is rebuilt on reconnect. No background mode, entitlement or extra privacy-manifest entry is needed: loopback and outbound UDP/TCP need none. The iPhone Server does not yet accept tunnel connections, because iOS has no network listener.
 
@@ -92,7 +92,7 @@ Check the decryption against RFC 8291's test vector on the Mac:
 mise run exec -- apps/ios/tests/test-push-keys.sh
 ```
 
-To verify HTTPS, the secure WebSocket handshake and incremental SSE, start the dedicated
+To verify HTTPS and incremental SSE, start the dedicated
 [TLS fixture](../../client/sdk/README.md) with a certificate trusted by the simulator, then run:
 
 ```sh

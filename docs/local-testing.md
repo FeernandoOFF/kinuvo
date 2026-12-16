@@ -86,7 +86,7 @@ KINUVO_LIVE_ACP=1 ./gradlew :testing:server-testing:test --tests 'kinuvo.testing
 
 `KINUVO_LIVE_SERVER=1` boots the real Server as a separate process and talks to
 it over real HTTP: pairing, a chat round trip, and persistence across a
-restart. No credentials needed (a scripted model); build the process once, then
+restart. It also checks that the retired socket endpoint returns 404 without upgrading. No credentials needed (a scripted model); build the process once, then
 run the opt-in suite, or use `mise run test:live-server` for both:
 
 ```sh

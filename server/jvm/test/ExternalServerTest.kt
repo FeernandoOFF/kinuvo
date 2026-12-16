@@ -98,7 +98,8 @@ val ExternalServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val port = server.start("127.0.0.1", 0, schedule = false)
                     val first = KinuvoClient("http://127.0.0.1:$port", "manager", pairingCode = server.auth.pairing(false, true)!!.code)
                     client = first
-                    val token = first.connect().token
+                    first.connect()
+                    val token = requireNotNull(first.token)
                     val connection = HarnessConnection("mock", "Mock", ExecutionConnection.Acp(listOf("/usr/bin/env", "python3", script.path)))
                     first.call(ExecutionOperations.SaveConnection, connection)
                     first.call(ExecutionOperations.SaveAgent, AgentRegistration(AgentId("external"), "External", "mock", cwd = dir.path))

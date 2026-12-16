@@ -31,8 +31,6 @@ interface Caller {
     val subscriber: SessionLog.Subscriber
     /** Whether [subscriber] can deliver Session updates; a gateway call that names no stream can't. */
     val subscribes: Boolean get() = true
-    /** Whether this connection reads Session entry types it doesn't know; see [kinuvo.protocol.connection.ConnectParams]. */
-    val tolerantEntries: Boolean get() = true
     val screens: Screens
 
     /** The Surface catalogs this connection renders, for runs it starts. */
