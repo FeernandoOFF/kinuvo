@@ -104,7 +104,7 @@ data class ExecutionProbe(val readiness: ExecutionReadiness, val title: String? 
 @Serializable
 data class SaveRemoteLink(val id: String, val url: String, val token: String)
 @Serializable
-data class ExposureGrant(val id: String, val agentIds: Set<AgentId>)
+data class ExposureGrant(val id: String, val agentIds: Set<AgentId>, val expiresAt: Long? = null)
 /** A secret private-tunnel invite for a link code: [invite] is the bare text, [link] the `kinuvo://link` form of it. [expiresAt] is ISO-8601. */
 @Serializable
 data class ExposureInvite(val invite: String, val link: String, val expiresAt: String) {

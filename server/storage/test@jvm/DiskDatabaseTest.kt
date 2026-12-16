@@ -80,6 +80,33 @@ val DiskDatabaseTest by testSuite(testConfig = TestConfig.testScope(false)) {
         }
     }
 
+    test("execution grants and Session ownership survive reopening") {
+        val directory = Files.createTempDirectory("kinuvo-grant-database")
+        try {
+            val file = directory.resolve(KinuvoDatabase.FILE_NAME).toString()
+            val agent = AgentId("a")
+            val session = SessionId("s")
+            KinuvoDatabase.open(file, Dispatchers.IO).use { database ->
+                database.executionGrants.grant(ExecutionGrantRecord("identity", "friend", "hash", setOf(agent), 100, "phone"))
+                database.transaction {
+                    database.sessions.create(agent, session, listOf(SessionEntry.Started("", writtenAt = 1)))
+                    database.executionGrants.claim("hash", agent, session, 1)
+                }
+            }
+            KinuvoDatabase.open(file, Dispatchers.IO).use { database ->
+                val grant = database.executionGrants.all().single()
+                assertEquals("identity", grant.identity)
+                assertEquals("phone", grant.phone)
+                assertEquals(100L, grant.expiresAt)
+                assertTrue(database.executionGrants.owns("hash", agent, session, 99))
+                assertEquals(false, database.executionGrants.owns("hash", agent, session, 100))
+                assertTrue(database.sessions.summary(session) != null)
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
     test("receipt cleanup uses expiry and per Session indexes") {
         KinuvoDatabase.inMemory(Dispatchers.IO).use { database ->
             suspend fun plan(sql: String) = database.room.useReaderConnection { connection ->

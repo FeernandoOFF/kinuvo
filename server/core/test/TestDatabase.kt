@@ -1,5 +1,7 @@
 package kinuvo.server
 
+import kinuvo.server.execution.RemoteLinks
+import kinuvo.server.execution.RemoteSecrets
 import kinuvo.server.execution.ExecutionRecoveryStore
 import kinuvo.server.execution.InboxJournal
 import kinuvo.server.execution.RoomExecutionRecoveryStore
@@ -17,3 +19,10 @@ internal suspend fun testInboxJournal(): InboxJournal = RoomInboxJournal(inMemor
 
 /** A fresh in-memory recovery store, for a ServerRuntime a test builds without exercising persistence. */
 internal suspend fun testExecutionRecovery(): ExecutionRecoveryStore = RoomExecutionRecoveryStore(inMemoryDatabase(Path("unused")))
+
+internal suspend fun testRemoteLinks(
+    initial: RemoteSecrets = RemoteSecrets(),
+    persist: (RemoteSecrets) -> Unit = {},
+    now: () -> Long = { 0L },
+    database: KinuvoDatabase? = null,
+) = RemoteLinks(now, initial, persist).also { it.load(database ?: inMemoryDatabase(Path("unused"))) }

@@ -299,7 +299,7 @@ private class WireErrorsTestFixture {
             override fun toolDevices() = devices
             override suspend fun setTools(token: String, tools: Set<DeviceToolKind>) = "device"
         }
-        val links = RemoteLinks()
+        val links = testRemoteLinks()
         val token = if (link) links.grant(ExposureGrant("peer", setOf(AgentId("test")))) else "token"
         val runtime = ServerRuntime(fixture.runtime(), auth, routes, remoteLinks = links, executionStorage = testExecutionRecovery(), inboxJournal = testInboxJournal())
         try {

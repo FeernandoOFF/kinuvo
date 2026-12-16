@@ -16,6 +16,7 @@ import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
 import kinuvo.protocol.agent.AgentRef
+import kinuvo.protocol.session.SessionId
 import kinuvo.protocol.session.SessionOperations
 import kinuvo.protocol.session.SessionListParams
 import kinuvo.protocol.session.SubscribeParams
@@ -35,6 +36,7 @@ import kinuvo.protocol.runtime.Attachment
 import kinuvo.protocol.runtime.StreamEvents
 import kinuvo.protocol.runtime.Credential
 import kinuvo.protocol.runtime.OperationRuntime
+import kinuvo.server.ConnectionSecurity
 import kinuvo.sources.Sources
 import kinuvo.sources.clockOf
 import kinuvo.sources.system
@@ -245,17 +247,37 @@ val GatewayBootstrapTest by testSuite(testConfig = TestConfig.testScope(false)) 
         }
     }
 
-    test("replacing an Execution grant closes its old stream and refuses its old token") {
+    test("rotating an Execution grant closes its old stream and preserves ownership") {
         gateway {
             val grant = ExposureGrant("friend", setOf(Default))
             val token = server.runtime.remoteLinks.grant(grant)
             val stream = stream(token, SessionOperations.SessionChanged.name)
             stream.opened()
-            val replacement = server.runtime.remoteLinks.grant(grant)
+            val identity = server.runtime.remoteLinks.grant("friend")!!.identity
+            val session = SessionId("owned")
+            server.runtime.remoteLinks.claim(token, Default, session)
+            val replacement = server.runtime.remoteLinks.rotate("friend")
+            assertEquals(identity, server.runtime.remoteLinks.grant("friend")!!.identity)
+            assertTrue(server.runtime.remoteLinks.owns(replacement, Default, session))
             assertEquals(WireErrorCode.Unauthenticated, ProtocolJson.decodeFromString(WireError.serializer(), stream.next(StreamEvents.Closed).data).code)
             assertEquals(HttpStatusCode.Unauthorized, catalog(token).status)
             assertEquals(HttpStatusCode.OK, catalog(replacement).status)
             stream.job.cancelAndJoin()
         }
     }
+
+    test("an expired Execution grant closes its stream and cannot bootstrap or read the catalog") {
+        val time = AtomicLong(TEST_EPOCH_MILLIS)
+        gateway(start = { TestServer.start(sources = Sources.system().copy(clock = clockOf(time::get)), security = ConnectionSecurity(validationIntervalMillis = 100)) }) {
+            val token = server.runtime.remoteLinks.grant(ExposureGrant("friend", setOf(Default), time.get() + 1_000))
+            val stream = stream(token, SessionOperations.SessionChanged.name)
+            stream.opened()
+            time.addAndGet(1_000)
+            assertEquals(WireErrorCode.Unauthenticated, ProtocolJson.decodeFromString(WireError.serializer(), stream.next(StreamEvents.Closed).data).code)
+            assertEquals(HttpStatusCode.Unauthorized, bootstrap(BootstrapParams("linked"), token).status)
+            assertEquals(HttpStatusCode.Unauthorized, catalog(token).status)
+            stream.job.cancelAndJoin()
+        }
+    }
+
 }

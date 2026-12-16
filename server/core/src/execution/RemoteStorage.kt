@@ -14,10 +14,10 @@ import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.jsonArray
 import kotlinx.io.files.Path
 
-fun remoteLinks(home: Path): RemoteLinks {
+fun remoteLinks(home: Path, now: () -> Long): RemoteLinks {
     val file = Path(home, "execution-links-private.json")
     val initial = file.readTextOrNull()?.let { ProtocolJson.decodeFromString(RemoteSecrets.serializer(), it) } ?: RemoteSecrets()
-    return RemoteLinks(initial) { writeAtomically(file, ProtocolJson.encodeToString(RemoteSecrets.serializer(), it), private = true) }
+    return RemoteLinks(now, initial) { writeAtomically(file, ProtocolJson.encodeToString(RemoteSecrets.serializer(), it), private = true) }
 }
 
 class ExecutionStorage(private val home: Path) {

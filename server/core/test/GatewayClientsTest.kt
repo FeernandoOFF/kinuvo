@@ -110,7 +110,7 @@ internal class RecordingHost(private val watchingGate: CompletableDeferred<Unit>
 val GatewayClientsTest by testSuite {
     for (linked in listOf(false, true)) test("${if (linked) "grant" else "Device"} revocation during credential-change subscription is not missed", testConfig = TestConfig.testScope(true)) {
         with(testScope) {
-            val links = RemoteLinks()
+            val links = testRemoteLinks()
             val credential = if (linked) Credential(links.grant(ExposureGrant("friend", setOf(AgentId("a"))))) else phone
             var revoked = false
             val auth = object : PeerRegistry by RecordingHost().auth {
@@ -145,7 +145,7 @@ val GatewayClientsTest by testSuite {
     }
 
     test("grant invalidation keeps live linked instances and drops revoked ones") {
-        val links = RemoteLinks()
+        val links = testRemoteLinks()
         val token = links.grant(ExposureGrant("friend", setOf(AgentId("a"))))
         val credential = Credential(token)
         val host = RecordingHost().also { host -> host.resolve = { c -> links.exposure(c.value)?.let { setOf(Capability.Link) } } }

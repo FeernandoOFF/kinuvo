@@ -27,6 +27,7 @@ import kinuvo.server.execution.ExecutionRegistry
 import kinuvo.server.execution.RoomInboxJournal
 import kinuvo.server.execution.RoomExecutionRecoveryStore
 import kinuvo.server.execution.ExecutionRecoveryStore
+import kinuvo.server.ConnectionSecurity
 import kinuvo.server.storage.KinuvoDatabase
 import java.util.concurrent.ConcurrentHashMap
 import kinuvo.server.execution.RemoteLinks
@@ -180,6 +181,7 @@ class TestServer private constructor(
             recovery: (ExecutionRecoveryStore) -> ExecutionRecoveryStore = { it },
             sources: Sources = Sources.system(),
             diskDatabase: Boolean = false,
+            security: ConnectionSecurity = ConnectionSecurity(),
         ): TestServer {
             val temporary = TemporaryDirectories()
             val directory = home ?: Path(temporary.create("kinuvo-test-server").toString())
@@ -198,8 +200,8 @@ class TestServer private constructor(
             try {
                 Scenario(harness, directory, registry, recoveryStore).scenario()
                 val auth = DeviceAuth { dependencies.sources.clock.now() }
-                val links = RemoteLinks()
-                val runtime = ServerRuntime(harness, auth, serverRoutes(), "Test Server", remoteLinks = links, remoteHarness = { RemoteExecutionFactory(links::link, harness.serverId, it) }, executionRegistry = registry, executionStorage = recoveryStore, inboxJournal = RoomInboxJournal(requireNotNull(database)),
+                val links = RemoteLinks({ sources.clock.now().toEpochMilliseconds() })
+                val runtime = ServerRuntime(harness, auth, serverRoutes(), "Test Server", security = security, remoteLinks = links, remoteHarness = { RemoteExecutionFactory(links::link, harness.serverId, it) }, executionRegistry = registry, executionStorage = recoveryStore, inboxJournal = RoomInboxJournal(requireNotNull(database)),
                     executionFactory = executionFactory?.invoke(harness) ?: harnesses.takeIf { it.isNotEmpty() }?.let(::FakeHarnesses))
                 runtime.start(schedule = schedule)
                 withContext(sources.dispatchers.default) {

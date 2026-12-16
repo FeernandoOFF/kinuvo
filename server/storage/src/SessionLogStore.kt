@@ -101,6 +101,7 @@ class SessionLogStore internal constructor(private val room: KinuvoRoomDatabase)
         room.inboxRecord().delete(sessionId.value)
         room.executionBinding().delete(sessionId.value)
         room.submissionReceipt().delete(sessionId.value)
+        room.executionGrant().deleteSession(sessionId.value)
     }
 
     /** Drops the payloads of entries discarded before [before], keeping their position, type and identity; returns how many. */

@@ -21,6 +21,7 @@ class KinuvoDatabase internal constructor(internal val room: KinuvoRoomDatabase,
     val executionBindings = ExecutionBindingStore(room)
     val ownership = OwnershipStore(room)
     val submissions = SubmissionReceiptStore(room)
+    val executionGrants = ExecutionGrantStore(room)
 
     suspend fun <T> transaction(block: suspend () -> T): T = room.useWriterConnection { it.immediateTransaction { block() } }
 
@@ -79,8 +80,8 @@ private fun RoomDatabase.Builder<KinuvoRoomDatabase>.configure(queryContext: Cor
 internal expect fun roomBuilder(file: String?): RoomDatabase.Builder<KinuvoRoomDatabase>
 
 @Database(
-    entities = [SessionLogRow::class, SessionSummaryRow::class, ImportReceiptRow::class, InboxRecordRow::class, ExecutionBindingEntity::class, UserRow::class, DeviceRow::class, TokenRow::class, SubmissionReceiptRow::class], version = 6,
-    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5)],
+    entities = [SessionLogRow::class, SessionSummaryRow::class, ImportReceiptRow::class, InboxRecordRow::class, ExecutionBindingEntity::class, UserRow::class, DeviceRow::class, TokenRow::class, SubmissionReceiptRow::class, ExecutionGrantRow::class, ExecutionGrantSessionRow::class], version = 7,
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5), AutoMigration(from = 6, to = 7)],
 )
 @ConstructedBy(KinuvoRoomDatabaseConstructor::class)
 internal abstract class KinuvoRoomDatabase : RoomDatabase() {
@@ -93,6 +94,7 @@ internal abstract class KinuvoRoomDatabase : RoomDatabase() {
     abstract fun devices(): DeviceDao
     abstract fun tokens(): TokenDao
     abstract fun submissionReceipt(): SubmissionReceiptDao
+    abstract fun executionGrant(): ExecutionGrantDao
 }
 
 @Suppress("KotlinNoActualForExpect")
