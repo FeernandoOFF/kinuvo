@@ -67,10 +67,11 @@ class RemoteLinks(private val now: () -> Long, initial: RemoteSecrets = RemoteSe
     private suspend fun <T> command(block: suspend (ExecutionGrantStore) -> T): T = commands.withMutex {
         val storage = checkNotNull(store) { "Execution grants have not been loaded" }
         withContext(NonCancellable) {
-            val result = block(storage)
-            grants = storage.all()
+            val result = runCatching { block(storage) }
+            val refreshed = runCatching { storage.all() }
+            grants = refreshed.getOrElse { if (result.isSuccess) emptyList() else grants }
             changes.tryEmit(Unit)
-            result
+            result.getOrThrow().also { refreshed.getOrThrow() }
         }
     }
 
