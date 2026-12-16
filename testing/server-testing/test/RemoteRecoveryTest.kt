@@ -62,7 +62,7 @@ private class RecoveringSource : Remote, Remote.Connection {
 }
 
 val RemoteRecoveryTest by testSuite(testConfig = TestConfig.testScope(true)) {
-    for (mode in listOf("crash", "loss", "receipt", "receipt-unconfirmed", "close", "resume-close", "receipt-close")) {
+    for (mode in listOf("crash", "loss", "receipt", "receipt-unconfirmed", "close", "resume-close", "receipt-close", "continuation-close")) {
         val beforeReceipt = mode.startsWith("receipt")
         val unconfirmed = mode == "receipt-unconfirmed"
         val closing = mode.endsWith("close")
@@ -72,6 +72,7 @@ val RemoteRecoveryTest by testSuite(testConfig = TestConfig.testScope(true)) {
             "close" -> "explicitly closing a pending Remote run seals its output and terminal"
             "resume-close" -> "loss then resume and fresh text survive immediate close and restart once"
             "receipt-close" -> "receipt release then immediate close preserves streamed text after restart once"
+            "continuation-close" -> "a message continued across interrupted runs survives close and restart once"
             else -> "$mode during a Remote run resumes to the source terminal without a local interrupted terminal"
         }) {
             with(testScope) {
@@ -85,7 +86,11 @@ val RemoteRecoveryTest by testSuite(testConfig = TestConfig.testScope(true)) {
                     val log = SessionLog(store, clock = testClock)
                     val streamed = StringBuilder()
                     log.onEvent { _, _, event -> if (event is AgentEvent.TextMessageContent) streamed.append(event.delta) }
-                    val recovery = RoomExecutionRecoveryStore(database)
+                    val durable = RoomExecutionRecoveryStore(database)
+                    var saves = 0
+                    val recovery = object : ExecutionRecoveryStore by durable {
+                        override suspend fun save(record: ExecutionRecovery) { saves++; durable.save(record) }
+                    }
                     val registry = ExecutionRegistry().apply {
                         save(HarnessConnection("remote", "Remote", ExecutionConnection.Remote("link")))
                         register(AgentRegistration(agent, "Agent", "remote", remoteAgentId = "source-agent"))
@@ -94,6 +99,7 @@ val RemoteRecoveryTest by testSuite(testConfig = TestConfig.testScope(true)) {
                     val first = ExecutionCoordinator(registry, RemoteExecutionFactory(source, viewEnabled = true), scope, log, recovery)
                     val sent = first.send(SendParams(agent, null, "hello", submissionId = "admission"))
                     source.snapshot(); runCurrent()
+                    val beforeOutput = saves
                     val run = listOf(
                         SessionChange.Run(AgUiEvent.RunStarted("source", "remote"), "remote", 0),
                         SessionChange.Run(AgUiEvent.TextMessageContent("answer", "hello"), "remote", 1),
@@ -101,6 +107,14 @@ val RemoteRecoveryTest by testSuite(testConfig = TestConfig.testScope(true)) {
                     run.forEach(source::delta)
                     if (!closing && !unconfirmed) source.delta(SessionChange.Entry(0, SessionEntry.AssistantMessage("hello", "answer"), "remote"))
                     runCurrent()
+                    if (mode == "continuation-close") {
+                        assertEquals(beforeOutput, saves)
+                        source.delta(SessionChange.Run(AgUiEvent.RunFinished("source", "remote"), "remote", 2))
+                        source.delta(SessionChange.Run(AgUiEvent.RunStarted("source", "remote~1"), "remote~1", 0))
+                        source.delta(SessionChange.Run(AgUiEvent.TextMessageContent("answer", " world"), "remote~1", 1))
+                        runCurrent()
+                        assertEquals(beforeOutput, saves)
+                    }
                     if (mode == "resume-close") {
                         advanceTimeBy(250); runCurrent()
                         assertEquals("hello", (recovery.load().single().draft.single() as SessionEntry.AssistantMessage).text)
@@ -117,7 +131,7 @@ val RemoteRecoveryTest by testSuite(testConfig = TestConfig.testScope(true)) {
                         source.sendGate!!.complete(Unit); runCurrent()
                     }
                     if (closing) {
-                        val text = if (mode == "resume-close") "hello world" else "hello"
+                        val text = if (mode in setOf("resume-close", "continuation-close")) "hello world" else "hello"
                         assertEquals(text, streamed.toString())
                         assertEquals(text, (recovery.load().single().draft.single() as SessionEntry.AssistantMessage).text)
                         first.closeExecution(sent.sessionId); runCurrent()

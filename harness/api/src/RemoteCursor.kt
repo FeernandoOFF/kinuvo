@@ -27,9 +27,23 @@ data class RemoteCursor(
         runs.filterKeys { run != null && (it == run || it.startsWith("$run~")) }
     }
 
+    fun draftFor(submission: String): List<SessionEntry> {
+        val entries = linkedMapOf<SessionEntryIdentity?, SessionEntry>()
+        for (entry in runsFor(submission).values.flatMap { it.live.entries }) {
+            val key = entry.identity()
+            val previous = entries[key]
+            entries[key] = when {
+                previous is SessionEntry.AssistantMessage && entry is SessionEntry.AssistantMessage -> previous.copy(text = previous.text + entry.text)
+                previous is SessionEntry.Reasoning && entry is SessionEntry.Reasoning -> previous.copy(text = previous.text + entry.text)
+                else -> entry
+            }
+        }
+        return entries.values.toList()
+    }
+
     /** The released, unconfirmed output, saved by the host in the same transaction as this cursor. */
     val draft: List<SessionEntry>
-        get() = submissions.filterValues { !it.terminal }.keys.flatMap { runsFor(it).values.flatMap { run -> run.live.entries } }.distinctBy { it.identity() }
+        get() = submissions.filterValues { !it.terminal }.keys.flatMap(::draftFor)
 }
 
 @Serializable

@@ -281,7 +281,9 @@ class ExecutionCoordinator(
                 // Remote's cursor already checkpointed this output; publishing its delta must not apply it twice.
                 if (r.remoteCursor != null) projection = projection.copy(entries = r.draft)
                 r = r.copy(draft = projection.entries, lost = projection.executionPhase == ExecutionPhase.Lost)
-                if (r.remoteCursor != null || event !is AgentEvent.TextMessageContent && event !is AgentEvent.ThinkingContent && event !is AgentEvent.ExecutionEntryChanged || written.elapsedNow().inWholeMilliseconds >= 250) {
+                if (r.remoteCursor != null) {
+                    if (event is AgentEvent.ExecutionPhaseChanged) { draftFlush?.cancel(); persist() }
+                } else if (event !is AgentEvent.TextMessageContent && event !is AgentEvent.ThinkingContent && event !is AgentEvent.ExecutionEntryChanged || written.elapsedNow().inWholeMilliseconds >= 250) {
                     draftFlush?.cancel(); persist()
                 } else if (draftFlush?.isActive != true) draftFlush = scope.launch {
                     delay(250)

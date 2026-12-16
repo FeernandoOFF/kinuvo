@@ -168,7 +168,7 @@ internal class RemoteReducer(private val cursor: RemoteCursor) {
                 "Failed" -> RunEndOutcome.Failed(receipt.reason ?: "Remote submission failed")
                 else -> run?.terminal?.outcome
             }
-            val draft = if (outcome != null) runs.values.flatMap { it.live.entries }.distinctBy { it.identity() } else emptyList()
+            val draft = if (outcome != null) next.draftFor(submission) else emptyList()
             val confirmed = next.runs.values.flatMap { it.confirmed }.toSet() + draft.mapNotNull { it.identity() }
             runs.values.flatMap { it.output }.filterNot { it.identity() in confirmed }.forEach { events += HarnessEvent.Output(state.localRunId, it) }
             if (outcome != null) {

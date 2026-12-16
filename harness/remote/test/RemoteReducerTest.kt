@@ -153,6 +153,26 @@ val RemoteReducerTest by testSuite {
         assertEquals(1, f.events.filterIsInstance<HarnessEvent.Output>().size)
         assertEquals(RunEndOutcome.Completed, f.events.filterIsInstance<HarnessEvent.TurnTerminal>().single().outcome)
     }
+    test("continuation fragments accumulate by identity in the draft and terminal Notice") {
+        val f = ReducerFixture(); f.admit(); f.receipt(); f.start()
+        f.event(1, AgUiEvent.TextMessageContent("answer", "hello"))
+        f.event(2, AgUiEvent.ReasoningMessageContent("thought", "think"))
+        f.event(3, AgUiEvent.RunFinished("source", "remote"))
+        f.restart()
+        f.event(0, AgUiEvent.RunStarted("source", "remote~1"), "remote~1")
+        f.event(1, AgUiEvent.TextMessageContent("answer", " world"), "remote~1")
+        f.event(2, AgUiEvent.ReasoningMessageContent("thought", " more"), "remote~1")
+        val draft = listOf(SessionEntry.AssistantMessage("hello world", "remote:source:answer"),
+            SessionEntry.Reasoning("think more", messageId = "remote:source:thought"))
+        assertEquals(draft, f.cursor.draft)
+        f.end()
+        val notice = f.commits.flatMap { it.entries }.filterIsInstance<SessionEntry.Notice>().single()
+        assertEquals(draft, notice.draft)
+        assertTrue(f.cursor.draft.isEmpty())
+        f.restart(); f.receipt(); f.reset()
+        assertEquals(1, f.commits.flatMap { it.entries }.filterIsInstance<SessionEntry.Notice>().size)
+        assertEquals(1, f.events.filterIsInstance<HarnessEvent.TurnTerminal>().size)
+    }
     test("a reset run buffer cannot recreate output already confirmed during catch up") {
         val f = ReducerFixture(); f.admit(); f.receipt()
         f.entry(SessionEntry.AssistantMessage("saved", "answer"))
