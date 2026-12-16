@@ -371,7 +371,10 @@ internal object ShellRisk {
             "send-email" -> mapOf("--to" to true, "--cc" to true, "--bcc" to true)
             else -> emptyMap()
         }
-        fun has(vararg names: String) = options.any { (option, value) ->
+        // Every long word before `--` is also read as an option, so a value-arity mistake can't hide one.
+        val longs = rest.takeWhile { it != "--" }.filter { it.startsWith("--") && it.length > 2 }
+            .map { it.substringBefore('=') to (if ('=' in it) it.substringAfter('=') else null) }
+        fun has(vararg names: String) = (options + longs).any { (option, value) ->
             val exact = complete[option]
             names.any { option == it || (exact == null || !exact && value != null) && option.startsWith("--") && option.length > 2 && it.startsWith(option) }
         }
@@ -523,7 +526,7 @@ internal object ShellRisk {
         mapOf(
             "clone" to setOf("--upload-pack", "--config", "--branch", "--origin", "--depth", "--filter", "--template", "--reference", "--separate-git-dir", "--jobs"),
             "fetch" to setOf("--upload-pack", "--depth", "--filter", "--jobs"),
-            "pull" to setOf("--upload-pack", "--depth", "--filter", "--jobs", "--strategy", "--strategy-option"),
+            "pull" to setOf("--upload-pack", "--depth", "--filter", "--strategy", "--strategy-option"),
             "ls-remote" to setOf("--upload-pack", "--exec", "--sort", "--server-option"),
             "push" to setOf("--receive-pack", "--exec", "--repo", "--push-option"),
             "rebase" to setOf("--exec", "--onto", "--strategy", "--strategy-option"),

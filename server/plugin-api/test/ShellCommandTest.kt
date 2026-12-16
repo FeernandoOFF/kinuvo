@@ -52,8 +52,8 @@ val ShellCommandTest by testSuite(testConfig = TestConfig.testScope(false)) {
             with(it) {
                 for (line in listOf(
                     "git switch -c topic", "git log -Stext", "git log -Gtext", "git commit -m x",
-                    "git log -S--exec", "git log -G--textconv", "git log --grep --textconv",
-                    "git rebase --onto --exec main", "git rebase -Sx main", "git clone -btopic host:repo",
+                    "git log -S--exec", "git log -G--textconv",
+                    "git rebase -Sx main", "git clone -btopic host:repo",
                     "git -C -config switch -c topic", "git --git-dir --exec-path log -Stext",
                     "git log -- --textconv", "git rebase -- --exec", "git clone -- -c", "git -- switch -c topic",
                     "git diff -Oindex", "git log --format=!literal",
@@ -61,8 +61,6 @@ val ShellCommandTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     "git submodule add --branch foreach host:repo", "git submodule -- foreach",
                     "git push -u origin topic", "git fetch -u origin", "git branch -u origin/main",
                     "git push -uv origin topic", "git fetch -uv origin", "git ls-remote -u origin",
-                    "git fetch -o --upload-pack origin", "git push -o --exec origin topic",
-                    "git ls-remote -o --exec origin", "git pull -o --upload-pack origin",
                     "git diff --text", "git log --text", "git archive --format=tar HEAD",
                     "git blame --text -L 1,1 HEAD -- AGENTS.md", "git send-email --to=reviewer@example.com --cc=team@example.com a.patch",
                     "git send-email --to reviewer@example.com --bcc me@example.com a.patch", "git send-email --smtp-server=smtp.example.com a.patch",
@@ -84,6 +82,10 @@ val ShellCommandTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     "git send-email --sendmail-cmd=script a.patch", "git send-email --smtp-server=/bin/script a.patch",
                     "git send-email --smtp-server /bin/script a.patch", "git send-email --smtp-serv=/bin/script a.patch",
                     "git show --cc --textconv HEAD:README.md", "git log --cc --ext-diff",
+                    "git log --grep --textconv", "git rebase --onto --exec main",
+                    "git fetch -o --upload-pack origin", "git push -o --exec origin topic",
+                    "git ls-remote -o --exec origin", "git pull -o --upload-pack origin",
+                    "git pull --jobs --upload-pack=/usr/bin/true --jobs=1 .", "git fetch --server-option --jobs --upload-pack=/usr/bin/true .",
                     "git ls-remote --branch --upload-pack=/usr/bin/true .", "git push --branch --exec=script origin",
                     "git fetch --branch --upload-pack=script origin",
                 )) assertFalse(ShellCommand.parse(line).assess(roots).actions.single().checked, line)
