@@ -85,6 +85,7 @@ val ShellCommandTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     "git log --grep --textconv", "git rebase --onto --exec main",
                     "git log -- --textconv", "git rebase -- --exec", "git clone -- -c", "git submodule -- foreach",
                     "git fetch --server-option -- --upload-pack=/usr/bin/true .", "git clone --server-option -- -ccore.sshCommand=x repo",
+                    "git clone --branch -- -ccore.sshCommand=x repo", "git clone --origin -- -uscript repo",
                     "git fetch -o --upload-pack origin", "git push -o --exec origin topic",
                     "git ls-remote -o --exec origin", "git pull -o --upload-pack origin",
                     "git pull --jobs --upload-pack=/usr/bin/true --jobs=1 .", "git fetch --server-option --jobs --upload-pack=/usr/bin/true .",
