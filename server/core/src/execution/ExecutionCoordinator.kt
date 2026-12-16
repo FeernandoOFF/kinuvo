@@ -140,11 +140,14 @@ class ExecutionCoordinator(
                 val output = if (r.checkpoint.isNotEmpty()) r.checkpoint
                     else if (r.draft.isNotEmpty() && r.pendingRemoteRuns.isEmpty()) listOf(interrupted(r)) else emptyList()
                 if (output.isNotEmpty()) r = r.copy(checkpoint = emptyList(), draft = emptyList())
-                val terminals = log.interruptedRuns(r.agentId, r.sessionId, log.entries(r.agentId, r.sessionId) + entries + output, excludeRuns = r.pendingRemoteRuns)
-                try { save(r, entries + output + terminals) }
-                catch (_: SessionCommitConflict) {
-                    val notice = SessionEntry.Notice("conflict:${r.generation}", "commit_conflict", "Execution output conflicts with saved history.", saved.checkpoint)
-                    save(r, entries + notice + terminals)
+                suspend fun commit(output: List<SessionEntry>) {
+                    val terminals = log.interruptedRuns(r.agentId, r.sessionId, log.entries(r.agentId, r.sessionId) + entries + output, excludeRuns = r.pendingRemoteRuns)
+                    save(r, entries + output + terminals)
+                }
+                try { commit(output) }
+                catch (e: SessionCommitConflict) {
+                    if (saved.checkpoint.isEmpty()) throw e
+                    commit(listOf(SessionEntry.Notice("conflict:${r.generation}", "commit_conflict", "Execution output conflicts with saved history.", saved.checkpoint)))
                 }
                 log.publish(r.agentId, r.sessionId, AgentEvent.ExecutionPhaseChanged(ExecutionPhase.Lost))
             } catch (e: CancellationException) { throw e }

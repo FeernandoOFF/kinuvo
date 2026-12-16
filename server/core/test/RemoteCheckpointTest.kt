@@ -12,6 +12,7 @@ import kinuvo.protocol.session.*
 import kinuvo.server.execution.*
 import kinuvo.testing.fixedSources
 import kinuvo.testing.testClock
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runCurrent
@@ -99,6 +100,76 @@ val RemoteCheckpointTest by testSuite(testConfig = TestConfig.testScope(true)) {
                 coordinator.join(admitted.sessionId)
                 assertEquals(1, log.entries(agent, admitted.sessionId).filterIsInstance<SessionEntry.RunEnded>().size)
                 assertEquals(cursor, durable.load().single().remoteCursor)
+            } finally { database.close() }
+        }
+    }
+
+    for (afterCommit in listOf(false, true)) test("recovery sealing survives a crash ${if (afterCommit) "after commit" else "after the Notice write"} with one outcome") {
+        with(testScope) {
+            val database = inMemoryDatabase(Path("unused"))
+            try {
+                val home = TestHome(fixedSources(), database)
+                val log = SessionLog(home.store, clock = testClock)
+                val agent = home.agent.id
+                val id = log.createSession(agent, "").id
+                val durable = RoomExecutionRecoveryStore(database)
+                val draft = listOf(SessionEntry.AssistantMessage("partial", "answer"))
+                val config = HarnessConnection("acp", "ACP", ExecutionConnection.Acp(listOf("mock")))
+                val registration = AgentRegistration(agent, "Agent", "acp")
+                durable.save(ExecutionRecovery(agent, id, config, registration, "generation", draft = draft))
+                log.appendAll(agent, id, listOf(SessionEntry.RunStarted("run", "user", "acp")))
+                var crash = true
+                val recovery = object : ExecutionRecoveryStore by durable {
+                    override suspend fun commitRemote(record: ExecutionRecovery, write: suspend () -> Unit) {
+                        durable.commitRemote(record) {
+                            write()
+                            if (crash && !afterCommit) throw CancellationException("crash after Notice write")
+                        }
+                        if (crash) throw CancellationException("crash after recovery commits")
+                    }
+                }
+                val first = ExecutionCoordinator(ExecutionRegistry(), null, backgroundScope, log, recovery)
+                first.reload()
+                assertFailsWith<CancellationException> { first.recover() }
+                assertEquals(afterCommit, durable.load().single().draft.isEmpty())
+                assertEquals(if (afterCommit) 1 else 0, log.entries(agent, id).filterIsInstance<SessionEntry.Notice>().size)
+                assertEquals(if (afterCommit) 1 else 0, log.entries(agent, id).filterIsInstance<SessionEntry.RunEnded>().size)
+                crash = false
+                val restarted = ExecutionCoordinator(ExecutionRegistry(), null, backgroundScope, SessionLog(home.reopenedStore(), clock = testClock), recovery)
+                restarted.reload()
+                repeat(2) { restarted.recover() }
+                val entries = log.entries(agent, id)
+                assertEquals(draft, entries.filterIsInstance<SessionEntry.Notice>().single().draft)
+                assertEquals(1, entries.filterIsInstance<SessionEntry.RunEnded>().size)
+                assertTrue(entries.none { it is SessionEntry.AssistantMessage })
+                assertTrue(durable.load().single().draft.isEmpty())
+            } finally { database.close() }
+        }
+    }
+
+    test("a conflicting legacy checkpoint seals its run with the conflict Notice") {
+        with(testScope) {
+            val database = inMemoryDatabase(Path("unused"))
+            try {
+                val home = TestHome(fixedSources(), database)
+                val log = SessionLog(home.store, clock = testClock)
+                val agent = home.agent.id
+                val id = log.createSession(agent, "").id
+                val recovery = RoomExecutionRecoveryStore(database)
+                val config = HarnessConnection("acp", "ACP", ExecutionConnection.Acp(listOf("mock")))
+                val registration = AgentRegistration(agent, "Agent", "acp")
+                val checkpoint = listOf(SessionEntry.AssistantMessage("conflicting", "answer"), SessionEntry.RunEnded("run", RunEndOutcome.Completed))
+                log.appendAll(agent, id, listOf(SessionEntry.RunStarted("run", "user", "acp"), SessionEntry.AssistantMessage("saved", "answer")))
+                recovery.save(ExecutionRecovery(agent, id, config, registration, "generation", checkpoint = checkpoint))
+                val coordinator = ExecutionCoordinator(ExecutionRegistry(), null, backgroundScope, log, recovery)
+                coordinator.reload()
+                repeat(2) { coordinator.recover() }
+                val entries = log.entries(agent, id)
+                assertEquals("saved", entries.filterIsInstance<SessionEntry.AssistantMessage>().single().text)
+                assertEquals(checkpoint, entries.filterIsInstance<SessionEntry.Notice>().single().draft)
+                assertEquals(RunEndOutcome.Failed("interrupted"), entries.filterIsInstance<SessionEntry.RunEnded>().single().outcome)
+                assertTrue(recovery.load().single().checkpoint.isEmpty())
+                assertNull(recovery.load().single().failure)
             } finally { database.close() }
         }
     }
