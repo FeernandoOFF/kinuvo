@@ -19,6 +19,24 @@ private class ShellCommandTestFixture {
 
 val ShellCommandTest by testSuite(testConfig = TestConfig.testScope(false)) {
     testFixture { ShellCommandTestFixture() } asContextForEach {
+        test("only explicitly understood programs and git arguments are trustable") {
+            with(it) {
+                for (line in listOf(
+                    "julia -e 'println(1)'", "Rscript -e 'print(1)'", "R -e 'print(1)'", "swift -e 'print(1)'", "kotlin -e 'println(1)'",
+                    "unknown-program argument", "/usr/local/./JULIA -e 'println(1)'", "vim file.txt", "less file.txt",
+                    "git -c core.pager='!sh -c \"git push\"' log", "git --upload-pack", "git --upload-pack=script fetch", "git fetch --upload-pack script",
+                    "git rebase --exec script", "git rebase -xscript", "git clone --config=core.sshCommand=script host:repo",
+                    "git custom-alias", "git !script", "find . -delete",
+                )) assertFalse(ShellCommand.parse(line).assess(roots).actions.single().trustable, line)
+                for (line in listOf(
+                    "ls -la", "git status", "cat file.txt", "grep -rn foo src", "/usr/bin/./LS -la", "find . -name '*.kt'",
+                    "mkdir build", "touch file.txt", "cp a b", "mv a b", "gradle test", "./gradlew test",
+                )) assertTrue(ShellCommand.parse(line).assess(roots).actions.single().trustable, line)
+                assertEquals(Risk.Medium, risk("julia -e 'println(1)'"))
+                assertEquals(Risk.Medium, risk("unknown-program argument"))
+            }
+        }
+
         test("only resolved literal words can be trusted") {
             with(it) {
                 for (line in listOf(

@@ -199,12 +199,20 @@ internal object ShellRisk {
         execution(words, name)?.let { return untrusted(it) }
         if (name == "git" && gitSubcommand(words) == null) return untrusted("git's global options can change execution or can't be checked")
         if (name in SHELLS || name in INTERPRETERS) inline(words, name)?.let { return untrusted(it) }
+        val trustable = name in SHELLS || name in INTERPRETERS || name in TRUSTABLE && when (name) {
+            "find" -> "-delete" !in words
+            "git" -> gitSubcommand(words)?.first in GIT_COMMANDS && words.drop(1).none { arg ->
+                arg.startsWith('!') || arg.startsWith("-c") || short(arg, "Ox") ||
+                    GIT_EXECUTION_OPTIONS.any { abbreviates(arg, it) }
+            }
+            else -> true
+        }
 
         val wrapped = commands(part.words).dropLast(1).any { program(it.first()) in setOf("env", "nohup") }
         val writes = part.outputs.any { it != "/dev/null" }
         val outside = (words.drop(1) + part.inputs).any { outside(it, roots) }
         val floor = if (wrapped || writes || outside) Risk.Medium else Risk.Low
-        high(words, name)?.let { return Action(Risk.High, words, it, exact = true, floor = floor) }
+        high(words, name)?.let { return Action(Risk.High, words, it, exact = true, trustable = trustable, floor = floor) }
         val low = '/' !in program && low(words, name)
         val risk = if (low) floor else Risk.Medium
         val reason = when {
@@ -214,7 +222,7 @@ internal object ShellRisk {
             writes -> "Writes to ${part.outputs.first { it != "/dev/null" }}"
             else -> "Reads outside the workspace"
         }
-        return Action(risk, words, reason, key = key(words), floor = floor)
+        return Action(risk, words, reason, trustable = trustable, key = key(words), floor = floor)
     }
 
     /** What Trust rules are saved as: the program, plus the subcommand or script for tools that have them. */
@@ -438,6 +446,17 @@ internal object ShellRisk {
     private val GIT_FLAGS = setOf("-P", "-p", "--paginate", "--no-pager", "--bare", "--no-optional-locks", "--no-replace-objects",
         "--literal-pathspecs", "--glob-pathspecs", "--noglob-pathspecs", "--icase-pathspecs", "--no-lazy-fetch", "--no-advice")
     private val INTERPRETERS = setOf("python", "python3", "node", "ruby", "perl", "php", "deno", "bun", "osascript", "lua", "rscript")
+    private val TRUSTABLE = setOf(
+        "ls", "cat", "head", "tail", "wc", "grep", "egrep", "fgrep", "rg", "find", "git", "pwd", "echo", "printf", "diff",
+        "sort", "uniq", "cut", "tr", "stat", "file", "which", "mkdir", "touch", "cp", "mv", "gradle", "gradlew",
+    )
+    private val GIT_COMMANDS = setOf(
+        "status", "log", "diff", "show", "blame", "rev-parse", "ls-files", "describe", "shortlog", "show-ref", "cat-file",
+        "merge-base", "grep", "whatchanged", "branch", "remote", "tag", "stash", "config", "reflog", "add", "commit", "push",
+        "fetch", "pull", "clone", "init", "reset", "clean", "checkout", "restore", "switch", "merge", "rebase", "rm", "mv",
+        "--version", "-v",
+    )
+    private val GIT_EXECUTION_OPTIONS = setOf("--upload-pack", "--receive-pack", "--exec", "--config", "--ext-diff", "--textconv", "--open-files-in-pager")
     private val AWK = setOf("awk", "gawk", "mawk", "nawk")
     private val WRAPPERS = setOf("time", "nohup", "builtin", "nice", "exec", "timeout", "env", "command")
     private val DURATION = Regex("[0-9]+(?:\\.[0-9]+)?[smhd]?")
