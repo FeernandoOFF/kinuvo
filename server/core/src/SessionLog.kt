@@ -451,11 +451,16 @@ class SessionLog(
     /** Ends each run of [sessionId] without its [SessionEntry.RunEnded] as interrupted, e.g. at startup. */
     suspend fun endInterruptedRuns(agentId: AgentId, sessionId: SessionId, entries: List<SessionEntry>? = null, runId: String? = null, nativeRef: String? = null,
         outcome: RunEndOutcome = RunEndOutcome.Failed("interrupted"), excludeRuns: Set<String> = emptySet()) {
+        val unfinished = interruptedRuns(agentId, sessionId, entries, runId, nativeRef, outcome, excludeRuns)
+        if (unfinished.isNotEmpty()) appendAll(agentId, sessionId, unfinished)
+    }
+
+    internal suspend fun interruptedRuns(agentId: AgentId, sessionId: SessionId, entries: List<SessionEntry>? = null, runId: String? = null, nativeRef: String? = null,
+        outcome: RunEndOutcome = RunEndOutcome.Failed("interrupted"), excludeRuns: Set<String> = emptySet()): List<SessionEntry.RunEnded> {
         val all = entries ?: store.entries(agentId, sessionId)
         val ended = all.filterIsInstance<SessionEntry.RunEnded>().mapTo(mutableSetOf()) { it.runId }
-        val unfinished = all.filterIsInstance<SessionEntry.RunStarted>().filter { it.runId !in ended && it.runId !in excludeRuns && (runId == null || it.runId == runId) }
-        if (unfinished.isNotEmpty())
-            appendAll(agentId, sessionId, unfinished.map { SessionEntry.RunEnded(it.runId, outcome, nativeRef = nativeRef ?: it.nativeRef) })
+        return all.filterIsInstance<SessionEntry.RunStarted>().filter { it.runId !in ended && it.runId !in excludeRuns && (runId == null || it.runId == runId) }
+            .map { SessionEntry.RunEnded(it.runId, outcome, nativeRef = nativeRef ?: it.nativeRef) }
     }
 
     /** Sends [subscriber] a [SessionSnapshot] with the entries from [after] on (or the last [limit]), then keeps it subscribed. */

@@ -62,7 +62,7 @@ private class RecoveringSource : Remote, Remote.Connection {
 }
 
 val RemoteRecoveryTest by testSuite(testConfig = TestConfig.testScope(true)) {
-    for (mode in listOf("crash", "loss", "receipt", "receipt-unconfirmed", "close", "resume-close", "receipt-close", "continuation-close")) {
+    for (mode in listOf("crash", "loss", "receipt", "receipt-unconfirmed", "close", "resume-close", "receipt-close", "continuation-close", "crash-close", "rollback-close")) {
         val beforeReceipt = mode.startsWith("receipt")
         val unconfirmed = mode == "receipt-unconfirmed"
         val closing = mode.endsWith("close")
@@ -73,6 +73,8 @@ val RemoteRecoveryTest by testSuite(testConfig = TestConfig.testScope(true)) {
             "resume-close" -> "loss then resume and fresh text survive immediate close and restart once"
             "receipt-close" -> "receipt release then immediate close preserves streamed text after restart once"
             "continuation-close" -> "a message continued across interrupted runs survives close and restart once"
+            "crash-close" -> "a crash after the close Notice commits leaves one outcome and forbids source confirmation on resume"
+            "rollback-close" -> "a crash inside the close transaction rolls back the Notice and retries close once"
             else -> "$mode during a Remote run resumes to the source terminal without a local interrupted terminal"
         }) {
             with(testScope) {
@@ -88,8 +90,22 @@ val RemoteRecoveryTest by testSuite(testConfig = TestConfig.testScope(true)) {
                     log.onEvent { _, _, event -> if (event is AgentEvent.TextMessageContent) streamed.append(event.delta) }
                     val durable = RoomExecutionRecoveryStore(database)
                     var saves = 0
+                    var crashClose = mode in setOf("crash-close", "rollback-close")
                     val recovery = object : ExecutionRecoveryStore by durable {
                         override suspend fun save(record: ExecutionRecovery) { saves++; durable.save(record) }
+                        override suspend fun commitRemote(record: ExecutionRecovery, write: suspend () -> Unit) {
+                            durable.commitRemote(record) {
+                                write()
+                                if (crashClose && record.closed && mode == "rollback-close") {
+                                    crashClose = false
+                                    error("crash after Notice write before close commits")
+                                }
+                            }
+                            if (crashClose && record.closed) {
+                                crashClose = false
+                                error("crash after Notice and close commit")
+                            }
+                        }
                     }
                     val registry = ExecutionRegistry().apply {
                         save(HarnessConnection("remote", "Remote", ExecutionConnection.Remote("link")))
@@ -134,7 +150,17 @@ val RemoteRecoveryTest by testSuite(testConfig = TestConfig.testScope(true)) {
                         val text = if (mode in setOf("resume-close", "continuation-close")) "hello world" else "hello"
                         assertEquals(text, streamed.toString())
                         assertEquals(text, (recovery.load().single().draft.single() as SessionEntry.AssistantMessage).text)
-                        first.closeExecution(sent.sessionId); runCurrent()
+                        if (mode in setOf("crash-close", "rollback-close")) {
+                            assertFailsWith<IllegalStateException> { first.closeExecution(sent.sessionId) }
+                            if (mode == "rollback-close") {
+                                assertTrue(log.entries(agent, sent.sessionId).none { it is SessionEntry.Notice && it.code == "execution_interrupted" || it is SessionEntry.RunEnded })
+                                assertFalse(recovery.load().single().closed)
+                                assertEquals(text, (recovery.load().single().draft.single() as SessionEntry.AssistantMessage).text)
+                                assertNotNull(recovery.load().single().remoteCursor)
+                                first.closeExecution(sent.sessionId)
+                            }
+                        } else first.closeExecution(sent.sessionId)
+                        runCurrent()
                         val entries = log.entries(agent, sent.sessionId)
                         assertTrue(entries.filterIsInstance<SessionEntry.RunEnded>().single().outcome is RunEndOutcome.Failed)
                         val notice = entries.filterIsInstance<SessionEntry.Notice>().single { it.code == "execution_interrupted" }
@@ -142,9 +168,21 @@ val RemoteRecoveryTest by testSuite(testConfig = TestConfig.testScope(true)) {
                         assertTrue(entries.none { it is SessionEntry.AssistantMessage })
                         assertTrue(recovery.load().single().draft.isEmpty())
                         assertTrue(recovery.load().single().closed)
+                        assertNull(recovery.load().single().remoteCursor)
                         scope.cancel(); runCurrent()
-                        val restarted = ExecutionCoordinator(registry, RemoteExecutionFactory(source, viewEnabled = true), backgroundScope, log, recovery)
+                        val replacement = RecoveringSource().apply {
+                            history += source.history
+                            history += SessionChange.Entry(history.size, SessionEntry.AssistantMessage(text, "answer"), "remote")
+                            history += SessionChange.Entry(history.size, SessionEntry.RunEnded("remote", RunEndOutcome.Completed), "remote")
+                            receiptAvailable = true
+                        }
+                        val restarted = ExecutionCoordinator(registry, RemoteExecutionFactory(replacement, viewEnabled = true), backgroundScope, log, recovery)
+                        restarted.reload()
                         repeat(2) { restarted.recover() }
+                        assertEquals(SessionError.CannotResume, either { restarted.resume(sent.sessionId) }.leftOrNull())
+                        replacement.snapshot(); runCurrent()
+                        assertTrue(log.entries(agent, sent.sessionId).none { it is SessionEntry.AssistantMessage })
+                        assertTrue(restarted.pendingRemoteRuns(sent.sessionId).isEmpty())
                         assertEquals(listOf(notice), log.entries(agent, sent.sessionId).filterIsInstance<SessionEntry.Notice>().filter { it.code in setOf("execution_interrupted", "remote_output_unconfirmed") })
                         assertEquals(1, log.entries(agent, sent.sessionId).filterIsInstance<SessionEntry.RunEnded>().size)
                         return@with
