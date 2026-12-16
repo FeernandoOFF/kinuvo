@@ -13528,6 +13528,16 @@
             "dropsUnknown": false
           },
           "optional": false
+        },
+        {
+          "name": "expiresAt",
+          "shape": {
+            "type": "nullable",
+            "of": {
+              "type": "integer"
+            }
+          },
+          "optional": true
         }
       ]
     },

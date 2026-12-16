@@ -289,7 +289,7 @@ class DeviceAuth(private val now: () -> Instant) : PeerRegistry {
     private fun ByteArray.hex() = joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
 }
 
-private fun constantTimeEquals(a: ByteArray, b: ByteArray): Boolean {
+internal fun constantTimeEquals(a: ByteArray, b: ByteArray): Boolean {
     if (a.size != b.size) return false
     var diff = 0
     for (i in a.indices) diff = diff or (a[i].toInt() xor b[i].toInt())

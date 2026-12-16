@@ -2,6 +2,8 @@ package kinuvo.server.execution
 
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.device.Links
 import kinuvo.protocol.device.TailcatPayload
@@ -21,13 +23,21 @@ class RemoteInvites(private val links: RemoteLinks, private val peers: PeerRegis
 
     /** Opens a window for the grant [id]; its payload carries the grant's link code. Null when the tunnel is off. */
     suspend fun invite(id: String): ExposureInvite? = lock.withLock {
-        val token = links.rotate(id)
-        windows.remove(id)?.invite?.let { runCatching { it.close() } }
+        val token = links.newToken()
         val code = Uuid.random().toString()
         val payload = ProtocolJson.encodeToString(TailcatPayload.serializer(), TailcatPayload(link = token))
         val invite = peers.tailcatInvite(code, payload, TTL_SECONDS, links.phones()) ?: return null
-        windows[id] = Window(code, invite)
-        ExposureInvite(invite.text, Links.tailcatLink(invite.text), Instant.fromEpochSeconds(invite.expiresAt).toString())
+        try {
+            val result = ExposureInvite(invite.text, Links.tailcatLink(invite.text), Instant.fromEpochSeconds(invite.expiresAt).toString())
+            withContext(NonCancellable) {
+                links.rotate(id, token)
+                windows.put(id, Window(code, invite))?.invite?.let { runCatching { it.close() } }
+            }
+            result
+        } catch (e: Throwable) {
+            runCatching { invite.close() }
+            throw e
+        }
     }
 
     /** Binds the tunnel phone [peer] to the grant [token] belongs to, when [peer] is the one that used its invite. */

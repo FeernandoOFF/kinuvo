@@ -22,6 +22,7 @@ import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.execution.ExposureGrant
 import kinuvo.protocol.execution.ExecutionRef
 import kinuvo.protocol.execution.ExecutionOperations
+import kinuvo.protocol.device.TailcatPayload
 import kinuvo.protocol.runtime.Credential
 import kinuvo.protocol.runtime.Outcome
 import kinuvo.server.plugin.TailcatServing
@@ -34,12 +35,14 @@ import kotlinx.io.files.Path
 
 private class BootstrapTunnel : TailcatServing {
     var port = 0
+    var token: String? = null
     private val codes = HashSet<String>()
     override fun serve(state: Path, port: Int, name: String): TailcatTunnel {
         this.port = port
         return object : TailcatTunnel {
             override fun invite(code: String, payload: String, ttlSeconds: Int, boundPhones: Set<String>): TailcatInvite {
                 codes += code
+                token = ProtocolJson.decodeFromString(TailcatPayload.serializer(), payload).link
                 return object : TailcatInvite {
                     override val text = "kinuvo1:$code"
                     override val expiresAt = 4_000_000_000L
@@ -66,13 +69,15 @@ val HttpGatewayAdmissionTest by testSuite(testConfig = TestConfig.testScope(fals
             try {
                 val port = host.start("127.0.0.1", 0, schedule = false)
                 host.shareTailcat(true)
-                val token = host.runtime.remoteLinks.grant(ExposureGrant("friend", setOf(AgentId("default"))))
+                val oldToken = host.runtime.remoteLinks.grant(ExposureGrant("friend", setOf(AgentId("default"))))
                 assertIs<Outcome.Ok<*>>(host.runtime.operations.invoke(ExecutionOperations.Invite.name,
                     ProtocolJson.encodeToJsonElement(ExecutionRef.serializer(), ExecutionRef("friend")), Credential(host.auth.sessionToken())))
-                suspend fun bootstrap(at: Int, origin: String? = null) = http.post("http://127.0.0.1:$at/auth/device") {
-                    bearerAuth(token); setBody(ProtocolJson.encodeToString(BootstrapParams.serializer(), BootstrapParams("linked")))
+                val token = requireNotNull(tunnel.token)
+                suspend fun bootstrap(at: Int, origin: String? = null, credential: String = token) = http.post("http://127.0.0.1:$at/auth/device") {
+                    bearerAuth(credential); setBody(ProtocolJson.encodeToString(BootstrapParams.serializer(), BootstrapParams("linked")))
                     origin?.let { header("Origin", it) }
                 }
+                assertEquals(HttpStatusCode.Unauthorized, bootstrap(port, credential = oldToken).status)
                 assertEquals(HttpStatusCode.OK, bootstrap(port).status)
                 assertNull(host.runtime.remoteLinks.grant("friend")?.phone)
                 assertEquals(HttpStatusCode.Forbidden, bootstrap(tunnel.port, "http://127.0.0.1:${tunnel.port}").status)

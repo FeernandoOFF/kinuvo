@@ -9842,6 +9842,16 @@
           "items": {
             "type": "string"
           }
+        },
+        "expiresAt": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [

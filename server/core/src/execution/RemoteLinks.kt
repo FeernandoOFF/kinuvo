@@ -6,6 +6,7 @@ import kinuvo.protocol.*
 import kinuvo.protocol.execution.*
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.session.SessionId
+import kinuvo.server.constantTimeEquals
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -77,22 +78,26 @@ class RemoteLinks(private val now: () -> Long, initial: RemoteSecrets = RemoteSe
         require(grant.id.isNotBlank() && grant.agentIds.isNotEmpty())
         val expiry = grant.expiresAt ?: (now() + DEFAULT_LIFETIME_MILLIS)
         require(expiry > now()) { "Grant expiry must be in the future" }
-        val token = token()
+        val token = newToken()
         command { it.grant(ExecutionGrantRecord(Uuid.random().toString(), grant.id, sha256(token), grant.agentIds, expiry)) }
         return token
     }
 
     suspend fun rotate(id: String, expiresAt: Long = requireNotNull(grant(id)).expiresAt): String {
-        require(expiresAt > now()) { "Grant expiry must be in the future" }
-        val token = token()
-        command { it.rotate(id, sha256(token), expiresAt) }
+        val token = newToken()
+        rotate(id, token, expiresAt)
         return token
+    }
+
+    internal suspend fun rotate(id: String, token: String, expiresAt: Long = requireNotNull(grant(id)).expiresAt) {
+        require(expiresAt > now()) { "Grant expiry must be in the future" }
+        command { it.rotate(id, sha256(token), expiresAt) }
     }
 
     fun grant(id: String): ExecutionGrantRecord? = grants.firstOrNull { it.id == id }
     fun grantOf(token: String): ExecutionGrantRecord? {
-        val hash = sha256(token)
-        return grants.firstOrNull { it.tokenSha256 == hash && it.expiresAt > now() }
+        val hash = digest(token.encodeToByteArray())
+        return grants.firstOrNull { constantTimeEquals(it.tokenSha256.hexToByteArray(), hash) && it.expiresAt > now() }
     }
     suspend fun bind(token: String, phone: String) = command { it.bind(sha256(token), phone, now()) }
     fun phones(): Set<String> = grants.mapNotNull { it.phone }.toSet()
@@ -105,6 +110,6 @@ class RemoteLinks(private val now: () -> Long, initial: RemoteSecrets = RemoteSe
     fun exposure(token: String): Set<AgentId>? = grantOf(token)?.agentIds
 
     private fun sha256(token: String) = digest(token.encodeToByteArray()).toHexString()
-    private fun token() = Uuid.random().toString() + Uuid.random().toString()
+    internal fun newToken() = Uuid.random().toString() + Uuid.random().toString()
     private companion object { const val DEFAULT_LIFETIME_MILLIS = 90 * 24 * 60 * 60 * 1000L }
 }
