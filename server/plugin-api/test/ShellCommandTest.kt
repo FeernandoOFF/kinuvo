@@ -83,6 +83,7 @@ val ShellCommandTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     "git send-email --cc-cmd script a.patch", "git send-email --header-c=script a.patch",
                     "git send-email --sendmail-cmd=script a.patch", "git send-email --smtp-server=/bin/script a.patch",
                     "git send-email --smtp-server /bin/script a.patch", "git send-email --smtp-serv=/bin/script a.patch",
+                    "git show --cc --textconv HEAD:README.md", "git log --cc --ext-diff",
                 )) assertFalse(ShellCommand.parse(line).assess(roots).actions.single().checked, line)
             }
         }

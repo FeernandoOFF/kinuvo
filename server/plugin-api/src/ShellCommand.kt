@@ -363,7 +363,8 @@ internal object ShellRisk {
             "grep" -> "O"
             else -> "U"
         }
-        val options = commandOptions(rest, shortValues, GIT_SUBCOMMAND_VALUED, optionalShortValues)
+        val valued = if (sub == "send-email") GIT_SUBCOMMAND_VALUED + setOf("--to", "--cc", "--bcc") else GIT_SUBCOMMAND_VALUED
+        val options = commandOptions(rest, shortValues, valued, optionalShortValues)
         // Git accepts one-letter long-option prefixes; ambiguous prefixes also stay unchecked.
         // Exact options win over prefixes; a flag given a value is still read as an abbreviation.
         val complete = when (sub) {
@@ -519,7 +520,7 @@ internal object ShellRisk {
     private val GIT_TEXT_SUBCOMMANDS = setOf("diff", "log", "show", "grep", "whatchanged", "blame")
     private val GIT_SUBCOMMAND_VALUED = setOf(
         "--upload-pack", "--receive-pack", "--exec", "--config", "--extcmd", "--tool",
-        "--to-cmd", "--cc-cmd", "--header-cmd", "--sendmail-cmd", "--smtp-server", "--to", "--cc", "--bcc", "--message", "--file", "--author",
+        "--to-cmd", "--cc-cmd", "--header-cmd", "--sendmail-cmd", "--smtp-server", "--message", "--file", "--author",
         "--grep", "--output", "--onto", "--strategy", "--strategy-option", "--branch", "--origin", "--depth", "--filter", "--template",
     )
     private val TAR_EXECUTION_OPTIONS = setOf("--to-command", "--use-compress-program", "--info-script", "--new-volume-script", "--rsh-command")
