@@ -1,5 +1,6 @@
 package kinuvo.server.execution
 
+import kinuvo.protocol.session.SessionId
 import kinuvo.protocol.agent.*
 import kinuvo.protocol.approval.*
 import kinuvo.protocol.execution.*
@@ -19,6 +20,7 @@ class RemoteGateway(
     private val cancel: suspend (String, String) -> Unit,
     private val answer: suspend (String, RespondParams) -> Boolean,
     private val discard: suspend (String, String) -> Unit = cancel,
+    private val createOwned: (suspend (String, suspend (SessionId) -> Unit) -> ExecutionSnapshot)? = null,
 ) {
     context(_: Raise<ExecutionError>)
     suspend fun call(token: String, p: RemoteExecutionCall): RemoteExecutionResult {
@@ -28,6 +30,9 @@ class RemoteGateway(
         val agentId = requireNotNull(p.agentId) { "Select a source Agent" }
         if (available.none { it.id == agentId }) raise(ExecutionError.NotExposed)
         if (p.action == "create") {
+            createOwned?.let { create ->
+                return RemoteExecutionResult(snapshot = create(agentId.value) { links.claim(token, agentId, it) })
+            }
             val created = create(agentId.value)
             try { links.claim(token, agentId, created.sessionId) }
             catch (e: Throwable) {

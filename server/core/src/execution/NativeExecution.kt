@@ -310,7 +310,7 @@ class NativeExecution(
     }
 
     context(_: Raise<AgentError>)
-    suspend fun open(agentId: AgentId): SessionInfo = harness.newSession(agent(agentId))
+    suspend fun open(agentId: AgentId, claim: (suspend (SessionInfo) -> Unit)? = null): SessionInfo = harness.newSession(agent(agentId), claim = claim)
 
     override suspend fun create(agentId: AgentId): SessionInfo = throwing<AgentError, _> { open(agentId) }
 

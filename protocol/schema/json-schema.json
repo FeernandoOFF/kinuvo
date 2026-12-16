@@ -1111,6 +1111,56 @@
         "$ref": "#/$defs/kotlin.Unit"
       }
     },
+    "execution.remote.agents": {
+      "kind": "Query",
+      "capabilities": [
+        "Link"
+      ],
+      "errors": {
+        "type": "execution",
+        "codes": [
+          "conflict",
+          "forbidden",
+          "invalid_params",
+          "not_found",
+          "unavailable"
+        ]
+      },
+      "since": 9,
+      "params": {
+        "$ref": "#/$defs/kotlin.Unit"
+      },
+      "result": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/kinuvo.protocol.agent.AgentInfo"
+        }
+      }
+    },
+    "execution.remote.answer": {
+      "kind": "Command",
+      "capabilities": [
+        "Link"
+      ],
+      "errors": {
+        "type": "execution",
+        "codes": [
+          "conflict",
+          "forbidden",
+          "invalid_params",
+          "not_found",
+          "unavailable"
+        ]
+      },
+      "since": 9,
+      "retry": "Idempotent",
+      "params": {
+        "$ref": "#/$defs/kinuvo.protocol.execution.RemoteAnswerParams"
+      },
+      "result": {
+        "type": "boolean"
+      }
+    },
     "execution.remote.call": {
       "kind": "Command",
       "capabilities": [
@@ -1133,6 +1183,30 @@
       },
       "result": {
         "$ref": "#/$defs/kinuvo.protocol.execution.RemoteExecutionResult"
+      }
+    },
+    "execution.remote.cancel": {
+      "kind": "Command",
+      "capabilities": [
+        "Link"
+      ],
+      "errors": {
+        "type": "execution",
+        "codes": [
+          "conflict",
+          "forbidden",
+          "invalid_params",
+          "not_found",
+          "unavailable"
+        ]
+      },
+      "since": 9,
+      "retry": "Idempotent",
+      "params": {
+        "$ref": "#/$defs/kinuvo.protocol.session.SessionParams"
+      },
+      "result": {
+        "$ref": "#/$defs/kotlin.Unit"
       }
     },
     "execution.remote.discover": {
@@ -1206,6 +1280,103 @@
       },
       "result": {
         "$ref": "#/$defs/kotlin.Unit"
+      }
+    },
+    "execution.remote.send": {
+      "kind": "Command",
+      "capabilities": [
+        "Link"
+      ],
+      "errors": {
+        "type": "execution",
+        "codes": [
+          "conflict",
+          "forbidden",
+          "invalid_params",
+          "not_found",
+          "unavailable"
+        ]
+      },
+      "since": 9,
+      "retry": "Never",
+      "params": {
+        "$ref": "#/$defs/kinuvo.protocol.session.SendParams"
+      },
+      "result": {
+        "$ref": "#/$defs/kinuvo.protocol.session.SendResult"
+      }
+    },
+    "execution.remote.session.create": {
+      "kind": "Command",
+      "capabilities": [
+        "Link"
+      ],
+      "errors": {
+        "type": "execution",
+        "codes": [
+          "conflict",
+          "forbidden",
+          "invalid_params",
+          "not_found",
+          "unavailable"
+        ]
+      },
+      "since": 9,
+      "retry": "Never",
+      "params": {
+        "$ref": "#/$defs/kinuvo.protocol.agent.AgentRef"
+      },
+      "result": {
+        "$ref": "#/$defs/kinuvo.protocol.session.SessionInfo"
+      }
+    },
+    "execution.remote.session.historyRange": {
+      "kind": "Query",
+      "capabilities": [
+        "Link"
+      ],
+      "errors": {
+        "type": "execution",
+        "codes": [
+          "conflict",
+          "forbidden",
+          "invalid_params",
+          "not_found",
+          "unavailable"
+        ]
+      },
+      "since": 9,
+      "params": {
+        "$ref": "#/$defs/kinuvo.protocol.session.HistoryRangeParams"
+      },
+      "result": {
+        "$ref": "#/$defs/kinuvo.protocol.session.HistoryRangePage"
+      }
+    },
+    "execution.remote.session.view": {
+      "kind": "View",
+      "capabilities": [
+        "Link"
+      ],
+      "errors": {
+        "type": "execution",
+        "codes": [
+          "conflict",
+          "forbidden",
+          "invalid_params",
+          "not_found",
+          "unavailable"
+        ]
+      },
+      "since": 9,
+      "params": {
+        "$ref": "#/$defs/kinuvo.protocol.session.SubscribeParams"
+      },
+      "snapshot": {
+        "$ref": "#/$defs/kinuvo.protocol.session.SessionSnapshot"
+      },
+      "delta": {
+        "$ref": "#/$defs/kinuvo.protocol.execution.RemoteSessionDelta"
       }
     },
     "execution.resume": {
@@ -10038,6 +10209,21 @@
         "invite"
       ]
     },
+    "kinuvo.protocol.execution.RemoteAnswerParams": {
+      "type": "object",
+      "properties": {
+        "agentId": {
+          "type": "string"
+        },
+        "response": {
+          "$ref": "#/$defs/kinuvo.protocol.approval.RespondParams"
+        }
+      },
+      "required": [
+        "agentId",
+        "response"
+      ]
+    },
     "kinuvo.protocol.execution.RemoteExecutionCall": {
       "type": "object",
       "properties": {
@@ -10129,6 +10315,21 @@
           "type": "boolean"
         }
       }
+    },
+    "kinuvo.protocol.execution.RemoteSessionDelta": {
+      "type": "object",
+      "properties": {
+        "seq": {
+          "type": "integer"
+        },
+        "change": {
+          "$ref": "#/$defs/kinuvo.protocol.session.SessionChange"
+        }
+      },
+      "required": [
+        "seq",
+        "change"
+      ]
     },
     "kinuvo.protocol.execution.SaveRemoteLink": {
       "type": "object",

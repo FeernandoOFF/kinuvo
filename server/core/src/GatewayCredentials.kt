@@ -11,6 +11,9 @@ import kotlinx.coroutines.flow.merge
 internal class GatewayCredentials(private val auth: PeerRegistry, private val links: RemoteLinks) {
     val changes get() = merge(auth.credentialChanges.onSubscription { emit(Unit) }, links.credentialChanges.onSubscription { emit(Unit) })
 
+    fun revision(credential: Credential): Any? = links.grantOf(credential.value)?.let { listOf(it.identity, it.agentIds, it.expiresAt) }
+        ?: capabilities(credential)
+
     fun capabilities(credential: Credential): Set<Capability>? = when {
         links.exposure(credential.value) != null -> setOf(Capability.Link)
         auth.valid(credential.value) -> auth.capabilities(credential.value)

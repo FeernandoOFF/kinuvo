@@ -28,6 +28,8 @@ import io.ktor.client.engine.cio.CIO as ClientCIO
 import io.ktor.server.cio.CIO
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.routing.routing
+import kinuvo.protocol.agent.AgentId
+import kinuvo.protocol.execution.ExposureGrant
 import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.WireError
 import kinuvo.protocol.WireErrorCode
@@ -132,6 +134,55 @@ val CatalogReachabilityTest by testSuite(testConfig = TestConfig.testScope(false
         }
     }
 
+    test("every Link operation is reachable with an Execution grant") {
+        val server = TestServer.start(scenario = { agent("a") })
+        val scope = CoroutineScope(currentCoroutineContext() + SupervisorJob(currentCoroutineContext()[Job]))
+        val gateway = HttpGateway(server.runtime.operations, scope, clock = fixedSources().clock)
+        val listener = embeddedServer(CIO, port = 0, host = "127.0.0.1") { routing { httpGateway { gateway } } }.startSuspend()
+        val http = HttpClient(ClientCIO) { install(SSE) }
+        try {
+            val url = "http://127.0.0.1:${listener.engine.resolvedConnectors().first().port}"
+            val token = server.runtime.remoteLinks.grant(ExposureGrant("friend", setOf(AgentId("a"))))
+            val operations = Catalog.operations.map { it.descriptor }.filter { Capability.Link in it.capabilities }
+            assertTrue(operations.map { it.name }.containsAll(listOf("execution.remote.agents", "execution.remote.session.create", "execution.remote.send",
+                "execution.remote.cancel", "execution.remote.answer", "execution.remote.session.view", "execution.remote.session.historyRange")))
+            for (operation in operations) {
+                val error = if (operation.kind == OperationKind.View) {
+                    val payload = operation.payloads as Payloads.View
+                    val request = ViewRequest("view", operation.name, minimal(payload.params.root, payload.params.definitions))
+                    var result: WireError? = null
+                    withTimeout(10.seconds) {
+                        http.sse("$url/events", request = {
+                            bearerAuth(token)
+                            parameter(StreamEvents.ViewsParameter, ProtocolJson.encodeToString(ListSerializer(ViewRequest.serializer()), listOf(request)))
+                        }) {
+                            incoming.first { event -> when (event.event) {
+                                StreamEvents.Snapshot -> true
+                                StreamEvents.ViewFailed -> { result = ProtocolJson.decodeFromString(ViewFailed.serializer(), event.data!!).error; true }
+                                else -> false
+                            } }
+                        }
+                    }
+                    result
+                } else {
+                    val payload = operation.payloads as Payloads.Unary
+                    val response = http.post("$url/operations/${operation.name}") {
+                        bearerAuth(token)
+                        setBody(ProtocolJson.encodeToString(minimal(payload.params.root, payload.params.definitions)))
+                    }
+                    if (response.status == HttpStatusCode.OK) null else ProtocolJson.decodeFromString(WireError.serializer(), response.bodyAsText())
+                }
+                assertTrue(error == null || (error.message != "Unknown method ${operation.name}" &&
+                    (error.code == WireErrorCode.InvalidParams || error.code in operation.errors.codes)), "${operation.name}: $error")
+            }
+        } finally {
+            http.close()
+            scope.cancel()
+            listener.stopSuspend(0, 0)
+            server.stop()
+        }
+    }
+
     test("every catalog query and command is reachable through the gateway, and Management is enforced") {
         val scope = CoroutineScope(currentCoroutineContext() + SupervisorJob(currentCoroutineContext()[Job]))
         val server = TestServer.start()
@@ -151,8 +202,8 @@ val CatalogReachabilityTest by testSuite(testConfig = TestConfig.testScope(false
             }
 
             // A Device without Management hears "Unknown method" for anything outside its reach (ADR 0051's refusal rule),
-            // so only operations a Management or Device credential can legitimately name are swept here; the lone
-            // Link-only operation (execution.remote.call) is exercised with a Link credential in WireErrorsTest instead.
+            // so only operations a Management or Device credential can legitimately name are swept here;
+            // Link-only operations are swept with a grant in the test above.
             val requests = Catalog.operations.map { it.descriptor }.filter { it.kind == OperationKind.Query || it.kind == OperationKind.Command }
                 .filter { it.capabilities.isEmpty() || Capability.Device in it.capabilities || Capability.Management in it.capabilities }
                 .sortedBy { it.name in EndsCredential }

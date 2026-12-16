@@ -1,11 +1,13 @@
 package kinuvo.protocol.execution
 
+import kinuvo.protocol.approval.RespondParams
 import kinuvo.protocol.approval.InteractionId
 import kinuvo.protocol.agent.AgentInfo
 import kinuvo.protocol.approval.InteractionAnswer
 import kinuvo.protocol.approval.PendingInteraction
 import kinuvo.protocol.surface.SurfaceAction
 import kinuvo.protocol.agent.AgentId
+import kinuvo.protocol.session.SessionChange
 import kinuvo.protocol.session.SessionId
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -119,3 +121,10 @@ data class JoinRemoteLink(val id: String, val invite: String) {
 data class RemoteExecutionCall(val agentId: AgentId? = null, val sessionId: SessionId? = null, val action: String = "list", val text: String? = null, val requestId: InteractionId? = null, val answer: InteractionAnswer? = null, val surfaceAction: SurfaceAction? = null)
 @Serializable
 data class RemoteExecutionResult(val agents: List<AgentInfo> = emptyList(), val snapshot: ExecutionSnapshot? = null, val accepted: Boolean = true)
+
+@Serializable
+data class RemoteAnswerParams(val agentId: AgentId, val response: RespondParams)
+
+/** The next committed position at this frame; run events carry their own run id and event index. */
+@Serializable
+data class RemoteSessionDelta(val seq: Int, val change: SessionChange)

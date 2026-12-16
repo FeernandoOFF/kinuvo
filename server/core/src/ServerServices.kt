@@ -17,6 +17,7 @@ import kinuvo.protocol.surface.SurfaceImage
 import kinuvo.server.artifacts.Artifacts
 import kinuvo.server.devices.PeerRegistry
 import kinuvo.server.execution.AgentExecution
+import kinuvo.server.execution.RemoteSessions
 import kinuvo.server.execution.ExecutionService
 import kinuvo.server.knowledge.Knowledge
 import kinuvo.server.plugin.McpManagement
@@ -35,6 +36,7 @@ class ServerServices internal constructor(
     val admin: Admin,
     val execution: ExecutionService,
     val dispatch: AgentExecution,
+    val remoteSessions: RemoteSessions,
     val sessions: SessionService,
     val teams: Teams,
     val routines: RoutineService,

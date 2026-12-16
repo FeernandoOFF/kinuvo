@@ -227,11 +227,11 @@ class ExecutionCoordinator(
     override suspend fun snapshot(agentId: AgentId, sessionId: SessionId): ExecutionSnapshot { session(agentId, sessionId); return snapshot(sessionId) }
     override suspend fun create(agentId: AgentId): SessionInfo = create(agentId, null)
 
-    internal suspend fun create(agentId: AgentId, child: SessionParent?): SessionInfo {
+    internal suspend fun create(agentId: AgentId, child: SessionParent?, claim: (suspend (SessionInfo) -> Unit)? = null): SessionInfo {
         val config = registry.configured(agentId)
         val registration = requireNotNull(registry.registration(agentId))
         require(Regex("[a-z0-9][a-z0-9-]{0,31}").matches(agentId.value))
-        val info = if (child == null) log.createSession(agentId, "") else log.createChild(agentId, child)
+        val info = if (child == null) log.createSession(agentId, "", null, claim) else log.createChild(agentId, child)
         try {
             save(ExecutionRecovery(agentId, info.id, config, registration, Uuid.random().toString()))
             open(record(info.id))

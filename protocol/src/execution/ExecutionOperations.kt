@@ -1,5 +1,8 @@
 package kinuvo.protocol.execution
 
+import kinuvo.protocol.agent.AgentInfo
+import kinuvo.protocol.agent.AgentRef
+import kinuvo.protocol.session.*
 import kinuvo.protocol.WireErrorCode
 import kinuvo.protocol.operation.Capability.Device
 import kinuvo.protocol.operation.Capability.Link
@@ -62,5 +65,12 @@ object ExecutionOperations : OperationFamily<ExecutionError>(ExecutionError, sin
     val JoinRemote = command("execution.remote.join", JoinRemoteLink.serializer(), Unit.serializer(), Retry.Never, Management, sensitive = true)
     /** What a linked Server asks of the Agents this one exposes, over its execution link. Never resent: `create` makes another Session and `send` another message. */
     val CallRemote = command("execution.remote.call", RemoteExecutionCall.serializer(), RemoteExecutionResult.serializer(), Retry.Never, Link)
+    val RemoteAgents = query("execution.remote.agents", Unit.serializer(), ListSerializer(AgentInfo.serializer()), Link)
+    val RemoteCreate = command("execution.remote.session.create", AgentRef.serializer(), SessionInfo.serializer(), Retry.Never, Link)
+    val RemoteSend = command("execution.remote.send", SendParams.serializer(), SendResult.serializer(), Retry.Never, Link)
+    val RemoteCancel = command("execution.remote.cancel", SessionParams.serializer(), Unit.serializer(), Retry.Idempotent, Link)
+    val RemoteAnswer = command("execution.remote.answer", RemoteAnswerParams.serializer(), Boolean.serializer(), Retry.Idempotent, Link)
+    val RemoteSession = view("execution.remote.session.view", SubscribeParams.serializer(), SessionSnapshot.serializer(), RemoteSessionDelta.serializer(), Link)
+    val RemoteHistory = query("execution.remote.session.historyRange", HistoryRangeParams.serializer(), HistoryRangePage.serializer(), Link)
     val ExecutionCatalogChanged = event("execution.catalog.changed", ExecutionCatalog.serializer(), Management)
 }

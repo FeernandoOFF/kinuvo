@@ -22,9 +22,9 @@ data class ChangePreview(val title: String, val changes: List<FieldChange> = emp
         }
     }
 
-    private companion object {
-        const val SHORT = 120
-        const val EXCERPT = 400
+    companion object {
+        private const val SHORT = 120
+        private const val EXCERPT = 400
     }
 }
 

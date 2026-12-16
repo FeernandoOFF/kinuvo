@@ -7,6 +7,7 @@ import kinuvo.protocol.operation.View
 import kinuvo.protocol.runtime.Outcome
 import kinuvo.protocol.runtime.ViewUpdate
 import kinuvo.server.ViewSource
+import kinuvo.server.openViewStream
 import kinuvo.server.openView
 import kinuvo.server.toWireError
 import kotlinx.coroutines.flow.Flow
@@ -58,6 +59,11 @@ class RouteBuilder internal constructor() {
         add(view.name, Route(Requirement.of(view.capabilities), ordered = false,
             handle = { _, _ -> Outcome.Failed(WireError(WireErrorCode.InvalidParams, "Open ${view.name} on the event stream")) },
             open = { call, params -> openView(view, params) { call.handler(it) } }))
+
+    fun <P, S, D, E : OperationError> bindStream(view: View<P, S, D, E>, handler: suspend context(Raise<E>) Call.(P) -> Flow<ViewUpdate>) =
+        add(view.name, Route(Requirement.of(view.capabilities), ordered = false,
+            handle = { _, _ -> Outcome.Failed(WireError(WireErrorCode.InvalidParams, "Open ${view.name} on the event stream")) },
+            open = { call, params -> openViewStream(view, params) { call.handler(it) } }))
 
     internal fun build(): Routes = RouteTable(routes.toMap())
 }

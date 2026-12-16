@@ -255,8 +255,8 @@ class AgentExecution(
     private suspend fun forSession(sessionId: SessionId): ExecutionDispatch = if (external.owns(sessionId)) external else native
 
     context(_: Raise<AgentError>)
-    suspend fun open(agentId: AgentId): SessionInfo =
-        if (registry.registration(agentId) != null) management.withLock { external.create(agentId) } else native.open(agentId)
+    suspend fun open(agentId: AgentId, claim: (suspend (SessionInfo) -> Unit)? = null): SessionInfo =
+        if (registry.registration(agentId) != null) management.withLock { external.create(agentId, null, claim) } else native.open(agentId, claim)
 
     override suspend fun create(agentId: AgentId): SessionInfo = throwing<AgentError, _> { open(agentId) }
 
