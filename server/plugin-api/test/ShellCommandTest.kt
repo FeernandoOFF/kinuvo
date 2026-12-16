@@ -44,6 +44,54 @@ val ShellCommandTest by testSuite(testConfig = TestConfig.testScope(false)) {
             }
         }
 
+        test("wrapper names are normalized before checking the wrapped command") {
+            with(it) {
+                for (wrapper in listOf("/usr/bin/ENV", "ENV", "TIME -p", "NOHUP", "NICE -n 1", "EXEC -a python", "TIMEOUT 5", "COMMAND", "XARGS -n 1")) {
+                    val line = """$wrapper Python3 -c 'import os; os.system("git push origin main")'"""
+                    val action = ShellCommand.parse(line).assess(roots).actions.single()
+                    assertEquals(Risk.High, action.risk, line)
+                    assertFalse(action.trustable, line)
+                    assertTrue(ShellCommand.parse("$wrapper /usr/bin/Git push origin main").matches("git push *"), wrapper)
+                }
+                assertEquals(Risk.Medium, risk("ENV ls"))
+                assertEquals(Risk.Medium, risk("XARGS cat"))
+                assertEquals(listOf("Bash script.sh"), keys("Bash script.sh argument"))
+            }
+        }
+
+        test("interpreter options cannot hide stdin or inline execution") {
+            with(it) {
+                for (line in listOf(
+                    "printf 'git push origin main' | bash -o posix",
+                    "printf 'git push origin main' | Bash -o posix",
+                    "printf 'git push origin main' | /bin/Bash +o posix",
+                    "bash -o posix -s script.sh", "bash -o posix -c 'git push origin main'",
+                    "bash -o", "bash -o unknown script.sh", "bash -vo posix", "bash -O extglob", "bash -- -",
+                    "node --import 'data:text/javascript,process.exit(1)'", "Node --import=./hook.mjs script.js",
+                    "node -r ./hook.js", "node -r./hook.js script.js", "node --require ./hook.js script.js",
+                    "node --eval 'process.exit(1)'", "node -p 'process.exit(1)'", "node --print='process.exit(1)'",
+                    "python3 -m module", "Python3.12 -Im module", "ruby -r ./hook.rb", "perl -Mmodule",
+                    "php -d auto_prepend_file=hook.php", "lua -l module", "Rscript -e 'system(\"git push origin main\")'",
+                    "deno eval 'x'", "bun --preload ./hook.js script.js", "bash /dev/stdin", "node -- /dev/fd/0",
+                )) {
+                    val action = ShellCommand.parse(line).assess(roots).actions.last()
+                    assertEquals(Risk.High, action.risk, line)
+                    assertFalse(action.trustable, line)
+                }
+                for (name in listOf("Bash", "Sh", "Zsh", "Dash", "Fish", "Ksh", "Python3", "Node", "Ruby", "Perl", "Php", "Deno", "Bun", "Osascript", "Lua", "Rscript")) {
+                    val line = "$name --unknown value script"
+                    val action = ShellCommand.parse(line).assess(roots).actions.single()
+                    assertEquals(Risk.High, action.risk, line)
+                    assertFalse(action.trustable, line)
+                }
+                for (line in listOf("bash -o posix script.sh", "Bash -eux script.sh", "python3 -- script.py", "node script.js --import hook.js")) {
+                    val action = ShellCommand.parse(line).assess(roots).actions.single()
+                    assertEquals(Risk.Medium, action.risk, line)
+                    assertTrue(action.trustable, line)
+                }
+            }
+        }
+
         test("parses quotes operators and redirects") {
             with(it) {
                 val c = ShellCommand.parse("""FOO=1 grep -r "a b" 'c;d' src 2>&1 | wc -l && echo done > out.txt; ls""")

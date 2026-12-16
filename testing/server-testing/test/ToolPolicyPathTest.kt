@@ -68,13 +68,24 @@ private class ToolPolicyPathTestFixture {
 }
 
 val ToolPolicyPathTest by testSuite(testConfig = TestConfig.testScope(false)) {
-    test("a git push Deny rule blocks Rscript inline commands") {
+    test("unchecked interpreter commands cannot bypass policy even under Full") {
         TestServer.start().use { server ->
             val agent = server.harness.store.agents().single()
+            val policy = Policy(agent, server.harness.trustRules, Tolerance.Full)
+            val commands = listOf(
+                """Rscript -e 'system("git push origin main")'""",
+                """/usr/bin/ENV python3 -c 'import os; os.system("git push origin main")'""",
+                "printf 'git push origin main' | Bash -o posix",
+                "node --import 'data:text/javascript,process.exit(1)'", "node -r ./hook.js", "python3 -m module",
+                "bash --unknown script.sh",
+            )
             server.harness.trustRules.update(agent.id) { it.copy(deny = DenyRules(shell = listOf("git push *"))) }
-            assertIs<Verdict.Block>(Policy(agent, server.harness.trustRules, Tolerance.Full).decide(
-                HarnessToolCall("Run", """Rscript -e 'system("git push origin main")'"""),
-            ))
+            for (command in commands) assertIs<Verdict.Block>(policy.decide(HarnessToolCall("Run", command)), command)
+            server.harness.trustRules.update(agent.id) { it.copy(deny = DenyRules()) }
+            for (command in commands) {
+                val ask = assertIs<Verdict.Ask>(policy.decide(HarnessToolCall("Run", command)), command)
+                assertTrue(ask.trustKeys.isEmpty(), command)
+            }
         }
     }
 

@@ -195,12 +195,12 @@ internal object ShellRisk {
         if (name in SHELLS || name in INTERPRETERS) inline(words, name)?.let { return untrusted(it) }
         if (name in AWK && words.drop(1).any { "system" in it || "getline" in it || '|' in it }) return untrusted("awk runs commands")
 
-        val assigned = part.assignments || (part.words.first().substringAfterLast('/') == "env" && part.words.size > 1)
+        val assigned = part.assignments || (program(part.words.first()) == "env" && part.words.size > 1)
         val writes = part.outputs.any { it != "/dev/null" }
         val outside = (words.drop(1) + part.inputs).any { outside(it, roots) }
         val floor = if (assigned || writes || outside) Risk.Medium else Risk.Low
         high(words, name)?.let { return Action(Risk.High, words, it, exact = true, floor = floor) }
-        val xargs = part.words.take(part.words.size - words.size).any { it.substringAfterLast('/') == "xargs" }
+        val xargs = part.words.take(part.words.size - words.size).any { program(it) == "xargs" }
         val low = '/' !in program && low(words, name)
         val risk = if (low && !xargs) floor else Risk.Medium
         val reason = when {
@@ -217,10 +217,10 @@ internal object ShellRisk {
     /** What Trust rules are saved as: the program, plus the subcommand or script for tools that have them. */
     private fun key(words: List<String>): List<String> {
         val program = words.first()
-        val name = program.substringAfterLast('/')
+        val name = program(program)
         if (name == "git") return listOfNotNull(program, gitSubcommand(words)?.first)
         val sub = words.drop(1).firstOrNull { !it.startsWith("-") }
-        val keyed = program in SUBCOMMANDS || program.startsWith("./") || name in SHELLS || name in INTERPRETERS
+        val keyed = name in SUBCOMMANDS || program.startsWith("./") || name in SHELLS || name in INTERPRETERS
         return if (sub != null && keyed) listOf(program, sub) else listOf(program)
     }
 
@@ -249,7 +249,7 @@ internal object ShellRisk {
     /** Drops wrappers that run the rest, e.g. `time make`, `timeout 5 ls` or `env X=1 make`; null when one hides it. */
     fun unwrap(words: List<String>): List<String>? {
         val rest = words.drop(1)
-        return when (words.firstOrNull()?.substringAfterLast('/')) {
+        return when (words.firstOrNull()?.let(::program)) {
             "time" -> {
                 val command = rest.dropWhile { it in setOf("-p", "--portability", "-v", "--verbose", "--quiet") }
                 when {
@@ -290,13 +290,24 @@ internal object ShellRisk {
     private fun inline(words: List<String>, name: String): String? {
         val args = words.drop(1)
         if (args.isNotEmpty() && args.all { it == "--version" || it == "--help" }) return null
-        val letters = if (name in SHELLS) "cs" else "ceEprx"
-        return when {
-            args.any { a -> a == "-" || a.startsWith("--eval") || a.startsWith("--print") || a.startsWith("--command") || short(a, letters) } -> "$name runs inline code"
-            name == "deno" && args.firstOrNull() in setOf("eval", "repl") -> "deno runs inline code"
-            args.none { !it.startsWith("-") } -> "$name runs code from its input"
-            else -> null
+        if (name == "deno" || name == "bun") return "$name's execution mode can't be checked"
+        var i = 0
+        while (i < args.size) {
+            val option = args[i]
+            when {
+                option == "--" && (name in POSIX_SHELLS || name == "python" || name == "node") -> { i++; break }
+                option == "-" -> return "$name runs code from its input"
+                name in POSIX_SHELLS && option in setOf("-o", "+o") -> {
+                    if (args.getOrNull(++i) !in SHELL_OPTIONS) return "$name's shell option can't be checked"
+                }
+                name in POSIX_SHELLS && option.length > 1 && option.first() in "-+" && option.drop(1).all { it in "aefnuvx" } -> Unit
+                option.startsWith("-") || (name in SHELLS && option.startsWith("+")) -> return "$name's options can run code or can't be checked"
+                else -> break
+            }
+            i++
         }
+        val script = args.getOrNull(i)
+        return if (script == null || script in setOf("-", "/dev/stdin", "/dev/fd/0", "/proc/self/fd/0")) "$name runs code from its input" else null
     }
 
     private fun high(words: List<String>, name: String): String? {
@@ -384,6 +395,8 @@ internal object ShellRisk {
     }
 
     private val SHELLS = setOf("bash", "sh", "zsh", "dash", "fish", "ksh")
+    private val POSIX_SHELLS = setOf("bash", "sh", "zsh", "dash", "ksh")
+    private val SHELL_OPTIONS = setOf("errexit", "noglob", "noclobber", "nounset", "pipefail", "posix", "verbose", "xtrace")
     private val OTHER_SHELLS = setOf("cmd", "powershell", "pwsh", "csh", "tcsh", "wsl")
     private val VERSIONED = Regex("(python|ruby|perl|node|php|lua)[0-9.]*")
     private val GIT_VALUED = setOf("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env", "--super-prefix")
