@@ -211,7 +211,7 @@ internal class Stream(val id: String, val credential: Credential, val events: Se
             when (val opened = runtime.open(request.operation, request.params, credential)) {
                 is Outcome.Failed -> failed(request, opened.error)
                 is Outcome.Ok -> {
-                    lock.withLock { authorizedViews[request.id] = request }
+                    lock.withLock { if (current(request)) authorizedViews[request.id] = request }
                     opened.value.collect { update ->
                         val (event, base) = when (update) {
                             is ViewUpdate.Snapshot -> StreamEvents.Snapshot to null
@@ -221,7 +221,7 @@ internal class Stream(val id: String, val credential: Credential, val events: Se
                             is ViewUpdate.Snapshot -> update.payload
                             is ViewUpdate.Delta -> update.payload
                         }
-                        append(event, ProtocolJson.encodeToString(ViewEvent.serializer(), ViewEvent(request.id, runtime.epoch, update.revision, base, payload)), view = request.id)
+                        append(event, ProtocolJson.encodeToString(ViewEvent.serializer(), ViewEvent(request.id, runtime.epoch, update.revision, base, payload)), view = request)
                     }
                 }
             }
@@ -233,11 +233,14 @@ internal class Stream(val id: String, val credential: Credential, val events: Se
     }
 
     private suspend fun failed(request: ViewRequest, error: WireError) =
-        append(StreamEvents.ViewFailed, ProtocolJson.encodeToString(ViewFailed.serializer(), ViewFailed(request.id, error)), view = request.id)
+        append(StreamEvents.ViewFailed, ProtocolJson.encodeToString(ViewFailed.serializer(), ViewFailed(request.id, error)), view = request)
 
-    private suspend fun append(event: String, data: String, replays: Boolean = true, supersedes: String? = null, view: String? = null) = lock.withLock {
-        if (closed) return@withLock
-        val sent = Sent(sequence.value + 1, event, data, supersedes, view)
+    /** Whether [request] still owns its view id; a cancelled collector may take the lock after its view was replaced. */
+    private fun current(request: ViewRequest) = views[request.id]?.first === request
+
+    private suspend fun append(event: String, data: String, replays: Boolean = true, supersedes: String? = null, view: ViewRequest? = null) = lock.withLock {
+        if (closed || view != null && !current(view)) return@withLock
+        val sent = Sent(sequence.value + 1, event, data, supersedes, view?.id)
         if (replays) {
             if (supersedes != null) buffer.filter { it.supersedes == supersedes }.forEach {
                 buffer.remove(it)

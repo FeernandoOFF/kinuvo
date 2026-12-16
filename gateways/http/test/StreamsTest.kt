@@ -80,7 +80,9 @@ private class ScriptedRuntime : OperationRuntime {
     override val catalog get() = Catalog.descriptors
     override suspend fun capabilities(credential: Credential) = setOf(Capability.Device)
     override suspend fun invoke(operation: String, params: JsonElement, credential: Credential) = Outcome.Failed(WireError(WireErrorCode.NotFound, operation))
+    var openOverride: ((JsonElement) -> Flow<ViewUpdate>)? = null
     override suspend fun open(operation: String, params: JsonElement, credential: Credential): Outcome<Flow<ViewUpdate>> {
+        openOverride?.let { return Outcome.Ok(it(params)) }
         viewOpen = true
         return Outcome.Ok(updates.receiveAsFlow().onCompletion { viewOpen = false })
     }
@@ -345,6 +347,31 @@ val StreamsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             val resumed = assertNotNull(streams.attach(credential, emptyList(), StreamPosition("stream", 0)))
             assertTrue(resumed.replay.none { it.view == "v" })
             assertTrue(resumed.replay.none { it.event == StreamEvents.Snapshot || it.event == StreamEvents.Delta })
+        }
+    }
+
+    test("a replaced view's cancelled collector can't add frames after its replacement", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            val runtime = ScriptedRuntime()
+            // A raw Flow, unlike flow {}, lets the cancelled collector emit, as a slow serializer would.
+            runtime.openOverride = { params ->
+                object : Flow<ViewUpdate> {
+                    override suspend fun collect(collector: kotlinx.coroutines.flow.FlowCollector<ViewUpdate>) {
+                        try { awaitCancellation() } finally {
+                            if (params == JsonPrimitive("A")) withContext(NonCancellable) { collector.emit(ViewUpdate.Snapshot(0, JsonPrimitive("late-A"))) }
+                        }
+                    }
+                }
+            }
+            val streams = streams(runtime)
+            val first = assertNotNull(streams.attach(credential, listOf(ViewRequest("v", "sessions.view", JsonPrimitive("A"))), null))
+            runCurrent()
+            streams.detach(first)
+            val second = assertNotNull(streams.attach(credential, listOf(ViewRequest("v", "sessions.view", JsonPrimitive("B"))), StreamPosition("stream", 0)))
+            runCurrent()
+            streams.detach(second)
+            val third = assertNotNull(streams.attach(credential, listOf(ViewRequest("v", "sessions.view", JsonPrimitive("B"))), StreamPosition("stream", 0)))
+            assertTrue(third.replay.none { "late-A" in it.data })
         }
     }
 
