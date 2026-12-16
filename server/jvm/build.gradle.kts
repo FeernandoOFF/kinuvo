@@ -6,6 +6,7 @@ plugins {
 dependencies {
     api(projects.harness.builtin)
     api(projects.server.core)
+    implementation(projects.client.sdk)
     implementation(projects.server.rpc)
     implementation(projects.server.embedded)
     implementation(projects.gateways.kinuvoMcp)
@@ -34,7 +35,6 @@ dependencies {
     implementation(libs.logback.classic)
     testImplementation(projects.testing.harnessTesting)
     testImplementation(projects.testing.serverTesting)
-    testImplementation(projects.client.sdk)
     testImplementation(libs.ktor.server.cio)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.turbine)
