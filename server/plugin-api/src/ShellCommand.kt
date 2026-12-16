@@ -349,9 +349,10 @@ internal object ShellRisk {
         val (sub, rest) = gitSubcommand(words) ?: return true
         val shortValues = when (sub) {
             "clone" -> "bcuoj"
-            "fetch", "ls-remote" -> "uj"
-            "pull" -> "usXj"
-            "push" -> "uo"
+            "fetch" -> "jo"
+            "ls-remote" -> "o"
+            "pull" -> "sXjo"
+            "push" -> "o"
             "rebase" -> "xsXC"
             "difftool", "mergetool" -> "xtOSG"
             "grep" -> "efmABC"
@@ -363,9 +364,15 @@ internal object ShellRisk {
             else -> "U"
         }
         val options = commandOptions(rest, shortValues, GIT_SUBCOMMAND_VALUED, optionalShortValues)
-        fun has(vararg names: String) = options.any { (option, _) -> names.any { option == it || abbreviates(option, it) } }
+        // Git accepts one-letter long-option prefixes; ambiguous prefixes also stay unchecked.
+        fun has(vararg names: String) = options.any { (option, _) ->
+            names.any { option == it || option.startsWith("--") && option.length > 2 && it.startsWith(option) }
+        }
         return when (sub) {
-            "fetch", "pull", "clone", "ls-remote", "push" -> has("--upload-pack", "--receive-pack", "-u") || sub == "clone" && has("-c", "--config")
+            "fetch", "pull" -> has("--upload-pack")
+            "clone" -> has("--upload-pack", "-u", "-c", "--config")
+            "ls-remote" -> has("--upload-pack", "--exec")
+            "push" -> has("--receive-pack", "--exec")
             "rebase" -> has("--exec", "-x")
             "bisect" -> rest.firstOrNull() == "run"
             "difftool", "mergetool" -> has("-x", "--extcmd", "-t", "--tool")

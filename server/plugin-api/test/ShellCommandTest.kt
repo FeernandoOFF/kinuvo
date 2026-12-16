@@ -59,18 +59,56 @@ val ShellCommandTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     "git diff -Oindex", "git log --format=!literal",
                     "git rebase -C0x10 main", "git difftool -Stext", "git difftool -Gregex",
                     "git submodule add --branch foreach host:repo", "git submodule -- foreach",
+                    "git push -u origin topic", "git fetch -u origin", "git branch -u origin/main",
+                    "git push -uv origin topic", "git fetch -uv origin", "git ls-remote -u origin",
+                    "git fetch -o --upload-pack origin", "git push -o --exec origin topic",
+                    "git ls-remote -o --exec origin", "git pull -o --upload-pack origin",
                 )) assertTrue(ShellCommand.parse(line).assess(roots).actions.single().checked, line)
                 for (line in listOf(
                     "git -c core.pager=script log", "git -ccore.editor=script commit", "git -C . --exec-path=bin log",
                     "git rebase --exec script", "git rebase -ixscript", "git rebase -S --exec script",
                     "git fetch --upload-pack=script", "git pull --upload-pack script", "git clone -uscript host:repo",
-                    "git ls-remote --upload-pack script", "git push --receive-pack=script", "git push -u script",
+                    "git ls-remote --upload-pack script", "git push --receive-pack=script",
                     "git clone -ccore.sshCommand=script host:repo", "git clone --config core.sshCommand=script host:repo",
                     "git difftool --extcmd=script", "git mergetool -t script", "git grep -Oscript pattern",
                     "git diff --ext-diff", "git show --textconv", "git bisect run script", "git submodule foreach script",
                     "git submodule --quiet foreach script",
                     "git log --format --ext-diff",
                 )) assertFalse(ShellCommand.parse(line).assess(roots).actions.single().checked, line)
+            }
+        }
+
+        test("git execution options include every long prefix and alias") {
+            with(it) {
+                val options = mapOf(
+                    "clone" to listOf("--upload-pack", "--config"),
+                    "fetch" to listOf("--upload-pack"),
+                    "pull" to listOf("--upload-pack"),
+                    "ls-remote" to listOf("--upload-pack", "--exec"),
+                    "push" to listOf("--receive-pack", "--exec"),
+                    "rebase" to listOf("--exec"),
+                    "difftool" to listOf("--extcmd", "--tool"),
+                    "mergetool" to listOf("--extcmd", "--tool"),
+                    "grep" to listOf("--open-files-in-pager", "--ext-diff", "--textconv"),
+                    "log" to listOf("--ext-diff", "--textconv"),
+                    "diff" to listOf("--ext-diff", "--textconv"),
+                    "show" to listOf("--ext-diff", "--textconv"),
+                    "blame" to listOf("--ext-diff", "--textconv"),
+                    "cat-file" to listOf("--ext-diff", "--textconv"),
+                    "whatchanged" to listOf("--ext-diff", "--textconv"),
+                )
+                for ((sub, names) in options) for (name in names) for (length in 3..name.length) {
+                    val prefix = name.take(length)
+                    for (args in listOf("$prefix=helper repo", "$prefix helper repo")) {
+                        val line = "git $sub $args"
+                        val action = ShellCommand.parse(line).assess(roots).actions.single()
+                        assertFalse(action.checked, line)
+                        assertFalse(action.trustable, line)
+                        assertEquals(Risk.High, action.risk, line)
+                    }
+                }
+                for (line in listOf("git fetch -u --upl=helper repo", "git push -u --exec=helper repo"))
+                    assertFalse(ShellCommand.parse(line).assess(roots).actions.single().checked, line)
             }
         }
 
