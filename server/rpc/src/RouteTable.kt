@@ -43,7 +43,7 @@ private class RouteTable(private val routes: Map<String, Route>) : Routes {
     }
 }
 
-/** Registers one handler per method; a method registered twice fails the build. Ordered routes run one at a time per Device; the rest run concurrently. */
+/** Registers one handler per method; a method registered twice fails the build. Ordered routes run serially per Device. */
 class RouteBuilder internal constructor() {
     private val routes = LinkedHashMap<String, Route>()
 

@@ -2,12 +2,10 @@ package kinuvo.harness.builtin
 
 import kinuvo.protocol.approval.InteractionId
 import co.touchlab.stately.collections.ConcurrentMutableMap
-import kinuvo.harness.Agent
 import kinuvo.harness.AgentConfig
 import kinuvo.harness.AgentRunner
 import kinuvo.harness.NativeHarness
 import kinuvo.harness.NativeHarnessHost
-import kinuvo.harness.NativeReflection
 import kinuvo.harness.NativeRun
 import kinuvo.harness.ModelClient
 import kinuvo.harness.ModelSelection
@@ -43,7 +41,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.io.files.Path
 
-/** Runs prompts with Kinuvo's own agent loop, choosing the Koog strategy by [RunKind]. [models] are the sources a host registered; [modelFactory] replaces them, e.g. in tests. */
+/** Runs prompts with Kinuvo's own agent loop by [RunKind]. [models] are the sources a host registered; [modelFactory] replaces them, e.g. in tests. */
 class NativeExecutionFactory(
     private val host: NativeHarnessHost,
     private val models: () -> List<ModelSource> = { emptyList() },
@@ -72,11 +70,6 @@ class NativeExecutionFactory(
 
     private fun source(selection: ModelSelection) =
         models().firstOrNull { it.id == selection.config.provider } ?: error("No model provider '${selection.config.provider}'")
-
-    internal fun resolve(reflection: NativeReflection): Pair<Agent, AgentModel> =
-        try { reflection.agent to model(reflection.model) }
-        catch (e: CancellationException) { throw e }
-        catch (e: Exception) { reflection.fallback?.let(::resolve) ?: throw e }
 
     internal fun tracing(traces: Path?): AgentTracing? = traces?.let { path -> tracers.block { it.getOrPut(path) { localTracing(path) } } }
 
@@ -206,8 +199,7 @@ private class NativeExecutionSession(private val factory: NativeExecutionFactory
         when (val kind = input.kind) {
             is RunKind.Reflection -> {
                 val reflection = host.reflection(agentId, sessionId)
-                val (agent, model) = factory.resolve(reflection)
-                runReflection(kind.turn, agent, model, sessionId, factory.tracing(reflection.traces), host.sources)
+                runReflection(kind.turn, reflection.model, sessionId, factory.tracing(reflection.traces), host.sources)
             }
             is RunKind.Chat, is RunKind.Routine -> {
                 val sink = state.boundSink()

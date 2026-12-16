@@ -150,7 +150,7 @@ class HttpTransport(
         checkOpen()
         if (browserSession) {
             exchangeBrowserSession(BrowserSessionParams(params.device, credential.takeUnless { it.isEmpty() || it == "browser-session" },
-                params.pairingCode.takeIf { credential.isEmpty() }, params.timeZone))
+                params.pairingCode.takeIf { credential.isEmpty() }, params.timeZone, params.catalogMajor))
             replaceCredential("browser-session")
             return BootstrapResult("browser-session", discover())
         }

@@ -17,7 +17,7 @@ interface Routes {
     /** What a caller needs for [method], or null when it has no route. */
     fun requirement(method: String): Requirement?
 
-    /** Whether the method must finish before the next ordered operation for the same Device. */
+    /** Whether the method runs in arrival order with other ordered calls from this Device. */
     fun ordered(method: String): Boolean
 
     suspend fun dispatch(call: Call, operation: String, params: JsonElement): Outcome<JsonElement>

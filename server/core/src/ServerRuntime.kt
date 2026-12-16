@@ -175,8 +175,6 @@ class ServerRuntime(
         }
     }
 
-    private val toolRegistration = Mutex()
-
     private fun unwatched(): Boolean = !gateway.watching
 
     private fun connectedDevices(): Set<String> = gateway.connectedDevices()
@@ -243,7 +241,6 @@ class ServerRuntime(
             try { scope.coroutineContext[Job]?.cancelAndJoin() } finally { try { assembly.devicePush?.close() } finally { harness.close() } }
         }
     }
-
 
     suspend fun rotateBrowserToken(token: String): String = auth.rotate(token)
 

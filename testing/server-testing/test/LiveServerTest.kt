@@ -87,16 +87,18 @@ val LiveServerTest by testSuite(testConfig = TestConfig.onlyIfEnv("KINUVO_LIVE_S
                 var savedToken: String? = null
 
                 val session = startLiveFixture(home).use { fixture ->
-                    val address = URI(fixture.url)
-                    Socket(address.host, address.port).use { socket ->
-                        socket.soTimeout = 5_000
-                        socket.getOutputStream().write(("GET /ws HTTP/1.1\r\nHost: ${address.authority}\r\n" +
-                            "Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\n" +
-                            "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n").toByteArray())
-                        val reader = socket.getInputStream().bufferedReader()
-                        assertEquals("404", reader.readLine().split(' ')[1])
-                        val headers = generateSequence(reader::readLine).takeWhile { it.isNotEmpty() }.toList()
-                        assertTrue(headers.none { it.startsWith("Upgrade:", ignoreCase = true) })
+                    withContext(Dispatchers.IO) {
+                        val address = URI(fixture.url)
+                        Socket(address.host, address.port).use { socket ->
+                            socket.soTimeout = 5_000
+                            socket.getOutputStream().write(("GET /ws HTTP/1.1\r\nHost: ${address.authority}\r\n" +
+                                "Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\n" +
+                                "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n").toByteArray())
+                            val reader = socket.getInputStream().bufferedReader()
+                            assertEquals("HTTP/1.1 404 Not Found", reader.readLine())
+                            val headers = generateSequence { reader.readLine()?.takeIf(String::isNotEmpty) }.toList()
+                            assertTrue(headers.none { it.startsWith("Upgrade:", ignoreCase = true) })
+                        }
                     }
                     val client = KinuvoClient(fixture.url, "live-server-test", pairingCode = fixture.pairingCode, allowCleartext = true, onToken = { savedToken = it })
                     try {

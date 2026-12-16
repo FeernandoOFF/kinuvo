@@ -198,7 +198,7 @@ internal class GatewayClients(
             val over = lock.withLock {
                 val at = now()
                 if (at - window >= 60_000) { window = at; acks = 0; refused = 0 }
-                if (refusedAck) ++refused > security.messagesPerMinute else ++acks > security.screenAcksPerMinute
+                if (refusedAck) ++refused > security.invalidScreenAcksPerMinute else ++acks > security.screenAcksPerMinute
             }
             if (over) channel.close(IllegalStateException("Too many screen acknowledgements"))
             return !over

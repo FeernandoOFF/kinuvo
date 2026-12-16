@@ -59,8 +59,8 @@ class NativeRun(
     val traces: Path? = null,
 )
 
-/** The Agent and model a Reflection runs with; [fallback] runs instead when [model] can't be built. */
-class NativeReflection(val agent: Agent, val model: ModelSelection, val traces: Path? = null, val fallback: NativeReflection? = null)
+/** The model a Reflection runs on, as [Models] chose it for [ModelPurpose.Reflection]. */
+class NativeReflection(val model: ModelChoice, val traces: Path? = null)
 
 /** What the built-in harness asks the Server that hosts it for when it runs a prompt: the Server composes tools, instructions and models. */
 interface NativeHarnessHost {

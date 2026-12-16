@@ -471,6 +471,31 @@ val HttpLifecycleTest by testSuite(testConfig = TestConfig.testScope(true)) {
         }
     }
 
+    test("browser bootstrap forwards the requested catalog major and decodes the mismatch") {
+        with(testScope) {
+            val requested = CatalogVersion.Current + 1
+            val http = HttpClient(MockEngine) {
+                engine {
+                    dispatcher = StandardTestDispatcher(testScheduler)
+                    addHandler { request ->
+                        assertEquals("/auth/session", request.url.encodedPath)
+                        val params = ProtocolJson.decodeFromString(BrowserSessionParams.serializer(), request.body.toByteArray().decodeToString())
+                        assertEquals(requested, params.catalogMajor)
+                        respond("""{"code":"protocol_mismatch","message":"Incompatible catalog major","data":${CatalogVersion.Current}}""", HttpStatusCode.Conflict)
+                    }
+                }
+            }
+            val transport = HttpTransport("https://example.test", "", http, browserSession = true)
+            try {
+                val mismatch = assertFailsWith<ProtocolMismatchException> {
+                    transport.bootstrap(BootstrapParams("browser", pairingCode = "pair", catalogMajor = requested))
+                }
+                assertEquals(CatalogVersion.Current, mismatch.server)
+                assertNull(transport.catalog.value)
+            } finally { transport.dispose(); http.close() }
+        }
+    }
+
     for (paired in listOf(false, true)) test("browser HTTP ${if (paired) "reconnects with a cookie" else "pairs"} and rotates its cookie") {
         with(testScope) {
             val description = ConnectionDescription(operations = emptyList(), events = emptyList(), granted = emptySet(),

@@ -67,7 +67,7 @@ import kotlinx.io.files.Path
 
 /**
  * The real [ServerRuntime] on a temporary home, with a [ModelScript] for a model and no platform plugins. Clients reach it
- * through direct runtime ports (recorded by [spy]) or, for transport tests, a real WebSocket from [listen].
+ * through direct runtime ports (recorded by [spy]) or, for transport tests, HTTP/SSE from [listen].
  */
 class TestServer private constructor(
     val home: Path,

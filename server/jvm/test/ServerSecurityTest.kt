@@ -83,15 +83,17 @@ val ServerSecurityTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val server = JvmServerHost(JvmAgentRuntime(Path(temporaryDirectories.create("http-only").toString())))
                 val port = server.start("127.0.0.1", 0, schedule = false)
                 try {
-                    Socket("127.0.0.1", port).use { socket ->
-                        socket.soTimeout = 5_000
-                        socket.getOutputStream().write(("GET /ws HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n" +
-                            "Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\n" +
-                            "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n").toByteArray())
-                        val reader = socket.getInputStream().bufferedReader()
-                        assertEquals("404", reader.readLine().split(' ')[1])
-                        val headers = generateSequence(reader::readLine).takeWhile { it.isNotEmpty() }.toList()
-                        assertFalse(headers.any { it.startsWith("Upgrade:", ignoreCase = true) })
+                    withContext(Dispatchers.IO) {
+                        Socket("127.0.0.1", port).use { socket ->
+                            socket.soTimeout = 5_000
+                            socket.getOutputStream().write(("GET /ws HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n" +
+                                "Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\n" +
+                                "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n").toByteArray())
+                            val reader = socket.getInputStream().bufferedReader()
+                            assertEquals("HTTP/1.1 404 Not Found", reader.readLine())
+                            val headers = generateSequence { reader.readLine()?.takeIf(String::isNotEmpty) }.toList()
+                            assertTrue(headers.none { it.startsWith("Upgrade:", ignoreCase = true) })
+                        }
                     }
                 } finally { server.stop() }
             }
