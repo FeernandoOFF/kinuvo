@@ -1,11 +1,11 @@
 package kinuvo.client
 
+import kinuvo.protocol.connection.ConnectionDescription
 import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.RequestType
 import kinuvo.protocol.WireError
 import kinuvo.protocol.connection.BootstrapParams
 import kinuvo.protocol.connection.BootstrapResult
-import kinuvo.protocol.connection.ConnectionDescription
 import kinuvo.protocol.operation.View
 import kinuvo.protocol.runtime.DeviceCall
 import kinuvo.protocol.runtime.DeviceCallAnswer

@@ -1,21 +1,19 @@
 package kinuvo.protocol.schema
 
+import kinuvo.protocol.connection.ConnectionDescription
 import kinuvo.protocol.artifact.ArtifactOperations
 import kinuvo.protocol.device.DeviceOperations
 import kinuvo.protocol.screen.ScreenOperations
 import kinuvo.protocol.session.SessionOperations
 import kinuvo.protocol.surface.SurfaceOperations
 import kinuvo.protocol.voice.VoiceOperations
-import kinuvo.protocol.Frame
 import kinuvo.protocol.ProtocolJson
-import kinuvo.protocol.ProtocolVersion
+import kinuvo.protocol.connection.CatalogVersion
 import kinuvo.protocol.WireError
 import kinuvo.protocol.agui.AgUiEvent
 import kinuvo.protocol.agui.RunAgentInput
 import kinuvo.protocol.connection.BootstrapParams
 import kinuvo.protocol.connection.BootstrapResult
-import kinuvo.protocol.connection.CatalogVersion
-import kinuvo.protocol.connection.ConnectionDescription
 import kinuvo.protocol.runtime.DeviceCallAnswer
 import kinuvo.protocol.runtime.ServerEvent
 import kinuvo.protocol.runtime.StreamEvents
@@ -57,11 +55,10 @@ import kotlinx.serialization.json.putJsonObject
 
 /**
  * The catalog as descriptors, what the compatibility check compares against the last release's copy: operations, events and
- * the [envelopes] that carry them, such as the WebSocket frame and the error. Payloads may share [definitions].
+ * the [envelopes] that carry them, such as stream events and errors. Payloads may share [definitions].
  */
 @Serializable
 data class CatalogSnapshot(
-    val protocolVersion: Int,
     val operations: List<OperationDescriptor>,
     val events: List<EventDescriptor>,
     val definitions: Map<String, TypeDefinition> = emptyMap(),
@@ -73,7 +70,6 @@ data class CatalogSnapshot(
 class SchemaDocuments(
     operations: List<Operation<*, *>> = Catalog.operations,
     events: List<Event<*>> = Catalog.events,
-    private val version: Int = ProtocolVersion.Current,
     private val catalogMajor: Int = CatalogVersion.Current,
 ) {
     private val operations = operations.sortedBy { it.name }
@@ -84,7 +80,7 @@ class SchemaDocuments(
     private val eventShapes = this.events.associate { it.name to payloads.shape(it.payload.descriptor) }
     private val wireError = payloads.shape(WireError.serializer().descriptor)
     private val envelopes = sortedMapOf(
-        "frame" to payloads.shape(Frame.serializer().descriptor), "wireError" to wireError,
+        "wireError" to wireError,
         "bootstrapParams" to payloads.shape(BootstrapParams.serializer().descriptor),
         "bootstrapResult" to payloads.shape(BootstrapResult.serializer().descriptor),
         "connection" to payloads.shape(ConnectionDescription.serializer().descriptor),
@@ -102,7 +98,6 @@ class SchemaDocuments(
 
     /** The catalog's descriptors, their payloads sharing [CatalogSnapshot.definitions]. */
     val snapshot = CatalogSnapshot(
-        version,
         this.operations.map { operation ->
             val descriptor = operation.descriptor
             val shapes = slots.getValue(operation.name).mapValues { PayloadDescriptor(it.value) }
@@ -135,8 +130,8 @@ class SchemaDocuments(
     fun jsonSchema(): JsonObject = buildJsonObject {
         val refs = "#/\$defs/"
         put("\$schema", JsonSchema.DIALECT)
-        put("\$id", "urn:kinuvo:catalog:$catalogMajor:protocol:$version")
-        put("title", "Kinuvo catalog $catalogMajor, protocol $version")
+        put("\$id", "urn:kinuvo:catalog:$catalogMajor")
+        put("title", "Kinuvo catalog $catalogMajor")
         putJsonObject("operations") {
             operations.forEach { operation ->
                 val descriptor = operation.descriptor

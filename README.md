@@ -2,6 +2,8 @@
 
 A self-hosted personal AI assistant. Talk to named Agents that remember you across conversations, work with your Knowledge (Obsidian, Anytype), run Routines and Tasks, and use MCP servers, Skills and Computers. One Server owns your Agents; your Devices connect to it.
 
+Devices connect to an HTTP(S) base URL. Operations use HTTP requests, and updates and Device calls share an SSE stream. Embedded Servers offer the same operations through an in-process port; see [the transport](client/sdk/README.md) and [architecture](docs/adr/0050-target-architecture.md).
+
 ![Kinuvo: pair your Devices, choose where the model, harness and tools run, and approve what the Agent does](docs/assets/demo.gif)
 
 ## Install

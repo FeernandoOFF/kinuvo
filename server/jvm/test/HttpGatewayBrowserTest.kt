@@ -22,7 +22,7 @@ import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.WireError
 import kinuvo.protocol.WireErrorCode
 import kinuvo.protocol.connection.CatalogVersion
-import kinuvo.protocol.connection.ConnectParams
+import kinuvo.protocol.connection.BrowserSessionParams
 import kinuvo.protocol.device.DeviceError
 import kinuvo.protocol.runtime.BrowserAuth
 import kinuvo.protocol.runtime.StreamEvents
@@ -59,13 +59,13 @@ private class BrowserGateway(val host: JvmServerHost, val http: HttpClient, val 
         cookie?.let { header(HttpHeaders.Cookie, it) }
     }
 
-    suspend fun exchange(path: String, cookie: String? = null, params: ConnectParams = ConnectParams("browser")) = http.post("$url/auth/$path") {
+    suspend fun exchange(path: String, cookie: String? = null, params: BrowserSessionParams = BrowserSessionParams("browser")) = http.post("$url/auth/$path") {
         browser(cookie)
-        setBody(ProtocolJson.encodeToString(ConnectParams.serializer(), params))
+        setBody(ProtocolJson.encodeToString(BrowserSessionParams.serializer(), params))
     }
 
     suspend fun pair(): String {
-        val response = exchange("session", params = ConnectParams("browser", pairingCode = host.auth.currentPairingCode()))
+        val response = exchange("session", params = BrowserSessionParams("browser", pairingCode = host.auth.currentPairingCode()))
         assertEquals(HttpStatusCode.NoContent, response.status)
         assertEquals("", response.bodyAsText())
         val cookie = assertNotNull(response.headers[HttpHeaders.SetCookie])
@@ -89,6 +89,28 @@ private suspend fun browserGateway(network: NetworkSecurity = NetworkSecurity("h
 }
 
 val HttpGatewayBrowserTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    test("browser exchanges require the catalog major before issuing or rotating credentials") {
+        browserGateway {
+            val code = host.auth.currentPairingCode()
+            val missing = http.post("$url/auth/session") {
+                browser(null)
+                setBody("""{"device":"browser","pairingCode":"$code"}""")
+            }
+            assertEquals(HttpStatusCode.BadRequest, missing.status)
+            assertNull(missing.headers[HttpHeaders.SetCookie])
+            val mismatch = exchange("session", params = BrowserSessionParams("browser", pairingCode = code, catalogMajor = CatalogVersion.Current + 1))
+            assertEquals(HttpStatusCode.Conflict, mismatch.status)
+            assertEquals(WireErrorCode.ProtocolMismatch, ProtocolJson.decodeFromString(WireError.serializer(), mismatch.bodyAsText()).code)
+            assertNull(mismatch.headers[HttpHeaders.SetCookie])
+            assertEquals(code, host.auth.currentPairingCode())
+            val cookie = pair()
+            val refused = exchange("rotate", cookie, BrowserSessionParams("browser", catalogMajor = CatalogVersion.Current + 1))
+            assertEquals(HttpStatusCode.Conflict, refused.status)
+            assertNull(refused.headers[HttpHeaders.SetCookie])
+            assertEquals(HttpStatusCode.NoContent, exchange("session", cookie).status)
+        }
+    }
+
     test("cookies require the client header on every gateway route and cannot mix with bearer auth") {
         browserGateway {
             val cookie = pair()
@@ -162,7 +184,7 @@ val HttpGatewayBrowserTest by testSuite(testConfig = TestConfig.testScope(false)
             }
         }
         browserGateway(NetworkSecurity("https://kinuvo.example.com", trustedProxies = emptySet())) {
-            assertEquals(HttpStatusCode.Forbidden, exchange("session", params = ConnectParams("browser", pairingCode = host.auth.currentPairingCode())).status)
+            assertEquals(HttpStatusCode.Forbidden, exchange("session", params = BrowserSessionParams("browser", pairingCode = host.auth.currentPairingCode())).status)
         }
     }
 
@@ -171,7 +193,7 @@ val HttpGatewayBrowserTest by testSuite(testConfig = TestConfig.testScope(false)
             val cookie = pair()
             for (path in listOf("session", "rotate")) {
                 for (client in listOf(null, "2")) assertEquals(HttpStatusCode.Forbidden, http.post("$url/auth/$path") {
-                    browser(cookie, client = client); setBody(ProtocolJson.encodeToString(ConnectParams.serializer(), ConnectParams("browser")))
+                    browser(cookie, client = client); setBody(ProtocolJson.encodeToString(BrowserSessionParams.serializer(), BrowserSessionParams("browser")))
                 }.status)
                 assertEquals(HttpStatusCode.Forbidden, http.post("$url/auth/$path") {
                     browser(cookie); header(HttpHeaders.Authorization, "Bearer ${cookie.substringAfter('=')}"); setBody("{}")

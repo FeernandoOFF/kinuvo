@@ -1,5 +1,6 @@
 package kinuvo.client
 
+import kinuvo.protocol.connection.ConnectionDescription
 import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.RequestType
 import kinuvo.protocol.WireError
@@ -7,7 +8,6 @@ import kinuvo.protocol.WireErrorCode
 import kinuvo.protocol.connection.BootstrapResult
 import kinuvo.protocol.connection.BootstrapParams
 import kinuvo.protocol.connection.CatalogVersion
-import kinuvo.protocol.connection.ConnectionDescription
 import kinuvo.protocol.device.DeviceOperations
 import kinuvo.protocol.operation.Retry
 import kinuvo.protocol.operation.Unary

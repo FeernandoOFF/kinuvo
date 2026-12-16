@@ -29,6 +29,7 @@ scripted model (a test-only module, not part of the `kinuvo` CLI):
 ./scripts/gradle-run.sh :testing:fixture-server:run showcase --port=18082
 ```
 
+Use the printed HTTP base URL for pairing; clients bootstrap and follow SSE through that address.
 It prints the URL and the pairing code (a new one when the code is used or expires). The
 port can also come from `KINUVO_FIXTURE_PORT`. An Android device or emulator reaches it with
 `adb -s <serial> reverse tcp:18081 tcp:18081`; an iOS simulator shares the host's loopback.

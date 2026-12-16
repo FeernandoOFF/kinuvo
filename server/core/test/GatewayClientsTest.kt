@@ -85,7 +85,6 @@ internal class RecordingHost(private val watchingGate: CompletableDeferred<Unit>
         if (sessionId == null) viewing.remove(holder) else viewing[holder] = sessionId
     }
     override fun connectedDevices() = emptySet<String>()
-    override fun disconnect(id: String) { disconnected += id }
     override fun devicesChanged() { devicesChanged++ }
     override fun capabilitiesChanged() { capabilitiesChanged++ }
     val subscribers = mutableListOf<SessionLog.Subscriber>()

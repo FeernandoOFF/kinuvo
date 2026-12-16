@@ -199,7 +199,7 @@ private sealed class ProbeError(override val code: String, override val message:
     companion object : ErrorType<ProbeError>(ProbeError::class, "probe", WireErrorCode.NotFound)
 }
 
-private object Probes : OperationFamily<ProbeError>(ProbeError, since = ProtocolVersion.Current) {
+private object Probes : OperationFamily<ProbeError>(ProbeError, since = CatalogVersion.Current) {
     val Find = query("probe.find", String.serializer(), Unit.serializer(), Capability.Management)
 }
 
@@ -291,7 +291,7 @@ private fun voicePlugin(voice: ServerVoice) = object : ServerPlugin {
 }
 
 private class WireErrorsTestFixture {
-    suspend fun answers(management: Boolean, routes: Routes = serverRoutes(), link: Boolean = false, devices: List<ToolDevice> = emptyList(), fixture: RuntimeFixture = RuntimeFixture(), block: suspend (suspend (RequestType<*, *>, Any?) -> Frame.Response) -> Unit) {
+    suspend fun answers(management: Boolean, routes: Routes = serverRoutes(), link: Boolean = false, devices: List<ToolDevice> = emptyList(), fixture: RuntimeFixture = RuntimeFixture(), block: suspend (suspend (RequestType<*, *>, Any?) -> TestReply) -> Unit) {
         val auth = object : PeerRegistry {
             override suspend fun authenticate(device: String, token: String?, pairingCode: String?) = "token"
             override fun management(token: String) = management
@@ -660,14 +660,14 @@ val WireErrorsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val secrets = Secrets(listOf(provider))
                 val fixture = RuntimeFixture(secrets = secrets)
                 val logged = mutableListOf<Throwable>()
-                val connect = Frame.Request("c", SecretOperations.Connect.name, ProtocolJson.encodeToJsonElement(ConnectSecretsParams.serializer(), ConnectSecretsParams("pass", SENTINEL)))
-                val response = respond(connect, SecretOperations.Connect, logFailure = { e, _ -> logged += e }) { secrets.connect("pass", SENTINEL) }
+                val connect = ProtocolJson.encodeToJsonElement(ConnectSecretsParams.serializer(), ConnectSecretsParams("pass", SENTINEL))
+                val response = assertIs<Outcome.Failed>(respond(connect, SecretOperations.Connect, logFailure = { e, _ -> logged += e }) { secrets.connect("pass", SENTINEL) })
                 assertEquals(WireErrorCode.Internal, response.error?.code)
                 assertFalse(SENTINEL in response.toString())
                 val failure = assertEquals(1, logged.size).let { logged.single() }
                 failure.assertNoSentinel()
                 assertTrue(failure.suppressedExceptions.isEmpty() && failure.cause == null)
-                val browse = Frame.Request("b", SecretOperations.Browse.name, ProtocolJson.encodeToJsonElement(BrowseSecretsParams.serializer(), BrowseSecretsParams("pass", listOf("boom"))))
+                val browse = ProtocolJson.encodeToJsonElement(BrowseSecretsParams.serializer(), BrowseSecretsParams("pass", listOf("boom")))
                 logged.clear()
                 assertFalse(SENTINEL in respond(browse, SecretOperations.Browse, logFailure = { e, _ -> logged += e }) { secrets.browse("pass", listOf("boom")) }.toString())
                 logged.single().assertNoSentinel()
@@ -688,8 +688,8 @@ val WireErrorsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val provider = StoredSecretProvider().apply { failure = leakyFailure(argument = true) }
                 val secrets = Secrets(listOf(provider))
                 val logged = mutableListOf<Throwable>()
-                val connect = Frame.Request("c", SecretOperations.Connect.name, ProtocolJson.encodeToJsonElement(ConnectSecretsParams.serializer(), ConnectSecretsParams("pass", SENTINEL)))
-                val direct = respond(connect, SecretOperations.Connect, logFailure = { e, _ -> logged += e }) { secrets.connect("pass", SENTINEL) }
+                val connect = ProtocolJson.encodeToJsonElement(ConnectSecretsParams.serializer(), ConnectSecretsParams("pass", SENTINEL))
+                val direct = assertIs<Outcome.Failed>(respond(connect, SecretOperations.Connect, logFailure = { e, _ -> logged += e }) { secrets.connect("pass", SENTINEL) })
                 assertEquals(WireErrorCode.Internal, direct.error?.code)
                 assertFalse(SENTINEL in direct.toString())
                 logged.single().assertNoSentinel()

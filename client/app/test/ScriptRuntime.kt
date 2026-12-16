@@ -1,5 +1,8 @@
 package kinuvo.app
 
+import kinuvo.protocol.usage.Usage
+import kinuvo.protocol.capability.ServerCapabilities
+import kinuvo.protocol.RequestType
 import kinuvo.client.DirectTransport
 import kinuvo.client.DisconnectedException
 import kinuvo.client.SdkTransport
@@ -27,7 +30,7 @@ internal class ScriptRequest(val method: String, val params: JsonElement) {
     fun complete(outcome: Outcome<JsonElement>) { result.complete(outcome) }
 }
 
-/** Scripted operation results and events, without a Frame connection or a network listener. */
+/** Scripted operation results and events, without a network listener. */
 internal abstract class ScriptRuntime(val frames: Channel<ServerEvent> = Channel(Channel.UNLIMITED)) : OperationRuntime, BootstrapRuntime {
     override val epoch = "test"
     override val catalog get() = emptyList<OperationDescriptor>()
@@ -37,15 +40,10 @@ internal abstract class ScriptRuntime(val frames: Channel<ServerEvent> = Channel
     open suspend fun close() { frames.close() }
     override suspend fun capabilities(credential: Credential) = setOf(Capability.Device, Capability.Management)
     override suspend fun bootstrap(params: BootstrapParams, credential: Credential?, peer: String?): Outcome<BootstrapResult> {
-        val request = ConnectParams(params.device, token = credential?.value, pairingCode = params.pairingCode, timeZone = params.timeZone)
-        return when (val result = invoke(ConnectionOperations.Connect.name, ProtocolJson.encodeToJsonElement(ConnectionOperations.Connect.params, request), credential ?: Credential(""))) {
+        val request = BrowserSessionParams(params.device, token = credential?.value, pairingCode = params.pairingCode, timeZone = params.timeZone)
+        return when (val result = invoke(Bootstrap.name, ProtocolJson.encodeToJsonElement(Bootstrap.params, request), credential ?: Credential(""))) {
             is Outcome.Failed -> result
-            is Outcome.Ok -> {
-                val connected = ProtocolJson.decodeFromJsonElement(ConnectionOperations.Connect.result, result.value)
-                Outcome.Ok(BootstrapResult(connected.token, ConnectionDescription(operations = catalog, events = emptyList(),
-                    granted = if (connected.management) setOf(Capability.Device, Capability.Management) else setOf(Capability.Device),
-                    serverName = connected.serverName, capabilities = connected.capabilities, deviceId = connected.deviceId, usage = connected.usage)))
-            }
+            is Outcome.Ok -> Outcome.Ok(ProtocolJson.decodeFromJsonElement(Bootstrap.result, result.value))
         }
     }
     override suspend fun describe(credential: Credential, catalogMajor: Int): Outcome<ConnectionDescription> = error("Unused in test")
@@ -95,3 +93,15 @@ internal fun scriptTransport(dispatcher: CoroutineDispatcher = Sources.system().
     }
     return DirectTransport(runtime, "token", backgroundScoped = true, dispatcher = dispatcher)
 }
+
+internal object Bootstrap : RequestType<BrowserSessionParams, BootstrapResult> {
+    override val name = "bootstrap"
+    override val params = BrowserSessionParams.serializer()
+    override val result = BootstrapResult.serializer()
+}
+
+internal fun bootstrapResult(token: String, serverName: String, capabilities: ServerCapabilities,
+    management: Boolean, usage: Usage? = null, deviceId: String? = null) = BootstrapResult(token,
+    ConnectionDescription(operations = emptyList(), events = emptyList(),
+        granted = if (management) setOf(Capability.Device, Capability.Management) else setOf(Capability.Device),
+        serverName = serverName, capabilities = capabilities, usage = usage, deviceId = deviceId))

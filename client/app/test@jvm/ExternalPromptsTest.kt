@@ -81,7 +81,7 @@ private class ExternalPromptsTestFixture {
         val notices = mutableListOf<Notice>()
         override suspend fun handle(request: ScriptRequest) {
             when (request.method) {
-                ConnectionOperations.Connect.name -> reply(request, ConnectionOperations.Connect, ConnectResult("token", "test", capabilities = ServerCapabilities("test"), management = true))
+                Bootstrap.name -> reply(request, Bootstrap, bootstrapResult("token", "test", capabilities = ServerCapabilities("test"), management = true))
                 DeviceOperations.Presence.name -> reply(request, DeviceOperations.Presence, Unit)
                 AgentOperations.List.name -> reply(request, AgentOperations.List, listOf(wren))
                 ProviderOperations.Models.name -> reply(request, ProviderOperations.Models, ModelsCatalog())

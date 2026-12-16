@@ -89,7 +89,7 @@ One declaration gives a typed SDK call, a route, a schema and an access rule. Er
 ## Migration
 
 1. **First family.** Add the DSL, descriptors and declared errors, and move one feature family and its callers through the existing route table.
-2. **Remaining families** (done). Every operation and Server-sent event is declared in a family with its capabilities, and `Method`, `EventType` and `Api` are gone. HTTP and Direct transports use bootstrap (ADR 0053); the legacy WebSocket handshake keeps a typed runtime handler outside the advertised catalog.
+2. **Remaining families** (done). Every operation and Server-sent event is declared in a family with its capabilities, and `Method`, `EventType` and `Api` are gone. HTTP and Direct transports use bootstrap (ADR 0053). WebSocket dispatch and its handshake are removed by ADR 0053 step 8.
 3. **Injected sources.** Inject time, zone, ids, random and dispatchers, with the rule turned on per module.
 4. **Schemas** (done). Add schema generation and the compatibility check.
 5. **Kernel.** Rename `server/core` to `server/kernel`, fold the route registry into bindings, and add `server/host`, `protocol/runtime` and `testing/architecture`.

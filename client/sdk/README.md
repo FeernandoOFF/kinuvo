@@ -19,7 +19,7 @@ marker, never active run events or stream credentials.
 
 `DirectTransport` implements the same `SdkTransport` port over `OperationRuntime`
 and `BootstrapRuntime`, running Server work on an injected dispatcher, with no
-HTTP client, Frame connection or socket. Each opening attaches a fresh stream identity; changing views or event families,
+HTTP client or socket. Each opening attaches a fresh stream identity; changing views or event families,
 backgrounding and reconnecting release its subscriptions before the next opening.
 Views keep their own ids and revisions. Calls run once, and Device answers stay
 bound to their opening and deadline. `dispose` waits for detach and subscription
@@ -91,3 +91,7 @@ An intentional close posts `/events/{id}/close` with the stream's credential,
 releasing its resources without waiting for an SSE heartbeat. Unexpected drops
 retain the replay buffer. Saved WebSocket addresses are discarded; shared app
 state tells the owner to pair again with an HTTP(S) address.
+
+`KinuvoClient.connect()` and `lastConnect` expose `ConnectionDescription`. The current
+credential is `client.token`, also delivered through `onToken`. Event families use
+`ServerEvent`; only SSE replay positions carry transport sequence numbers.

@@ -40,7 +40,7 @@ val ArtifactsViewModelTest by testSuite(testConfig = TestConfig.testScope(false)
             val transport = object : ScriptRuntime(frames) {
                 override suspend fun handle(request: ScriptRequest) {
                     val payload = when (request.method) {
-                        "connect" -> ProtocolJson.encodeToJsonElement(ConnectResult("token", "Server", capabilities = ServerCapabilities("server"), management = true))
+                        "bootstrap" -> ProtocolJson.encodeToJsonElement(bootstrapResult("token", "Server", capabilities = ServerCapabilities("server"), management = true))
                         DeviceOperations.Presence.name -> buildJsonObject {}
                         ArtifactOperations.List.name -> ProtocolJson.encodeToJsonElement(listOf(info))
                         ArtifactOperations.Get.name -> ProtocolJson.encodeToJsonElement(ArtifactData(info, content))
@@ -125,7 +125,7 @@ val ArtifactsViewModelTest by testSuite(testConfig = TestConfig.testScope(false)
             val transport = object : ScriptRuntime(frames) {
                 override suspend fun handle(request: ScriptRequest) {
                     val payload = when (request.method) {
-                        "connect" -> ProtocolJson.encodeToJsonElement(ConnectResult("token", "Server", capabilities = ServerCapabilities("server"), management = true))
+                        "bootstrap" -> ProtocolJson.encodeToJsonElement(bootstrapResult("token", "Server", capabilities = ServerCapabilities("server"), management = true))
                         DeviceOperations.Presence.name -> buildJsonObject {}
                         ArtifactOperations.List.name -> ProtocolJson.encodeToJsonElement(listOf(info))
                         ArtifactOperations.Get.name -> ProtocolJson.encodeToJsonElement(ArtifactData(info, "<p/>"))

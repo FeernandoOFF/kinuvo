@@ -87,7 +87,7 @@ fun main(args: Array<String>): Unit = runBlocking {
     val port = args.firstOrNull { it.startsWith("--port=") }?.substringAfter('=')?.toInt()
         ?: System.getenv("KINUVO_FIXTURE_PORT")?.toInt() ?: DEFAULT_PORT
     val home = args.firstOrNull { it.startsWith("--home=") }?.substringAfter('=')?.let(::Path)
-    val server = TestServer.start(home = home, plugins = listOf(FIXTURE_TOOLS), script = {
+    val server = TestServer.start(home = home, diskDatabase = home != null, plugins = listOf(FIXTURE_TOOLS), script = {
         on("Classify this message") { reply("```json\n{\"urgent\":true,\"customer\":\"Dana Whitfield\",\"reason\":\"Production is down\"}\n```") }
         on("Draft a reply") { reply("Hi Dana, we are on it and will update you within the hour.") }
         on("Deploy") { toolCall("deploy"); reply("Deployed to production.") }

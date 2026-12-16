@@ -2,6 +2,7 @@
 
 package kinuvo.client
 
+import kinuvo.protocol.connection.ConnectionDescription
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -15,7 +16,6 @@ import io.ktor.utils.io.writeStringUtf8
 import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.capability.ServerCapabilities
 import kinuvo.protocol.connection.BootstrapResult
-import kinuvo.protocol.connection.ConnectionDescription
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel

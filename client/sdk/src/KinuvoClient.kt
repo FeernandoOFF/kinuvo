@@ -17,6 +17,7 @@ import kinuvo.protocol.operation.Capability
 import kinuvo.protocol.operation.View
 import kinuvo.protocol.runtime.DeviceCallAnswer
 import kinuvo.protocol.runtime.DeviceCall
+import kinuvo.protocol.runtime.ServerEvent
 import kinuvo.protocol.device.*
 import kinuvo.protocol.session.SessionId
 import kinuvo.protocol.surface.*
@@ -54,9 +55,9 @@ internal fun reconnectWait(scheduled: Duration, random: Random = Random): Durati
 class AuthException(message: String) : Exception(message)
 
 /** The Server and this Device share no protocol version; [server] is the range the Server speaks, when it says. */
-class ProtocolMismatchException(val server: ProtocolRange? = null) : Exception(when {
-    server != null && server.current < ProtocolVersion.Minimum -> "This Server is too old for this app. Update the Server."
-    server != null && server.minimum > ProtocolVersion.Current -> "This app is too old for this Server. Update the app."
+class ProtocolMismatchException(val server: Int? = null) : Exception(when {
+    server != null && server < CatalogVersion.Current -> "This Server is too old for this app. Update the Server."
+    server != null && server > CatalogVersion.Current -> "This app is too old for this Server. Update the app."
     else -> "This app and the Server can't talk to each other. Update both to their latest versions."
 })
 
@@ -89,12 +90,12 @@ class KinuvoClient(
     private val transport = transport ?: httpTransport(url, token.orEmpty(), allowCleartext = allowCleartext, backgroundScoped = !registerDeviceTools)
     private val backgroundLease = if (registerDeviceTools) null else this.transport.acquireConnectionLease()
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
-    private val _events = MutableSharedFlow<Frame.Event>(extraBufferCapacity = 1024)
+    private val _events = MutableSharedFlow<ServerEvent>(extraBufferCapacity = 1024)
     private val _state = MutableStateFlow<ConnectionState>(ConnectionState.Connecting)
     @Volatile private var ready: CompletableDeferred<Unit>? = null
     private val connectedGeneration = MutableStateFlow(0L)
     private var deviceCaller = true
-    private var token: String? = token
+    var token: String? = token; private set
     private var loop: Job? = null
 
     fun reconnectNow() { if (state.value !is ConnectionState.Connected) transport.reconnectNow() }
@@ -106,7 +107,7 @@ class KinuvoClient(
     private val slots = Semaphore(MAX_CONCURRENT_REQUESTS - 1)
 
     val state: StateFlow<ConnectionState> = _state
-    val events: SharedFlow<Frame.Event> = _events
+    val events: SharedFlow<ServerEvent> = _events
     val streamOpenings get() = transport.opening
 
     fun servesView(name: String): Boolean = transport.catalog.value?.operations?.any { it.name == name } == true
@@ -115,13 +116,12 @@ class KinuvoClient(
 
     suspend fun <P, S, D> watch(view: View<P, S, D, *>, params: P, apply: (S, D) -> S): WatchedView<S> =
         transport.watch(view, params, apply)
-    var lastConnect: ConnectResult? = null; private set
+    var lastConnect: ConnectionDescription? = null; private set
 
     /** Replaces this Device's credential while keeping its identity. */
     suspend fun rotateToken() {
         val previous = connectedGeneration.value.takeIf { transport.connectedStream.value != null }
         token = transport.rotateToken().also(onToken)
-        lastConnect = lastConnect?.copy(token = requireNotNull(token))
         if (previous != null && connectedGeneration.first { it > previous || it < 0 } < 0) {
             val ended = state.value as? ConnectionState.Disconnected
             if (ended?.rejected == true) throw AuthException(ended.reason)
@@ -133,7 +133,7 @@ class KinuvoClient(
      * Connects (pairing on first use) and keeps the connection alive until [close]. Throws [AuthException] on bad credentials,
      * or whatever stopped the first attempt; with [retry], only bad credentials stop it before it first connects.
      */
-    suspend fun connect(retry: Boolean = false): ConnectResult {
+    suspend fun connect(retry: Boolean = false): ConnectionDescription {
         return connectTransport(transport, retry)
     }
 
@@ -165,7 +165,7 @@ class KinuvoClient(
     private suspend fun sendPresence() = presence.withLock { if (deviceCaller) dispatchRequest(DeviceOperations.Presence, PresenceParams(foreground.value, viewing.value.takeIf { foreground.value })) }
 
     fun <T> events(type: Event<T>): Flow<T> =
-        _events.filter { it.event == type.name }.map { ProtocolJson.decodeFromJsonElement(type.payload, it.payload) }
+        _events.filter { it.name == type.name }.map { ProtocolJson.decodeFromJsonElement(type.payload, it.payload) }
 
     fun acquireConnectionLease(): ConnectionLease = transport.acquireConnectionLease()
 
@@ -199,9 +199,9 @@ class KinuvoClient(
 
     private suspend fun <P, R> exchange(method: RequestType<P, R>, params: P): R = transport.call(method, params)
 
-    private suspend fun connectTransport(transport: SdkTransport, retry: Boolean): ConnectResult {
+    private suspend fun connectTransport(transport: SdkTransport, retry: Boolean): ConnectionDescription {
         check(loop?.isActive != true) { "Client is already connecting" }
-        val first = CompletableDeferred<ConnectResult>()
+        val first = CompletableDeferred<ConnectionDescription>()
         connectedGeneration.value = 0
         var connected = CompletableDeferred<Unit>()
         ready = connected
@@ -210,18 +210,16 @@ class KinuvoClient(
         val job = scope.launch {
             try {
                 token?.let { transport.replaceCredential(it) }
-                lateinit var result: ConnectResult
+                lateinit var result: ConnectionDescription
                 transport.run(retry = retry, initialize = {
                     val bootstrap = transport.bootstrap(BootstrapParams(device, if (token == null) pairingCode else null, timeZone))
                     token = bootstrap.token.also(onToken)
                     transport.eventFamilies(bootstrap.connection.events.map { it.name }.toSet())
                     val description = bootstrap.connection
                     deviceCaller = Capability.Link !in description.granted
-                    result = ConnectResult(token = bootstrap.token, serverName = description.serverName,
-                        capabilities = description.capabilities, deviceId = description.deviceId, management = description.management,
-                        usage = description.usage)
+                    result = description
                     lastConnect = result
-                }, onEvent = { event -> _events.emit(Frame.Event(event.name, event.payload, 0)) }, onOpened = {
+                }, onEvent = { event -> _events.emit(event) }, onOpened = {
                     if (connected.isCompleted) connected = CompletableDeferred<Unit>().also { ready = it }
                     if (!it.opened.resumed) seen.clear()
                     calls.cancel()

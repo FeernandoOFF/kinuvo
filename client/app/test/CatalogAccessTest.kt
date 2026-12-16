@@ -1,12 +1,12 @@
 package kinuvo.app
 
+import kinuvo.protocol.connection.ConnectionDescription
 import de.infix.testBalloon.framework.core.testSuite
 import kinuvo.app.connection.AppState
 import kinuvo.app.connection.allows
 import kinuvo.app.connection.management
 import kinuvo.protocol.capability.ServerCapabilities
 import kinuvo.protocol.computer.ComputerOperations
-import kinuvo.protocol.connection.ConnectionDescription
 import kinuvo.protocol.device.DeviceOperations
 import kinuvo.protocol.operation.Capability
 import kotlin.test.assertFalse

@@ -42,7 +42,7 @@ val ImageModelViewModelTest by testSuite(testConfig = TestConfig.testScope(false
             val transport = object : ScriptRuntime(frames) {
                 override suspend fun handle(request: ScriptRequest) {
                     val payload = when (request.method) {
-                        "connect" -> ProtocolJson.encodeToJsonElement(ConnectResult("token", "Server", capabilities = ServerCapabilities("server"), management = true))
+                        "bootstrap" -> ProtocolJson.encodeToJsonElement(bootstrapResult("token", "Server", capabilities = ServerCapabilities("server"), management = true))
                         DeviceOperations.Presence.name -> buildJsonObject {}
                         ProviderOperations.Models.name -> ProtocolJson.encodeToJsonElement(ModelsCatalog(listOf(ProviderModels("openai", "OpenAI", listOf(ModelInfo(ref.model, output = listOf("image")))))))
                         ProviderOperations.List.name -> JsonArray(emptyList())

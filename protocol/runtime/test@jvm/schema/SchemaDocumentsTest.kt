@@ -6,7 +6,6 @@ import com.networknt.schema.InputFormat
 import com.networknt.schema.JsonSchemaFactory
 import com.networknt.schema.SpecVersion
 import de.infix.testBalloon.framework.core.testSuite
-import kinuvo.protocol.ProtocolVersion
 import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.WireError
 import kinuvo.protocol.capability.ServerFeature
@@ -59,20 +58,6 @@ val SchemaDocumentsTest by testSuite {
         } finally { directory.deleteRecursively() }
     }
 
-    test("a WebSocket version change preserves the HTTP baseline and still reports removals") {
-        val directory = Files.createTempDirectory("kinuvo-schema-baseline").toFile()
-        try {
-            val released = SchemaDocuments()
-            assertEquals(emptyList(), SchemaFiles(directory, released).run("release"))
-            val next = SchemaDocuments(operations = emptyList(), version = ProtocolVersion.Current + 1)
-            val files = SchemaFiles(directory, next)
-            assertEquals(released.files().getValue(SchemaDocuments.CATALOG), files.expected(release = false).getValue(SchemaDocuments.RELEASED))
-            assertTrue(files.run("generate").any { "operation removed" in it })
-            assertEquals(released.snapshot, SchemaDocuments.readSnapshot(directory.resolve(SchemaDocuments.RELEASED).readText()))
-            assertTrue(files.run("check").any { "operation removed" in it })
-        } finally { directory.deleteRecursively() }
-    }
-
     test("a union has an unknown fallback only when the module reads unknown variants") {
         val entries = SessionEntry.serializer().descriptor.toPayload()
         assertTrue((entries.definitions.getValue(SessionEntry.serializer().descriptor.serialName) as TypeDefinition.Union).fallback)
@@ -97,7 +82,8 @@ val SchemaDocumentsTest by testSuite {
 
     test("the snapshot and bundle carry the envelopes no operation references") {
         val documents = SchemaDocuments()
-        assertTrue(documents.snapshot.envelopes.keys.containsAll(setOf("frame", "wireError", "connection", "streamOpened", "viewEvent", "deviceCallAnswer")))
+        assertTrue(documents.snapshot.envelopes.keys.containsAll(setOf("wireError", "connection", "streamOpened", "viewEvent", "deviceCallAnswer")))
+        assertFalse("frame" in documents.snapshot.envelopes)
         assertEquals(documents.snapshot.envelopes.keys, documents.jsonSchema().getValue("envelopes").jsonObject.keys)
     }
 

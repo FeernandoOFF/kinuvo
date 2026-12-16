@@ -4,6 +4,7 @@ import kinuvo.app.session.*
 
 import io.github.xxfast.kstore.KStore
 import kinuvo.protocol.*
+import kinuvo.protocol.connection.CatalogVersion
 import kinuvo.protocol.agent.*
 import kinuvo.protocol.board.*
 import kinuvo.protocol.capability.*
@@ -20,7 +21,7 @@ data class CachedSession(val agentId: AgentId, val firstSeq: Int, val entries: L
 @Serializable
 data class Snapshot(
     val syncedAt: Long,
-    val protocol: Int = ProtocolVersion.Current,
+    val protocol: Int = CatalogVersion.Current,
     val agents: List<AgentInfo> = emptyList(),
     val capabilities: ServerCapabilities? = null,
     val lists: Map<AgentId, SessionList> = emptyMap(),
@@ -57,7 +58,7 @@ internal class StoreCache(private val open: (name: String) -> KStore<Snapshot>, 
     override suspend fun read(server: String): Snapshot? {
         val read = catching { store(server).get() }
         val snapshot = read.getOrNull()
-        if (read.isSuccess && (snapshot == null || snapshot.protocol == ProtocolVersion.Current && snapshot.schema == 1)) return snapshot
+        if (read.isSuccess && (snapshot == null || snapshot.protocol == CatalogVersion.Current && snapshot.schema == 1)) return snapshot
         remove(server)
         return null
     }

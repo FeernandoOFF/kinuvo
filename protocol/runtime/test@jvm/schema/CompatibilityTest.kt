@@ -44,7 +44,6 @@ private data class Fixture(
     val extraOperation: Boolean = false,
     val event: Boolean = true,
     val error: List<Field>? = listOf(Field("code", Text), Field("message", Text), Field("data", TypeShape.Json, optional = true)),
-    val version: Int = 9,
 ) {
     fun snapshot(): CatalogSnapshot {
         val payload = PayloadDescriptor(
@@ -60,7 +59,6 @@ private data class Fixture(
             Payloads.Unary(payload, payload), retry = Retry.Idempotent.takeIf { kind == OperationKind.Command },
         )
         return CatalogSnapshot(
-            version,
             listOfNotNull(operation("items.get"), operation("items.list").takeIf { extraOperation }),
             listOfNotNull(EventDescriptor("items.changed", payload, setOf(Capability.Device), 9).takeIf { event }),
             envelopes = error?.let { mapOf("wireError" to PayloadDescriptor(Ref(ERROR), mapOf(ERROR to TypeDefinition.Object(it)))) }.orEmpty(),
@@ -85,11 +83,9 @@ private val allowed = mapOf(
     "an enum value is added at an optional field" to stateAt(Field("state", Ref(STATE), optional = true)).let { it to it.withState() },
     "an enum value is added at a nullable field" to stateAt(Field("state", Nullable(Ref(STATE)))).let { it to it.withState() },
     "an enum value is added in a KnownEnumSet" to stateAt(Field("states", TypeShape.ListOf(Ref(STATE), dropsUnknown = true))).let { it to it.withState() },
-    "only the WebSocket protocol version changes" to (released to released.copy(version = 10)),
 )
 
 private val breaking = mapOf(
-    "an operation is removed while the WebSocket protocol version changes" to (Fixture(extraOperation = true) to released.copy(version = 10)),
     "a union loses its unknown fallback" to (Fixture(fallback = true) to released),
     "a list stops dropping unknown values" to (stateAt(Field("states", TypeShape.ListOf(Ref(STATE), dropsUnknown = true))) to stateAt(Field("states", TypeShape.ListOf(Ref(STATE))))),
     "an operation is removed" to (Fixture(extraOperation = true) to released),

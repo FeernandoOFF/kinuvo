@@ -1,5 +1,4 @@
 {
-  "protocolVersion": 9,
   "operations": [
     {
       "name": "agent.create",
@@ -8437,32 +8436,6 @@
         }
       ]
     },
-    "event": {
-      "type": "object",
-      "fields": [
-        {
-          "name": "event",
-          "shape": {
-            "type": "string"
-          },
-          "optional": false
-        },
-        {
-          "name": "payload",
-          "shape": {
-            "type": "json"
-          },
-          "optional": false
-        },
-        {
-          "name": "seq",
-          "shape": {
-            "type": "integer"
-          },
-          "optional": false
-        }
-      ]
-    },
     "every": {
       "type": "object",
       "fields": [
@@ -8733,33 +8706,6 @@
           "optional": false
         }
       ]
-    },
-    "kinuvo.protocol.Frame": {
-      "type": "union",
-      "variants": [
-        {
-          "tag": "event",
-          "shape": {
-            "type": "ref",
-            "name": "event"
-          }
-        },
-        {
-          "tag": "req",
-          "shape": {
-            "type": "ref",
-            "name": "req"
-          }
-        },
-        {
-          "tag": "res",
-          "shape": {
-            "type": "ref",
-            "name": "res"
-          }
-        }
-      ],
-      "fallback": false
     },
     "kinuvo.protocol.WireError": {
       "type": "object",
@@ -22768,69 +22714,6 @@
         }
       ]
     },
-    "req": {
-      "type": "object",
-      "fields": [
-        {
-          "name": "id",
-          "shape": {
-            "type": "string"
-          },
-          "optional": false
-        },
-        {
-          "name": "method",
-          "shape": {
-            "type": "string"
-          },
-          "optional": false
-        },
-        {
-          "name": "params",
-          "shape": {
-            "type": "json"
-          },
-          "optional": true
-        }
-      ]
-    },
-    "res": {
-      "type": "object",
-      "fields": [
-        {
-          "name": "id",
-          "shape": {
-            "type": "string"
-          },
-          "optional": false
-        },
-        {
-          "name": "ok",
-          "shape": {
-            "type": "boolean"
-          },
-          "optional": false
-        },
-        {
-          "name": "payload",
-          "shape": {
-            "type": "json"
-          },
-          "optional": true
-        },
-        {
-          "name": "error",
-          "shape": {
-            "type": "nullable",
-            "of": {
-              "type": "ref",
-              "name": "kinuvo.protocol.WireError"
-            }
-          },
-          "optional": true
-        }
-      ]
-    },
     "review": {
       "type": "object",
       "fields": [
@@ -23784,13 +23667,6 @@
       },
       "definitions": {}
     },
-    "frame": {
-      "root": {
-        "type": "ref",
-        "name": "kinuvo.protocol.Frame"
-      },
-      "definitions": {}
-    },
     "runEvent": {
       "root": {
         "type": "ref",
@@ -23848,5 +23724,5 @@
       "definitions": {}
     }
   },
-  "catalogMajor": 2
+  "catalogMajor": 3
 }

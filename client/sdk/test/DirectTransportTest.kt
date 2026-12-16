@@ -2,6 +2,7 @@
 
 package kinuvo.client
 
+import kinuvo.protocol.connection.ConnectionDescription
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
 import de.infix.testBalloon.framework.core.testSuite
@@ -14,7 +15,6 @@ import kinuvo.protocol.connection.PresenceParams
 import kinuvo.protocol.operation.OperationDescriptor
 import kinuvo.protocol.connection.BootstrapParams
 import kinuvo.protocol.connection.BootstrapResult
-import kinuvo.protocol.connection.ConnectionDescription
 import kinuvo.protocol.device.DeviceOperations
 import kinuvo.protocol.operation.Capability
 import kinuvo.protocol.runtime.*

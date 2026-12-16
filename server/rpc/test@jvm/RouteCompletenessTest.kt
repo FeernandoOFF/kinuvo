@@ -1,6 +1,5 @@
 package kinuvo.server.rpc
 
-import kinuvo.protocol.connection.ConnectionOperations
 import kinuvo.protocol.session.ChatOperations
 import kinuvo.protocol.session.SessionOperations
 import kinuvo.protocol.device.DeviceOperations
@@ -19,7 +18,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 private class RouteCompletenessTestFixture {
-    val declared = Catalog.operations.map { it.name } + ConnectionOperations.Connect.name
+    val declared = Catalog.operations.map { it.name }
 
     /** Requests the Server sends to a Device, which answers them. */
     val sentToDevices = setOf(DeviceOperations.Read.name) + Catalog.operations.filter { it.kind == OperationKind.DeviceCall }.map { it.name }

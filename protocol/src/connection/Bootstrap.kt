@@ -8,9 +8,9 @@ import kinuvo.protocol.usage.Usage
 import kotlinx.serialization.Required
 import kotlinx.serialization.Serializable
 
-/** HTTP catalog versions are independent of the WebSocket protocol. */
+/** The catalog major shared by HTTP and direct clients. */
 object CatalogVersion {
-    const val Current = 2
+    const val Current = 3
     const val Header = "Kinuvo-Catalog"
 }
 

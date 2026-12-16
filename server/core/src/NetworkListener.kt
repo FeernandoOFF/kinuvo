@@ -3,7 +3,6 @@ package kinuvo.server
 import kinuvo.protocol.*
 import kinuvo.protocol.connection.*
 import io.ktor.server.application.Application
-import io.ktor.server.application.install
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.routing.Route
 import io.ktor.server.application.call
@@ -29,21 +28,11 @@ import kinuvo.protocol.runtime.CredentialMode
 import kinuvo.protocol.runtime.Credential
 import io.ktor.http.ContentType
 import io.ktor.server.routing.routing
-import io.ktor.server.websocket.WebSockets
-import io.ktor.server.websocket.webSocket
-import io.ktor.websocket.WebSocketSession
-import io.ktor.websocket.Frame as WsFrame
-import io.ktor.websocket.readText
-import io.ktor.websocket.close as closeWebSocket
 import kotlinx.coroutines.*
-import kotlinx.coroutines.flow.flow
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.intOrNull
 
 /**
- * Serves [runtime] over WebSockets to Devices on the network, which pair and authenticate through [auth]. [gateway] mounts more
- * routes, the HTTP gateway's, behind the same origin and proxy rules as the WebSocket; it gets those rules as its `admit` check.
+ * Serves the HTTP [gateway] to Devices that pair and authenticate through [auth], behind the listener's origin and proxy rules.
  */
 class NetworkListener(private val runtime: ServerRuntime, private val auth: DeviceAuth, val network: NetworkSecurity = NetworkSecurity(), private val remoteOnly: Boolean = false,
     private val gateway: (Route.(admit: suspend ApplicationCall.() -> Boolean) -> Unit)? = null) {
@@ -86,37 +75,8 @@ class NetworkListener(private val runtime: ServerRuntime, private val auth: Devi
 
     fun stop() { engine?.stop(1_000, 2_000); engine = null }
 
-    private fun Application.legacySocketPlugin() {
-        install(WebSockets) { pingPeriodMillis = 15_000; maxFrameSize = preauthTransportFrameSize(PREAUTH_FRAME_SIZE, SESSION_FRAME_SIZE) }
-    }
-
-    private fun Route.legacyWebSocket(host: String) {
-        webSocket("/ws") {
-            val peer = call.request.local.remoteAddress
-            val hosts = (lanAddresses() + listOf("127.0.0.1", "localhost", "::1", host)).toSet()
-            if (remoteOnly && call.request.header("Origin") != null || !network.acceptsBrowser(call.request.header("Origin"), call.request.header("Host").orEmpty(), hosts, peer, call.request.header("X-Forwarded-Proto"), call.request.header("X-Forwarded-Host")) ||
-                network.publicUrl != null && call.request.header("Origin") != null && !network.secureProxy(peer, call.request.header("X-Forwarded-Proto"))) { limits.audit(peer, "websocket_origin_or_transport"); closeWebSocket(); return@webSocket }
-            val source = runCatching { network.source(peer, call.request.header("X-Forwarded-For")) }.getOrNull()
-            if (source == null || !limits.open(source)) { limits.audit(peer, "connection_limit"); closeWebSocket(); return@webSocket }
-            try {
-                val browser = call.request.header("Origin") != null
-                val credential = if (browser) call.request.cookies[BrowserAuth.Cookie]?.takeIf { auth.cookieMaxAge(it) != null } else null
-                if (browser && credential == null) { closeWebSocket(); return@webSocket }
-                val tailcatPeer = if (remoteOnly && peer == "127.0.0.1") auth.tailcatPeer(call.request.local.remotePort) else null
-                val connection = connection(credential) { frame ->
-                    val params = (frame as? Frame.Request)?.takeIf { it.method == ConnectionOperations.Connect.name }?.let {
-                        runCatching { ProtocolJson.decodeFromJsonElement(ConnectParams.serializer(), it.params) }.getOrNull()
-                    }
-                    credential?.let(auth::valid) == true || params?.token?.let(auth::valid) == true || limits.authenticate(source)
-                }
-                runtime.serve(connection, tailcatPeer)
-            } finally { limits.close(source) }
-        }
-    }
-
     private fun listen(host: String, port: Int): EmbeddedServer<*, *> {
         val server = embeddedServer(CIO, port = port, host = host) {
-            legacySocketPlugin()
             routing {
                 for (path in listOf("/auth/session", "/auth/rotate")) options(path) {
                     call.respondText("Forbidden", status = HttpStatusCode.Forbidden)
@@ -135,17 +95,14 @@ class NetworkListener(private val runtime: ServerRuntime, private val auth: Devi
                     if (source == null || call.request.cookies[BrowserAuth.Cookie]?.let(auth::cookieMaxAge) == null && !limits.authenticate(source)) { limits.audit(peer, "authentication_rate"); call.respondText("Try again later", status = HttpStatusCode.TooManyRequests); return@post }
                     if (!limits.open(source)) { call.respondText("Try again later", status = HttpStatusCode.TooManyRequests); return@post }
                     try {
-                        val bytes = withTimeoutOrNull(10_000) { call.receiveChannel().readBuffer(PREAUTH_FRAME_SIZE + 1).readByteArray() }
-                        if (bytes == null || bytes.size > PREAUTH_FRAME_SIZE) { call.respondText("Invalid request", status = HttpStatusCode.BadRequest); return@post }
-                        val raw = runCatching { ProtocolJson.parseToJsonElement(bytes.decodeToString()) }.getOrNull() as? JsonObject
-                        fun version(key: String) = (raw?.get(key) as? JsonPrimitive)?.intOrNull
-                        val version = version("protocolVersion")
-                        if (raw == null || version == null || ProtocolVersion.negotiate(version, version("minProtocolVersion") ?: version) == null) {
-                            call.respondText(ProtocolJson.encodeToString(ProtocolRange.serializer(), ProtocolRange(ProtocolVersion.Minimum, ProtocolVersion.Current)),
-                                ContentType.Application.Json, HttpStatusCode.Conflict); return@post
-                        }
-                        val params = runCatching { ProtocolJson.decodeFromJsonElement(ConnectParams.serializer(), raw) }.getOrNull()
+                        val bytes = withTimeoutOrNull(10_000) { call.receiveChannel().readBuffer(BROWSER_AUTH_SIZE + 1).readByteArray() }
+                        if (bytes == null || bytes.size > BROWSER_AUTH_SIZE) { call.respondText("Invalid request", status = HttpStatusCode.BadRequest); return@post }
+                        val params = runCatching { ProtocolJson.decodeFromString(BrowserSessionParams.serializer(), bytes.decodeToString()) }.getOrNull()
                         if (params == null) { call.respondText("Invalid request", status = HttpStatusCode.BadRequest); return@post }
+                        if (params.catalogMajor != CatalogVersion.Current) {
+                            call.respondText(ProtocolJson.encodeToString(WireError.serializer(), WireError(WireErrorCode.ProtocolMismatch,
+                                "Incompatible catalog major", JsonPrimitive(CatalogVersion.Current))), ContentType.Application.Json, HttpStatusCode.Conflict); return@post
+                        }
                         val existing = call.request.cookies[BrowserAuth.Cookie]?.takeIf { auth.cookieMaxAge(it) != null }
                         if (!rotate && existing != null && params.pairingCode == null && params.token == null) {
                             call.respondText("", status = HttpStatusCode.NoContent); return@post
@@ -163,7 +120,6 @@ class NetworkListener(private val runtime: ServerRuntime, private val auth: Devi
                         call.respondText("", status = HttpStatusCode.NoContent)
                     } finally { limits.close(source) }
                 }
-                legacyWebSocket(host)
                 gateway?.invoke(this) {
                     val peer = request.local.remoteAddress
                     val origin = request.header("Origin")
@@ -198,33 +154,7 @@ class NetworkListener(private val runtime: ServerRuntime, private val auth: Devi
     }
 }
 
-private fun WebSocketSession.connection(credential: String?, authenticate: (Frame) -> Boolean): FrameConnection = object : FrameConnection {
-    override val credential = credential
-    private var authenticated = false
-    override val incoming = flow {
-        for (frame in this@connection.incoming) {
-            if (frame !is WsFrame.Text) { this@connection.closeWebSocket(); break }
-            val text = frame.readText()
-            if (!authenticated && text.length > PREAUTH_FRAME_SIZE) { this@connection.closeWebSocket(); break }
-            val decoded = runCatching { ProtocolJson.decodeFromString(Frame.serializer(), text) }.getOrNull()
-            if (decoded == null || !authenticated && !authenticate(decoded)) { this@connection.closeWebSocket(); break }
-            emit(decoded)
-        }
-    }
-    override suspend fun send(frame: Frame) {
-        val outgoing = if (frame is Frame.Response && !authenticated && frame.ok) {
-            authenticated = true
-            this@connection.maxFrameSize = SESSION_FRAME_SIZE
-            if (credential != null) frame.copy(payload = ProtocolJson.encodeToJsonElement(ConnectResult.serializer(),
-                ProtocolJson.decodeFromJsonElement(ConnectResult.serializer(), frame.payload).copy(token = "browser-session"))) else frame
-        } else frame
-        this@connection.send(WsFrame.Text(ProtocolJson.encodeToString(Frame.serializer(), outgoing)))
-    }
-    override suspend fun close() { this@connection.closeWebSocket() }
-}
-
-private const val PREAUTH_FRAME_SIZE = 4096L
-private const val SESSION_FRAME_SIZE = 15 * 1024 * 1024L
+private const val BROWSER_AUTH_SIZE = 4096L
 
 private val GatewayCredential = AttributeKey<Credential>("kinuvo.gateway.credential")
 
