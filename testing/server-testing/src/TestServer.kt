@@ -13,6 +13,7 @@ import kinuvo.server.rpc.serverRoutes
 import kinuvo.client.KinuvoClient
 import kinuvo.harness.ExecutionFactory
 import kinuvo.harness.builtin.NativeExecutionFactory
+import kinuvo.server.remote.SdkRemote
 import kinuvo.harness.remote.RemoteExecutionFactory
 import kinuvo.server.plugin.ServerPlugin
 import kinuvo.server.store.AgentFiles
@@ -201,7 +202,7 @@ class TestServer private constructor(
                 Scenario(harness, directory, registry, recoveryStore).scenario()
                 val auth = DeviceAuth { dependencies.sources.clock.now() }
                 val links = RemoteLinks({ sources.clock.now().toEpochMilliseconds() })
-                val runtime = ServerRuntime(harness, auth, serverRoutes(), "Test Server", security = security, remoteLinks = links, remoteHarness = { RemoteExecutionFactory(links::link, harness.serverId, it) }, executionRegistry = registry, executionStorage = recoveryStore, inboxJournal = RoomInboxJournal(requireNotNull(database)),
+                val runtime = ServerRuntime(harness, auth, serverRoutes(), "Test Server", security = security, remoteLinks = links, remoteHarness = { RemoteExecutionFactory(SdkRemote(links::link, harness.serverId), it) }, executionRegistry = registry, executionStorage = recoveryStore, inboxJournal = RoomInboxJournal(requireNotNull(database)),
                     executionFactory = executionFactory?.invoke(harness) ?: harnesses.takeIf { it.isNotEmpty() }?.let(::FakeHarnesses))
                 runtime.start(schedule = schedule)
                 withContext(sources.dispatchers.default) {

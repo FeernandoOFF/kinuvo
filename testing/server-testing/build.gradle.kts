@@ -9,6 +9,7 @@ dependencies {
     api(projects.testing.harnessTesting)
     api(projects.client.sdk)
     implementation(projects.harness.remote)
+    implementation(projects.server.remote)
     testImplementation(projects.harness.acp)
     testImplementation(libs.konsist)
     testImplementation(libs.json.schema.validator)

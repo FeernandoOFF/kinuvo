@@ -12,6 +12,7 @@ dependencies {
     implementation(projects.gateways.http)
     implementation(projects.harness.acp)
     implementation(projects.harness.remote)
+    implementation(projects.server.remote)
     implementation(projects.plugins.browser)
     implementation(projects.plugins.anytype)
     implementation(projects.plugins.bitwarden)

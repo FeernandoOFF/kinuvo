@@ -1,0 +1,164 @@
+package kinuvo.harness.remote
+
+import kinuvo.harness.*
+import kinuvo.protocol.WireErrorCode
+import kinuvo.protocol.agent.AgentId
+import kinuvo.protocol.approval.*
+import kinuvo.protocol.execution.*
+import kinuvo.protocol.session.*
+import kinuvo.server.plugin.Remote
+import kinuvo.server.plugin.RemoteFailure
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+internal suspend fun openRemoteView(
+    remote: Remote,
+    readiness: suspend (String, Boolean, String) -> Unit,
+    config: HarnessConnection,
+    registration: AgentRegistration,
+    state: ExecutionState,
+    broker: ExecutionBroker,
+    scope: CoroutineScope,
+    events: HarnessSink,
+    store: RunStore,
+): ExecutionSession {
+    val source = remote.connect((config.connection as ExecutionConnection.Remote).serverId)
+    val lane = EventLane(events).also { it.start(scope) }
+    try {
+        val agent = AgentId(requireNotNull(registration.remoteAgentId))
+        val saved = store.remoteCursor()
+        val previous = state.snapshot().externalSessionId?.let(::SessionId)
+        val session = saved?.sessionId ?: previous ?: source.create(agent)
+        require(previous == null || previous == session) { "Remote Session changed" }
+        state.reference(session.value)
+        var cursor = saved ?: RemoteCursor(session)
+        val lock = Mutex()
+        var lostReported = false
+        val sink = state.boundSink()
+
+        suspend fun apply(transition: RemoteTransition) {
+            store.commitRemote(transition.commits, transition.cursor)
+            cursor = transition.cursor
+            for (event in transition.events.filterIsInstance<HarnessEvent.Output>()) {
+                when (val output = event.event) {
+                    is AgentEvent.InteractionRequested -> state.request(output.interaction)
+                    is AgentEvent.InteractionResolved -> state.resolve(output.id)
+                    else -> sink.publish(output)
+                }
+                lane.send(event)
+            }
+            for (commit in transition.commits) {
+                state.committed(commit.entries)
+                lane.send(HarnessEvent.Commit(commit.runId, commit.entries))
+            }
+            for (event in transition.events) when (event) {
+                is HarnessEvent.Output -> Unit
+                is HarnessEvent.TurnTerminal -> {
+                    when (val outcome = event.outcome) {
+                        is RunEndOutcome.Failed -> sink.publish(AgentEvent.RunError(event.runId, outcome.message))
+                        else -> sink.publish(AgentEvent.RunFinished(event.runId, event.outcome == RunEndOutcome.Cancelled))
+                    }
+                    sink.publish(AgentEvent.ExecutionPhaseChanged(ExecutionPhase.Idle))
+                    lane.send(event)
+                }
+                is HarnessEvent.Lost -> {
+                    if (!lostReported) {
+                        lostReported = true
+                        try { broker.lost() } finally { lane.send(event) }
+                    }
+                }
+                else -> lane.send(event)
+            }
+        }
+
+        suspend fun catchUp(cutoff: Int, rewrite: Long?) {
+            while (cursor.position < cutoff && !cursor.lost) {
+                val page = source.history(HistoryRangeParams(agent, session, cursor.position, cutoff, rewrite, 200))
+                check(page.rewrite == rewrite && page.next in (cursor.position + 1)..cutoff) { "Remote history range changed" }
+                for (entry in page.entries) apply(RemoteReducer(cursor).change(session, entry))
+                check(cursor.position == page.next) { "Remote history range gap" }
+            }
+        }
+
+        suspend fun receipts() {
+            for ((id, submission) in cursor.submissions) if (!submission.terminal) {
+                val receipt = source.receipt(RemoteReceiptParams(agent, session, id))
+                if (receipt != null) apply(RemoteReducer(cursor).receipt(id, receipt))
+                else if (submission.receipt != null) apply(RemoteReducer(cursor).lost("The source no longer retains the submission receipt"))
+            }
+        }
+
+        val watching = scope.launch(start = CoroutineStart.ATOMIC) {
+            try {
+                source.view(SubscribeParams(agent, session, after = cursor.position, rewrite = cursor.rewrite)).collect { update ->
+                    lock.withLock {
+                        when (update) {
+                            is Remote.Update.Snapshot -> if (update.sessionId == session) {
+                                apply(RemoteReducer(cursor).beginSnapshot(session, update.value))
+                                catchUp(update.value.seq, update.value.rewrite)
+                                apply(RemoteReducer(cursor).snapshot(session, update.value))
+                            }
+                            is Remote.Update.Delta -> if (update.sessionId == session) {
+                                catchUp(update.value.seq, cursor.rewrite)
+                                apply(RemoteReducer(cursor).change(session, update.value.change))
+                            }
+                        }
+                        if (!cursor.lost) { receipts(); readiness(config.id, true, "") }
+                    }
+                }
+                lock.withLock { apply(RemoteReducer(cursor).lost("The source view closed")) }
+            } catch (e: CancellationException) {
+                if (currentCoroutineContext().isActive) lock.withLock { apply(RemoteReducer(cursor).lost("Remote event delivery failed")) }
+                throw e
+            }
+            catch (e: Exception) {
+                lock.withLock {
+                    try { apply(RemoteReducer(cursor).lost("The source could not confirm its execution history")) }
+                    catch (_: Exception) {
+                        if (!lostReported) { lostReported = true; try { broker.lost() } finally { lane.send(HarnessEvent.Lost("Remote checkpoint failed")) } }
+                    }
+                }
+            } finally { withContext(NonCancellable) { source.close() } }
+        }
+        return object : ExecutionSession {
+            override val capabilities = ExecutionCapabilities(resume = true, cancel = true, questions = true, approvals = true)
+            override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance {
+                require(input.attachments.isEmpty()) { "Remote attachments are unsupported" }
+                val id = requireNotNull(input.submissionId) { "Remote submission needs its local admission identity" }
+                val run = requireNotNull(input.runId) { "Remote submission needs its admitted run" }
+                val completed = lock.withLock {
+                    check(!cursor.lost && !lostReported) { "The source connection is lost" }
+                    if (cursor.submissions.any { it.key != id && !it.value.terminal }) throw ExecutionRejected("The source is already running a turn")
+                    val admitted = id in cursor.submissions
+                    apply(RemoteReducer(cursor).admit(id, run))
+                    if (!admitted) lane.send(HarnessEvent.TurnStarted(run))
+                    cursor.submissions.getValue(id).terminal
+                }
+                if (completed) return ExecutionAcceptance()
+                val receipt = try {
+                    source.send(SendParams(agent, session, messageText(input.text, input.inputs), submissionId = id, action = input.action))
+                } catch (e: RemoteFailure) {
+                    if (e.code in setOf(WireErrorCode.InvalidParams, WireErrorCode.NotFound, WireErrorCode.Forbidden, WireErrorCode.Conflict)) {
+                        lock.withLock { apply(RemoteReducer(cursor).rejected(id, e.message ?: "Remote prompt rejected")) }
+                        throw ExecutionRejected(e.message ?: "Remote prompt rejected", e)
+                    }
+                    throw e
+                }
+                require(receipt.sessionId == session) { "Remote receipt belongs to another Session" }
+                lock.withLock { apply(RemoteReducer(cursor).receipt(id, RemoteReceipt(receipt.runId.value, receipt.queued))) }
+                return ExecutionAcceptance()
+            }
+            override suspend fun submit(input: ExecutionInput, steering: SteeringSource) = prompt(input)
+            override suspend fun cancel() { source.cancel(SessionParams(agent, session)) }
+            override suspend fun respond(requestId: InteractionId, answer: InteractionAnswer): Boolean {
+                val accepted = source.answer(RemoteAnswerParams(agent, RespondParams(session, requestId, answer)))
+                if (accepted) lock.withLock { apply(RemoteReducer(cursor).answered(requestId)) }
+                return accepted
+            }
+            override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) { respond(requestId, answer) }
+            override suspend fun close() { try { watching.cancelAndJoin() } finally { source.close(); lane.close() } }
+        }
+    } catch (e: Throwable) { source.close(); lane.close(); throw e }
+}

@@ -20,6 +20,7 @@ import kotlinx.io.files.Path
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kinuvo.harness.acp.AcpExecutionFactory
+import kinuvo.server.remote.SdkRemote
 import kinuvo.harness.remote.RemoteExecutionFactory
 import kinuvo.harness.ExecutionState
 import kinuvo.protocol.session.AttachmentData
@@ -44,7 +45,7 @@ class JvmServerHost(val harness: JvmAgentRuntime, val auth: DeviceAuth = DeviceA
     private val activity = ProcessActivity("Serving a live voice call")
     private val links = remoteLinks(harness.files.home) { harness.sources.clock.now().toEpochMilliseconds() }
     val runtime: ServerRuntime = ServerRuntime(harness, auth, serverRoutes(), name,
-        remoteLinks = links, remoteHarness = { RemoteExecutionFactory(links::link, harness.serverId, it, forwarder, links::tunnel) }, security = security, prepareAttachment = ::prepareAttachment, keepAwake = activity::hold,
+        remoteLinks = links, remoteHarness = { RemoteExecutionFactory(SdkRemote(links::link, harness.serverId, forwarder, links::tunnel), it) }, security = security, prepareAttachment = ::prepareAttachment, keepAwake = activity::hold,
         executionRegistry = executionStorage.registry, executionFactory = McpExecutionFactory(AcpExecutionFactory(harness.sources, persistAttachment = ::persistExecutionAttachment, policy = { registration, session, kind, call ->
             harness.composer.decideHarnessCall(registration.serverToolAgent(), session, kind, call)
         }), harness, mcpAccess, { mcpListener.url }), executionStorage = executionRecovery, inboxJournal = RoomInboxJournal(database))

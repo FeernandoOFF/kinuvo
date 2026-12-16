@@ -116,6 +116,8 @@ class KinuvoClient(
 
     suspend fun <P, S, D> watch(view: View<P, S, D, *>, params: P, apply: (S, D) -> S): WatchedView<S> =
         transport.watch(view, params, apply)
+    suspend fun <P, S, D> observe(view: View<P, S, D, *>, params: P, apply: (S, D) -> S, observe: (ViewChange<S, D>) -> Unit): WatchedView<S> =
+        transport.watch(view, params, apply, observe)
     var lastConnect: ConnectionDescription? = null; private set
 
     /** Replaces this Device's credential while keeping its identity. */

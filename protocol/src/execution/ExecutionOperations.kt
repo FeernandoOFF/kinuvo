@@ -12,7 +12,9 @@ import kinuvo.protocol.operation.OperationError
 import kinuvo.protocol.operation.OperationFamily
 import kinuvo.protocol.operation.Retry
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.nullable
 import kotlinx.serialization.builtins.serializer
+import kinuvo.protocol.execution.RemoteReceipt as SubmissionReceipt
 
 /** Where a failure has a message for the user, such as a Session or link that isn't there, bad input or an unreachable Server, it is [Invalid], [NotFound], [Conflict] or [Failed] with that message. */
 sealed class ExecutionError(override val code: String, override val message: String) : OperationError {
@@ -71,6 +73,7 @@ object ExecutionOperations : OperationFamily<ExecutionError>(ExecutionError, sin
     val RemoteCancel = command("execution.remote.cancel", SessionParams.serializer(), Unit.serializer(), Retry.Idempotent, Link)
     val RemoteAnswer = command("execution.remote.answer", RemoteAnswerParams.serializer(), Boolean.serializer(), Retry.Idempotent, Link)
     val RemoteSession = view("execution.remote.session.view", SubscribeParams.serializer(), SessionSnapshot.serializer(), RemoteSessionDelta.serializer(), Link)
+    val RemoteReceipt = query("execution.remote.receipt", RemoteReceiptParams.serializer(), SubmissionReceipt.serializer().nullable, Link)
     val RemoteHistory = query("execution.remote.session.historyRange", HistoryRangeParams.serializer(), HistoryRangePage.serializer(), Link)
     val ExecutionCatalogChanged = event("execution.catalog.changed", ExecutionCatalog.serializer(), Management)
 }

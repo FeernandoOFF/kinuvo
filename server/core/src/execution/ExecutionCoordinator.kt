@@ -268,7 +268,7 @@ class ExecutionCoordinator(
         var revision = 0L
         var draftFlush: Job? = null
         var written = TimeSource.Monotonic.markNow()
-        suspend fun persist() { r = mutateIf(id, initial.generation) { r.copy(submissions = it.submissions, acceptedSubmissions = it.acceptedSubmissions, inputCheckpoint = it.inputCheckpoint, reportCheckpoint = it.reportCheckpoint, admission = it.admission, archived = it.archived, closed = it.closed, handoff = it.handoff) } ?: r; written = TimeSource.Monotonic.markNow() }
+        suspend fun persist() { r = mutateIf(id, initial.generation) { r.copy(submissions = it.submissions, acceptedSubmissions = it.acceptedSubmissions, inputCheckpoint = it.inputCheckpoint, reportCheckpoint = it.reportCheckpoint, admission = it.admission, remoteCursor = it.remoteCursor, archived = it.archived, closed = it.closed, handoff = it.handoff) } ?: r; written = TimeSource.Monotonic.markNow() }
         // The native session saw the prompt carrying a handoff: never send it again, even after a drop and resume.
         suspend fun handoffSeen() { if (lock.withLock { clearHandoffSent(id, initial.generation) }) r = mutateIf(id, initial.generation) { it.copy(handoff = null) } ?: r }
         val sink = object : ExecutionSink {
@@ -326,10 +326,33 @@ class ExecutionCoordinator(
                 r = r.copy(checkpoint = emptyList(), draft = projection.entries); persist()
             }
         }
+        val runStore = object : RunStore {
+            override suspend fun append(runId: RunId, entries: List<SessionEntry>) { sink.commit(entries) }
+            override suspend fun remoteCursor() = record(id).remoteCursor
+            override suspend fun commitRemote(commits: List<RemoteCommit>, cursor: RemoteCursor) = journal.withLock {
+                val current = lock.withLock {
+                    check(states[id]?.generation == initial.generation) { "Stale execution generation" }
+                    records.getValue(id)
+                }
+                check(current.remoteCursor?.sessionId?.let { it == cursor.sessionId } != false) { "Remote Session changed" }
+                revision++; draftFlush?.cancel()
+                var reduced = projection
+                commits.flatMap { it.entries }.forEach { reduced = reduced.on(it) }
+                val next = current.copy(remoteCursor = cursor, draft = reduced.entries)
+                log.appendCommitted(current.agentId, id, commits.flatMap { it.entries }) { write -> recovery.commitRemote(next, write) }
+                lock.withLock {
+                    records[id] = next
+                    val ended = commits.flatMap { it.entries }.filterIsInstance<SessionEntry.RunEnded>().map { it.runId }
+                    turns[id]?.takeIf { it.generation == initial.generation && it.runId in ended }?.sealed = true
+                }
+                projection = reduced
+                r = next
+            }
+        }
         val state = ExecutionState(id, { snapshot ->
             r = mutateIf(id, initial.generation) { it.copy(externalSessionId = snapshot.externalSessionId, lost = snapshot.phase == ExecutionPhase.Lost) } ?: r
             if (snapshot.phase == ExecutionPhase.RequiresAction) log.publish(r.agentId, id, AgentEvent.ExecutionPhaseChanged(snapshot.phase))
-        }, ExecutionSnapshot(id, externalSessionId = r.externalSessionId), r.generation, sink)
+        }, ExecutionSnapshot(id, externalSessionId = r.externalSessionId), r.generation, sink, runStore)
         val broker = ExecutionBroker(state)
         lock.withLock { states[id] = state; brokers[id] = broker; opening.add(id) }
         try {
@@ -422,7 +445,7 @@ class ExecutionCoordinator(
                         val options = clampModes(r.registration.serverToolAgent(), log.storedSettings(p.agentId, id)).harnessOptions[r.connection.id].orEmpty()
                         val text = listOfNotNull(handoff?.text?.ifEmpty { null }, liveVoiceInstructions.takeIf { p.voice }, p.text).joinToString("\n\n")
                         if (handoff != null) lock.withLock { handoffSent[id] = state.generation }
-                        val accepted = session.prompt(ExecutionInput(text, attachments, p.action, options = options))
+                        val accepted = session.prompt(ExecutionInput(text, attachments, p.action, runId = RunId(runId), submissionId = submission, admitted = true, options = options))
                         if (handoff != null) lock.withLock { clearHandoffSent(id, state.generation) }
                         // A Stop that came before the harness had this prompt was lost to it, so it is repeated now.
                         admission(id).withLock {

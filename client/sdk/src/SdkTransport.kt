@@ -30,7 +30,8 @@ interface SdkTransport {
     suspend fun answer(call: DeviceCall, answer: DeviceCallAnswer, received: StreamOpening)
     fun remaining(call: DeviceCall): Long
     suspend fun eventFamilies(names: Set<String>)
-    suspend fun <P, S, D> watch(view: View<P, S, D, *>, params: P, apply: (S, D) -> S): WatchedView<S>
+    suspend fun <P, S, D> watch(view: View<P, S, D, *>, params: P, apply: (S, D) -> S): WatchedView<S> = watch(view, params, apply, null)
+    suspend fun <P, S, D> watch(view: View<P, S, D, *>, params: P, apply: (S, D) -> S, observe: ((ViewChange<S, D>) -> Unit)?): WatchedView<S>
     suspend fun unwatch(id: String)
     fun reconnectNow()
     fun setActive(active: Boolean)
@@ -44,7 +45,12 @@ interface SdkTransport {
     suspend fun dispose()
 }
 
-internal class TransportWatch<P, S, D>(val request: ViewRequest, private val view: View<P, S, D, *>, private val apply: (S, D) -> S, release: suspend () -> Unit) {
+sealed interface ViewChange<out S, out D> {
+    data class Snapshot<S>(val value: S) : ViewChange<S, Nothing>
+    data class Delta<D>(val value: D) : ViewChange<Nothing, D>
+}
+
+internal class TransportWatch<P, S, D>(val request: ViewRequest, private val view: View<P, S, D, *>, private val apply: (S, D) -> S, private val observe: ((ViewChange<S, D>) -> Unit)?, release: suspend () -> Unit) {
     val watched = WatchedView<S>(request.id, release)
     private var epoch: String? = null
     private var revision = -1L
@@ -54,13 +60,16 @@ internal class TransportWatch<P, S, D>(val request: ViewRequest, private val vie
             if (epoch != null) watched.resetCount.value++
             epoch = event.epoch
             revision = event.revision
+            observe?.invoke(ViewChange.Snapshot(snapshot))
             watched.current.value = snapshot
             watched.failure.value = null
             return true
         }
         val current = watched.current.value
         if (event.epoch != epoch || event.base != revision || current == null) return false
-        val next = apply(current, ProtocolJson.decodeFromJsonElement(view.delta, event.payload))
+        val delta = ProtocolJson.decodeFromJsonElement(view.delta, event.payload)
+        val next = apply(current, delta)
+        observe?.invoke(ViewChange.Delta(delta))
         revision = event.revision
         watched.current.value = next
         return true

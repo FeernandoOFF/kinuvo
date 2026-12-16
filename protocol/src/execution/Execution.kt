@@ -128,3 +128,10 @@ data class RemoteAnswerParams(val agentId: AgentId, val response: RespondParams)
 /** The next committed position at this frame; run events carry their own run id and event index. */
 @Serializable
 data class RemoteSessionDelta(val seq: Int, val change: SessionChange)
+
+@Serializable
+data class RemoteReceiptParams(val agentId: AgentId, val sessionId: SessionId, val submissionId: String)
+
+/** Admission plus its later consumption, without input hashes or credentials. */
+@Serializable
+data class RemoteReceipt(val runId: String, val queued: Boolean, val consumingRunId: String? = null, val outcome: String? = null, val reason: String? = null)
