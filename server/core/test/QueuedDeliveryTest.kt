@@ -20,6 +20,8 @@ import kinuvo.server.execution.InboxRecord
 import kinuvo.server.execution.RoomInboxJournal
 import kinuvo.server.execution.NativeExecution
 import kinuvo.server.storage.KinuvoDatabase
+import kinuvo.server.storage.SubmissionReceipt
+import kinuvo.server.storage.SubmissionOutcome
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kinuvo.server.execution.settled
@@ -53,6 +55,7 @@ private class QueuedDeliveryTestFixture {
     lateinit var log: SessionLog
     /** The current exercise's Session log. */
     lateinit var entries: suspend (SessionId) -> List<SessionEntry>
+    lateinit var receipt: suspend (SendParams) -> SubmissionReceipt?
     /** Whether the Agent's model is ready; the provider reports it while [managed]. */
     @Volatile var ready = true
     var managed = false
@@ -108,6 +111,7 @@ private class QueuedDeliveryTestFixture {
             val session = runtime.newSession(fixture.agent).id
             entries = { runtime.store.entries(fixture.agent.id, it) }
             log = runtime.log
+            receipt = { runtime.submissionReceipts.get(it) }
             restarted = { NativeExecution(runtime, runs, scope, { fixture.agent }, { ServerCapabilities("test") }, { _, _ -> }, { _, _ -> }, journal).also { it.retry = retry } }
             val native = restarted()
             try { test(native, started, release, runs, session); runs.join(session) }
@@ -353,6 +357,33 @@ val QueuedDeliveryTest by testSuite(testConfig = TestConfig.testScope(false)) {
             }
         }
 
+        test("a queued receipt stopped before admission links only its later run") {
+            with(it) {
+                opening = CompletableDeferred()
+                exercise { native, started, release, runs, session ->
+                    val params = SendParams(agent, session, "later", submissionId = "submission", delivery = SendDelivery.Queue)
+                    val original = native.send(params)
+                    openingStarted.await()
+                    runs.stop(session)
+                    opening!!.complete(Unit)
+                    runs.join(session)
+                    awaitPumpIdle()
+                    assertNull(receipt(params)?.consumption)
+                    opening = null
+                    native.send(SendParams(agent, session, "resume"))
+                    assertEquals("resume", started.receive())
+                    release.send(Unit)
+                    assertEquals("later", started.receive())
+                    val consumed = assertNotNull(receipt(params)?.consumption)
+                    assertEquals(SubmissionOutcome.Consumed, consumed.outcome)
+                    assertNotEquals(original.runId.value, consumed.runId)
+                    assertEquals(consumed.runId, consumed.attemptId)
+                    assertEquals(original, native.send(params))
+                    release.send(Unit)
+                }
+            }
+        }
+
         test("a queued message that fails for good is recorded in the log before it leaves the journal") {
             with(it) {
                 exercise { native, _, _, _, session ->
@@ -419,19 +450,23 @@ val QueuedDeliveryTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     override suspend fun cancelled(session: SessionId) { log.append(agent, session, SessionEntry.Notice("child-stopped", "sub_agent_stopped", "Stopped")) }
                 })
                 exercise { native, started, release, runs, session ->
-                    val queued = native.send(SendParams(agent, session, "held", delivery = SendDelivery.Queue))
+                    val params = SendParams(agent, session, "held", submissionId = "shutdown", delivery = SendDelivery.Queue)
+                    val queued = native.send(params)
                     holding.await()
+                    assertEquals(queued.runId.value, receipt(params)?.consumption?.runId)
                     native.close()
                     runs.stopAll()
                     runs.join(session)
                     val record = journal.load().single()
                     assertEquals(listOf(InboxMessage(queued.runId.value, record.queued.single().params, "User")), record.queued)
                     assertFalse(record.stopped)
+                    assertNull(receipt(params)?.consumption)
                     assertFalse(settled(entries(session), queued.runId.value))
                     assertEquals(RunEndOutcome.Cancelled, entries(session).filterIsInstance<SessionEntry.RunEnded>().single().outcome)
                     assertEquals(listOf("child-stopped"), entries(session).filterIsInstance<SessionEntry.Notice>().map { n -> n.id })
                     restarted().recover(record, entries(session))
                     assertEquals("held", started.receive())
+                    assertNotEquals(queued.runId.value, assertNotNull(receipt(params)?.consumption).runId)
                     release.send(Unit)
                     // Joining waits for the run's cleanup, which acks its claim; with the inbox empty nothing is left to deliver.
                     runs.join(session)

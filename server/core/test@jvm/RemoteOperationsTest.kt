@@ -23,6 +23,7 @@ import kinuvo.testing.server.TestServer
 import kinuvo.testing.server.FakeHarness
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
@@ -122,9 +123,13 @@ val RemoteOperationsTest by testSuite(testConfig = TestConfig.testScope(false)) 
             assertEquals(first, server.remoteResult(ExecutionOperations.RemoteSend, token, params))
             assertEquals(WireErrorCode.Conflict, assertIs<Outcome.Failed>(server.remote(ExecutionOperations.RemoteSend, token, params.copy(text = "different"))).error.code)
             val queued = params.copy(submissionId = "queued")
-            val receipt = server.remoteResult(ExecutionOperations.RemoteSend, token, queued)
+            val receipts = coroutineScope { List(8) { async { server.remoteResult(ExecutionOperations.RemoteSend, token, queued) } }.awaitAll() }
+            val receipt = receipts.first()
             assertTrue(receipt.queued)
+            assertEquals(listOf(receipt), receipts.distinct())
             assertEquals(receipt, server.remoteResult(ExecutionOperations.RemoteSend, token, queued))
+            server.runtime.remoteLinks.grant(ExposureGrant("one", setOf(agent)))
+            assertEquals(WireErrorCode.Unauthenticated, assertIs<Outcome.Failed>(server.remote(ExecutionOperations.RemoteSend, token, queued)).error.code)
             hold.complete(Unit)
         }
     }
