@@ -365,8 +365,8 @@ internal object ShellRisk {
         }
         val options = commandOptions(rest, shortValues, GIT_SUBCOMMAND_VALUED, optionalShortValues)
         // Git accepts one-letter long-option prefixes; ambiguous prefixes also stay unchecked.
-        fun has(vararg names: String) = options.any { (option, _) ->
-            names.any { option == it || option.startsWith("--") && option.length > 2 && it.startsWith(option) }
+        fun has(vararg names: String) = options.any { (option, value) ->
+            names.any { option == it || (option !in GIT_COMPLETE_OPTIONS || value != null) && option.startsWith("--") && option.length > 2 && it.startsWith(option) }
         }
         return when (sub) {
             "fetch", "pull" -> has("--upload-pack")
@@ -374,6 +374,7 @@ internal object ShellRisk {
             "ls-remote" -> has("--upload-pack", "--exec")
             "push" -> has("--receive-pack", "--exec")
             "rebase" -> has("--exec", "-x")
+            "archive" -> has("--exec")
             "bisect" -> rest.firstOrNull() == "run"
             "difftool", "mergetool" -> has("-x", "--extcmd", "-t", "--tool")
             "submodule" -> rest.dropWhile { it in setOf("-q", "--quiet", "--cached") }.firstOrNull() == "foreach"
@@ -504,6 +505,7 @@ internal object ShellRisk {
     private val GIT_FLAGS = setOf("-P", "-p", "--paginate", "--no-pager", "--bare", "--no-optional-locks", "--no-replace-objects",
         "--literal-pathspecs", "--glob-pathspecs", "--noglob-pathspecs", "--icase-pathspecs", "--no-lazy-fetch", "--no-advice")
     private val INTERPRETERS = setOf("python", "python3", "node", "ruby", "perl", "php", "deno", "bun", "osascript", "lua", "rscript", "r", "julia", "swift", "kotlin")
+    private val GIT_COMPLETE_OPTIONS = setOf("--text")
     private val GIT_SUBCOMMAND_VALUED = setOf(
         "--upload-pack", "--receive-pack", "--exec", "--config", "--extcmd", "--tool", "--message", "--file", "--author",
         "--grep", "--output", "--onto", "--strategy", "--strategy-option", "--branch", "--origin", "--depth", "--filter", "--template",

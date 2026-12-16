@@ -63,6 +63,7 @@ val ShellCommandTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     "git push -uv origin topic", "git fetch -uv origin", "git ls-remote -u origin",
                     "git fetch -o --upload-pack origin", "git push -o --exec origin topic",
                     "git ls-remote -o --exec origin", "git pull -o --upload-pack origin",
+                    "git diff --text", "git log --text", "git archive --format=tar HEAD",
                 )) assertTrue(ShellCommand.parse(line).assess(roots).actions.single().checked, line)
                 for (line in listOf(
                     "git -c core.pager=script log", "git -ccore.editor=script commit", "git -C . --exec-path=bin log",
@@ -74,6 +75,7 @@ val ShellCommandTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     "git diff --ext-diff", "git show --textconv", "git bisect run script", "git submodule foreach script",
                     "git submodule --quiet foreach script",
                     "git log --format --ext-diff",
+                    "git archive --remote=. --exec=script HEAD", "git archive --e=script --remote=. HEAD",
                 )) assertFalse(ShellCommand.parse(line).assess(roots).actions.single().checked, line)
             }
         }
@@ -99,7 +101,7 @@ val ShellCommandTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 )
                 for ((sub, names) in options) for (name in names) for (length in 3..name.length) {
                     val prefix = name.take(length)
-                    for (args in listOf("$prefix=helper repo", "$prefix helper repo")) {
+                    for (args in listOfNotNull("$prefix=helper repo", "$prefix helper repo".takeIf { prefix != "--text" })) {
                         val line = "git $sub $args"
                         val action = ShellCommand.parse(line).assess(roots).actions.single()
                         assertFalse(action.checked, line)
