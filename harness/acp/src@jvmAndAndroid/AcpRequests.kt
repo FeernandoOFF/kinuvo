@@ -170,20 +170,20 @@ internal fun harnessCall(request: JsonObject, prompt: AcpPrompt, reported: JsonO
     return HarnessToolCall((prompt.interaction as? PendingInteraction.HarnessApproval)?.title ?: "Wants to act", command, executes)
 }
 
-private val SHELLS = setOf("bash", "sh", "zsh", "dash", "fish", "ksh", "csh", "tcsh", "pwsh", "powershell", "cmd", "wsl")
 private val SHELL_FLAGS = setOf("--login", "--noprofile", "--norc")
 
 private fun program(arg: String) = arg.substringAfterLast('/').substringAfterLast('\\').lowercase().removeSuffix(".exe")
 
 /**
  * The command line [argv] runs: the script of `sh`, `bash` or `zsh` with `-c` (alone or combined with login and error
- * flags), else the arguments quoted. Null when that isn't certain, e.g. another shell, other options, or a script that
- * reads its trailing arguments.
+ * flags), else the arguments quoted. Script-file invocations stay literal for the policy to inspect as written.
+ * Null when inline code reads trailing arguments and cannot be reduced to the script alone.
  */
 internal fun commandLine(argv: List<String>): String? {
+    val literal = argv.joinToString(" ", transform = ::quoted)
     val args = if (argv.size > 1 && program(argv[0]) == "env" && !argv[1].startsWith("-") && '=' !in argv[1]) argv.drop(1) else argv
     val name = program(args.firstOrNull() ?: return null)
-    if (name !in setOf("sh", "bash", "zsh")) return if (args.any { program(it) in SHELLS }) null else args.joinToString(" ", transform = ::quoted)
+    if (name !in setOf("sh", "bash", "zsh")) return literal
     var i = 1
     var inline = false
     while (i < args.size) {
@@ -191,11 +191,12 @@ internal fun commandLine(argv: List<String>): String? {
         if (a == "--") { i++; break }
         if (a in SHELL_FLAGS) { i++; continue }
         if (!a.startsWith("-") || a.length < 2) break
-        if (a.drop(1).any { it !in "lciexu" }) return null
+        if (a.drop(1).any { it !in "lciexu" }) return literal
         inline = inline || 'c' in a
         i++
     }
-    val script = args.getOrNull(i)?.takeIf { inline } ?: return null
+    if (!inline) return literal
+    val script = args.getOrNull(i) ?: return null
     return script.takeIf { i == args.lastIndex || '$' !in script }
 }
 

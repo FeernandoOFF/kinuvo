@@ -86,7 +86,7 @@ val ToolPolicyPathTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 override fun assess(args: JsonObject) = ShellCommand.parse(args.string("command")!!).assess(emptyList())
             }
             val commands = listOf(
-                "julia -e 'println(1)'", "swift -e 'print(1)'", "kotlin -e 'println(1)'", "unknown-program argument",
+                "julia -e 'println(1)'", "swift -e 'print(1)'", "kotlin -e 'println(1)'",
                 "git -c core.pager='!sh -c \"git push\"' log", "git fetch --upload-pack script",
                 """Rscript -e 'system("git push origin main")'""",
                 """/usr/bin/ENV python3 -c 'import os; os.system("git push origin main")'""",
@@ -100,7 +100,8 @@ val ToolPolicyPathTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 "git \"pu\\\nsh\" origin main", "git [p]ush origin main", "git p?sh origin main", "git pu* origin main",
             )
             server.harness.trustRules.update(agent.id) { it.copy(deny = DenyRules(shell = listOf("git push *"))) }
-            for (command in listOf("ls -la", "git status", "cat file.txt", "grep -rn foo src")) {
+            for (command in listOf("ls -la", "git status", "cat file.txt", "grep -rn foo src", "cargo build", "npm test", "jq .",
+                "true", "date", "unknown-program argument", "python3 script.py", "./gradlew test", "bash script.sh")) {
                 assertIs<Verdict.Run>(policy.decide(HarnessToolCall("Run", command)), command)
                 assertIs<Verdict.Run>(policy.decide(shell, buildJsonObject { put("command", command) }.toString()), command)
             }

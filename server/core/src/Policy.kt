@@ -52,7 +52,7 @@ class Policy(
         if (!scope.allows(tool)) return Verdict.Block(OUTSIDE_SCOPE)
         if (tool.kind == ToolKind.AskUser) return Verdict.Run
         val assessment = tool.assess(json).let { if (tool.kind == ToolKind.Shell) it else it.withToolKey(tool.descriptor.name, key) }
-        if (tool.kind == ToolKind.Shell && assessment.actions.any { !it.trustable }) return unchecked(assessment, rules)
+        if (tool.kind == ToolKind.Shell && assessment.actions.any { !it.checked }) return unchecked(assessment, rules)
         val saved = if (tool.kind == ToolKind.Shell) rules.shell.map(ShellCommand::words) else rules.trusted.map { it.split(' ') }
         return judge(assessment, scope.mustAsk(tool), saved)
     }
@@ -69,7 +69,7 @@ class Policy(
         blocked(null, command, rules)?.let { return Verdict.Block(it) }
         if (scope.restricted) return Verdict.Block(OUTSIDE_SCOPE)
         val assessment = Assessment(listOf(Action(Risk.High, listOf(call.title), trustable = false, floor = Risk.High)))
-        if (call.executes && command?.assess(emptyList())?.actions?.all { it.trustable } != true) return unchecked(assessment, rules)
+        if (call.executes && command?.assess(emptyList())?.actions?.all { it.checked } != true) return unchecked(assessment, rules)
         return judge(assessment, mustAsk = false, saved = emptyList())
     }
 

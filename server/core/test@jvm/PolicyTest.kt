@@ -33,6 +33,20 @@ val PolicyTest by testSuite {
             }
         }
 
+        test("literal external commands run under Full with unrelated Deny rules") {
+            with(it) {
+                for (deny in listOf(emptyList(), listOf("git push *"))) {
+                    trustRules.update(agent.id) { r -> r.copy(deny = DenyRules(shell = deny)) }
+                    for (line in listOf("cargo build", "npm test", "jq .", "true", "date", "unknown-program argument",
+                        "python3 script.py", "./gradlew test", "bash script.sh", "> output")) {
+                        assertEquals(Verdict.Run, policy(Tolerance.Full).decide(HarnessToolCall("Run", line)), line)
+                    }
+                }
+                trustRules.update(agent.id) { r -> r.copy(deny = DenyRules(shell = listOf("cargo *"))) }
+                assertIs<Verdict.Block>(policy(Tolerance.Full).decide(HarnessToolCall("Run", "cargo build")))
+            }
+        }
+
         test("a Server Deny rule and a built-in block refuse external commands") {
             with(it) {
                 trustRules.updateServer { r -> r.copy(deny = DenyRules(shell = listOf("curl *"))) }

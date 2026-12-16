@@ -19,20 +19,31 @@ private class ShellCommandTestFixture {
 
 val ShellCommandTest by testSuite(testConfig = TestConfig.testScope(false)) {
     testFixture { ShellCommandTestFixture() } asContextForEach {
-        test("only explicitly understood programs and git arguments are trustable") {
+        test("literal programs are checked while known execution options are unchecked") {
             with(it) {
                 for (line in listOf(
                     "julia -e 'println(1)'", "Rscript -e 'print(1)'", "R -e 'print(1)'", "swift -e 'print(1)'", "kotlin -e 'println(1)'",
-                    "unknown-program argument", "/usr/local/./JULIA -e 'println(1)'", "vim file.txt", "less file.txt",
+                    "/usr/local/./JULIA -e 'println(1)'",
                     "git -c core.pager='!sh -c \"git push\"' log", "git --upload-pack", "git --upload-pack=script fetch", "git fetch --upload-pack script",
                     "git rebase --exec script", "git rebase -xscript", "git clone --config=core.sshCommand=script host:repo",
-                    "git custom-alias", "git !script", "find . -delete",
-                )) assertFalse(ShellCommand.parse(line).assess(roots).actions.single().trustable, line)
+                    "git !script", "git bisect run script", "git difftool -x script",
+                    "git submodule foreach script", "git filter-branch script",
+                )) {
+                    val action = ShellCommand.parse(line).assess(roots).actions.single()
+                    assertFalse(action.checked, line)
+                    assertFalse(action.trustable, line)
+                }
                 for (line in listOf(
                     "ls -la", "git status", "cat file.txt", "grep -rn foo src", "/usr/bin/./LS -la", "find . -name '*.kt'",
                     "mkdir build", "touch file.txt", "cp a b", "mv a b", "gradle test", "./gradlew test",
-                )) assertTrue(ShellCommand.parse(line).assess(roots).actions.single().trustable, line)
-                assertEquals(Risk.Medium, risk("julia -e 'println(1)'"))
+                    "cargo build", "npm test", "true", "date", "jq .", "unknown-program argument", "vim file.txt", "less file.txt",
+                    "python3 script.py", "bash script.sh", "git custom-alias", "find . -delete",
+                )) {
+                    val action = ShellCommand.parse(line).assess(roots).actions.single()
+                    assertTrue(action.checked, line)
+                    assertTrue(action.trustable, line)
+                }
+                assertEquals(Risk.High, risk("julia -e 'println(1)'"))
                 assertEquals(Risk.Medium, risk("unknown-program argument"))
             }
         }
@@ -162,7 +173,7 @@ val ShellCommandTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     "node -r ./hook.js", "node -r./hook.js script.js", "node --require ./hook.js script.js",
                     "node --eval 'process.exit(1)'", "node -p 'process.exit(1)'", "node --print='process.exit(1)'",
                     "python3 -m module", "Python3.12 -Im module", "ruby -r ./hook.rb", "perl -Mmodule",
-                    "php -d auto_prepend_file=hook.php", "lua -l module", "Rscript -e 'system(\"git push origin main\")'",
+                    "php -d auto_prepend_file=hook.php", "lua -l module", "Rscript -e 'system(\"git push origin main\")'", "julia -e 'println(1)'", "swift -e 'print(1)'", "kotlin -e 'println(1)'",
                     "deno eval 'x'", "bun --preload ./hook.js script.js", "bash /dev/stdin", "node -- /dev/fd/0",
                 )) {
                     val action = ShellCommand.parse(line).assess(roots).actions.last()
@@ -235,6 +246,9 @@ val ShellCommandTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 assertEquals("rm -rf 'a b'", ShellCommand.quote(ShellCommand.parse("rm -rf 'a b'").assess(roots).actions.single().key))
                 assertEquals(listOf("rm", "-rf", "a b"), ShellCommand.words(ShellCommand.quote(listOf("rm", "-rf", "a b"))))
                 assertEquals(Risk.Medium, ShellCommand.parse("rm -rf build > out.txt").assess(roots).actions.single().floor)
+                val redirect = ShellCommand.parse("> out.txt").assess(roots).actions.single()
+                assertTrue(redirect.checked)
+                assertFalse(redirect.trustable)
             }
         }
 

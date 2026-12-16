@@ -18,27 +18,30 @@ val AcpCommandLineTest by testSuite {
         listOf("sh", "-ec", "--", "git push origin main") to "git push origin main",
         listOf("env", "bash", "-c", "git push origin main") to "git push origin main",
         listOf("git", "push", "origin", "main") to "git push origin main",
+        listOf("cargo", "build") to "cargo build",
+        listOf("npm", "test") to "npm test",
+        listOf("python3", "script.py") to "python3 script.py",
+        listOf("./gradlew", "test") to "./gradlew test",
+        listOf("bash", "script.sh") to "bash script.sh",
+        listOf("bash", "-l") to "bash -l",
         listOf("git", "commit", "-m", "it's done") to "git commit -m 'it'\\''s done'",
     )) test("decodes $argv") { assertEquals(line, commandLine(argv)) }
+
+    for ((argv, line) in listOf(
+        listOf("bash", "-o", "pipefail", "-c", "git push origin main") to "bash -o pipefail -c 'git push origin main'",
+        listOf("fish", "-c", "git push origin main") to "fish -c 'git push origin main'",
+        listOf("sudo", "bash", "-c", "git push origin main") to "sudo bash -c 'git push origin main'",
+        listOf("env", "-i", "bash", "-c", "git push origin main") to "env -i bash -c 'git push origin main'",
+        listOf("xargs", "sh", "-c", "git push origin main") to "xargs sh -c 'git push origin main'",
+        listOf("cmd.exe", "/c", "git push origin main") to "cmd.exe /c 'git push origin main'",
+        listOf("PowerShell.exe", "-Command", "git push origin main") to "PowerShell.exe -Command 'git push origin main'",
+        listOf("unknown-program", "bash") to "unknown-program bash",
+    )) test("preserves literal argv $argv") { assertEquals(line, commandLine(argv)) }
 
     for (argv in listOf(
         listOf("bash", "-c", "\"$0\" push origin main", "git"),
         listOf("bash", "-c", "g\$1 push", "shell", "it"),
-        listOf("bash", "-o", "pipefail", "-c", "git push origin main"),
-        listOf("bash", "script.sh"),
-        listOf("bash", "-l"),
-        listOf("fish", "-c", "git push origin main"),
-        listOf("sudo", "bash", "-c", "git push origin main"),
-        listOf("env", "-i", "bash", "-c", "git push origin main"),
-        listOf("xargs", "sh", "-c", "git push origin main"),
-        listOf("cmd.exe", "/c", "git push origin main"),
-        listOf("CMD.EXE", "/c", "git push origin main"),
-        listOf("PowerShell.exe", "-Command", "git push origin main"),
-        listOf("sudo", "BASH", "-c", "git push origin main"),
-        listOf("C:\\Windows\\System32\\cmd.exe", "/c", "git push origin main"),
-        listOf("powershell.exe", "-Command", "git push origin main"),
-        listOf("pwsh", "-c", "git push origin main"),
-        listOf("bash.exe", "-o", "x", "-c", "git push origin main"),
+        listOf("bash", "-c"),
         emptyList(),
     )) test("refuses to guess $argv") { assertNull(commandLine(argv)) }
 
@@ -46,7 +49,7 @@ val AcpCommandLineTest by testSuite {
         val prompt = AcpPrompt(PendingInteraction.HarnessApproval(InteractionId("i"), "Run", null, emptyList()))
         fun call(json: String) = harnessCall(ProtocolJson.parseToJsonElement(json).jsonObject, prompt)
         assertEquals(HarnessToolCall("Run", null, executes = true), call("""{"subject":{"type":"tool_call","toolCall":{"kind":"execute","rawInput":{}}}}"""))
-        assertEquals(HarnessToolCall("Run", null, executes = true), call("""{"subject":{"type":"tool_call","toolCall":{"rawInput":{"command":["fish","-c","x"]}}}}"""))
+        assertEquals(HarnessToolCall("Run", "fish -c x"), call("""{"subject":{"type":"tool_call","toolCall":{"rawInput":{"command":["fish","-c","x"]}}}}"""))
         assertEquals(HarnessToolCall("Run", "ls"), call("""{"subject":{"type":"command","command":"ls"}}"""))
         assertEquals(HarnessToolCall("Run"), call("""{"subject":{"type":"tool_call","toolCall":{"kind":"edit","rawInput":{"path":"a"}}}}"""))
     }
@@ -59,7 +62,7 @@ val AcpCommandLineTest by testSuite {
         assertEquals(HarnessToolCall("Run", "git push origin main"), call("""{"toolCall":{"toolCallId":"t1","rawInput":{"cmd":["bash","-lc","git push origin main"]}}}"""))
         assertEquals(HarnessToolCall("Run", "git push origin main"), call("""{"toolCall":{"toolCallId":"t1","rawInput":["git","push","origin","main"]}}"""))
         assertEquals(HarnessToolCall("Run", null, executes = true), call("""{"toolCall":{"toolCallId":"t1","rawInput":{"cmd":5}}}"""))
-        assertEquals(HarnessToolCall("Run", null, executes = true), call("""{"toolCall":{"toolCallId":"t1","rawInput":["cmd.exe","/c","git push"]}}"""))
+        assertEquals(HarnessToolCall("Run", "cmd.exe /c 'git push'"), call("""{"toolCall":{"toolCallId":"t1","rawInput":["cmd.exe","/c","git push"]}}"""))
         assertEquals(HarnessToolCall("Run", null, executes = true), call("""{"toolCall":{"toolCallId":"t1"}}""", """{"kind":"execute"}"""))
         assertEquals(HarnessToolCall("Run", "git push origin main"), call("""{"toolCall":{"toolCallId":"t1"}}""", """{"kind":"other","rawInput":{"command":"git push origin main"}}"""))
         assertEquals(HarnessToolCall("Run"), call("""{"toolCall":{"toolCallId":"t1","rawInput":{"path":"a"}}}""", """{"kind":"edit"}"""))

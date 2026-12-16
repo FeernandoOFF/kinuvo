@@ -18,6 +18,7 @@ import kinuvo.protocol.session.ToolCallId
  * One thing a call does, e.g. one command of a shell chain. Trust rules match it by [words]: as a prefix, or all of
  * them when [exact]; "Always allow" saves [key]. [trustable] is false when no rule may cover it. A rule lowers its risk
  * only to [floor], what remains once the command itself is trusted, e.g. writing a file through a redirect.
+ * [checked] says whether a shell action can be inspected against Deny rules, independently of Trust or Risk.
  */
 data class Action(
     val risk: Risk,
@@ -28,6 +29,7 @@ data class Action(
     val key: List<String> = words,
     val floor: Risk = Risk.Low,
     val alwaysAsk: Boolean = false,
+    val checked: Boolean = true,
 ) {
     fun matches(rule: List<String>) = !alwaysAsk && trustable && rule.isNotEmpty() && if (exact) rule == words else words.take(rule.size) == rule
 }
