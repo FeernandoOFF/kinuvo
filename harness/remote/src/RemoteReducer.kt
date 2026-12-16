@@ -163,15 +163,15 @@ internal class RemoteReducer(private val cursor: RemoteCursor) {
             val run = remoteRun?.let { next.runs[it] }
             val entries = runs.values.flatMap { it.entries }.map { mapEntry(it, start.sessionId.value) }
             if (entries.isNotEmpty()) commits += RemoteCommit(state.localRunId, entries)
-            val confirmed = next.runs.values.flatMap { it.confirmed }.toSet()
-            runs.values.flatMap { it.output }.filterNot { it.identity() in confirmed }.forEach { events += HarnessEvent.Output(state.localRunId, it) }
             var outcome = when (receipt.outcome) {
                 "Cancelled" -> RunEndOutcome.Cancelled
                 "Failed" -> RunEndOutcome.Failed(receipt.reason ?: "Remote submission failed")
                 else -> run?.terminal?.outcome
             }
+            val draft = if (outcome != null) runs.values.flatMap { it.live.entries }.distinctBy { it.identity() } else emptyList()
+            val confirmed = next.runs.values.flatMap { it.confirmed }.toSet() + draft.mapNotNull { it.identity() }
+            runs.values.flatMap { it.output }.filterNot { it.identity() in confirmed }.forEach { events += HarnessEvent.Output(state.localRunId, it) }
             if (outcome != null) {
-                val draft = runs.values.flatMap { it.live.entries }.distinctBy { it.identity() }
                 if (draft.isNotEmpty()) {
                     commits += RemoteCommit(state.localRunId, listOf(SessionEntry.Notice("remote-unconfirmed:${state.localRunId.value}", "remote_output_unconfirmed", "The source ended without confirming this output.", draft)))
                     if (outcome == RunEndOutcome.Completed) outcome = RunEndOutcome.Failed("Source output was not confirmed")

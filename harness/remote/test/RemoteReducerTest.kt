@@ -130,6 +130,19 @@ val RemoteReducerTest by testSuite {
         assertEquals("draft", f.commits.flatMap { it.entries }.filterIsInstance<SessionEntry.Notice>().single().draft.filterIsInstance<SessionEntry.AssistantMessage>().single().text)
         assertTrue(f.events.filterIsInstance<HarnessEvent.TurnTerminal>().single().outcome is RunEndOutcome.Failed)
     }
+    test("a late receipt seals buffered output without publishing it again") {
+        val f = ReducerFixture(); f.admit(); f.start()
+        f.event(1, AgUiEvent.TextMessageContent("answer", "draft")); f.end()
+        f.restart(); f.receipt()
+        val notice = f.commits.flatMap { it.entries }.filterIsInstance<SessionEntry.Notice>().single()
+        assertEquals("remote_output_unconfirmed", notice.code)
+        assertEquals("draft", (notice.draft.single() as SessionEntry.AssistantMessage).text)
+        assertTrue(f.events.none { it is HarnessEvent.Output })
+        assertTrue(f.events.filterIsInstance<HarnessEvent.TurnTerminal>().single().outcome is RunEndOutcome.Failed)
+        f.restart(); f.receipt(); f.reset()
+        assertEquals(1, f.commits.flatMap { it.entries }.filterIsInstance<SessionEntry.Notice>().size)
+        assertEquals(1, f.events.filterIsInstance<HarnessEvent.TurnTerminal>().size)
+    }
     test("continuation output belongs to the admitted run and is confirmed by its committed history") {
         val f = ReducerFixture(); f.admit(); f.receipt(); f.start()
         f.event(1, AgUiEvent.RunFinished("source", "remote"))

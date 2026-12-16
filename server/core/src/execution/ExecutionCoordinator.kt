@@ -266,7 +266,7 @@ class ExecutionCoordinator(
     private suspend fun open(initial: ExecutionRecovery) {
         val id = initial.sessionId
         var r = initial
-        var projection = LiveState()
+        var projection = LiveState(entries = r.draft)
         var revision = 0L
         var draftFlush: Job? = null
         var written = TimeSource.Monotonic.markNow()
