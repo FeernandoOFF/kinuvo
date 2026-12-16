@@ -17,7 +17,20 @@ data class RemoteCursor(
     val resolved: Set<String> = emptySet(),
     val interactions: LiveState = LiveState(),
     val lost: Boolean = false,
-)
+) {
+    fun runIdFor(submission: String): String? = submissions[submission]?.receipt?.let { receipt ->
+        receipt.consumingRunId ?: receipt.runId.takeUnless { receipt.queued }
+            ?: runs.entries.firstOrNull { it.value.submissionId == submission }?.key
+    }
+
+    fun runsFor(submission: String): Map<String, RemoteRun> = runIdFor(submission).let { run ->
+        runs.filterKeys { run != null && (it == run || it.startsWith("$run~")) }
+    }
+
+    /** The released, unconfirmed output, saved by the host in the same transaction as this cursor. */
+    val draft: List<SessionEntry>
+        get() = submissions.filterValues { !it.terminal }.keys.flatMap { runsFor(it).values.flatMap { run -> run.live.entries } }.distinctBy { it.identity() }
+}
 
 @Serializable
 data class RemoteSubmission(val localRunId: RunId, val receipt: RemoteReceipt? = null, val terminal: Boolean = false)

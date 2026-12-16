@@ -158,8 +158,8 @@ internal class RemoteReducer(private val cursor: RemoteCursor) {
         for ((submission, state) in start.submissions) {
             if (state.terminal) continue
             val receipt = state.receipt ?: continue
-            val remoteRun = receipt.consumingRunId ?: if (!receipt.queued) receipt.runId else start.runs.entries.firstOrNull { it.value.submissionId == submission }?.key
-            val runs = next.runs.filterKeys { it == remoteRun || remoteRun != null && it.startsWith("$remoteRun~") }
+            val remoteRun = next.runIdFor(submission)
+            val runs = next.runsFor(submission)
             val run = remoteRun?.let { next.runs[it] }
             val entries = runs.values.flatMap { it.entries }.map { mapEntry(it, start.sessionId.value) }
             if (entries.isNotEmpty()) commits += RemoteCommit(state.localRunId, entries)

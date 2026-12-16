@@ -55,7 +55,7 @@ fun interface HarnessSink {
 fun interface RunStore {
     suspend fun append(runId: RunId, entries: List<SessionEntry>)
     suspend fun remoteCursor(): RemoteCursor? = null
-    /** One local transaction: all entries and the complete reducer checkpoint, or neither. */
+    /** One local transaction: all entries, [RemoteCursor.draft] and the complete reducer checkpoint, or none. */
     suspend fun commitRemote(commits: List<RemoteCommit>, cursor: RemoteCursor) {
         error("This host does not support atomic Remote checkpoints")
     }

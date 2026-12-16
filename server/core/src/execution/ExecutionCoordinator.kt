@@ -266,7 +266,7 @@ class ExecutionCoordinator(
     private suspend fun open(initial: ExecutionRecovery) {
         val id = initial.sessionId
         var r = initial
-        var projection = LiveState(entries = r.draft)
+        var projection = LiveState(executionPhase = ExecutionPhase.Idle, entries = r.draft)
         var revision = 0L
         var draftFlush: Job? = null
         var written = TimeSource.Monotonic.markNow()
@@ -278,8 +278,10 @@ class ExecutionCoordinator(
                 if (event !is AgentEvent.ExecutionPhaseChanged) handoffSeen()
                 revision++
                 projection = projection.on(event)
+                // Remote's cursor already checkpointed this output; publishing its delta must not apply it twice.
+                if (r.remoteCursor != null) projection = projection.copy(entries = r.draft)
                 r = r.copy(draft = projection.entries, lost = projection.executionPhase == ExecutionPhase.Lost)
-                if (event !is AgentEvent.TextMessageContent && event !is AgentEvent.ThinkingContent && event !is AgentEvent.ExecutionEntryChanged || written.elapsedNow().inWholeMilliseconds >= 250) {
+                if (r.remoteCursor != null || event !is AgentEvent.TextMessageContent && event !is AgentEvent.ThinkingContent && event !is AgentEvent.ExecutionEntryChanged || written.elapsedNow().inWholeMilliseconds >= 250) {
                     draftFlush?.cancel(); persist()
                 } else if (draftFlush?.isActive != true) draftFlush = scope.launch {
                     delay(250)
@@ -338,7 +340,7 @@ class ExecutionCoordinator(
                 }
                 check(current.remoteCursor?.sessionId?.let { it == cursor.sessionId } != false) { "Remote Session changed" }
                 revision++; draftFlush?.cancel()
-                var reduced = projection
+                var reduced = projection.copy(entries = cursor.draft)
                 commits.flatMap { it.entries }.forEach { reduced = reduced.on(it) }
                 val next = current.copy(remoteCursor = cursor, draft = reduced.entries)
                 log.appendCommitted(current.agentId, id, commits.flatMap { it.entries }) { write -> recovery.commitRemote(next, write) }
