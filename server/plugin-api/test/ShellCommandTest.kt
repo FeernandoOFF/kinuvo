@@ -64,6 +64,9 @@ val ShellCommandTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     "git fetch -o --upload-pack origin", "git push -o --exec origin topic",
                     "git ls-remote -o --exec origin", "git pull -o --upload-pack origin",
                     "git diff --text", "git log --text", "git archive --format=tar HEAD",
+                    "git blame --text -L 1,1 HEAD -- AGENTS.md", "git send-email --to=reviewer@example.com --cc=team@example.com a.patch",
+                    "git send-email --to reviewer@example.com --bcc me@example.com a.patch", "git send-email --smtp-server=smtp.example.com a.patch",
+                    "git send-email --smtp-server smtp.example.com a.patch",
                 )) assertTrue(ShellCommand.parse(line).assess(roots).actions.single().checked, line)
                 for (line in listOf(
                     "git -c core.pager=script log", "git -ccore.editor=script commit", "git -C . --exec-path=bin log",
@@ -79,6 +82,7 @@ val ShellCommandTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     "git cat-file --text HEAD:README.md", "git send-email --dry-run --to-cmd=script a.patch",
                     "git send-email --cc-cmd script a.patch", "git send-email --header-c=script a.patch",
                     "git send-email --sendmail-cmd=script a.patch", "git send-email --smtp-server=/bin/script a.patch",
+                    "git send-email --smtp-server /bin/script a.patch", "git send-email --smtp-serv=/bin/script a.patch",
                 )) assertFalse(ShellCommand.parse(line).assess(roots).actions.single().checked, line)
             }
         }
