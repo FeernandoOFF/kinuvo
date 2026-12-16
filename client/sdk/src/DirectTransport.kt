@@ -126,10 +126,10 @@ class DirectTransport(
         if (families != names) { families = names.toSet(); changed(StreamReset.Configuration) }
     }
 
-    override suspend fun <P, S, D> watch(view: View<P, S, D, *>, params: P, apply: (S, D) -> S): WatchedView<S> = lock.withLock {
+    override suspend fun <P, S, D> watch(view: View<P, S, D, *>, params: P, apply: (S, D) -> S, observe: ((ViewChange<S, D>) -> Unit)?): WatchedView<S> = lock.withLock {
         checkOpen()
         val id = "v${++nextView}"
-        val watch = TransportWatch(ViewRequest(id, view.name, ProtocolJson.encodeToJsonElement(view.params, params)), view, apply) { unwatch(id) }
+        val watch = TransportWatch(ViewRequest(id, view.name, ProtocolJson.encodeToJsonElement(view.params, params)), view, apply, observe) { unwatch(id) }
         views[id] = watch
         changed(StreamReset.Configuration)
         watch.watched

@@ -9,7 +9,7 @@ kotlin {
         commonMain {
             dependencies {
                 implementation(projects.harness.api)
-                api(projects.client.sdk)
+                api(projects.server.pluginApi)
             }
         }
         commonTest {

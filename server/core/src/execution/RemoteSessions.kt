@@ -10,6 +10,8 @@ import kinuvo.protocol.execution.ExecutionError
 import kinuvo.protocol.execution.ExecutionKind
 import kinuvo.protocol.execution.RemoteSessionDelta
 import kinuvo.protocol.execution.RemoteAnswerParams
+import kinuvo.protocol.execution.RemoteReceipt
+import kinuvo.protocol.execution.RemoteReceiptParams
 import kinuvo.protocol.runtime.ViewUpdate
 import kinuvo.protocol.session.*
 import kinuvo.server.SessionLog
@@ -28,6 +30,7 @@ class RemoteSessions internal constructor(
     private val agents: suspend () -> List<AgentInfo>,
     private val dispatch: AgentExecution,
     private val log: SessionLog,
+    private val receipts: SubmissionReceipts,
 ) {
     context(_: Raise<ExecutionError>)
     suspend fun available(token: String): List<AgentInfo> {
@@ -68,6 +71,14 @@ class RemoteSessions internal constructor(
     suspend fun answer(token: String, params: RemoteAnswerParams): Boolean = execute {
         authorize(token, params.agentId, params.response.sessionId)
         dispatch.answer(params.response)
+    }
+
+    context(_: Raise<ExecutionError>)
+    suspend fun receipt(token: String, params: RemoteReceiptParams): RemoteReceipt? = execute {
+        authorize(token, params.agentId, params.sessionId)
+        receipts.get(SendParams(params.agentId, params.sessionId, "", submissionId = params.submissionId))?.let {
+            RemoteReceipt(it.runId, it.queued, it.consumption?.runId, it.consumption?.outcome?.name, it.consumption?.reason)
+        }
     }
 
     context(_: Raise<ExecutionError>)

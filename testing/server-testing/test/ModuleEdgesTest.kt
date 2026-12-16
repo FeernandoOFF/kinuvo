@@ -20,7 +20,7 @@ private class ModuleEdgesTestFixture {
     /** A module matching [from] may depend on modules matching [to]; test-dependencies may also reach [testTo]. A pattern ending in a slash and star matches every module under that directory. */
     class Rule(val from: String, val to: List<String>, val testTo: List<String> = emptyList())
 
-    val hostTo = listOf("server/*", "harness/*", "providers/*", "plugins/*", "gateways/*", "protocol", "protocol/runtime")
+    val hostTo = listOf("client/sdk", "server/*", "harness/*", "providers/*", "plugins/*", "gateways/*", "protocol", "protocol/runtime")
     val harnessTests = listOf("testing/*")
     val serverTests = listOf("testing/*", "client/*", "protocol", "protocol/runtime")
 
@@ -31,7 +31,7 @@ private class ModuleEdgesTestFixture {
         Rule("harness/api", listOf("protocol", "libs/sources"), harnessTests),
         Rule("harness/builtin", listOf("harness/api", "protocol"), harnessTests),
         Rule("harness/acp", listOf("harness/api", "protocol"), harnessTests),
-        Rule("harness/remote", listOf("harness/api", "protocol", "client/sdk"), serverTests),
+        Rule("harness/remote", listOf("harness/api", "protocol", "server/plugin-api"), serverTests),
         Rule("server/plugin-api", listOf("harness/api", "protocol"), serverTests),
         Rule("server/storage", listOf("protocol"), serverTests),
         // server/core binds the route table to protocol/runtime until server/host exists (ADR 0051, step 5).
@@ -47,6 +47,7 @@ private class ModuleEdgesTestFixture {
         Rule("libs/tailcat", listOf("client/sdk", "server/plugin-api", "protocol"), serverTests + "server/core"),
         Rule("server/jvm", hostTo, serverTests),
         Rule("server/embedded", hostTo, serverTests),
+        Rule("server/remote", listOf("server/plugin-api", "client/sdk"), serverTests),
         Rule("apps/*", listOf("*")),
         Rule("testing/*", listOf("*")),
     )

@@ -9151,6 +9151,65 @@
       }
     },
     {
+      "name": "execution.remote.receipt",
+      "description": "Kinuvo query `execution.remote.receipt`.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agentId": {
+            "type": "string"
+          },
+          "sessionId": {
+            "type": "string"
+          },
+          "submissionId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "agentId",
+          "sessionId",
+          "submissionId"
+        ],
+        "$defs": {
+          "kinuvo.protocol.execution.RemoteReceiptParams": {
+            "type": "object",
+            "properties": {
+              "agentId": {
+                "type": "string"
+              },
+              "sessionId": {
+                "type": "string"
+              },
+              "submissionId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "agentId",
+              "sessionId",
+              "submissionId"
+            ]
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": true
+      },
+      "_meta": {
+        "kinuvo/capabilities": [
+          "Link"
+        ],
+        "kinuvo/errors": [
+          "conflict",
+          "forbidden",
+          "invalid_params",
+          "not_found",
+          "unavailable"
+        ]
+      }
+    },
+    {
       "name": "execution.remote.save",
       "description": "Kinuvo command `execution.remote.save`.",
       "inputSchema": {

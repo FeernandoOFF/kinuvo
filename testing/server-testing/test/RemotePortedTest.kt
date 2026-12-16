@@ -10,6 +10,7 @@ import de.infix.testBalloon.framework.core.testScope
 import de.infix.testBalloon.framework.core.testSuite
 import kinuvo.client.KinuvoClient
 import kinuvo.harness.*
+import kinuvo.server.remote.SdkRemote
 import kinuvo.harness.remote.RemoteExecutionFactory
 import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.agent.AgentId
@@ -113,7 +114,7 @@ private suspend fun source(script: kinuvo.testing.harness.ModelScript.() -> Unit
 }
 
 private suspend fun Source.open(receiving: Receiving): ExecutionSession {
-    val factory = RemoteExecutionFactory({ SaveRemoteLink("source", url, token) }, "receiver")
+    val factory = RemoteExecutionFactory(SdkRemote({ SaveRemoteLink("source", url, token) }, "receiver"))
     return factory.open(HarnessConnection("remote", "Remote", ExecutionConnection.Remote("source")), AgentRegistration(AgentId("alias"), "Alias", "remote", remoteAgentId = "src"), receiving.binding)
 }
 
@@ -387,7 +388,7 @@ val RemotePortedTest by testSuite(testConfig = TestConfig.testScope(false)) {
         val receiving = Receiving(scope)
         val legacySink = Receiving(scope)
         val legacyState = ExecutionState(SessionId("legacy"), sink = legacySink.sink)
-        val factory = RemoteExecutionFactory({ SaveRemoteLink("source", src.url, src.token) }, "receiver")
+        val factory = RemoteExecutionFactory(SdkRemote({ SaveRemoteLink("source", src.url, src.token) }, "receiver"))
         val config = HarnessConnection("remote", "Remote", ExecutionConnection.Remote("source"))
         val registration = AgentRegistration(AgentId("alias"), "Alias", "remote", remoteAgentId = "src")
         val legacy = factory.open(config, registration, legacyState, ExecutionBroker(legacyState), scope)

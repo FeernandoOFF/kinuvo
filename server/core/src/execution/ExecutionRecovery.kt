@@ -1,5 +1,6 @@
 package kinuvo.server.execution
 
+import kinuvo.harness.RemoteCursor
 import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.execution.*
 import kinuvo.protocol.session.*
@@ -33,12 +34,19 @@ data class ExecutionRecovery(
     val handoff: String? = null,
     /** A run's start and input while they are being logged, replayed after a crash; the log keeps each entry once. */
     val admission: List<SessionEntry> = emptyList(),
+    val remoteCursor: RemoteCursor? = null,
 )
+
+internal val ExecutionRecovery.pendingRemoteRuns: Set<String>
+    get() = remoteCursor?.submissions?.values.orEmpty().filterNot { it.terminal }.map { it.localRunId.value }.toSet()
 
 /** Host-supplied atomic persistence; tests back it with an in-memory database. */
 interface ExecutionRecoveryStore {
     suspend fun load(): List<ExecutionRecovery>
     suspend fun save(record: ExecutionRecovery)
+    suspend fun commitRemote(record: ExecutionRecovery, write: suspend () -> Unit) {
+        error("This host does not support atomic Remote checkpoints")
+    }
     suspend fun delete(agentId: AgentId, sessionId: SessionId)
 }
 
@@ -49,6 +57,8 @@ class RoomExecutionRecoveryStore(private val database: KinuvoDatabase) : Executi
     override suspend fun load(): List<ExecutionRecovery> = database.executionBindings.all().map { json.decodeFromString(ExecutionRecovery.serializer(), it.body) }
 
     override suspend fun save(record: ExecutionRecovery) = database.executionBindings.put(record.agentId, record.sessionId, json.encodeToString(ExecutionRecovery.serializer(), record))
+
+    override suspend fun commitRemote(record: ExecutionRecovery, write: suspend () -> Unit) = database.transaction { write(); save(record) }
 
     override suspend fun delete(agentId: AgentId, sessionId: SessionId) { database.executionBindings.delete(sessionId) }
 }

@@ -24,6 +24,7 @@ import kinuvo.server.plugin.*
 import kinuvo.server.execution.ExecutionStorage
 import kinuvo.server.execution.RoomExecutionRecoveryStore
 import kinuvo.server.execution.RoomInboxJournal
+import kinuvo.server.remote.SdkRemote
 import kinuvo.harness.remote.RemoteExecutionFactory
 import kinuvo.server.execution.remoteLinks
 import kinuvo.server.execution.serverToolAgent
@@ -93,7 +94,7 @@ class EmbeddedServerHost(val runtime: ServerRuntime, val token: String, dispatch
                 val executionRecovery = RoomExecutionRecoveryStore(requireNotNull(harness.database) { "An embedded Server host needs its Room database" })
                 val links = remoteLinks(home) { sources.clock.now().toEpochMilliseconds() }
                 val runtime = ServerRuntime(harness, auth, serverRoutes(), "On this device", foregroundOnly = !continuous,
-                    remoteLinks = links, remoteHarness = { RemoteExecutionFactory(links::link, harness.serverId, it, forwarder, links::tunnel) }, executionRegistry = executionStorage.registry,
+                    remoteLinks = links, remoteHarness = { RemoteExecutionFactory(SdkRemote(links::link, harness.serverId, forwarder, links::tunnel), it) }, executionRegistry = executionStorage.registry,
                     executionStorage = executionRecovery, executionFactory = executionFactory?.invoke { registration, session, kind, call ->
                         harness.composer.decideHarnessCall(registration.serverToolAgent(), session, kind, call)
                     }, inboxJournal = RoomInboxJournal(requireNotNull(harness.database)))

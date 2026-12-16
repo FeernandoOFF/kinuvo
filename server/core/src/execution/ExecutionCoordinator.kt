@@ -99,7 +99,8 @@ class ExecutionCoordinator(
                             completion is AgentEvent.RunError -> RunEndOutcome.Failed(completion.message)
                             else -> RunEndOutcome.Completed
                         }
-                        log.appendAll(agent, id, listOf(SessionEntry.RunEnded(runId, outcome, nativeRef = nativeRef())))
+                        if (runId !in pendingRemoteRuns(id))
+                            log.appendAll(agent, id, listOf(SessionEntry.RunEnded(runId, outcome, nativeRef = nativeRef())))
                     }.onFailure { logger.warn { "run.end.unsaved session=${id.value} run=$runId: ${it.message}" } } }
                 }
                 if (rejected && !cancelled && !lost) return@launch
@@ -131,36 +132,44 @@ class ExecutionCoordinator(
         for (saved in records.values.toList()) {
             try {
                 var r = saved
-                r.admission.ifEmpty { listOfNotNull(r.inputCheckpoint ?: r.reportCheckpoint) }.takeIf { it.isNotEmpty() }?.let { log.appendAll(r.agentId, r.sessionId, it) }
+                val entries = r.admission.ifEmpty { listOfNotNull(r.inputCheckpoint ?: r.reportCheckpoint) }.toMutableList()
                 for (submission in r.submissions.keys - r.acceptedSubmissions) {
-                    log.appendAll(r.agentId, r.sessionId, listOf(SessionEntry.Notice("submission-uncertain:$submission", "submission_uncertain", "The harness did not confirm this submission before the connection ended. It was not resent.")))
+                    entries += SessionEntry.Notice("submission-uncertain:$submission", "submission_uncertain", "The harness did not confirm this submission before the connection ended. It was not resent.")
                 }
-                r = r.copy(inputCheckpoint = null, reportCheckpoint = null, admission = emptyList())
-                if (r.checkpoint.isNotEmpty()) {
-                    try { log.appendAll(r.agentId, r.sessionId, r.checkpoint) }
-                    catch (_: SessionCommitConflict) {
-                        log.appendAll(r.agentId, r.sessionId, listOf(SessionEntry.Notice("conflict:${r.generation}", "commit_conflict", "Execution output conflicts with saved history.", r.checkpoint)))
-                    }
-                    r = r.copy(checkpoint = emptyList(), draft = emptyList())
-                } else if (r.draft.isNotEmpty()) {
-                    log.appendAll(r.agentId, r.sessionId, listOf(SessionEntry.Notice("interrupted:${r.generation}", "execution_interrupted", "Execution ended before this output could be confirmed.", r.draft)))
-                    r = r.copy(draft = emptyList())
+                r = r.copy(inputCheckpoint = null, reportCheckpoint = null, admission = emptyList(), lost = true)
+                val output = if (r.checkpoint.isNotEmpty()) r.checkpoint
+                    else if (r.draft.isNotEmpty() && r.pendingRemoteRuns.isEmpty()) listOf(interrupted(r)) else emptyList()
+                if (output.isNotEmpty()) r = r.copy(checkpoint = emptyList(), draft = emptyList())
+                suspend fun commit(output: List<SessionEntry>) {
+                    val terminals = log.interruptedRuns(r.agentId, r.sessionId, log.entries(r.agentId, r.sessionId) + entries + output, excludeRuns = r.pendingRemoteRuns)
+                    save(r, entries + output + terminals)
                 }
-                // External Agents' Sessions aren't among the Store's Agents, so their runs are sealed here.
-                log.endInterruptedRuns(r.agentId, r.sessionId)
-                save(r.copy(lost = true))
+                try { commit(output) }
+                catch (e: SessionCommitConflict) {
+                    if (saved.checkpoint.isEmpty()) throw e
+                    commit(listOf(SessionEntry.Notice("conflict:${r.generation}", "commit_conflict", "Execution output conflicts with saved history.", saved.checkpoint)))
+                }
                 log.publish(r.agentId, r.sessionId, AgentEvent.ExecutionPhaseChanged(ExecutionPhase.Lost))
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
-                save(saved.copy(lost = true, failure = "Execution recovery failed: ${e.message}"))
+                mutate(saved.sessionId) { it.copy(lost = true, failure = "Execution recovery failed: ${e.message}") }
                 KotlinLogging.logger("kinuvo.harness.execution").error { "Recovery failed for ${saved.agentId}/${saved.sessionId}: ${e.message}" }
             }
         }
     }
 
-    private suspend fun save(record: ExecutionRecovery) = journal.withLock {
-        recovery.save(record)
-        lock.withLock { records[record.sessionId] = record }
+    private suspend fun save(record: ExecutionRecovery, entries: List<SessionEntry>? = null) = journal.withLock {
+        if (entries == null) {
+            recovery.save(record)
+            lock.withLock { records[record.sessionId] = record }
+        } else commitRecovery(record, entries)
+    }
+    /** Called under [journal]; observers only see entries after their recovery state commits. */
+    private suspend fun commitRecovery(record: ExecutionRecovery, entries: List<SessionEntry>) {
+        log.appendCommitted(record.agentId, record.sessionId, entries) { write ->
+            recovery.commitRemote(record, write)
+            lock.withLock { records[record.sessionId] = record }
+        }
     }
     private suspend fun mutate(id: SessionId, commit: suspend (suspend () -> Unit) -> Unit = { it() }, change: (ExecutionRecovery) -> ExecutionRecovery): ExecutionRecovery = journal.withLock {
         val next = change(lock.withLock { records.getValue(id) })
@@ -183,6 +192,7 @@ class ExecutionCoordinator(
         states.entries.firstOrNull { it.value === state }?.let { records.getValue(it.key).agentId }?.value
             ?: error("Stale execution generation")
     }
+    suspend fun pendingRemoteRuns(id: SessionId) = lock.withLock { records[id]?.pendingRemoteRuns.orEmpty() }
     suspend fun owns(id: SessionId) = lock.withLock { id in records }
     suspend fun sessionAgent(id: SessionId) = lock.withLock { records.getValue(id).agentId }
     suspend fun inUse(connectionId: String) = lock.withLock { records.values.any { it.connection.id == connectionId && (it.sessionId in live || it.sessionId in opening) } }
@@ -256,7 +266,7 @@ class ExecutionCoordinator(
         if (old.externalSessionId == null) mutate(id) { it.copy(handoff = it.handoff ?: "native_session_missing") }
         check(old.connection == registry.configured(old.agentId) && old.registration == registry.registration(old.agentId)) { "Execution configuration changed" }
         discard(id)
-        sealInterrupted(id)
+        if (old.pendingRemoteRuns.isEmpty()) sealInterrupted(id)
         log.appendAll(old.agentId, id, listOf(SessionEntry.Notice("gap:${Uuid.random()}", "history_gap", "The harness may restore context, but output produced while disconnected is unavailable.")))
         open(record(id).copy(generation = Uuid.random().toString(), lost = false, failure = null))
         snapshot(id)
@@ -264,11 +274,11 @@ class ExecutionCoordinator(
     private suspend fun open(initial: ExecutionRecovery) {
         val id = initial.sessionId
         var r = initial
-        var projection = LiveState()
+        var projection = LiveState(executionPhase = ExecutionPhase.Idle, entries = r.draft)
         var revision = 0L
         var draftFlush: Job? = null
         var written = TimeSource.Monotonic.markNow()
-        suspend fun persist() { r = mutateIf(id, initial.generation) { r.copy(submissions = it.submissions, acceptedSubmissions = it.acceptedSubmissions, inputCheckpoint = it.inputCheckpoint, reportCheckpoint = it.reportCheckpoint, admission = it.admission, archived = it.archived, closed = it.closed, handoff = it.handoff) } ?: r; written = TimeSource.Monotonic.markNow() }
+        suspend fun persist() { r = mutateIf(id, initial.generation) { r.copy(submissions = it.submissions, acceptedSubmissions = it.acceptedSubmissions, inputCheckpoint = it.inputCheckpoint, reportCheckpoint = it.reportCheckpoint, admission = it.admission, remoteCursor = it.remoteCursor, archived = it.archived, closed = it.closed, handoff = it.handoff) } ?: r; written = TimeSource.Monotonic.markNow() }
         // The native session saw the prompt carrying a handoff: never send it again, even after a drop and resume.
         suspend fun handoffSeen() { if (lock.withLock { clearHandoffSent(id, initial.generation) }) r = mutateIf(id, initial.generation) { it.copy(handoff = null) } ?: r }
         val sink = object : ExecutionSink {
@@ -276,8 +286,12 @@ class ExecutionCoordinator(
                 if (event !is AgentEvent.ExecutionPhaseChanged) handoffSeen()
                 revision++
                 projection = projection.on(event)
+                // Remote's cursor already checkpointed this output; publishing its delta must not apply it twice.
+                if (r.remoteCursor != null) projection = projection.copy(entries = r.draft)
                 r = r.copy(draft = projection.entries, lost = projection.executionPhase == ExecutionPhase.Lost)
-                if (event !is AgentEvent.TextMessageContent && event !is AgentEvent.ThinkingContent && event !is AgentEvent.ExecutionEntryChanged || written.elapsedNow().inWholeMilliseconds >= 250) {
+                if (r.remoteCursor != null) {
+                    if (event is AgentEvent.ExecutionPhaseChanged) { draftFlush?.cancel(); persist() }
+                } else if (event !is AgentEvent.TextMessageContent && event !is AgentEvent.ThinkingContent && event !is AgentEvent.ExecutionEntryChanged || written.elapsedNow().inWholeMilliseconds >= 250) {
                     draftFlush?.cancel(); persist()
                 } else if (draftFlush?.isActive != true) draftFlush = scope.launch {
                     delay(250)
@@ -313,23 +327,54 @@ class ExecutionCoordinator(
             override suspend fun commit(entries: List<SessionEntry>) {
                 handoffSeen()
                 revision++; draftFlush?.cancel()
-                r = r.copy(checkpoint = entries); persist()
-                try { log.appendAll(r.agentId, id, entries) }
-                catch (e: SessionCommitConflict) {
-                    val notice = SessionEntry.Notice("conflict:${r.generation}", "commit_conflict", "Execution output conflicts with saved history.", entries)
-                    log.appendAll(r.agentId, id, listOf(notice))
-                    projection = projection.on(notice)
-                    r = r.copy(checkpoint = emptyList(), draft = projection.entries); persist()
-                    throw e
+                journal.withLock {
+                    val current = lock.withLock {
+                        check(states[id]?.generation == initial.generation) { "Stale execution generation" }
+                        records.getValue(id)
+                    }
+                    suspend fun commit(output: List<SessionEntry>) {
+                        var reduced = projection
+                        output.forEach { reduced = reduced.on(it) }
+                        val next = current.copy(checkpoint = emptyList(), draft = reduced.entries)
+                        commitRecovery(next, output)
+                        projection = reduced
+                        r = next
+                    }
+                    try { commit(entries) }
+                    catch (e: SessionCommitConflict) {
+                        commit(listOf(SessionEntry.Notice("conflict:${r.generation}", "commit_conflict", "Execution output conflicts with saved history.", entries)))
+                        throw e
+                    }
                 }
-                entries.forEach { projection = projection.on(it) }
-                r = r.copy(checkpoint = emptyList(), draft = projection.entries); persist()
+            }
+        }
+        val runStore = object : RunStore {
+            override suspend fun append(runId: RunId, entries: List<SessionEntry>) { sink.commit(entries) }
+            override suspend fun remoteCursor() = record(id).remoteCursor
+            override suspend fun commitRemote(commits: List<RemoteCommit>, cursor: RemoteCursor) = journal.withLock {
+                val current = lock.withLock {
+                    check(states[id]?.generation == initial.generation) { "Stale execution generation" }
+                    records.getValue(id)
+                }
+                check(current.remoteCursor?.sessionId?.let { it == cursor.sessionId } != false) { "Remote Session changed" }
+                revision++; draftFlush?.cancel()
+                var reduced = projection.copy(entries = cursor.draft)
+                commits.flatMap { it.entries }.forEach { reduced = reduced.on(it) }
+                val next = current.copy(remoteCursor = cursor, draft = reduced.entries)
+                log.appendCommitted(current.agentId, id, commits.flatMap { it.entries }) { write -> recovery.commitRemote(next, write) }
+                lock.withLock {
+                    records[id] = next
+                    val ended = commits.flatMap { it.entries }.filterIsInstance<SessionEntry.RunEnded>().map { it.runId }
+                    turns[id]?.takeIf { it.generation == initial.generation && it.runId in ended }?.sealed = true
+                }
+                projection = reduced
+                r = next
             }
         }
         val state = ExecutionState(id, { snapshot ->
             r = mutateIf(id, initial.generation) { it.copy(externalSessionId = snapshot.externalSessionId, lost = snapshot.phase == ExecutionPhase.Lost) } ?: r
             if (snapshot.phase == ExecutionPhase.RequiresAction) log.publish(r.agentId, id, AgentEvent.ExecutionPhaseChanged(snapshot.phase))
-        }, ExecutionSnapshot(id, externalSessionId = r.externalSessionId), r.generation, sink)
+        }, ExecutionSnapshot(id, externalSessionId = r.externalSessionId), r.generation, sink, runStore)
         val broker = ExecutionBroker(state)
         lock.withLock { states[id] = state; brokers[id] = broker; opening.add(id) }
         try {
@@ -422,7 +467,7 @@ class ExecutionCoordinator(
                         val options = clampModes(r.registration.serverToolAgent(), log.storedSettings(p.agentId, id)).harnessOptions[r.connection.id].orEmpty()
                         val text = listOfNotNull(handoff?.text?.ifEmpty { null }, liveVoiceInstructions.takeIf { p.voice }, p.text).joinToString("\n\n")
                         if (handoff != null) lock.withLock { handoffSent[id] = state.generation }
-                        val accepted = session.prompt(ExecutionInput(text, attachments, p.action, options = options))
+                        val accepted = session.prompt(ExecutionInput(text, attachments, p.action, runId = RunId(runId), submissionId = submission, admitted = true, options = options))
                         if (handoff != null) lock.withLock { clearHandoffSent(id, state.generation) }
                         // A Stop that came before the harness had this prompt was lost to it, so it is repeated now.
                         admission(id).withLock {
@@ -543,13 +588,19 @@ class ExecutionCoordinator(
 
     /** Applies a harness option to [id]'s open harness session; false when none is open or it can't take options. */
     suspend fun setOption(id: SessionId, optionId: String, value: String): Boolean = lock.withLock { live[id] }?.setOption(optionId, value) ?: false
-    suspend fun closeExecution(id: SessionId) = admission(id).withLock { discard(id); sealInterrupted(id); mutate(id) { it.copy(closed = true, lost = true) }; readinessChanged() }
-    private suspend fun sealInterrupted(id: SessionId) {
+    suspend fun closeExecution(id: SessionId) = admission(id).withLock {
+        discard(id)
+        sealInterrupted(id, closing = true)
+        readinessChanged()
+    }
+    private fun interrupted(r: ExecutionRecovery) = SessionEntry.Notice("interrupted:${r.generation}", "execution_interrupted", "Execution ended before this output could be confirmed.", r.draft)
+
+    private suspend fun sealInterrupted(id: SessionId, closing: Boolean = false) = journal.withLock {
         val r = record(id)
-        if (r.draft.isNotEmpty()) {
-            log.appendAll(r.agentId, id, listOf(SessionEntry.Notice("interrupted:${r.generation}", "execution_interrupted", "Execution ended before this output could be confirmed.", r.draft)))
-            mutate(id) { it.copy(draft = emptyList()) }
-        }
+        val entries = if (r.draft.isNotEmpty()) listOf(interrupted(r)) else emptyList()
+        val terminals = if (closing) log.interruptedRuns(r.agentId, id) else emptyList()
+        commitRecovery(r.copy(draft = emptyList(), remoteCursor = if (closing) null else r.remoteCursor,
+            closed = r.closed || closing, lost = r.lost || closing), entries + terminals)
     }
     private class Taken(val id: SessionId, val broker: ExecutionBroker?, val session: ExecutionSession?, val job: Job?, val turn: Turn?)
     /** Revokes [id]'s execution under [lock]: an open still in flight then finds itself replaced and closes. */
@@ -568,7 +619,7 @@ class ExecutionCoordinator(
             turn.runId?.takeIf { !turn.sealed }?.also { turn.sealed = true } to !turn.published.also { turn.published = true }
         }
         val agent = if (owns(id)) record(id).agentId else null
-        if (runId != null && agent != null) runCatching { log.endInterruptedRuns(agent, id, runId = runId, nativeRef = turn.nativeRef()) }
+        if (runId != null && agent != null) runCatching { log.endInterruptedRuns(agent, id, runId = runId, nativeRef = turn.nativeRef(), excludeRuns = pendingRemoteRuns(id)) }
             .onFailure { logger.warn { "run.end.unsaved session=${id.value} run=$runId: ${it.message}" } }
         // A finish that claimed publishing is past its observers and only publishes then releases, so wait for it rather than
         // let a replacement start before its terminal lands. Otherwise this Lost is the turn's last word.

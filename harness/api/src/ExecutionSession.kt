@@ -32,6 +32,7 @@ class ExecutionState(
     initial: ExecutionSnapshot = ExecutionSnapshot(sessionId),
     val generation: String = Uuid.random().toString(),
     private val sink: ExecutionSink? = null,
+    val store: RunStore? = null,
 ) {
     private val lock = Mutex()
     private var state = initial
@@ -122,6 +123,8 @@ class ExecutionState(
             entries.forEach { live = live.on(it) }
         }
     }
+
+    suspend fun committed(entries: List<SessionEntry>) = lock.withLock { entries.forEach { live = live.on(it) } }
 
     suspend fun live(): LiveState = lock.withLock { live }
 

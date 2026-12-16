@@ -54,6 +54,11 @@ fun interface HarnessSink {
 /** The Session log for one generation: each write names its run, and the runner refuses a revoked run's. */
 fun interface RunStore {
     suspend fun append(runId: RunId, entries: List<SessionEntry>)
+    suspend fun remoteCursor(): RemoteCursor? = null
+    /** One local transaction: all entries, [RemoteCursor.draft] and the complete reducer checkpoint, or none. */
+    suspend fun commitRemote(commits: List<RemoteCommit>, cursor: RemoteCursor) {
+        error("This host does not support atomic Remote checkpoints")
+    }
 }
 
 /** What the runner has for the run in flight: steering, a wake and retry wakes, drained together at a safe point. */
@@ -99,7 +104,7 @@ class SessionBinding private constructor(
 
     companion object {
         fun of(sessionId: SessionId, sink: ExecutionSink, events: HarnessSink, store: RunStore, scope: CoroutineScope, generation: String = Uuid.random().toString()): SessionBinding {
-            val state = ExecutionState(sessionId, generation = generation, sink = sink)
+            val state = ExecutionState(sessionId, generation = generation, sink = sink, store = store)
             return SessionBinding(state, ExecutionBroker(state), events, store, scope, TurnTerminals(events))
         }
     }

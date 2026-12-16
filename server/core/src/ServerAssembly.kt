@@ -116,7 +116,7 @@ internal class ServerAssembly(
     private val teams = Teams(harness, dispatch, scope, dispatch::join, execution::agents) { hub.broadcast(TeamOperations.TeamChanged, it) }.also { teams ->
         harness.teams = teams
     }
-    val services = ServerServices(harness, auth, admin, execution, dispatch, RemoteSessions(remoteLinks, execution::agents, dispatch, harness.log), sessions, teams, routines, workflows, browserAccess, voice, reflectionReview, logins, notifications, harness.log, harness.knowledge, harness.tasks, harness.artifacts, harness.mcp, harness.secrets, harness.computers, harness, prepareAttachment, hub::changedCapabilities)
+    val services = ServerServices(harness, auth, admin, execution, dispatch, RemoteSessions(remoteLinks, execution::agents, dispatch, harness.log, harness.submissionReceipts), sessions, teams, routines, workflows, browserAccess, voice, reflectionReview, logins, notifications, harness.log, harness.knowledge, harness.tasks, harness.artifacts, harness.mcp, harness.secrets, harness.computers, harness, prepareAttachment, hub::changedCapabilities)
 
     init {
         runObservers.register(subAgents.observer, teams.observer, dispatch.observer)

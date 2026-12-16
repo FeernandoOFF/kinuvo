@@ -188,7 +188,7 @@ class ServerRuntime(
             assembly.workflows.recover()
             external.reload()
             external.recover()
-            harness.log.recoverOrphanedToolCalls(external::owns)
+            harness.log.recoverOrphanedToolCalls(external::pendingRemoteRuns, external::owns)
             assembly.dispatch.recoverInbox()
             scope.launch { harness.usage.filterNotNull().collect { broadcast(ProviderOperations.Usage, it) } }
             harness.log.onChange { if (!it.hidden) broadcast(SessionOperations.SessionChanged, it) }
