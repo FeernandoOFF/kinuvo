@@ -64,7 +64,7 @@ class ServerRuntime(
     private val executionStorage: ExecutionRecoveryStore,
     /** Where each Session's queued messages and pending wakes are journalled, to survive a restart. */
     inboxJournal: InboxJournal,
-    val remoteLinks: RemoteLinks = RemoteLinks(),
+    val remoteLinks: RemoteLinks = RemoteLinks({ harness.sources.clock.now().toEpochMilliseconds() }),
     remoteHarness: RemoteHarnessFactory? = null,
     private val prepareAttachment: (UploadAttachmentParams) -> UploadAttachmentParams = { it },
     /** Held while a live voice call runs, so the host keeps serving it in real time. */
@@ -184,7 +184,7 @@ class ServerRuntime(
         check(!started) { "Server already started" }
         started = true
         try {
-            harness.database?.let { auth.load(it) }
+            harness.database?.let { auth.load(it); remoteLinks.load(it) }
             assembly.workflows.recover()
             external.reload()
             external.recover()

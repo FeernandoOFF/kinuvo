@@ -42,7 +42,7 @@ class JvmServerHost(val harness: JvmAgentRuntime, val auth: DeviceAuth = DeviceA
     private val database = requireNotNull(harness.database) { "A JVM Server host needs its Room database" }
     private val executionRecovery = RoomExecutionRecoveryStore(database)
     private val activity = ProcessActivity("Serving a live voice call")
-    private val links = remoteLinks(harness.files.home)
+    private val links = remoteLinks(harness.files.home) { harness.sources.clock.now().toEpochMilliseconds() }
     val runtime: ServerRuntime = ServerRuntime(harness, auth, serverRoutes(), name,
         remoteLinks = links, remoteHarness = { RemoteExecutionFactory(links::link, harness.serverId, it, forwarder, links::tunnel) }, security = security, prepareAttachment = ::prepareAttachment, keepAwake = activity::hold,
         executionRegistry = executionStorage.registry, executionFactory = McpExecutionFactory(AcpExecutionFactory(harness.sources, persistAttachment = ::persistExecutionAttachment, autoApprove = { registration, session, kind ->

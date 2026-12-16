@@ -89,7 +89,7 @@ class EmbeddedServerHost(val runtime: ServerRuntime, val token: String, dispatch
                 val auth = peers(EmbeddedPeers(token, "this-device"))
                 val executionStorage = ExecutionStorage(home)
                 val executionRecovery = RoomExecutionRecoveryStore(requireNotNull(harness.database) { "An embedded Server host needs its Room database" })
-                val links = remoteLinks(home)
+                val links = remoteLinks(home) { sources.clock.now().toEpochMilliseconds() }
                 val runtime = ServerRuntime(harness, auth, serverRoutes(), "On this device", foregroundOnly = !continuous,
                     remoteLinks = links, remoteHarness = { RemoteExecutionFactory(links::link, harness.serverId, it, forwarder, links::tunnel) }, executionRegistry = executionStorage.registry,
                     executionStorage = executionRecovery, executionFactory = executionFactory, inboxJournal = RoomInboxJournal(requireNotNull(harness.database)))

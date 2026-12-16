@@ -20,6 +20,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlin.test.*
+import kotlinx.io.files.Path
 
 private class RemoteGatewayTestFixture {
     suspend fun RemoteGateway.attempt(token: String, call: RemoteExecutionCall): Either<ExecutionError, RemoteExecutionResult> = either { call(token, call) }
@@ -32,7 +33,7 @@ val RemoteGatewayTest by testSuite(testConfig = TestConfig.testScope(false)) {
         test("surface action survives remote wire and send", testConfig = TestConfig.testScope(true)) {
             with(it) {
                 with(it.testScope) {
-                    val links = RemoteLinks()
+                    val links = testRemoteLinks()
                     val token = links.grant(ExposureGrant("friend", setOf(AgentId("agent"))))
                     links.claim(token, AgentId("agent"), SessionId("session"))
                     val context = buildJsonObject { put("name", "Alex") }
@@ -53,10 +54,10 @@ val RemoteGatewayTest by testSuite(testConfig = TestConfig.testScope(false)) {
         test("cleartext remote links persist and still validate addresses") {
             with(it) {
                 var stored = RemoteSecrets()
-                val links = RemoteLinks(persist = { stored = it })
+                val links = testRemoteLinks(persist = { stored = it })
                 val link = SaveRemoteLink("studio", "http://studio.example.com:8787", "code")
                 links.save(link)
-                assertEquals(link, RemoteLinks(stored).link("studio"))
+                assertEquals(link, testRemoteLinks(stored).link("studio"))
                 assertFailsWith<IllegalArgumentException> { links.save(link.copy(url = "http://user:password@example.com")) }
                 assertEquals(link, links.link("studio"))
             }
@@ -65,7 +66,7 @@ val RemoteGatewayTest by testSuite(testConfig = TestConfig.testScope(false)) {
         test("revoke during create disposes unclaimed execution", testConfig = TestConfig.testScope(true)) {
             with(it) {
                 with(it.testScope) {
-                    val links = RemoteLinks()
+                    val links = testRemoteLinks()
                     val token = links.grant(ExposureGrant("friend", setOf(AgentId("agent"))))
                     var disposed = false
                     val gateway = RemoteGateway(links,
@@ -85,8 +86,8 @@ val RemoteGatewayTest by testSuite(testConfig = TestConfig.testScope(false)) {
         test("exposure is checked for every operation", testConfig = TestConfig.testScope(true)) {
             with(it) {
                 with(it.testScope) {
-                    var persisted = RemoteSecrets()
-                    val links = RemoteLinks(persist = { persisted = it })
+                    val database = inMemoryDatabase(Path("unused"))
+                    val links = testRemoteLinks(database = database)
                     val token = links.grant(ExposureGrant("friend", setOf(AgentId("allowed"), AgentId("cycle"))))
                     var creates = 0
                     val gateway = RemoteGateway(links,
@@ -100,7 +101,7 @@ val RemoteGatewayTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertEquals(0, creates)
                     assertEquals("source-session", gateway.result(token, RemoteExecutionCall(AgentId("allowed"), action = "create")).snapshot?.sessionId?.value)
                     assertEquals(ExecutionError.NotGranted, gateway.attempt(token, RemoteExecutionCall(AgentId("allowed"), SessionId("other-session"), "cancel")).leftOrNull())
-                    assertTrue(RemoteLinks(persisted).owns(token, AgentId("allowed"), SessionId("source-session")))
+                    assertTrue(testRemoteLinks(database = database).owns(token, AgentId("allowed"), SessionId("source-session")))
                     val otherToken = links.grant(ExposureGrant("other", setOf(AgentId("allowed"))))
                     for (action in listOf("snapshot", "send", "cancel", "answer")) {
                         assertEquals(ExecutionError.NotGranted, gateway.attempt(otherToken, RemoteExecutionCall(AgentId("allowed"), SessionId("source-session"), action, text = "bad", requestId = InteractionId("q"), answer = InteractionAnswer.Harness(JsonNull))).leftOrNull())
@@ -114,7 +115,7 @@ val RemoteGatewayTest by testSuite(testConfig = TestConfig.testScope(false)) {
         test("normalized null answer survives remote wire decoding", testConfig = TestConfig.testScope(true)) {
             with(it) {
                 with(it.testScope) {
-                    val links = RemoteLinks()
+                    val links = testRemoteLinks()
                     val token = links.grant(ExposureGrant("friend", setOf(AgentId("agent"))))
                     links.claim(token, AgentId("agent"), SessionId("session"))
                     var received: RespondParams? = null
@@ -132,17 +133,17 @@ val RemoteGatewayTest by testSuite(testConfig = TestConfig.testScope(false)) {
         test("tunnel links keep their secret private and grants keep their phone") {
             with(it) {
                 var saved = RemoteSecrets()
-                val links = RemoteLinks(persist = { saved = it })
+                val links = testRemoteLinks(persist = { saved = it })
                 val link = links.saveTunnel("studio", "tunnel-secret", "code")
                 assertTrue(link.url.startsWith("tailcat:"))
-                assertEquals("tunnel-secret", RemoteLinks(saved).tunnel("studio"))
-                assertEquals(link, RemoteLinks(saved).link("studio"))
+                assertEquals("tunnel-secret", testRemoteLinks(saved).tunnel("studio"))
+                assertEquals(link, testRemoteLinks(saved).link("studio"))
                 links.save(SaveRemoteLink("studio", "http://127.0.0.1:9999", "code"))
                 assertNull(links.tunnel("studio"))
 
-                links.grant(ExposureGrant("friend", setOf(AgentId("agent"))))
-                links.bind("friend", "nodekey:phone")
-                assertEquals("nodekey:phone", RemoteLinks(saved).grant("friend")!!.phone)
+                val token = links.grant(ExposureGrant("friend", setOf(AgentId("agent"))))
+                links.bind(token, "nodekey:phone")
+                assertEquals("nodekey:phone", links.grant("friend")!!.phone)
                 assertEquals(setOf("nodekey:phone"), links.phones())
                 links.grant(ExposureGrant("friend", setOf(AgentId("agent"))))
                 assertNull(links.grant("friend")!!.phone)
@@ -152,10 +153,10 @@ val RemoteGatewayTest by testSuite(testConfig = TestConfig.testScope(false)) {
         test("secrets never enter catalog") {
             with(it) {
                 var saved = RemoteSecrets()
-                val links = RemoteLinks(persist = { saved = it })
+                val links = testRemoteLinks(persist = { saved = it })
                 val token = links.grant(ExposureGrant("friend", setOf(AgentId("agent"))))
                 links.save(SaveRemoteLink("host", "http://127.0.0.1:9999", token))
-                assertEquals(setOf(AgentId("agent")), RemoteLinks(saved).exposure(token))
+                assertEquals(setOf(AgentId("agent")), links.exposure(token))
                 assertFalse(ProtocolJson.encodeToString(ExecutionCatalog.serializer(), ExecutionCatalog(emptyList(), emptyList())).contains(token))
             }
         }

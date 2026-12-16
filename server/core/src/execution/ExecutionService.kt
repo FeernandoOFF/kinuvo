@@ -151,7 +151,7 @@ class ExecutionService internal constructor(
 
     fun grants() = remoteLinks.grants()
 
-    fun revoke(id: String) {
+    suspend fun revoke(id: String) {
         val phone = remoteLinks.grant(id)?.phone
         remoteLinks.revoke(id)
         invites.forget(id, phone)
@@ -165,7 +165,7 @@ class ExecutionService internal constructor(
 
     /** A private-tunnel invite for the link code [id], which one Server can use to link this one without an address. */
     context(_: Raise<ExecutionError>)
-    fun invite(id: String): ExposureInvite {
+    suspend fun invite(id: String): ExposureInvite {
         val grant = remoteLinks.grant(id) ?: raise(ExecutionError.NotFound("Link code not found"))
         if (grant.phone != null) raise(ExecutionError.AlreadyLinked)
         if (!invites.available) raise(ExecutionError.TunnelOff)
@@ -173,7 +173,7 @@ class ExecutionService internal constructor(
     }
 
     /** A tunnel connection learns who it is once it authenticates with a link code. */
-    fun linkedConnected(token: String, peer: String?) = invites.connected(token, peer)
+    suspend fun linkedConnected(token: String, peer: String?) = invites.connected(token, peer)
 
     context(_: Raise<ExecutionError>)
     suspend fun joinRemote(join: JoinRemoteLink) {

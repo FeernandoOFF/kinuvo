@@ -47,7 +47,7 @@ private class Source(val server: TestServer, val directory: java.io.File, val ho
     val auth = DeviceAuth { testNow() }
 
     suspend fun start() {
-        val links = RemoteLinks()
+        val links = RemoteLinks({ server.harness.sources.clock.now().toEpochMilliseconds() })
         val table = serverRoutes()
         val gate = snapshots
         val routes = object : Routes by table {

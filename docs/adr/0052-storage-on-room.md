@@ -31,7 +31,7 @@ State is about twenty files. Readers load whole JSONL transcripts, truncation re
 **Two kinds of table.**
 
 - *Log-derived projections* (Session summary, runs) are rebuildable. Pure reducers update them in each append's transaction. A discard recomputes the affected Session's projections from its remaining entries inside the discard transaction. Tests check that a rebuild equals incremental maintenance across appends, discards, deletes, imports and restarts.
-- *Operational tables* (inbox, execution bindings, subscriptions, users, Devices, tokens, Teams) are authoritative. Each change is a named command in one transaction, optionally with a log append.
+- *Operational tables* (inbox, execution bindings, subscriptions, users, Devices, tokens, Execution grants, grant Session ownership, Teams) are authoritative. Each change is a named command in one transaction, optionally with a log append.
 
 **Inbox settlement.** A claim is acked in the transaction that records its durable outcome: the built-in loop logging the input, the `queued_message_failed` Notice, or an external harness's recorded acceptance (ADR 0049). An uncertain external acceptance settles at most once through `submission_uncertain`. Only an adapter that is idempotent by submission id may resend.
 
@@ -85,7 +85,13 @@ State is about twenty files. Readers load whole JSONL transcripts, truncation re
 - The Devices file (`server-devices.json`) imports once under the import store `devices`, then is archived under `archive/devices/`, as the other stores.
 - `DeviceAuth` keeps pairing codes, the Tailcat window and session tokens in memory. It reads Devices and tokens from a snapshot that each command refreshes, so authentication stays synchronous, and loads it when the runtime starts. Its writes (`authenticate`, `rotate`, `revoke`, `setTools`, `setPush`) are `suspend`.
 - A connection's capabilities are read once at Connect. While a rotation commits the connection counts as valid, so it never sees its own credential revoked before it holds the replacement.
-- Future work: user management operations, Member permissions, execution link grants (they stay in their store until the Remote step of [0053](0053-http-gateway.md)) and scoped credentials issued over HTTP.
+- Future work: user management operations, Member permissions and additional scoped credentials issued over HTTP.
+
+## Execution grant storage
+
+- `execution_grants` holds stable identities, unique names, token hashes, current Agent scopes, explicit expiries and tunnel phones. `execution_grant_sessions` binds each grant-created Session to its grant identity and Agent. Both share the Session log's database and writer; `KinuvoDatabase.transaction` can commit Session creation and ownership together.
+- Rotation updates the existing identity; revocation deletes the grant and its ownership bindings, leaving the Sessions themselves intact. Renewal changes only the hash and expiry. Session deletion removes its ownership binding in the log's transaction.
+- Schema 7 adds these tables through a Room auto-migration. Inbound grants have no import: legacy secret-file entries are ignored and owners re-grant. Outbound link and tunnel secrets remain in private file storage.
 
 ## Consequences
 
