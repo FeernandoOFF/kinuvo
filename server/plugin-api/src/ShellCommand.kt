@@ -363,8 +363,7 @@ internal object ShellRisk {
             "grep" -> "O"
             else -> "U"
         }
-        val valued = if (sub == "send-email") GIT_SUBCOMMAND_VALUED + setOf("--to", "--cc", "--bcc") else GIT_SUBCOMMAND_VALUED
-        val options = commandOptions(rest, shortValues, valued, optionalShortValues)
+        val options = commandOptions(rest, shortValues, GIT_SUBCOMMAND_VALUED[sub].orEmpty(), optionalShortValues)
         // Git accepts one-letter long-option prefixes; ambiguous prefixes also stay unchecked.
         // Exact options win over prefixes; a flag given a value is still read as an abbreviation.
         val complete = when (sub) {
@@ -518,11 +517,25 @@ internal object ShellRisk {
         "--literal-pathspecs", "--glob-pathspecs", "--noglob-pathspecs", "--icase-pathspecs", "--no-lazy-fetch", "--no-advice")
     private val INTERPRETERS = setOf("python", "python3", "node", "ruby", "perl", "php", "deno", "bun", "osascript", "lua", "rscript", "r", "julia", "swift", "kotlin")
     private val GIT_TEXT_SUBCOMMANDS = setOf("diff", "log", "show", "grep", "whatchanged", "blame")
-    private val GIT_SUBCOMMAND_VALUED = setOf(
-        "--upload-pack", "--receive-pack", "--exec", "--config", "--extcmd", "--tool",
-        "--to-cmd", "--cc-cmd", "--header-cmd", "--sendmail-cmd", "--smtp-server", "--message", "--file", "--author",
-        "--grep", "--output", "--onto", "--strategy", "--strategy-option", "--branch", "--origin", "--depth", "--filter", "--template",
-    )
+    /** Long options that take a separate value, per git subcommand; others never swallow the next word. */
+    private val GIT_SUBCOMMAND_VALUED: Map<String, Set<String>> = run {
+        val history = setOf("--grep", "--author", "--output")
+        mapOf(
+            "clone" to setOf("--upload-pack", "--config", "--branch", "--origin", "--depth", "--filter", "--template", "--reference", "--separate-git-dir", "--jobs"),
+            "fetch" to setOf("--upload-pack", "--depth", "--filter", "--jobs"),
+            "pull" to setOf("--upload-pack", "--depth", "--filter", "--jobs", "--strategy", "--strategy-option"),
+            "ls-remote" to setOf("--upload-pack", "--exec", "--sort", "--server-option"),
+            "push" to setOf("--receive-pack", "--exec", "--repo", "--push-option"),
+            "rebase" to setOf("--exec", "--onto", "--strategy", "--strategy-option"),
+            "difftool" to setOf("--extcmd", "--tool"),
+            "mergetool" to setOf("--tool"),
+            "send-email" to setOf("--to-cmd", "--cc-cmd", "--header-cmd", "--sendmail-cmd", "--smtp-server", "--to", "--cc", "--bcc"),
+            "archive" to setOf("--exec", "--remote", "--prefix", "--output"),
+            "commit" to setOf("--message", "--file", "--author"),
+            "submodule" to setOf("--branch"),
+            "log" to history, "show" to history, "whatchanged" to history, "diff" to setOf("--output"),
+        )
+    }
     private val TAR_EXECUTION_OPTIONS = setOf("--to-command", "--use-compress-program", "--info-script", "--new-volume-script", "--rsh-command")
     private val TAR_VALUED = TAR_EXECUTION_OPTIONS + setOf("--checkpoint-action", "--file", "--directory", "--exclude", "--files-from", "--exclude-from", "--format")
     private val RSYNC_VALUED = setOf("--rsh", "--rsync-path", "--filter", "--exclude", "--include", "--exclude-from", "--include-from", "--files-from", "--log-file", "--out-format", "--remote-option")
