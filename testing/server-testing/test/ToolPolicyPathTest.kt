@@ -10,6 +10,7 @@ import app.cash.turbine.ReceiveTurbine
 import app.cash.turbine.test
 import kinuvo.testing.harness.awaitCondition
 import kinuvo.client.KinuvoClient
+import kinuvo.harness.HarnessToolCall
 import kinuvo.protocol.approval.ApprovalDecision
 import kinuvo.protocol.session.SubscribeParams
 import kinuvo.protocol.approval.DenyRules
@@ -29,7 +30,16 @@ import kinuvo.protocol.session.SessionStatus
 import kinuvo.protocol.approval.approval
 import kinuvo.protocol.session.SessionId
 import kinuvo.protocol.agent.AgentId
+import kinuvo.protocol.plugin.PluginInstanceId
+import kinuvo.protocol.plugin.ToolIdentity
 import kinuvo.protocol.session.ToolCallId
+import kinuvo.server.Policy
+import kinuvo.server.plugin.ShellCommand
+import kinuvo.server.plugin.Tool
+import kinuvo.server.plugin.ToolKind
+import kinuvo.server.plugin.string
+import kinuvo.server.Tolerance
+import kinuvo.server.Verdict
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.filter
@@ -37,10 +47,13 @@ import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
@@ -63,6 +76,58 @@ private class ToolPolicyPathTestFixture {
 }
 
 val ToolPolicyPathTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    test("unchecked shell commands cannot bypass policy even under Full") {
+        TestServer.start().use { server ->
+            val agent = server.harness.store.agents().single()
+            val policy = Policy(agent, server.harness.trustRules, Tolerance.Full)
+            val shell = object : Tool by FakeTool("shell") {
+                override val kind = ToolKind.Shell
+                override val identity = ToolIdentity(PluginInstanceId("test.tools"), "shell")
+                override fun assess(args: JsonObject) = ShellCommand.parse(args.string("command")!!).assess(emptyList())
+            }
+            val commands = listOf(
+                "julia -e 'println(1)'", "swift -e 'print(1)'", "kotlin -e 'println(1)'",
+                "git -c core.pager='!sh -c \"git push\"' log", "git fetch --upload-pack script",
+                "git rebase --exec script", "tar --to-command=script -xf a.tar", "tar -I script -tf a.tar", "rsync -e script a b",
+                "socat - EXEC:script",
+                """Rscript -e 'system("git push origin main")'""",
+                """/usr/bin/ENV python3 -c 'import os; os.system("git push origin main")'""",
+                "printf 'git push origin main' | Bash -o posix",
+                "node --import 'data:text/javascript,process.exit(1)'", "node -r ./hook.js", "python3 -m module",
+                "bash --unknown script.sh",
+                "find . -prune -exec git push origin main \\;", "find . -execdir git push origin main '{}' +",
+                "sudo -n git push origin main", "doas -n git push origin main", "FOO+=1 git push origin main",
+                "printf 'push\\n' | xargs -I{} git {} origin main", "printf 'push\\n' | xargs --replace={} git {} origin main",
+                "printf 'git push origin main\\n' | bash /dev/./stdin", "printf 'git push origin main\\n' | bash /dev/fd/00",
+                "git \"pu\\\nsh\" origin main", "git [p]ush origin main", "git p?sh origin main", "git pu* origin main",
+            )
+            server.harness.trustRules.update(agent.id) { it.copy(deny = DenyRules(shell = listOf("git push *"))) }
+            val literalCommands = listOf("ls -la", "git status", "cat file.txt", "grep -rn foo src", "cargo build", "npm test", "jq .",
+                "true", "date", "unknown-program argument", "python3 script.py", "./gradlew test", "bash script.sh",
+                "git switch -c topic", "git log -Stext", "git commit -m x", "tar -tf a.tar", "tar -czf a.tgz dir", "rsync -av a b", "rsync --version",
+                "socat - TCP:localhost:8080")
+            suspend fun literalsRun() {
+                for (command in literalCommands) {
+                    assertIs<Verdict.Run>(policy.decide(HarnessToolCall("Run", command)), command)
+                    assertIs<Verdict.Run>(policy.decide(shell, buildJsonObject { put("command", command) }.toString()), command)
+                }
+            }
+            literalsRun()
+            for (command in commands) {
+                assertIs<Verdict.Block>(policy.decide(HarnessToolCall("Run", command)), command)
+                assertIs<Verdict.Block>(policy.decide(shell, buildJsonObject { put("command", command) }.toString()), command)
+            }
+            server.harness.trustRules.update(agent.id) { it.copy(deny = DenyRules()) }
+            literalsRun()
+            for (command in commands) {
+                val ask = assertIs<Verdict.Ask>(policy.decide(HarnessToolCall("Run", command)), command)
+                assertTrue(ask.trustKeys.isEmpty(), command)
+                val native = assertIs<Verdict.Ask>(policy.decide(shell, buildJsonObject { put("command", command) }.toString()), command)
+                assertTrue(native.trustKeys.isEmpty(), command)
+            }
+        }
+    }
+
     testFixture { ToolPolicyPathTestFixture() } asContextForEach {
         test("an approval is asked answered and committed for chat and mcp app calls alike", testConfig = TestConfig.testScope(true)) {
             with(it) {

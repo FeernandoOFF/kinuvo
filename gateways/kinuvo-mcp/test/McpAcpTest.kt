@@ -134,8 +134,8 @@ val McpAcpTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     }
                 }))
             }),
-            executionFactory = { harness -> McpExecutionFactory(AcpExecutionFactory(Sources.system(), autoApprove = { registration, session, kind ->
-                harness.composer.autoApproveHarness(registration.serverToolAgent(), session, kind)
+            executionFactory = { harness -> McpExecutionFactory(AcpExecutionFactory(Sources.system(), policy = { registration, session, kind, call ->
+                harness.composer.decideHarnessCall(registration.serverToolAgent(), session, kind, call)
             }), harness, access, { listener.url }) },
         )
         try {

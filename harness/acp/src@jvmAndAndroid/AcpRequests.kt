@@ -5,6 +5,7 @@ import kinuvo.protocol.approval.*
 import kinuvo.protocol.execution.*
 import kinuvo.protocol.session.ToolCallId
 import kinuvo.harness.ExecutionBroker
+import kinuvo.harness.HarnessToolCall
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -149,3 +150,54 @@ internal class AcpRequests(private val broker: ExecutionBroker) {
         jobs.forEach { it.join() }
     }
 }
+
+/**
+ * What the kernel's policy sees of a permission request: its shown title and the command it runs, decoded only when that
+ * is certain. Fields the request leaves out come from the call as the harness [reported] it earlier. A call executes when
+ * its kind says so or its input looks like a command (`command`, `cmd` or an argv), whatever its kind.
+ */
+internal fun harnessCall(request: JsonObject, prompt: AcpPrompt, reported: JsonObject? = null): HarnessToolCall {
+    val subject = request["subject"] as? JsonObject
+    val call = (subject?.get("toolCall") ?: request["toolCall"]) as? JsonObject
+    val input = call?.get("rawInput") ?: reported?.get("rawInput")
+    val raw = subject?.get("command") ?: (input as? JsonObject)?.let { it["command"] ?: it["cmd"] } ?: input as? JsonArray
+    val command = when (raw) {
+        is JsonArray -> raw.map { it.text() }.takeIf { null !in it }?.let { commandLine(it.filterNotNull()) }
+        else -> raw.text()
+    }?.takeIf { it.isNotBlank() }
+    val kind = call?.get("kind").text() ?: reported?.get("kind").text()
+    val executes = raw != null || subject?.get("type").text() == "command" || kind == "execute"
+    return HarnessToolCall((prompt.interaction as? PendingInteraction.HarnessApproval)?.title ?: "Wants to act", command, executes)
+}
+
+private val SHELL_FLAGS = setOf("--login", "--noprofile", "--norc")
+
+private fun program(arg: String) = arg.substringAfterLast('/').substringAfterLast('\\').lowercase().removeSuffix(".exe")
+
+/**
+ * The command line [argv] runs: the script of `sh`, `bash` or `zsh` with `-c` (alone or combined with login and error
+ * flags), else the arguments quoted. Script-file invocations stay literal for the policy to inspect as written.
+ * Null when inline code reads trailing arguments and cannot be reduced to the script alone.
+ */
+internal fun commandLine(argv: List<String>): String? {
+    val literal = argv.joinToString(" ", transform = ::quoted)
+    val args = if (argv.size > 1 && program(argv[0]) == "env" && !argv[1].startsWith("-") && '=' !in argv[1]) argv.drop(1) else argv
+    val name = program(args.firstOrNull() ?: return null)
+    if (name !in setOf("sh", "bash", "zsh")) return literal
+    var i = 1
+    var inline = false
+    while (i < args.size) {
+        val a = args[i]
+        if (a == "--") { i++; break }
+        if (a in SHELL_FLAGS) { i++; continue }
+        if (!a.startsWith("-") || a.length < 2) break
+        if (a.drop(1).any { it !in "lciexu" }) return literal
+        inline = inline || 'c' in a
+        i++
+    }
+    if (!inline) return literal
+    val script = args.getOrNull(i) ?: return null
+    return script.takeIf { i == args.lastIndex || '$' !in script }
+}
+
+private fun quoted(arg: String) = if (arg.isNotEmpty() && arg.all { it.isLetterOrDigit() || it in "_@%+=:,./-" }) arg else "'" + arg.replace("'", "'\\''") + "'"

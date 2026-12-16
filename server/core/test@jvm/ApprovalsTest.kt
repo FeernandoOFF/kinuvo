@@ -33,6 +33,8 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import kinuvo.server.plugin.readText
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -259,6 +261,24 @@ val ApprovalsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertTrue(policy(agent("relaxed")).asks(high))
                     assertFalse(policy(agent("full")).asks(high))
                 }
+            }
+        }
+
+        test("literal shell commands follow tolerance and Deny rules") {
+            with(it) {
+                val shell = FakeShell()
+                val full = policy(agent("full"))
+                fun cmd(command: String) = buildJsonObject { put("command", command) }.toString()
+                for (deny in listOf(emptyList(), listOf("git push *"))) {
+                    home.trustRules.update(base.id) { r -> r.copy(deny = DenyRules(shell = deny)) }
+                    for (line in listOf("cargo build", "npm test", "jq .", "true", "date", "unknown-program argument",
+                        "python3 script.py", "./gradlew test", "bash script.sh", "> output")) {
+                        assertIs<Verdict.Run>(full.decide(shell, cmd(line)), line)
+                    }
+                }
+                home.trustRules.update(base.id) { r -> r.copy(deny = DenyRules(shell = listOf("cargo *"))) }
+                assertIs<Verdict.Block>(full.decide(shell, cmd("cargo build")))
+                assertIs<Verdict.Ask>(policy(agent()).decide(shell, cmd("npm test")))
             }
         }
 

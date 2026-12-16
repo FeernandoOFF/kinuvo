@@ -11,6 +11,7 @@ import kotlin.time.Clock
 import kinuvo.server.rpc.serverRoutes
 import kinuvo.harness.AgentConfig
 import kinuvo.harness.ExecutionFactory
+import kinuvo.harness.HarnessPolicy
 import kinuvo.client.TailcatForwarder
 import kinuvo.client.UnsupportedTailcatForwarder
 import kinuvo.server.plugin.ServerPlugin
@@ -25,6 +26,7 @@ import kinuvo.server.execution.RoomExecutionRecoveryStore
 import kinuvo.server.execution.RoomInboxJournal
 import kinuvo.harness.remote.RemoteExecutionFactory
 import kinuvo.server.execution.remoteLinks
+import kinuvo.server.execution.serverToolAgent
 import kinuvo.server.store.*
 import kinuvo.protocol.tool.ToolNames
 import kinuvo.protocol.*
@@ -67,7 +69,7 @@ class EmbeddedServerHost(val runtime: ServerRuntime, val token: String, dispatch
          */
         suspend fun create(home: Path, providers: List<ModelProvider> = emptyList(), plugins: List<ServerPlugin> = emptyList(), inProcess: List<Plugin> = emptyList(), modelSources: () -> List<ModelSource> = { emptyList() }, continuous: Boolean = false,
                            features: Set<ServerFeature> = setOf(ServerFeature.DeviceTools, ServerFeature.Computer),
-                           peers: (PeerRegistry) -> PeerRegistry = { it }, executionFactory: ExecutionFactory? = null, forwarder: TailcatForwarder = UnsupportedTailcatForwarder, sources: Sources = Sources.system(),
+                           peers: (PeerRegistry) -> PeerRegistry = { it }, executionFactory: ((HarnessPolicy) -> ExecutionFactory)? = null, forwarder: TailcatForwarder = UnsupportedTailcatForwarder, sources: Sources = Sources.system(),
                            database: suspend (Path) -> KinuvoDatabase = { KinuvoDatabase.open(it.toString(), sources.dispatchers.io) }): EmbeddedServerHost {
             val files = AgentFiles(home)
             val fresh = try { !files.config(AgentId("default")).exists() } catch (e: Throwable) {
@@ -92,7 +94,9 @@ class EmbeddedServerHost(val runtime: ServerRuntime, val token: String, dispatch
                 val links = remoteLinks(home) { sources.clock.now().toEpochMilliseconds() }
                 val runtime = ServerRuntime(harness, auth, serverRoutes(), "On this device", foregroundOnly = !continuous,
                     remoteLinks = links, remoteHarness = { RemoteExecutionFactory(links::link, harness.serverId, it, forwarder, links::tunnel) }, executionRegistry = executionStorage.registry,
-                    executionStorage = executionRecovery, executionFactory = executionFactory, inboxJournal = RoomInboxJournal(requireNotNull(harness.database)))
+                    executionStorage = executionRecovery, executionFactory = executionFactory?.invoke { registration, session, kind, call ->
+                        harness.composer.decideHarnessCall(registration.serverToolAgent(), session, kind, call)
+                    }, inboxJournal = RoomInboxJournal(requireNotNull(harness.database)))
                 executionStorage.migrate(harness.log, executionRecovery).forEach { log.error { it } }
                 runtime.start(schedule = continuous)
                 return EmbeddedServerHost(runtime, token, sources.dispatchers.default, sources.clock)

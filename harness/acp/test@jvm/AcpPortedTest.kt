@@ -12,6 +12,8 @@ import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.execution.*
 import kinuvo.protocol.session.*
 import kotlinx.coroutines.*
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import java.nio.file.Files
 import kotlin.test.*
 
@@ -25,13 +27,14 @@ def update(v): emit({'jsonrpc':'2.0','method':'session/update','params':{'sessio
 private class Ported(script: String, val dir: java.nio.file.Path, lane: HarnessSink? = null, publish: suspend (AgentEvent) -> Unit = {}) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val seen = mutableListOf<HarnessEvent>()
+    val committed = mutableListOf<SessionEntry>()
     val sink = object : ExecutionSink {
         override suspend fun publish(event: AgentEvent) { publish(event) }
-        override suspend fun commit(entries: List<SessionEntry>) {}
+        override suspend fun commit(entries: List<SessionEntry>) { synchronized(committed) { committed += entries } }
     }
     val binding = SessionBinding.of(SessionId("s"), sink, lane ?: HarnessSink { synchronized(seen) { seen += it } }, { _, _ -> }, scope)
     val file = dir.resolve("mock.py").also { Files.writeString(it, HEAD + script) }
-    suspend fun open(factory: AcpExecutionFactory = AcpExecutionFactory(Sources.system())): ExecutionSession {
+    suspend fun open(factory: AcpExecutionFactory = AcpExecutionFactory(Sources.system(), policy = HarnessPolicy.Ask)): ExecutionSession {
         val config = HarnessConnection("mock", "Mock", ExecutionConnection.Acp(listOf("/usr/bin/env", "python3", file.toString())))
         return factory.open(config, AgentRegistration(AgentId("external"), "External", "mock", cwd = dir.toString()), binding)
     }
@@ -111,7 +114,7 @@ elif m=='session/prompt':
         val closed = CompletableDeferred<Unit>()
         val reentrant = SessionBinding.of(SessionId("s"), rig.sink, { if (it is HarnessEvent.Output) { rig.scope.launch { session.cancel(); session.close(); closed.complete(Unit) } ; delay(Long.MAX_VALUE) } }, { _, _ -> }, rig.scope)
         val config = HarnessConnection("mock", "Mock", ExecutionConnection.Acp(listOf("/usr/bin/env", "python3", rig.file.toString())))
-        session = AcpExecutionFactory(Sources.system()).open(config, AgentRegistration(AgentId("external"), "External", "mock", cwd = dir.toString()), reentrant)
+        session = AcpExecutionFactory(Sources.system(), policy = HarnessPolicy.Ask).open(config, AgentRegistration(AgentId("external"), "External", "mock", cwd = dir.toString()), reentrant)
         try {
             runCatching { withTimeout(10_000) { session.submit(ExecutionInput("hi", runId = RunId("r1")), SteeringSource.None) } }
             withTimeout(10_000) { closed.await() }
@@ -221,7 +224,7 @@ elif m=='session/prompt':
         }
         val binding = SessionBinding.of(SessionId("s"), rig.sink, lane, { _, _ -> }, rig.scope)
         val config = HarnessConnection("mock", "Mock", ExecutionConnection.Acp(listOf("/usr/bin/env", "python3", rig.file.toString())))
-        session = AcpExecutionFactory(Sources.system()).open(config, AgentRegistration(AgentId("external"), "External", "mock", cwd = dir.toString()), binding)
+        session = AcpExecutionFactory(Sources.system(), policy = HarnessPolicy.Ask).open(config, AgentRegistration(AgentId("external"), "External", "mock", cwd = dir.toString()), binding)
         try {
             withTimeout(10_000) { session.submit(ExecutionInput("a", runId = RunId("a")), SteeringSource.None) }
             withTimeout(10_000) { terminal.await() }
@@ -244,7 +247,7 @@ elif m=='session/prompt': reply(r,{'messageId':'u'})
         val rig = Ported(server(""), Files.createTempDirectory("kinuvo-acp-ported"))
         val config = HarnessConnection("mock", "Mock", ExecutionConnection.Acp(listOf("/nonexistent/kinuvo-acp-agent")))
         try {
-            assertFails { withTimeout(10_000) { AcpExecutionFactory(Sources.system()).open(config, AgentRegistration(AgentId("external"), "External", "mock", cwd = rig.dir.toString()), rig.binding) } }
+            assertFails { withTimeout(10_000) { AcpExecutionFactory(Sources.system(), policy = HarnessPolicy.Ask).open(config, AgentRegistration(AgentId("external"), "External", "mock", cwd = rig.dir.toString()), rig.binding) } }
             withTimeout(10_000) { while (rig.scope.coroutineContext[Job]!!.children.any { it.isActive }) delay(20) }
         } finally { rig.scope.cancel() }
     }
@@ -258,7 +261,7 @@ elif m=='session/prompt':
         emit({'jsonrpc':'2.0','id':'p2','method':'session/request_permission','params':{'sessionId':'external-1','title':'Two?','options':[{'optionId':'yes','name':'Allow','kind':'allow_once'}]}})
     __import__('threading').Thread(target=later).start()
 """.trimStart()), Files.createTempDirectory("kinuvo-acp-ported"))
-        val session = rig.open(AcpExecutionFactory(Sources.system(), autoApprove = { _, _, kind -> (kind as? RunKind.Chat)?.voice == true }))
+        val session = rig.open(AcpExecutionFactory(Sources.system(), policy = { _, _, kind, _ -> if ((kind as? RunKind.Chat)?.voice == true) HarnessVerdict.Allow else HarnessVerdict.Ask }))
         try {
             val chat = rig.scope.async { runCatching { session.submit(ExecutionInput("chat", runId = RunId("a"), kind = RunKind.Chat()), SteeringSource.None) } }
             withTimeout(10_000) { while (rig.binding.state.snapshot().pending.size != 1) delay(10) }
@@ -278,7 +281,7 @@ elif m=='session/prompt':
         emit({'jsonrpc':'2.0','id':'p1','method':'session/request_permission','params':{'sessionId':'external-1','title':'One?','options':[{'optionId':'yes','name':'Allow','kind':'allow_once'}]}})
     __import__('threading').Thread(target=later).start()
 """.trimStart()), Files.createTempDirectory("kinuvo-acp-ported"))
-        val session = rig.open(AcpExecutionFactory(Sources.system(), autoApprove = { _, _, kind -> (kind as? RunKind.Chat)?.voice == true }))
+        val session = rig.open(AcpExecutionFactory(Sources.system(), policy = { _, _, kind, _ -> if ((kind as? RunKind.Chat)?.voice == true) HarnessVerdict.Allow else HarnessVerdict.Ask }))
         try {
             assertFailsWith<ExecutionRejected> { session.submit(ExecutionInput("auto", runId = RunId("b"), kind = RunKind.Chat(voice = true)), SteeringSource.None) }
             withTimeout(10_000) { while (rig.binding.state.snapshot().pending.size != 1) delay(10) }
@@ -364,10 +367,75 @@ elif m=='session/prompt':
     update({'sessionUpdate':'state_update','state':'running'})
     emit({'jsonrpc':'2.0','id':'p1','method':'session/request_permission','params':{'sessionId':'external-1','title':'One?','options':[{'optionId':'yes','name':'Allow','kind':'allow_once'}]}})
 """.trimStart()), Files.createTempDirectory("kinuvo-acp-ported"))
-        val session = rig.open(AcpExecutionFactory(Sources.system(), autoApprove = { _, _, kind -> (kind as? RunKind.Chat)?.voice == true }))
+        val session = rig.open(AcpExecutionFactory(Sources.system(), policy = { _, _, kind, _ -> if ((kind as? RunKind.Chat)?.voice == true) HarnessVerdict.Allow else HarnessVerdict.Ask }))
         try {
             assertFailsWith<ExecutionRejected> { withTimeout(10_000) { session.submit(ExecutionInput("auto", runId = RunId("b"), kind = RunKind.Chat(voice = true)), SteeringSource.None) } }
             withTimeout(10_000) { while (rig.binding.state.snapshot().pending.size != 1) delay(10) }
         } finally { session.close(); rig.scope.cancel() }
+    }
+
+    for ((verdict, chosen, subject) in listOf(
+        Triple(HarnessVerdict.Allow, "yes", "{'type':'tool_call','toolCall':{'toolCallId':'t1','rawInput':{'command':['bash','-lc','git push origin main']}}}"),
+        Triple(HarnessVerdict.Deny("denied"), "no", "{'type':'command','command':'git push origin main','cwd':'/w','toolCallId':'t1'}"),
+    )) test("a permission request is answered by the policy: $verdict") {
+        val rig = Ported(server("""
+elif m=='session/prompt':
+    globals()['pr']=r
+    emit({'jsonrpc':'2.0','id':'p1','method':'session/request_permission','params':{'sessionId':'external-1','title':'Push','subject':$subject,'options':[{'optionId':'yes','name':'Allow','kind':'allow_once'},{'optionId':'no','name':'Reject','kind':'reject_once'}]}})
+elif r.get('id')=='p1':
+    update({'sessionUpdate':'agent_message_chunk','messageId':'a','content':{'type':'text','text':'chose:'+r['result']['outcome'].get('optionId','none')}})
+    reply(globals()['pr'],{'messageId':'u'})
+    update({'sessionUpdate':'state_update','state':'idle','stopReason':'end_turn'})
+""".trimStart()), Files.createTempDirectory("kinuvo-acp-ported"))
+        val calls = mutableListOf<HarnessToolCall>()
+        val session = rig.open(AcpExecutionFactory(Sources.system(), policy = { _, _, _, call -> synchronized(calls) { calls += call }; verdict }))
+        try {
+            withTimeout(10_000) { session.submit(ExecutionInput("push", runId = RunId("r1"), kind = RunKind.Chat()), SteeringSource.None) }
+            rig.until { events -> events.any { it is HarnessEvent.TurnTerminal } }
+            assertEquals(listOf(HarnessToolCall("Push", "git push origin main")), synchronized(calls) { calls.toList() })
+            assertTrue(rig.snapshot().toString().contains("chose:$chosen"))
+            assertTrue(rig.binding.state.snapshot().pending.isEmpty())
+            val notices = synchronized(rig.committed) { rig.committed.filterIsInstance<SessionEntry.Notice>().filter { it.code == "harness_call_denied" } }
+            assertEquals(if (verdict is HarnessVerdict.Deny) listOf("Refused a tool call: denied") else emptyList(), notices.map { it.message })
+        } finally { session.close(); rig.scope.cancel() }
+    }
+
+    for (legacy in listOf(false, true)) for (denied in listOf(false, true)) test("policy applies before a run kind is known: legacy=$legacy denied=$denied") {
+        val rig = Ported("""
+for line in sys.stdin:
+    r=json.loads(line); m=r.get('method')
+    if m=='initialize': reply(r,{'protocolVersion':r['params']['protocolVersion'],'info':{'name':'mock','version':'1'},'capabilities':{'session':{'prompt':{}}}})
+    elif m=='session/new':
+        reply(r,{'sessionId':'external-1'})
+        update({'sessionUpdate':'state_update','state':'running'})
+        emit({'jsonrpc':'2.0','id':'p1','method':'session/request_permission','params':{'sessionId':'external-1','title':'Push','subject':{'type':'command','command':'git push origin main','cwd':'/w','toolCallId':'t1'},'options':[{'optionId':'yes','name':'Allow','kind':'allow_once'},{'optionId':'no','name':'Reject','kind':'reject_once'}]}})
+    elif r.get('id')=='p1':
+        with open('chosen','w') as f: f.write(r['result']['outcome'].get('optionId','none'))
+""", Files.createTempDirectory("kinuvo-acp-untyped"))
+        val calls = mutableListOf<HarnessToolCall>()
+        val factory = AcpExecutionFactory(Sources.system(), policy = { _, _, _, call ->
+            synchronized(calls) { calls += call }
+            if (denied) HarnessVerdict.Deny("denied") else HarnessVerdict.Allow
+        })
+        val config = HarnessConnection("mock", "Mock", ExecutionConnection.Acp(listOf("/usr/bin/env", "python3", rig.file.toString())))
+        val registration = AgentRegistration(AgentId("external"), "External", "mock", cwd = rig.dir.toString())
+        var session: ExecutionSession? = null
+        try {
+            session = withTimeout(10_000) {
+                if (legacy) factory.open(config, registration, rig.binding.state, rig.binding.broker, rig.scope)
+                else factory.open(config, registration, rig.binding)
+            }
+            if (!denied) {
+                withTimeout(10_000) { while (rig.binding.state.snapshot().pending.isEmpty()) delay(10) }
+                assertTrue(rig.binding.broker.answer(rig.binding.state.snapshot().pending.single().id, buildJsonObject { put("optionId", "no") }))
+            }
+            val chosen = rig.dir.resolve("chosen")
+            withTimeout(10_000) { while (!Files.exists(chosen) || Files.size(chosen) == 0L) delay(10) }
+            assertEquals("no", Files.readString(chosen))
+            assertEquals(listOf(HarnessToolCall("Push", "git push origin main")), synchronized(calls) { calls.toList() })
+            assertTrue(rig.binding.state.snapshot().pending.isEmpty())
+            val notices = synchronized(rig.committed) { rig.committed.filterIsInstance<SessionEntry.Notice>().filter { it.code == "harness_call_denied" } }
+            assertEquals(if (denied) listOf("Refused a tool call: denied") else emptyList(), notices.map { it.message })
+        } finally { session?.close(); rig.scope.cancel() }
     }
 }

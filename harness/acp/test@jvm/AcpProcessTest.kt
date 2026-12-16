@@ -4,6 +4,7 @@ package kinuvo.harness.acp
 
 import kinuvo.sources.system
 import kinuvo.sources.Sources
+import kinuvo.harness.HarnessPolicy
 import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
@@ -40,7 +41,7 @@ val AcpProcessTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 """.trimIndent())
                 try {
                     val result = withTimeout(10_000) {
-                        AcpExecutionFactory(Sources.system(), probeTimeoutMillis = 1_000).probe(HarnessConnection("c", "Hung", ExecutionConnection.Acp(listOf("/usr/bin/env", "python3", script.toString()))))
+                        AcpExecutionFactory(Sources.system(), probeTimeoutMillis = 1_000, policy = HarnessPolicy.Ask).probe(HarnessConnection("c", "Hung", ExecutionConnection.Acp(listOf("/usr/bin/env", "python3", script.toString()))))
                     }
                     assertFalse(result.readiness.online)
                     assertEquals("unavailable", result.readiness.reasonCode)

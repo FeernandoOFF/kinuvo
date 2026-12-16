@@ -9,6 +9,8 @@ import de.infix.testBalloon.framework.core.disable
 import de.infix.testBalloon.framework.core.testScope
 import kinuvo.client.KinuvoClient
 import kinuvo.harness.acp.AcpExecutionFactory
+import kinuvo.harness.HarnessPolicy
+import kinuvo.server.execution.serverToolAgent
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.agent.AgentRef
 import kinuvo.protocol.capability.CapabilitiesParams
@@ -36,7 +38,7 @@ import kotlin.time.Duration.Companion.minutes
  */
 private class LiveHarness(val id: String, val name: String, val binary: String) {
     val connection = HarnessConnection(id, name, ExecutionConnection.Acp(listOf(binary)))
-    val onPath by lazy { AcpExecutionFactory(Sources.system()).locate(binary) != null }
+    val onPath by lazy { AcpExecutionFactory(Sources.system(), policy = HarnessPolicy.Ask).locate(binary) != null }
 }
 
 private val liveHarnesses = listOf(LiveHarness("claude-code", "Claude Code", "claude-agent-acp"), LiveHarness("codex", "Codex", "codex-acp"))
@@ -59,7 +61,9 @@ val LiveAcpTest by testSuite(testConfig = TestConfig.onlyIfEnv("KINUVO_LIVE_ACP"
 
         /** Starts a Server on [home] with the adapter installed and [agent] registered on it, as each start forgets them. */
         suspend fun start(home: Path, workspace: String): Live {
-            val server = TestServer.start(home = home, executionFactory = { AcpExecutionFactory(Sources.system()) })
+            val server = TestServer.start(home = home, executionFactory = { runtime -> AcpExecutionFactory(runtime.sources, policy = { registration, session, kind, call ->
+                runtime.composer.decideHarnessCall(registration.serverToolAgent(), session, kind, call)
+            }) })
             try {
                 return withContext(Dispatchers.Default) {
                     val client = server.client().also { it.connect() }
@@ -82,7 +86,7 @@ val LiveAcpTest by testSuite(testConfig = TestConfig.onlyIfEnv("KINUVO_LIVE_ACP"
 
         test("discovers its options", testConfig = TestConfig.testScope(false)) {
             TemporaryDirectories().use { directories ->
-                val options = assertNotNull(AcpExecutionFactory(Sources.system()).discover(harness.connection, directories.create("kinuvo-live-discover").toString()))
+                val options = assertNotNull(AcpExecutionFactory(Sources.system(), policy = HarnessPolicy.Ask).discover(harness.connection, directories.create("kinuvo-live-discover").toString()))
                 println("LiveAcpTest ${harness.id} options: ${options.map { "${it.id}=${it.values.map { v -> v.id }}" }}")
                 assertTrue(options.any { it.category == HarnessOptionCategory.MODE }, options.toString())
             }
