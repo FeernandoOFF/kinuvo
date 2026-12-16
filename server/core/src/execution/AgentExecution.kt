@@ -17,6 +17,8 @@ import kinuvo.server.RunObserver
 import kinuvo.server.SessionLog
 import kinuvo.server.ServerError
 import kinuvo.server.throwing
+import kinuvo.server.storage.SubmissionConsumption
+import kinuvo.server.storage.SubmissionOutcome
 import kotlin.concurrent.Volatile
 import kotlin.uuid.Uuid
 import kotlinx.serialization.json.JsonObject
@@ -124,12 +126,19 @@ class AgentExecution(
      * recorded as failed, then acked. Only this message's own claim is touched: the pump claims one at a time.
      */
     private suspend fun settle(agent: AgentId, id: SessionId, message: String, error: Exception?) {
+        if (inbox.claims(id).none { it.message.id == message }) return
         when {
             admitted(harness.store.entries(agent, id), message) -> delivery.withLock { inbox.ack(id, message) }
             error != null && (closing || inbox.paused(id) || !ready(id) || external.isActive(id)) -> delivery.withLock { inbox.unclaim(id, message); publishQueue(agent, id) }
             else -> {
-                log.queuedFailed(agent, id, message, error?.message ?: "Its run ended before taking it")
-                delivery.withLock { inbox.ack(id, message) }
+                val reason = error?.message ?: "Its run ended before taking it"
+                delivery.withLock {
+                    log.queuedFailed(agent, id, message, reason) { write ->
+                        inbox.ack(id, message) { ack ->
+                            receipts.settle(harness.database, id, message, SubmissionConsumption(null, null, SubmissionOutcome.Failed, reason)) { write(); ack() }
+                        }
+                    }
+                }
             }
         }
     }
@@ -191,7 +200,13 @@ class AgentExecution(
                         admission.withLock {
                             val next = delivery.withLock { inbox.take(id)?.also { publishQueue(agent, id) } } ?: return@withLock false
                             val message = next.message
-                            try { external.send(message.params.copy(delivery = SendDelivery.Turn, submissionId = message.id), null, kind = Runs.Kind.entries.firstOrNull { it.name == message.kind } ?: Runs.Kind.User) }
+                            try { external.send(message.params.copy(delivery = SendDelivery.Turn, submissionId = message.id), null,
+                                kind = Runs.Kind.entries.firstOrNull { it.name == message.kind } ?: Runs.Kind.User, commit = { result, write ->
+                                    val attempt = external.record(id).generation
+                                    delivery.withLock { inbox.ack(id, message.id) { ack ->
+                                        receipts.settle(harness.database, id, message.id, SubmissionConsumption(result.runId.value, attempt, SubmissionOutcome.Consumed)) { write(); ack() }
+                                    } }
+                                }) }
                             catch (e: CancellationException) {
                                 withContext(NonCancellable) { delivery.withLock { inbox.unclaim(id, message.id); publishQueue(agent, id) } }
                                 currentCoroutineContext().ensureActive()
@@ -359,7 +374,9 @@ class AgentExecution(
         if (!external.owns(params.sessionId)) return native.cancelQueued(params)
         require(external.sessionAgent(params.sessionId) == params.agentId) { "Session does not belong to this Agent" }
         delivery.withLock {
-            if (inbox.cancel(params.sessionId, params.id) && !closing) pump(params.agentId, params.sessionId)
+            if (inbox.cancel(params.sessionId, params.id) { write ->
+                receipts.settle(harness.database, params.sessionId, params.id, SubmissionConsumption(null, null, SubmissionOutcome.Cancelled), write)
+            } && !closing) pump(params.agentId, params.sessionId)
             publishQueue(params.agentId, params.sessionId)
         }
     }

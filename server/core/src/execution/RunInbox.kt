@@ -220,8 +220,8 @@ class RunInbox<T, W>(private val journal: InboxJournal) {
     }
 
     /** Puts [items] back at the front, in order, e.g. steering a run never took. */
-    suspend fun requeue(agent: AgentId, session: SessionId, items: List<Queued<T>>) {
-        if (items.isNotEmpty()) change(agent, session) { queued.addAll(0, items) }
+    suspend fun requeue(agent: AgentId, session: SessionId, items: List<Queued<T>>, commit: (suspend (suspend () -> Unit) -> Unit)? = null) {
+        if (items.isNotEmpty()) change(agent, session, commit = commit) { queued.addAll(0, items) }
     }
 
     /** Claims the next queued message for delivery, unless delivery is paused; it stays journalled until [ack]ed. */
@@ -233,7 +233,7 @@ class RunInbox<T, W>(private val journal: InboxJournal) {
     fun claims(session: SessionId): List<Queued<T>> = read(session) { claimed.toList() }.orEmpty()
 
     /** Forgets claimed message [id]: its run took it, or failed it to its client. */
-    suspend fun ack(session: SessionId, id: String) { change(null, session, create = false) { claimed.removeAll { it.message.id == id } } }
+    suspend fun ack(session: SessionId, id: String, commit: (suspend (suspend () -> Unit) -> Unit)? = null) { change(null, session, create = false, commit = commit) { claimed.removeAll { it.message.id == id } } }
 
     /** Returns claimed message [id] to the front of the queue, e.g. when its harness can't take it yet; [retry] renews its payload. */
     suspend fun unclaim(session: SessionId, id: String, retry: (T) -> T = { it }) {
@@ -242,7 +242,7 @@ class RunInbox<T, W>(private val journal: InboxJournal) {
         }
     }
 
-    suspend fun cancel(session: SessionId, id: String): Boolean = change(null, session, create = false) { queued.removeAll { it.message.id == id } } == true
+    suspend fun cancel(session: SessionId, id: String, commit: (suspend (suspend () -> Unit) -> Unit)? = null): Boolean = change(null, session, create = false, commit = commit) { queued.removeAll { it.message.id == id } } == true
 
     /** Opens steering for the run starting in [session]. */
     suspend fun openSteering(agent: AgentId, session: SessionId) { change(agent, session) { steering = mutableListOf() } }
@@ -298,8 +298,8 @@ class RunInbox<T, W>(private val journal: InboxJournal) {
  * Records in [session]'s log, before its claim is acked, that queued message [id] failed for good: a Notice that
  * survives a restart and a RunError for its client. Throws if the Notice couldn't be saved, so the claim stays.
  */
-internal suspend fun SessionLog.queuedFailed(agent: AgentId, session: SessionId, id: String, reason: String, published: Boolean = false) {
-    append(agent, session, SessionEntry.Notice("queued-failed:$id", "queued_message_failed", "A queued message couldn't be delivered: $reason"))
+internal suspend fun SessionLog.queuedFailed(agent: AgentId, session: SessionId, id: String, reason: String, published: Boolean = false, commit: (suspend (suspend () -> Unit) -> Unit)? = null) {
+    appendCommitted(agent, session, listOf(SessionEntry.Notice("queued-failed:$id", "queued_message_failed", "A queued message couldn't be delivered: $reason")), commit ?: { it() })
     if (!published) publish(agent, session, AgentEvent.RunError(RunId(id), reason))
 }
 

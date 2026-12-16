@@ -25,6 +25,9 @@ import kinuvo.sources.system
 import kinuvo.testing.RealTime
 import kinuvo.testing.server.TestServer
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.serialization.json.JsonElement
 import java.util.concurrent.atomic.AtomicBoolean
@@ -58,6 +61,46 @@ val GatewayRemoteTest by testSuite(testConfig = TestConfig.testScope(false)) {
             }
             assertEquals(WireErrorCode.Unauthenticated, ProtocolJson.decodeFromString(WireError.serializer(), stream.next(StreamEvents.Closed).data).code)
             within { stream.job.join() }
+        }
+    }
+
+    test("a dropped remote send response and concurrent retries retain one queued admission") {
+        val hold = CompletableDeferred<Unit>()
+        val admitted = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val first = AtomicBoolean(true)
+        gateway(start = { TestServer.start(script = { on("hold") { reply("done", after = hold) }; on("later") { reply("done") } }) },
+            runtime = { original -> object : OperationRuntime by original {
+                override suspend fun invoke(operation: String, params: JsonElement, credential: Credential, stream: String?, request: String?): Outcome<JsonElement> {
+                    val result = original.invoke(operation, params, credential, stream, request)
+                    if (operation == ExecutionOperations.RemoteSend.name &&
+                        ProtocolJson.decodeFromJsonElement(SendParams.serializer(), params).submissionId == "dropped" && first.compareAndSet(true, false)) {
+                        admitted.complete(Unit)
+                        release.await()
+                    }
+                    return result
+                }
+            } }) {
+            try {
+                val token = server.runtime.remoteLinks.grant(ExposureGrant("friend", setOf(Default)))
+                val remote = transport(token)
+                val session = remote.call(ExecutionOperations.RemoteCreate, AgentRef(Default)).id
+                remote.call(ExecutionOperations.RemoteSend, SendParams(Default, session, "hold", submissionId = "active"))
+                val input = SendParams(Default, session, "later", submissionId = "dropped")
+                val dropped = scope.async { remote.call(ExecutionOperations.RemoteSend, input) }
+                within { admitted.await() }
+                dropped.cancelAndJoin()
+                release.complete(Unit)
+                val retries = coroutineScope { List(8) { async { remote.call(ExecutionOperations.RemoteSend, input) } }.awaitAll() }
+                assertEquals(1, retries.distinct().size)
+                assertTrue(retries.first().queued)
+                val view = RawStream(scope, http, url, token, emptyList(), views = remoteView(session))
+                view.opened()
+                val snapshot = ProtocolJson.decodeFromJsonElement(SessionSnapshot.serializer(), ProtocolJson.decodeFromString(ViewEvent.serializer(), view.next(StreamEvents.Snapshot).data).payload)
+                assertEquals(listOf("dropped"), snapshot.state.queued.map { it.id })
+                view.job.cancelAndJoin()
+                assertCode(WireErrorCode.Conflict) { remote.call(ExecutionOperations.RemoteSend, input.copy(text = "changed")) }
+            } finally { release.complete(Unit); hold.complete(Unit) }
         }
     }
 

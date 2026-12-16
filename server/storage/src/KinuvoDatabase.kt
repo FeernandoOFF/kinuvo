@@ -80,8 +80,8 @@ private fun RoomDatabase.Builder<KinuvoRoomDatabase>.configure(queryContext: Cor
 internal expect fun roomBuilder(file: String?): RoomDatabase.Builder<KinuvoRoomDatabase>
 
 @Database(
-    entities = [SessionLogRow::class, SessionSummaryRow::class, ImportReceiptRow::class, InboxRecordRow::class, ExecutionBindingEntity::class, UserRow::class, DeviceRow::class, TokenRow::class, SubmissionReceiptRow::class, ExecutionGrantRow::class, ExecutionGrantSessionRow::class], version = 7,
-    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5), AutoMigration(from = 6, to = 7)],
+    entities = [SessionLogRow::class, SessionSummaryRow::class, ImportReceiptRow::class, InboxRecordRow::class, ExecutionBindingEntity::class, UserRow::class, DeviceRow::class, TokenRow::class, SubmissionReceiptRow::class, ExecutionGrantRow::class, ExecutionGrantSessionRow::class], version = 8,
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5), AutoMigration(from = 6, to = 7), AutoMigration(from = 7, to = 8)],
 )
 @ConstructedBy(KinuvoRoomDatabaseConstructor::class)
 internal abstract class KinuvoRoomDatabase : RoomDatabase() {

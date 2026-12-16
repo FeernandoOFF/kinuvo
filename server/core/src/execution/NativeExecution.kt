@@ -15,6 +15,8 @@ import kinuvo.harness.ToolReports
 import kinuvo.server.AgentRuntime
 import kinuvo.server.Runs
 import kinuvo.server.SubAgentWake
+import kinuvo.server.storage.SubmissionConsumption
+import kinuvo.server.storage.SubmissionOutcome
 import kinuvo.protocol.approval.*
 import kinuvo.protocol.capability.*
 import kinuvo.protocol.execution.*
@@ -31,7 +33,6 @@ import kotlin.concurrent.Volatile
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.currentCoroutineContext
 import kotlin.coroutines.AbstractCoroutineContextElement
@@ -81,7 +82,15 @@ class NativeExecution(
         when {
             admitted(harness.store.entries(agent, session), id) -> inbox.ack(session, id)
             stopped -> inbox.unclaim(session, id) { it.retried() }
-            else -> { harness.log.queuedFailed(agent, session, id, error ?: "Its run ended before taking it", published = error != null); inbox.ack(session, id) }
+            else -> fail(agent, session, id, error ?: "Its run ended before taking it", published = error != null)
+        }
+    }
+
+    private suspend fun fail(agent: AgentId, session: SessionId, id: String, reason: String, published: Boolean = false) {
+        harness.log.queuedFailed(agent, session, id, reason, published) { write ->
+            inbox.ack(session, id) { ack ->
+                receipts.settle(harness.database, session, id, SubmissionConsumption(null, null, SubmissionOutcome.Failed, reason)) { write(); ack() }
+            }
         }
     }
 
@@ -96,7 +105,9 @@ class NativeExecution(
 
     suspend fun cancelQueued(p: CancelQueuedParams) = delivering {
         require(owner(p.sessionId) == p.agentId) { "Session does not belong to this Agent" }
-        if (inbox.cancel(p.sessionId, p.id)) {
+        if (inbox.cancel(p.sessionId, p.id) { write ->
+            receipts.settle(harness.database, p.sessionId, p.id, SubmissionConsumption(null, null, SubmissionOutcome.Cancelled), write)
+        }) {
             blocked -= p.sessionId
             pump(p.sessionId)
         }
@@ -205,8 +216,7 @@ class NativeExecution(
                         catch (_: Runs.StoppedBeforeStart) { return@withLock false }
                         catch (e: Exception) {
                             if (inbox.claims(session).any { it.message.id == id }) {
-                                harness.log.queuedFailed(agent, session, id, e.message ?: "Queued message failed")
-                                inbox.ack(session, id)
+                                fail(agent, session, id, e.message ?: "Queued message failed")
                             }
                         }
                         true
@@ -252,6 +262,7 @@ class NativeExecution(
         if (runs.isActive(p.session)) throw Runs.Busy()
         inbox.openSteering(p.agent.id, p.session)
         var startingWake = wake
+        val claim = inbox.claims(p.session).firstOrNull { it.message.id == p.message.id }
         try {
             return withContext(Delivering) { runs.start(p.agent, p.session, p.input.copy(steering = {
                 deliveryLock.withLock {
@@ -265,7 +276,12 @@ class NativeExecution(
                         inbox.takeWake(p.session)?.also { inbox.settleWake(p.session) }?.take?.invoke()?.let { add(it.report) }
                     }
                 }
-            }), kind = p.kind, commit = commit, reserved = {
+            }), kind = p.kind, commit = { write ->
+                if (claim == null) commit(write) else inbox.ack(p.session, p.message.id) { ack ->
+                    val run = requireNotNull(p.input.runId).value
+                    receipts.settle(harness.database, p.session, p.message.id, SubmissionConsumption(run, run, SubmissionOutcome.Consumed)) { write(); ack() }
+                }
+            }, reserved = {
                 wake?.let { harness.log.appendAll(p.agent.id, p.session, listOf(it.saved)) }
             }, onEvent = p.onEvent, onDone = { stopped ->
                 val reported = if (inbox.owed(p.session).isEmpty()) emptySet() else reportedChildren(harness.store.entries(p.agent.id, p.session))
@@ -297,13 +313,17 @@ class NativeExecution(
                 ran(p.agent, p.session)
             }, onInterrupted = { runId ->
                 // Shutdown stopped it before its prompt reached the model: its claim is delivered again after a restart.
-                if (inbox.claims(p.session).any { it.message.id == p.message.id }) {
+                if (claim != null) {
                     val entries = harness.store.entries(p.agent.id, p.session)
                     val at = entries.indexOfFirst { it is SessionEntry.RunStarted && it.runId == runId.value }
                     // Only this attempt's admission, logged right after its start; what others wrote meanwhile stays.
                     val admitted = p.input.admission()
                     val positions = if (at < 0) emptySet() else admitted.indices.filter { entries.getOrNull(at + 1 + it)?.withWrittenAt(null) == admitted[it] }.map { at + 1 + it }.toSet()
-                    harness.log.discard(p.agent.id, p.session, positions)
+                    harness.log.discard(p.agent.id, p.session, positions) { discard ->
+                        inbox.requeue(p.agent.id, p.session, listOf(Queued(claim.message, claim.display, p.retried()))) { requeue ->
+                            receipts.settle(harness.database, p.session, p.message.id, null) { discard(); requeue() }
+                        }
+                    }
                 }
             }) }
         } catch (e: Exception) { inbox.closeSteering(p.session); throw e }

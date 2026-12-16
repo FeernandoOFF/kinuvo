@@ -9,6 +9,7 @@ import kinuvo.server.plugin.sha256
 import kinuvo.server.storage.SUBMISSION_RECEIPT_LIMIT
 import kinuvo.server.storage.SUBMISSION_RECEIPT_RETENTION_MILLIS
 import kinuvo.server.storage.SubmissionReceipt
+import kinuvo.server.storage.SubmissionConsumption
 import kinuvo.server.storage.SubmissionReceiptStore
 import kinuvo.server.storage.KinuvoDatabase
 import kotlinx.coroutines.NonCancellable
@@ -68,6 +69,23 @@ internal class SubmissionReceipts(private val store: SubmissionReceiptStore?, pr
         }
         withContext(NonCancellable) {
             if (database != null) database.transaction { commit() } else commit()
+        }
+    }
+
+    internal var settlementWritten: suspend () -> Unit = {}
+
+    suspend fun settle(database: KinuvoDatabase?, session: SessionId, queuedId: String, consumption: SubmissionConsumption?, write: suspend () -> Unit) {
+        withContext(NonCancellable) {
+            suspend fun commit() {
+                write()
+                store?.settle(session.value, queuedId, consumption)
+                settlementWritten()
+            }
+            if (database != null) database.transaction { commit() } else commit()
+            if (store == null) lock.withLock {
+                memory.entries.filter { it.value.sessionId == session.value && it.value.runId == queuedId && it.value.queued }
+                    .forEach { it.setValue(it.value.copy(consumption = consumption)) }
+            }
         }
     }
 

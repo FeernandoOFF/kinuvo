@@ -256,14 +256,14 @@ class SessionLog(
     }
 
     /** Discards only the entries at [positions], e.g. an admission that shutdown cut short; every other entry stays. */
-    suspend fun discard(agentId: AgentId, sessionId: SessionId, positions: Set<Int>) = lock.withLock {
+    suspend fun discard(agentId: AgentId, sessionId: SessionId, positions: Set<Int>, commit: suspend (suspend () -> Unit) -> Unit = { it() }) = lock.withLock {
         val entries = store.entries(agentId, sessionId)
         val dropped = positions.filter { it in entries.indices && entries[it] !is SessionEntry.Discarded }.toSet()
-        if (dropped.isNotEmpty()) discarded(agentId, sessionId, dropped)
+        if (dropped.isNotEmpty()) discarded(agentId, sessionId, dropped, commit)
     }
 
-    private suspend fun discarded(agentId: AgentId, sessionId: SessionId, positions: Set<Int>) {
-        store.tombstone(agentId, sessionId, positions, clock())
+    private suspend fun discarded(agentId: AgentId, sessionId: SessionId, positions: Set<Int>, commit: suspend (suspend () -> Unit) -> Unit = { it() }) {
+        commit { store.tombstone(agentId, sessionId, positions, clock()) }
         val history = store.committedEntries(agentId, sessionId)
         counts[sessionId] = history.next
         subscribers[sessionId]?.toList()?.forEach { send(agentId, sessionId, history, null, RESYNC_LIMIT, it) }
