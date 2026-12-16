@@ -333,6 +333,21 @@ val StreamsTest by testSuite(testConfig = TestConfig.testScope(false)) {
         }
     }
 
+    test("a resumed connection never replays frames of a view it dropped", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            val runtime = ScriptedRuntime()
+            val streams = streams(runtime)
+            val first = assertNotNull(streams.attach(credential, views, null))
+            runCurrent()
+            streams.detach(first)
+            runtime.push(2)
+            runCurrent()
+            val resumed = assertNotNull(streams.attach(credential, emptyList(), StreamPosition("stream", 0)))
+            assertTrue(resumed.replay.none { it.view == "v" })
+            assertTrue(resumed.replay.none { it.event == StreamEvents.Snapshot || it.event == StreamEvents.Delta })
+        }
+    }
+
     test("a resumed connection replays only each screen subscription's latest frame", testConfig = TestConfig.testScope(true)) {
         with(testScope) {
             val runtime = ScriptedRuntime()

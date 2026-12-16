@@ -40,7 +40,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 
 /** One event of a stream, at its transport [sequence]. */
-internal class Sent(val sequence: Long, val event: String, val data: String, val supersedes: String? = null) {
+internal class Sent(val sequence: Long, val event: String, val data: String, val supersedes: String? = null, val view: String? = null) {
     val screenBytes = if (supersedes != null) data.encodeToByteArray().size.toLong() else 0L
 }
 
@@ -120,6 +120,9 @@ internal class Stream(val id: String, val credential: Credential, val events: Se
                 detach()
                 throw e
             }
+            // A dropped or replaced view's buffered frames were authorized for its old request; they never replay.
+            val dropped = views.filter { (id, view) -> requests.none { it.id == id && it == view.first } }.keys.toSet()
+            buffer.removeAll { it.view in dropped }
             val replay = if (last != null) buffer.filter { it.sequence > last } else emptyList()
             views.keys.filter { id -> requests.none { it.id == id } }.forEach { views.remove(it)?.second?.cancel(); authorizedViews.remove(it) }
             requests.filter { views[it.id]?.first != it }.forEach { request ->
@@ -218,7 +221,7 @@ internal class Stream(val id: String, val credential: Credential, val events: Se
                             is ViewUpdate.Snapshot -> update.payload
                             is ViewUpdate.Delta -> update.payload
                         }
-                        append(event, ProtocolJson.encodeToString(ViewEvent.serializer(), ViewEvent(request.id, runtime.epoch, update.revision, base, payload)))
+                        append(event, ProtocolJson.encodeToString(ViewEvent.serializer(), ViewEvent(request.id, runtime.epoch, update.revision, base, payload)), view = request.id)
                     }
                 }
             }
@@ -230,11 +233,11 @@ internal class Stream(val id: String, val credential: Credential, val events: Se
     }
 
     private suspend fun failed(request: ViewRequest, error: WireError) =
-        append(StreamEvents.ViewFailed, ProtocolJson.encodeToString(ViewFailed.serializer(), ViewFailed(request.id, error)))
+        append(StreamEvents.ViewFailed, ProtocolJson.encodeToString(ViewFailed.serializer(), ViewFailed(request.id, error)), view = request.id)
 
-    private suspend fun append(event: String, data: String, replays: Boolean = true, supersedes: String? = null) = lock.withLock {
+    private suspend fun append(event: String, data: String, replays: Boolean = true, supersedes: String? = null, view: String? = null) = lock.withLock {
         if (closed) return@withLock
-        val sent = Sent(sequence.value + 1, event, data, supersedes)
+        val sent = Sent(sequence.value + 1, event, data, supersedes, view)
         if (replays) {
             if (supersedes != null) buffer.filter { it.supersedes == supersedes }.forEach {
                 buffer.remove(it)
