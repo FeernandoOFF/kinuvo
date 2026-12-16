@@ -37,6 +37,7 @@ val RemoteReducerTest by testSuite {
         f.entry(SessionEntry.AssistantMessage("hello", "answer")); f.end()
         assertTrue(f.commits.isEmpty()); assertTrue(f.events.isEmpty())
         f.restart(); f.receipt()
+        assertTrue(f.events.none { it is HarnessEvent.Output })
         assertEquals(2, f.commits.flatMap { it.entries }.size)
         assertEquals(1, f.events.filterIsInstance<HarnessEvent.TurnTerminal>().size)
         f.receipt(); f.reset()
@@ -118,7 +119,7 @@ val RemoteReducerTest by testSuite {
     test("source loss and answer races are idempotent") {
         val f = ReducerFixture(); f.admit(); f.receipt()
         val id = InteractionId("question")
-        f.apply(RemoteReducer(f.cursor).answered(id)); f.apply(RemoteReducer(f.cursor).answered(id))
+        repeat(2) { f.apply(RemoteReducer(f.cursor).change(f.source, SessionChange.Item(AgentEvent.InteractionResolved(id)))) }
         assertEquals(1, f.events.filterIsInstance<HarnessEvent.Output>().size)
         repeat(3) { f.apply(RemoteReducer(f.cursor).change(f.source, SessionChange.Item(AgentEvent.ExecutionPhaseChanged(ExecutionPhase.Lost)))) }
         assertEquals(1, f.events.filterIsInstance<HarnessEvent.Lost>().size)

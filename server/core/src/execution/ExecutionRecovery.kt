@@ -37,6 +37,9 @@ data class ExecutionRecovery(
     val remoteCursor: RemoteCursor? = null,
 )
 
+internal val ExecutionRecovery.pendingRemoteRuns: Set<String>
+    get() = remoteCursor?.submissions?.values.orEmpty().filterNot { it.terminal }.map { it.localRunId.value }.toSet()
+
 /** Host-supplied atomic persistence; tests back it with an in-memory database. */
 interface ExecutionRecoveryStore {
     suspend fun load(): List<ExecutionRecovery>

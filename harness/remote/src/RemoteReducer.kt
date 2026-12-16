@@ -2,7 +2,6 @@ package kinuvo.harness.remote
 
 import kinuvo.harness.*
 import kinuvo.protocol.agui.AgUiEvent
-import kinuvo.protocol.approval.InteractionId
 import kinuvo.protocol.execution.ExecutionPhase
 import kinuvo.protocol.execution.RemoteReceipt
 import kinuvo.protocol.session.*
@@ -131,12 +130,7 @@ internal class RemoteReducer(private val cursor: RemoteCursor) {
             // A wire finish can park an interrupted run. Only the durable RunEnded closes the local run.
             else -> null
         }?.takeUnless { output ->
-            val identity = when (output) {
-                is AgentEvent.TextMessageContent -> SessionEntry.AssistantMessage("", output.messageId).identity()
-                is AgentEvent.ThinkingContent -> SessionEntry.Reasoning("", messageId = output.messageId).identity()
-                else -> null
-            }
-            identity != null && cursor.runs.values.any { identity in it.confirmed }
+            output.identity()?.let { identity -> cursor.runs.values.any { identity in it.confirmed } } == true
         }
         return flush(cursor.copy(runs = cursor.runs + (change.runId to run.copy(index = change.index, tools = tools, output = run.output + listOfNotNull(mapped), live = mapped?.let { run.live.on(it) } ?: run.live))))
     }
@@ -154,11 +148,6 @@ internal class RemoteReducer(private val cursor: RemoteCursor) {
         return RemoteTransition(next, events = active?.let { listOf(HarnessEvent.Output(it.localRunId, event)) }.orEmpty())
     }
 
-    fun answered(id: InteractionId): RemoteTransition {
-        if (cursor.lost || id.value in cursor.resolved) return RemoteTransition(cursor)
-        return item(AgentEvent.InteractionResolved(id))
-    }
-
     fun lost(reason: String): RemoteTransition = if (cursor.lost) RemoteTransition(cursor)
         else RemoteTransition(cursor.copy(lost = true), events = listOf(HarnessEvent.Lost(reason)))
 
@@ -174,7 +163,8 @@ internal class RemoteReducer(private val cursor: RemoteCursor) {
             val run = remoteRun?.let { next.runs[it] }
             val entries = runs.values.flatMap { it.entries }.map { mapEntry(it, start.sessionId.value) }
             if (entries.isNotEmpty()) commits += RemoteCommit(state.localRunId, entries)
-            runs.values.flatMap { it.output }.forEach { events += HarnessEvent.Output(state.localRunId, it) }
+            val confirmed = next.runs.values.flatMap { it.confirmed }.toSet()
+            runs.values.flatMap { it.output }.filterNot { it.identity() in confirmed }.forEach { events += HarnessEvent.Output(state.localRunId, it) }
             var outcome = when (receipt.outcome) {
                 "Cancelled" -> RunEndOutcome.Cancelled
                 "Failed" -> RunEndOutcome.Failed(receipt.reason ?: "Remote submission failed")
@@ -212,4 +202,12 @@ private fun mapEntry(entry: SessionEntry, session: String): SessionEntry {
         is SessionEntry.ToolResult -> entry.copy(id = ToolCallId(id(entry.id.value)), attachments = emptyList())
         else -> entry
     }
+}
+
+private fun AgentEvent.identity(): SessionEntryIdentity? = when (this) {
+    is AgentEvent.TextMessageContent -> SessionEntry.AssistantMessage("", messageId).identity()
+    is AgentEvent.ThinkingContent -> SessionEntry.Reasoning("", messageId = messageId).identity()
+    is AgentEvent.ToolCallStart -> SessionEntry.ToolCall(toolCallId, toolCallName, args).identity()
+    is AgentEvent.ToolCallResult -> SessionEntry.ToolResult(toolCallId, "", content, isError).identity()
+    else -> null
 }

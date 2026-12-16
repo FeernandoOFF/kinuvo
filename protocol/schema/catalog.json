@@ -1965,6 +1965,45 @@
       "sensitive": true
     },
     {
+      "name": "execution.remote.receipt",
+      "kind": "Query",
+      "capabilities": [
+        "Link"
+      ],
+      "errors": {
+        "name": "execution",
+        "codes": [
+          "conflict",
+          "forbidden",
+          "invalid_params",
+          "not_found",
+          "unavailable"
+        ]
+      },
+      "since": 9,
+      "payloads": {
+        "type": "unary",
+        "params": {
+          "root": {
+            "type": "ref",
+            "name": "kinuvo.protocol.execution.RemoteReceiptParams"
+          },
+          "definitions": {}
+        },
+        "result": {
+          "root": {
+            "type": "nullable",
+            "of": {
+              "type": "ref",
+              "name": "kinuvo.protocol.execution.RemoteReceipt"
+            }
+          },
+          "definitions": {}
+        }
+      },
+      "sensitive": false
+    },
+    {
       "name": "execution.remote.save",
       "kind": "Command",
       "capabilities": [
@@ -14167,6 +14206,81 @@
             "type": "boolean"
           },
           "optional": true
+        }
+      ]
+    },
+    "kinuvo.protocol.execution.RemoteReceipt": {
+      "type": "object",
+      "fields": [
+        {
+          "name": "runId",
+          "shape": {
+            "type": "string"
+          },
+          "optional": false
+        },
+        {
+          "name": "queued",
+          "shape": {
+            "type": "boolean"
+          },
+          "optional": false
+        },
+        {
+          "name": "consumingRunId",
+          "shape": {
+            "type": "nullable",
+            "of": {
+              "type": "string"
+            }
+          },
+          "optional": true
+        },
+        {
+          "name": "outcome",
+          "shape": {
+            "type": "nullable",
+            "of": {
+              "type": "string"
+            }
+          },
+          "optional": true
+        },
+        {
+          "name": "reason",
+          "shape": {
+            "type": "nullable",
+            "of": {
+              "type": "string"
+            }
+          },
+          "optional": true
+        }
+      ]
+    },
+    "kinuvo.protocol.execution.RemoteReceiptParams": {
+      "type": "object",
+      "fields": [
+        {
+          "name": "agentId",
+          "shape": {
+            "type": "string"
+          },
+          "optional": false
+        },
+        {
+          "name": "sessionId",
+          "shape": {
+            "type": "string"
+          },
+          "optional": false
+        },
+        {
+          "name": "submissionId",
+          "shape": {
+            "type": "string"
+          },
+          "optional": false
         }
       ]
     },

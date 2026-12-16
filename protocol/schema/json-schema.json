@@ -1257,6 +1257,36 @@
         "$ref": "#/$defs/kotlin.Unit"
       }
     },
+    "execution.remote.receipt": {
+      "kind": "Query",
+      "capabilities": [
+        "Link"
+      ],
+      "errors": {
+        "type": "execution",
+        "codes": [
+          "conflict",
+          "forbidden",
+          "invalid_params",
+          "not_found",
+          "unavailable"
+        ]
+      },
+      "since": 9,
+      "params": {
+        "$ref": "#/$defs/kinuvo.protocol.execution.RemoteReceiptParams"
+      },
+      "result": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/kinuvo.protocol.execution.RemoteReceipt"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
     "execution.remote.save": {
       "kind": "Command",
       "capabilities": [
@@ -10315,6 +10345,70 @@
           "type": "boolean"
         }
       }
+    },
+    "kinuvo.protocol.execution.RemoteReceipt": {
+      "type": "object",
+      "properties": {
+        "runId": {
+          "type": "string"
+        },
+        "queued": {
+          "type": "boolean"
+        },
+        "consumingRunId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "outcome": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "runId",
+        "queued"
+      ]
+    },
+    "kinuvo.protocol.execution.RemoteReceiptParams": {
+      "type": "object",
+      "properties": {
+        "agentId": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "submissionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "agentId",
+        "sessionId",
+        "submissionId"
+      ]
     },
     "kinuvo.protocol.execution.RemoteSessionDelta": {
       "type": "object",

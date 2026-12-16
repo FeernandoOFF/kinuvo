@@ -10,6 +10,7 @@ kotlin {
             dependencies {
                 api(projects.server.core)
                 implementation(projects.gateways.http)
+                implementation(projects.client.sdk)
                 implementation(projects.server.rpc)
                 api(projects.harness.builtin)
                 implementation(projects.harness.remote)

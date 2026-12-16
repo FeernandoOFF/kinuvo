@@ -1,0 +1,142 @@
+@file:OptIn(ExperimentalCoroutinesApi::class)
+
+package kinuvo.testing.server
+
+import arrow.core.raise.context.either
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+import de.infix.testBalloon.framework.core.testSuite
+import kinuvo.harness.remote.RemoteExecutionFactory
+import kinuvo.protocol.agent.AgentId
+import kinuvo.protocol.agui.AgUiEvent
+import kinuvo.protocol.execution.*
+import kinuvo.protocol.session.*
+import kinuvo.server.SessionLog
+import kinuvo.server.storage.KinuvoDatabase
+import kinuvo.server.store.AgentFiles
+import kinuvo.server.store.FileStore
+import kinuvo.server.store.RoomSessions
+import kinuvo.server.execution.*
+import kinuvo.server.plugin.Remote
+import kinuvo.testing.fixedSources
+import kinuvo.testing.testClock
+import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.io.files.Path
+import java.nio.file.Files
+import kotlin.coroutines.ContinuationInterceptor
+import kotlin.test.*
+
+private class RecoveringSource : Remote, Remote.Connection {
+    val session = SessionId("source")
+    val updates = Channel<Remote.Update>(Channel.UNLIMITED)
+    val history = mutableListOf<SessionChange.Entry>()
+    var sendGate: CompletableDeferred<Unit>? = null
+    var receiptAvailable = false
+    override val status = Remote.Status.Online
+    override suspend fun connect(linkId: String) = this
+    override suspend fun create(agentId: AgentId) = session
+    override suspend fun poll(call: RemoteExecutionCall): RemoteExecutionResult = error("Unexpected polling")
+    override suspend fun send(params: SendParams): SendResult {
+        sendGate?.await()
+        receiptAvailable = true
+        return SendResult(session, RunId("remote"), params.text)
+    }
+    override suspend fun cancel(params: SessionParams) {}
+    override suspend fun answer(params: RemoteAnswerParams) = true
+    override fun view(params: SubscribeParams) = updates.receiveAsFlow()
+    override suspend fun receipt(params: RemoteReceiptParams) = RemoteReceipt("remote", false).takeIf { receiptAvailable }
+    override suspend fun history(params: HistoryRangeParams): HistoryRangePage {
+        val entries = history.filter { it.seq >= params.after && it.seq < params.cutoff }.take(params.limit)
+        return HistoryRangePage(entries, entries.lastOrNull()?.seq?.plus(1) ?: params.after, params.rewrite)
+    }
+    override suspend fun close() {}
+    fun snapshot() { updates.trySend(Remote.Update.Snapshot(session, SessionSnapshot(history.size, history.size, emptyList()))).getOrThrow() }
+    fun delta(change: SessionChange) {
+        if (change is SessionChange.Entry) history += change
+        updates.trySend(Remote.Update.Delta(session, RemoteSessionDelta(history.size, change))).getOrThrow()
+    }
+}
+
+val RemoteRecoveryTest by testSuite(testConfig = TestConfig.testScope(true)) {
+    for (mode in listOf("crash", "loss", "receipt", "close")) {
+        val beforeReceipt = mode == "receipt"
+        test(when (mode) {
+            "receipt" -> "output committed before receipt leaves no interrupted draft after restart"
+            "close" -> "explicitly closing a pending Remote run seals its output and terminal"
+            else -> "$mode during a Remote run resumes to the source terminal without a local interrupted terminal"
+        }) {
+            with(testScope) {
+                val directory = Files.createTempDirectory("kinuvo-remote-recovery").toFile()
+                val database = KinuvoDatabase.inMemory(requireNotNull(currentCoroutineContext()[ContinuationInterceptor]))
+                val scope = CoroutineScope(backgroundScope.coroutineContext + Job(backgroundScope.coroutineContext[Job]))
+                try {
+                    val files = AgentFiles(Path(directory.path))
+                    val store = FileStore(files, RoomSessions(database, fixedSources()))
+                    val agent = store.agents().single().id
+                    val log = SessionLog(store, clock = testClock)
+                    val recovery = RoomExecutionRecoveryStore(database)
+                    val registry = ExecutionRegistry().apply {
+                        save(HarnessConnection("remote", "Remote", ExecutionConnection.Remote("link")))
+                        register(AgentRegistration(agent, "Agent", "remote", remoteAgentId = "source-agent"))
+                    }
+                    val source = RecoveringSource().apply { if (beforeReceipt) sendGate = CompletableDeferred() }
+                    val first = ExecutionCoordinator(registry, RemoteExecutionFactory(source, viewEnabled = true), scope, log, recovery)
+                    val sent = first.send(SendParams(agent, null, "hello", submissionId = "admission"))
+                    source.snapshot(); runCurrent()
+                    source.delta(SessionChange.Run(AgUiEvent.RunStarted("source", "remote"), "remote", 0))
+                    source.delta(SessionChange.Run(AgUiEvent.TextMessageContent("answer", "hello"), "remote", 1))
+                    if (mode != "close") source.delta(SessionChange.Entry(0, SessionEntry.AssistantMessage("hello", "answer"), "remote"))
+                    runCurrent()
+                    if (mode == "close") {
+                        first.closeExecution(sent.sessionId); runCurrent()
+                        val entries = log.entries(agent, sent.sessionId)
+                        assertTrue(entries.filterIsInstance<SessionEntry.RunEnded>().single().outcome is RunEndOutcome.Failed)
+                        assertEquals("execution_interrupted", entries.filterIsInstance<SessionEntry.Notice>().single().code)
+                        assertTrue(recovery.load().single().closed)
+                        return@with
+                    }
+                    if (mode == "loss") {
+                        source.updates.close(); runCurrent()
+                        assertTrue(recovery.load().single().remoteCursor!!.lost)
+                    }
+                    val terminal = SessionChange.Entry(1, SessionEntry.RunEnded("remote", RunEndOutcome.Completed), "remote")
+                    if (beforeReceipt) {
+                        source.delta(terminal); runCurrent()
+                        assertTrue(log.entries(agent, sent.sessionId).none { it is SessionEntry.AssistantMessage })
+                        source.sendGate!!.complete(Unit); runCurrent()
+                        assertTrue(recovery.load().single().draft.isEmpty())
+                        assertEquals(RunEndOutcome.Completed, log.entries(agent, sent.sessionId).filterIsInstance<SessionEntry.RunEnded>().single().outcome)
+                    } else {
+                        assertTrue(log.entries(agent, sent.sessionId).none { it is SessionEntry.RunEnded })
+                    }
+                    scope.cancel(); runCurrent()
+                    val replacement = RecoveringSource().apply {
+                        history += source.history
+                        if (!beforeReceipt) history += terminal
+                        receiptAvailable = true
+                    }
+                    val restarted = ExecutionCoordinator(registry, RemoteExecutionFactory(replacement, viewEnabled = true), backgroundScope, log, recovery)
+                    restarted.reload()
+                    repeat(2) { restarted.recover() }
+                    log.recoverOrphanedToolCalls(restarted::pendingRemoteRuns, restarted::owns)
+                    if (!beforeReceipt) assertTrue(log.entries(agent, sent.sessionId).none { it is SessionEntry.RunEnded })
+                    assertNull(either { restarted.resume(sent.sessionId) }.leftOrNull())
+                    replacement.snapshot(); runCurrent()
+                    val entries = log.entries(agent, sent.sessionId)
+                    assertEquals("hello", entries.filterIsInstance<SessionEntry.AssistantMessage>().single().text)
+                    val ended = entries.filterIsInstance<SessionEntry.RunEnded>().single()
+                    assertEquals(sent.runId.value, ended.runId)
+                    assertEquals(RunEndOutcome.Completed, ended.outcome)
+                    assertTrue(entries.filterIsInstance<SessionEntry.Notice>().none { it.code in setOf("execution_interrupted", "commit_conflict", "remote_output_unconfirmed") })
+                    assertTrue(recovery.load().single().remoteCursor!!.submissions.getValue("admission").terminal)
+                    assertFalse(recovery.load().single().remoteCursor!!.lost)
+                    assertTrue(recovery.load().single().draft.isEmpty())
+                    restarted.close()
+                } finally { scope.cancel(); database.close(); directory.deleteRecursively() }
+            }
+        }
+    }
+}

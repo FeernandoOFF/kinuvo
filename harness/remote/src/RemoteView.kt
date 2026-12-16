@@ -33,7 +33,7 @@ internal suspend fun openRemoteView(
         val session = saved?.sessionId ?: previous ?: source.create(agent)
         require(previous == null || previous == session) { "Remote Session changed" }
         state.reference(session.value)
-        var cursor = saved ?: RemoteCursor(session)
+        var cursor = saved?.copy(lost = false) ?: RemoteCursor(session)
         val lock = Mutex()
         var lostReported = false
         val sink = state.boundSink()
@@ -153,9 +153,7 @@ internal suspend fun openRemoteView(
             override suspend fun submit(input: ExecutionInput, steering: SteeringSource) = prompt(input)
             override suspend fun cancel() { source.cancel(SessionParams(agent, session)) }
             override suspend fun respond(requestId: InteractionId, answer: InteractionAnswer): Boolean {
-                val accepted = source.answer(RemoteAnswerParams(agent, RespondParams(session, requestId, answer)))
-                if (accepted) lock.withLock { apply(RemoteReducer(cursor).answered(requestId)) }
-                return accepted
+                return source.answer(RemoteAnswerParams(agent, RespondParams(session, requestId, answer)))
             }
             override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) { respond(requestId, answer) }
             override suspend fun close() { try { watching.cancelAndJoin() } finally { source.close(); lane.close() } }

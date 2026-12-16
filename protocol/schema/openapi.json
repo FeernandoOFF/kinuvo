@@ -4182,6 +4182,92 @@
         }
       }
     },
+    "/operations/execution.remote.receipt": {
+      "post": {
+        "operationId": "execution.remote.receipt",
+        "tags": [
+          "execution"
+        ],
+        "summary": "Query execution.remote.receipt",
+        "security": [
+          {
+            "bearer": [
+              "Link"
+            ]
+          }
+        ],
+        "x-kinuvo-kind": "Query",
+        "x-kinuvo-since": 9,
+        "x-kinuvo-error-codes": [
+          "conflict",
+          "forbidden",
+          "invalid_params",
+          "not_found",
+          "unavailable"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/kinuvo.protocol.execution.RemoteReceiptParams"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/kinuvo.protocol.execution.RemoteReceipt"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A WireError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/kinuvo.protocol.WireError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/operations/execution.remote.save": {
       "post": {
         "operationId": "execution.remote.save",
@@ -20474,6 +20560,70 @@
             "type": "boolean"
           }
         }
+      },
+      "kinuvo.protocol.execution.RemoteReceipt": {
+        "type": "object",
+        "properties": {
+          "runId": {
+            "type": "string"
+          },
+          "queued": {
+            "type": "boolean"
+          },
+          "consumingRunId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "runId",
+          "queued"
+        ]
+      },
+      "kinuvo.protocol.execution.RemoteReceiptParams": {
+        "type": "object",
+        "properties": {
+          "agentId": {
+            "type": "string"
+          },
+          "sessionId": {
+            "type": "string"
+          },
+          "submissionId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "agentId",
+          "sessionId",
+          "submissionId"
+        ]
       },
       "kinuvo.protocol.execution.RemoteSessionDelta": {
         "type": "object",

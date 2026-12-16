@@ -99,7 +99,8 @@ class ExecutionCoordinator(
                             completion is AgentEvent.RunError -> RunEndOutcome.Failed(completion.message)
                             else -> RunEndOutcome.Completed
                         }
-                        log.appendAll(agent, id, listOf(SessionEntry.RunEnded(runId, outcome, nativeRef = nativeRef())))
+                        if (runId !in pendingRemoteRuns(id))
+                            log.appendAll(agent, id, listOf(SessionEntry.RunEnded(runId, outcome, nativeRef = nativeRef())))
                     }.onFailure { logger.warn { "run.end.unsaved session=${id.value} run=$runId: ${it.message}" } } }
                 }
                 if (rejected && !cancelled && !lost) return@launch
@@ -142,12 +143,12 @@ class ExecutionCoordinator(
                         log.appendAll(r.agentId, r.sessionId, listOf(SessionEntry.Notice("conflict:${r.generation}", "commit_conflict", "Execution output conflicts with saved history.", r.checkpoint)))
                     }
                     r = r.copy(checkpoint = emptyList(), draft = emptyList())
-                } else if (r.draft.isNotEmpty()) {
+                } else if (r.draft.isNotEmpty() && r.pendingRemoteRuns.isEmpty()) {
                     log.appendAll(r.agentId, r.sessionId, listOf(SessionEntry.Notice("interrupted:${r.generation}", "execution_interrupted", "Execution ended before this output could be confirmed.", r.draft)))
                     r = r.copy(draft = emptyList())
                 }
                 // External Agents' Sessions aren't among the Store's Agents, so their runs are sealed here.
-                log.endInterruptedRuns(r.agentId, r.sessionId)
+                log.endInterruptedRuns(r.agentId, r.sessionId, excludeRuns = r.pendingRemoteRuns)
                 save(r.copy(lost = true))
                 log.publish(r.agentId, r.sessionId, AgentEvent.ExecutionPhaseChanged(ExecutionPhase.Lost))
             } catch (e: CancellationException) { throw e }
@@ -183,6 +184,7 @@ class ExecutionCoordinator(
         states.entries.firstOrNull { it.value === state }?.let { records.getValue(it.key).agentId }?.value
             ?: error("Stale execution generation")
     }
+    suspend fun pendingRemoteRuns(id: SessionId) = lock.withLock { records[id]?.pendingRemoteRuns.orEmpty() }
     suspend fun owns(id: SessionId) = lock.withLock { id in records }
     suspend fun sessionAgent(id: SessionId) = lock.withLock { records.getValue(id).agentId }
     suspend fun inUse(connectionId: String) = lock.withLock { records.values.any { it.connection.id == connectionId && (it.sessionId in live || it.sessionId in opening) } }
@@ -256,7 +258,7 @@ class ExecutionCoordinator(
         if (old.externalSessionId == null) mutate(id) { it.copy(handoff = it.handoff ?: "native_session_missing") }
         check(old.connection == registry.configured(old.agentId) && old.registration == registry.registration(old.agentId)) { "Execution configuration changed" }
         discard(id)
-        sealInterrupted(id)
+        if (old.pendingRemoteRuns.isEmpty()) sealInterrupted(id)
         log.appendAll(old.agentId, id, listOf(SessionEntry.Notice("gap:${Uuid.random()}", "history_gap", "The harness may restore context, but output produced while disconnected is unavailable.")))
         open(record(id).copy(generation = Uuid.random().toString(), lost = false, failure = null))
         snapshot(id)
@@ -566,7 +568,14 @@ class ExecutionCoordinator(
 
     /** Applies a harness option to [id]'s open harness session; false when none is open or it can't take options. */
     suspend fun setOption(id: SessionId, optionId: String, value: String): Boolean = lock.withLock { live[id] }?.setOption(optionId, value) ?: false
-    suspend fun closeExecution(id: SessionId) = admission(id).withLock { discard(id); sealInterrupted(id); mutate(id) { it.copy(closed = true, lost = true) }; readinessChanged() }
+    suspend fun closeExecution(id: SessionId) = admission(id).withLock {
+        discard(id)
+        sealInterrupted(id)
+        val r = record(id)
+        log.endInterruptedRuns(r.agentId, id)
+        mutate(id) { it.copy(closed = true, lost = true) }
+        readinessChanged()
+    }
     private suspend fun sealInterrupted(id: SessionId) {
         val r = record(id)
         if (r.draft.isNotEmpty()) {
@@ -591,7 +600,7 @@ class ExecutionCoordinator(
             turn.runId?.takeIf { !turn.sealed }?.also { turn.sealed = true } to !turn.published.also { turn.published = true }
         }
         val agent = if (owns(id)) record(id).agentId else null
-        if (runId != null && agent != null) runCatching { log.endInterruptedRuns(agent, id, runId = runId, nativeRef = turn.nativeRef()) }
+        if (runId != null && agent != null) runCatching { log.endInterruptedRuns(agent, id, runId = runId, nativeRef = turn.nativeRef(), excludeRuns = pendingRemoteRuns(id)) }
             .onFailure { logger.warn { "run.end.unsaved session=${id.value} run=$runId: ${it.message}" } }
         // A finish that claimed publishing is past its observers and only publishes then releases, so wait for it rather than
         // let a replacement start before its terminal lands. Otherwise this Lost is the turn's last word.

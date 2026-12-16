@@ -219,6 +219,66 @@ val RemoteViewTest by testSuite(testConfig = TestConfig.testScope(true)) {
             } finally { resumed.close() }
         }
     }
+    test("a lost binding can be replaced without clearing history fences or submission identity") {
+        with(testScope) {
+            val source = ViewSource()
+            val first = ViewReceiver(backgroundScope)
+            val session = first.open(source, true)
+            source.snapshot(); runCurrent()
+            session.submit(first.input, SteeringSource.None)
+            source.delta(SessionChange.Entry(0, SessionEntry.AssistantMessage("hello", "answer"), "remote"))
+            source.updates.close(); runCurrent()
+            assertTrue(first.store.cursor!!.lost)
+            assertEquals(1, first.events.count { it is HarnessEvent.Lost })
+            session.close()
+            val replacement = ViewSource().apply { history += source.history; receiptAvailable = true }
+            val second = ViewReceiver(backgroundScope, first.store)
+            val resumed = second.open(replacement, true)
+            try {
+                replacement.snapshot()
+                replacement.delta(SessionChange.Entry(1, SessionEntry.RunEnded("remote", RunEndOutcome.Completed), "remote"))
+                runCurrent()
+                assertFalse(second.store.cursor!!.lost)
+                assertEquals(2, second.store.cursor!!.position)
+                assertEquals(1, second.store.entries.filterIsInstance<SessionEntry.AssistantMessage>().size)
+                assertEquals(RunId("local-run"), second.events.filterIsInstance<HarnessEvent.TurnTerminal>().single().runId)
+                assertTrue(replacement.ranges.all { it.after >= 1 })
+                resumed.submit(second.input.copy(runId = RunId("next"), submissionId = "next"), SteeringSource.None)
+                replacement.updates.trySend(Remote.Update.Snapshot(replacement.session, SessionSnapshot(0, 0, emptyList())))
+                runCurrent()
+                assertTrue(second.store.cursor!!.lost)
+            } finally { resumed.close() }
+        }
+    }
+    test("an accepted staged answer stays pending when a later snapshot unstages it") {
+        with(testScope) {
+            val source = ViewSource()
+            val receiving = ViewReceiver(backgroundScope)
+            val session = receiving.open(source, true)
+            try {
+                source.snapshot(); runCurrent()
+                session.submit(receiving.input, SteeringSource.None)
+                val question = PendingInteraction.Unsupported(InteractionId("q"), "answer")
+                source.snapshot(state = LiveState(pending = listOf(question)))
+                runCurrent()
+                assertTrue(session.respond(question.id, InteractionAnswer.Questions()) == true)
+                source.snapshot(state = LiveState(pending = listOf(question), staged = setOf(question.id)))
+                runCurrent()
+                assertEquals(setOf(question.id), receiving.store.cursor!!.interactions.staged)
+                assertTrue(receiving.store.cursor!!.resolved.isEmpty())
+                source.snapshot(state = LiveState(pending = listOf(question)))
+                runCurrent()
+                assertEquals(listOf(question), receiving.state.snapshot().pending)
+                assertEquals(listOf(question), receiving.store.cursor!!.interactions.pending)
+                assertTrue(receiving.store.cursor!!.interactions.staged.isEmpty())
+                assertTrue(receiving.output.none { it is AgentEvent.InteractionResolved })
+                source.delta(SessionChange.Item(AgentEvent.InteractionResolved(question.id)))
+                runCurrent()
+                assertTrue(receiving.state.snapshot().pending.isEmpty())
+                assertEquals(setOf("q"), receiving.store.cursor!!.resolved)
+            } finally { session.close() }
+        }
+    }
     test("a definite rejection ends once and permits another submission") {
         with(testScope) {
             val source = ViewSource().apply { rejection = RemoteFailure(WireErrorCode.Conflict, "refused") }
