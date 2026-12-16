@@ -15,6 +15,6 @@ interface ModelSource : ModelPolicy {
     /** The models this source runs, as its provider lists them. */
     suspend fun models(): List<ModelInfo>
 
-    /** The same model as a [ModelClient]; the graph strategies still run on [model]. */
+    /** The same model as a [ModelClient], adapted through [KoogModelClient] by default. */
     fun client(config: AgentConfig, info: ModelInfo?): ModelClient = KoogModelClient(model(config, info), ::models)
 }

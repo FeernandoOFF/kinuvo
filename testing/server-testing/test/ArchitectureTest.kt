@@ -106,6 +106,19 @@ val ArchitectureTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 }
             }
         }
+
+        test("only the Koog adapter and provider modules import Koog's graph, strategy or feature types") {
+            with(it) {
+                val forbidden = listOf("ai.koog.agents.core.agent", "ai.koog.agents.core.dsl", "ai.koog.agents.features")
+                val adapter = File(root, "harness/builtin/src/KoogModelClient.kt").absolutePath
+                val files = listOf("apps", "client", "gateways", "harness", "libs", "plugins", "protocol", "server", "testing")
+                    .flatMap(::sources).filterNot { it.path == adapter }
+                assertTrue(files.isNotEmpty())
+                for (file in files) {
+                    assertTrue(file.imports.none { imp -> forbidden.any { imp.name.startsWith(it) } }, file.path)
+                }
+            }
+        }
     }
 }
 
