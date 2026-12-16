@@ -10,7 +10,7 @@ import kinuvo.protocol.approval.Risk
 class ShellCommand private constructor(val text: String, val parts: List<Part>, val unparseable: String?) {
     /**
      * One simple command: its [words] without leading `VAR=` [assignments], and where it redirects output to.
-     * [expanded] when a word holds a variable or brace expansion other than `$HOME`, which is read as `~`.
+     * [expanded] when any word cannot be resolved to a literal without executing the shell.
      */
     data class Part(
         val words: List<String>,
@@ -41,9 +41,10 @@ class ShellCommand private constructor(val text: String, val parts: List<Part>, 
         val re = globRegex(glob)
         if (re.matches(text.trim())) return true
         if (unparseable != null) return Regex("""(^|[\s;&|(`{])""" + re.pattern).containsMatchIn(text)
+        val normalized = globRegex(ShellRisk.normalize(glob.trim().split(' ', limit = 2)).joinToString(" "))
         return parts.any { p ->
-            val unwrapped = ShellRisk.unwrap(p.words)
-            listOfNotNull(p.words, unwrapped, unwrapped?.let(ShellRisk::canonical)).any { re.matches(it.joinToString(" ")) }
+            (listOf(p.words) + ShellRisk.commands(p.words).flatMap { listOfNotNull(it, ShellRisk.canonical(it)) })
+                .any { words -> words.joinToString(" ").let { re.matches(it) || normalized.matches(it) } }
         }
     }
 
@@ -66,19 +67,18 @@ class ShellCommand private constructor(val text: String, val parts: List<Part>, 
 
         /** The words of a saved Trust rule. */
         fun words(rule: String): List<String> =
-            parse(rule).takeIf { it.unparseable == null }?.parts?.singleOrNull()?.words ?: rule.split(' ').filter(String::isNotEmpty)
+            parse(rule).takeIf { it.unparseable == null }?.parts?.singleOrNull()?.words?.let(ShellRisk::normalize) ?: rule.split(' ').filter(String::isNotEmpty)
 
         fun parse(command: String): ShellCommand {
+            if ("\\\n" in command) return ShellCommand(command, emptyList(), "backslash-newline")
             val parts = mutableListOf<Part>()
             var words = mutableListOf<String>()
             var outputs = mutableListOf<String>()
             var inputs = mutableListOf<String>()
-            val expandedWords = mutableSetOf<Int>()
-            var redirectExpanded = false
+            var unresolved = false
             val word = StringBuilder()
             var inWord = false
             var expanded = false
-            var braced = false
             var redirect: String? = null
             var i = 0
             fun fail(why: String) = ShellCommand(command, emptyList(), why)
@@ -86,46 +86,44 @@ class ShellCommand private constructor(val text: String, val parts: List<Part>, 
             fun endWord() {
                 if (!inWord) return
                 val w = word.toString()
-                val exp = expanded || (braced && (',' in w || ".." in w))
+                unresolved = unresolved || expanded
                 when (redirect) {
-                    null -> { if (exp) expandedWords += words.size; words += w }
-                    ">" -> if (!(w.startsWith("&") && w.drop(1).let { it == "-" || it.all(Char::isDigit) })) { outputs += w.removePrefix("&"); redirectExpanded = redirectExpanded || exp }
-                    "<" -> if (!w.startsWith("&")) { inputs += w; redirectExpanded = redirectExpanded || exp }
+                    null -> words += w
+                    ">" -> if (!(w.startsWith("&") && w.drop(1).let { it == "-" || it.all(Char::isDigit) })) outputs += w.removePrefix("&")
+                    "<" -> if (!w.startsWith("&")) inputs += w
                 }
                 redirect = null
                 word.clear()
                 inWord = false
                 expanded = false
-                braced = false
             }
             fun endPart() {
                 endWord()
                 val assignments = words.takeWhile { ASSIGNMENT.matches(it) }
                 val rest = words.drop(assignments.size)
-                if (rest.isNotEmpty() || outputs.isNotEmpty()) {
-                    parts += Part(rest, assignments.isNotEmpty(), outputs, inputs, redirectExpanded || expandedWords.any { it >= assignments.size })
+                if (rest.isNotEmpty() || assignments.isNotEmpty() || outputs.isNotEmpty() || inputs.isNotEmpty()) {
+                    parts += Part(rest, assignments.isNotEmpty(), outputs, inputs, unresolved)
                 }
                 words = mutableListOf(); outputs = mutableListOf(); inputs = mutableListOf()
-                expandedWords.clear(); redirectExpanded = false
+                unresolved = false
             }
             /** Reads the `$` at [at] and returns the index of its last character. */
             fun dollar(at: Int): Int {
                 inWord = true
-                val m = VARIABLE.matchAt(command, at)
-                if (m == null) {
-                    if (command.getOrNull(at + 1) in setOf('\'', '"', '{')) expanded = true
-                    word.append('$')
-                    return at
-                }
-                if ((m.groups[1] ?: m.groups[2])?.value == "HOME") word.append('~') else { word.append(m.value); expanded = true }
-                return at + m.value.length - 1
+                expanded = true
+                val value = VARIABLE.matchAt(command, at)?.value ?: "$"
+                word.append(value)
+                return at + value.length - 1
             }
 
             while (i < command.length) {
                 val c = command[i]
                 val next = command.getOrNull(i + 1)
                 when {
-                    c == '\\' -> { if (next == '\n') i++ else if (next != null) { word.append(next); inWord = true; i++ } }
+                    c == '\\' -> {
+                        if (next == null) return fail("trailing escape")
+                        word.append(next); inWord = true; i++
+                    }
                     c == '\'' -> {
                         val end = command.indexOf('\'', i + 1).takeIf { it >= 0 } ?: return fail("unclosed quote")
                         word.append(command, i + 1, end); inWord = true; i = end
@@ -152,6 +150,7 @@ class ShellCommand private constructor(val text: String, val parts: List<Part>, 
                     c == '#' && !inWord -> while (i + 1 < command.length && command[i + 1] != '\n') i++
                     c == '$' -> i = dollar(i)
                     c == '>' || c == '<' || (c == '&' && next == '>') -> {
+                        if (redirect != null && !inWord) return fail("redirect without a target")
                         if (inWord && word.all { it.isDigit() }) { word.clear(); inWord = false } else endWord()
                         if (c == '&') i++
                         redirect = if (c == '<' && command.getOrNull(i + 1) != '>') "<" else ">"
@@ -159,11 +158,16 @@ class ShellCommand private constructor(val text: String, val parts: List<Part>, 
                         if (command.getOrNull(i + 1) == '&') { word.append('&'); inWord = true; i++ }
                     }
                     c == ';' || c == '\n' || c == '|' || c == '&' -> {
+                        if (redirect != null && !inWord) return fail("redirect without a target")
                         endPart()
                         if ((c == '|' || c == '&') && (next == c || (c == '|' && next == '&'))) i++
                     }
-                    c.isWhitespace() -> endWord()
-                    else -> { if (c == '{') braced = true; word.append(c); inWord = true }
+                    c == ' ' || c == '\t' -> endWord()
+                    c.isISOControl() -> return fail("control character")
+                    else -> {
+                        if (c in "*?[{}" || (c == '~' && (!inWord || word.lastOrNull() in setOf('=', ':')))) expanded = true
+                        word.append(c); inWord = true
+                    }
                 }
                 i++
             }
@@ -174,7 +178,7 @@ class ShellCommand private constructor(val text: String, val parts: List<Part>, 
             return ShellCommand(command, parts, null)
         }
 
-        private val ASSIGNMENT = Regex("[A-Za-z_][A-Za-z0-9_]*=.*")
+        private val ASSIGNMENT = Regex("[A-Za-z_][A-Za-z0-9_]*\\+?=.*", RegexOption.DOT_MATCHES_ALL)
         private val VARIABLE = Regex("""\$(?:([A-Za-z_][A-Za-z0-9_]*)|\{([^}]*)\}|[0-9@*#?$!-])""")
         internal val EVAL = setOf("eval", "source", ".")
         private val KEYWORDS = setOf("if", "then", "else", "elif", "fi", "for", "while", "until", "do", "done", "case", "esac", "select", "function", "coproc", "[[")
@@ -184,30 +188,29 @@ class ShellCommand private constructor(val text: String, val parts: List<Part>, 
 /** Deterministic risk of one simple command: read-only programs with known flags are Low, destructive ones High. */
 internal object ShellRisk {
     fun classify(part: ShellCommand.Part, roots: List<String>): Action {
-        val words = unwrap(part.words) ?: return Action(Risk.High, part.words, "Wrapper options can't be checked", trustable = false)
+        fun unchecked(reason: String) = Action(Risk.High, normalize(part.words), reason, trustable = false)
+        if (part.expanded || part.assignments) return unchecked("Words or environment can't be fully resolved")
+        val words = unwrap(part.words) ?: return unchecked("Wrapper options can't be checked")
         val program = words.firstOrNull() ?: return Action(Risk.Medium, part.words, "Only redirects output", trustable = false)
         val name = program(program)
         fun untrusted(reason: String) = Action(Risk.High, words, reason, trustable = false)
+        if (name.isEmpty()) return untrusted("No literal program")
         if (name in OTHER_SHELLS) return untrusted("$name runs commands that can't be checked")
-        if (part.expanded) return untrusted("Uses variables or expansions, which can't be checked")
-        if (name in ShellCommand.EVAL) return untrusted("$name runs code it builds")
+        execution(words, name)?.let { return untrusted(it) }
         if (name == "git" && gitSubcommand(words) == null) return untrusted("git's global options can change execution or can't be checked")
         if (name in SHELLS || name in INTERPRETERS) inline(words, name)?.let { return untrusted(it) }
-        if (name in AWK && words.drop(1).any { "system" in it || "getline" in it || '|' in it }) return untrusted("awk runs commands")
 
-        val assigned = part.assignments || (program(part.words.first()) == "env" && part.words.size > 1)
+        val wrapped = commands(part.words).dropLast(1).any { program(it.first()) in setOf("env", "nohup") }
         val writes = part.outputs.any { it != "/dev/null" }
         val outside = (words.drop(1) + part.inputs).any { outside(it, roots) }
-        val floor = if (assigned || writes || outside) Risk.Medium else Risk.Low
+        val floor = if (wrapped || writes || outside) Risk.Medium else Risk.Low
         high(words, name)?.let { return Action(Risk.High, words, it, exact = true, floor = floor) }
-        val xargs = part.words.take(part.words.size - words.size).any { program(it) == "xargs" }
         val low = '/' !in program && low(words, name)
-        val risk = if (low && !xargs) floor else Risk.Medium
+        val risk = if (low) floor else Risk.Medium
         val reason = when {
             risk == Risk.Low -> null
             !low -> if (name in KNOWN_CHANGES) "$name can change things" else "$name isn't known to be read-only"
-            xargs -> "xargs passes it unknown arguments"
-            assigned -> "Sets environment variables"
+            wrapped -> "Runs through a command wrapper"
             writes -> "Writes to ${part.outputs.first { it != "/dev/null" }}"
             else -> "Reads outside the workspace"
         }
@@ -224,8 +227,23 @@ internal object ShellRisk {
         return if (sub != null && keyed) listOf(program, sub) else listOf(program)
     }
 
-    /** [program]'s name in lower case, without its folder or `.exe`, and a versioned interpreter such as `python3.12` by its family. */
-    fun program(program: String): String = program.substringAfterLast('/').substringAfterLast('\\').lowercase().removeSuffix(".exe").let { name ->
+    fun path(value: String): String {
+        val segments = mutableListOf<String>()
+        for (segment in value.replace('\\', '/').split('/')) when (segment) {
+            "", "." -> Unit
+            ".." -> if (segments.isNotEmpty() && segments.last() != "..") segments.removeAt(segments.lastIndex)
+                else if (!value.startsWith('/')) segments += segment
+            else -> segments += segment
+        }
+        val prefix = if (value.startsWith('/')) "/" else if (value.startsWith("./")) "./" else ""
+        return (prefix + segments.joinToString("/")).ifEmpty { if (value.isEmpty()) "" else "." }
+    }
+
+    fun normalize(words: List<String>): List<String> = words.firstOrNull()?.let { first ->
+        listOf(path(first).lowercase()) + words.drop(1)
+    }.orEmpty()
+
+    fun program(value: String): String = path(value).substringAfterLast('/').lowercase().removeSuffix(".exe").let { name ->
         VERSIONED.matchEntire(name)?.groupValues?.get(1) ?: name
     }
 
@@ -246,42 +264,60 @@ internal object ShellRisk {
         return if (i < words.size) listOf("git") + words.drop(i) else null
     }
 
-    /** Drops wrappers that run the rest, e.g. `time make`, `timeout 5 ls` or `env X=1 make`; null when one hides it. */
-    fun unwrap(words: List<String>): List<String>? {
-        val rest = words.drop(1)
-        return when (words.firstOrNull()?.let(::program)) {
-            "time" -> {
-                val command = rest.dropWhile { it in setOf("-p", "--portability", "-v", "--verbose", "--quiet") }
-                when {
-                    command.firstOrNull() == "--" -> unwrap(command.drop(1))
-                    command.firstOrNull()?.startsWith("-") == true -> null
-                    else -> unwrap(command)
-                }
-            }
-            "nohup", "builtin", "!" -> unwrap(options(rest, emptySet()))
-            "nice" -> unwrap(options(rest, setOf("-n", "--adjustment")))
-            "exec" -> unwrap(options(rest, setOf("-a")))
-            "timeout" -> unwrap(options(rest, setOf("-s", "--signal", "-k", "--kill-after")).drop(1))
-            "env" -> when {
-                rest.isEmpty() -> words
-                rest.takeWhile { it.startsWith("-") }.any { it.startsWith("--split") || (!it.startsWith("--") && 'S' in it) } -> null
-                else -> unwrap(options(rest, setOf("-u", "--unset", "-C", "--chdir")).dropWhile { '=' in it }.ifEmpty { listOf("env") })
-            }
-            "command" -> if (rest.firstOrNull() == "-v" || rest.firstOrNull() == "-V") listOf("which") + rest.drop(1) else unwrap(options(rest, emptySet()))
-            "xargs" -> options(rest, XARGS_VALUES).let { if (it.isEmpty()) listOf("echo") else unwrap(it) }
-            else -> words
+    /** Every exactly extracted command, including intermediate wrappers. */
+    fun commands(words: List<String>): List<List<String>> = buildList {
+        var current = normalize(words)
+        while (current.isNotEmpty()) {
+            add(current)
+            if (!wrapper(current)) break
+            current = normalize(wrapped(current) ?: break)
         }
     }
 
-    /** [args] after the leading options, skipping the values of those in [withValue]. */
-    private fun options(args: List<String>, withValue: Set<String>): List<String> {
+    fun unwrap(words: List<String>): List<String>? = commands(words).lastOrNull()?.takeUnless(::wrapper)
+
+    private fun wrapper(words: List<String>) = program(words.first()) in WRAPPERS &&
+        !(program(words.first()) == "env" && words.size == 1)
+
+    private fun wrapped(words: List<String>): List<String>? {
+        val name = program(words.first())
+        val args = words.drop(1)
+        if (name == "command" && args.firstOrNull() in setOf("-v", "-V")) return listOf("which") + args.drop(1)
         var i = 0
-        while (i < args.size && args[i].startsWith("-") && args[i] != "-") {
-            if (args[i] == "--") return args.drop(i + 1)
-            if (args[i] in withValue) i++
-            i++
+        while (i < args.size && args[i].startsWith("-")) {
+            val option = args[i++]
+            if (option == "--") break
+            when {
+                name == "time" && option in setOf("-p", "--portability", "-v", "--verbose", "--quiet") -> Unit
+                name == "command" && option == "-p" -> Unit
+                name == "nice" && option in setOf("-n", "--adjustment") -> {
+                    if (args.getOrNull(i++)?.toIntOrNull() == null) return null
+                }
+                name == "timeout" && option in setOf("--preserve-status", "--foreground", "-v", "--verbose") -> Unit
+                name == "timeout" && option in setOf("-s", "--signal", "-k", "--kill-after") -> {
+                    val value = args.getOrNull(i++) ?: return null
+                    if (value.isEmpty() || value.startsWith("-")) return null
+                    if (option in setOf("-k", "--kill-after") && !DURATION.matches(value)) return null
+                }
+                else -> return null
+            }
         }
-        return args.drop(i)
+        if (name == "timeout" && !DURATION.matches(args.getOrNull(i++) ?: return null)) return null
+        val command = args.drop(i)
+        if (command.isEmpty() || command.first().isEmpty() || (name == "env" && '=' in command.first())) return null
+        return command
+    }
+
+    private fun execution(words: List<String>, name: String): String? {
+        val args = words.drop(1)
+        val runs = name in EXECUTORS || name in ShellCommand.EVAL || name in AWK || name == "sed" || when (name) {
+            "find" -> args.any { it.startsWith("-exec") || it.startsWith("-ok") }
+            "fd", "fdfind" -> args.any { it.startsWith("--exec") || short(it, "xX") }
+            "rg" -> args.any { abbreviates(it, "--pre") || abbreviates(it, "--pre-glob") }
+            "sort" -> args.any { abbreviates(it, "--compress-program") }
+            else -> false
+        }
+        return if (runs) "$name can execute commands that can't be checked" else null
     }
 
     /** Whether [a] is a short option bundle like `-vf` holding any of [letters]. */
@@ -307,7 +343,9 @@ internal object ShellRisk {
             i++
         }
         val script = args.getOrNull(i)
-        return if (script == null || script in setOf("-", "/dev/stdin", "/dev/fd/0", "/proc/self/fd/0")) "$name runs code from its input" else null
+        val input = script?.let(::path)?.lowercase()
+        return if (input == null || input == "-" || input == "/dev" || input.startsWith("/dev/") ||
+            input == "/proc" || input.startsWith("/proc/") || input.startsWith("fd:") || ".." in input.split('/')) "$name runs code from its input" else null
     }
 
     private fun high(words: List<String>, name: String): String? {
@@ -315,10 +353,7 @@ internal object ShellRisk {
         return when {
             name in DESTRUCTIVE -> DESTRUCTIVE[name]
             name == "chmod" && args.any { it == "--recursive" || short(it, "R") } -> "chmod -R changes permissions recursively"
-            name == "find" && args.any { it == "-delete" || it.startsWith("-exec") || it.startsWith("-ok") } -> "find runs commands or deletes files"
-            name == "fd" && args.any { it.startsWith("--exec") || short(it, "xX") } -> "fd runs commands"
-            name == "rg" && args.any { it.startsWith("--pre") } -> "rg --pre runs commands"
-            name == "sort" && args.any { it.startsWith("--compress") } -> "sort --compress-program runs commands"
+            name == "find" && "-delete" in args -> "find deletes files"
             name == "git" -> gitSubcommand(words)?.let { (sub, rest) ->
                 fun has(long: String, letters: String) = rest.any { it == long || short(it, letters) }
                 when {
@@ -394,19 +429,24 @@ internal object ShellRisk {
         }
     }
 
-    private val SHELLS = setOf("bash", "sh", "zsh", "dash", "fish", "ksh")
+    private val SHELLS = setOf("bash", "sh", "zsh", "dash", "fish", "ksh", "ash", "mksh", "yash")
     private val POSIX_SHELLS = setOf("bash", "sh", "zsh", "dash", "ksh")
     private val SHELL_OPTIONS = setOf("errexit", "noglob", "noclobber", "nounset", "pipefail", "posix", "verbose", "xtrace")
-    private val OTHER_SHELLS = setOf("cmd", "powershell", "pwsh", "csh", "tcsh", "wsl")
+    private val OTHER_SHELLS = setOf("cmd", "powershell", "pwsh", "csh", "tcsh", "wsl", "nu", "elvish", "xonsh", "osh", "oil")
     private val VERSIONED = Regex("(python|ruby|perl|node|php|lua)[0-9.]*")
     private val GIT_VALUED = setOf("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env", "--super-prefix")
     private val GIT_FLAGS = setOf("-P", "-p", "--paginate", "--no-pager", "--bare", "--no-optional-locks", "--no-replace-objects",
         "--literal-pathspecs", "--glob-pathspecs", "--noglob-pathspecs", "--icase-pathspecs", "--no-lazy-fetch", "--no-advice")
     private val INTERPRETERS = setOf("python", "python3", "node", "ruby", "perl", "php", "deno", "bun", "osascript", "lua", "rscript")
     private val AWK = setOf("awk", "gawk", "mawk", "nawk")
-    private val XARGS_VALUES = setOf(
-        "-n", "-L", "-P", "-s", "-d", "-E", "-I", "-a", "--max-args", "--max-lines", "--max-procs", "--max-chars", "--delimiter",
-        "--arg-file", "--process-slot-var",
+    private val WRAPPERS = setOf("time", "nohup", "builtin", "nice", "exec", "timeout", "env", "command")
+    private val DURATION = Regex("[0-9]+(?:\\.[0-9]+)?[smhd]?")
+    private val EXECUTORS = setOf(
+        "xargs", "sudo", "doas", "watch", "parallel", "ssh", "rsh", "script", "su", "chroot", "flock", "stdbuf", "unbuffer",
+        "setsid", "runuser", "nsenter", "pkexec", "busybox", "toybox", "expect", "tclsh", "wish", "sshpass", "at", "batch",
+        "taskset", "numactl", "ionice", "chronic", "daemon", "start-stop-daemon", "open", "xdg-open", "sensible-browser", "!",
+        "trap", "fc", "fg", "bg", "mapfile", "readarray", "alias", "unalias", "hash", "enable", "set", "shopt",
+        "export", "declare", "typeset", "local", "tar", "rsync", "socat",
     )
     private val READ_ONLY = setOf(
         "ls", "cat", "head", "tail", "wc", "grep", "egrep", "fgrep", "rg", "tree", "du", "df", "pwd", "echo", "printf", "which",
