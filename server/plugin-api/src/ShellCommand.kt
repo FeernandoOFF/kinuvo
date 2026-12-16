@@ -363,7 +363,9 @@ internal object ShellRisk {
             "grep" -> "O"
             else -> "U"
         }
-        val options = commandOptions(rest, shortValues, GIT_SUBCOMMAND_VALUED[sub].orEmpty(), optionalShortValues)
+        // Git may take `--` as an option's value and keep parsing, so every later word is read as an option too.
+        val words = rest.filter { it != "--" }
+        val options = commandOptions(words, shortValues, GIT_SUBCOMMAND_VALUED[sub].orEmpty(), optionalShortValues)
         // Git accepts one-letter long-option prefixes; ambiguous prefixes also stay unchecked.
         // Exact options win over prefixes; a flag given a value is still read as an abbreviation.
         val complete = when (sub) {
@@ -371,8 +373,8 @@ internal object ShellRisk {
             "send-email" -> mapOf("--to" to true, "--cc" to true, "--bcc" to true)
             else -> emptyMap()
         }
-        // Every long word before `--` is also read as an option, so a value-arity mistake can't hide one.
-        val longs = rest.takeWhile { it != "--" }.filter { it.startsWith("--") && it.length > 2 }
+        // Every long word is also read as an option, so a value-arity mistake can't hide one.
+        val longs = words.filter { it.startsWith("--") && it.length > 2 }
             .map { it.substringBefore('=') to (if ('=' in it) it.substringAfter('=') else null) }
         fun has(vararg names: String) = (options + longs).any { (option, value) ->
             val exact = complete[option]
@@ -391,7 +393,7 @@ internal object ShellRisk {
             "send-email" -> has("--to-cmd", "--cc-cmd", "--header-cmd", "--sendmail-cmd") || smtpCommand()
             "bisect" -> rest.firstOrNull() == "run"
             "difftool", "mergetool" -> has("-x", "--extcmd", "-t", "--tool")
-            "submodule" -> rest.dropWhile { it in setOf("-q", "--quiet", "--cached") }.firstOrNull() == "foreach"
+            "submodule" -> words.dropWhile { it in setOf("-q", "--quiet", "--cached") }.firstOrNull() == "foreach"
             "filter-branch" -> true
             "grep" -> has("-O", "--open-files-in-pager", "--ext-diff", "--textconv")
             "log", "diff", "show", "blame", "cat-file", "whatchanged" -> has("--ext-diff", "--textconv")
