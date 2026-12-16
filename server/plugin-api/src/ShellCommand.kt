@@ -365,8 +365,9 @@ internal object ShellRisk {
         }
         val options = commandOptions(rest, shortValues, GIT_SUBCOMMAND_VALUED, optionalShortValues)
         // Git accepts one-letter long-option prefixes; ambiguous prefixes also stay unchecked.
+        val complete = if (sub in GIT_TEXT_SUBCOMMANDS) setOf("--text") else emptySet()
         fun has(vararg names: String) = options.any { (option, value) ->
-            names.any { option == it || (option !in GIT_COMPLETE_OPTIONS || value != null) && option.startsWith("--") && option.length > 2 && it.startsWith(option) }
+            names.any { option == it || (option !in complete || value != null) && option.startsWith("--") && option.length > 2 && it.startsWith(option) }
         }
         return when (sub) {
             "fetch", "pull" -> has("--upload-pack")
@@ -375,6 +376,7 @@ internal object ShellRisk {
             "push" -> has("--receive-pack", "--exec")
             "rebase" -> has("--exec", "-x")
             "archive" -> has("--exec")
+            "send-email" -> has("--to-cmd", "--cc-cmd", "--header-cmd", "--sendmail-cmd", "--smtp-server")
             "bisect" -> rest.firstOrNull() == "run"
             "difftool", "mergetool" -> has("-x", "--extcmd", "-t", "--tool")
             "submodule" -> rest.dropWhile { it in setOf("-q", "--quiet", "--cached") }.firstOrNull() == "foreach"
@@ -505,9 +507,10 @@ internal object ShellRisk {
     private val GIT_FLAGS = setOf("-P", "-p", "--paginate", "--no-pager", "--bare", "--no-optional-locks", "--no-replace-objects",
         "--literal-pathspecs", "--glob-pathspecs", "--noglob-pathspecs", "--icase-pathspecs", "--no-lazy-fetch", "--no-advice")
     private val INTERPRETERS = setOf("python", "python3", "node", "ruby", "perl", "php", "deno", "bun", "osascript", "lua", "rscript", "r", "julia", "swift", "kotlin")
-    private val GIT_COMPLETE_OPTIONS = setOf("--text")
+    private val GIT_TEXT_SUBCOMMANDS = setOf("diff", "log", "show", "grep", "whatchanged")
     private val GIT_SUBCOMMAND_VALUED = setOf(
-        "--upload-pack", "--receive-pack", "--exec", "--config", "--extcmd", "--tool", "--message", "--file", "--author",
+        "--upload-pack", "--receive-pack", "--exec", "--config", "--extcmd", "--tool",
+        "--to-cmd", "--cc-cmd", "--header-cmd", "--sendmail-cmd", "--smtp-server", "--message", "--file", "--author",
         "--grep", "--output", "--onto", "--strategy", "--strategy-option", "--branch", "--origin", "--depth", "--filter", "--template",
     )
     private val TAR_EXECUTION_OPTIONS = setOf("--to-command", "--use-compress-program", "--info-script", "--new-volume-script", "--rsh-command")

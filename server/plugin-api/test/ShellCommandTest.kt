@@ -76,6 +76,9 @@ val ShellCommandTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     "git submodule --quiet foreach script",
                     "git log --format --ext-diff",
                     "git archive --remote=. --exec=script HEAD", "git archive --e=script --remote=. HEAD",
+                    "git cat-file --text HEAD:README.md", "git send-email --dry-run --to-cmd=script a.patch",
+                    "git send-email --cc-cmd script a.patch", "git send-email --header-c=script a.patch",
+                    "git send-email --sendmail-cmd=script a.patch", "git send-email --smtp-server=/bin/script a.patch",
                 )) assertFalse(ShellCommand.parse(line).assess(roots).actions.single().checked, line)
             }
         }
@@ -101,7 +104,7 @@ val ShellCommandTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 )
                 for ((sub, names) in options) for (name in names) for (length in 3..name.length) {
                     val prefix = name.take(length)
-                    for (args in listOfNotNull("$prefix=helper repo", "$prefix helper repo".takeIf { prefix != "--text" })) {
+                    for (args in listOfNotNull("$prefix=helper repo", "$prefix helper repo".takeIf { prefix != "--text" || sub == "cat-file" })) {
                         val line = "git $sub $args"
                         val action = ShellCommand.parse(line).assess(roots).actions.single()
                         assertFalse(action.checked, line)
