@@ -464,26 +464,21 @@ class AppViewModel(
             currentCoroutineContext().ensureActive()
             if (snapshot != null) {
                 owner.restore(snapshot)
+                // Views saved while the cached Server shows must land on it, not the previous one.
+                servers.select(active)
+                restoreViews()
                 ready(client, active, snapshot)
                 owner.run { client.connect(retry = true) }
             } else withTimeoutOrNull(ConnectTimeout) { owner.run { client.connect() } } ?: error("Timed out connecting to ${server.label}")
             currentCoroutineContext().ensureActive()
             if (owner.client !== client) throw CancellationException("Server changed")
             client.lastConnect?.let { result -> active = servers.remember(active, requireNotNull(client.token), result.capabilities.serverId, result.serverName) }
-            if (snapshot != null && snapshot.capabilities?.serverId != client.lastConnect?.capabilities?.serverId) {
-                watching?.cancel()
-                owner.open(client, endpoint.url, servers.idOf(active))
-                snapshot = null
-                state.update { it.cleared() }
-            }
             if (code != null) servers.acknowledgePairingRequired()
             if (active.key != server.key) accessKey = active.key
             deviceAccess.attach(accessKey, client)
             if (active.key != server.key) client.updateDeviceTools()
             servers.select(active)
-            views.clear()
-            servers.lastView?.let { views[it.agentId] = Route.chat(it) }
-            state.update { it.copy(agentId = servers.lastView?.agentId) }
+            if (snapshot == null) restoreViews()
         } catch (e: Exception) {
             client?.close()
             currentCoroutineContext().ensureActive()
@@ -497,6 +492,13 @@ class AppViewModel(
             return@withContext
         }
         if (snapshot == null) ready(client, active, null)
+    }
+
+    private fun restoreViews() {
+        views.clear()
+        val view = servers.lastView
+        view?.let { views[it.agentId] = Route.chat(it) }
+        state.update { it.copy(agentId = view?.agentId) }
     }
 
     private fun ready(client: KinuvoClient, server: Server, snapshot: Snapshot?) {
@@ -584,7 +586,6 @@ class AppViewModel(
         watching?.cancel()
         owner.close()
         views.clear()
-        drafts.clear()
         // Never leave Ready behind a closed Server: screens built from it would find no client.
         state.update { it.cleared().copy(connection = Connection.Connecting()) }
     }
