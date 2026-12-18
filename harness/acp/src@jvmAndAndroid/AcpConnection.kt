@@ -129,7 +129,7 @@ class AcpConnection private constructor(
             cwd: String? = null,
             launcher: AcpLauncher = DefaultAcpLauncher,
             io: CoroutineDispatcher,
-            onPromptRefused: () -> Unit = {},
+            onPromptSent: (RequestId) -> (() -> Unit) = { {} },
         ): AcpConnection {
             require(config.command.isNotEmpty())
             var process: Process? = null
@@ -143,7 +143,7 @@ class AcpConnection private constructor(
                 val owned = requireNotNull(process)
                 var initialized: JsonObject? = null
                 val transport = Responses(StdioTransport(parentScope = scope, ioDispatcher = io, input = owned.inputStream.asSource().buffered(), output = owned.outputStream.asSink().buffered()),
-                    { initialized = it as? JsonObject }, onPromptRefused)
+                    { initialized = it as? JsonObject }, onPromptSent)
                 val activeProtocol = Protocol(scope, transport)
                 protocol = activeProtocol
                 val client = Client(activeProtocol, elicitation)
@@ -164,14 +164,14 @@ class AcpConnection private constructor(
 
 /** Observes responses before SDK handlers can race a later permission request. */
 private class Responses(private val delegate: Transport, private val initialized: (JsonElement) -> Unit,
-    private val promptRefused: () -> Unit,
+    private val promptSent: (RequestId) -> (() -> Unit),
 ) : Transport by delegate {
-    private val prompts = ConcurrentHashMap.newKeySet<RequestId>()
+    private val prompts = ConcurrentHashMap<RequestId, () -> Unit>()
     @Volatile private var seen = false
 
     override fun send(frame: TransportFrame) {
         messages(frame).filterIsInstance<JsonRpcRequest>().forEach {
-            if (it.method == AcpMethod.AgentMethods.V2.SessionPrompt.methodName) prompts.add(it.id)
+            if (it.method == AcpMethod.AgentMethods.V2.SessionPrompt.methodName) prompts[it.id] = promptSent(it.id)
         }
         delegate.send(frame)
     }
@@ -179,7 +179,9 @@ private class Responses(private val delegate: Transport, private val initialized
     override fun onFrame(handler: (TransportFrame) -> Unit) = delegate.onFrame { frame ->
         messages(frame).forEach { message ->
             if (!seen && message is JsonRpcSuccessResponse) { seen = true; initialized(message.result) }
-            if (message is JsonRpcResponse && prompts.remove(message.id) && message is JsonRpcErrorResponse) promptRefused()
+            if (message is JsonRpcResponse) prompts.remove(message.id)?.let { rollback ->
+                if (message is JsonRpcErrorResponse) rollback()
+            }
         }
         handler(frame)
     }

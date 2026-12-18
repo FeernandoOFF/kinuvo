@@ -3,6 +3,7 @@ package kinuvo.harness.acp
 
 import com.agentclientprotocol.client.v2.*
 import com.agentclientprotocol.model.v2.*
+import com.agentclientprotocol.rpc.RequestId
 import kinuvo.harness.*
 import kinuvo.protocol.*
 import kinuvo.protocol.approval.*
@@ -10,6 +11,8 @@ import kinuvo.protocol.execution.*
 import kinuvo.protocol.session.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.serialization.json.*
 import kinuvo.sources.Sources
 import java.io.IOException
@@ -112,8 +115,7 @@ class AcpExecutionFactory(private val sources: Sources, private val probeTimeout
         val acp = config.connection as? ExecutionConnection.Acp ?: error("Remote execution is not installed")
         val lane = AcpLane(binding.events).also { it.start(scope) }
         val requests = AcpRequests(broker)
-        val kind = MutableStateFlow<RunKind?>(null)
-        val prior = MutableStateFlow<RunKind?>(null)
+        val context = PromptContext()
         val reducer = AcpReducer(state, lane) { persistAttachment(state, it) }
         val connection = try { AcpConnection.open(scope, acp, object : ElicitationHandler {
             override suspend fun createElicitation(request: CreateElicitationRequest): CreateElicitationResponse {
@@ -121,10 +123,10 @@ class AcpExecutionFactory(private val sources: Sources, private val probeTimeout
                 val answer = requests.ask(prompt)
                 return ProtocolJson.decodeFromJsonElement(CreateElicitationResponse.serializer(), prompt.encodeAnswer(answer))
             }
-        }, { reducer.lost(broker::lost) }, cwd = registration.cwd, launcher = launcher, io = sources.dispatchers.io, onPromptRefused = { kind.value = prior.value }) } catch (e: Throwable) { lane.close(); throw e }
+        }, { reducer.lost(broker::lost) }, cwd = registration.cwd, launcher = launcher, io = sources.dispatchers.io, onPromptSent = context::sent) } catch (e: Throwable) { lane.close(); throw e }
         try {
             val operations = object : ClientSessionOperations {
-                override suspend fun requestPermission(request: RequestPermissionRequest) = permission(request, registration, state, requests, reducer, kind.value)
+                override suspend fun requestPermission(request: RequestPermissionRequest) = permission(request, registration, state, requests, reducer, context.kind)
             }
             val previous = state.snapshot().externalSessionId
             val session = if (connection.supportsMcp()) null else if (previous == null) connection.newSession(requireNotNull(registration.cwd), operations)
@@ -134,7 +136,7 @@ class AcpExecutionFactory(private val sources: Sources, private val probeTimeout
             val adapter = AcpSession(session, previous, requireNotNull(registration.cwd), operations, connection, state, broker, reducer, requests::cancel, ExecutionCapabilities(
                 resume = connection.supportsResume(), cancel = true, questions = true, approvals = true,
                 supportedMimeTypes = info.capabilities.session?.prompt.supportedMimeTypes(), options = session?.configOptions?.harnessOptions().orEmpty().map { if (previous == null) it else it.copy(current = null) }), acceptsMcp = connection.supportsMcp(),
-                dispatched = { prior.value = kind.value; kind.value = it.kind })
+                dispatched = { context.dispatch(it.kind) })
             val collecting = scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 try { adapter.collect() }
                 finally { withContext(NonCancellable) { try { reducer.lost(broker::lost) } finally { connection.close() } } }
@@ -169,5 +171,25 @@ class AcpExecutionFactory(private val sources: Sources, private val probeTimeout
     private suspend fun reported(request: JsonObject, reducer: AcpReducer): JsonObject? {
         val call = ((request["subject"] as? JsonObject)?.get("toolCall") ?: request["toolCall"]) as? JsonObject
         return (call?.get("toolCallId") as? JsonPrimitive)?.contentOrNull?.let { reducer.reported(it) }
+    }
+}
+
+private class PromptContext {
+    private data class Context(val generation: Long = 0, val kind: RunKind? = null, val prior: RunKind? = null, val request: RequestId? = null)
+    private val current = MutableStateFlow(Context())
+    val kind get() = current.value.kind
+
+    fun dispatch(kind: RunKind) {
+        current.update { Context(it.generation + 1, kind, it.kind) }
+    }
+
+    fun sent(id: RequestId): () -> Unit {
+        val sent = current.updateAndGet {
+            if (it.request == null) it.copy(request = id) else Context(it.generation + 1, request = id)
+        }
+        return {
+            current.compareAndSet(sent, sent.copy(kind = sent.prior))
+            Unit
+        }
     }
 }

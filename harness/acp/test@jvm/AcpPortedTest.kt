@@ -52,6 +52,37 @@ for line in sys.stdin:
 
 val AcpPortedTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
+    test("a stale refusal cannot restore voice policy over a newer chat") {
+        val dir = Files.createTempDirectory("kinuvo-acp-ported")
+        val rig = Ported(server("""
+elif m=='session/prompt':
+    if 'old' not in globals():
+        old=r
+        update({'sessionUpdate':'state_update','state':'running'})
+        update({'sessionUpdate':'state_update','state':'idle','stopReason':'end_turn'})
+    else:
+        emit({'jsonrpc':'2.0','id':old['id'],'error':{'code':-32000,'message':'busy'}})
+        emit({'jsonrpc':'2.0','id':'p1','method':'session/request_permission','params':{'sessionId':'external-1','title':'One?','options':[{'optionId':'yes','name':'Allow','kind':'allow_once'}]}})
+elif r.get('id')=='p1':
+    open('chosen','w').write(r['result']['outcome'].get('optionId','none'))
+""".trimStart()), dir)
+        val observedKind = CompletableDeferred<RunKind>()
+        val session = rig.open(AcpExecutionFactory(Sources.system(), policy = { _, _, kind, _ ->
+            observedKind.complete(kind)
+            if ((kind as? RunKind.Chat)?.voice == true) HarnessVerdict.Allow else HarnessVerdict.Ask
+        }))
+        try {
+            val voice = rig.scope.async { session.submit(ExecutionInput("voice", runId = RunId("voice"), kind = RunKind.Chat(voice = true)), SteeringSource.None) }
+            rig.until { events -> events.any { it is HarnessEvent.TurnTerminal } }
+            voice.cancelAndJoin()
+            val chat = rig.scope.async { session.submit(ExecutionInput("chat", runId = RunId("chat"), kind = RunKind.Chat()), SteeringSource.None) }
+            assertEquals(false, (withTimeout(10_000) { observedKind.await() } as RunKind.Chat).voice)
+            withTimeout(10_000) { while (rig.binding.state.snapshot().pending.size != 1) yield() }
+            assertFalse(Files.exists(dir.resolve("chosen")))
+            chat.cancelAndJoin()
+        } finally { session.close(); rig.scope.cancel() }
+    }
+
     test("a permission immediately after refusal cannot use the refused voice kind") {
         val dir = Files.createTempDirectory("kinuvo-acp-ported")
         ProcessBuilder("mkfifo", dir.resolve("refuse").toString()).start().waitFor().also { assertEquals(0, it) }
