@@ -1965,6 +1965,42 @@
       "sensitive": true
     },
     {
+      "name": "execution.remote.policy",
+      "kind": "Query",
+      "capabilities": [
+        "Link"
+      ],
+      "errors": {
+        "name": "execution",
+        "codes": [
+          "conflict",
+          "forbidden",
+          "invalid_params",
+          "not_found",
+          "unavailable"
+        ]
+      },
+      "since": 9,
+      "payloads": {
+        "type": "unary",
+        "params": {
+          "root": {
+            "type": "ref",
+            "name": "kinuvo.protocol.execution.RemotePolicyParams"
+          },
+          "definitions": {}
+        },
+        "result": {
+          "root": {
+            "type": "ref",
+            "name": "kinuvo.protocol.execution.RemotePolicyConfirmation"
+          },
+          "definitions": {}
+        }
+      },
+      "sensitive": false
+    },
+    {
       "name": "execution.remote.receipt",
       "kind": "Query",
       "capabilities": [
@@ -2062,7 +2098,7 @@
         "params": {
           "root": {
             "type": "ref",
-            "name": "kinuvo.protocol.session.SendParams"
+            "name": "kinuvo.protocol.execution.RemoteSendParams"
           },
           "definitions": {}
         },
@@ -2099,7 +2135,7 @@
         "params": {
           "root": {
             "type": "ref",
-            "name": "kinuvo.protocol.agent.AgentRef"
+            "name": "kinuvo.protocol.execution.RemoteCreateParams"
           },
           "definitions": {}
         },
@@ -14091,6 +14127,114 @@
         }
       ]
     },
+    "kinuvo.protocol.execution.PolicyCeiling": {
+      "type": "object",
+      "fields": [
+        {
+          "name": "deny",
+          "shape": {
+            "type": "ref",
+            "name": "kinuvo.protocol.approval.DenyRules"
+          },
+          "optional": true
+        },
+        {
+          "name": "tolerance",
+          "shape": {
+            "type": "string"
+          },
+          "optional": false
+        },
+        {
+          "name": "scopes",
+          "shape": {
+            "type": "list",
+            "element": {
+              "type": "ref",
+              "name": "kinuvo.protocol.execution.PolicyScope"
+            },
+            "dropsUnknown": false
+          },
+          "optional": true
+        },
+        {
+          "name": "mandatoryAsk",
+          "shape": {
+            "type": "boolean"
+          },
+          "optional": true
+        }
+      ]
+    },
+    "kinuvo.protocol.execution.PolicyScope": {
+      "type": "object",
+      "fields": [
+        {
+          "name": "names",
+          "shape": {
+            "type": "nullable",
+            "of": {
+              "type": "list",
+              "element": {
+                "type": "string"
+              },
+              "dropsUnknown": false
+            }
+          },
+          "optional": true
+        },
+        {
+          "name": "groups",
+          "shape": {
+            "type": "nullable",
+            "of": {
+              "type": "list",
+              "element": {
+                "type": "ref",
+                "name": "kinuvo.protocol.tool.ToolGroup"
+              },
+              "dropsUnknown": false
+            }
+          },
+          "optional": true
+        },
+        {
+          "name": "toolsets",
+          "shape": {
+            "type": "nullable",
+            "of": {
+              "type": "list",
+              "element": {
+                "type": "string"
+              },
+              "dropsUnknown": false
+            }
+          },
+          "optional": true
+        },
+        {
+          "name": "tolerance",
+          "shape": {
+            "type": "nullable",
+            "of": {
+              "type": "string"
+            }
+          },
+          "optional": true
+        },
+        {
+          "name": "ask",
+          "shape": {
+            "type": "list",
+            "element": {
+              "type": "string"
+            },
+            "dropsUnknown": false
+          },
+          "optional": true
+        }
+      ]
+    },
     "kinuvo.protocol.execution.RemoteAnswerParams": {
       "type": "object",
       "fields": [
@@ -14106,6 +14250,26 @@
           "shape": {
             "type": "ref",
             "name": "kinuvo.protocol.approval.RespondParams"
+          },
+          "optional": false
+        }
+      ]
+    },
+    "kinuvo.protocol.execution.RemoteCreateParams": {
+      "type": "object",
+      "fields": [
+        {
+          "name": "agentId",
+          "shape": {
+            "type": "string"
+          },
+          "optional": false
+        },
+        {
+          "name": "ceiling",
+          "shape": {
+            "type": "ref",
+            "name": "kinuvo.protocol.execution.PolicyCeiling"
           },
           "optional": false
         }
@@ -14220,6 +14384,56 @@
         }
       ]
     },
+    "kinuvo.protocol.execution.RemotePolicyConfirmation": {
+      "type": "object",
+      "fields": [
+        {
+          "name": "ceiling",
+          "shape": {
+            "type": "ref",
+            "name": "kinuvo.protocol.execution.PolicyCeiling"
+          },
+          "optional": false
+        },
+        {
+          "name": "enforced",
+          "shape": {
+            "type": "boolean"
+          },
+          "optional": false
+        }
+      ]
+    },
+    "kinuvo.protocol.execution.RemotePolicyParams": {
+      "type": "object",
+      "fields": [
+        {
+          "name": "agentId",
+          "shape": {
+            "type": "string"
+          },
+          "optional": false
+        },
+        {
+          "name": "ceiling",
+          "shape": {
+            "type": "ref",
+            "name": "kinuvo.protocol.execution.PolicyCeiling"
+          },
+          "optional": false
+        },
+        {
+          "name": "sessionId",
+          "shape": {
+            "type": "nullable",
+            "of": {
+              "type": "string"
+            }
+          },
+          "optional": true
+        }
+      ]
+    },
     "kinuvo.protocol.execution.RemoteReceipt": {
       "type": "object",
       "fields": [
@@ -14290,6 +14504,27 @@
           "name": "submissionId",
           "shape": {
             "type": "string"
+          },
+          "optional": false
+        }
+      ]
+    },
+    "kinuvo.protocol.execution.RemoteSendParams": {
+      "type": "object",
+      "fields": [
+        {
+          "name": "input",
+          "shape": {
+            "type": "ref",
+            "name": "kinuvo.protocol.session.SendParams"
+          },
+          "optional": false
+        },
+        {
+          "name": "ceiling",
+          "shape": {
+            "type": "ref",
+            "name": "kinuvo.protocol.execution.PolicyCeiling"
           },
           "optional": false
         }
@@ -20069,6 +20304,17 @@
             }
           },
           "optional": true
+        },
+        {
+          "name": "policyCeiling",
+          "shape": {
+            "type": "nullable",
+            "of": {
+              "type": "ref",
+              "name": "kinuvo.protocol.execution.PolicyCeiling"
+            }
+          },
+          "optional": true
         }
       ]
     },
@@ -21457,6 +21703,19 @@
           },
           "optional": false
         }
+      ]
+    },
+    "kinuvo.protocol.tool.ToolGroup": {
+      "type": "enum",
+      "values": [
+        "Core",
+        "Data",
+        "Interactive",
+        "Skills",
+        "Exec",
+        "Automation",
+        "External",
+        "Internal"
       ]
     },
     "kinuvo.protocol.usage.RequestKind": {
@@ -24221,5 +24480,5 @@
       "definitions": {}
     }
   },
-  "catalogMajor": 3
+  "catalogMajor": 4
 }

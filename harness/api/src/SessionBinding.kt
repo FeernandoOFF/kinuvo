@@ -1,5 +1,6 @@
 package kinuvo.harness
 
+import kinuvo.protocol.execution.PolicyCeiling
 import kinuvo.protocol.execution.ExecutionPhase
 import kinuvo.protocol.session.AgentEvent
 import kinuvo.protocol.session.RunEndOutcome
@@ -103,8 +104,8 @@ class SessionBinding private constructor(
     }
 
     companion object {
-        fun of(sessionId: SessionId, sink: ExecutionSink, events: HarnessSink, store: RunStore, scope: CoroutineScope, generation: String = Uuid.random().toString()): SessionBinding {
-            val state = ExecutionState(sessionId, generation = generation, sink = sink, store = store)
+        fun of(sessionId: SessionId, sink: ExecutionSink, events: HarnessSink, store: RunStore, scope: CoroutineScope, generation: String = Uuid.random().toString(), policyCeiling: suspend () -> PolicyCeiling = { error("Remote needs the originating Policy constraints") }): SessionBinding {
+            val state = ExecutionState(sessionId, generation = generation, sink = sink, store = store, policyCeiling = policyCeiling)
             return SessionBinding(state, ExecutionBroker(state), events, store, scope, TurnTerminals(events))
         }
     }

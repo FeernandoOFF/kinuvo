@@ -19,13 +19,14 @@ internal fun RouteBuilder.executionRoutes() = with(ExecutionOperations) {
     bind(JoinRemote) { server.execution.joinRemote(it) }
     bind(SaveRemote) { server.execution.saveRemoteLink(it) }
     bind(DiscoverRemote) { server.execution.discoverRemote(it.id) }
+    bind(CallRemote) { caller.remoteExecution(it) }
+    bind(RemotePolicy) { server.remoteSessions.confirm(requireNotNull(caller.executionToken), it) }
     bind(RemoteAgents) { server.remoteSessions.available(requireNotNull(caller.executionToken)) }
-    bind(RemoteCreate) { server.remoteSessions.create(requireNotNull(caller.executionToken), it.agentId) }
+    bind(RemoteCreate) { server.remoteSessions.create(requireNotNull(caller.executionToken), it) }
     bind(RemoteSend) { server.remoteSessions.send(requireNotNull(caller.executionToken), it) }
     bind(RemoteCancel) { server.remoteSessions.cancel(requireNotNull(caller.executionToken), it) }
     bind(RemoteAnswer) { server.remoteSessions.answer(requireNotNull(caller.executionToken), it) }
     bind(RemoteReceipt) { server.remoteSessions.receipt(requireNotNull(caller.executionToken), it) }
     bind(RemoteHistory) { server.remoteSessions.history(requireNotNull(caller.executionToken), it) }
     bindStream(RemoteSession) { server.remoteSessions.open(requireNotNull(caller.executionToken), it) }
-    bind(CallRemote) { caller.remoteExecution(it) }
 }

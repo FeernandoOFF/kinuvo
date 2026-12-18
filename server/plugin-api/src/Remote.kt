@@ -15,8 +15,9 @@ interface Remote {
     interface Connection {
         val status: Status
         suspend fun poll(call: RemoteExecutionCall): RemoteExecutionResult
-        suspend fun create(agentId: AgentId): SessionId
-        suspend fun send(params: SendParams): SendResult
+        suspend fun confirm(params: RemotePolicyParams): RemotePolicyConfirmation
+        suspend fun create(params: RemoteCreateParams): SessionId
+        suspend fun send(params: RemoteSendParams): SendResult
         suspend fun cancel(params: SessionParams)
         suspend fun answer(params: RemoteAnswerParams): Boolean
         fun view(params: SubscribeParams): Flow<Update>

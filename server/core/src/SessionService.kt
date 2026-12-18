@@ -38,7 +38,7 @@ class SessionService internal constructor(private val harness: AgentRuntime, pri
      */
     private fun keepConnection(p: ConfigureSessionParams, saved: SessionSettings): SessionSettings {
         val connectionId = if (p.clearConnection) null else p.settings.connectionId ?: saved.connectionId
-        return p.settings.copy(connectionId = connectionId, harnessOptions = saved.harnessOptions)
+        return p.settings.copy(connectionId = connectionId, harnessOptions = saved.harnessOptions, policyCeiling = saved.policyCeiling)
     }
 
     /**

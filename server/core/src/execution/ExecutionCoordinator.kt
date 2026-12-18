@@ -42,6 +42,7 @@ class ExecutionCoordinator(
     private val readinessChanged: suspend () -> Unit = {},
     private val toolCatalog: suspend (Agent, SessionId?) -> List<ResolvedTool> = { _, _ -> emptyList() },
     private val observers: RunObservers = RunObservers(),
+    private val policyCeiling: suspend (Agent, SessionSettings) -> PolicyCeiling = { agent, _ -> PolicyCeiling(tolerance = agent.config.approvals) },
     private val policyAdmission: suspend (Agent, SessionSettings, HarnessGates) -> String? = { _, _, _ -> null },
 ) : ExecutionDispatch {
     private val lock = Mutex()
@@ -405,7 +406,7 @@ class ExecutionCoordinator(
         val state = ExecutionState(id, { snapshot ->
             r = mutateIf(id, initial.generation) { it.copy(externalSessionId = snapshot.externalSessionId, lost = snapshot.phase == ExecutionPhase.Lost) } ?: r
             if (snapshot.phase == ExecutionPhase.RequiresAction) log.publish(r.agentId, id, AgentEvent.ExecutionPhaseChanged(snapshot.phase))
-        }, ExecutionSnapshot(id, externalSessionId = r.externalSessionId), r.generation, sink, runStore)
+        }, ExecutionSnapshot(id, externalSessionId = r.externalSessionId), r.generation, sink, runStore, policyCeiling = { policyCeiling(r.registration.serverToolAgent(), log.storedSettings(r.agentId, id)) })
         val broker = ExecutionBroker(state)
         lock.withLock { states[id] = state; brokers[id] = broker; opening.add(id) }
         try {

@@ -4,6 +4,8 @@ import kinuvo.harness.HarnessGates
 import kinuvo.harness.Agent
 import kinuvo.harness.HarnessToolCall
 import kinuvo.harness.HarnessVerdict
+import kinuvo.protocol.execution.PolicyCeiling
+import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.approval.Risk
 import kinuvo.protocol.approval.TrustRules
 import kinuvo.protocol.plugin.ToolIdentity
@@ -43,6 +45,7 @@ class Policy(
     val tolerance: Tolerance = Tolerance.of(agent.config.approvals),
     private val session: SessionTrust.Scope? = null,
     private val scope: ToolScope = ToolScope.All,
+    private val ceiling: PolicyCeiling? = null,
 ) {
     /** Null admits this adapter; a reason refuses it before any tool can execute. */
     suspend fun admission(gates: HarnessGates, mandatoryIdentityAsk: Boolean = false): String? {
@@ -55,6 +58,20 @@ class Policy(
     }
 
     suspend fun decide(tool: Tool, args: String = "{}"): Verdict {
+        ceiling?.let { limit ->
+            val inherited = Policy(agent, object : TrustRulesRepository {
+                override suspend fun get(agentId: AgentId) = TrustRules(deny = limit.deny)
+                override suspend fun update(agentId: AgentId, transform: (TrustRules) -> TrustRules) = error("Ceilings are immutable")
+            }, Tolerance.of(limit.tolerance), scope = limit.scopes.fold(ToolScope.All) { scope, s ->
+                scope.child(ToolScope(s.names, s.groups, s.toolsets, s.tolerance?.let(Tolerance::of), s.ask))
+            }).decide(tool, args)
+            if (inherited is Verdict.Block) return inherited
+            val local = Policy(agent, rules, tolerance, session, scope).decide(tool, args)
+            if (local is Verdict.Block) return local
+            if (limit.mandatoryAsk) return ask(tool.assess(runCatching { Json.parseToJsonElement(args).jsonObject }.getOrElse { JsonObject(emptyMap()) }), emptyList())
+            if (inherited is Verdict.Ask) return inherited.copy(trustKeys = emptyList())
+            return local
+        }
         val key = tool.policyKey
         val rules = sessionRules()
         val json = runCatching { Json.parseToJsonElement(args).jsonObject }.getOrElse { JsonObject(emptyMap()) }

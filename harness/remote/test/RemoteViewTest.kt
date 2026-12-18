@@ -33,9 +33,11 @@ private class ViewSource : Remote, Remote.Connection {
     var rejection: RemoteFailure? = null
     override val status = Remote.Status.Online
     override suspend fun connect(linkId: String) = this
-    override suspend fun create(agentId: AgentId) = session
+    override suspend fun confirm(params: RemotePolicyParams) = RemotePolicyConfirmation(params.ceiling, true)
+    override suspend fun create(params: RemoteCreateParams) = session
     override suspend fun poll(call: RemoteExecutionCall): RemoteExecutionResult = error("The view driver must not poll")
-    override suspend fun send(params: SendParams): SendResult {
+    override suspend fun send(request: RemoteSendParams): SendResult {
+        val params = request.input
         sent += params
         rejection?.let { throw it }
         sendGate?.await()
@@ -87,11 +89,11 @@ private class ViewReceiver(val scope: CoroutineScope, val store: ViewStore = Vie
         val config = HarnessConnection("remote", "Remote", ExecutionConnection.Remote("link"))
         val registration = AgentRegistration(AgentId("alias"), "Alias", "remote", remoteAgentId = "agent")
         return if (bindingPath) {
-            val binding = SessionBinding.of(SessionId("local"), sink, HarnessSink { events += it }, store, scope)
+            val binding = SessionBinding.of(SessionId("local"), sink, HarnessSink { events += it }, store, scope, policyCeiling = { PolicyCeiling(tolerance = "full") })
             state = binding.state
             factory.open(config, registration, binding)
         } else {
-            state = ExecutionState(SessionId("local"), sink = sink, store = store)
+            state = ExecutionState(SessionId("local"), sink = sink, store = store, policyCeiling = { PolicyCeiling(tolerance = "full") })
             factory.open(config, registration, state, ExecutionBroker(state), scope)
         }
     }

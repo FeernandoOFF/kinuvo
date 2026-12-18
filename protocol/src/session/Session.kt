@@ -1,5 +1,6 @@
 package kinuvo.protocol.session
 
+import kinuvo.protocol.execution.PolicyCeiling
 import kinuvo.protocol.workflow.WorkflowRef
 import kinuvo.protocol.team.TeamId
 import kinuvo.protocol.mcp.McpAppRef
@@ -72,7 +73,7 @@ private val TASK_PROMPT = Regex("""^\[Task ([^\]]+)\] ([^\n]*)""")
  * [harnessOptions] holds harness option choices by connection id, then option id.
  */
 @Serializable
-data class SessionSettings(val model: String? = null, val reasoning: String? = null, val approvals: String? = null, val provider: String? = null, val connectionId: String? = null, val harnessOptions: Map<String, Map<String, String>> = emptyMap())
+data class SessionSettings(val model: String? = null, val reasoning: String? = null, val approvals: String? = null, val provider: String? = null, val connectionId: String? = null, val harnessOptions: Map<String, Map<String, String>> = emptyMap(), val policyCeiling: PolicyCeiling? = null)
 
 /** [Waiting]: a run is paused on an Approval or an `ask_user` form. */
 @Serializable

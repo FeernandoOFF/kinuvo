@@ -61,8 +61,9 @@ class SdkRemote(
             else -> Remote.Status.Offline
         }
         override suspend fun poll(call: RemoteExecutionCall) = translated { client.call(ExecutionOperations.CallRemote, call) }
-        override suspend fun create(agentId: AgentId) = translated { client.call(ExecutionOperations.RemoteCreate, AgentRef(agentId)).id }
-        override suspend fun send(params: SendParams) = translated { client.call(ExecutionOperations.RemoteSend, params) }
+        override suspend fun confirm(params: RemotePolicyParams) = translated { client.call(ExecutionOperations.RemotePolicy, params) }
+        override suspend fun create(params: RemoteCreateParams) = translated { client.call(ExecutionOperations.RemoteCreate, params).id }
+        override suspend fun send(params: RemoteSendParams) = translated { client.call(ExecutionOperations.RemoteSend, params) }
         override suspend fun cancel(params: SessionParams) = translated { client.call(ExecutionOperations.RemoteCancel, params) }
         override suspend fun answer(params: RemoteAnswerParams) = translated { client.call(ExecutionOperations.RemoteAnswer, params) }
         override suspend fun history(params: HistoryRangeParams) = translated { client.call(ExecutionOperations.RemoteHistory, params) }

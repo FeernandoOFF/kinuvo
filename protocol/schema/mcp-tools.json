@@ -9163,6 +9163,335 @@
       }
     },
     {
+      "name": "execution.remote.policy",
+      "description": "Kinuvo query `execution.remote.policy`.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agentId": {
+            "type": "string"
+          },
+          "ceiling": {
+            "$ref": "#/$defs/kinuvo.protocol.execution.PolicyCeiling"
+          },
+          "sessionId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "agentId",
+          "ceiling"
+        ],
+        "$defs": {
+          "kinuvo.protocol.approval.DenyRules": {
+            "type": "object",
+            "properties": {
+              "tools": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "shell": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "kinuvo.protocol.execution.PolicyCeiling": {
+            "type": "object",
+            "properties": {
+              "deny": {
+                "$ref": "#/$defs/kinuvo.protocol.approval.DenyRules"
+              },
+              "tolerance": {
+                "type": "string"
+              },
+              "scopes": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/kinuvo.protocol.execution.PolicyScope"
+                }
+              },
+              "mandatoryAsk": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "tolerance"
+            ]
+          },
+          "kinuvo.protocol.execution.PolicyScope": {
+            "type": "object",
+            "properties": {
+              "names": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "groups": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/$defs/kinuvo.protocol.tool.ToolGroup"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "toolsets": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "tolerance": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "ask": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "kinuvo.protocol.execution.RemotePolicyParams": {
+            "type": "object",
+            "properties": {
+              "agentId": {
+                "type": "string"
+              },
+              "ceiling": {
+                "$ref": "#/$defs/kinuvo.protocol.execution.PolicyCeiling"
+              },
+              "sessionId": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "agentId",
+              "ceiling"
+            ]
+          },
+          "kinuvo.protocol.tool.ToolGroup": {
+            "type": "string",
+            "enum": [
+              "Core",
+              "Data",
+              "Interactive",
+              "Skills",
+              "Exec",
+              "Automation",
+              "External",
+              "Internal"
+            ]
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "ceiling": {
+            "$ref": "#/$defs/kinuvo.protocol.execution.PolicyCeiling"
+          },
+          "enforced": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ceiling",
+          "enforced"
+        ],
+        "$defs": {
+          "kinuvo.protocol.approval.DenyRules": {
+            "type": "object",
+            "properties": {
+              "tools": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "shell": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "kinuvo.protocol.execution.PolicyCeiling": {
+            "type": "object",
+            "properties": {
+              "deny": {
+                "$ref": "#/$defs/kinuvo.protocol.approval.DenyRules"
+              },
+              "tolerance": {
+                "type": "string"
+              },
+              "scopes": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/kinuvo.protocol.execution.PolicyScope"
+                }
+              },
+              "mandatoryAsk": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "tolerance"
+            ]
+          },
+          "kinuvo.protocol.execution.PolicyScope": {
+            "type": "object",
+            "properties": {
+              "names": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "groups": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/$defs/kinuvo.protocol.tool.ToolGroup"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "toolsets": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "tolerance": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "ask": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "kinuvo.protocol.execution.RemotePolicyConfirmation": {
+            "type": "object",
+            "properties": {
+              "ceiling": {
+                "$ref": "#/$defs/kinuvo.protocol.execution.PolicyCeiling"
+              },
+              "enforced": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "ceiling",
+              "enforced"
+            ]
+          },
+          "kinuvo.protocol.tool.ToolGroup": {
+            "type": "string",
+            "enum": [
+              "Core",
+              "Data",
+              "Interactive",
+              "Skills",
+              "Exec",
+              "Automation",
+              "External",
+              "Internal"
+            ]
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": true
+      },
+      "_meta": {
+        "kinuvo/capabilities": [
+          "Link"
+        ],
+        "kinuvo/errors": [
+          "conflict",
+          "forbidden",
+          "invalid_params",
+          "not_found",
+          "unavailable"
+        ]
+      }
+    },
+    {
       "name": "execution.remote.receipt",
       "description": "Kinuvo query `execution.remote.receipt`.",
       "inputSchema": {
@@ -9296,66 +9625,133 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "agentId": {
-            "type": "string"
+          "input": {
+            "$ref": "#/$defs/kinuvo.protocol.session.SendParams"
           },
-          "sessionId": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "text": {
-            "type": "string"
-          },
-          "attachments": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "voice": {
-            "type": "boolean"
-          },
-          "submissionId": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "action": {
-            "anyOf": [
-              {
-                "$ref": "#/$defs/kinuvo.protocol.surface.SurfaceAction"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "delivery": {
-            "$ref": "#/$defs/kinuvo.protocol.session.SendDelivery"
-          },
-          "discovery": {
-            "type": "boolean"
-          },
-          "requireNoInterrupts": {
-            "type": "boolean"
+          "ceiling": {
+            "$ref": "#/$defs/kinuvo.protocol.execution.PolicyCeiling"
           }
         },
         "required": [
-          "agentId",
-          "text"
+          "input",
+          "ceiling"
         ],
         "$defs": {
+          "kinuvo.protocol.approval.DenyRules": {
+            "type": "object",
+            "properties": {
+              "tools": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "shell": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "kinuvo.protocol.execution.PolicyCeiling": {
+            "type": "object",
+            "properties": {
+              "deny": {
+                "$ref": "#/$defs/kinuvo.protocol.approval.DenyRules"
+              },
+              "tolerance": {
+                "type": "string"
+              },
+              "scopes": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/kinuvo.protocol.execution.PolicyScope"
+                }
+              },
+              "mandatoryAsk": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "tolerance"
+            ]
+          },
+          "kinuvo.protocol.execution.PolicyScope": {
+            "type": "object",
+            "properties": {
+              "names": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "groups": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/$defs/kinuvo.protocol.tool.ToolGroup"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "toolsets": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "tolerance": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "ask": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "kinuvo.protocol.execution.RemoteSendParams": {
+            "type": "object",
+            "properties": {
+              "input": {
+                "$ref": "#/$defs/kinuvo.protocol.session.SendParams"
+              },
+              "ceiling": {
+                "$ref": "#/$defs/kinuvo.protocol.execution.PolicyCeiling"
+              }
+            },
+            "required": [
+              "input",
+              "ceiling"
+            ]
+          },
           "kinuvo.protocol.session.SendDelivery": {
             "type": "string",
             "enum": [
@@ -9453,6 +9849,19 @@
               "sourceComponentId",
               "context",
               "dataModel"
+            ]
+          },
+          "kinuvo.protocol.tool.ToolGroup": {
+            "type": "string",
+            "enum": [
+              "Core",
+              "Data",
+              "Interactive",
+              "Skills",
+              "Exec",
+              "Automation",
+              "External",
+              "Internal"
             ]
           }
         }
@@ -9574,21 +9983,142 @@
         "properties": {
           "agentId": {
             "type": "string"
+          },
+          "ceiling": {
+            "$ref": "#/$defs/kinuvo.protocol.execution.PolicyCeiling"
           }
         },
         "required": [
-          "agentId"
+          "agentId",
+          "ceiling"
         ],
         "$defs": {
-          "kinuvo.protocol.agent.AgentRef": {
+          "kinuvo.protocol.approval.DenyRules": {
+            "type": "object",
+            "properties": {
+              "tools": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "shell": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "kinuvo.protocol.execution.PolicyCeiling": {
+            "type": "object",
+            "properties": {
+              "deny": {
+                "$ref": "#/$defs/kinuvo.protocol.approval.DenyRules"
+              },
+              "tolerance": {
+                "type": "string"
+              },
+              "scopes": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/kinuvo.protocol.execution.PolicyScope"
+                }
+              },
+              "mandatoryAsk": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "tolerance"
+            ]
+          },
+          "kinuvo.protocol.execution.PolicyScope": {
+            "type": "object",
+            "properties": {
+              "names": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "groups": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/$defs/kinuvo.protocol.tool.ToolGroup"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "toolsets": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "tolerance": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "ask": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "kinuvo.protocol.execution.RemoteCreateParams": {
             "type": "object",
             "properties": {
               "agentId": {
                 "type": "string"
+              },
+              "ceiling": {
+                "$ref": "#/$defs/kinuvo.protocol.execution.PolicyCeiling"
               }
             },
             "required": [
-              "agentId"
+              "agentId",
+              "ceiling"
+            ]
+          },
+          "kinuvo.protocol.tool.ToolGroup": {
+            "type": "string",
+            "enum": [
+              "Core",
+              "Data",
+              "Interactive",
+              "Skills",
+              "Exec",
+              "Automation",
+              "External",
+              "Internal"
             ]
           }
         }
@@ -9703,6 +10233,106 @@
           "title"
         ],
         "$defs": {
+          "kinuvo.protocol.approval.DenyRules": {
+            "type": "object",
+            "properties": {
+              "tools": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "shell": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "kinuvo.protocol.execution.PolicyCeiling": {
+            "type": "object",
+            "properties": {
+              "deny": {
+                "$ref": "#/$defs/kinuvo.protocol.approval.DenyRules"
+              },
+              "tolerance": {
+                "type": "string"
+              },
+              "scopes": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/kinuvo.protocol.execution.PolicyScope"
+                }
+              },
+              "mandatoryAsk": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "tolerance"
+            ]
+          },
+          "kinuvo.protocol.execution.PolicyScope": {
+            "type": "object",
+            "properties": {
+              "names": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "groups": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/$defs/kinuvo.protocol.tool.ToolGroup"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "toolsets": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "tolerance": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "ask": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "kinuvo.protocol.routine.RoutineRef": {
             "type": "object",
             "properties": {
@@ -9912,6 +10542,16 @@
                     "type": "string"
                   }
                 }
+              },
+              "policyCeiling": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/kinuvo.protocol.execution.PolicyCeiling"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             }
           },
@@ -9921,6 +10561,19 @@
               "Idle",
               "Running",
               "Waiting"
+            ]
+          },
+          "kinuvo.protocol.tool.ToolGroup": {
+            "type": "string",
+            "enum": [
+              "Core",
+              "Data",
+              "Interactive",
+              "Skills",
+              "Exec",
+              "Automation",
+              "External",
+              "Internal"
             ]
           },
           "kinuvo.protocol.workflow.WorkflowRef": {
@@ -10424,6 +11077,106 @@
               "summary",
               "decision"
             ]
+          },
+          "kinuvo.protocol.approval.DenyRules": {
+            "type": "object",
+            "properties": {
+              "tools": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "shell": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "kinuvo.protocol.execution.PolicyCeiling": {
+            "type": "object",
+            "properties": {
+              "deny": {
+                "$ref": "#/$defs/kinuvo.protocol.approval.DenyRules"
+              },
+              "tolerance": {
+                "type": "string"
+              },
+              "scopes": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/kinuvo.protocol.execution.PolicyScope"
+                }
+              },
+              "mandatoryAsk": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "tolerance"
+            ]
+          },
+          "kinuvo.protocol.execution.PolicyScope": {
+            "type": "object",
+            "properties": {
+              "names": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "groups": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/$defs/kinuvo.protocol.tool.ToolGroup"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "toolsets": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "tolerance": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "ask": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "kinuvo.protocol.knowledge.Note": {
             "type": "object",
@@ -11164,6 +11917,16 @@
                     "type": "string"
                   }
                 }
+              },
+              "policyCeiling": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/kinuvo.protocol.execution.PolicyCeiling"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             }
           },
@@ -11319,6 +12082,19 @@
               "sourceComponentId",
               "context",
               "dataModel"
+            ]
+          },
+          "kinuvo.protocol.tool.ToolGroup": {
+            "type": "string",
+            "enum": [
+              "Core",
+              "Data",
+              "Interactive",
+              "Skills",
+              "Exec",
+              "Automation",
+              "External",
+              "Internal"
             ]
           },
           "kinuvo.protocol.usage.RequestKind": {
@@ -22674,6 +23450,23 @@
           "agentId"
         ],
         "$defs": {
+          "kinuvo.protocol.approval.DenyRules": {
+            "type": "object",
+            "properties": {
+              "tools": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "shell": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "kinuvo.protocol.capability.CapabilitiesParams": {
             "type": "object",
             "properties": {
@@ -22704,6 +23497,89 @@
             "required": [
               "agentId"
             ]
+          },
+          "kinuvo.protocol.execution.PolicyCeiling": {
+            "type": "object",
+            "properties": {
+              "deny": {
+                "$ref": "#/$defs/kinuvo.protocol.approval.DenyRules"
+              },
+              "tolerance": {
+                "type": "string"
+              },
+              "scopes": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/kinuvo.protocol.execution.PolicyScope"
+                }
+              },
+              "mandatoryAsk": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "tolerance"
+            ]
+          },
+          "kinuvo.protocol.execution.PolicyScope": {
+            "type": "object",
+            "properties": {
+              "names": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "groups": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/$defs/kinuvo.protocol.tool.ToolGroup"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "toolsets": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "tolerance": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "ask": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "kinuvo.protocol.session.SessionSettings": {
             "type": "object",
@@ -22766,8 +23642,31 @@
                     "type": "string"
                   }
                 }
+              },
+              "policyCeiling": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/kinuvo.protocol.execution.PolicyCeiling"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             }
+          },
+          "kinuvo.protocol.tool.ToolGroup": {
+            "type": "string",
+            "enum": [
+              "Core",
+              "Data",
+              "Interactive",
+              "Skills",
+              "Exec",
+              "Automation",
+              "External",
+              "Internal"
+            ]
           }
         }
       },
@@ -23316,6 +24215,106 @@
           "settings"
         ],
         "$defs": {
+          "kinuvo.protocol.approval.DenyRules": {
+            "type": "object",
+            "properties": {
+              "tools": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "shell": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "kinuvo.protocol.execution.PolicyCeiling": {
+            "type": "object",
+            "properties": {
+              "deny": {
+                "$ref": "#/$defs/kinuvo.protocol.approval.DenyRules"
+              },
+              "tolerance": {
+                "type": "string"
+              },
+              "scopes": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/kinuvo.protocol.execution.PolicyScope"
+                }
+              },
+              "mandatoryAsk": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "tolerance"
+            ]
+          },
+          "kinuvo.protocol.execution.PolicyScope": {
+            "type": "object",
+            "properties": {
+              "names": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "groups": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/$defs/kinuvo.protocol.tool.ToolGroup"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "toolsets": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "tolerance": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "ask": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "kinuvo.protocol.session.ConfigureSessionParams": {
             "type": "object",
             "properties": {
@@ -23399,8 +24398,31 @@
                     "type": "string"
                   }
                 }
+              },
+              "policyCeiling": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/kinuvo.protocol.execution.PolicyCeiling"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             }
+          },
+          "kinuvo.protocol.tool.ToolGroup": {
+            "type": "string",
+            "enum": [
+              "Core",
+              "Data",
+              "Interactive",
+              "Skills",
+              "Exec",
+              "Automation",
+              "External",
+              "Internal"
+            ]
           }
         }
       },
@@ -23514,6 +24536,106 @@
           "title"
         ],
         "$defs": {
+          "kinuvo.protocol.approval.DenyRules": {
+            "type": "object",
+            "properties": {
+              "tools": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "shell": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "kinuvo.protocol.execution.PolicyCeiling": {
+            "type": "object",
+            "properties": {
+              "deny": {
+                "$ref": "#/$defs/kinuvo.protocol.approval.DenyRules"
+              },
+              "tolerance": {
+                "type": "string"
+              },
+              "scopes": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/kinuvo.protocol.execution.PolicyScope"
+                }
+              },
+              "mandatoryAsk": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "tolerance"
+            ]
+          },
+          "kinuvo.protocol.execution.PolicyScope": {
+            "type": "object",
+            "properties": {
+              "names": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "groups": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/$defs/kinuvo.protocol.tool.ToolGroup"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "toolsets": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "tolerance": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "ask": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "kinuvo.protocol.routine.RoutineRef": {
             "type": "object",
             "properties": {
@@ -23723,6 +24845,16 @@
                     "type": "string"
                   }
                 }
+              },
+              "policyCeiling": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/kinuvo.protocol.execution.PolicyCeiling"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             }
           },
@@ -23732,6 +24864,19 @@
               "Idle",
               "Running",
               "Waiting"
+            ]
+          },
+          "kinuvo.protocol.tool.ToolGroup": {
+            "type": "string",
+            "enum": [
+              "Core",
+              "Data",
+              "Interactive",
+              "Skills",
+              "Exec",
+              "Automation",
+              "External",
+              "Internal"
             ]
           },
           "kinuvo.protocol.workflow.WorkflowRef": {
@@ -23906,6 +25051,106 @@
           "title"
         ],
         "$defs": {
+          "kinuvo.protocol.approval.DenyRules": {
+            "type": "object",
+            "properties": {
+              "tools": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "shell": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "kinuvo.protocol.execution.PolicyCeiling": {
+            "type": "object",
+            "properties": {
+              "deny": {
+                "$ref": "#/$defs/kinuvo.protocol.approval.DenyRules"
+              },
+              "tolerance": {
+                "type": "string"
+              },
+              "scopes": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/kinuvo.protocol.execution.PolicyScope"
+                }
+              },
+              "mandatoryAsk": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "tolerance"
+            ]
+          },
+          "kinuvo.protocol.execution.PolicyScope": {
+            "type": "object",
+            "properties": {
+              "names": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "groups": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/$defs/kinuvo.protocol.tool.ToolGroup"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "toolsets": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "tolerance": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "ask": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "kinuvo.protocol.routine.RoutineRef": {
             "type": "object",
             "properties": {
@@ -24115,6 +25360,16 @@
                     "type": "string"
                   }
                 }
+              },
+              "policyCeiling": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/kinuvo.protocol.execution.PolicyCeiling"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             }
           },
@@ -24124,6 +25379,19 @@
               "Idle",
               "Running",
               "Waiting"
+            ]
+          },
+          "kinuvo.protocol.tool.ToolGroup": {
+            "type": "string",
+            "enum": [
+              "Core",
+              "Data",
+              "Interactive",
+              "Skills",
+              "Exec",
+              "Automation",
+              "External",
+              "Internal"
             ]
           },
           "kinuvo.protocol.workflow.WorkflowRef": {
@@ -24306,6 +25574,106 @@
           "title"
         ],
         "$defs": {
+          "kinuvo.protocol.approval.DenyRules": {
+            "type": "object",
+            "properties": {
+              "tools": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "shell": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "kinuvo.protocol.execution.PolicyCeiling": {
+            "type": "object",
+            "properties": {
+              "deny": {
+                "$ref": "#/$defs/kinuvo.protocol.approval.DenyRules"
+              },
+              "tolerance": {
+                "type": "string"
+              },
+              "scopes": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/kinuvo.protocol.execution.PolicyScope"
+                }
+              },
+              "mandatoryAsk": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "tolerance"
+            ]
+          },
+          "kinuvo.protocol.execution.PolicyScope": {
+            "type": "object",
+            "properties": {
+              "names": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "groups": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/$defs/kinuvo.protocol.tool.ToolGroup"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "toolsets": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "tolerance": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "ask": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "kinuvo.protocol.routine.RoutineRef": {
             "type": "object",
             "properties": {
@@ -24515,6 +25883,16 @@
                     "type": "string"
                   }
                 }
+              },
+              "policyCeiling": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/kinuvo.protocol.execution.PolicyCeiling"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             }
           },
@@ -24524,6 +25902,19 @@
               "Idle",
               "Running",
               "Waiting"
+            ]
+          },
+          "kinuvo.protocol.tool.ToolGroup": {
+            "type": "string",
+            "enum": [
+              "Core",
+              "Data",
+              "Interactive",
+              "Skills",
+              "Exec",
+              "Automation",
+              "External",
+              "Internal"
             ]
           },
           "kinuvo.protocol.workflow.WorkflowRef": {
@@ -25090,6 +26481,106 @@
               "summary",
               "decision"
             ]
+          },
+          "kinuvo.protocol.approval.DenyRules": {
+            "type": "object",
+            "properties": {
+              "tools": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "shell": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "kinuvo.protocol.execution.PolicyCeiling": {
+            "type": "object",
+            "properties": {
+              "deny": {
+                "$ref": "#/$defs/kinuvo.protocol.approval.DenyRules"
+              },
+              "tolerance": {
+                "type": "string"
+              },
+              "scopes": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/kinuvo.protocol.execution.PolicyScope"
+                }
+              },
+              "mandatoryAsk": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "tolerance"
+            ]
+          },
+          "kinuvo.protocol.execution.PolicyScope": {
+            "type": "object",
+            "properties": {
+              "names": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "groups": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/$defs/kinuvo.protocol.tool.ToolGroup"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "toolsets": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "tolerance": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "ask": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "kinuvo.protocol.knowledge.Note": {
             "type": "object",
@@ -25830,6 +27321,16 @@
                     "type": "string"
                   }
                 }
+              },
+              "policyCeiling": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/kinuvo.protocol.execution.PolicyCeiling"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             }
           },
@@ -25985,6 +27486,19 @@
               "sourceComponentId",
               "context",
               "dataModel"
+            ]
+          },
+          "kinuvo.protocol.tool.ToolGroup": {
+            "type": "string",
+            "enum": [
+              "Core",
+              "Data",
+              "Interactive",
+              "Skills",
+              "Exec",
+              "Automation",
+              "External",
+              "Internal"
             ]
           },
           "kinuvo.protocol.usage.RequestKind": {
@@ -27476,6 +28990,106 @@
           "title"
         ],
         "$defs": {
+          "kinuvo.protocol.approval.DenyRules": {
+            "type": "object",
+            "properties": {
+              "tools": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "shell": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "kinuvo.protocol.execution.PolicyCeiling": {
+            "type": "object",
+            "properties": {
+              "deny": {
+                "$ref": "#/$defs/kinuvo.protocol.approval.DenyRules"
+              },
+              "tolerance": {
+                "type": "string"
+              },
+              "scopes": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/kinuvo.protocol.execution.PolicyScope"
+                }
+              },
+              "mandatoryAsk": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "tolerance"
+            ]
+          },
+          "kinuvo.protocol.execution.PolicyScope": {
+            "type": "object",
+            "properties": {
+              "names": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "groups": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/$defs/kinuvo.protocol.tool.ToolGroup"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "toolsets": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "tolerance": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "ask": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "kinuvo.protocol.routine.RoutineRef": {
             "type": "object",
             "properties": {
@@ -27685,6 +29299,16 @@
                     "type": "string"
                   }
                 }
+              },
+              "policyCeiling": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/kinuvo.protocol.execution.PolicyCeiling"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             }
           },
@@ -27694,6 +29318,19 @@
               "Idle",
               "Running",
               "Waiting"
+            ]
+          },
+          "kinuvo.protocol.tool.ToolGroup": {
+            "type": "string",
+            "enum": [
+              "Core",
+              "Data",
+              "Interactive",
+              "Skills",
+              "Exec",
+              "Automation",
+              "External",
+              "Internal"
             ]
           },
           "kinuvo.protocol.workflow.WorkflowRef": {
@@ -28116,6 +29753,106 @@
           "title"
         ],
         "$defs": {
+          "kinuvo.protocol.approval.DenyRules": {
+            "type": "object",
+            "properties": {
+              "tools": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "shell": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "kinuvo.protocol.execution.PolicyCeiling": {
+            "type": "object",
+            "properties": {
+              "deny": {
+                "$ref": "#/$defs/kinuvo.protocol.approval.DenyRules"
+              },
+              "tolerance": {
+                "type": "string"
+              },
+              "scopes": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/kinuvo.protocol.execution.PolicyScope"
+                }
+              },
+              "mandatoryAsk": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "tolerance"
+            ]
+          },
+          "kinuvo.protocol.execution.PolicyScope": {
+            "type": "object",
+            "properties": {
+              "names": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "groups": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/$defs/kinuvo.protocol.tool.ToolGroup"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "toolsets": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "tolerance": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "ask": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "kinuvo.protocol.routine.RoutineRef": {
             "type": "object",
             "properties": {
@@ -28325,6 +30062,16 @@
                     "type": "string"
                   }
                 }
+              },
+              "policyCeiling": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/kinuvo.protocol.execution.PolicyCeiling"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             }
           },
@@ -28334,6 +30081,19 @@
               "Idle",
               "Running",
               "Waiting"
+            ]
+          },
+          "kinuvo.protocol.tool.ToolGroup": {
+            "type": "string",
+            "enum": [
+              "Core",
+              "Data",
+              "Interactive",
+              "Skills",
+              "Exec",
+              "Automation",
+              "External",
+              "Internal"
             ]
           },
           "kinuvo.protocol.workflow.WorkflowRef": {
@@ -28487,6 +30247,106 @@
           "hasMore"
         ],
         "$defs": {
+          "kinuvo.protocol.approval.DenyRules": {
+            "type": "object",
+            "properties": {
+              "tools": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "shell": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "kinuvo.protocol.execution.PolicyCeiling": {
+            "type": "object",
+            "properties": {
+              "deny": {
+                "$ref": "#/$defs/kinuvo.protocol.approval.DenyRules"
+              },
+              "tolerance": {
+                "type": "string"
+              },
+              "scopes": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/kinuvo.protocol.execution.PolicyScope"
+                }
+              },
+              "mandatoryAsk": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "tolerance"
+            ]
+          },
+          "kinuvo.protocol.execution.PolicyScope": {
+            "type": "object",
+            "properties": {
+              "names": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "groups": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/$defs/kinuvo.protocol.tool.ToolGroup"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "toolsets": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "tolerance": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "ask": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "kinuvo.protocol.routine.RoutineRef": {
             "type": "object",
             "properties": {
@@ -28733,6 +30593,16 @@
                     "type": "string"
                   }
                 }
+              },
+              "policyCeiling": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/kinuvo.protocol.execution.PolicyCeiling"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             }
           },
@@ -28742,6 +30612,19 @@
               "Idle",
               "Running",
               "Waiting"
+            ]
+          },
+          "kinuvo.protocol.tool.ToolGroup": {
+            "type": "string",
+            "enum": [
+              "Core",
+              "Data",
+              "Interactive",
+              "Skills",
+              "Exec",
+              "Automation",
+              "External",
+              "Internal"
             ]
           },
           "kinuvo.protocol.workflow.WorkflowRef": {
