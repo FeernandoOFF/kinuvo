@@ -29,7 +29,7 @@ private class ExternalServerTestFixture {
 
 val ExternalServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
     testFixture { ExternalServerTestFixture() } closeWith { deleteTemporaryDirectories() } asContextForEach {
-        test("production ACP and Remote refuse unproven admission") {
+        test("production ACP refuses unproven admission and Remote needs a confirmed link") {
             with(it) {
                 val dir = temporaryDirectories.create("kinuvo-unproven-harnesses").toFile()
                 val server = JvmServerHost(JvmAgentRuntime(home = Path(dir.path)))
@@ -45,7 +45,8 @@ val ExternalServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         connected.call(ExecutionOperations.SaveAgent, AgentRegistration(agent, name, name, cwd = dir.path, remoteAgentId = "source"))
                         assertFails { connected.call(SessionOperations.Create, AgentRef(agent)) }
                         val entries = server.harness.store.sessions(agent).flatMap { session -> server.harness.store.entries(agent, session.id) }
-                        assertTrue(entries.filterIsInstance<SessionEntry.Notice>().any { notice -> notice.code == "policy_admission_refused" })
+                        // Remote's gates hold once the remote Server confirms the ceiling, so a missing link fails at connect instead.
+                        assertEquals(name == "acp", entries.filterIsInstance<SessionEntry.Notice>().any { notice -> notice.code == "policy_admission_refused" })
                     }
                 } finally { client?.close(); server.stop() }
             }
