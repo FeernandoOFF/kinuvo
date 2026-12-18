@@ -4,6 +4,7 @@ import de.infix.testBalloon.framework.core.testSuite
 import kinuvo.protocol.plugin.ToolIdentity
 import kinuvo.protocol.plugin.PluginInstanceId
 import kinuvo.server.plugin.CoreTool
+import kinuvo.server.plugin.Tool
 import kinuvo.server.plugin.toolSpec
 import kinuvo.protocol.tool.ToolNames
 import kotlinx.serialization.json.JsonObject
@@ -36,6 +37,14 @@ val PolicyTest by testSuite {
                         override suspend fun execute(args: JsonObject) = error("Must not execute")
                     }
                     for (action in actions) assertIs<Verdict.Block>(policy.decide(tool, """{"action":"$action"}"""))
+                }
+                for (name in listOf("reminders_create", "reminders_update")) {
+                    val aliased = object : Tool {
+                        override val identity = ToolIdentity(PluginInstanceId("acme.reminders"), name)
+                        override val descriptor = toolSpec("reminders__acme__$name", "Reminders")
+                        override suspend fun execute(args: JsonObject) = error("Must not execute")
+                    }
+                    assertIs<Verdict.Block>(policy.decide(aliased, "{}"))
                 }
             }
         }
