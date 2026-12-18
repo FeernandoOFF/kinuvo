@@ -93,9 +93,10 @@ internal suspend fun openRemoteView(
             }
         }
 
+        val view = source.view(SubscribeParams(agent, session, after = cursor.position, rewrite = cursor.rewrite))
         val watching = scope.launch(start = CoroutineStart.ATOMIC) {
             try {
-                source.view(SubscribeParams(agent, session, after = cursor.position, rewrite = cursor.rewrite)).collect { update ->
+                view.collect { update ->
                     lock.withLock {
                         when (update) {
                             is Remote.Update.Snapshot -> if (update.sessionId == session) {

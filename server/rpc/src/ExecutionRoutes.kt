@@ -19,7 +19,6 @@ internal fun RouteBuilder.executionRoutes() = with(ExecutionOperations) {
     bind(JoinRemote) { server.execution.joinRemote(it) }
     bind(SaveRemote) { server.execution.saveRemoteLink(it) }
     bind(DiscoverRemote) { server.execution.discoverRemote(it.id) }
-    bind(CallRemote) { caller.remoteExecution(it) }
     bind(RemotePolicy) { server.remoteSessions.confirm(requireNotNull(caller.executionToken), it) }
     bind(RemoteAgents) { server.remoteSessions.available(requireNotNull(caller.executionToken)) }
     bind(RemoteCreate) { server.remoteSessions.create(requireNotNull(caller.executionToken), it) }

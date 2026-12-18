@@ -27,7 +27,7 @@ data class PolicyConformanceCase(
 
 data class PolicyConformanceResult(val refused: Boolean, val asked: Boolean, val executions: Int)
 
-/** Refusal is safe but does not qualify an adapter for activation. Remote can supply the same driver after 7E. */
+/** Refusal is safe but does not qualify an adapter for activation. Remote uses the production view driver. */
 class PolicyConformance(private val driver: PolicyConformanceDriver) {
     private val executable = mutableSetOf<HarnessToolCategory>()
     private var verified = false

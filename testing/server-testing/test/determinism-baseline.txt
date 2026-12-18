@@ -119,8 +119,6 @@ testing/server-testing/test/ArtifactStateTest.kt#Dispatchers.Default
 testing/server-testing/test/HarnessContractTest.kt#Dispatchers.Default
 testing/server-testing/test/LiveAcpTest.kt#Dispatchers.Default
 testing/server-testing/test/NativeExecutionPathTest.kt#Dispatchers.Default
-testing/server-testing/test/RemotePortedTest.kt#Dispatchers.Default
-testing/server-testing/test/RemotePortedTest.kt#delay
 testing/server-testing/test/SessionLogPathTest.kt#Dispatchers.Default
 testing/server-testing/test/TestServerTest.kt#Dispatchers.Default
 testing/server-testing/test/ToolPolicyPathTest.kt#Dispatchers.Default

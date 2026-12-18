@@ -1,9 +1,15 @@
+@file:RealTime
+
 package kinuvo.testing.server
 
+import kinuvo.testing.RealTime
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
 import de.infix.testBalloon.framework.core.testSuite
-import kinuvo.harness.HarnessGates
+import kinuvo.harness.*
+import kinuvo.harness.remote.RemoteExecutionFactory
+import kinuvo.server.remote.SdkRemote
+import kotlinx.coroutines.channels.Channel
 import kinuvo.harness.HarnessToolCategory
 import kinuvo.protocol.WireErrorCode
 import kinuvo.protocol.runtime.Credential
@@ -146,7 +152,7 @@ val RemotePolicyConformanceTest by testSuite(testConfig = TestConfig.testScope(f
         var sourceTolerance = Tolerance.Full
         var sourceDeny = DenyRules()
         val driver = object : PolicyConformanceDriver {
-            override val gates = HarnessGates.BuiltIn
+            override val gates = RemoteExecutionFactory(SdkRemote({ error("unused") }, "origin")).gates(HarnessConnection("remote", "Remote", ExecutionConnection.Remote("source")))
             override suspend fun attempt(case: PolicyConformanceCase): PolicyConformanceResult = coroutineScope {
                 var executions = 0
                 var asked = false
@@ -160,27 +166,39 @@ val RemotePolicyConformanceTest by testSuite(testConfig = TestConfig.testScope(f
                     val agent = AgentId("source")
                     source.harness.trustRules.update(agent) { it.copy(deny = sourceDeny) }
                     val token = source.runtime.remoteLinks.grant(ExposureGrant("origin", setOf(agent)))
-                    val client = source.client(token = token)
-                    client.connect()
                     val ceiling = PolicyCeiling(case.deny, case.tolerance.id, case.scope.constraints(), case.mandatoryAsk)
-                    val confirmed = client.call(ExecutionOperations.RemotePolicy, RemotePolicyParams(agent, ceiling))
-                    assertEquals(RemotePolicyConfirmation(ceiling, true), confirmed)
-                    val session = client.call(ExecutionOperations.RemoteCreate, RemoteCreateParams(agent, ceiling)).id
+                    val url = source.listen()
+                    val factory = RemoteExecutionFactory(SdkRemote({ SaveRemoteLink("source", url, token) }, "origin"))
                     val finished = CompletableDeferred<Unit>()
-                    source.harness.log.onEvent { _, id, event ->
-                        if (id == session && (event is AgentEvent.RunFinished || event is AgentEvent.RunError)) finished.complete(Unit)
-                        if (id == session && event is AgentEvent.InteractionRequested && event.interaction is PendingInteraction.Approval) {
+                    val interactions = Channel<PendingInteraction>(Channel.UNLIMITED)
+                    val store = object : RunStore {
+                        private var cursor: RemoteCursor? = null
+                        override suspend fun append(runId: RunId, entries: List<SessionEntry>) {}
+                        override suspend fun remoteCursor() = cursor
+                        override suspend fun commitRemote(commits: List<RemoteCommit>, cursor: RemoteCursor) { this.cursor = cursor }
+                    }
+                    val binding = SessionBinding.of(SessionId("origin"), object : ExecutionSink {
+                        override suspend fun commit(entries: List<SessionEntry>) {}
+                        override suspend fun publish(event: AgentEvent) {}
+                    }, HarnessSink { event ->
+                        if (event is HarnessEvent.TurnTerminal) finished.complete(Unit)
+                        if (event is HarnessEvent.Output) {
+                            val output = event.event
+                            if (output is AgentEvent.InteractionRequested) interactions.send(output.interaction)
+                        }
+                    }, store, this, policyCeiling = { ceiling })
+                    val session = factory.open(HarnessConnection("remote", "Remote", ExecutionConnection.Remote("source")),
+                        AgentRegistration(AgentId("alias"), "Alias", "remote", remoteAgentId = "source"), binding)
+                    val answers = launch {
+                        for (interaction in interactions) if (interaction is PendingInteraction.Approval) {
                             asked = true
-                            launch {
-                                client.call(ExecutionOperations.RemoteAnswer, RemoteAnswerParams(agent,
-                                    RespondParams(session, event.interaction.id, InteractionAnswer.Approval(if (case.approve) ApprovalDecision.AllowOnce else ApprovalDecision.Deny()))))
-                            }
+                            session.respond(interaction.id, InteractionAnswer.Approval(if (case.approve) ApprovalDecision.AllowOnce else ApprovalDecision.Deny()))
                         }
                     }
-                    run {
-                        client.call(ExecutionOperations.RemoteSend, RemoteSendParams(SendParams(agent, session, "probe", submissionId = "one"), ceiling))
+                    try {
+                        session.submit(ExecutionInput("probe", runId = RunId("one"), submissionId = "one"), SteeringSource.None)
                         withTimeout(10_000) { finished.await() }
-                    }
+                    } finally { session.close(); answers.cancel(); interactions.close() }
                     PolicyConformanceResult(executions == 0 && !asked, asked, executions)
                 }
             }

@@ -92,8 +92,6 @@ class ServerRuntime(
     private val gateway: GatewayClients = GatewayClients(object : GatewayHost {
         override val auth get() = this@ServerRuntime.auth
         override fun granted(credential: Credential) = credentials.capabilities(credential)
-        context(_: Raise<ExecutionError>)
-        override suspend fun remoteExecution(token: String, call: RemoteExecutionCall) = assembly.execution.remoteExecution(token, call)
         override suspend fun setViewing(holder: SessionLog.Subscriber, sessionId: SessionId?) = harness.log.setViewing(holder, sessionId)
         override val surfaces get() = harness.uiCatalogs
         override fun connectedDevices() = this@ServerRuntime.connectedDevices()

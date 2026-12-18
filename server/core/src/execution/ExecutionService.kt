@@ -40,7 +40,6 @@ class ExecutionService internal constructor(
     private val remote: RemoteHarness?,
     private val remoteLinks: RemoteLinks,
     private val invites: RemoteInvites,
-    private val gateway: RemoteGateway,
     private val serverName: String,
     private val capabilities: () -> ServerCapabilities,
     private val sequence: () -> Long,
@@ -211,9 +210,6 @@ class ExecutionService internal constructor(
 
     context(_: Raise<ExecutionError>)
     suspend fun discoverRemote(id: String) = (remote ?: raise(ExecutionError.NoRemoteServers)).let { reaching { it.discover(id) } }
-
-    context(_: Raise<ExecutionError>)
-    suspend fun remoteExecution(token: String, call: RemoteExecutionCall) = guarded { gateway.call(token, call) }
 
     context(_: Raise<ExecutionError>)
     suspend fun saveConnection(config: HarnessConnection): HarnessConnectionStatus {

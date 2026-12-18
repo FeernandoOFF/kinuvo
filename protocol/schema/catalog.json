@@ -1818,43 +1818,6 @@
       "sensitive": false
     },
     {
-      "name": "execution.remote.call",
-      "kind": "Command",
-      "capabilities": [
-        "Link"
-      ],
-      "errors": {
-        "name": "execution",
-        "codes": [
-          "conflict",
-          "forbidden",
-          "invalid_params",
-          "not_found",
-          "unavailable"
-        ]
-      },
-      "since": 9,
-      "payloads": {
-        "type": "unary",
-        "params": {
-          "root": {
-            "type": "ref",
-            "name": "kinuvo.protocol.execution.RemoteExecutionCall"
-          },
-          "definitions": {}
-        },
-        "result": {
-          "root": {
-            "type": "ref",
-            "name": "kinuvo.protocol.execution.RemoteExecutionResult"
-          },
-          "definitions": {}
-        }
-      },
-      "retry": "Never",
-      "sensitive": false
-    },
-    {
       "name": "execution.remote.cancel",
       "kind": "Command",
       "capabilities": [
@@ -14275,80 +14238,6 @@
         }
       ]
     },
-    "kinuvo.protocol.execution.RemoteExecutionCall": {
-      "type": "object",
-      "fields": [
-        {
-          "name": "agentId",
-          "shape": {
-            "type": "nullable",
-            "of": {
-              "type": "string"
-            }
-          },
-          "optional": true
-        },
-        {
-          "name": "sessionId",
-          "shape": {
-            "type": "nullable",
-            "of": {
-              "type": "string"
-            }
-          },
-          "optional": true
-        },
-        {
-          "name": "action",
-          "shape": {
-            "type": "string"
-          },
-          "optional": true
-        },
-        {
-          "name": "text",
-          "shape": {
-            "type": "nullable",
-            "of": {
-              "type": "string"
-            }
-          },
-          "optional": true
-        },
-        {
-          "name": "requestId",
-          "shape": {
-            "type": "nullable",
-            "of": {
-              "type": "string"
-            }
-          },
-          "optional": true
-        },
-        {
-          "name": "answer",
-          "shape": {
-            "type": "nullable",
-            "of": {
-              "type": "ref",
-              "name": "kinuvo.protocol.approval.InteractionAnswer"
-            }
-          },
-          "optional": true
-        },
-        {
-          "name": "surfaceAction",
-          "shape": {
-            "type": "nullable",
-            "of": {
-              "type": "ref",
-              "name": "kinuvo.protocol.surface.SurfaceAction"
-            }
-          },
-          "optional": true
-        }
-      ]
-    },
     "kinuvo.protocol.execution.RemoteExecutionResult": {
       "type": "object",
       "fields": [
@@ -24480,5 +24369,5 @@
       "definitions": {}
     }
   },
-  "catalogMajor": 4
+  "catalogMajor": 5
 }

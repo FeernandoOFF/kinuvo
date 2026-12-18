@@ -118,8 +118,6 @@ data class JoinRemoteLink(val id: String, val invite: String) {
     override fun toString() = "JoinRemoteLink(id=$id)"
 }
 @Serializable
-data class RemoteExecutionCall(val agentId: AgentId? = null, val sessionId: SessionId? = null, val action: String = "list", val text: String? = null, val requestId: InteractionId? = null, val answer: InteractionAnswer? = null, val surfaceAction: SurfaceAction? = null)
-@Serializable
 data class RemoteExecutionResult(val agents: List<AgentInfo> = emptyList(), val snapshot: ExecutionSnapshot? = null, val accepted: Boolean = true)
 
 @Serializable

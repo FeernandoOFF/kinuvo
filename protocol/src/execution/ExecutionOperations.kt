@@ -65,8 +65,6 @@ object ExecutionOperations : OperationFamily<ExecutionError>(ExecutionError, sin
     val SaveRemote = command("execution.remote.save", SaveRemoteLink.serializer(), Unit.serializer(), Retry.Idempotent, Management, sensitive = true)
     /** Links a Server by the private-tunnel invite its Share Agents showed. Carries that invite, which works once. Never resent: the first spent it. */
     val JoinRemote = command("execution.remote.join", JoinRemoteLink.serializer(), Unit.serializer(), Retry.Never, Management, sensitive = true)
-    /** What a linked Server asks of the Agents this one exposes, over its execution link. Never resent: `create` makes another Session and `send` another message. */
-    val CallRemote = command("execution.remote.call", RemoteExecutionCall.serializer(), RemoteExecutionResult.serializer(), Retry.Never, Link)
     val RemotePolicy = query("execution.remote.policy", RemotePolicyParams.serializer(), RemotePolicyConfirmation.serializer(), Link)
     val RemoteAgents = query("execution.remote.agents", Unit.serializer(), ListSerializer(AgentInfo.serializer()), Link)
     val RemoteCreate = command("execution.remote.session.create", RemoteCreateParams.serializer(), SessionInfo.serializer(), Retry.Never, Link)

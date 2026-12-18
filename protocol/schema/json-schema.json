@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:kinuvo:catalog:4",
-  "title": "Kinuvo catalog 4",
+  "$id": "urn:kinuvo:catalog:5",
+  "title": "Kinuvo catalog 5",
   "operations": {
     "agent.create": {
       "kind": "Command",
@@ -1159,30 +1159,6 @@
       },
       "result": {
         "type": "boolean"
-      }
-    },
-    "execution.remote.call": {
-      "kind": "Command",
-      "capabilities": [
-        "Link"
-      ],
-      "errors": {
-        "type": "execution",
-        "codes": [
-          "conflict",
-          "forbidden",
-          "invalid_params",
-          "not_found",
-          "unavailable"
-        ]
-      },
-      "since": 9,
-      "retry": "Never",
-      "params": {
-        "$ref": "#/$defs/kinuvo.protocol.execution.RemoteExecutionCall"
-      },
-      "result": {
-        "$ref": "#/$defs/kinuvo.protocol.execution.RemoteExecutionResult"
       }
     },
     "execution.remote.cancel": {
@@ -10380,74 +10356,6 @@
         "agentId",
         "ceiling"
       ]
-    },
-    "kinuvo.protocol.execution.RemoteExecutionCall": {
-      "type": "object",
-      "properties": {
-        "agentId": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "sessionId": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "action": {
-          "type": "string"
-        },
-        "text": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "requestId": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "answer": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/kinuvo.protocol.approval.InteractionAnswer"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "surfaceAction": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/kinuvo.protocol.surface.SurfaceAction"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      }
     },
     "kinuvo.protocol.execution.RemoteExecutionResult": {
       "type": "object",
