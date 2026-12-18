@@ -254,7 +254,7 @@ class AgentExecution(
         val ceiling = log.storedSettings(parent.agentId, parent.sessionId).policyCeiling
         require(ceiling == null || registry.registration(agent) == null) { "This child harness cannot enforce the inherited Policy ceiling" }
         return if (registry.registration(agent) != null) management.withLock { external.create(agent, parent) }
-        else log.createChild(agent, parent, ceiling?.let { (settings ?: SessionSettings()).copy(policyCeiling = it) } ?: settings)
+        else log.createChild(agent, parent, ceiling?.let { (settings ?: SessionSettings()).copy(policyCeiling = it) } ?: settings, hidden = settings != null)
     }
 
     internal suspend fun trySteer(params: SendParams, allowed: suspend () -> Boolean, fallback: suspend () -> Unit): Boolean =

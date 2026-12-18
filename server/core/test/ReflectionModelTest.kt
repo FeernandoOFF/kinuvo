@@ -4,6 +4,10 @@ import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
 
+import kinuvo.protocol.execution.PolicyCeiling
+import kinuvo.protocol.execution.PolicyScope
+import kinuvo.protocol.approval.DenyRules
+import kinuvo.harness.AgentDoc
 import kinuvo.harness.AgentConfig
 import kinuvo.harness.builtin.plugin.*
 import kinuvo.server.plugin.*
@@ -23,6 +27,47 @@ import kotlin.test.*
 import kinuvo.server.providers.ModelProvider
 
 val ReflectionModelTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    test("Session ceilings filter Reflection tools and deny unattended approvals", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            var requests = 0
+            val provider = object : TestModelProvider {
+                override val id = "test"
+                override suspend fun models() = listOf(ModelInfo("tools"))
+                override fun model(config: AgentConfig) = scriptedModel { prompt, tools ->
+                    requests++
+                    if (prompt.messages.toolResults.isEmpty()) flowOf(
+                        StreamFrame.ToolCallComplete("memory", tools.single().name,
+                            """{"action":"add","target":"memory","content":"Remember this"}"""), StreamFrame.End(),
+                    ) else {
+                        assertTrue(prompt.messages.toolResults.single().output.contains("cannot approve"))
+                        flowOf(StreamFrame.End())
+                    }
+                }
+            }
+            val fixture = RuntimeFixture(providers = listOf(provider))
+            val harness = fixture.runtime()
+            try {
+                val agent = fixture.agent.copy(config = fixture.agent.config.copy(tools = listOf(ToolNames.MEMORY)))
+                val session = harness.store.createSession(agent.id, "")
+                val entries = listOf(SessionEntry.UserMessage("Remember this"))
+                for (ceiling in listOf(
+                    PolicyCeiling(DenyRules(tools = listOf("memory")), "full"),
+                    PolicyCeiling(tolerance = "full", scopes = listOf(PolicyScope(names = setOf("web_fetch")))),
+                    PolicyCeiling(tolerance = "strict"),
+                    PolicyCeiling(tolerance = "full", mandatoryAsk = true),
+                    PolicyCeiling(tolerance = "full", scopes = listOf(PolicyScope(ask = setOf("memory")))),
+                )) {
+                    harness.log.append(agent.id, session.id, SessionEntry.Settings(SessionSettings(policyCeiling = ceiling)))
+                    val result = harness.reflect(agent, session.id, entries)
+                    assertEquals(0, result.memory)
+                    assertTrue(harness.log.pending(session.id).isEmpty())
+                }
+                assertEquals(6, requests)
+                assertEquals("", harness.docs.read(agent.id, AgentDoc.Memory))
+            } finally { harness.close() }
+        }
+    }
+
     test("configured default and unavailable models use fresh prompts", testConfig = TestConfig.testScope(true)) {
         with(testScope) {
             val configs = mutableListOf<AgentConfig>()

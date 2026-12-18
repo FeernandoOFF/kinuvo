@@ -5,6 +5,13 @@ import de.infix.testBalloon.framework.core.testScope
 import de.infix.testBalloon.framework.core.testSuite
 import kinuvo.harness.HarnessGates
 import kinuvo.harness.HarnessToolCategory
+import kinuvo.protocol.tool.ToolNames
+import kinuvo.protocol.mcp.McpAppRef
+import kinuvo.protocol.mcp.McpAppRequest
+import kinuvo.protocol.mcp.McpAppToolRequest
+import kinuvo.protocol.mcp.McpOperations
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.boolean
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.approval.DenyRules
 import kinuvo.protocol.approval.RespondParams
@@ -27,6 +34,60 @@ import kotlinx.serialization.json.JsonObject
 import kotlin.test.*
 
 val RemotePolicyConformanceTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    test("grant Sessions refuse automation that cannot preserve their ceiling") {
+        val agent = AgentId("source")
+        TestServer.start(script = {
+            on {
+                toolCall(ToolNames.SCHEDULE, """{"action":"create","name":"Later","prompt":"Run later","every":"1h"}""")
+                toolCall(ToolNames.WORKFLOWS, """{"action":"run","id":"other","wait_seconds":0}""")
+                reply("done")
+            }
+        }, scenario = {
+            agent("source") { it.copy(approvals = "full", tools = listOf(ToolNames.SCHEDULE, ToolNames.WORKFLOWS)) }
+        }).use { source ->
+            val token = source.runtime.remoteLinks.grant(ExposureGrant("origin", setOf(agent)))
+            val remote = source.client(token = token).also { it.connect() }
+            val ceiling = PolicyCeiling(tolerance = "full")
+            val session = remote.call(ExecutionOperations.RemoteCreate, RemoteCreateParams(agent, ceiling)).id
+            val finished = CompletableDeferred<Unit>()
+            source.harness.log.onEvent { _, id, event ->
+                if (id == session && (event is AgentEvent.RunFinished || event is AgentEvent.RunError)) finished.complete(Unit)
+            }
+            remote.call(ExecutionOperations.RemoteSend, RemoteSendParams(SendParams(agent, session, "launch", submissionId = "one"), ceiling))
+            withTimeout(10_000) { finished.await() }
+            val results = source.harness.store.entries(agent, session).filterIsInstance<SessionEntry.ToolResult>()
+            assertEquals(2, results.size)
+            assertTrue(results.all { it.isError && "cannot enforce the inherited Policy ceiling" in it.output })
+        }
+    }
+
+    test("MCP App callbacks in grant Sessions enforce the confirmed origin ceiling") {
+        var executions = 0
+        val agent = AgentId("source")
+        TestServer.start(plugins = listOf(FakeTools(FakeTool("deploy") { executions++; "done" })), scenario = {
+            agent("source") { it.copy(approvals = "full") }
+        }).use { source ->
+            val token = source.runtime.remoteLinks.grant(ExposureGrant("origin", setOf(agent)))
+            val remote = source.client(token = token).also { it.connect() }
+            val owner = source.client().also { it.connect() }
+            for (ceiling in listOf(
+                PolicyCeiling(DenyRules(tools = listOf("deploy")), "full"),
+                PolicyCeiling(tolerance = "full", scopes = listOf(PolicyScope(names = setOf("memory")))),
+            )) {
+                val confirmed = remote.call(ExecutionOperations.RemotePolicy, RemotePolicyParams(agent, ceiling))
+                assertTrue(confirmed.enforced)
+                val session = remote.call(ExecutionOperations.RemoteCreate, RemoteCreateParams(agent, ceiling)).id
+                val call = ToolCallId("app")
+                source.harness.log.append(agent, session, SessionEntry.ToolResult(call, "show_app", "",
+                    app = McpAppRef("server", "ui://deploy", "hash")))
+                val result = owner.call(McpOperations.AppCallTool, McpAppToolRequest(McpAppRequest(agent, session, call), "deploy"))
+                assertTrue(result.getValue("isError").jsonPrimitive.boolean)
+                assertEquals(0, executions)
+                assertTrue(source.harness.log.pending(session).isEmpty())
+            }
+        }
+    }
+
     test("confirmed Remote ceiling executes each category and cannot weaken source Policy") {
         var sourceTolerance = Tolerance.Full
         var sourceDeny = DenyRules()

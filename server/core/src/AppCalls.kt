@@ -65,7 +65,8 @@ class AppCalls internal constructor(
             override suspend fun executeResult(args: JsonObject, callId: String, run: ToolRun) =
                 secrets.redacting(apps.tool(agent.id, ref, request.name)).executeResult(args, callId, run)
         }
-        val policy = Policy(agent.with(store.session(agent.id, sessionId).settings), trustRules, session = sessionTrust.scope(sessionId))
+        val settings = store.session(agent.id, sessionId).settings
+        val policy = Policy(agent.with(settings), trustRules, session = sessionTrust.scope(sessionId), ceiling = settings.policyCeiling)
         val service = ToolService(listOf(tool), approvals = Approvals(policy, approvals, wait = APP_APPROVAL_WAIT))
         val call = SessionEntry.ToolCall(ToolCallId("app-${request.app.callId}-${Uuid.random()}"), tool.descriptor.name, request.arguments.toString(), tool.identity)
         val result = withAppApproval(agent, sessionId, request.name) { turn -> service.invoke(call, turn) }
