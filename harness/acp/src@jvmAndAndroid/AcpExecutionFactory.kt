@@ -18,6 +18,9 @@ class AcpExecutionFactory(private val sources: Sources, private val probeTimeout
     private val persistAttachment: suspend (ExecutionState, AttachmentData) -> Attachment = { _, _ -> error("Output attachment persistence is unavailable") },
     private val policy: HarnessPolicy,
 ) : ExecutionFactory {
+    // ACP permission requests do not cover reads, remembered permissions, or arbitrary native tools.
+    override fun gates(config: HarnessConnection, mode: String?) = HarnessGates.Unproven
+
     override fun locate(binary: String) = locateOnPath(binary)
 
     override suspend fun install(argv: List<String>, timeoutMillis: Long) = runInstall(argv, timeoutMillis, sources.dispatchers.io)

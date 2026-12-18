@@ -62,6 +62,7 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
             try {
                 val log = SessionLog(TestHome(fixedSources()).store, clock = testClock)
                 val factory = object : ExecutionFactory {
+                    override fun gates(config: HarnessConnection, mode: String?) = HarnessGates(HarnessToolCategory.entries.associateWith { HarnessGate.Disabled })
                     override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession {
                         state.reference("native-1")
                         return object : ExecutionSession {
@@ -92,6 +93,8 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
         }
 
         fun finishingFactory(prompts: MutableList<String> = mutableListOf()) = object : ExecutionFactory {
+
+            override fun gates(config: HarnessConnection, mode: String?) = HarnessGates(HarnessToolCategory.entries.associateWith { HarnessGate.Disabled })
             override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession {
                 state.reference("native-1")
                 return object : ExecutionSession {
@@ -253,6 +256,7 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                     val agent = AgentId("a")
                     val parent = log.createSession(AgentId("parent"), "")
                     val factory = object : ExecutionFactory {
+                        override fun gates(config: HarnessConnection, mode: String?) = HarnessGates(HarnessToolCategory.entries.associateWith { HarnessGate.Disabled })
                         override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession {
                             assertEquals(state.sessionId, recovery.load().single().sessionId)
                             state.reference("allocated")
@@ -289,6 +293,7 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                     var opened: SessionId? = null
                     var closed = false
                     val factory = object : ExecutionFactory {
+                        override fun gates(config: HarnessConnection, mode: String?) = HarnessGates(HarnessToolCategory.entries.associateWith { HarnessGate.Disabled })
                         override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession {
                             opened = state.sessionId
                             return object : ExecutionSession {
@@ -323,6 +328,7 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                     val continueSend = CompletableDeferred<Unit>()
                     val prompts = mutableListOf<String>()
                     val factory = object : ExecutionFactory {
+                        override fun gates(config: HarnessConnection, mode: String?) = HarnessGates(HarnessToolCategory.entries.associateWith { HarnessGate.Disabled })
                         override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope) =
                             object : ExecutionSession {
                                 override val capabilities = ExecutionCapabilities(cancel = true)
@@ -375,6 +381,7 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                     var cancellations = 0
                     lateinit var state: ExecutionState
                     val factory = object : ExecutionFactory {
+                        override fun gates(config: HarnessConnection, mode: String?) = HarnessGates(HarnessToolCategory.entries.associateWith { HarnessGate.Disabled })
                         override suspend fun open(config: HarnessConnection, registration: AgentRegistration, execution: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession {
                             state = execution
                             return object : ExecutionSession {
@@ -428,6 +435,7 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                     var prompts = 0
                     lateinit var state: ExecutionState
                     val factory = object : ExecutionFactory {
+                        override fun gates(config: HarnessConnection, mode: String?) = HarnessGates(HarnessToolCategory.entries.associateWith { HarnessGate.Disabled })
                         override suspend fun open(config: HarnessConnection, registration: AgentRegistration, execution: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession {
                             state = execution
                             state.reference("source")
@@ -505,6 +513,7 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                     val log = SessionLog(store, clock = testClock)
                     val storage = newRecovery()
                     val factory = object : ExecutionFactory {
+                        override fun gates(config: HarnessConnection, mode: String?) = HarnessGates(HarnessToolCategory.entries.associateWith { HarnessGate.Disabled })
                         override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope) = object : ExecutionSession {
                             override val capabilities = ExecutionCapabilities()
                             override suspend fun prompt(input: ExecutionInput) = ExecutionAcceptance()
@@ -569,6 +578,7 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                     var cancellations = 0
                     var promptStarted = false
                     val factory = object : ExecutionFactory {
+                        override fun gates(config: HarnessConnection, mode: String?) = HarnessGates(HarnessToolCategory.entries.associateWith { HarnessGate.Disabled })
                         override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession {
                             states += state
                             state.reference("source")
@@ -608,6 +618,7 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                     val log = SessionLog(TestHome(fixedSources()).store, clock = testClock)
                     val failPrompt = CompletableDeferred<Unit>()
                     val factory = object : ExecutionFactory {
+                        override fun gates(config: HarnessConnection, mode: String?) = HarnessGates(HarnessToolCategory.entries.associateWith { HarnessGate.Disabled })
                         override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope) =
                             object : ExecutionSession {
                                 override val capabilities = ExecutionCapabilities()
@@ -643,6 +654,7 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                     lateinit var sink: ExecutionSink
                     var cancellations = 0
                     val factory = object : ExecutionFactory {
+                        override fun gates(config: HarnessConnection, mode: String?) = HarnessGates(HarnessToolCategory.entries.associateWith { HarnessGate.Disabled })
                         override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession {
                             sink = state.boundSink()
                             return object : ExecutionSession {
@@ -685,6 +697,7 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                     var received = false
                     val cancels = mutableListOf<Boolean>()
                     val factory = object : ExecutionFactory {
+                        override fun gates(config: HarnessConnection, mode: String?) = HarnessGates(HarnessToolCategory.entries.associateWith { HarnessGate.Disabled })
                         override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession =
                             object : ExecutionSession {
                                 override val capabilities = ExecutionCapabilities(cancel = true)

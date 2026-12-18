@@ -59,6 +59,8 @@ internal class ServerAssembly(
         }
     }
     private val installedFactory = object : ExecutionFactory {
+        override fun gates(config: HarnessConnection, mode: String?) =
+            (if (config.connection is ExecutionConnection.Remote) remoteFactory else executionFactory)?.gates(config, mode) ?: HarnessGates.Unproven
         override suspend fun probe(config: HarnessConnection) = if (config.connection is ExecutionConnection.Remote) remoteFactory?.probe(config) ?: ExecutionProbe(ExecutionReadiness(true, false, "Remote Servers unavailable", "unsupported")) else executionFactory?.probe(config) ?: ExecutionProbe(ExecutionReadiness(true, false, "ACP unavailable", "unsupported"))
         override fun locate(binary: String) = executionFactory?.locate(binary)
         override suspend fun install(argv: List<String>, timeoutMillis: Long) = executionFactory?.install(argv, timeoutMillis) ?: HarnessInstallResult(false, "ACP unavailable")
@@ -79,7 +81,7 @@ internal class ServerAssembly(
     /** Told of every run, built-in or external, in the order registered at the end of assembly. */
     private val runObservers = RunObservers()
     val external = ExecutionCoordinator(executions, installedFactory, scope, harness.log, executionStorage,
-        resolve = { harness.attachments.download(it) }, readinessChanged = { catalogChanged() }, toolCatalog = harness.composer::externalTools, observers = runObservers)
+        resolve = { harness.attachments.download(it) }, readinessChanged = { catalogChanged() }, toolCatalog = harness.composer::externalTools, observers = runObservers, policyAdmission = harness.composer::admitHarness)
     suspend fun persistExecutionAttachment(state: ExecutionState, data: AttachmentData): Attachment {
         external.currentStateOwner(state)
         require(attachmentMimeType(data.attachment.name) == data.attachment.mimeType) { "Output filename and MIME differ" }

@@ -7,6 +7,10 @@ import de.infix.testBalloon.framework.core.testSuite
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
 import kinuvo.harness.Agent
+import kinuvo.harness.ExecutionFactory
+import kinuvo.harness.HarnessGates
+import kinuvo.harness.HarnessGate
+import kinuvo.harness.HarnessToolCategory
 import kinuvo.harness.AgentDoc
 import kinuvo.harness.acp.AcpExecutionFactory
 import kinuvo.protocol.agent.AgentId
@@ -134,9 +138,18 @@ val McpAcpTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     }
                 }))
             }),
-            executionFactory = { harness -> McpExecutionFactory(AcpExecutionFactory(Sources.system(), policy = { registration, session, kind, call ->
-                harness.composer.decideHarnessCall(registration.serverToolAgent(), session, kind, call)
-            }), harness, access, { listener.url }) },
+            executionFactory = { harness ->
+                val adapter = AcpExecutionFactory(Sources.system(), policy = { registration, session, kind, call ->
+                    harness.composer.decideHarnessCall(registration.serverToolAgent(), session, kind, call)
+                })
+                val script = object : ExecutionFactory by adapter {
+                    override fun gates(config: HarnessConnection, mode: String?) = HarnessGates(
+                        HarnessToolCategory.entries.associateWith { if (it == HarnessToolCategory.Mcp) HarnessGate.Policy else HarnessGate.Disabled },
+                        toolIdentity = true,
+                    )
+                }
+                McpExecutionFactory(script, harness, access, { listener.url })
+            },
         )
         try {
             val client = server.client(token = server.auth.sessionToken()).also { it.connect() }

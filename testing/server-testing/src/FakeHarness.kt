@@ -3,6 +3,9 @@ package kinuvo.testing.server
 import kinuvo.protocol.approval.InteractionId
 import kinuvo.harness.ExecutionAcceptance
 import kinuvo.harness.ExecutionBroker
+import kinuvo.harness.HarnessGates
+import kinuvo.harness.HarnessGate
+import kinuvo.harness.HarnessToolCategory
 import kinuvo.harness.ExecutionFactory
 import kinuvo.harness.ExecutionInput
 import kinuvo.harness.ExecutionSession
@@ -45,6 +48,8 @@ class FakeHarness(
     command: List<String> = listOf("fake-harness"),
     private val turn: suspend FakeExternalSession.(String) -> Unit = { reply("Fake harness replied") },
 ) : ExecutionFactory {
+    override fun gates(config: HarnessConnection, mode: String?) = HarnessGates(HarnessToolCategory.entries.associateWith { HarnessGate.Disabled })
+
     val connection = HarnessConnection(id, name, ExecutionConnection.Acp(command))
     val sessions = CopyOnWriteArrayList<FakeExternalSession>()
     val probes = AtomicInteger()
@@ -76,6 +81,8 @@ class FakeHarness(
 
 /** Routes each connection to its [FakeHarness]. */
 internal class FakeHarnesses(harnesses: List<FakeHarness>) : ExecutionFactory {
+    override fun gates(config: HarnessConnection, mode: String?) = harness(config).gates(config, mode)
+
     private val byId = harnesses.associateBy { it.id }
 
     override suspend fun probe(config: HarnessConnection) = harness(config).probe(config)

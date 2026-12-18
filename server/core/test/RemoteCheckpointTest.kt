@@ -45,6 +45,7 @@ val RemoteCheckpointTest by testSuite(testConfig = TestConfig.testScope(true)) {
                 lateinit var receiving: ExecutionState
                 var submitted: ExecutionInput? = null
                 val factory = object : ExecutionFactory {
+                    override fun gates(config: HarnessConnection, mode: String?) = HarnessGates(HarnessToolCategory.entries.associateWith { HarnessGate.Disabled })
                     override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession {
                         receiving = state
                         state.reference("source-session")

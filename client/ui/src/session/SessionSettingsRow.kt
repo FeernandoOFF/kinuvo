@@ -79,7 +79,7 @@ import kotlin.math.sin
 internal fun RowScope.ComposerSettings(
     settings: SessionSettings, defaults: AgentSettings, models: ModelsCatalog, onChange: (SessionSettings) -> Unit, onAttach: (AttachmentSource) -> Unit = {},
     canAttach: Boolean = true, onRefreshModels: () -> Unit = {}, photos: CapabilityState? = null, files: CapabilityState? = null,
-    agent: String? = null, onAgentDefaults: (() -> Unit)? = null, nativeSettings: Boolean = true, approvalSettings: Boolean = nativeSettings,
+    agent: String? = null, onAgentDefaults: (() -> Unit)? = null, nativeSettings: Boolean = true, approvalSettings: Boolean = nativeSettings, offeredTolerances: Set<String> = APPROVALS.keys,
 ) {
     var attachOpen by remember { mutableStateOf(false) }
     var approvalsOpen by remember { mutableStateOf(false) }
@@ -107,7 +107,7 @@ internal fun RowScope.ComposerSettings(
     val attachButton: @Composable () -> Unit = {
         ControlButton(Lucide.Plus, unavailable?.let { files?.reason }?.let { "Attach: $it" } ?: "Attach", enabled = unavailable == null) { attachOpen = true }
     }
-    val approvalOptions = APPROVALS.keys.toList()
+    val approvalOptions = APPROVALS.keys.filter { it in offeredTolerances }
     fun approvalTitle(option: String) = option.replaceFirstChar { it.uppercase() }
     fun approvalHint(option: String) = APPROVALS[option].orEmpty()
     // The Agent's default is stored as no override, so the Session keeps following later changes to it.
@@ -142,11 +142,11 @@ internal fun RowScope.ComposerSettings(
             }
             Text(ATTACHMENT_LIMITS, Modifier.fillMaxWidth().padding(top = Spacing.space12), style = TextStyles.caption, color = color(mutedColor), textAlign = TextAlign.Center)
         }
-        if (!approvalSettings) return
+        if (!approvalSettings || approvalOptions.isEmpty()) return
         approvalsButton()
         Popover(approvalsOpen, { approvalsOpen = false }, "Ask before acting") {
             scope { approvalsOpen = false }
-            ApprovalChoices(approvals, defaults.approvals, pickApproval)
+            ApprovalChoices(approvals, defaults.approvals, pickApproval, offeredTolerances)
         }
     } else {
         DropdownMenu(
@@ -159,7 +159,7 @@ internal fun RowScope.ComposerSettings(
                 }
             },
         ) { attachButton() }
-        if (!approvalSettings) return
+        if (!approvalSettings || approvalOptions.isEmpty()) return
 
         DropdownMenu(
             expanded = approvalsOpen,
@@ -355,8 +355,8 @@ private fun EffortTrack(levels: List<String>, current: Int, onPick: (Int) -> Uni
 
 /** The Session's Risk tolerance choices, with the Agent's [default] tagged. */
 @Composable
-internal fun ApprovalChoices(current: String, default: String, onPick: (String) -> Unit) = RowGroup {
-    APPROVALS.forEach { (option, hint) ->
+internal fun ApprovalChoices(current: String, default: String, onPick: (String) -> Unit, offered: Set<String> = APPROVALS.keys) = RowGroup {
+    APPROVALS.filterKeys { it in offered }.forEach { (option, hint) ->
         GroupRow(option.replaceFirstChar { it.uppercase() }, { onPick(option) }, hint, selected = current == option, chevron = false,
             badges = { if (option == default) Pill("Agent default") }) {
             if (current == option) Icon(Lucide.Check, Modifier.size(16.dp), tint = color(accentColor))

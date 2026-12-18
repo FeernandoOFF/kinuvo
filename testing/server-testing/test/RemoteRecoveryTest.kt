@@ -112,7 +112,7 @@ val RemoteRecoveryTest by testSuite(testConfig = TestConfig.testScope(true)) {
                         register(AgentRegistration(agent, "Agent", "remote", remoteAgentId = "source-agent"))
                     }
                     val source = RecoveringSource().apply { if (beforeReceipt) sendGate = CompletableDeferred() }
-                    val first = ExecutionCoordinator(registry, RemoteExecutionFactory(source, viewEnabled = true), scope, log, recovery)
+                    val first = ExecutionCoordinator(registry, RemoteExecutionFactory(source, viewEnabled = true).withToolFreeFixture(), scope, log, recovery)
                     val sent = first.send(SendParams(agent, null, "hello", submissionId = "admission"))
                     source.snapshot(); runCurrent()
                     val beforeOutput = saves
@@ -176,7 +176,7 @@ val RemoteRecoveryTest by testSuite(testConfig = TestConfig.testScope(true)) {
                             history += SessionChange.Entry(history.size, SessionEntry.RunEnded("remote", RunEndOutcome.Completed), "remote")
                             receiptAvailable = true
                         }
-                        val restarted = ExecutionCoordinator(registry, RemoteExecutionFactory(replacement, viewEnabled = true), backgroundScope, log, recovery)
+                        val restarted = ExecutionCoordinator(registry, RemoteExecutionFactory(replacement, viewEnabled = true).withToolFreeFixture(), backgroundScope, log, recovery)
                         restarted.reload()
                         repeat(2) { restarted.recover() }
                         assertEquals(SessionError.CannotResume, either { restarted.resume(sent.sessionId) }.leftOrNull())
@@ -208,7 +208,7 @@ val RemoteRecoveryTest by testSuite(testConfig = TestConfig.testScope(true)) {
                         if (!beforeReceipt) history += terminal
                         receiptAvailable = true
                     }
-                    val restarted = ExecutionCoordinator(registry, RemoteExecutionFactory(replacement, viewEnabled = true), backgroundScope, log, recovery)
+                    val restarted = ExecutionCoordinator(registry, RemoteExecutionFactory(replacement, viewEnabled = true).withToolFreeFixture(), backgroundScope, log, recovery)
                     restarted.reload()
                     repeat(2) { restarted.recover() }
                     log.recoverOrphanedToolCalls(restarted::pendingRemoteRuns, restarted::owns)

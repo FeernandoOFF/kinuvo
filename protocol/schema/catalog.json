@@ -13528,6 +13528,17 @@
             "dropsUnknown": false
           },
           "optional": true
+        },
+        {
+          "name": "policyTolerances",
+          "shape": {
+            "type": "list",
+            "element": {
+              "type": "string"
+            },
+            "dropsUnknown": false
+          },
+          "optional": true
         }
       ]
     },

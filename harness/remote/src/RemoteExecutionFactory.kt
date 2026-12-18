@@ -21,6 +21,8 @@ class RemoteExecutionFactory(
     private val readiness: suspend (String, Boolean, String) -> Unit = { _, _, _ -> },
     private val viewEnabled: Boolean = false,
 ) : RemoteHarness {
+    override fun gates(config: HarnessConnection, mode: String?) = HarnessGates.Unproven
+
     override val tunnelSupported get() = remote.tunnelSupported
     override suspend fun join(invite: String, device: String) = remote.join(invite, device)
     override suspend fun discover(linkId: String): RemoteExecutionResult {

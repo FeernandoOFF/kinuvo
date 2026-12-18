@@ -244,6 +244,7 @@ data class ChatState(
     val requests get() = pendingRequests(items, pending, staged)
     /** The requests of an external Agent's harness, shown above its composer. */
     val prompts get() = if (external) requests.filterIsInstance<PendingRequest.External>().map { it.prompt } else emptyList()
+    val policyTolerances get() = if (external) capabilities?.execution?.policyTolerances.orEmpty() else setOf("strict", "default", "relaxed", "full")
     val canStop get() = !external || capabilities?.execution?.cancel == true
     val skills get() = capabilities?.server.supports(ServerFeature.Skills)
     /** Why nothing can be sent, or null when chat works. */

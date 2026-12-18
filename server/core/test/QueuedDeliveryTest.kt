@@ -84,6 +84,7 @@ private class QueuedDeliveryTestFixture {
             val started = Channel<String>(Channel.UNLIMITED)
             val release = Channel<Unit>(Channel.UNLIMITED)
             val factory = object : ExecutionFactory {
+                override fun gates(config: HarnessConnection, mode: String?) = HarnessGates(HarnessToolCategory.entries.associateWith { HarnessGate.Disabled })
                 override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope) = opened(state)
                 private suspend fun opened(state: ExecutionState): ExecutionSession {
                     opening?.let { openingStarted.complete(Unit); it.await() }

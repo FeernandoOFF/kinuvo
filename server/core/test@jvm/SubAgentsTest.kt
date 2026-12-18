@@ -15,6 +15,9 @@ import kinuvo.harness.SessionBinding
 import kinuvo.harness.ExecutionAcceptance
 import kinuvo.harness.ExecutionInput
 import kinuvo.harness.ExecutionSession
+import kinuvo.harness.HarnessGates
+import kinuvo.harness.HarnessGate
+import kinuvo.harness.HarnessToolCategory
 import kinuvo.harness.ExecutionFactory
 import kinuvo.harness.ExecutionState
 import kinuvo.server.plugin.PluginTools
@@ -645,6 +648,7 @@ val SubAgentsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     }
                 }
                 val factory = object : ExecutionFactory {
+                    override fun gates(config: HarnessConnection, mode: String?) = HarnessGates(HarnessToolCategory.entries.associateWith { HarnessGate.Disabled })
                     override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope) =
                         object : ExecutionSession {
                             override val capabilities = ExecutionCapabilities()
@@ -660,7 +664,7 @@ val SubAgentsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     runtime.start(schedule = false)
                     val port = listener.start("127.0.0.1", emptyList())
                     lateinit var agent: Agent
-                    TestServer.start(scenario = { agent = agent("work") { it.copy(approvals = "full") } }).use { server ->
+                    TestServer.start(toolFreeRemote = true, scenario = { agent = agent("work") { it.copy(approvals = "full") } }).use { server ->
                         val client = server.client(); client.connect()
                         client.call(ExecutionOperations.SaveRemote, SaveRemoteLink("source", "http://127.0.0.1:$port", token))
                         client.call(ExecutionOperations.SaveConnection, HarnessConnection("remote", "Remote", ExecutionConnection.Remote("source")))
