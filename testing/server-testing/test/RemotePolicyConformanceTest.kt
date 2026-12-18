@@ -5,6 +5,9 @@ import de.infix.testBalloon.framework.core.testScope
 import de.infix.testBalloon.framework.core.testSuite
 import kinuvo.harness.HarnessGates
 import kinuvo.harness.HarnessToolCategory
+import kinuvo.protocol.WireErrorCode
+import kinuvo.protocol.runtime.Credential
+import kinuvo.protocol.runtime.Outcome
 import kinuvo.protocol.tool.ToolNames
 import kinuvo.protocol.mcp.McpAppRef
 import kinuvo.protocol.mcp.McpAppRequest
@@ -21,6 +24,10 @@ import kinuvo.protocol.approval.PendingInteraction
 import kinuvo.protocol.approval.Risk
 import kinuvo.protocol.execution.*
 import kinuvo.protocol.session.*
+import kinuvo.server.throwing
+import kinuvo.protocol.board.TaskError
+import kinuvo.protocol.board.TaskInfo
+import kinuvo.protocol.board.TaskStatus
 import kinuvo.server.Tolerance
 import kinuvo.server.plugin.Action
 import kinuvo.server.plugin.Assessment
@@ -36,15 +43,22 @@ import kotlin.test.*
 val RemotePolicyConformanceTest by testSuite(testConfig = TestConfig.testScope(false)) {
     test("grant Sessions refuse automation that cannot preserve their ceiling") {
         val agent = AgentId("source")
-        TestServer.start(script = {
-            on {
+        TestServer.start(scenario = {
+            agent("source") { it.copy(approvals = "full", tools = listOf(ToolNames.SCHEDULE, ToolNames.WORKFLOWS, ToolNames.TASKS)) }
+        }).use { source ->
+            val existing = throwing<TaskError, TaskInfo> { source.harness.tasks.create("Existing", assignee = AgentId("")) }
+            val taskId = existing.id
+            throwing<TaskError, TaskInfo> { source.harness.tasks.update(taskId, status = TaskStatus.Done, assignee = agent) }
+            val before = source.harness.tasks.all(includeDone = true)
+            source.script.on {
                 toolCall(ToolNames.SCHEDULE, """{"action":"create","name":"Later","prompt":"Run later","every":"1h"}""")
                 toolCall(ToolNames.WORKFLOWS, """{"action":"run","id":"other","wait_seconds":0}""")
+                toolCall(ToolNames.TASKS, """{"action":"create","title":"Explicit","assignee":"source"}""")
+                toolCall(ToolNames.TASKS, """{"action":"create","title":"Default"}""")
+                toolCall(ToolNames.TASKS, """{"action":"create","title":"Ask @source"}""")
+                toolCall(ToolNames.TASKS, """{"action":"update","id":"$taskId","status":"todo"}""")
                 reply("done")
             }
-        }, scenario = {
-            agent("source") { it.copy(approvals = "full", tools = listOf(ToolNames.SCHEDULE, ToolNames.WORKFLOWS)) }
-        }).use { source ->
             val token = source.runtime.remoteLinks.grant(ExposureGrant("origin", setOf(agent)))
             val remote = source.client(token = token).also { it.connect() }
             val ceiling = PolicyCeiling(tolerance = "full")
@@ -56,8 +70,20 @@ val RemotePolicyConformanceTest by testSuite(testConfig = TestConfig.testScope(f
             remote.call(ExecutionOperations.RemoteSend, RemoteSendParams(SendParams(agent, session, "launch", submissionId = "one"), ceiling))
             withTimeout(10_000) { finished.await() }
             val results = source.harness.store.entries(agent, session).filterIsInstance<SessionEntry.ToolResult>()
-            assertEquals(2, results.size)
+            assertEquals(6, results.size)
             assertTrue(results.all { it.isError && "cannot enforce the inherited Policy ceiling" in it.output })
+            assertEquals(before, source.harness.tasks.all(includeDone = true))
+        }
+    }
+
+    test("grant credentials refuse other indirect run launchers") {
+        TestServer.start(scenario = { agent("source") }).use { source ->
+            val token = source.runtime.remoteLinks.grant(ExposureGrant("origin", setOf(AgentId("source"))))
+            for (method in listOf("task.create", "task.update", "routine.create", "routine.update", "routine.run",
+                "teams.create", "teams.send", "device.push")) {
+                val result = source.runtime.operations.invoke(method, JsonObject(emptyMap()), Credential(token))
+                assertEquals(WireErrorCode.Forbidden, assertIs<Outcome.Failed>(result).error.code, method)
+            }
         }
     }
 

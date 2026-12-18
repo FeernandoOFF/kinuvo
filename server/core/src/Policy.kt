@@ -65,6 +65,7 @@ class Policy(
             if (inherited is Verdict.Block) return inherited
             val action = runCatching { Json.parseToJsonElement(args).jsonObject.string("action") }.getOrNull()
             val launches = when (tool.coreMetadata?.name) {
+                ToolNames.TASKS -> action in setOf("create", "update")
                 ToolNames.WORKFLOWS -> action in setOf("save", "run", "retry")
                 ToolNames.SCHEDULE -> action in setOf("create", "update", "resume", "run")
                 else -> false

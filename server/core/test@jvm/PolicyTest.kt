@@ -28,7 +28,8 @@ val PolicyTest by testSuite {
             with(it) {
                 val policy = Policy(agent, trustRules, Tolerance.Full, ceiling = PolicyCeiling(tolerance = "full"))
                 for ((name, actions) in mapOf(ToolNames.WORKFLOWS to listOf("save", "run", "retry"),
-                    ToolNames.SCHEDULE to listOf("create", "update", "resume", "run"))) {
+                    ToolNames.SCHEDULE to listOf("create", "update", "resume", "run"),
+                    ToolNames.TASKS to listOf("create", "update"))) {
                     val tool = object : CoreTool {
                         override val identity = ToolIdentity(PluginInstanceId("kinuvo.core"), name)
                         override val descriptor = toolSpec(name, "Automation")

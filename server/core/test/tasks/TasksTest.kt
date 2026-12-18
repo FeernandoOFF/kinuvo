@@ -8,6 +8,18 @@ import de.infix.testBalloon.framework.core.testScope
 
 import kinuvo.protocol.agent.AgentId
 import kinuvo.server.plugin.TaskProvider
+import kinuvo.protocol.plugin.PluginInstanceId
+import kinuvo.protocol.plugin.ToolIdentity
+import kinuvo.server.plugin.Tool
+import kinuvo.server.Policy
+import kinuvo.server.Tolerance
+import kinuvo.server.Verdict
+import kinuvo.protocol.execution.PolicyCeiling
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
+import kotlin.test.assertIs
 import kinuvo.server.TestHome
 import kinuvo.server.store.FileBoard
 import kinuvo.server.store.LocalTaskApp
@@ -32,6 +44,36 @@ private class TasksTestFixture {
 
 val TasksTest by testSuite(testConfig = TestConfig.testScope(false)) {
     testFixture { TasksTestFixture() } asContextForEach {
+        for ((name, args) in mapOf(
+            "explicit assignment" to """{"action":"create","title":"Explicit","assignee":"travel"}""",
+            "list default assignment" to """{"action":"create","title":"Default"}""",
+            "mention assignment" to """{"action":"create","title":"Mention","notes":"Ask @travel"}""",
+            "reopen" to """{"action":"update","status":"todo"}""",
+            "update assignment" to """{"action":"update","assignee":"travel"}""",
+            "update mention" to """{"action":"update","title":"Ask @travel"}""",
+        )) {
+            test("Session ceiling refuses Task $name") {
+                with(it) {
+                    if (name == "update mention") config = TasksConfig(lists = mapOf("Inbox" to ""))
+                    val existing = tasks.createOrThrow("Existing", assignee = if (name == "update mention") null else AgentId(""))
+                    if (name == "reopen") tasks.updateOrThrow(existing.id, assignee = AgentId("travel"), status = TaskStatus.Done)
+                    val before = tasks.all(includeDone = true)
+                    val tool = object : Tool by TasksTool(tasks, home.agent) {
+                        override val identity = ToolIdentity(PluginInstanceId("kinuvo.tasks"), "tasks")
+                    }
+                    val json = JsonObject(Json.parseToJsonElement(args).jsonObject + ("id" to JsonPrimitive(existing.id)))
+                    // Without a ceiling this mutation really produces a dispatchable Task.
+                    assertIs<Verdict.Run>(Policy(home.agent, home.trustRules, Tolerance.Full).decide(tool, json.toString()))
+                    val policy = Policy(home.agent, home.trustRules, Tolerance.Full, ceiling = PolicyCeiling(tolerance = "full"))
+                    assertIs<Verdict.Block>(policy.decide(tool, json.toString()))
+                    assertEquals(before, tasks.all(includeDone = true))
+                    assertIs<Verdict.Run>(policy.decide(tool, """{"action":"list"}"""))
+                    tool.execute(json)
+                    assertTrue(tasks.ready().isNotEmpty())
+                }
+            }
+        }
+
         test("assignee comes from board then mention then list", testConfig = TestConfig.testScope(true)) {
             with(it) {
                 with(it.testScope) {
