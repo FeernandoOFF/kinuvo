@@ -76,6 +76,34 @@ val RemotePolicyConformanceTest by testSuite(testConfig = TestConfig.testScope(f
         }
     }
 
+    test("grant Sessions refuse Reminders mutations a Task provider could dispatch") {
+        var executions = 0
+        val agent = AgentId("source")
+        TestServer.start(plugins = listOf(FakeTools(FakeTool("reminders_create") { executions++; "done" }, FakeTool("reminders_update") { executions++; "done" })), scenario = {
+            agent("source") { it.copy(approvals = "full") }
+        }).use { source ->
+            source.script.on {
+                toolCall("reminders_create", """{"title":"Pay rent"}""")
+                toolCall("reminders_update", """{"id":"r1","done":false}""")
+                reply("done")
+            }
+            val token = source.runtime.remoteLinks.grant(ExposureGrant("origin", setOf(agent)))
+            val remote = source.client(token = token).also { it.connect() }
+            val ceiling = PolicyCeiling(tolerance = "full")
+            val session = remote.call(ExecutionOperations.RemoteCreate, RemoteCreateParams(agent, ceiling)).id
+            val finished = CompletableDeferred<Unit>()
+            source.harness.log.onEvent { _, id, event ->
+                if (id == session && (event is AgentEvent.RunFinished || event is AgentEvent.RunError)) finished.complete(Unit)
+            }
+            remote.call(ExecutionOperations.RemoteSend, RemoteSendParams(SendParams(agent, session, "remind", submissionId = "one"), ceiling))
+            withTimeout(10_000) { finished.await() }
+            val results = source.harness.store.entries(agent, session).filterIsInstance<SessionEntry.ToolResult>()
+            assertEquals(2, results.size)
+            assertTrue(results.all { it.isError && "cannot enforce the inherited Policy ceiling" in it.output })
+            assertEquals(0, executions)
+        }
+    }
+
     test("grant credentials refuse other indirect run launchers") {
         TestServer.start(scenario = { agent("source") }).use { source ->
             val token = source.runtime.remoteLinks.grant(ExposureGrant("origin", setOf(AgentId("source"))))

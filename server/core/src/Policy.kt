@@ -64,8 +64,10 @@ class Policy(
             val inherited = inherited(limit).decide(tool, args)
             if (inherited is Verdict.Block) return inherited
             val action = runCatching { Json.parseToJsonElement(args).jsonObject.string("action") }.getOrNull()
-            val launches = when (tool.coreMetadata?.name) {
+            val launches = when (tool.coreMetadata?.name ?: tool.descriptor.name) {
                 ToolNames.TASKS -> action in setOf("create", "update")
+                // A Reminders Task provider dispatches reminders in Agent-assigned lists.
+                "reminders_create", "reminders_update" -> true
                 ToolNames.WORKFLOWS -> action in setOf("save", "run", "retry")
                 ToolNames.SCHEDULE -> action in setOf("create", "update", "resume", "run")
                 else -> false
