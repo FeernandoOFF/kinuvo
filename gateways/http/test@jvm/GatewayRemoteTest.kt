@@ -168,10 +168,15 @@ val GatewayRemoteTest by testSuite(testConfig = TestConfig.testScope(false)) {
             val resumed = RawStream(scope, http, url, token, emptyList(), last = snapshot.id, views = remoteView(session))
             try {
                 within { entered.await() }
+                assertTrue(resumed.opened().resumed)
                 server.runtime.remoteLinks.revoke("friend")
+                // Authorization stays suspended until shutdown delivers its terminal frame.
+                val terminal = within { resumed.received.receive() }
+                assertEquals(StreamEvents.Closed, terminal.event)
+                assertEquals(WireErrorCode.Unauthenticated, ProtocolJson.decodeFromString(WireError.serializer(), terminal.data).code)
+                within { resumed.job.join() }
+                assertTrue(resumed.received.tryReceive().isClosed)
             } finally { release.complete(Unit) }
-            assertEquals(WireErrorCode.Unauthenticated, ProtocolJson.decodeFromString(WireError.serializer(), resumed.next(StreamEvents.Closed).data).code)
-            within { resumed.job.join() }
         }
     }
 }
