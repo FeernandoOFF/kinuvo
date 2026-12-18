@@ -20,6 +20,8 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.SerializationException
 
 /** Shared host implementation; the harness receives only [Remote]. */
@@ -55,34 +57,50 @@ class SdkRemote(
     }
 
     private class Connection(private val client: KinuvoClient) : Remote.Connection {
+        private val viewReady = MutableStateFlow<CompletableDeferred<Unit>?>(null)
+        private suspend fun <T> request(block: suspend () -> T): T {
+            viewReady.value?.await()
+            return translated { block() }
+        }
         override val status get() = when (val state = client.state.value) {
             is ConnectionState.Connected -> Remote.Status.Online
             is ConnectionState.Disconnected -> if (state.rejected) Remote.Status.Rejected else Remote.Status.Offline
             else -> Remote.Status.Offline
         }
-        override suspend fun poll(call: RemoteExecutionCall) = translated { client.call(ExecutionOperations.CallRemote, call) }
-        override suspend fun confirm(params: RemotePolicyParams) = translated { client.call(ExecutionOperations.RemotePolicy, params) }
-        override suspend fun create(params: RemoteCreateParams) = translated { client.call(ExecutionOperations.RemoteCreate, params).id }
-        override suspend fun send(params: RemoteSendParams) = translated { client.call(ExecutionOperations.RemoteSend, params) }
-        override suspend fun cancel(params: SessionParams) = translated { client.call(ExecutionOperations.RemoteCancel, params) }
-        override suspend fun answer(params: RemoteAnswerParams) = translated { client.call(ExecutionOperations.RemoteAnswer, params) }
-        override suspend fun history(params: HistoryRangeParams) = translated { client.call(ExecutionOperations.RemoteHistory, params) }
-        override suspend fun receipt(params: RemoteReceiptParams) = translated { client.call(ExecutionOperations.RemoteReceipt, params) }
+        override suspend fun agents() = request { client.call(ExecutionOperations.RemoteAgents, Unit) }
+        override suspend fun confirm(params: RemotePolicyParams) = request { client.call(ExecutionOperations.RemotePolicy, params) }
+        override suspend fun create(params: RemoteCreateParams) = request { client.call(ExecutionOperations.RemoteCreate, params).id }
+        override suspend fun send(params: RemoteSendParams) = request { client.call(ExecutionOperations.RemoteSend, params) }
+        override suspend fun cancel(params: SessionParams) = request { client.call(ExecutionOperations.RemoteCancel, params) }
+        override suspend fun answer(params: RemoteAnswerParams) = request { client.call(ExecutionOperations.RemoteAnswer, params) }
+        override suspend fun history(params: HistoryRangeParams) = request { client.call(ExecutionOperations.RemoteHistory, params) }
+        override suspend fun receipt(params: RemoteReceiptParams) = request { client.call(ExecutionOperations.RemoteReceipt, params) }
 
-        override fun view(params: SubscribeParams): Flow<Remote.Update> = flow {
-            coroutineScope {
-                val updates = Channel<Remote.Update>(256)
-                val watched = client.observe(ExecutionOperations.RemoteSession, params, { snapshot, _ -> snapshot }) { change ->
-                    val update = when (change) {
-                        is ViewChange.Snapshot -> Remote.Update.Snapshot(params.sessionId, change.value)
-                        is ViewChange.Delta -> Remote.Update.Delta(params.sessionId, change.value)
-                    }
-                    if (!updates.trySend(update).isSuccess) updates.close(RemoteFailure(WireErrorCode.Unavailable, "The Remote view fell behind"))
+        override fun view(params: SubscribeParams): Flow<Remote.Update> {
+            val ready = CompletableDeferred<Unit>()
+            viewReady.value = ready
+            return flow {
+                coroutineScope {
+                    val updates = Channel<Remote.Update>(256)
+                    try {
+                        val watched = client.observe(ExecutionOperations.RemoteSession, params, { snapshot, _ -> snapshot }) { change ->
+                            val update = when (change) {
+                                is ViewChange.Snapshot -> Remote.Update.Snapshot(params.sessionId, change.value)
+                                is ViewChange.Delta -> Remote.Update.Delta(params.sessionId, change.value)
+                            }
+                            if (!updates.trySend(update).isSuccess) updates.close(RemoteFailure(WireErrorCode.Unavailable, "The Remote view fell behind"))
+                        }
+                        val failed = launch { watched.error.collect { error -> if (error != null) updates.close(RemoteFailure(error.code, error.message)) } }
+                        val rejected = launch { client.state.collect { state -> if (state is ConnectionState.Disconnected && state.rejected) updates.close(RemoteFailure(WireErrorCode.Unauthenticated, "Remote access revoked")) } }
+                        try {
+                            val initial = updates.receive()
+                            ready.complete(Unit)
+                            emit(initial)
+                            for (update in updates) emit(update)
+                        }
+                        finally { failed.cancelAndJoin(); rejected.cancelAndJoin(); watched.close(); updates.cancel() }
+                    } finally { ready.completeExceptionally(RemoteFailure(WireErrorCode.Unavailable, "The Remote view closed before opening")) }
                 }
-                val failed = launch { watched.error.collect { error -> if (error != null) updates.close(RemoteFailure(error.code, error.message)) } }
-                val rejected = launch { client.state.collect { state -> if (state is ConnectionState.Disconnected && state.rejected) updates.close(RemoteFailure(WireErrorCode.Unauthenticated, "Remote access revoked")) } }
-                try { for (update in updates) emit(update) }
-                finally { failed.cancelAndJoin(); rejected.cancelAndJoin(); watched.close(); updates.cancel() }
             }
         }
         override suspend fun close() { client.close() }

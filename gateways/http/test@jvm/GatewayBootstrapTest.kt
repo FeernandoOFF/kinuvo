@@ -237,7 +237,7 @@ val GatewayBootstrapTest by testSuite(testConfig = TestConfig.testScope(false)) 
             for (operation in listOf("device.tools", "agents.list", "agent.create")) {
                 assertEquals(HttpStatusCode.Forbidden, http.post("$url/operations/$operation") { bearerAuth(token); setBody("{}") }.status)
             }
-            assertEquals(HttpStatusCode.OK, http.post("$url/operations/execution.remote.call") { bearerAuth(token); setBody("""{"action":"list"}""") }.status)
+            assertEquals(HttpStatusCode.OK, http.post("$url/operations/execution.remote.agents") { bearerAuth(token); setBody("{}") }.status)
             val stream = stream(token, "devices.changed")
             stream.opened()
             server.runtime.remoteLinks.revoke("friend")

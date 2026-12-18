@@ -622,24 +622,14 @@ val SubAgentsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val auth = DeviceAuth { testNow() }
                 val links = testRemoteLinks(database = database)
                 val token = links.grant(ExposureGrant("test", setOf(fixture.agent.id)))
-                val sourceSending = CompletableDeferred<Unit>()
                 val sourceSession = CompletableDeferred<SessionId>()
-                val holdSnapshot = CompletableDeferred<Unit>()
-                val snapshotHeld = CompletableDeferred<Unit>()
-                val releaseSnapshot = CompletableDeferred<Unit>()
                 val routeTable = serverRoutes()
                 val cancelOnSend = object : Routes by routeTable {
                     override suspend fun dispatch(call: Call, operation: String, params: JsonElement): Outcome<JsonElement> {
-                        if (operation != ExecutionOperations.CallRemote.name) return routeTable.dispatch(call, operation, params)
-                        val input = ProtocolJson.decodeFromJsonElement(ExecutionOperations.CallRemote.params, params)
-                        if (input.action == "send") sourceSending.complete(Unit)
-                        if (input.action == "snapshot" && sourceSending.isCompleted) sourceSession.await()
-                        if (input.action == "snapshot" && holdSnapshot.isCompleted) {
-                            snapshotHeld.complete(Unit)
-                            releaseSnapshot.await()
-                        }
+                        if (operation != ExecutionOperations.RemoteSend.name) return routeTable.dispatch(call, operation, params)
+                        val input = ProtocolJson.decodeFromJsonElement(ExecutionOperations.RemoteSend.params, params).input
                         val response = routeTable.dispatch(call, operation, params)
-                        if (response is Outcome.Ok && input.action == "send") {
+                        if (response is Outcome.Ok) {
                             val id = requireNotNull(input.sessionId)
                             call.server.dispatch.stop(id)
                             call.server.dispatch.join(id)
@@ -675,24 +665,17 @@ val SubAgentsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         val children = server.harness.subAgents!!
                         val child = value { children.spawn(agent.id, parent.id, ToolCallId("remote"), alias, "work") }
                         val id = withTimeout(5_000) { sourceSession.await() }
-                        // The stopped run keeps its prompt, logged with its start, and wrote nothing else.
-                        assertTrue(source.store.entries(fixture.agent.id, id).all { it is SessionEntry.Started || it is SessionEntry.Details || it is SessionEntry.RunStarted || it is SessionEntry.UserMessage || it is SessionEntry.RunEnded })
+                        // Creation records the ceiling; the stopped run keeps only its prompt and boundaries.
+                        assertTrue(source.store.entries(fixture.agent.id, id).all { it is SessionEntry.Started || it is SessionEntry.Details || it is SessionEntry.Settings || it is SessionEntry.RunStarted || it is SessionEntry.UserMessage || it is SessionEntry.RunEnded })
                         assertEquals(1, source.store.entries(fixture.agent.id, id).count { it is SessionEntry.UserMessage })
                         untilReady { children.list(agent.id, parent.id).getValue(child.sessionId).status != SubAgentStatus.Running }
                         val result = children.list(agent.id, parent.id).getValue(child.sessionId)
                         assertEquals(SubAgentStatus.Cancelled, result.status)
                         assertNull(result.result)
                         assertTrue(reports(server, agent, parent).isEmpty())
-                        holdSnapshot.complete(Unit)
-                        withTimeout(5_000) { snapshotHeld.await() }
-                        try {
-                            withTimeout(1_000) { client.call(ChatOperations.Stop, StopParams(child.sessionId)) }
-                        } finally {
-                            releaseSnapshot.complete(Unit)
-                        }
+                        withTimeout(1_000) { client.call(ChatOperations.Stop, StopParams(child.sessionId)) }
                     }
                 } finally {
-                    releaseSnapshot.complete(Unit)
                     listener.stop()
                     gatewayScope.cancel()
                     runtime.close()

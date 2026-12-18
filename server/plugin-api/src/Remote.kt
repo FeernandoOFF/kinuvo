@@ -2,7 +2,7 @@ package kinuvo.server.plugin
 
 import kinuvo.harness.RemoteTunnel
 import kinuvo.protocol.execution.*
-import kinuvo.protocol.agent.AgentId
+import kinuvo.protocol.agent.AgentInfo
 import kinuvo.protocol.session.*
 import kotlinx.coroutines.flow.Flow
 
@@ -14,7 +14,7 @@ interface Remote {
 
     interface Connection {
         val status: Status
-        suspend fun poll(call: RemoteExecutionCall): RemoteExecutionResult
+        suspend fun agents(): List<AgentInfo>
         suspend fun confirm(params: RemotePolicyParams): RemotePolicyConfirmation
         suspend fun create(params: RemoteCreateParams): SessionId
         suspend fun send(params: RemoteSendParams): SendResult

@@ -1,6 +1,5 @@
 package kinuvo.server.jvm
 
-import kinuvo.testing.server.withToolFreeFixture
 import kinuvo.sources.system
 import kinuvo.sources.Sources
 import de.infix.testBalloon.framework.core.testSuite
@@ -17,7 +16,9 @@ import kinuvo.server.plugin.PrivateFile
 import ai.koog.prompt.streaming.StreamFrame
 import kotlinx.coroutines.flow.flowOf
 import kinuvo.client.KinuvoClient
+import kinuvo.client.tailcatHttpTransport
 import kinuvo.protocol.*
+import kinuvo.protocol.device.TailcatPayload
 import kinuvo.protocol.agent.*
 import kinuvo.protocol.approval.*
 import kinuvo.protocol.execution.*
@@ -34,17 +35,17 @@ private class RemoteServerTestFixture {
 
     fun deleteTemporaryDirectories() = temporaryDirectories.close()
 
-    fun sourceHost(dir: java.io.File) = JvmServerHost(JvmAgentRuntime(home = Path(dir.resolve("source").path), providers = ModelProviders.of(CodexProvider(CodexAuth(systemSources, PrivateFile(Path(dir.path, "none.json"))))), modelFactory = { scriptedModel { _, _ -> flowOf(StreamFrame.TextDelta("remote native reply"), StreamFrame.End()) } }, sources = systemSources), externalHarness = ::toolFreeHarness, remoteHarness = { it.withToolFreeFixture() })
+    fun sourceHost(dir: java.io.File) = JvmServerHost(JvmAgentRuntime(home = Path(dir.resolve("source").path), providers = ModelProviders.of(CodexProvider(CodexAuth(systemSources, PrivateFile(Path(dir.path, "none.json"))))), modelFactory = { scriptedModel { _, _ -> flowOf(StreamFrame.TextDelta("remote native reply"), StreamFrame.End()) } }, sources = systemSources), externalHarness = ::toolFreeHarness)
 
-    suspend fun resumeFixture(revoke: Boolean) {
+    suspend fun resumeFixture(revoke: Boolean, restartSource: Boolean = false) {
         val dir = temporaryDirectories.create("kinuvo-remote-resume-test").toFile()
-        val source = sourceHost(dir)
-        var local = JvmServerHost(JvmAgentRuntime(home = Path(dir.resolve("local").path)), externalHarness = ::toolFreeHarness, remoteHarness = { it.withToolFreeFixture() })
+        var source = sourceHost(dir)
+        var local = JvmServerHost(JvmAgentRuntime(home = Path(dir.resolve("local").path)), externalHarness = ::toolFreeHarness)
         val clients = mutableListOf<KinuvoClient>()
         try {
             val sourcePort = source.start("127.0.0.1", 0, schedule = false)
             var localPort = local.start("127.0.0.1", 0, schedule = false)
-            val origin = KinuvoClient("http://127.0.0.1:$sourcePort", "manager", pairingCode = source.auth.pairing(false, true)!!.code).also { clients.add(it); it.connect() }
+            var origin = KinuvoClient("http://127.0.0.1:$sourcePort", "manager", pairingCode = source.auth.pairing(false, true)!!.code).also { clients.add(it); it.connect() }
             var destination = KinuvoClient("http://127.0.0.1:$localPort", "manager", pairingCode = local.auth.pairing(false, true)!!.code).also { clients.add(it); it.connect() }
             val managerToken = requireNotNull(destination.token)
             val token = origin.call(ExecutionOperations.Grant, ExposureGrant("link", setOf(AgentId("default"))))
@@ -59,7 +60,15 @@ private class RemoteServerTestFixture {
             val before = sourceSessions()
             destination.close()
             local.stop()
-            local = JvmServerHost(JvmAgentRuntime(home = Path(dir.resolve("local").path)), externalHarness = ::toolFreeHarness, remoteHarness = { it.withToolFreeFixture() })
+            if (restartSource) {
+                val sourceManagerToken = requireNotNull(origin.token)
+                origin.close()
+                source.stop()
+                source = sourceHost(dir)
+                assertEquals(sourcePort, source.start("127.0.0.1", sourcePort, schedule = false))
+                origin = KinuvoClient("http://127.0.0.1:$sourcePort", "manager", token = sourceManagerToken).also { clients.add(it); it.connect() }
+            }
+            local = JvmServerHost(JvmAgentRuntime(home = Path(dir.resolve("local").path)), externalHarness = ::toolFreeHarness)
             localPort = local.start("127.0.0.1", 0, schedule = false)
             destination = KinuvoClient("http://127.0.0.1:$localPort", "manager", token = managerToken).also { clients.add(it); it.connect() }
             val lost = destination.call(ExecutionOperations.Snapshot, ExecutionRef(id.value))
@@ -87,7 +96,7 @@ private class RemoteServerTestFixture {
 
 val RemoteServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
     testFixture { RemoteServerTestFixture() } closeWith { deleteTemporaryDirectories() } asContextForEach {
-        test("scoped remote execution") {
+        for (tailcat in listOf(false, true)) test("scoped remote execution over ${if (tailcat) "Tailcat" else "direct HTTP"}") {
             with(it) {
                 val dir = temporaryDirectories.create("kinuvo-remote-test").toFile()
                 val script = dir.resolve("agent.py")
@@ -108,8 +117,10 @@ val RemoteServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         elif r.get('id') in ['p','q']: emit({'jsonrpc':'2.0','method':'session/update','params':{'sessionId':'external','update':{'sessionUpdate':'state_update','state':'idle','stopReason':'end_turn'}}})
                         elif m=='session/cancel': emit({'jsonrpc':'2.0','method':'session/update','params':{'sessionId':'external','update':{'sessionUpdate':'state_update','state':'idle','stopReason':'cancelled'}}})
                 """.trimIndent())
-                val source = JvmServerHost(JvmAgentRuntime(home = Path(dir.resolve("source").path), providers = ModelProviders.of(CodexProvider(CodexAuth(systemSources, PrivateFile(Path(dir.path, "none.json"))))), modelFactory = { scriptedModel { _, _ -> flowOf(StreamFrame.TextDelta("remote native reply"), StreamFrame.End()) } }, sources = systemSources), externalHarness = ::toolFreeHarness, remoteHarness = { it.withToolFreeFixture() })
-                val local = JvmServerHost(JvmAgentRuntime(home = Path(dir.resolve("local").path)), externalHarness = ::toolFreeHarness, remoteHarness = { it.withToolFreeFixture() })
+                val serving = RemoteTailcatLinkTestFixture.Serving()
+                val forwarder = RemoteTailcatLinkTestFixture.Forwarder(serving)
+                val source = JvmServerHost(JvmAgentRuntime(home = Path(dir.resolve("source").path), providers = ModelProviders.of(CodexProvider(CodexAuth(systemSources, PrivateFile(Path(dir.path, "none.json"))))), modelFactory = { scriptedModel { _, _ -> flowOf(StreamFrame.TextDelta("remote native reply"), StreamFrame.End()) } }, sources = systemSources), externalHarness = ::toolFreeHarness, tailcat = serving)
+                val local = JvmServerHost(JvmAgentRuntime(home = Path(dir.resolve("local").path)), externalHarness = ::toolFreeHarness, forwarder = forwarder)
                 val clients = mutableListOf<KinuvoClient>()
                 suspend fun manager(server: JvmServerHost, port: Int): KinuvoClient = KinuvoClient("http://127.0.0.1:$port", "manager", pairingCode = server.auth.pairing(false, true)!!.code).also { clients.add(it); it.connect() }
                 try {
@@ -126,13 +137,18 @@ val RemoteServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val nativeId = destination.call(SessionOperations.Create, AgentRef(AgentId("native-alias"))).id
                     destination.call(ChatOperations.Send, SendParams(AgentId("native-alias"), nativeId, "hello native"))
                     awaitCondition("the remote native reply") { destination.call(ExecutionOperations.Snapshot, ExecutionRef(nativeId.value)).messages.any { it.text == "remote native reply" } }
-                    val token = origin.call(ExecutionOperations.Grant, ExposureGrant("link", setOf(AgentId("exposed"))))
-                    destination.call(ExecutionOperations.SaveRemote, SaveRemoteLink("source", "http://127.0.0.1:$sourcePort", token))
+                    var token = origin.call(ExecutionOperations.Grant, ExposureGrant("link", setOf(AgentId("exposed"))))
+                    if (tailcat) {
+                        source.shareTailcat(true)
+                        val invite = origin.call(ExecutionOperations.Invite, ExecutionRef("link"))
+                        token = requireNotNull(ProtocolJson.decodeFromString(TailcatPayload.serializer(), serving.tunnel!!.payloads.getValue(invite.invite)).link)
+                        destination.call(ExecutionOperations.JoinRemote, JoinRemoteLink("source", invite.link))
+                    } else destination.call(ExecutionOperations.SaveRemote, SaveRemoteLink("source", "http://127.0.0.1:$sourcePort", token))
                     destination.call(ExecutionOperations.SaveConnection, HarnessConnection("remote", "Source", ExecutionConnection.Remote("source")))
                     assertEquals(listOf("exposed"), destination.call(ExecutionOperations.DiscoverRemote, ExecutionRef("source")).agents.map { it.id.value })
-                    val scoped = KinuvoClient("http://127.0.0.1:$sourcePort", "linked", token = token).also { clients.add(it); it.connect() }
+                    val scoped = KinuvoClient("http://127.0.0.1:$sourcePort", "linked", token = token, transport = if (tailcat) tailcatHttpTransport("secret-link", forwarder, token) else null).also { clients.add(it); it.connect() }
                     assertFails { scoped.call(AgentOperations.List, Unit) }
-                    assertFails { scoped.call(ExecutionOperations.CallRemote, RemoteExecutionCall(AgentId("private"), action = "create")) }
+                    assertFails { scoped.call(ExecutionOperations.RemoteCreate, RemoteCreateParams(AgentId("private"), PolicyCeiling(tolerance = "full"))) }
                     destination.call(ExecutionOperations.SaveAgent, AgentRegistration(AgentId("alias"), "Local alias", "remote", remoteAgentId = "exposed"))
                     val id = destination.call(SessionOperations.Create, AgentRef(AgentId("alias"))).id
                     val initial = destination.call(ExecutionOperations.Snapshot, ExecutionRef(id.value))
@@ -158,12 +174,12 @@ val RemoteServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val approval = snapshot().pending.single()
                     val otherToken = origin.call(ExecutionOperations.Grant, ExposureGrant("other-link", setOf(AgentId("exposed"))))
                     val other = KinuvoClient("http://127.0.0.1:$sourcePort", "other-linked", token = otherToken).also { clients.add(it); it.connect() }
-                    val otherSession = requireNotNull(other.call(ExecutionOperations.CallRemote, RemoteExecutionCall(AgentId("exposed"), action = "create")).snapshot).sessionId
+                    val otherSession = other.call(ExecutionOperations.RemoteCreate, RemoteCreateParams(AgentId("exposed"), PolicyCeiling(tolerance = "full"))).id
                     val sourceSession = requireNotNull(snapshot().externalSessionId)
-                    assertFails { other.call(ExecutionOperations.CallRemote, RemoteExecutionCall(AgentId("exposed"), SessionId(sourceSession), "snapshot")) }
-                    assertFails { other.call(ExecutionOperations.CallRemote, RemoteExecutionCall(AgentId("exposed"), SessionId(sourceSession), "answer", requestId = approval.id, answer = InteractionAnswer.Harness(kotlinx.serialization.json.JsonNull))) }
-                    assertFails { scoped.call(ExecutionOperations.CallRemote, RemoteExecutionCall(AgentId("exposed"), otherSession, "snapshot")) }
-                    assertFails { scoped.call(ExecutionOperations.CallRemote, RemoteExecutionCall(AgentId("exposed"), otherSession, "cancel")) }
+                    assertFails { other.call(ExecutionOperations.RemoteHistory, HistoryRangeParams(AgentId("exposed"), SessionId(sourceSession), 0, 0, null)) }
+                    assertFails { other.call(ExecutionOperations.RemoteAnswer, RemoteAnswerParams(AgentId("exposed"), RespondParams(SessionId(sourceSession), approval.id, InteractionAnswer.Harness(kotlinx.serialization.json.JsonNull)))) }
+                    assertFails { scoped.call(ExecutionOperations.RemoteHistory, HistoryRangeParams(AgentId("exposed"), otherSession, 0, 0, null)) }
+                    assertFails { scoped.call(ExecutionOperations.RemoteCancel, SessionParams(AgentId("exposed"), otherSession)) }
                     assertEquals("Allow", (approval as PendingInteraction.HarnessApproval).options.single().label)
                     val answer = RespondParams(id, approval.id, InteractionAnswer.Harness(kotlinx.serialization.json.Json.parseToJsonElement("""{"optionId":"yes"}""")))
                     assertFails { destination.call(SessionOperations.Respond, answer.copy(answer = InteractionAnswer.Harness(kotlinx.serialization.json.Json.parseToJsonElement("""{"optionId":"not-offered"}""")))) }
@@ -179,6 +195,17 @@ val RemoteServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val nativeHistory = destination.call(SessionOperations.History, HistoryParams(AgentId("native-alias"), nativeId, 100)).map { it.entry }
                     assertEquals(listOf("remote native reply"), nativeHistory.filterIsInstance<SessionEntry.AssistantMessage>().map { it.text })
                     assertEquals(listOf("hello native"), nativeHistory.filterIsInstance<SessionEntry.UserMessage>().map { it.text })
+                    val queuedSession = scoped.call(ExecutionOperations.RemoteCreate, RemoteCreateParams(AgentId("exposed"), PolicyCeiling(tolerance = "full"))).id
+                    val waiting = scoped.call(ExecutionOperations.RemoteSend, RemoteSendParams(SendParams(AgentId("exposed"), queuedSession, "permission", submissionId = "approval"), PolicyCeiling(tolerance = "full")))
+                    assertFalse(waiting.queued)
+                    awaitCondition("the source approval") { origin.call(ExecutionOperations.Snapshot, ExecutionRef(queuedSession.value)).pending.isNotEmpty() }
+                    val queued = scoped.call(ExecutionOperations.RemoteSend, RemoteSendParams(SendParams(AgentId("exposed"), queuedSession, "wait", submissionId = "queued"), PolicyCeiling(tolerance = "full")))
+                    assertTrue(queued.queued)
+                    assertTrue(requireNotNull(scoped.call(ExecutionOperations.RemoteReceipt, RemoteReceiptParams(AgentId("exposed"), queuedSession, "queued"))).queued)
+                    val pending = origin.call(ExecutionOperations.Snapshot, ExecutionRef(queuedSession.value)).pending.single()
+                    assertTrue(scoped.call(ExecutionOperations.RemoteAnswer, RemoteAnswerParams(AgentId("exposed"), RespondParams(queuedSession, pending.id, answer.answer))))
+                    awaitCondition("queued input consumption") { scoped.call(ExecutionOperations.RemoteReceipt, RemoteReceiptParams(AgentId("exposed"), queuedSession, "queued"))?.outcome == "Consumed" }
+                    scoped.call(ExecutionOperations.RemoteCancel, SessionParams(AgentId("exposed"), queuedSession))
                     origin.call(ExecutionOperations.Revoke, ExecutionRef("link"))
                     waitFor { it.phase == ExecutionPhase.Lost }
                 } finally { clients.forEach { it.close() }; local.stop(); source.stop(); dir.deleteRecursively() }
@@ -189,6 +216,10 @@ val RemoteServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
             with(it) {
                 resumeFixture(revoke = false)
             }
+        }
+
+        test("linked Session and durable cursor survive a restart of both Servers") {
+            with(it) { resumeFixture(revoke = false, restartSource = true) }
         }
 
         test("revoked link fails resume cleanly") {

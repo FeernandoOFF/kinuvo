@@ -38,7 +38,6 @@ import kinuvo.protocol.service.TestServiceParams
 import kinuvo.protocol.execution.ExposureGrant
 import kinuvo.protocol.execution.JoinRemoteLink
 import kinuvo.protocol.execution.SaveRemoteLink
-import kinuvo.protocol.execution.RemoteExecutionCall
 import kinuvo.server.execution.RemoteLinks
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -353,24 +352,24 @@ val WireErrorsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val nope = RawRequest("nope", Unit.serializer(), Unit.serializer())
                 fun unknown(method: RequestType<*, *>) = WireError(WireErrorCode.NotFound, "Unknown method ${method.name}")
                 val presence = PresenceParams(active = true)
-                val remote = RemoteExecutionCall()
+                val remote = Unit
                 answers(management = false) { ask ->
                     assertTrue(ask(DeviceOperations.Presence, presence).ok)
                     assertTrue(ask(KnowledgeOperations.Changes, KnowledgeChangesParams()).ok)
                     assertEquals(management, ask(KnowledgeOperations.Settings, Unit).error)
-                    assertEquals(unknown(ExecutionOperations.CallRemote), ask(ExecutionOperations.CallRemote, remote).error)
+                    assertEquals(unknown(ExecutionOperations.RemoteAgents), ask(ExecutionOperations.RemoteAgents, remote).error)
                     assertEquals(management, ask(nope, Unit).error)
                 }
                 answers(management = true) { ask ->
                     assertTrue(ask(DeviceOperations.Presence, presence).ok)
                     assertTrue(ask(KnowledgeOperations.Settings, Unit).ok)
                     assertEquals(WireError(WireErrorCode.NotFound, "No change 'missing'"), ask(KnowledgeOperations.Undo, KnowledgeChangeRef("missing")).error)
-                    assertEquals(unknown(ExecutionOperations.CallRemote), ask(ExecutionOperations.CallRemote, remote).error)
+                    assertEquals(unknown(ExecutionOperations.RemoteAgents), ask(ExecutionOperations.RemoteAgents, remote).error)
                     assertEquals(unknown(nope), ask(nope, Unit).error)
                 }
                 answers(management = false, link = true) { ask ->
                     assertTrue(ask(DeviceOperations.Presence, presence).ok)
-                    assertTrue(ask(ExecutionOperations.CallRemote, remote).ok)
+                    assertTrue(ask(ExecutionOperations.RemoteAgents, remote).ok)
                     assertEquals(restricted, ask(KnowledgeOperations.Changes, KnowledgeChangesParams()).error)
                     assertEquals(restricted, ask(KnowledgeOperations.Settings, Unit).error)
                     assertEquals(restricted, ask(nope, Unit).error)

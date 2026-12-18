@@ -28,3 +28,7 @@ Built-in tools share one Core tool registry for their group, default Risk and ca
 A run can narrow the Agent's tools by name, group or Toolset. Explicit tools skip the Model profile's group filter, while its schema and tool count limits still apply. A run can also require stricter Risk tolerance or ask for individual tools even when trusted. Child scopes intersect the parent's tools and retain its stricter Approvals. Scopes cannot add Trust or override Deny rules; both rules remain per tool.
 
 Result limits fit tool output to the model. Count parameters are clamped by the harness, including MCP tools and calls from Scripts. Large text results are shortened in the model's prompt with an omission marker and advice to narrow the query. Tools that support paging also suggest offset/limit. The app and saved Session keep the full output, subject to each tool's existing upper bounds.
+
+A Remote harness follows a Session on another Server as it changes. The receiving Server must confirm it can enforce the originating Session’s Deny rules, Tool scope, tolerance and required Approvals before the Session runs. Revoking the link ends access to its Sessions.
+
+See [Share Agents](../guides/share-agents.md) to link Servers and choose which Agents they may use.

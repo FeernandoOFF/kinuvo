@@ -93,6 +93,8 @@ State is about twenty files. Readers load whole JSONL transcripts, truncation re
 - Rotation updates the existing identity; revocation deletes the grant and its ownership bindings, leaving the Sessions themselves intact. Renewal changes only the hash and expiry. Session deletion removes its ownership binding in the log's transaction.
 - Schema 7 adds these tables through a Room auto-migration. Inbound grants have no import: legacy secret-file entries are ignored and owners re-grant. Outbound link and tunnel secrets remain in private file storage.
 
+Native and external queued admission commit inbox removal, consumption and their run input or recovery checkpoint in one transaction. Cancelling or failing waiting input commits its durable outcome with removal. Recovery never resends input already settled by that transaction.
+
 ## Remote Policy ceiling
 
 Grant-created Sessions store their confirmed origin ceiling in the initial transaction alongside ownership. The ceiling remains in Session settings across restarts and later settings changes. A queued submission uses that same durable ceiling when it is consumed; a request carrying another ceiling is refused before admission. No inbound credentials or Trust rules are imported.

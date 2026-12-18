@@ -7,6 +7,7 @@ import de.infix.testBalloon.framework.core.testScope
 import de.infix.testBalloon.framework.core.testSuite
 import kinuvo.harness.*
 import kinuvo.protocol.WireErrorCode
+import kinuvo.protocol.agent.AgentInfo
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.agui.AgUiEvent
 import kinuvo.protocol.approval.*
@@ -29,13 +30,15 @@ private class ViewSource : Remote, Remote.Connection {
     var result = RemoteReceipt("remote", false)
     var receiptAvailable = false
     var sendGate: CompletableDeferred<Unit>? = null
+    var confirmed = true
+    var created = false
     var closed = false
     var rejection: RemoteFailure? = null
     override val status = Remote.Status.Online
     override suspend fun connect(linkId: String) = this
-    override suspend fun confirm(params: RemotePolicyParams) = RemotePolicyConfirmation(params.ceiling, true)
-    override suspend fun create(params: RemoteCreateParams) = session
-    override suspend fun poll(call: RemoteExecutionCall): RemoteExecutionResult = error("The view driver must not poll")
+    override suspend fun agents() = emptyList<AgentInfo>()
+    override suspend fun confirm(params: RemotePolicyParams) = RemotePolicyConfirmation(params.ceiling, confirmed)
+    override suspend fun create(params: RemoteCreateParams): SessionId { created = true; return session }
     override suspend fun send(request: RemoteSendParams): SendResult {
         val params = request.input
         sent += params
@@ -85,7 +88,7 @@ private class ViewReceiver(val scope: CoroutineScope, val store: ViewStore = Vie
     }
     lateinit var state: ExecutionState
     suspend fun open(source: ViewSource, bindingPath: Boolean): ExecutionSession {
-        val factory = RemoteExecutionFactory(source, viewEnabled = true)
+        val factory = RemoteExecutionFactory(source)
         val config = HarnessConnection("remote", "Remote", ExecutionConnection.Remote("link"))
         val registration = AgentRegistration(AgentId("alias"), "Alias", "remote", remoteAgentId = "agent")
         return if (bindingPath) {
@@ -143,6 +146,17 @@ val RemoteViewTest by testSuite(testConfig = TestConfig.testScope(true)) {
             }
         }
     }
+    test("an unconfirmed ceiling refuses production admission before Session creation") {
+        with(testScope) {
+            val source = ViewSource().apply { confirmed = false }
+            val receiver = ViewReceiver(backgroundScope)
+            assertFailsWith<IllegalArgumentException> { receiver.open(source, true) }
+            assertFalse(source.created)
+            assertTrue(source.sent.isEmpty())
+            assertTrue(source.closed)
+        }
+    }
+
     test("idle and unrelated runs cannot complete queued input; its later cancellation does") {
         with(testScope) {
             val source = ViewSource().apply { result = RemoteReceipt("queued", true) }

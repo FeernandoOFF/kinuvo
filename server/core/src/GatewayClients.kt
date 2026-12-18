@@ -31,9 +31,6 @@ import kotlinx.serialization.json.JsonNull
 import kinuvo.protocol.device.DeviceError
 import kinuvo.protocol.device.DeviceToolKind
 import kinuvo.protocol.device.PairedDeviceInfo
-import kinuvo.protocol.execution.ExecutionError
-import kinuvo.protocol.execution.RemoteExecutionCall
-import kinuvo.protocol.execution.RemoteExecutionResult
 import kinuvo.protocol.operation.Capability
 import kinuvo.protocol.push.PushSubscription
 import kinuvo.protocol.runtime.Attachment
@@ -82,8 +79,6 @@ import kotlinx.serialization.json.JsonElement
 internal interface GatewayHost {
     val auth: PeerRegistry
     fun granted(credential: Credential): Set<Capability>? = if (auth.valid(credential.value)) auth.capabilities(credential.value) else null
-    context(_: Raise<ExecutionError>)
-    suspend fun remoteExecution(token: String, call: RemoteExecutionCall): RemoteExecutionResult = error("Remote execution unavailable")
     /** Marks [holder] as watching [sessionId], or nothing when null. */
     suspend fun setViewing(holder: SessionLog.Subscriber, sessionId: SessionId?)
     val surfaces: SurfaceCatalogs
@@ -546,8 +541,6 @@ internal class GatewayClients(
         override suspend fun pauseLiveCall(callId: String) { call(callId)?.pause() }
         override suspend fun resumeLiveCall(callId: String) { call(callId)?.resume() }
         override suspend fun endLiveCall(callId: String) { call(callId)?.end() }
-        context(_: Raise<ExecutionError>)
-        override suspend fun remoteExecution(call: RemoteExecutionCall): RemoteExecutionResult = host.remoteExecution(token, call)
     }
 }
 

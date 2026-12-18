@@ -23,7 +23,7 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.io.files.Path
 import kotlin.test.*
 
-private class RemoteTailcatLinkTestFixture {
+internal class RemoteTailcatLinkTestFixture {
     val temporaryDirectories = TemporaryDirectories()
 
     fun deleteTemporaryDirectories() = temporaryDirectories.close()

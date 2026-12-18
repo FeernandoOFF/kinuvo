@@ -7,6 +7,7 @@ import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
 import de.infix.testBalloon.framework.core.testSuite
 import kinuvo.harness.remote.RemoteExecutionFactory
+import kinuvo.protocol.agent.AgentInfo
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.agui.AgUiEvent
 import kinuvo.protocol.execution.*
@@ -38,9 +39,9 @@ private class RecoveringSource : Remote, Remote.Connection {
     var receiptAvailable = false
     override val status = Remote.Status.Online
     override suspend fun connect(linkId: String) = this
+    override suspend fun agents() = emptyList<AgentInfo>()
     override suspend fun confirm(params: RemotePolicyParams) = RemotePolicyConfirmation(params.ceiling, true)
     override suspend fun create(params: RemoteCreateParams) = session
-    override suspend fun poll(call: RemoteExecutionCall): RemoteExecutionResult = error("Unexpected polling")
     override suspend fun send(request: RemoteSendParams): SendResult {
         val params = request.input
         sendGate?.await()
@@ -114,7 +115,7 @@ val RemoteRecoveryTest by testSuite(testConfig = TestConfig.testScope(true)) {
                         register(AgentRegistration(agent, "Agent", "remote", remoteAgentId = "source-agent"))
                     }
                     val source = RecoveringSource().apply { if (beforeReceipt) sendGate = CompletableDeferred() }
-                    val first = ExecutionCoordinator(registry, RemoteExecutionFactory(source, viewEnabled = true).withToolFreeFixture(), scope, log, recovery)
+                    val first = ExecutionCoordinator(registry, RemoteExecutionFactory(source).withToolFreeFixture(), scope, log, recovery)
                     val sent = first.send(SendParams(agent, null, "hello", submissionId = "admission"))
                     source.snapshot(); runCurrent()
                     val beforeOutput = saves
@@ -178,7 +179,7 @@ val RemoteRecoveryTest by testSuite(testConfig = TestConfig.testScope(true)) {
                             history += SessionChange.Entry(history.size, SessionEntry.RunEnded("remote", RunEndOutcome.Completed), "remote")
                             receiptAvailable = true
                         }
-                        val restarted = ExecutionCoordinator(registry, RemoteExecutionFactory(replacement, viewEnabled = true).withToolFreeFixture(), backgroundScope, log, recovery)
+                        val restarted = ExecutionCoordinator(registry, RemoteExecutionFactory(replacement).withToolFreeFixture(), backgroundScope, log, recovery)
                         restarted.reload()
                         repeat(2) { restarted.recover() }
                         assertEquals(SessionError.CannotResume, either { restarted.resume(sent.sessionId) }.leftOrNull())
@@ -210,7 +211,7 @@ val RemoteRecoveryTest by testSuite(testConfig = TestConfig.testScope(true)) {
                         if (!beforeReceipt) history += terminal
                         receiptAvailable = true
                     }
-                    val restarted = ExecutionCoordinator(registry, RemoteExecutionFactory(replacement, viewEnabled = true).withToolFreeFixture(), backgroundScope, log, recovery)
+                    val restarted = ExecutionCoordinator(registry, RemoteExecutionFactory(replacement).withToolFreeFixture(), backgroundScope, log, recovery)
                     restarted.reload()
                     repeat(2) { restarted.recover() }
                     log.recoverOrphanedToolCalls(restarted::pendingRemoteRuns, restarted::owns)

@@ -6,9 +6,6 @@ import kinuvo.protocol.operation.Event
 import kinuvo.protocol.device.DeviceError
 import kinuvo.protocol.device.DeviceToolKind
 import kinuvo.protocol.device.PairedDeviceInfo
-import kinuvo.protocol.execution.ExecutionError
-import kinuvo.protocol.execution.RemoteExecutionCall
-import kinuvo.protocol.execution.RemoteExecutionResult
 import kinuvo.protocol.operation.Capability
 import kinuvo.protocol.push.PushSubscription
 import kinuvo.protocol.session.SessionId
@@ -59,6 +56,4 @@ interface Caller {
     suspend fun pauseLiveCall(callId: String)
     suspend fun resumeLiveCall(callId: String)
     suspend fun endLiveCall(callId: String)
-    context(_: Raise<ExecutionError>)
-    suspend fun remoteExecution(call: RemoteExecutionCall): RemoteExecutionResult
 }

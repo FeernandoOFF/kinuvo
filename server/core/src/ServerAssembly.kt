@@ -69,15 +69,6 @@ internal class ServerAssembly(
         override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope) =
             if (config.connection is ExecutionConnection.Remote) (remoteFactory ?: throw ServerException(ExecutionError.NoRemoteServers)).open(config, registration, state, broker, scope) else requireNotNull(executionFactory).open(config, registration, state, broker, scope)
     }
-    private val remoteGateway = RemoteGateway(remoteLinks,
-        { execution.agents() },
-        { id -> dispatch.create(AgentId(id)).let { dispatch.snapshot(AgentId(id), it.id) } },
-        { agent, id -> dispatch.snapshot(AgentId(agent), SessionId(id)) },
-        { agent, id, text, action -> dispatch.send(SendParams(AgentId(agent), SessionId(id), text, action = action)); Unit },
-        { _, id -> dispatch.stop(SessionId(id)) },
-        { _, answer -> dispatch.answer(answer) },
-        { _, id -> if (external.owns(SessionId(id))) external.discard(SessionId(id)) else dispatch.stop(SessionId(id)) },
-        createOwned = { id, claim -> throwing<AgentError, _> { dispatch.open(AgentId(id)) { claim(it.id) } }.let { dispatch.snapshot(AgentId(id), it.id) } })
     private val executionManagement = Mutex()
     /** Told of every run, built-in or external, in the order registered at the end of assembly. */
     private val runObservers = RunObservers()
@@ -108,7 +99,7 @@ internal class ServerAssembly(
     private val routines = RoutineService(harness, admin, sessions) { hub.scheduling }
     val browserAccess = BrowserAccess(harness, executions, admin)
     val voice = VoiceService(harness, hub::changedCapabilities)
-    val execution: ExecutionService = ExecutionService(harness, admin, executions, external, dispatch, executionManagement, installedFactory, remoteFactory, remoteLinks, RemoteInvites(remoteLinks, auth), remoteGateway, name, { hub.capabilities }, { hub.sequence }) { catalog, agents ->
+    val execution: ExecutionService = ExecutionService(harness, admin, executions, external, dispatch, executionManagement, installedFactory, remoteFactory, remoteLinks, RemoteInvites(remoteLinks, auth), name, { hub.capabilities }, { hub.sequence }) { catalog, agents ->
         hub.broadcast(ExecutionOperations.ExecutionCatalogChanged, catalog)
         hub.broadcast(AgentOperations.AgentsChanged, agents)
         hub.changedCapabilities()
