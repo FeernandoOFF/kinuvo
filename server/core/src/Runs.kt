@@ -4,11 +4,12 @@ import co.touchlab.stately.collections.ConcurrentMutableMap
 import kinuvo.harness.Agent
 import kinuvo.harness.BUILT_IN_HARNESS
 import kinuvo.harness.builtInRegistration
-import kinuvo.harness.ExecutionBroker
 import kinuvo.harness.ExecutionFactory
 import kinuvo.harness.ExecutionInput
 import kinuvo.harness.ExecutionSink
-import kinuvo.harness.ExecutionState
+import kinuvo.harness.SessionBinding
+import kinuvo.harness.SteeringSource
+import kinuvo.server.execution.RunnerTurn
 import kinuvo.harness.RunKind
 import kinuvo.harness.admission
 import kinuvo.protocol.session.AgentEvent
@@ -160,6 +161,7 @@ class Runs(private val log: SessionLog, private val scope: CoroutineScope, priva
         // Counted from the reservation, while the session is still being opened; completing it releases the count once.
         val counted = Job().also { activity.update { a -> a.copy(runs = a.runs + 1) } }
         counted.invokeOnCompletion { activity.update { a -> a.copy(runs = a.runs - 1) } }
+        var ports: RunnerTurn? = null
         var opened: ExecutionSession? = null
         var notified = false
         try {
@@ -173,7 +175,9 @@ class Runs(private val log: SessionLog, private val scope: CoroutineScope, priva
                 }
                 override suspend fun commit(entries: List<SessionEntry>) { log.appendAll(agent.id, sessionId, entries) }
             }
-            val state = ExecutionState(sessionId, sink = sink)
+            val runId = input.runId ?: RunId(ids.next())
+            val turn = RunnerTurn(runId) { entries -> log.appendAll(agent.id, sessionId, entries) }.also { ports = it }
+            val binding = SessionBinding.of(sessionId, sink, turn.events, turn.store, scope)
             // Setup runs under the handle, so a Stop meanwhile cancels it rather than waiting it out.
             try {
                 supervisorScope {
@@ -181,7 +185,7 @@ class Runs(private val log: SessionLog, private val scope: CoroutineScope, priva
                         notified = true
                         observers.started(agent.id, sessionId, kind)
                         reserved()
-                        opened = factory.open(BUILT_IN_HARNESS, builtInRegistration(agent), state, ExecutionBroker(state), scope)
+                        opened = factory.open(BUILT_IN_HARNESS, builtInRegistration(agent), binding)
                     }
                     active.block { reservation.job = setup; if (reservation.cancelled) setup.cancel() }
                     setup.await()
@@ -192,7 +196,6 @@ class Runs(private val log: SessionLog, private val scope: CoroutineScope, priva
                 if (!active.block { reservation.cancelled }) throw e
             }
             val session = opened
-            val runId = input.runId ?: RunId(ids.next())
             val admitted = session != null && withContext(NonCancellable) {
                 if (active.block { reservation.cancelled }) return@withContext false
                 val model = log.storedSettings(agent.id, sessionId).model ?: agent.config.model
@@ -216,13 +219,13 @@ class Runs(private val log: SessionLog, private val scope: CoroutineScope, priva
                         // Not before the handle holds this job, so a Stop that came meanwhile has been applied.
                         installed.await()
                         ensureActive()
-                        session.prompt(input.copy(runId = runId, admitted = true, onComposed = { composed = true }, onSetupFailure = input.onSetupFailure?.let { failed ->
+                        session.submit(input.copy(runId = runId, admitted = true, onComposed = { composed = true }, onSetupFailure = input.onSetupFailure?.let { failed ->
                             { error ->
                                 setupFailed = true
                                 setupError = error
                                 failed(error)
                             }
-                        }))
+                        }), SteeringSource.None)
                     } catch (e: CancellationException) {
                         stopped = true
                         throw e
@@ -243,6 +246,7 @@ class Runs(private val log: SessionLog, private val scope: CoroutineScope, priva
                                         failure != null || error != null || setupFailed -> RunEndOutcome.Failed(error ?: (failure ?: setupError)?.message ?: "Run failed")
                                         else -> RunEndOutcome.Completed
                                     }
+                                    turn.seal(outcome)
                                     log.appendAll(agent.id, sessionId, listOf(SessionEntry.RunEnded(runId.value, outcome, log.meteredRun(sessionId))))
                                 }.onFailure { logger.warn { "run.end.unsaved session=${sessionId.value} run=${runId.value}: ${it.message}" } }
                                 try {
@@ -282,7 +286,10 @@ class Runs(private val log: SessionLog, private val scope: CoroutineScope, priva
         } catch (e: Throwable) {
             // E.g. the admission write failed: the opened session is closed before the handle completes.
             val closing = opened.also { opened = null }
-            if (closing != null) withContext(NonCancellable) { runCatching { closing.close() } }
+            withContext(NonCancellable) {
+                ports?.seal(RunEndOutcome.Failed(e.message ?: "Run failed"))
+                if (closing != null) runCatching { closing.close() }
+            }
             active.removeExact(sessionId, reservation)
             counted.complete()
             reservation.done.complete()
