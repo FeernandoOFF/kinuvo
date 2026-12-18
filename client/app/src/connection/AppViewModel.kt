@@ -134,7 +134,10 @@ class AppViewModel(
         is Connection.Unpaired -> connection.server
     }
     private var connecting: Job? = null
-    private val views = servers.lastView?.let { mutableMapOf(it.agentId to Route.chat(it)) } ?: mutableMapOf()
+    /** Each Server's open routes by Agent, slots included, so reconnecting keeps new-Session drafts reachable. */
+    private val serverViews = mutableMapOf<String?, MutableMap<AgentId, Route.Chat>>()
+    private var viewsServer = initialServers.getOrNull()?.second?.let(servers::idOf)
+    private val views get() = serverViews.getOrPut(viewsServer) { servers.lastView?.let { mutableMapOf(it.agentId to Route.chat(it)) } ?: mutableMapOf() }
     private val drafts = mutableMapOf<String, String>()
     private var selecting: Job? = null
     private var selection = 0L
@@ -245,7 +248,7 @@ class AppViewModel(
         if (leaving) disconnect()
         val id = servers.idOf(server)
         servers.forget(server)
-        id?.let { cache.remove(it) }
+        id?.let { cache.remove(it); serverViews.remove(it) }
         state.update { it.copy(servers = servers.all, notice = if (revoked) null else "Forgotten here; still paired on the server") }
         if (leaving) {
             servers.all.firstOrNull { it is Server.Embedded }?.let(::use)
@@ -496,10 +499,8 @@ class AppViewModel(
     }
 
     private fun restoreViews() {
-        views.clear()
-        val view = servers.lastView
-        view?.let { views[it.agentId] = Route.chat(it) }
-        state.update { it.copy(agentId = view?.agentId) }
+        viewsServer = runCatching { servers.current }.getOrNull()?.let(servers::idOf)
+        state.update { it.copy(agentId = servers.lastView?.agentId) }
     }
 
     private fun ready(client: KinuvoClient, server: Server, snapshot: Snapshot?) {
@@ -575,7 +576,7 @@ class AppViewModel(
             return@launch
         }
         deviceAccess.reset()
-        views.clear()
+        serverViews.clear()
         drafts.clear()
         state.value = AppState(sharingOptions = sharingStates(), sharesInBackground = servers.sharesInBackground, tailcatSupported = servers.tailcatSupported, servers = runCatching { servers.all }.getOrDefault(emptyList()), connection = Connection.Unpaired(), onboarding = true, firstRun = state.value.firstRun + 1)
     }
@@ -586,7 +587,6 @@ class AppViewModel(
         connecting?.cancel()
         watching?.cancel()
         owner.close()
-        views.clear()
         // Never leave Ready behind a closed Server: screens built from it would find no client.
         state.update { it.cleared().copy(connection = Connection.Connecting()) }
     }
