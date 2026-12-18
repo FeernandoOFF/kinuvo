@@ -134,7 +134,10 @@ class AppViewModel(
         is Connection.Unpaired -> connection.server
     }
     private var connecting: Job? = null
-    private val views = servers.lastView?.let { mutableMapOf(it.agentId to Route.chat(it)) } ?: mutableMapOf()
+    /** Each Server's open routes by Agent, slots included, so reconnecting keeps new-Session drafts reachable. */
+    private val serverViews = mutableMapOf<String?, MutableMap<AgentId, Route.Chat>>()
+    private var viewsServer = initialServers.getOrNull()?.second?.let(servers::idOf)
+    private val views get() = serverViews.getOrPut(viewsServer) { servers.lastView?.let { mutableMapOf(it.agentId to Route.chat(it)) } ?: mutableMapOf() }
     private val drafts = mutableMapOf<String, String>()
     private var selecting: Job? = null
     private var selection = 0L
@@ -243,8 +246,9 @@ class AppViewModel(
         } == true
         val leaving = currentServer?.key == server.key
         if (leaving) disconnect()
+        val id = servers.idOf(server)
         servers.forget(server)
-        cache.remove(server.key)
+        id?.let { cache.remove(it); serverViews.remove(it) }
         state.update { it.copy(servers = servers.all, notice = if (revoked) null else "Forgotten here; still paired on the server") }
         if (leaving) {
             servers.all.firstOrNull { it is Server.Embedded }?.let(::use)
@@ -260,8 +264,8 @@ class AppViewModel(
                 if (target.current && ready.server is Server.Remote) {
                     val saved = servers.all.filterIsInstance<Server.Remote>().firstOrNull { it.key == ready.server.key }
                     if (saved != null && (saved.token == ready.server.token || saved.token == null)) {
+                        servers.idOf(saved)?.let { cache.remove(it) }
                         val unpaired = servers.unpair(saved)
-                        cache.remove(saved.key)
                         if (currentServer?.key == saved.key) {
                             disconnect()
                             state.update { it.copy(connection = Connection.Unpaired("This Device was unpaired by the Server. Pair it again.", unpaired), servers = servers.all, pendingPair = null) }
@@ -460,10 +464,13 @@ class AppViewModel(
                 deviceTools = { deviceAccess.tools(accessKey) }, uiCatalogs = uiCatalogs, deviceRead = { deviceAccess.read(accessKey, it) },
                 computer = { deviceAccess.act(accessKey, it) }, transport = endpoint.transport?.invoke(), dispatcher = dispatcher)
             owner.open(client, endpoint.url, servers.idOf(server))
-            snapshot = if (code == null) cacheFor(server).read(server.key) else null
+            snapshot = if (code == null) servers.idOf(server)?.let { cacheFor(server).read(it) } else null
             currentCoroutineContext().ensureActive()
             if (snapshot != null) {
                 owner.restore(snapshot)
+                // Views saved while the cached Server shows must land on it, not the previous one.
+                servers.select(active)
+                restoreViews()
                 ready(client, active, snapshot)
                 owner.run { client.connect(retry = true) }
             } else withTimeoutOrNull(ConnectTimeout) { owner.run { client.connect() } } ?: error("Timed out connecting to ${server.label}")
@@ -475,19 +482,25 @@ class AppViewModel(
             deviceAccess.attach(accessKey, client)
             if (active.key != server.key) client.updateDeviceTools()
             servers.select(active)
+            if (snapshot == null) restoreViews()
         } catch (e: Exception) {
             client?.close()
             currentCoroutineContext().ensureActive()
             if (e is CancellationException) throw e
             watching?.cancel()
             owner.close()
-            if (e is AuthException) cacheFor(server).remove(server.key)
+            if (e is AuthException) servers.idOf(server)?.let { cacheFor(server).remove(it) }
             if (e is AuthException && server is Server.Remote && server.token != null) runCatching { active = servers.unpair(server) }
             val saved = runCatching { servers.all }.getOrDefault(state.value.servers)
             state.update { it.cleared().copy(connection = Connection.Unpaired(e.userMessage, active as? Server.Remote), servers = saved) }
             return@withContext
         }
         if (snapshot == null) ready(client, active, null)
+    }
+
+    private fun restoreViews() {
+        viewsServer = runCatching { servers.current }.getOrNull()?.let(servers::idOf)
+        state.update { it.copy(agentId = servers.lastView?.agentId) }
     }
 
     private fun ready(client: KinuvoClient, server: Server, snapshot: Snapshot?) {
@@ -512,7 +525,7 @@ class AppViewModel(
                 if (it is ConnectionState.Disconnected && it.rejected) {
                     val remote = connected?.server as? Server.Remote ?: return@collect
                     val unpaired = servers.unpair(remote)
-                    cache.remove(remote.key)
+                    servers.idOf(remote)?.let { cache.remove(it) }
                     disconnect()
                     state.update { s -> s.copy(connection = Connection.Unpaired("This Device was unpaired by the Server. Pair it again.", unpaired), servers = servers.all, pendingPair = null) }
                     return@collect
@@ -537,7 +550,7 @@ class AppViewModel(
             .distinctUntilChanged()
             .collectLatest { snapshot ->
                 delay(1.seconds)
-                val key = connected?.server?.key ?: return@collectLatest
+                val key = snapshot.capabilities?.serverId ?: return@collectLatest
                 val now = Clock.System.now().toEpochMilliseconds()
                 cache.write(key, snapshot.copy(syncedAt = now))
                 state.update { it.copy(syncedAt = now) }
@@ -563,7 +576,7 @@ class AppViewModel(
             return@launch
         }
         deviceAccess.reset()
-        views.clear()
+        serverViews.clear()
         drafts.clear()
         state.value = AppState(sharingOptions = sharingStates(), sharesInBackground = servers.sharesInBackground, tailcatSupported = servers.tailcatSupported, servers = runCatching { servers.all }.getOrDefault(emptyList()), connection = Connection.Unpaired(), onboarding = true, firstRun = state.value.firstRun + 1)
     }
@@ -578,7 +591,7 @@ class AppViewModel(
         state.update { it.cleared().copy(connection = Connection.Connecting()) }
     }
 
-    private fun AppState.cleared() = copy(agents = emptyList(), sessions = RepositoryState(), routines = emptyMap(), devices = DevicesState(), usage = null,
+    private fun AppState.cleared() = copy(agentId = null, agents = emptyList(), sessions = RepositoryState(), routines = emptyMap(), devices = DevicesState(), usage = null,
         pairing = null, pairingBase = null, pairingError = null, capabilities = null, online = false, agentsLoaded = false, syncedAt = null, catalog = null)
 
     private suspend fun refreshAgents() {

@@ -90,7 +90,7 @@ interface ServerSharing {
     suspend fun reset() { error("This sharing option cannot be reset") }
 }
 
-/** The Agent and Session a device last had open. */
+/** The Agent and Session a Device last had open on one Server. */
 @Serializable
 data class LastView(val agentId: AgentId, val sessionId: SessionId?)
 
@@ -156,9 +156,21 @@ class Servers(
         get() = prefs["onboarding.complete"]?.toBooleanStrictOrNull() ?: false
         set(value) { prefs["onboarding.complete"] = value.toString() }
 
+    /** The view on the current Server, saved per Server ID; kept in memory until the Server reports its ID. */
     var lastView: LastView?
-        get() = prefs[VIEW]?.let { decode(LastView.serializer(), it) }
-        set(value) { prefs[VIEW] = value?.let { Json.encodeToString(LastView.serializer(), it) } }
+        get() = currentId.let { id -> if (id == null) unidentifiedView else prefs["$VIEW.$id"]?.let { decode(LastView.serializer(), it) } }
+        set(value) {
+            val id = currentId
+            if (id == null) unidentifiedView = value
+            else prefs["$VIEW.$id"] = value?.let { Json.encodeToString(LastView.serializer(), it) }
+        }
+    private var unidentifiedView: LastView? = null
+    private val currentId: String?
+        get() = when (val key = prefs[CURRENT]) {
+            null, EMBEDDED -> prefs[EMBEDDED_ID].takeIf { embedded != null }
+            else -> storedId(key)
+        }
+    private fun storedId(url: String) = prefs[SERVERS]?.let { decode(remotes, it) }?.firstOrNull { it.url == url }?.serverId
 
     suspend fun endpoint(server: Server): Endpoint = when (server) {
         is Server.Remote -> Endpoint(server.url, server.token, transport = sdkTransport?.let { create -> { create(server.url) } }
@@ -192,7 +204,7 @@ class Servers(
         ?: Server.Embedded.takeIf { embedded != null && prefs[EMBEDDED_ID] == serverId }
 
     internal fun idOf(server: Server): String? = when (server) {
-        is Server.Remote -> server.serverId
+        is Server.Remote -> server.serverId ?: storedId(server.url)
         Server.Embedded -> prefs[EMBEDDED_ID]
     }
 
@@ -205,11 +217,12 @@ class Servers(
 
     /** Drops [server] and, when it was the current one, the view on it. */
     fun forget(server: Server.Remote) {
+        idOf(server)?.let { prefs["$VIEW.$it"] = null }
         saveRemotes(remotes().filterNot { it.url == server.url })
         deleteCredentials(server.url)
         if (prefs[CURRENT] == server.url) {
             prefs[CURRENT] = null
-            lastView = null
+            unidentifiedView = null
         }
     }
 
@@ -246,7 +259,7 @@ class Servers(
         if (obsolete.isNotEmpty()) {
             obsolete.forEach { deleteCredentials(it.url) }
             saveRemotes(stored - obsolete.toSet())
-            if (obsolete.any { it.url == prefs[CURRENT] }) { prefs[CURRENT] = null; lastView = null }
+            if (obsolete.any { it.url == prefs[CURRENT] }) { prefs[CURRENT] = null; unidentifiedView = null }
             pairingRequired = true
             prefs["pairingRequired"] = "true"
         }

@@ -9,6 +9,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kinuvo.client.ConnectionState
 import kinuvo.client.DisconnectedException
+import kinuvo.client.KinuvoException
 import kinuvo.client.KinuvoClient
 import kinuvo.protocol.*
 import kinuvo.protocol.agent.*
@@ -452,7 +453,10 @@ class SessionViewModel(
         if (agent !in repo.state.value.skills) repo.loadSkills(agent)
         loadCapabilities(agent, route.sessionId, state.value.settings)
         val sessionId = route.sessionId ?: return
-        val info = catching { client.call(SessionOperations.Get, SessionParams(agent, sessionId)) }.getOrNull() ?: return
+        val info = try { client.call(SessionOperations.Get, SessionParams(agent, sessionId)) }
+        catch (e: KinuvoException.NotFound) { clearSession(sessionId); return }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { return }
         if (info.id == route.sessionId && !ordered.isLocked) state.update { it.copy(info = info, settings = info.settings) }
     }
 
@@ -497,9 +501,20 @@ class SessionViewModel(
         } }
     }
 
-    private suspend fun sessionExists(agentId: AgentId, sessionId: SessionId): Boolean =
-        catching { client.call(SessionOperations.Get, SessionParams(agentId, sessionId)) }
-            .onSuccess { info -> state.update { it.copy(info = info, settings = info.settings) } }.isSuccess
+    private suspend fun sessionExists(agentId: AgentId, sessionId: SessionId): Boolean = try {
+        val info = client.call(SessionOperations.Get, SessionParams(agentId, sessionId))
+        state.update { it.copy(info = info, settings = info.settings) }
+        true
+    } catch (e: KinuvoException.NotFound) {
+        clearSession(sessionId)
+        false
+    }
+
+    private fun clearSession(sessionId: SessionId) {
+        if (route.sessionId != sessionId) return
+        repo.leaveView()
+        state.update { it.copy(route = it.route.copy(sessionId = null), info = null, data = null, settings = SessionSettings()) }
+    }
 
     /** [voice] marks [text] as transcribed from voice chat, so the reply suits being read aloud. */
     fun send(text: String, voice: Boolean = false, action: SurfaceAction? = null, delivery: SendDelivery = SendDelivery.Turn) {

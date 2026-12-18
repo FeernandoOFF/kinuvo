@@ -38,6 +38,7 @@ private class ClientCacheTestFixture {
     val url = "http://home:8787"
     val cached = Snapshot(
         syncedAt = 1_000,
+        capabilities = ServerCapabilities("home"),
         agents = listOf(AgentInfo(AgentId("agent"), "Cached", "none")),
         lists = mapOf(AgentId("agent") to SessionList(listOf(SessionInfo(SessionId("session"), AgentId("agent"), "Cached chat")))),
         sessions = mapOf(SessionId("session") to CachedSession(AgentId("agent"), 0, listOf(SessionEntry.UserMessage("hi"), SessionEntry.AssistantMessage("hello", "m1")))),
@@ -50,7 +51,7 @@ private class ClientCacheTestFixture {
         val servers = Servers(prefs, credentials = prefs.credentials, sdkTransport = { url -> scriptTransport { transport(url) } })
         servers.select(servers.remember(Server.Remote(url), "token", "home"))
         servers.onboardingComplete = true
-        val cache = MemoryCache().apply { snapshots[url] = cached }
+        val cache = MemoryCache().apply { snapshots["home"] = cached }
         val access = DeviceAccess(prefs, object : DeviceReader {
             override val kinds = emptyList<String>()
             override fun authorize(kind: String, completion: (String?) -> Unit) = completion(null)
@@ -160,7 +161,7 @@ val ClientCacheTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         val state = app.state.first { it.connection is Connection.Unpaired }
                         assertFalse(state.online)
                         assertTrue(state.sessions.sessions.isEmpty())
-                        assertNull(cache.snapshots[url])
+                        assertNull(cache.snapshots["home"])
                         assertNull((state.connection as Connection.Unpaired).server?.token)
                     }
                 }
