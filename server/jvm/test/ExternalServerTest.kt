@@ -29,6 +29,28 @@ private class ExternalServerTestFixture {
 
 val ExternalServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
     testFixture { ExternalServerTestFixture() } closeWith { deleteTemporaryDirectories() } asContextForEach {
+        test("production ACP and Remote refuse unproven admission") {
+            with(it) {
+                val dir = temporaryDirectories.create("kinuvo-unproven-harnesses").toFile()
+                val server = JvmServerHost(JvmAgentRuntime(home = Path(dir.path)))
+                var client: KinuvoClient? = null
+                try {
+                    val port = server.start("127.0.0.1", 0, schedule = false)
+                    val connected = KinuvoClient("http://127.0.0.1:$port", "manager", token = server.auth.sessionToken())
+                    client = connected
+                    connected.connect()
+                    for ((name, connection) in listOf("acp" to ExecutionConnection.Acp(listOf("must-not-launch")), "remote" to ExecutionConnection.Remote("must-not-connect"))) {
+                        val agent = AgentId(name)
+                        connected.call(ExecutionOperations.SaveConnection, HarnessConnection(name, name, connection))
+                        connected.call(ExecutionOperations.SaveAgent, AgentRegistration(agent, name, name, cwd = dir.path, remoteAgentId = "source"))
+                        assertFails { connected.call(SessionOperations.Create, AgentRef(agent)) }
+                        val entries = server.harness.store.sessions(agent).flatMap { session -> server.harness.store.entries(agent, session.id) }
+                        assertTrue(entries.filterIsInstance<SessionEntry.Notice>().any { notice -> notice.code == "policy_admission_refused" })
+                    }
+                } finally { client?.close(); server.stop() }
+            }
+        }
+
         test("output image uses production storage and survives restart") {
             with(it) {
                 val dir = temporaryDirectories.create("kinuvo-acp-media").toFile()
@@ -46,7 +68,7 @@ val ExternalServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                             emit({'jsonrpc':'2.0','method':'session/update','params':{'sessionId':'media','update':{'sessionUpdate':'agent_message_chunk','messageId':'m','content':{'type':'image','mimeType':'image/png','data':'$image'}}}})
                             emit({'jsonrpc':'2.0','method':'session/update','params':{'sessionId':'media','update':{'sessionUpdate':'state_update','state':'idle','stopReason':'end_turn'}}})
                 """.trimIndent())
-                val server = JvmServerHost(JvmAgentRuntime(home = Path(dir.path)))
+                val server = JvmServerHost(JvmAgentRuntime(home = Path(dir.path)), externalHarness = ::toolFreeHarness)
                 var client: KinuvoClient? = null
                 try {
                     val port = server.start("127.0.0.1", 0, schedule = false)
@@ -92,7 +114,7 @@ val ExternalServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         elif r.get('id') in ['p','q']: emit({'jsonrpc':'2.0','method':'session/update','params':{'sessionId':'external','update':{'sessionUpdate':'state_update','state':'idle','stopReason':'end_turn'}}})
                         elif m=='session/cancel': emit({'jsonrpc':'2.0','method':'session/update','params':{'sessionId':'external','update':{'sessionUpdate':'state_update','state':'idle','stopReason':'cancelled'}}})
                 """.trimIndent())
-                var server = JvmServerHost(JvmAgentRuntime(home = Path(dir.path)))
+                var server = JvmServerHost(JvmAgentRuntime(home = Path(dir.path)), externalHarness = ::toolFreeHarness)
                 var client: KinuvoClient? = null
                 try {
                     val port = server.start("127.0.0.1", 0, schedule = false)
@@ -158,7 +180,7 @@ val ExternalServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     awaitCondition("the run to go idle", 5.seconds) { responder.call(ExecutionOperations.Snapshot, ExecutionRef(id.value)).phase == ExecutionPhase.Idle }
                     responder.close()
                     server.stop()
-                    server = JvmServerHost(JvmAgentRuntime(home = Path(dir.path)))
+                    server = JvmServerHost(JvmAgentRuntime(home = Path(dir.path)), externalHarness = ::toolFreeHarness)
                     val restartedPort = server.start("127.0.0.1", 0, schedule = false)
                     val third = KinuvoClient("http://127.0.0.1:$restartedPort", "manager", token = token)
                     client = third

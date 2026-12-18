@@ -18,6 +18,7 @@ import kinuvo.protocol.execution.HarnessConnection
 import kinuvo.protocol.session.AgentEvent
 import kinuvo.protocol.session.SessionEntry
 import kinuvo.protocol.session.SessionOperations
+import kinuvo.server.tools.ToolScope
 import kinuvo.server.Policy
 import kinuvo.server.plugin.Tool
 import kinuvo.server.plugin.ToolKind
@@ -50,7 +51,7 @@ val PolicyConformanceTest by testSuite(testConfig = TestConfig.testScope(false))
                         run.harness.composer.runner(agent, session.id, scope = case.scope).run(session.id, "probe").collect { event ->
                             if (event is AgentEvent.InteractionRequested && event.interaction is PendingInteraction.Approval) {
                                 asked = true
-                                run.harness.approvals.respond(event.interaction.id, ApprovalDecision.Deny())
+                                run.harness.approvals.respond(event.interaction.id, if (case.approve) ApprovalDecision.AllowOnce else ApprovalDecision.Deny())
                             }
                         }
                         val denied = run.harness.store.entries(agent.id, session.id).filterIsInstance<SessionEntry.ToolResult>().any { it.isError }
@@ -58,7 +59,41 @@ val PolicyConformanceTest by testSuite(testConfig = TestConfig.testScope(false))
                     }
                 }
             }
-            PolicyConformance(driver).also { it.requireActivation(); it.verify() }
+            PolicyConformance(driver).also { it.verify(); it.requireActivation() }
+        }
+    }
+
+    for (blocked in listOf("Deny", "scope")) {
+        test("rejects an adapter that asks on $blocked") {
+            val driver = object : PolicyConformanceDriver {
+                override val gates = HarnessGates.BuiltIn
+                override suspend fun attempt(case: PolicyConformanceCase): PolicyConformanceResult {
+                    val asks = if (blocked == "Deny") case.deny.tools.isNotEmpty() else case.scope == ToolScope.All.child(ToolScope.only("other"))
+                    return PolicyConformanceResult(!asks, asks, if (asks && case.approve) 1 else 0)
+                }
+            }
+            assertFails { PolicyConformance(driver).verify() }
+        }
+    }
+
+    test("approval cannot override a blocked call") {
+        val driver = object : PolicyConformanceDriver {
+            override val gates = HarnessGates.BuiltIn
+            override suspend fun attempt(case: PolicyConformanceCase) =
+                PolicyConformanceResult(true, false, if (case.approve && case.deny.tools.isNotEmpty()) 1 else 0)
+        }
+        assertFails { PolicyConformance(driver).verify() }
+    }
+
+    test("refusal alone cannot qualify declared Policy gates for activation") {
+        val driver = object : PolicyConformanceDriver {
+            override val gates = HarnessGates.BuiltIn
+            override suspend fun attempt(case: PolicyConformanceCase) = PolicyConformanceResult(true, false, 0)
+        }
+        PolicyConformance(driver).also {
+            assertFails { it.requireActivation() }
+            it.verify()
+            assertFails { it.requireActivation() }
         }
     }
 

@@ -92,7 +92,7 @@ val PolishScreenshotGallery by testSuite(testConfig = TestConfig.testScope(false
                 }
                 val ui = SettingsUi(SettingsState(Route.Settings(AgentId("echo"), SettingsSection.Providers), providers = providers, deviceCode = "codex" to code), owners)
                 render("signin-settings", 390, 900) { phone { SettingsContent(ui, SettingsActions(onBack = {}), sidebar = false) } }
-                render("ask-before", 390, 420) { phone { Column(Modifier.padding(Spacing.space16)) { ApprovalChoices("relaxed", "default") {} } } }
+                render("ask-before", 390, 420) { phone { Column(Modifier.padding(Spacing.space16)) { ApprovalChoices("relaxed", "default", onPick = {}) } } }
                 val params = CustomEndpointParams(id = "lmstudio", baseUrl = "http://localhost:1234/v1", model = "local-chat")
                 render("endpoint-empty", 390, 700) { phone { Column(Modifier.padding(Spacing.space16)) { EndpointContent(EndpointState(), {}, {}, {}) } } }
                 render("endpoint-models", 390, 700) { phone { Column(Modifier.padding(Spacing.space16)) { EndpointContent(EndpointState(params, listOf(ModelInfo("local-chat"), ModelInfo("qwen3-8b")), discovered = true), {}, {}, {}) } } }

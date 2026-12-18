@@ -22,6 +22,8 @@ import kotlinx.coroutines.sync.withLock
 import kinuvo.harness.acp.AcpExecutionFactory
 import kinuvo.server.remote.SdkRemote
 import kinuvo.harness.remote.RemoteExecutionFactory
+import kinuvo.harness.RemoteHarness
+import kinuvo.harness.ExecutionFactory
 import kinuvo.harness.ExecutionState
 import kinuvo.protocol.session.AttachmentData
 import java.net.InetAddress
@@ -36,7 +38,7 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 
 private val log = KotlinLogging.logger("kinuvo.server")
 
-class JvmServerHost(val harness: JvmAgentRuntime, val auth: DeviceAuth = DeviceAuth { harness.sources.clock.now() }, private val name: String = machineName(), val network: NetworkSecurity = NetworkSecurity(), security: ConnectionSecurity = ConnectionSecurity(), private val tailcat: TailcatServing? = null, forwarder: TailcatForwarder = UnsupportedTailcatForwarder) {
+class JvmServerHost(val harness: JvmAgentRuntime, val auth: DeviceAuth = DeviceAuth { harness.sources.clock.now() }, private val name: String = machineName(), val network: NetworkSecurity = NetworkSecurity(), security: ConnectionSecurity = ConnectionSecurity(), private val tailcat: TailcatServing? = null, forwarder: TailcatForwarder = UnsupportedTailcatForwarder, externalHarness: (ExecutionFactory) -> ExecutionFactory = { it }, remoteHarness: (RemoteHarness) -> RemoteHarness = { it }) {
     private val mcpAccess = McpAccess()
     private val mcpListener = McpListener(mcpAccess)
     private val executionStorage = ExecutionStorage(harness.files.home)
@@ -45,10 +47,10 @@ class JvmServerHost(val harness: JvmAgentRuntime, val auth: DeviceAuth = DeviceA
     private val activity = ProcessActivity("Serving a live voice call")
     private val links = remoteLinks(harness.files.home) { harness.sources.clock.now().toEpochMilliseconds() }
     val runtime: ServerRuntime = ServerRuntime(harness, auth, serverRoutes(), name,
-        remoteLinks = links, remoteHarness = { RemoteExecutionFactory(SdkRemote(links::link, harness.serverId, forwarder, links::tunnel), it) }, security = security, prepareAttachment = ::prepareAttachment, keepAwake = activity::hold,
-        executionRegistry = executionStorage.registry, executionFactory = McpExecutionFactory(AcpExecutionFactory(harness.sources, persistAttachment = ::persistExecutionAttachment, policy = { registration, session, kind, call ->
+        remoteLinks = links, remoteHarness = { remoteHarness(RemoteExecutionFactory(SdkRemote(links::link, harness.serverId, forwarder, links::tunnel), it)) }, security = security, prepareAttachment = ::prepareAttachment, keepAwake = activity::hold,
+        executionRegistry = executionStorage.registry, executionFactory = externalHarness(McpExecutionFactory(AcpExecutionFactory(harness.sources, persistAttachment = ::persistExecutionAttachment, policy = { registration, session, kind, call ->
             harness.composer.decideHarnessCall(registration.serverToolAgent(), session, kind, call)
-        }), harness, mcpAccess, { mcpListener.url }), executionStorage = executionRecovery, inboxJournal = RoomInboxJournal(database))
+        }), harness, mcpAccess, { mcpListener.url })), executionStorage = executionRecovery, inboxJournal = RoomInboxJournal(database))
     private suspend fun persistExecutionAttachment(state: ExecutionState, data: AttachmentData) = runtime.persistExecutionAttachment(state, data)
     private val gatewayScope = CoroutineScope(SupervisorJob() + harness.sources.dispatchers.default)
     private val gateway = HttpGateway(runtime.operations, gatewayScope, clock = harness.sources.clock)
