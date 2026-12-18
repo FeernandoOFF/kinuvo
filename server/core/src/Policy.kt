@@ -4,6 +4,9 @@ import kinuvo.harness.HarnessGates
 import kinuvo.harness.Agent
 import kinuvo.harness.HarnessToolCall
 import kinuvo.harness.HarnessVerdict
+import kinuvo.protocol.tool.ToolNames
+import kinuvo.protocol.execution.PolicyCeiling
+import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.approval.Risk
 import kinuvo.protocol.approval.TrustRules
 import kinuvo.protocol.plugin.ToolIdentity
@@ -43,9 +46,11 @@ class Policy(
     val tolerance: Tolerance = Tolerance.of(agent.config.approvals),
     private val session: SessionTrust.Scope? = null,
     private val scope: ToolScope = ToolScope.All,
+    private val ceiling: PolicyCeiling? = null,
 ) {
     /** Null admits this adapter; a reason refuses it before any tool can execute. */
     suspend fun admission(gates: HarnessGates, mandatoryIdentityAsk: Boolean = false): String? {
+        ceiling?.let { inherited(it).admission(gates, mandatoryIdentityAsk || it.mandatoryAsk)?.let { reason -> return reason } }
         if (gates.unproven.isNotEmpty()) return "No proven Policy gate or verified disablement for: ${gates.unproven.joinToString()}."
         if (!gates.hasTools || gates.toolIdentity) return null
         if (rules().deny.tools.isNotEmpty()) return "This harness cannot enforce identity-based Deny rules."
@@ -55,6 +60,25 @@ class Policy(
     }
 
     suspend fun decide(tool: Tool, args: String = "{}"): Verdict {
+        ceiling?.let { limit ->
+            val inherited = inherited(limit).decide(tool, args)
+            if (inherited is Verdict.Block) return inherited
+            val action = runCatching { Json.parseToJsonElement(args).jsonObject.string("action") }.getOrNull()
+            val launches = when (tool.coreMetadata?.name ?: tool.identity?.localId ?: tool.descriptor.name) {
+                ToolNames.TASKS -> action in setOf("create", "update")
+                // A Reminders Task provider dispatches reminders in Agent-assigned lists.
+                "reminders_create", "reminders_update" -> true
+                ToolNames.WORKFLOWS -> action in setOf("save", "run", "retry")
+                ToolNames.SCHEDULE -> action in setOf("create", "update", "resume", "run")
+                else -> false
+            }
+            if (launches) return Verdict.Block("This automation cannot enforce the inherited Policy ceiling.")
+            val local = Policy(agent, rules, tolerance, session, scope).decide(tool, args)
+            if (local is Verdict.Block) return local
+            if (limit.mandatoryAsk) return ask(tool.assess(runCatching { Json.parseToJsonElement(args).jsonObject }.getOrElse { JsonObject(emptyMap()) }), emptyList())
+            if (inherited is Verdict.Ask) return inherited.copy(trustKeys = emptyList())
+            return local
+        }
         val key = tool.policyKey
         val rules = sessionRules()
         val json = runCatching { Json.parseToJsonElement(args).jsonObject }.getOrElse { JsonObject(emptyMap()) }
@@ -75,6 +99,14 @@ class Policy(
      * exist; a narrowed Tool scope, which names only Kinuvo's tools, refuses it.
      */
     suspend fun decide(call: HarnessToolCall): Verdict {
+        ceiling?.let { limit ->
+            val inherited = inherited(limit).decide(call)
+            if (inherited is Verdict.Block) return inherited
+            val local = Policy(agent, rules, tolerance, session, scope).decide(call)
+            if (local is Verdict.Block) return local
+            if (limit.mandatoryAsk) return Verdict.Block("This harness cannot enforce identity-based mandatory asks.")
+            return if (inherited is Verdict.Ask) inherited.copy(trustKeys = emptyList()) else local
+        }
         val rules = sessionRules()
         val command = call.command?.let(ShellCommand::parse)
         blocked(null, command, rules)?.let { return Verdict.Block(it) }
@@ -86,7 +118,15 @@ class Policy(
     }
 
     /** Whether a Deny rule or the run's scope refuses [tool] whatever its arguments, e.g. to leave it out of what a run offers. */
-    suspend fun refuses(tool: Tool): Boolean = blocked(tool.identity, null, rules()) != null || !scope.allows(tool)
+    suspend fun refuses(tool: Tool): Boolean =
+        ceiling?.let { inherited(it).refuses(tool) } == true || blocked(tool.identity, null, rules()) != null || !scope.allows(tool)
+
+    private fun inherited(limit: PolicyCeiling) = Policy(agent, object : TrustRulesRepository {
+        override suspend fun get(agentId: AgentId) = TrustRules(deny = limit.deny)
+        override suspend fun update(agentId: AgentId, transform: (TrustRules) -> TrustRules) = error("Ceilings are immutable")
+    }, Tolerance.of(limit.tolerance), scope = limit.scopes.fold(ToolScope.All) { scope, s ->
+        scope.child(ToolScope(s.names, s.groups, s.toolsets, s.tolerance?.let(Tolerance::of), s.ask))
+    })
 
     /** A command that can't be fully checked, e.g. one running inline code, never runs unasked under any tolerance. */
     private fun unchecked(assessment: Assessment, rules: TrustRules) =

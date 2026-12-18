@@ -130,7 +130,7 @@ open class AgentRuntime(
 
     /** Saves what's worth keeping from [entries] of a Session. */
     suspend fun reflect(agent: Agent, sessionId: SessionId, entries: List<SessionEntry>, review: ReflectionRevision? = null): ReflectionResult {
-        val turn = reflection.turn(composer.reflectedAgent(agent, sessionId), sessionId, entries, reflectionPrompt, review)
+        val turn = reflection.turn(composer.reflectedAgent(agent, sessionId), sessionId, entries, reflectionPrompt, review, log.storedSettings(agent.id, sessionId).policyCeiling)
         val state = ExecutionState(sessionId)
         val session = native.open(BUILT_IN_HARNESS, builtInRegistration(agent), state, ExecutionBroker(state), CoroutineScope(currentCoroutineContext()))
         try { session.prompt(ExecutionInput("", kind = RunKind.Reflection(turn))) }
@@ -159,7 +159,8 @@ open class AgentRuntime(
     suspend fun updateSettings(agent: Agent, sessionId: SessionId, edit: suspend (SessionSettings) -> SessionSettings): SessionInfo =
         settingsLocks.block { it.getOrPut(sessionId) { kotlinx.coroutines.sync.Mutex() } }.withLock {
             val current = store.session(agent.id, sessionId).settings
-            val next = settingsPolicy(agent, sessionId, checkConfigure(agent, sessionId, edit(current)))
+            val requested = edit(current).let { if (current.policyCeiling == null) it else it.copy(policyCeiling = current.policyCeiling) }
+            val next = settingsPolicy(agent, sessionId, checkConfigure(agent, sessionId, requested))
             if (next != current) {
                 settingsCommit(agent.id, sessionId, current, next) { store.append(agent.id, sessionId, SessionEntry.Settings(next)) }
                 settingsChanged(agent.id, sessionId, current, next)

@@ -9,6 +9,9 @@ import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.WireError
 import kinuvo.protocol.WireErrorCode
 import kinuvo.protocol.agent.AgentId
+import kinuvo.protocol.execution.PolicyCeiling
+import kinuvo.protocol.execution.RemoteCreateParams
+import kinuvo.protocol.execution.RemoteSendParams
 import kinuvo.protocol.execution.RemoteSessionDelta
 import kinuvo.protocol.agent.AgentRef
 import kinuvo.protocol.approval.ChangePreview
@@ -46,7 +49,7 @@ val GatewayRemoteTest by testSuite(testConfig = TestConfig.testScope(false)) {
         val sources = Sources.system().copy(clock = object : Clock { override fun now() = Instant.fromEpochMilliseconds(now.get()) })
         gateway(start = { TestServer.start(sources = sources, security = ConnectionSecurity(validationIntervalMillis = 10)) }) {
             val token = server.runtime.remoteLinks.grant(ExposureGrant("friend", setOf(Default), 2000))
-            val session = transport(token).call(ExecutionOperations.RemoteCreate, AgentRef(Default)).id
+            val session = transport(token).call(ExecutionOperations.RemoteCreate, RemoteCreateParams(Default, PolicyCeiling(tolerance = "full"))).id
             val stream = RawStream(scope, http, url, token, emptyList(), views = remoteView(session))
             stream.opened()
             stream.next(StreamEvents.Snapshot)
@@ -74,7 +77,7 @@ val GatewayRemoteTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 override suspend fun invoke(operation: String, params: JsonElement, credential: Credential, stream: String?, request: String?): Outcome<JsonElement> {
                     val result = original.invoke(operation, params, credential, stream, request)
                     if (operation == ExecutionOperations.RemoteSend.name &&
-                        ProtocolJson.decodeFromJsonElement(SendParams.serializer(), params).submissionId == "dropped" && first.compareAndSet(true, false)) {
+                        ProtocolJson.decodeFromJsonElement(RemoteSendParams.serializer(), params).input.submissionId == "dropped" && first.compareAndSet(true, false)) {
                         admitted.complete(Unit)
                         release.await()
                     }
@@ -84,14 +87,14 @@ val GatewayRemoteTest by testSuite(testConfig = TestConfig.testScope(false)) {
             try {
                 val token = server.runtime.remoteLinks.grant(ExposureGrant("friend", setOf(Default)))
                 val remote = transport(token)
-                val session = remote.call(ExecutionOperations.RemoteCreate, AgentRef(Default)).id
-                remote.call(ExecutionOperations.RemoteSend, SendParams(Default, session, "hold", submissionId = "active"))
+                val session = remote.call(ExecutionOperations.RemoteCreate, RemoteCreateParams(Default, PolicyCeiling(tolerance = "full"))).id
+                remote.call(ExecutionOperations.RemoteSend, RemoteSendParams(SendParams(Default, session, "hold", submissionId = "active"), PolicyCeiling(tolerance = "full")))
                 val input = SendParams(Default, session, "later", submissionId = "dropped")
-                val dropped = scope.async { remote.call(ExecutionOperations.RemoteSend, input) }
+                val dropped = scope.async { remote.call(ExecutionOperations.RemoteSend, RemoteSendParams(input, PolicyCeiling(tolerance = "full"))) }
                 within { admitted.await() }
                 dropped.cancelAndJoin()
                 release.complete(Unit)
-                val retries = coroutineScope { List(8) { async { remote.call(ExecutionOperations.RemoteSend, input) } }.awaitAll() }
+                val retries = coroutineScope { List(8) { async { remote.call(ExecutionOperations.RemoteSend, RemoteSendParams(input, PolicyCeiling(tolerance = "full"))) } }.awaitAll() }
                 assertEquals(1, retries.distinct().size)
                 assertTrue(retries.first().queued)
                 val view = RawStream(scope, http, url, token, emptyList(), views = remoteView(session))
@@ -99,7 +102,7 @@ val GatewayRemoteTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val snapshot = ProtocolJson.decodeFromJsonElement(SessionSnapshot.serializer(), ProtocolJson.decodeFromString(ViewEvent.serializer(), view.next(StreamEvents.Snapshot).data).payload)
                 assertEquals(listOf("dropped"), snapshot.state.queued.map { it.id })
                 view.job.cancelAndJoin()
-                assertCode(WireErrorCode.Conflict) { remote.call(ExecutionOperations.RemoteSend, input.copy(text = "changed")) }
+                assertCode(WireErrorCode.Conflict) { remote.call(ExecutionOperations.RemoteSend, RemoteSendParams(input.copy(text = "changed"), PolicyCeiling(tolerance = "full"))) }
             } finally { release.complete(Unit); hold.complete(Unit) }
         }
     }
@@ -107,7 +110,7 @@ val GatewayRemoteTest by testSuite(testConfig = TestConfig.testScope(false)) {
     test("sensitive interrupt previews stay redacted in initial snapshots and buffered replay") {
         gateway {
             val token = server.runtime.remoteLinks.grant(ExposureGrant("friend", setOf(Default)))
-            val session = transport(token).call(ExecutionOperations.RemoteCreate, AgentRef(Default)).id
+            val session = transport(token).call(ExecutionOperations.RemoteCreate, RemoteCreateParams(Default, PolicyCeiling(tolerance = "full"))).id
             val log = server.harness.log
             val pending = PendingInteraction.Approval(InteractionId("approval"), ToolCallId("call"), ToolNames.AGENTS_WAIT, "{}",
                 preview = ChangePreview("Child result", body = "sensitive child content"))
@@ -155,7 +158,7 @@ val GatewayRemoteTest by testSuite(testConfig = TestConfig.testScope(false)) {
             }
         } }) {
             val token = server.runtime.remoteLinks.grant(ExposureGrant("friend", setOf(Default)))
-            val session = transport(token).call(ExecutionOperations.RemoteCreate, AgentRef(Default)).id
+            val session = transport(token).call(ExecutionOperations.RemoteCreate, RemoteCreateParams(Default, PolicyCeiling(tolerance = "full"))).id
             val first = RawStream(scope, http, url, token, emptyList(), views = remoteView(session))
             first.opened()
             val snapshot = first.next(StreamEvents.Snapshot)

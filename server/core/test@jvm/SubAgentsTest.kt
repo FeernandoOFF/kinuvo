@@ -2,6 +2,7 @@ package kinuvo.server
 
 import kinuvo.protocol.runtime.Outcome
 import kotlinx.serialization.json.JsonElement
+import kinuvo.protocol.execution.PolicyCeiling
 import kinuvo.protocol.execution.ExecutionOperations
 import kinuvo.testing.testNow
 import de.infix.testBalloon.framework.core.testSuite
@@ -987,10 +988,13 @@ val SubAgentsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     cloud = agent("cloud") { it.copy(provider = "test", model = "cloud", approvals = "full") }
                 }).use { server ->
                     val parent = server.startSession(cloud.id)
+                    val ceiling = PolicyCeiling(tolerance = "full", deny = DenyRules(tools = listOf("excluded")))
+                    server.harness.log.append(cloud.id, parent.id, SessionEntry.Settings(SessionSettings(policyCeiling = ceiling)))
                     val children = server.harness.subAgents!!
                     val regular = value { children.spawn(cloud.id, parent.id, ToolCallId("regular"), cloud.id, "task") }
                     assertFalse(server.harness.store.session(cloud.id, regular.sessionId).hidden)
                     assertFalse(regular.private)
+                    assertEquals(ceiling, server.harness.store.session(cloud.id, regular.sessionId).settings.policyCeiling)
                     assertTrue(server.harness.composer.compose(cloud, regular.sessionId).tools.tools.any { it.name == "fixture_plugin" })
                     children.tools(cloud.id, parent.id).single { it.descriptor.name == "agents_wait" }.execute(buildJsonObject {
                         putJsonArray("session_ids") { add(regular.sessionId.value) }

@@ -38,9 +38,11 @@ private class RecoveringSource : Remote, Remote.Connection {
     var receiptAvailable = false
     override val status = Remote.Status.Online
     override suspend fun connect(linkId: String) = this
-    override suspend fun create(agentId: AgentId) = session
+    override suspend fun confirm(params: RemotePolicyParams) = RemotePolicyConfirmation(params.ceiling, true)
+    override suspend fun create(params: RemoteCreateParams) = session
     override suspend fun poll(call: RemoteExecutionCall): RemoteExecutionResult = error("Unexpected polling")
-    override suspend fun send(params: SendParams): SendResult {
+    override suspend fun send(request: RemoteSendParams): SendResult {
+        val params = request.input
         sendGate?.await()
         receiptAvailable = true
         return SendResult(session, RunId("remote"), params.text)

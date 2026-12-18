@@ -33,6 +33,7 @@ class ExecutionState(
     val generation: String = Uuid.random().toString(),
     private val sink: ExecutionSink? = null,
     val store: RunStore? = null,
+    val policyCeiling: suspend () -> PolicyCeiling = { error("Remote needs the originating Policy constraints") },
 ) {
     private val lock = Mutex()
     private var state = initial

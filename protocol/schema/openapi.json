@@ -2,7 +2,7 @@
   "openapi": "3.1.1",
   "info": {
     "title": "Kinuvo Server",
-    "version": "3",
+    "version": "4",
     "description": "Generated from the operation catalog. Views and Device calls share GET /events; Session runs use the AG-UI route."
   },
   "jsonSchemaDialect": "https://json-schema.org/draft/2020-12/schema",
@@ -4182,6 +4182,85 @@
         }
       }
     },
+    "/operations/execution.remote.policy": {
+      "post": {
+        "operationId": "execution.remote.policy",
+        "tags": [
+          "execution"
+        ],
+        "summary": "Query execution.remote.policy",
+        "security": [
+          {
+            "bearer": [
+              "Link"
+            ]
+          }
+        ],
+        "x-kinuvo-kind": "Query",
+        "x-kinuvo-since": 9,
+        "x-kinuvo-error-codes": [
+          "conflict",
+          "forbidden",
+          "invalid_params",
+          "not_found",
+          "unavailable"
+        ],
+        "parameters": [
+          {
+            "name": "Kinuvo-Stream",
+            "in": "header",
+            "required": false,
+            "description": "The caller's connected event stream id, received in kinuvo:stream. Required for stream-bound state; device.tools elects this stream to receive Device calls.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Kinuvo-Request",
+            "in": "header",
+            "required": false,
+            "description": "Caller-generated request id. With Kinuvo-Stream, voice.transcribe and voice.synthesize can be cancelled by voice.cancel using this id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/kinuvo.protocol.execution.RemotePolicyParams"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/kinuvo.protocol.execution.RemotePolicyConfirmation"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A WireError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/kinuvo.protocol.WireError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/operations/execution.remote.receipt": {
       "post": {
         "operationId": "execution.remote.receipt",
@@ -4399,7 +4478,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/kinuvo.protocol.session.SendParams"
+                "$ref": "#/components/schemas/kinuvo.protocol.execution.RemoteSendParams"
               }
             }
           }
@@ -4479,7 +4558,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/kinuvo.protocol.agent.AgentRef"
+                "$ref": "#/components/schemas/kinuvo.protocol.execution.RemoteCreateParams"
               }
             }
           }
@@ -14360,7 +14439,7 @@
             "required": true,
             "schema": {
               "type": "integer",
-              "const": 3
+              "const": 4
             }
           }
         ],
@@ -20460,6 +20539,89 @@
           "invite"
         ]
       },
+      "kinuvo.protocol.execution.PolicyCeiling": {
+        "type": "object",
+        "properties": {
+          "deny": {
+            "$ref": "#/components/schemas/kinuvo.protocol.approval.DenyRules"
+          },
+          "tolerance": {
+            "type": "string"
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/kinuvo.protocol.execution.PolicyScope"
+            }
+          },
+          "mandatoryAsk": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "tolerance"
+        ]
+      },
+      "kinuvo.protocol.execution.PolicyScope": {
+        "type": "object",
+        "properties": {
+          "names": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "groups": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/kinuvo.protocol.tool.ToolGroup"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "toolsets": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tolerance": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ask": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "kinuvo.protocol.execution.RemoteAnswerParams": {
         "type": "object",
         "properties": {
@@ -20473,6 +20635,21 @@
         "required": [
           "agentId",
           "response"
+        ]
+      },
+      "kinuvo.protocol.execution.RemoteCreateParams": {
+        "type": "object",
+        "properties": {
+          "agentId": {
+            "type": "string"
+          },
+          "ceiling": {
+            "$ref": "#/components/schemas/kinuvo.protocol.execution.PolicyCeiling"
+          }
+        },
+        "required": [
+          "agentId",
+          "ceiling"
         ]
       },
       "kinuvo.protocol.execution.RemoteExecutionCall": {
@@ -20567,6 +20744,46 @@
           }
         }
       },
+      "kinuvo.protocol.execution.RemotePolicyConfirmation": {
+        "type": "object",
+        "properties": {
+          "ceiling": {
+            "$ref": "#/components/schemas/kinuvo.protocol.execution.PolicyCeiling"
+          },
+          "enforced": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ceiling",
+          "enforced"
+        ]
+      },
+      "kinuvo.protocol.execution.RemotePolicyParams": {
+        "type": "object",
+        "properties": {
+          "agentId": {
+            "type": "string"
+          },
+          "ceiling": {
+            "$ref": "#/components/schemas/kinuvo.protocol.execution.PolicyCeiling"
+          },
+          "sessionId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "agentId",
+          "ceiling"
+        ]
+      },
       "kinuvo.protocol.execution.RemoteReceipt": {
         "type": "object",
         "properties": {
@@ -20629,6 +20846,21 @@
           "agentId",
           "sessionId",
           "submissionId"
+        ]
+      },
+      "kinuvo.protocol.execution.RemoteSendParams": {
+        "type": "object",
+        "properties": {
+          "input": {
+            "$ref": "#/components/schemas/kinuvo.protocol.session.SendParams"
+          },
+          "ceiling": {
+            "$ref": "#/components/schemas/kinuvo.protocol.execution.PolicyCeiling"
+          }
+        },
+        "required": [
+          "input",
+          "ceiling"
         ]
       },
       "kinuvo.protocol.execution.RemoteSessionDelta": {
@@ -25348,6 +25580,16 @@
                 "type": "string"
               }
             }
+          },
+          "policyCeiling": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/kinuvo.protocol.execution.PolicyCeiling"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -26403,6 +26645,19 @@
         "required": [
           "id",
           "spec"
+        ]
+      },
+      "kinuvo.protocol.tool.ToolGroup": {
+        "type": "string",
+        "enum": [
+          "Core",
+          "Data",
+          "Interactive",
+          "Skills",
+          "Exec",
+          "Automation",
+          "External",
+          "Internal"
         ]
       },
       "kinuvo.protocol.usage.RequestKind": {

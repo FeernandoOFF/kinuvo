@@ -2,6 +2,7 @@ package kinuvo.server
 
 import arrow.core.raise.context.raise
 import kinuvo.server.devices.*
+import kinuvo.server.tools.ToolScope
 import kinuvo.server.tools.AgentManagement
 import kinuvo.server.reflection.*
 import kinuvo.server.screens.*
@@ -81,7 +82,7 @@ internal class ServerAssembly(
     /** Told of every run, built-in or external, in the order registered at the end of assembly. */
     private val runObservers = RunObservers()
     val external = ExecutionCoordinator(executions, installedFactory, scope, harness.log, executionStorage,
-        resolve = { harness.attachments.download(it) }, readinessChanged = { catalogChanged() }, toolCatalog = harness.composer::externalTools, observers = runObservers, policyAdmission = harness.composer::admitHarness)
+        resolve = { harness.attachments.download(it) }, readinessChanged = { catalogChanged() }, toolCatalog = harness.composer::externalTools, observers = runObservers, policyCeiling = harness.composer::policyCeiling, policyAdmission = harness.composer::admitHarness)
     suspend fun persistExecutionAttachment(state: ExecutionState, data: AttachmentData): Attachment {
         external.currentStateOwner(state)
         require(attachmentMimeType(data.attachment.name) == data.attachment.mimeType) { "Output filename and MIME differ" }
@@ -118,7 +119,24 @@ internal class ServerAssembly(
     private val teams = Teams(harness, dispatch, scope, dispatch::join, execution::agents) { hub.broadcast(TeamOperations.TeamChanged, it) }.also { teams ->
         harness.teams = teams
     }
-    val services = ServerServices(harness, auth, admin, execution, dispatch, RemoteSessions(remoteLinks, execution::agents, dispatch, harness.log, harness.submissionReceipts), sessions, teams, routines, workflows, browserAccess, voice, reflectionReview, logins, notifications, harness.log, harness.knowledge, harness.tasks, harness.artifacts, harness.mcp, harness.secrets, harness.computers, harness, prepareAttachment, hub::changedCapabilities)
+    val services = ServerServices(harness, auth, admin, execution, dispatch, RemoteSessions(remoteLinks, execution::agents, dispatch, harness.log, harness.submissionReceipts, install = { agentId, sessionId, ceiling ->
+        val agent = requireNotNull(harness.store.agents().firstOrNull { it.id == agentId } ?: external.registrationOrArchived(agentId)?.serverToolAgent())
+        harness.updateSettings(agent, sessionId) { it.copy(policyCeiling = ceiling) }
+    }) { params ->
+        val agent = harness.store.agents().firstOrNull { it.id == params.agentId }
+        val limit = params.ceiling
+        Tolerance.of(limit.tolerance)
+        limit.scopes.forEach { s -> s.tolerance?.let(Tolerance::of); ToolScope(s.names, s.groups, s.toolsets, s.tolerance?.let(Tolerance::of), s.ask) }
+        val registration = external.registrationOrArchived(params.agentId)
+        val config = registration?.let { executions.catalog().connections.firstOrNull { c -> c.config.id == it.connectionId }?.config }
+        val settings = params.sessionId?.let { harness.store.session(params.agentId, it).settings }
+        val mode = config?.let { c -> executions.catalog().connections.firstOrNull { it.config.id == c.id }?.capabilities?.options
+            ?.firstOrNull { it.category == HarnessOptionCategory.MODE }?.let { settings?.harnessOptions?.get(c.id)?.get(it.id) ?: it.current } }
+        val gates = config?.let { installedFactory.gates(it, mode) }
+        val enforceable = agent != null || gates != null && gates.unproven.isEmpty() && !gates.hasTools
+        val existing = params.sessionId?.let { harness.store.session(params.agentId, it).settings.policyCeiling }
+        RemotePolicyConfirmation(limit, enforceable && (params.sessionId == null || existing == limit))
+    }, sessions, teams, routines, workflows, browserAccess, voice, reflectionReview, logins, notifications, harness.log, harness.knowledge, harness.tasks, harness.artifacts, harness.mcp, harness.secrets, harness.computers, harness, prepareAttachment, hub::changedCapabilities)
 
     init {
         runObservers.register(subAgents.observer, teams.observer, dispatch.observer)

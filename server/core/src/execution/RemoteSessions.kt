@@ -12,6 +12,11 @@ import kinuvo.protocol.execution.RemoteSessionDelta
 import kinuvo.protocol.execution.RemoteAnswerParams
 import kinuvo.protocol.execution.RemoteReceipt
 import kinuvo.protocol.execution.RemoteReceiptParams
+import kinuvo.protocol.execution.PolicyCeiling
+import kinuvo.protocol.execution.RemoteCreateParams
+import kinuvo.protocol.execution.RemoteSendParams
+import kinuvo.protocol.execution.RemotePolicyParams
+import kinuvo.protocol.execution.RemotePolicyConfirmation
 import kinuvo.protocol.runtime.ViewUpdate
 import kinuvo.protocol.session.*
 import kinuvo.server.SessionLog
@@ -31,7 +36,15 @@ class RemoteSessions internal constructor(
     private val dispatch: AgentExecution,
     private val log: SessionLog,
     private val receipts: SubmissionReceipts,
+    private val install: suspend (AgentId, SessionId, PolicyCeiling) -> Unit,
+    private val policy: suspend (RemotePolicyParams) -> RemotePolicyConfirmation,
 ) {
+    context(_: Raise<ExecutionError>)
+    suspend fun confirm(token: String, params: RemotePolicyParams): RemotePolicyConfirmation = execute {
+        authorize(token, params.agentId, params.sessionId)
+        policy(params)
+    }
+
     context(_: Raise<ExecutionError>)
     suspend fun available(token: String): List<AgentInfo> {
         val exposed = links.exposure(token) ?: raise(ExecutionError.AccessRevoked)
@@ -45,19 +58,23 @@ class RemoteSessions internal constructor(
     }
 
     context(_: Raise<ExecutionError>)
-    suspend fun create(token: String, agent: AgentId): SessionInfo = execute {
-        authorize(token, agent)
+    suspend fun create(token: String, params: RemoteCreateParams): SessionInfo = execute {
+        val agent = params.agentId
+        require(confirm(token, RemotePolicyParams(agent, params.ceiling)).enforced) { "Remote Policy ceiling is unconfirmed" }
         throwing { dispatch.open(agent) { info ->
             authorize(token, agent)
             links.claim(token, agent, info.id)
+            install(agent, info.id, params.ceiling)
         } }
     }
 
     context(_: Raise<ExecutionError>)
-    suspend fun send(token: String, params: SendParams): SendResult = execute {
+    suspend fun send(token: String, request: RemoteSendParams): SendResult = execute {
+        val params = request.input
         val session = params.sessionId ?: raise(ExecutionError.Invalid("Select a grant-created Session"))
         require(!params.submissionId.isNullOrBlank()) { "A submission id is required" }
         authorize(token, params.agentId, session)
+        require(confirm(token, RemotePolicyParams(params.agentId, request.ceiling, session)).enforced) { "Remote Policy ceiling is unconfirmed" }
         dispatch.send(params.copy(delivery = SendDelivery.QueueIfBusy, discovery = false))
     }
 

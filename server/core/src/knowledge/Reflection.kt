@@ -1,6 +1,7 @@
 package kinuvo.server.knowledge
 
 import kinuvo.harness.Agent
+import kinuvo.protocol.execution.PolicyCeiling
 import kinuvo.harness.modelText
 import kinuvo.harness.AgentDoc
 import kinuvo.harness.AgentDocs
@@ -40,8 +41,8 @@ class Reflection(
     private val today: () -> LocalDate,
 ) {
     /** The staged Reflection of [entries], for a harness to run stage by stage. */
-    suspend fun turn(agent: Agent, sessionId: SessionId, entries: List<SessionEntry>, prompt: String = DEFAULT_REFLECTION_PROMPT, review: ReflectionRevision? = null): ReflectionRun =
-        ReflectionRun(agent, sessionId, entries, prompt, knowledge, docs, skills, denied, today, review).also { it.gather() }
+    suspend fun turn(agent: Agent, sessionId: SessionId, entries: List<SessionEntry>, prompt: String = DEFAULT_REFLECTION_PROMPT, review: ReflectionRevision? = null, ceiling: PolicyCeiling? = null): ReflectionRun =
+        ReflectionRun(agent, sessionId, entries, prompt, knowledge, docs, skills, denied, today, review, ceiling).also { it.gather() }
 }
 
 internal enum class ReflectionStage(val instructions: String) {
@@ -61,6 +62,7 @@ class ReflectionRun internal constructor(
     private val denied: suspend (Agent) -> DenyRules,
     private val today: () -> LocalDate,
     private val review: ReflectionRevision? = null,
+    private val ceiling: PolicyCeiling? = null,
 ) : ReflectionTurn {
     private var transcript = ""
     private lateinit var changes: ReflectionChanges
@@ -90,7 +92,7 @@ class ReflectionRun internal constructor(
         policy = Policy(agent, object : TrustRulesRepository {
             override suspend fun get(agentId: AgentId) = TrustRules(deny = deny)
             override suspend fun update(agentId: AgentId, transform: (TrustRules) -> TrustRules) = error("Reflection can't save Trust rules")
-        }, Tolerance.Full)
+        }, Tolerance.Full, ceiling = ceiling)
     }
 
     private val memoryDocs = object : AgentDocs by docs {
@@ -120,7 +122,7 @@ class ReflectionRun internal constructor(
             PluginTools(listOf(tool)).ownedBy(PluginInstanceId(owner)).tools
         }.withModelNames().filter { !policy.refuses(it) }
         if (tools.isEmpty()) return null
-        val service = ToolService(tools, approvals = Approvals(policy, ApprovalBroker()))
+        val service = ToolService(tools, approvals = Approvals(policy, ApprovalBroker(), unattended = ApprovalDecision.Deny("Background Reflection cannot approve tool calls")))
         val context = when (stage) {
             ReflectionStage.Memory -> "Current Memory:\n${docs.read(agent.id, AgentDoc.Memory)}\n\nCurrent User Notes:\n${docs.read(agent.id, AgentDoc.UserNotes)}"
             ReflectionStage.Knowledge -> "How the user organizes it:\n${knowledge.conventions().trim()}\n\n${knowledge.schema().describe()}"

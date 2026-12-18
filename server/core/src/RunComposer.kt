@@ -1,5 +1,6 @@
 package kinuvo.server
 
+import kinuvo.protocol.execution.PolicyCeiling
 import kinuvo.protocol.agent.AgentError
 import kinuvo.harness.Agent
 import kinuvo.harness.AgentDoc
@@ -310,15 +311,16 @@ class RunComposer internal constructor(
                     if (advertised.any { it.descriptor.name == ToolNames.ACTIVATE_SKILL }) "\n\nCurrent Skills:\n" + skillCatalogFor(skills.load(agent)) else ""
             }
         }
+        val ceiling = sessionId?.let { store.session(agent.id, it).settings.policyCeiling }
         val service = ToolService(
             tools = tools,
             advertisedTools = advertised.mapNotNull { it.descriptor.simplified(e.profile.tools.schema) },
             approvals = sessionId?.let(sessionTrust::scope).let { session ->
                 when (routine?.routine?.approvals) {
-                    null -> Approvals(Policy(agent, trustRules, session = session, scope = scope), approvals)
-                    RoutineApprovals.Auto -> Approvals(Policy(agent, trustRules, Tolerance.Full, session, scope), approvals)
-                    RoutineApprovals.Deny -> Approvals(Policy(agent, trustRules, routineTolerance(agent), session, scope), approvals, ApprovalDecision.Deny(UNATTENDED_DENIAL))
-                    RoutineApprovals.Inherit -> Approvals(Policy(agent, trustRules, routineTolerance(agent), session, scope), approvals, wait = routineApprovalWait, skipped = { routine.skipped += it })
+                    null -> Approvals(Policy(agent, trustRules, session = session, scope = scope, ceiling = ceiling), approvals)
+                    RoutineApprovals.Auto -> Approvals(Policy(agent, trustRules, Tolerance.Full, session, scope, ceiling), approvals)
+                    RoutineApprovals.Deny -> Approvals(Policy(agent, trustRules, routineTolerance(agent), session, scope, ceiling), approvals, ApprovalDecision.Deny(UNATTENDED_DENIAL))
+                    RoutineApprovals.Inherit -> Approvals(Policy(agent, trustRules, routineTolerance(agent), session, scope, ceiling), approvals, wait = routineApprovalWait, skipped = { routine.skipped += it })
                 }
             },
             questions = questions,
@@ -344,21 +346,34 @@ class RunComposer internal constructor(
         )
     }
 
+    suspend fun policyCeiling(agent: Agent, settings: SessionSettings): PolicyCeiling {
+        val configured = agent.with(settings)
+        val own = trustRules.effective(agent.id).deny
+        val inherited = settings.policyCeiling
+        return PolicyCeiling(
+            deny = own.copy(tools = (own.tools + inherited?.deny?.tools.orEmpty()).distinct(), shell = (own.shell + inherited?.deny?.shell.orEmpty()).distinct()),
+            tolerance = minOf(Tolerance.of(configured.config.approvals), inherited?.tolerance?.let(Tolerance::of) ?: Tolerance.Full).id,
+            scopes = inherited?.scopes.orEmpty(),
+            mandatoryAsk = inherited?.mandatoryAsk == true || harness.mcp.mcpServers(configured).any { it.active && it.approval == "ask" },
+        )
+    }
+
     suspend fun admitHarness(agent: Agent, settings: SessionSettings, gates: HarnessGates): String? {
         val configured = agent.with(settings)
         val asks = harness.mcp.mcpServers(configured).any { it.active && it.approval == "ask" }
-        return Policy(configured, trustRules).admission(gates, asks)
+        return Policy(configured, trustRules, ceiling = settings.policyCeiling).admission(gates, asks)
     }
 
     /** [call] from an external harness's run of [kind], decided by the [Policy] a built-in run of the same Session would use. */
     suspend fun decideHarnessCall(agent: Agent, sessionId: SessionId, kind: RunKind, call: HarnessToolCall): HarnessVerdict {
-        val configured = agent.with(store.session(agent.id, sessionId).settings)
+        val settings = store.session(agent.id, sessionId).settings
+        val configured = agent.with(settings)
         val tolerance = when ((kind as? RunKind.Routine)?.turn?.routine?.approvals) {
             null -> Tolerance.of(configured.config.approvals)
             RoutineApprovals.Auto -> Tolerance.Full
             else -> routineTolerance(configured)
         }
-        val policy = Policy(configured, trustRules, tolerance, sessionTrust.scope(sessionId))
+        val policy = Policy(configured, trustRules, tolerance, sessionTrust.scope(sessionId), ceiling = settings.policyCeiling)
         policy.admission(HarnessGates.BuiltIn.copy(toolIdentity = false), harness.mcp.mcpServers(configured).any { it.active && it.approval == "ask" })
             ?.let { return HarnessVerdict.Deny(it) }
         return policy.decide(call).toHarness()

@@ -1,5 +1,6 @@
 package kinuvo.server.tools
 
+import kinuvo.protocol.execution.PolicyScope
 import kinuvo.protocol.tool.ToolGroup
 import kinuvo.protocol.tool.ToolNames
 import kinuvo.server.plugin.CoreToolRegistry
@@ -38,6 +39,9 @@ data class ToolScope(
     fun tolerance(agent: Tolerance): Tolerance = minOf(parents.fold(agent) { limit, parent -> parent.tolerance(limit) }, ceiling ?: agent)
 
     fun child(requested: ToolScope): ToolScope = ToolScope(parents = listOf(this, requested))
+
+    fun constraints(): List<PolicyScope> = parents.flatMap { it.constraints() } +
+        PolicyScope(names, groups, toolsets, ceiling?.id, ask)
 
     companion object {
         val All = ToolScope()

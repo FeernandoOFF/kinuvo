@@ -30,7 +30,10 @@ internal suspend fun openRemoteView(
         val agent = AgentId(requireNotNull(registration.remoteAgentId))
         val saved = store.remoteCursor()
         val previous = state.snapshot().externalSessionId?.let(::SessionId)
-        val session = saved?.sessionId ?: previous ?: source.create(agent)
+        val ceiling = state.policyCeiling()
+        val confirmation = source.confirm(RemotePolicyParams(agent, ceiling, saved?.sessionId ?: previous))
+        require(confirmation.enforced && confirmation.ceiling == ceiling) { "Remote Policy ceiling is unconfirmed" }
+        val session = saved?.sessionId ?: previous ?: source.create(RemoteCreateParams(agent, ceiling))
         require(previous == null || previous == session) { "Remote Session changed" }
         state.reference(session.value)
         var cursor = saved?.copy(lost = false) ?: RemoteCursor(session)
@@ -138,7 +141,7 @@ internal suspend fun openRemoteView(
                 }
                 if (completed) return ExecutionAcceptance()
                 val receipt = try {
-                    source.send(SendParams(agent, session, messageText(input.text, input.inputs), submissionId = id, action = input.action))
+                    source.send(RemoteSendParams(SendParams(agent, session, messageText(input.text, input.inputs), submissionId = id, action = input.action), state.policyCeiling()))
                 } catch (e: RemoteFailure) {
                     if (e.code in setOf(WireErrorCode.InvalidParams, WireErrorCode.NotFound, WireErrorCode.Forbidden, WireErrorCode.Conflict)) {
                         lock.withLock { apply(RemoteReducer(cursor).rejected(id, e.message ?: "Remote prompt rejected")) }

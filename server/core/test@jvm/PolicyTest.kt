@@ -1,18 +1,70 @@
 package kinuvo.server
 
 import de.infix.testBalloon.framework.core.testSuite
+import kinuvo.protocol.plugin.ToolIdentity
+import kinuvo.protocol.plugin.PluginInstanceId
+import kinuvo.server.plugin.CoreTool
+import kinuvo.server.plugin.Tool
+import kinuvo.server.plugin.toolSpec
+import kinuvo.protocol.tool.ToolNames
+import kotlinx.serialization.json.JsonObject
+import kinuvo.protocol.execution.PolicyCeiling
+import kinuvo.protocol.execution.PolicyScope
+import kinuvo.harness.HarnessGates
 import kinuvo.harness.HarnessToolCall
 import kinuvo.harness.HarnessVerdict
 import kinuvo.protocol.approval.DenyRules
 import kinuvo.protocol.session.SessionId
 import kinuvo.server.tools.ToolScope
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertIs
 
 val PolicyTest by testSuite {
     testFixture { TestHome() } asContextForEach {
         fun TestHome.policy(tolerance: Tolerance, scope: ToolScope = ToolScope.All, session: SessionTrust.Scope? = null) =
             Policy(agent, trustRules, tolerance, session, scope)
+
+        test("automation cannot launch work outside a Session ceiling") {
+            with(it) {
+                val policy = Policy(agent, trustRules, Tolerance.Full, ceiling = PolicyCeiling(tolerance = "full"))
+                for ((name, actions) in mapOf(ToolNames.WORKFLOWS to listOf("save", "run", "retry"),
+                    ToolNames.SCHEDULE to listOf("create", "update", "resume", "run"),
+                    ToolNames.TASKS to listOf("create", "update"))) {
+                    val tool = object : CoreTool {
+                        override val identity = ToolIdentity(PluginInstanceId("kinuvo.core"), name)
+                        override val descriptor = toolSpec(name, "Automation")
+                        override suspend fun execute(args: JsonObject) = error("Must not execute")
+                    }
+                    for (action in actions) assertIs<Verdict.Block>(policy.decide(tool, """{"action":"$action"}"""))
+                }
+                for (name in listOf("reminders_create", "reminders_update")) {
+                    val aliased = object : Tool {
+                        override val identity = ToolIdentity(PluginInstanceId("acme.reminders"), name)
+                        override val descriptor = toolSpec("reminders__acme__$name", "Reminders")
+                        override suspend fun execute(args: JsonObject) = error("Must not execute")
+                    }
+                    assertIs<Verdict.Block>(policy.decide(aliased, "{}"))
+                }
+            }
+        }
+
+        test("external calls and admission enforce inherited ceilings") {
+            with(it) {
+                val call = HarnessToolCall("Run", "git status")
+                fun inherited(ceiling: PolicyCeiling) = Policy(agent, trustRules, Tolerance.Full, ceiling = ceiling)
+                assertIs<Verdict.Ask>(inherited(PolicyCeiling(tolerance = "strict")).decide(call))
+                assertIs<Verdict.Block>(inherited(PolicyCeiling(DenyRules(shell = listOf("git *")), "full")).decide(call))
+                for (ceiling in listOf(
+                    PolicyCeiling(DenyRules(tools = listOf("memory")), "full"),
+                    PolicyCeiling(tolerance = "full", scopes = listOf(PolicyScope(names = setOf("memory")))),
+                    PolicyCeiling(tolerance = "full", mandatoryAsk = true),
+                )) {
+                    assertIs<Verdict.Block>(inherited(ceiling).decide(call))
+                    assertNotNull(inherited(ceiling).admission(HarnessGates.BuiltIn.copy(toolIdentity = false)))
+                }
+            }
+        }
 
         test("an external call runs only under full tolerance") {
             with(it) {

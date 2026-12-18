@@ -189,10 +189,10 @@ class SessionLog(
         return info
     }
 
-    suspend fun createChild(agentId: AgentId, parent: SessionParent, settings: SessionSettings? = null): SessionInfo = lock.withLock {
+    suspend fun createChild(agentId: AgentId, parent: SessionParent, settings: SessionSettings? = null, hidden: Boolean = false): SessionInfo = lock.withLock {
         val info = store.createSession(agentId, "")
         if (settings != null) store.append(agentId, info.id, SessionEntry.Settings(settings))
-        store.append(agentId, info.id, SessionEntry.Details(parent = parent, hidden = settings != null))
+        store.append(agentId, info.id, SessionEntry.Details(parent = parent, hidden = hidden))
         store.session(agentId, info.id).also { changed(it) }
     }
 
