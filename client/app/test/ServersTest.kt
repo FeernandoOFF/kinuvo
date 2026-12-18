@@ -233,11 +233,19 @@ val ServersTest by testSuite(testConfig = TestConfig.testScope(false)) {
             }
         }
 
-        test("remembers last view") {
+        test("remembers last view per Server") {
             with(it) {
                 val prefs = MemoryPreferences()
-                Servers(prefs, credentials = prefs.credentials).lastView = LastView(AgentId("work"), SessionId("s1"))
+                val servers = Servers(prefs, credentials = prefs.credentials)
+                val home = servers.remember(Server.Remote("http://home:8787"), "a", "home")
+                val office = servers.remember(Server.Remote("http://office:8787"), "b", "office")
+                servers.select(home)
+                servers.lastView = LastView(AgentId("work"), SessionId("s1"))
                 assertEquals(LastView(AgentId("work"), SessionId("s1")), Servers(prefs, credentials = prefs.credentials).lastView)
+                servers.select(office)
+                assertNull(servers.lastView)
+                servers.select(home)
+                assertEquals(LastView(AgentId("work"), SessionId("s1")), servers.lastView)
             }
         }
 

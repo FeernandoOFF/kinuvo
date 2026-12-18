@@ -460,7 +460,7 @@ class AppViewModel(
                 deviceTools = { deviceAccess.tools(accessKey) }, uiCatalogs = uiCatalogs, deviceRead = { deviceAccess.read(accessKey, it) },
                 computer = { deviceAccess.act(accessKey, it) }, transport = endpoint.transport?.invoke(), dispatcher = dispatcher)
             owner.open(client, endpoint.url, servers.idOf(server))
-            snapshot = if (code == null) cacheFor(server).read(server.key) else null
+            snapshot = if (code == null) servers.idOf(server)?.let { cacheFor(server).read(it) } else null
             currentCoroutineContext().ensureActive()
             if (snapshot != null) {
                 owner.restore(snapshot)
@@ -470,18 +470,27 @@ class AppViewModel(
             currentCoroutineContext().ensureActive()
             if (owner.client !== client) throw CancellationException("Server changed")
             client.lastConnect?.let { result -> active = servers.remember(active, requireNotNull(client.token), result.capabilities.serverId, result.serverName) }
+            if (snapshot != null && snapshot.capabilities?.serverId != client.lastConnect?.capabilities?.serverId) {
+                watching?.cancel()
+                owner.open(client, endpoint.url, servers.idOf(active))
+                snapshot = null
+                state.update { it.cleared() }
+            }
             if (code != null) servers.acknowledgePairingRequired()
             if (active.key != server.key) accessKey = active.key
             deviceAccess.attach(accessKey, client)
             if (active.key != server.key) client.updateDeviceTools()
             servers.select(active)
+            views.clear()
+            servers.lastView?.let { views[it.agentId] = Route.chat(it) }
+            state.update { it.copy(agentId = servers.lastView?.agentId) }
         } catch (e: Exception) {
             client?.close()
             currentCoroutineContext().ensureActive()
             if (e is CancellationException) throw e
             watching?.cancel()
             owner.close()
-            if (e is AuthException) cacheFor(server).remove(server.key)
+            if (e is AuthException) servers.idOf(server)?.let { cacheFor(server).remove(it) }
             if (e is AuthException && server is Server.Remote && server.token != null) runCatching { active = servers.unpair(server) }
             val saved = runCatching { servers.all }.getOrDefault(state.value.servers)
             state.update { it.cleared().copy(connection = Connection.Unpaired(e.userMessage, active as? Server.Remote), servers = saved) }
@@ -512,7 +521,7 @@ class AppViewModel(
                 if (it is ConnectionState.Disconnected && it.rejected) {
                     val remote = connected?.server as? Server.Remote ?: return@collect
                     val unpaired = servers.unpair(remote)
-                    cache.remove(remote.key)
+                    servers.idOf(remote)?.let { cache.remove(it) }
                     disconnect()
                     state.update { s -> s.copy(connection = Connection.Unpaired("This Device was unpaired by the Server. Pair it again.", unpaired), servers = servers.all, pendingPair = null) }
                     return@collect
@@ -537,7 +546,7 @@ class AppViewModel(
             .distinctUntilChanged()
             .collectLatest { snapshot ->
                 delay(1.seconds)
-                val key = connected?.server?.key ?: return@collectLatest
+                val key = snapshot.capabilities?.serverId ?: return@collectLatest
                 val now = Clock.System.now().toEpochMilliseconds()
                 cache.write(key, snapshot.copy(syncedAt = now))
                 state.update { it.copy(syncedAt = now) }
@@ -574,11 +583,13 @@ class AppViewModel(
         connecting?.cancel()
         watching?.cancel()
         owner.close()
+        views.clear()
+        drafts.clear()
         // Never leave Ready behind a closed Server: screens built from it would find no client.
         state.update { it.cleared().copy(connection = Connection.Connecting()) }
     }
 
-    private fun AppState.cleared() = copy(agents = emptyList(), sessions = RepositoryState(), routines = emptyMap(), devices = DevicesState(), usage = null,
+    private fun AppState.cleared() = copy(agentId = null, agents = emptyList(), sessions = RepositoryState(), routines = emptyMap(), devices = DevicesState(), usage = null,
         pairing = null, pairingBase = null, pairingError = null, capabilities = null, online = false, agentsLoaded = false, syncedAt = null, catalog = null)
 
     private suspend fun refreshAgents() {
