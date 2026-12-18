@@ -243,8 +243,9 @@ class AppViewModel(
         } == true
         val leaving = currentServer?.key == server.key
         if (leaving) disconnect()
+        val id = servers.idOf(server)
         servers.forget(server)
-        cache.remove(server.key)
+        id?.let { cache.remove(it) }
         state.update { it.copy(servers = servers.all, notice = if (revoked) null else "Forgotten here; still paired on the server") }
         if (leaving) {
             servers.all.firstOrNull { it is Server.Embedded }?.let(::use)
@@ -260,8 +261,8 @@ class AppViewModel(
                 if (target.current && ready.server is Server.Remote) {
                     val saved = servers.all.filterIsInstance<Server.Remote>().firstOrNull { it.key == ready.server.key }
                     if (saved != null && (saved.token == ready.server.token || saved.token == null)) {
+                        servers.idOf(saved)?.let { cache.remove(it) }
                         val unpaired = servers.unpair(saved)
-                        cache.remove(saved.key)
                         if (currentServer?.key == saved.key) {
                             disconnect()
                             state.update { it.copy(connection = Connection.Unpaired("This Device was unpaired by the Server. Pair it again.", unpaired), servers = servers.all, pendingPair = null) }

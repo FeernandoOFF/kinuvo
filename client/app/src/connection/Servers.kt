@@ -168,8 +168,9 @@ class Servers(
     private val currentId: String?
         get() = when (val key = prefs[CURRENT]) {
             null, EMBEDDED -> prefs[EMBEDDED_ID].takeIf { embedded != null }
-            else -> prefs[SERVERS]?.let { decode(remotes, it) }?.firstOrNull { it.url == key }?.serverId
+            else -> storedId(key)
         }
+    private fun storedId(url: String) = prefs[SERVERS]?.let { decode(remotes, it) }?.firstOrNull { it.url == url }?.serverId
 
     suspend fun endpoint(server: Server): Endpoint = when (server) {
         is Server.Remote -> Endpoint(server.url, server.token, transport = sdkTransport?.let { create -> { create(server.url) } }
@@ -203,7 +204,7 @@ class Servers(
         ?: Server.Embedded.takeIf { embedded != null && prefs[EMBEDDED_ID] == serverId }
 
     internal fun idOf(server: Server): String? = when (server) {
-        is Server.Remote -> server.serverId
+        is Server.Remote -> server.serverId ?: storedId(server.url)
         Server.Embedded -> prefs[EMBEDDED_ID]
     }
 
@@ -221,7 +222,7 @@ class Servers(
         deleteCredentials(server.url)
         if (prefs[CURRENT] == server.url) {
             prefs[CURRENT] = null
-            lastView = null
+            unidentifiedView = null
         }
     }
 
