@@ -8,6 +8,7 @@ import kinuvo.protocol.approval.*
 import kinuvo.protocol.capability.*
 import kinuvo.protocol.execution.*
 import kinuvo.protocol.session.*
+import kinuvo.server.Tolerance
 import kinuvo.server.Admin
 import kinuvo.server.AgentRuntime
 import arrow.core.getOrElse
@@ -66,9 +67,22 @@ class ExecutionService internal constructor(
         return probe
     }
 
-    suspend fun catalogChanged() { announce(registry.catalog(), agents()) }
+    suspend fun catalogChanged() { announce(catalog(), agents()) }
 
-    suspend fun catalog() = registry.catalog()
+    suspend fun catalog() = registry.catalog().let { catalog ->
+        catalog.copy(connections = catalog.connections.map { status ->
+            val gates = factory.gates(status.config)
+            status.copy(capabilities = status.capabilities.copy(
+                policyTolerances = if (gates.unproven.isEmpty()) Tolerance.entries.map { it.id }.toSet() else emptySet(),
+                options = status.capabilities.options.mapNotNull { option ->
+                    if (option.category != HarnessOptionCategory.MODE) option else {
+                        val values = option.values.filter { modeAllowed(it.id, factory.gates(status.config, it.id)) }
+                        option.copy(values = values).takeIf { values.isNotEmpty() }
+                    }
+                },
+            ))
+        })
+    }
 
     context(_: Raise<ExecutionError>)
     suspend fun resume(id: String): ExecutionSnapshot {

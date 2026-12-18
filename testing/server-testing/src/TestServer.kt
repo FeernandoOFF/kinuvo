@@ -11,6 +11,10 @@ import kinuvo.sources.Sources
 import kinuvo.sources.system
 import kinuvo.server.rpc.serverRoutes
 import kinuvo.client.KinuvoClient
+import kinuvo.harness.HarnessGates
+import kinuvo.harness.HarnessGate
+import kinuvo.harness.HarnessToolCategory
+import kinuvo.harness.RemoteHarness
 import kinuvo.harness.ExecutionFactory
 import kinuvo.harness.builtin.NativeExecutionFactory
 import kinuvo.server.remote.SdkRemote
@@ -41,6 +45,7 @@ import ai.koog.prompt.dsl.ModerationResult
 import ai.koog.prompt.executor.model.PromptExecutor
 import ai.koog.prompt.llm.LLModel
 import ai.koog.prompt.message.Message
+import kinuvo.protocol.execution.HarnessConnection
 import kinuvo.protocol.agent.AgentRef
 import kinuvo.protocol.computer.ComputerRequest
 import kinuvo.protocol.computer.ComputerResult
@@ -176,6 +181,7 @@ class TestServer private constructor(
             script: ModelScript.() -> Unit = {},
             harnesses: List<FakeHarness> = emptyList(),
             schedule: Boolean = false,
+            toolFreeRemote: Boolean = false,
             executionFactory: ((AgentRuntime) -> ExecutionFactory)? = null,
             scenario: suspend Scenario.() -> Unit = {},
             modelDelayMillis: Long = 0,
@@ -202,7 +208,7 @@ class TestServer private constructor(
                 Scenario(harness, directory, registry, recoveryStore).scenario()
                 val auth = DeviceAuth { dependencies.sources.clock.now() }
                 val links = RemoteLinks({ sources.clock.now().toEpochMilliseconds() })
-                val runtime = ServerRuntime(harness, auth, serverRoutes(), "Test Server", security = security, remoteLinks = links, remoteHarness = { RemoteExecutionFactory(SdkRemote(links::link, harness.serverId), it) }, executionRegistry = registry, executionStorage = recoveryStore, inboxJournal = RoomInboxJournal(requireNotNull(database)),
+                val runtime = ServerRuntime(harness, auth, serverRoutes(), "Test Server", security = security, remoteLinks = links, remoteHarness = { RemoteExecutionFactory(SdkRemote(links::link, harness.serverId), it).let { adapter -> if (toolFreeRemote) adapter.withToolFreeFixture() else adapter } }, executionRegistry = registry, executionStorage = recoveryStore, inboxJournal = RoomInboxJournal(requireNotNull(database)),
                     executionFactory = executionFactory?.invoke(harness) ?: harnesses.takeIf { it.isNotEmpty() }?.let(::FakeHarnesses))
                 runtime.start(schedule = schedule)
                 withContext(sources.dispatchers.default) {
@@ -246,4 +252,10 @@ fun httpListener(runtime: ServerRuntime, auth: DeviceAuth, scope: CoroutineScope
     return NetworkListener(runtime, auth, gateway = { admit ->
         httpGateway(admit, resolve = { gatewayCredential() }, peer = { gatewayPeer() }) { gateway }
     })
+}
+
+/** Only for a controlled source fixture that offers no executable tools. */
+fun RemoteHarness.withToolFreeFixture(): RemoteHarness = object : RemoteHarness by this {
+    override fun gates(config: HarnessConnection, mode: String?) =
+        HarnessGates(HarnessToolCategory.entries.associateWith { HarnessGate.Disabled })
 }

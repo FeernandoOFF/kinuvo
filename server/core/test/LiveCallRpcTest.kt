@@ -168,6 +168,7 @@ val LiveCallRpcTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         it.register(AgentRegistration(AgentId("external"), "Agent", "c", cwd = "/tmp"))
                     }
                     val factory = object : ExecutionFactory {
+                        override fun gates(config: HarnessConnection, mode: String?) = HarnessGates(HarnessToolCategory.entries.associateWith { HarnessGate.Disabled })
                         override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession = object : ExecutionSession {
                             override val capabilities = ExecutionCapabilities()
                             override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance {
@@ -247,6 +248,7 @@ val LiveCallRpcTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val cancelled = CompletableDeferred<Boolean>()
                     val prompted = CompletableDeferred<Unit>()
                     val factory = object : ExecutionFactory {
+                        override fun gates(config: HarnessConnection, mode: String?) = HarnessGates(HarnessToolCategory.entries.associateWith { HarnessGate.Disabled })
                         override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession = object : ExecutionSession {
                             override val capabilities = ExecutionCapabilities()
                             override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance {

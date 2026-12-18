@@ -10,7 +10,6 @@ import kinuvo.server.execution.ExecutionCoordinator
 import kinuvo.server.execution.serverToolAgent
 import kinuvo.protocol.session.*
 import kinuvo.protocol.execution.HarnessOptionCategory
-import kinuvo.server.execution.modeAllowed
 
 /** Changes to a Session's settings and details, for Sessions that exist. */
 class SessionService internal constructor(private val harness: AgentRuntime, private val admin: Admin, private val external: ExecutionCoordinator) {
@@ -55,13 +54,13 @@ class SessionService internal constructor(private val harness: AgentRuntime, pri
         val agent = requireNotNull(harness.store.agents().firstOrNull { it.id == p.agentId } ?: external.registrationOrArchived(p.agentId)?.serverToolAgent()) { "Unknown Agent" }
         return harness.updateSettings(agent, p.sessionId) { saved ->
             if (option.category == HarnessOptionCategory.MODE) {
-                val tolerance = Tolerance.of(saved.approvals ?: agent.config.approvals)
-                require(modeAllowed(status.config, p.value, tolerance)) { "Mode '${p.value}' allows more than this Session's Risk tolerance (${tolerance.id})" }
+                external.requireMode(status.config, p.value)
             }
+            val chosen = saved.harnessOptions[p.connectionId].orEmpty() + (p.optionId to p.value)
+            val next = external.clampModes(agent, saved.copy(harnessOptions = saved.harnessOptions + (p.connectionId to chosen)), p.sessionId)
             if (external.owns(p.sessionId) && external.record(p.sessionId).connection.id == p.connectionId)
                 external.setOption(p.sessionId, p.optionId, p.value)
-            val chosen = saved.harnessOptions[p.connectionId].orEmpty() + (p.optionId to p.value)
-            saved.copy(harnessOptions = saved.harnessOptions + (p.connectionId to chosen))
+            next
         }
     }
 

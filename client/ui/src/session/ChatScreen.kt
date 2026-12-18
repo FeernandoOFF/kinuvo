@@ -446,7 +446,7 @@ fun ChatContent(
                         if (state.external) {
                             val acp = state.agent?.executionKind == ExecutionKind.Acp
                             ComposerSettings(state.settings, AgentSettings("", "", if (acp) "default" else "", ""), state.models, if (acp) actions.onConfigure else ({}), actions.onAttach,
-                                !state.running && state.chatBlocked == null, photos = state.photos, files = state.files, nativeSettings = false, approvalSettings = acp)
+                                !state.running && state.chatBlocked == null, photos = state.photos, files = state.files, nativeSettings = false, offeredTolerances = state.policyTolerances, approvalSettings = acp)
                         }
                         state.defaults?.takeIf { !state.external }?.let { ComposerSettings(state.settings, it, state.models, actions.onConfigure, actions.onAttach, !state.running, actions.onRefreshModels, state.photos, state.files,
                             agent = state.agent?.name, onAgentDefaults = actions.onSettings.takeIf { state.agent != null }) }

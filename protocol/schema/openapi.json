@@ -20009,6 +20009,12 @@
             "items": {
               "$ref": "#/components/schemas/kinuvo.protocol.execution.HarnessConfigOption"
             }
+          },
+          "policyTolerances": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },

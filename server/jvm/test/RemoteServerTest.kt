@@ -1,5 +1,6 @@
 package kinuvo.server.jvm
 
+import kinuvo.testing.server.withToolFreeFixture
 import kinuvo.sources.system
 import kinuvo.sources.Sources
 import de.infix.testBalloon.framework.core.testSuite
@@ -33,12 +34,12 @@ private class RemoteServerTestFixture {
 
     fun deleteTemporaryDirectories() = temporaryDirectories.close()
 
-    fun sourceHost(dir: java.io.File) = JvmServerHost(JvmAgentRuntime(home = Path(dir.resolve("source").path), providers = ModelProviders.of(CodexProvider(CodexAuth(systemSources, PrivateFile(Path(dir.path, "none.json"))))), modelFactory = { scriptedModel { _, _ -> flowOf(StreamFrame.TextDelta("remote native reply"), StreamFrame.End()) } }, sources = systemSources))
+    fun sourceHost(dir: java.io.File) = JvmServerHost(JvmAgentRuntime(home = Path(dir.resolve("source").path), providers = ModelProviders.of(CodexProvider(CodexAuth(systemSources, PrivateFile(Path(dir.path, "none.json"))))), modelFactory = { scriptedModel { _, _ -> flowOf(StreamFrame.TextDelta("remote native reply"), StreamFrame.End()) } }, sources = systemSources), externalHarness = ::toolFreeHarness, remoteHarness = { it.withToolFreeFixture() })
 
     suspend fun resumeFixture(revoke: Boolean) {
         val dir = temporaryDirectories.create("kinuvo-remote-resume-test").toFile()
         val source = sourceHost(dir)
-        var local = JvmServerHost(JvmAgentRuntime(home = Path(dir.resolve("local").path)))
+        var local = JvmServerHost(JvmAgentRuntime(home = Path(dir.resolve("local").path)), externalHarness = ::toolFreeHarness, remoteHarness = { it.withToolFreeFixture() })
         val clients = mutableListOf<KinuvoClient>()
         try {
             val sourcePort = source.start("127.0.0.1", 0, schedule = false)
@@ -58,7 +59,7 @@ private class RemoteServerTestFixture {
             val before = sourceSessions()
             destination.close()
             local.stop()
-            local = JvmServerHost(JvmAgentRuntime(home = Path(dir.resolve("local").path)))
+            local = JvmServerHost(JvmAgentRuntime(home = Path(dir.resolve("local").path)), externalHarness = ::toolFreeHarness, remoteHarness = { it.withToolFreeFixture() })
             localPort = local.start("127.0.0.1", 0, schedule = false)
             destination = KinuvoClient("http://127.0.0.1:$localPort", "manager", token = managerToken).also { clients.add(it); it.connect() }
             val lost = destination.call(ExecutionOperations.Snapshot, ExecutionRef(id.value))
@@ -107,8 +108,8 @@ val RemoteServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         elif r.get('id') in ['p','q']: emit({'jsonrpc':'2.0','method':'session/update','params':{'sessionId':'external','update':{'sessionUpdate':'state_update','state':'idle','stopReason':'end_turn'}}})
                         elif m=='session/cancel': emit({'jsonrpc':'2.0','method':'session/update','params':{'sessionId':'external','update':{'sessionUpdate':'state_update','state':'idle','stopReason':'cancelled'}}})
                 """.trimIndent())
-                val source = JvmServerHost(JvmAgentRuntime(home = Path(dir.resolve("source").path), providers = ModelProviders.of(CodexProvider(CodexAuth(systemSources, PrivateFile(Path(dir.path, "none.json"))))), modelFactory = { scriptedModel { _, _ -> flowOf(StreamFrame.TextDelta("remote native reply"), StreamFrame.End()) } }, sources = systemSources))
-                val local = JvmServerHost(JvmAgentRuntime(home = Path(dir.resolve("local").path)))
+                val source = JvmServerHost(JvmAgentRuntime(home = Path(dir.resolve("source").path), providers = ModelProviders.of(CodexProvider(CodexAuth(systemSources, PrivateFile(Path(dir.path, "none.json"))))), modelFactory = { scriptedModel { _, _ -> flowOf(StreamFrame.TextDelta("remote native reply"), StreamFrame.End()) } }, sources = systemSources), externalHarness = ::toolFreeHarness, remoteHarness = { it.withToolFreeFixture() })
+                val local = JvmServerHost(JvmAgentRuntime(home = Path(dir.resolve("local").path)), externalHarness = ::toolFreeHarness, remoteHarness = { it.withToolFreeFixture() })
                 val clients = mutableListOf<KinuvoClient>()
                 suspend fun manager(server: JvmServerHost, port: Int): KinuvoClient = KinuvoClient("http://127.0.0.1:$port", "manager", pairingCode = server.auth.pairing(false, true)!!.code).also { clients.add(it); it.connect() }
                 try {

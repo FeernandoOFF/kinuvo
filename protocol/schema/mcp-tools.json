@@ -5487,6 +5487,12 @@
                 "items": {
                   "$ref": "#/$defs/kinuvo.protocol.execution.HarnessConfigOption"
                 }
+              },
+              "policyTolerances": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
               }
             }
           },
@@ -6318,6 +6324,12 @@
                 "type": "array",
                 "items": {
                   "$ref": "#/$defs/kinuvo.protocol.execution.HarnessConfigOption"
+                }
+              },
+              "policyTolerances": {
+                "type": "array",
+                "items": {
+                  "type": "string"
                 }
               }
             }
@@ -23126,6 +23138,12 @@
                 "type": "array",
                 "items": {
                   "$ref": "#/$defs/kinuvo.protocol.execution.HarnessConfigOption"
+                }
+              },
+              "policyTolerances": {
+                "type": "array",
+                "items": {
+                  "type": "string"
                 }
               }
             }

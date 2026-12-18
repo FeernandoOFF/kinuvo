@@ -34,6 +34,7 @@ data class ToolScope(
     fun mustAsk(tool: Tool): Boolean = tool.identity?.key in ask || tool.localName in ask || tool.descriptor.name in ask || parents.any { it.mustAsk(tool) }
     /** Whether this scope or a parent names the tools a run may use, rather than allowing all. */
     val restricted: Boolean get() = names != null || groups != null || toolsets != null || parents.any { it.restricted }
+    val mandatoryAsks: Boolean get() = ask.isNotEmpty() || parents.any { it.mandatoryAsks }
     fun tolerance(agent: Tolerance): Tolerance = minOf(parents.fold(agent) { limit, parent -> parent.tolerance(limit) }, ceiling ?: agent)
 
     fun child(requested: ToolScope): ToolScope = ToolScope(parents = listOf(this, requested))

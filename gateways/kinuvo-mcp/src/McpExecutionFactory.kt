@@ -16,6 +16,8 @@ class McpExecutionFactory(
     private val access: McpAccess,
     private val url: () -> String,
 ) : ExecutionFactory {
+    override fun gates(config: HarnessConnection, mode: String?) = delegate.gates(config, mode)
+
     private inner class Lease {
         private val credential = McpAccess.Session()
         private var token: String? = null

@@ -16,6 +16,7 @@ import kinuvo.harness.ExecutionBroker
 import kinuvo.harness.ExecutionInput
 import kinuvo.harness.ExecutionSession
 import kinuvo.harness.ExecutionState
+import kinuvo.harness.HarnessGates
 import kinuvo.harness.HarnessEvent
 import kinuvo.harness.HarnessSink
 import kinuvo.harness.SessionBinding
@@ -47,6 +48,8 @@ class NativeExecutionFactory(
     private val models: () -> List<ModelSource> = { emptyList() },
     private val modelFactory: ((AgentConfig) -> AgentModel)? = null,
 ) : NativeHarness {
+    override fun gates(config: HarnessConnection, mode: String?) = HarnessGates.BuiltIn
+
     private val tracers = ConcurrentMutableMap<Path, AgentTracing>()
 
     override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession =

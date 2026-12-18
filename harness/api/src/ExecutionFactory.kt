@@ -7,6 +7,8 @@ import kotlinx.coroutines.CoroutineScope
 data class HarnessInstallResult(val ok: Boolean, val output: String)
 
 interface ExecutionFactory {
+    /** A declaration for this exact configuration and mode; omitted categories are unproven. */
+    fun gates(config: HarnessConnection, mode: String? = null): HarnessGates = HarnessGates.Unproven
     suspend fun probe(config: HarnessConnection): ExecutionProbe = ExecutionProbe(ExecutionReadiness(true, false, "Probe unavailable", "unsupported"))
     /** The full path of [binary] on the PATH this factory launches commands with; null when absent or when it can't run commands. */
     fun locate(binary: String): String? = null

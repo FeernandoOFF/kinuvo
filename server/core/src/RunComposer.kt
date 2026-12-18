@@ -60,6 +60,7 @@ import kinuvo.server.tools.ToolService
 import kinuvo.harness.ExecutionInput
 import kinuvo.harness.RoutineTurn
 import kinuvo.harness.RunKind
+import kinuvo.harness.HarnessGates
 import kinuvo.harness.HarnessToolCall
 import kinuvo.harness.HarnessVerdict
 import kinuvo.protocol.tool.ToolNames
@@ -343,6 +344,12 @@ class RunComposer internal constructor(
         )
     }
 
+    suspend fun admitHarness(agent: Agent, settings: SessionSettings, gates: HarnessGates): String? {
+        val configured = agent.with(settings)
+        val asks = harness.mcp.mcpServers(configured).any { it.active && it.approval == "ask" }
+        return Policy(configured, trustRules).admission(gates, asks)
+    }
+
     /** [call] from an external harness's run of [kind], decided by the [Policy] a built-in run of the same Session would use. */
     suspend fun decideHarnessCall(agent: Agent, sessionId: SessionId, kind: RunKind, call: HarnessToolCall): HarnessVerdict {
         val configured = agent.with(store.session(agent.id, sessionId).settings)
@@ -351,7 +358,10 @@ class RunComposer internal constructor(
             RoutineApprovals.Auto -> Tolerance.Full
             else -> routineTolerance(configured)
         }
-        return Policy(configured, trustRules, tolerance, sessionTrust.scope(sessionId)).decide(call).toHarness()
+        val policy = Policy(configured, trustRules, tolerance, sessionTrust.scope(sessionId))
+        policy.admission(HarnessGates.BuiltIn.copy(toolIdentity = false), harness.mcp.mcpServers(configured).any { it.active && it.approval == "ask" })
+            ?.let { return HarnessVerdict.Deny(it) }
+        return policy.decide(call).toHarness()
     }
 
     /** Routines run Relaxed, so only High-risk calls wait or are denied, unless the Agent never asks. */

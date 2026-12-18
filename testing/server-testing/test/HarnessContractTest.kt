@@ -9,6 +9,8 @@ import de.infix.testBalloon.framework.core.disable
 import de.infix.testBalloon.framework.core.testScope
 import kinuvo.client.KinuvoClient
 import kinuvo.harness.acp.AcpExecutionFactory
+import kinuvo.harness.ExecutionFactory
+import kinuvo.harness.HarnessGates
 import kinuvo.harness.HarnessPolicy
 import kinuvo.server.execution.serverToolAgent
 import kinuvo.protocol.agent.AgentId
@@ -205,9 +207,15 @@ private sealed class Subject(
         val python by lazy { AcpExecutionFactory(Sources.system(), policy = HarnessPolicy.Ask).locate("python3") != null }
 
         override suspend fun start(gates: Gates, home: Path?, restart: Boolean, cut: Boolean) = TestServer.start(
-            home = home, executionFactory = { runtime -> AcpExecutionFactory(runtime.sources, policy = { registration, session, kind, call ->
-                runtime.composer.decideHarnessCall(registration.serverToolAgent(), session, kind, call)
-            }) },
+            home = home, executionFactory = { runtime ->
+                val adapter = AcpExecutionFactory(runtime.sources, policy = { registration, session, kind, call ->
+                    runtime.composer.decideHarnessCall(registration.serverToolAgent(), session, kind, call)
+                })
+                // This script has no native tools; its only action is the permission request below.
+                object : ExecutionFactory by adapter {
+                    override fun gates(config: HarnessConnection, mode: String?) = HarnessGates.BuiltIn.copy(toolIdentity = false)
+                }
+            },
             scenario = {
                 externalAgent(HarnessConnection(connectionId, "ACP script", ExecutionConnection.Acp(listOf("/usr/bin/env", "python3", acpScript, gates.calls.path))), agent.value, "ACP")
                 if (cut) lostExternalSession(agent, support = ExecutionCapabilities(resume = true, cancel = true, questions = true, approvals = true), externalSessionId = "acp-lost") {

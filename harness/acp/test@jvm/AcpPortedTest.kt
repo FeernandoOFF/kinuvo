@@ -51,6 +51,20 @@ for line in sys.stdin:
 
 val AcpPortedTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
+    test("a refused Policy mode prevents the prompt") {
+        val rig = Ported(server("""
+elif m=='session/set_config_option': emit({'jsonrpc':'2.0','id':r['id'],'error':{'code':-32602,'message':'mode refused'}})
+elif m=='session/prompt':
+    open('prompted','w').write('unsafe')
+    reply(r,{})
+""".trimStart()), Files.createTempDirectory("kinuvo-acp-policy-mode"))
+        val session = rig.open()
+        try {
+            assertFailsWith<ExecutionRejected> { session.prompt(ExecutionInput("go", options = mapOf("mode" to "gated"))) }
+            assertFalse(Files.exists(rig.dir.resolve("prompted")))
+        } finally { session.close(); rig.scope.cancel() }
+    }
+
     test("a submitted turn reports start, output and one terminal under the requested id") {
         val rig = Ported(server("""
 elif m=='session/prompt':

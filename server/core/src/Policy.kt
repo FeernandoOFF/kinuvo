@@ -1,5 +1,6 @@
 package kinuvo.server
 
+import kinuvo.harness.HarnessGates
 import kinuvo.harness.Agent
 import kinuvo.harness.HarnessToolCall
 import kinuvo.harness.HarnessVerdict
@@ -43,6 +44,16 @@ class Policy(
     private val session: SessionTrust.Scope? = null,
     private val scope: ToolScope = ToolScope.All,
 ) {
+    /** Null admits this adapter; a reason refuses it before any tool can execute. */
+    suspend fun admission(gates: HarnessGates, mandatoryIdentityAsk: Boolean = false): String? {
+        if (gates.unproven.isNotEmpty()) return "No proven Policy gate or verified disablement for: ${gates.unproven.joinToString()}."
+        if (!gates.hasTools || gates.toolIdentity) return null
+        if (rules().deny.tools.isNotEmpty()) return "This harness cannot enforce identity-based Deny rules."
+        if (scope.restricted) return "This harness cannot enforce the Tool scope."
+        if (scope.mandatoryAsks || mandatoryIdentityAsk) return "This harness cannot enforce identity-based mandatory asks."
+        return null
+    }
+
     suspend fun decide(tool: Tool, args: String = "{}"): Verdict {
         val key = tool.policyKey
         val rules = sessionRules()
@@ -68,6 +79,7 @@ class Policy(
         val command = call.command?.let(ShellCommand::parse)
         blocked(null, command, rules)?.let { return Verdict.Block(it) }
         if (scope.restricted) return Verdict.Block(OUTSIDE_SCOPE)
+        if (rules.deny.tools.isNotEmpty() || scope.mandatoryAsks) return Verdict.Block("This harness cannot enforce identity-based restrictions.")
         val assessment = Assessment(listOf(Action(Risk.High, listOf(call.title), trustable = false, floor = Risk.High)))
         if (call.executes && command?.assess(emptyList())?.actions?.all { it.checked } != true) return unchecked(assessment, rules)
         return judge(assessment, mustAsk = false, saved = emptyList())

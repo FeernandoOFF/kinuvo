@@ -38,9 +38,9 @@ data class AgentRegistration(val id: AgentId, val name: String, val connectionId
 @Serializable
 data class ExecutionReadiness(val configured: Boolean, val online: Boolean, val reason: String? = null, val reasonCode: String? = null)
 
-/** [options]: the settings the harness offers for its sessions, as last reported. */
+/** [options] and [policyTolerances] offer only settings whose Policy enforcement the adapter can prove. */
 @Serializable
-data class ExecutionCapabilities(val resume: Boolean = false, val cancel: Boolean = false, val questions: Boolean = false, val approvals: Boolean = false, val supportedMimeTypes: Set<String> = emptySet(), val mcp: Boolean = false, val options: List<HarnessConfigOption> = emptyList())
+data class ExecutionCapabilities(val resume: Boolean = false, val cancel: Boolean = false, val questions: Boolean = false, val approvals: Boolean = false, val supportedMimeTypes: Set<String> = emptySet(), val mcp: Boolean = false, val options: List<HarnessConfigOption> = emptyList(), val policyTolerances: Set<String> = emptySet())
 
 /** ACP config option categories; others pass through as reported. */
 object HarnessOptionCategory {

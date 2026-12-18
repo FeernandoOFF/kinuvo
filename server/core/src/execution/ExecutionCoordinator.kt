@@ -42,6 +42,7 @@ class ExecutionCoordinator(
     private val readinessChanged: suspend () -> Unit = {},
     private val toolCatalog: suspend (Agent, SessionId?) -> List<ResolvedTool> = { _, _ -> emptyList() },
     private val observers: RunObservers = RunObservers(),
+    private val policyAdmission: suspend (Agent, SessionSettings, HarnessGates) -> String? = { _, _, _ -> null },
 ) : ExecutionDispatch {
     private val lock = Mutex()
     private val journal = Mutex()
@@ -221,7 +222,19 @@ class ExecutionCoordinator(
             !readiness.online -> CapabilityState.unavailable(readiness.reason ?: "Check connection", readiness.reasonCode ?: "checking")
             else -> CapabilityState()
         }
-        return SessionCapabilities(seq, server, availability, tools = tools, queue = true, attachments = support?.supportedMimeTypes.orEmpty().associateWith { availability }, execution = saved?.support)
+        val config = saved?.connection ?: registration?.let { registry.configured(it.id) }
+        val gates = config?.let { factory?.gates(it) } ?: HarnessGates.Unproven
+        val offered = (saved?.support ?: support)?.copy(
+            policyTolerances = if (gates.unproven.isEmpty()) Tolerance.ids.toSet() else emptySet(),
+            options = support?.options.orEmpty().mapNotNull { option ->
+                if (option.category != HarnessOptionCategory.MODE) option else {
+                    val values = option.values.filter { value -> config != null && modeAllowed(value.id, factory?.gates(config, value.id) ?: HarnessGates.Unproven) }
+                    option.copy(values = values).takeIf { values.isNotEmpty() }
+                }
+            },
+        )
+        return SessionCapabilities(seq, server, availability, tools = tools, queue = true,
+            attachments = support?.supportedMimeTypes.orEmpty().associateWith { availability }, execution = offered)
     }
 
     suspend fun restore(agentId: AgentId) { lock.withLock { records.values.filter { it.agentId == agentId && it.archived } }.forEach { saved -> mutate(saved.sessionId) { it.copy(archived = false) } } }
@@ -271,8 +284,26 @@ class ExecutionCoordinator(
         open(record(id).copy(generation = Uuid.random().toString(), lost = false, failure = null))
         snapshot(id)
     }
+    private suspend fun admit(r: ExecutionRecovery, requested: SessionSettings? = null) {
+        val settings = requested ?: log.storedSettings(r.agentId, r.sessionId)
+        val mode = registry.catalog().connections.firstOrNull { it.config.id == r.connection.id }?.capabilities?.options
+            ?.firstOrNull { it.category == HarnessOptionCategory.MODE }?.let { settings.harnessOptions[r.connection.id]?.get(it.id) ?: it.current }
+        val declared = factory?.gates(r.connection, mode) ?: HarnessGates.Unproven
+        val gates = if (mode != null && !modeAllowed(mode, declared)) HarnessGates.Unproven else declared
+        val reason = if (gates.unproven.isNotEmpty()) "No proven Policy gate or verified disablement for: ${gates.unproven.joinToString()}." else
+            policyAdmission(r.registration.serverToolAgent(), settings, gates)
+        if (reason != null) {
+            log.appendAll(r.agentId, r.sessionId, listOf(SessionEntry.Notice("policy:${Uuid.random()}", "policy_admission_refused", reason)))
+            throw ExecutionRejected(reason)
+        }
+    }
+
     private suspend fun open(initial: ExecutionRecovery) {
         val id = initial.sessionId
+        try { admit(initial) } catch (e: ExecutionRejected) {
+            mutate(id) { it.copy(lost = true) }
+            throw e
+        }
         var r = initial
         var projection = LiveState(executionPhase = ExecutionPhase.Idle, entries = r.draft)
         var revision = 0L
@@ -425,6 +456,8 @@ class ExecutionCoordinator(
         // TODO(PR5): a wake holds the management lock while it waits here, up to a reset's length.
         val (session, state, r) = admission(id).withLock {
             val r = record(id)
+            check(r.connection == registry.configured(r.agentId) && r.registration == registry.registration(r.agentId)) { "Execution configuration changed" }
+            admit(r)
             check(!r.archived && !r.closed && !r.lost && r.failure == null)
             attachments.forEach { require(it.attachment.mimeType in r.support.supportedMimeTypes) { "Unsupported attachment type" } }
             lock.withLock {
@@ -524,11 +557,11 @@ class ExecutionCoordinator(
      * [sessionId] runs when that drops its harness's mode, since the drop restarts the native session.
      */
     suspend fun clampModes(agent: Agent, settings: SessionSettings, sessionId: SessionId? = null): SessionSettings {
+        if (sessionId != null && owns(sessionId)) admit(record(sessionId), settings)
         if (settings.harnessOptions.isEmpty()) return settings
-        val tolerance = Tolerance.of(settings.approvals ?: agent.config.approvals)
         val catalog = registry.catalog().connections.associateBy { it.config.id }
         val clamped = settings.copy(harnessOptions = settings.harnessOptions.mapValues { (id, chosen) ->
-            catalog[id]?.let { clampModes(it.config, it.capabilities.options, chosen, tolerance) } ?: chosen
+            catalog[id]?.let { clampModes(it.capabilities.options, chosen) { mode -> factory?.gates(it.config, mode) ?: HarnessGates.Unproven } } ?: chosen
         })
         check(sessionId == null || !isActive(sessionId) || !dropsMode(sessionId, settings, clamped)) { "Stop the run before lowering the Risk tolerance: it restarts the harness session" }
         return clamped
@@ -584,6 +617,10 @@ class ExecutionCoordinator(
         new.harnessOptions[connection].orEmpty().filter { (option, value) -> before[option] != value }.forEach { (option, value) ->
             runCatching { setOption(id, option, value) }.onFailure { logger.warn { "option.unapplied session=${id.value} $option=$value: ${it.message}" } }
         }
+    }
+
+    fun requireMode(config: HarnessConnection, value: String) {
+        require(modeAllowed(value, factory?.gates(config, value) ?: HarnessGates.Unproven)) { "Mode '$value' does not preserve Policy gates" }
     }
 
     /** Applies a harness option to [id]'s open harness session; false when none is open or it can't take options. */

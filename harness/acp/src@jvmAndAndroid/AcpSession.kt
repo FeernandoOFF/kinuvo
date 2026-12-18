@@ -75,7 +75,11 @@ class AcpSession internal constructor(
             (input.options + dropped.mapNotNull { (id, value) -> value?.let { id to it } }).filter { (option, value) -> applied[option] != value }.mapNotNull { (option, value) ->
                 try { connection.setOption(session, option, value); applied[option] = value; null }
                 catch (e: CancellationException) { throw e }
-                catch (e: Exception) { "$option=$value (${e.message})".takeIf { refusedSeen.add(Triple(session.sessionId.toString(), option, value)) } }
+                catch (e: Exception) {
+                    if ((capabilities.options.firstOrNull { it.id == option }?.category ?: option) == HarnessOptionCategory.MODE)
+                        throw ExecutionRejected("The harness refused its Policy mode", e)
+                    "$option=$value (${e.message})".takeIf { refusedSeen.add(Triple(session.sessionId.toString(), option, value)) }
+                }
             }
         }
         if (refused.isNotEmpty()) state.boundSink().commit(listOf(SessionEntry.Notice("option-refused:${state.generation}:${Uuid.random()}", "harness_option_refused",

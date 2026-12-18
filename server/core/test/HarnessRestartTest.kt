@@ -25,6 +25,7 @@ val HarnessRestartTest by testSuite(testConfig = TestConfig.testScope(false)) {
         val probes = mutableListOf<String>()
         val lock = Mutex()
         val factory = object : ExecutionFactory {
+            override fun gates(config: HarnessConnection, mode: String?) = HarnessGates(HarnessToolCategory.entries.associateWith { HarnessGate.Disabled })
             override suspend fun probe(config: HarnessConnection): ExecutionProbe {
                 release.await()
                 lock.withLock { probes += config.id }

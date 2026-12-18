@@ -373,7 +373,7 @@ val ChatChromeTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 javax.swing.SwingUtilities.invokeAndWait {
                     val agent = AgentInfo(AgentId("a"), "External", "external", executionKind = ExecutionKind.Acp)
                     val prompt = PendingInteraction.Questions(InteractionId("q"), ToolCallId("t"), "Travel details", listOf(Question("seat", "Seat", QuestionKind.Text)))
-                    val caps = SessionCapabilities(server = ServerCapabilities("s"), execution = ExecutionCapabilities())
+                    val caps = SessionCapabilities(server = ServerCapabilities("s"), execution = ExecutionCapabilities(policyTolerances = setOf("default")))
                     ImageComposeScene(1000, 1400, Density(1f), coroutineContext = Dispatchers.Main, content = {
                         KinuvoTheme(dark = true) {
                             ChatContent(ChatState(agent = agent, selected = SessionId("s"), loaded = true, capabilities = caps,
