@@ -42,7 +42,6 @@ class AcpSession internal constructor(
     override val capabilities: ExecutionCapabilities,
     override val acceptsMcp: Boolean = false,
     private val dispatched: (ExecutionInput) -> Unit = {},
-    private val refused: () -> Unit = {},
 ) : ExecutionSession {
     private val commands = Mutex()
     private val submits = Mutex()
@@ -99,7 +98,6 @@ class AcpSession internal constructor(
                 catch (e: JsonRpcException) {
                     commands.withLock {
                         if (!reducer.rejected(dispatch)) throw e
-                        refused()
                         firstPrompt = initial
                     }
                     throw ExecutionRejected(e.message, e)
