@@ -369,21 +369,34 @@ elif m=='session/prompt':
         } finally { session.close(); rig.scope.cancel() }
     }
 
-    for ((name, updates) in listOf(
-        "a refusal that arrives while idle" to "update({'sessionUpdate':'state_update','state':'running'}); update({'sessionUpdate':'state_update','state':'idle','stopReason':'end_turn'})",
-        "a refusal that arrives after a fresh harness turn began" to "update({'sessionUpdate':'state_update','state':'running'}); update({'sessionUpdate':'state_update','state':'idle','stopReason':'end_turn'}); update({'sessionUpdate':'state_update','state':'running'})",
+    for ((name, fresh) in listOf(
+        "a refusal that arrives while idle" to false,
+        "a refusal that arrives after a fresh harness turn began" to true,
     )) test("$name is a rejection and restores the kind") {
+        val dir = Files.createTempDirectory("kinuvo-acp-ported")
         val rig = Ported(server("""
 elif m=='session/prompt':
-    $updates
-    import time; time.sleep(0.3)
+    import os,time
+    update({'sessionUpdate':'state_update','state':'running'})
+    update({'sessionUpdate':'state_update','state':'idle','stopReason':'end_turn'})
+    if ${if (fresh) "True" else "False"}: update({'sessionUpdate':'state_update','state':'running'})
+    while not os.path.exists('refuse'): time.sleep(0.01)
     emit({'jsonrpc':'2.0','id':r['id'],'error':{'code':-32000,'message':'busy'}})
+    while not os.path.exists('permission'): time.sleep(0.01)
     update({'sessionUpdate':'state_update','state':'running'})
     emit({'jsonrpc':'2.0','id':'p1','method':'session/request_permission','params':{'sessionId':'external-1','title':'One?','options':[{'optionId':'yes','name':'Allow','kind':'allow_once'}]}})
-""".trimStart()), Files.createTempDirectory("kinuvo-acp-ported"))
+""".trimStart()), dir)
         val session = rig.open(AcpExecutionFactory(Sources.system(), policy = { _, _, kind, _ -> if ((kind as? RunKind.Chat)?.voice == true) HarnessVerdict.Allow else HarnessVerdict.Ask }))
         try {
-            assertFailsWith<ExecutionRejected> { withTimeout(10_000) { session.submit(ExecutionInput("auto", runId = RunId("b"), kind = RunKind.Chat(voice = true)), SteeringSource.None) } }
+            val submitted = rig.scope.async { runCatching { session.submit(ExecutionInput("auto", runId = RunId("b"), kind = RunKind.Chat(voice = true)), SteeringSource.None) } }
+            rig.until { events ->
+                events.any { it is HarnessEvent.TurnTerminal } &&
+                    (!fresh || events.filterIsInstance<HarnessEvent.TurnStarted>().any { it.runId == null })
+            }
+            Files.writeString(dir.resolve("refuse"), "")
+            assertFailsWith<ExecutionRejected> { withTimeout(10_000) { submitted.await().getOrThrow() } }
+            // Permission handlers run independently of prompt responses; ask only after the refusal restored the kind.
+            Files.writeString(dir.resolve("permission"), "")
             withTimeout(10_000) { while (rig.binding.state.snapshot().pending.size != 1) delay(10) }
         } finally { session.close(); rig.scope.cancel() }
     }
