@@ -438,9 +438,9 @@ class NativeExecution(
         val kind = RunKind.Chat(report = report, catalogs = catalogs, reports = toolReports(agent, sessionId, catalogs))
         if (report != null) {
             try {
-                runs.start(agent, sessionId, ExecutionInput("", kind = kind), queued = true, kind = Runs.Kind.Report, onEvent = { event ->
+                runs.admit(sessionId, Admission(agent, ExecutionInput("", kind = kind), Runs.WhenBusy.WaitThenStart, Runs.Kind.Report, onEvent = { event ->
                     if (event is AgentEvent.TextMessageEnd) reported(sessionId, event.text)
-                })
+                }))
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { log.warn(e) { "Background report could not start in Session $sessionId" } }
         } else {

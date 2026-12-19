@@ -13,6 +13,7 @@ import arrow.core.raise.context.either
 import kinuvo.harness.Agent
 import kinuvo.harness.ExecutionBroker
 import kinuvo.harness.SessionBinding
+import kinuvo.harness.SteeringSource
 import kinuvo.harness.ExecutionAcceptance
 import kinuvo.harness.ExecutionInput
 import kinuvo.harness.ExecutionSession
@@ -558,15 +559,17 @@ val SubAgentsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val fail = CompletableDeferred<SessionId>()
                 var attempts = 0
                 val factory = object : ExecutionFactory by harness.native {
-                    override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession {
-                        if (fail.isCompleted && state.sessionId == fail.await()) {
-                            attempts++
-                            error("Wake startup failed")
+                    override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession {
+                        val opened = harness.native.open(config, registration, binding)
+                        return object : ExecutionSession by opened {
+                            override suspend fun submit(input: ExecutionInput, steering: SteeringSource): ExecutionAcceptance {
+                                if (!fail.isCompleted || binding.state.sessionId != fail.await()) return opened.submit(input, steering)
+                                attempts++
+                                input.onSetupFailure?.invoke(IllegalStateException("Wake startup failed"))
+                                return ExecutionAcceptance()
+                            }
                         }
-                        return harness.native.open(config, registration, state, broker, scope)
                     }
-                    override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession =
-                        binding.bridge { state, broker, scope -> open(config, registration, state, broker, scope) }
                 }
                 val directory = Files.createTempDirectory("native-wake").toFile()
                 val runtime = ServerRuntime(harness, DeviceAuth { testNow() }, serverRoutes(), nativeFactory = factory, executionStorage = testExecutionRecovery(), inboxJournal = testInboxJournal())
