@@ -33,7 +33,12 @@ internal fun NativeHarness.recording(log: PromptLog): NativeHarness {
                 override suspend fun submit(input: ExecutionInput, steering: SteeringSource): ExecutionAcceptance { log.add(input); return session.submit(input, steering) }
             }
         }
-        override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession =
-            binding.bridge { state, broker, scope -> open(config, registration, state, broker, scope) }
+        override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession {
+            val session = factory.open(config, registration, binding)
+            return object : ExecutionSession by session {
+                override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance { log.add(input); return session.prompt(input) }
+                override suspend fun submit(input: ExecutionInput, steering: SteeringSource): ExecutionAcceptance { log.add(input); return session.submit(input, steering) }
+            }
+        }
     }
 }

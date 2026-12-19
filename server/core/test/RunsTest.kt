@@ -24,6 +24,7 @@ import kinuvo.server.execution.admitted
 import kinuvo.protocol.agent.AgentId
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.SupervisorJob
@@ -36,6 +37,60 @@ import kotlinx.coroutines.yield
 import kotlin.test.*
 
 val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    test("binding submit failure seals the log and revokes its ports", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            val fixture = RuntimeFixture()
+            val session = fixture.store.createSession(fixture.agent.id, "")
+            val bindings = mutableListOf<SessionBinding>()
+            val failure = CompletableDeferred<Throwable>()
+            val runScope = CoroutineScope(coroutineContext + SupervisorJob(coroutineContext[kotlinx.coroutines.Job]) + CoroutineExceptionHandler { _, e -> failure.complete(e) })
+            try {
+                val runs = Runs(SessionLog(fixture.store, clock = testClock), runScope, bindingFactory(bindings) { _, _ -> error("Submit failed") }, fixedSources().ids)
+                val run = runs.start(fixture.agent, session.id, ExecutionInput("hi"))
+                run.job.join()
+                assertEquals("Submit failed", failure.await().message)
+                val entries = fixture.store.entries(fixture.agent.id, session.id)
+                assertEquals(1, entries.filterIsInstance<SessionEntry.RunStarted>().size)
+                assertEquals(RunEndOutcome.Failed("Submit failed"), entries.filterIsInstance<SessionEntry.RunEnded>().single().outcome)
+                bindings.single().events.emit(HarnessEvent.TurnTerminal(run.id, RunEndOutcome.Completed))
+                assertFailsWith<IllegalStateException> { bindings.single().store.append(run.id, emptyList()) }
+                assertFalse(runs.isActive(session.id))
+            } finally { runScope.cancel() }
+        }
+    }
+
+    test("one RunEnded however the harness repeats, delays or reorders terminals, and a stale binding cannot write", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            val fixture = RuntimeFixture()
+            val session = fixture.store.createSession(fixture.agent.id, "")
+            val bindings = mutableListOf<SessionBinding>()
+            val runScope = CoroutineScope(coroutineContext + SupervisorJob(coroutineContext[kotlinx.coroutines.Job]))
+            try {
+                val factory = bindingFactory(bindings) { binding, input ->
+                    val id = checkNotNull(input.runId)
+                    binding.events.emit(HarnessEvent.TurnTerminal(RunId("unrelated"), RunEndOutcome.Cancelled))
+                    binding.events.emit(HarnessEvent.TurnTerminal(id, RunEndOutcome.Failed("first")))
+                    binding.events.emit(HarnessEvent.TurnTerminal(id, RunEndOutcome.Completed))
+                    binding.events.emit(HarnessEvent.TurnStarted(id))
+                    binding.events.emit(HarnessEvent.Lost("late"))
+                    ExecutionAcceptance()
+                }
+                val runs = Runs(SessionLog(fixture.store, clock = testClock), runScope, factory, fixedSources().ids)
+                val first = runs.start(fixture.agent, session.id, ExecutionInput("one"))
+                first.job.join()
+                val second = runs.start(fixture.agent, session.id, ExecutionInput("two"))
+                second.job.join()
+                val ended = fixture.store.entries(fixture.agent.id, session.id).filterIsInstance<SessionEntry.RunEnded>()
+                assertEquals(listOf(first.id.value, second.id.value), ended.map { it.runId })
+                assertEquals(listOf<RunEndOutcome>(RunEndOutcome.Completed, RunEndOutcome.Completed), ended.map { it.outcome })
+                val (old, current) = bindings
+                assertFailsWith<IllegalStateException> { old.store.append(first.id, emptyList()) }
+                assertFailsWith<IllegalStateException> { current.store.append(first.id, emptyList()) }
+                assertFailsWith<IllegalStateException> { current.store.append(second.id, emptyList()) }
+            } finally { runScope.cancel() }
+        }
+    }
+
     test("joins waiting on factory open resume once the run ends or its setup fails", testConfig = TestConfig.testScope(true)) {
         with(testScope) {
             val fixture = RuntimeFixture()
@@ -460,6 +515,21 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             assertTrue(keptRun.job.isActive)
             runs.stopAll()
             keptRun.job.join()
+        }
+    }
+}
+
+/** An [ExecutionFactory] whose ported sessions run [turn], recording each run's binding in [bindings]. */
+private fun bindingFactory(bindings: MutableList<SessionBinding>, turn: suspend (SessionBinding, ExecutionInput) -> ExecutionAcceptance) = object : ExecutionFactory {
+    override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession = error("Legacy open")
+    override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession {
+        bindings += binding
+        return object : ExecutionSession {
+            override val capabilities = ExecutionCapabilities()
+            override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance = error("Legacy prompt")
+            override suspend fun submit(input: ExecutionInput, steering: SteeringSource): ExecutionAcceptance = turn(binding, input)
+            override suspend fun cancel() {}
+            override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
         }
     }
 }
