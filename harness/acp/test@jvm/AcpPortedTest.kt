@@ -40,6 +40,7 @@ private class Ported(script: String, val dir: java.nio.file.Path, lane: HarnessS
         return factory.open(config, AgentRegistration(AgentId("external"), "External", "mock", cwd = dir.toString()), binding)
     }
     fun snapshot() = synchronized(seen) { seen.toList() }
+    fun notices() = (snapshot().filterIsInstance<HarnessEvent.Commit>().flatMap { it.entries } + synchronized(committed) { committed.toList() }).filterIsInstance<SessionEntry.Notice>().filter { it.code == "harness_call_denied" }
     suspend fun until(condition: (List<HarnessEvent>) -> Boolean) = withTimeout(10_000) { while (!condition(snapshot())) delay(10) }
 }
 
@@ -121,7 +122,7 @@ elif m=='session/prompt':
 elif r.get('id')=='p1':
     open('chosen','w').write(r['result']['outcome'].get('optionId','none'))
 """.trimStart()), dir, publish = { event ->
-            if (event is AgentEvent.RunStarted && ++starts == 2) {
+            if (event is AgentEvent.ExecutionPhaseChanged && event.phase == ExecutionPhase.Running && ++starts == 2) {
                 freshStarted.complete(Unit)
                 releaseFresh.await()
             }
@@ -174,7 +175,7 @@ elif m=='session/prompt':
             withTimeout(10_000) { session.submit(ExecutionInput("hi", runId = RunId("r1")), SteeringSource.None) }
             rig.until { events -> events.any { it is HarnessEvent.TurnTerminal } }
             val events = rig.snapshot()
-            assertEquals(HarnessEvent.TurnStarted(RunId("r1")), events.first())
+            assertEquals(RunId("r1"), (events.first() as HarnessEvent.TurnStarted).runId)
             assertEquals(listOf(HarnessEvent.TurnTerminal(RunId("r1"), RunEndOutcome.Completed)), events.filterIsInstance<HarnessEvent.TurnTerminal>())
             assertTrue(events.any { it is HarnessEvent.Commit })
         } finally { session.close(); rig.scope.cancel() }
@@ -349,7 +350,7 @@ elif m=='session/prompt': reply(r,{'messageId':'u'})
         try {
             withTimeout(10_000) { session.prompt(ExecutionInput("hi", runId = RunId("r1"))) }
             rig.until { events -> events.any { it is HarnessEvent.TurnStarted } }
-            assertEquals(HarnessEvent.TurnStarted(RunId("r1")), rig.snapshot().first())
+            assertEquals(RunId("r1"), (rig.snapshot().first() as HarnessEvent.TurnStarted).runId)
         } finally { session.close(); rig.scope.cancel() }
     }
 
@@ -515,7 +516,7 @@ elif r.get('id')=='p1':
             assertEquals(listOf(HarnessToolCall("Push", "git push origin main")), synchronized(calls) { calls.toList() })
             assertTrue(rig.snapshot().toString().contains("chose:$chosen"))
             assertTrue(rig.binding.state.snapshot().pending.isEmpty())
-            val notices = synchronized(rig.committed) { rig.committed.filterIsInstance<SessionEntry.Notice>().filter { it.code == "harness_call_denied" } }
+            val notices = rig.notices()
             assertEquals(if (verdict is HarnessVerdict.Deny) listOf("Refused a tool call: denied") else emptyList(), notices.map { it.message })
         } finally { session.close(); rig.scope.cancel() }
     }
@@ -554,7 +555,7 @@ for line in sys.stdin:
             assertEquals("no", Files.readString(chosen))
             assertEquals(listOf(HarnessToolCall("Push", "git push origin main")), synchronized(calls) { calls.toList() })
             assertTrue(rig.binding.state.snapshot().pending.isEmpty())
-            val notices = synchronized(rig.committed) { rig.committed.filterIsInstance<SessionEntry.Notice>().filter { it.code == "harness_call_denied" } }
+            val notices = rig.notices()
             assertEquals(if (denied) listOf("Refused a tool call: denied") else emptyList(), notices.map { it.message })
         } finally { session?.close(); rig.scope.cancel() }
     }

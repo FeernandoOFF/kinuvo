@@ -29,10 +29,11 @@ import kotlin.uuid.Uuid
 
 /** What a harness reports to its Session's runner over the life of an [ExecutionSession] (ADR 0049). */
 sealed interface HarnessEvent {
-    /** A turn began, ours or one the harness started by itself. */
-    data class TurnStarted(val runId: RunId?) : HarnessEvent
+    /** A turn began, ours or one the harness started by itself. [local] is the harness's own id for it, which its store writes and later events may use instead of [runId]. */
+    data class TurnStarted(val runId: RunId?, val local: RunId? = null) : HarnessEvent
     data class Output(val runId: RunId, val event: AgentEvent) : HarnessEvent
-    data class Commit(val runId: RunId, val entries: List<SessionEntry>) : HarnessEvent
+    /** [entries] of [runId], or of the Session when it is null. [written] false means the harness leaves the write to the runner, which applies it in event order. */
+    data class Commit(val runId: RunId?, val entries: List<SessionEntry>, val written: Boolean = true) : HarnessEvent
     /** Reported only after every producer of [runId]'s output stopped. */
     data class TurnTerminal(val runId: RunId, val outcome: RunEndOutcome, val usage: RunUsage? = null) : HarnessEvent
     /** A snapshot of [task]; compare tasks by [BackgroundTask.id]. */

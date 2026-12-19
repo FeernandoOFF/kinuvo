@@ -53,7 +53,7 @@ internal class AcpLane(private val events: HarnessSink) {
         reserved = if (dispatched) requested ?: own else null
         pendingStart = false
         current = requested ?: own
-        queue(HarnessEvent.TurnStarted(requested))
+        queue(HarnessEvent.TurnStarted(requested, own))
     }
 
     /** The submitted turn can no longer be rejected. */
@@ -77,7 +77,7 @@ internal class AcpLane(private val events: HarnessSink) {
         pendingStart = false
         current = if (own == refusedRun) RunId("${own.value}~") else own
         refusedRun = null
-        queue(HarnessEvent.TurnStarted(null))
+        queue(HarnessEvent.TurnStarted(null, current))
     }
 
     suspend fun output(event: AgentEvent, own: RunId) = box.withLock {
@@ -87,7 +87,10 @@ internal class AcpLane(private val events: HarnessSink) {
         queue(HarnessEvent.Output(current ?: own, event))
     }
 
-    suspend fun commit(entries: List<SessionEntry>, own: RunId) = box.withLock { begin(own); queue(HarnessEvent.Commit(current ?: own, entries)) }
+    suspend fun commit(entries: List<SessionEntry>, own: RunId) = box.withLock { begin(own); queue(HarnessEvent.Commit(current ?: own, entries, written = false)) }
+
+    /** A write between turns, e.g. a compaction Notice: the Session's, not a run's, and never held for a submission. */
+    suspend fun sessionCommit(entries: List<SessionEntry>) = box.withLock { outbox.trySend(Item(HarnessEvent.Commit(null, entries, written = false), null)) }
 
     suspend fun ended(outcome: RunEndOutcome, own: RunId) = box.withLock {
         begin(own)
@@ -140,9 +143,9 @@ internal class AcpLane(private val events: HarnessSink) {
     }
 
     private fun HarnessEvent.adopted(held: Submission): HarnessEvent = when (this) {
-        is HarnessEvent.TurnStarted -> HarnessEvent.TurnStarted(null)
+        is HarnessEvent.TurnStarted -> HarnessEvent.TurnStarted(null, held.own)
         is HarnessEvent.Output -> if (runId == held.requested) copy(runId = held.own) else this
-        is HarnessEvent.Commit -> if (runId == held.requested) copy(runId = held.own) else this
+        is HarnessEvent.Commit -> if (runId != null && runId == held.requested) copy(runId = held.own) else this
         is HarnessEvent.TurnTerminal -> if (runId == held.requested) copy(runId = held.own) else this
         else -> this
     }
@@ -152,15 +155,20 @@ internal class AcpLane(private val events: HarnessSink) {
     private fun queue(event: HarnessEvent) { outbox.trySend(Item(event, submission)) }
 }
 
-/** The reducer's sink, copying what it publishes to the lane except the turn's own start and end, which the lane gets as [HarnessEvent.TurnStarted] and [HarnessEvent.TurnTerminal]. */
-internal class LanedSink(private val real: ExecutionSink, private val lane: AcpLane, private val own: () -> RunId) : ExecutionSink {
+/**
+ * The reducer's sink under a runner. Its output is copied to the lane except the turn's own start and end, which the lane gets as
+ * [HarnessEvent.TurnStarted] and [HarnessEvent.TurnTerminal] and the runner alone publishes to clients. Entries are not written here: the
+ * lane carries them to the runner in order, as the run's, or as the Session's when no turn is active.
+ */
+internal class LanedSink(private val real: ExecutionSink, private val lane: AcpLane, private val own: () -> RunId, private val active: () -> Boolean = { true }, private val committed: suspend (List<SessionEntry>) -> Unit = {}) : ExecutionSink {
     override suspend fun publish(event: AgentEvent) {
+        if (event is AgentEvent.RunStarted || event is AgentEvent.RunFinished || event is AgentEvent.RunError) return
         real.publish(event)
-        if (event !is AgentEvent.RunStarted && event !is AgentEvent.RunFinished && event !is AgentEvent.RunError) lane.output(event, own())
+        lane.output(event, own())
     }
 
     override suspend fun commit(entries: List<SessionEntry>) {
-        real.commit(entries)
-        lane.commit(entries, own())
+        committed(entries)
+        if (active()) lane.commit(entries, own()) else lane.sessionCommit(entries)
     }
 }

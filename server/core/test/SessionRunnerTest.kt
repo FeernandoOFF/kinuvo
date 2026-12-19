@@ -9,7 +9,12 @@ import kinuvo.harness.ExecutionFactory
 import kinuvo.harness.ExecutionInput
 import kinuvo.harness.ExecutionSession
 import kinuvo.harness.ExecutionState
+import kinuvo.harness.ExecutionRejected
 import kinuvo.harness.HarnessEvent
+import kinuvo.harness.RemoteCommit
+import kinuvo.harness.RemoteCursor
+import kinuvo.server.execution.RemotePort
+import kinuvo.protocol.approval.PendingInteraction
 import kinuvo.server.execution.Admission
 import kinuvo.harness.SessionBinding
 import kinuvo.harness.SteeringSource
@@ -21,6 +26,7 @@ import kinuvo.protocol.execution.ExecutionCapabilities
 import kinuvo.protocol.execution.HarnessConnection
 import kinuvo.protocol.session.AgentEvent
 import kinuvo.protocol.session.RunEndOutcome
+import kinuvo.protocol.session.RunId
 import kinuvo.protocol.session.RunUsage
 import kinuvo.protocol.session.SessionEntry
 import kinuvo.protocol.session.SessionId
@@ -36,6 +42,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
+import kotlin.time.Duration.Companion.minutes
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -45,7 +52,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
-private fun scripted(onOpen: (SessionBinding) -> Unit = {}, turn: suspend (SessionBinding, ExecutionInput, SteeringSource) -> ExecutionAcceptance) = object : ExecutionFactory {
+private fun scripted(onOpen: (SessionBinding) -> Unit = {}, onCancel: () -> Unit = {}, turn: suspend (SessionBinding, ExecutionInput, SteeringSource) -> ExecutionAcceptance) = object : ExecutionFactory {
     override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession = error("Legacy open")
     override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession {
         onOpen(binding)
@@ -53,9 +60,17 @@ private fun scripted(onOpen: (SessionBinding) -> Unit = {}, turn: suspend (Sessi
             override val capabilities = ExecutionCapabilities()
             override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance = error("Legacy prompt")
             override suspend fun submit(input: ExecutionInput, steering: SteeringSource): ExecutionAcceptance = turn(binding, input, steering)
-            override suspend fun cancel() {}
+            override suspend fun cancel() { onCancel() }
             override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
         }
+    }
+}
+
+private class AppendSpy(val store: kinuvo.server.store.Store) : kinuvo.server.store.Store by store {
+    val ends = mutableListOf<SessionEntry.RunEnded>()
+    override suspend fun appendAll(agentId: AgentId, sessionId: SessionId, entries: List<SessionEntry>): List<SessionEntry> {
+        ends += entries.filterIsInstance<SessionEntry.RunEnded>()
+        return store.appendAll(agentId, sessionId, entries)
     }
 }
 
@@ -449,6 +464,246 @@ val SessionRunnerTest by testSuite(testConfig = TestConfig.testScope(false)) {
             assertEquals(emptyList(), fixture.store.entries(fixture.agent.id, session.id).filterIsInstance<SessionEntry.RunStarted>())
             runs.admit(session.id, Admission(fixture.agent, ExecutionInput("hi"), stops = runs.runner(session.id).stops)).job.join()
             assertEquals(1, fixture.store.entries(fixture.agent.id, session.id).count { it is SessionEntry.RunEnded })
+        }
+    }
+
+    test("a RunEnded the harness committed through the run's store is its terminal append, so the run ends once", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            val fixture = RuntimeFixture()
+            val session = fixture.store.createSession(fixture.agent.id, "")
+            val ended = mutableListOf<RunEndOutcome?>()
+            val observers = RunObservers().apply { register(object : RunObserver { override suspend fun ended(agent: AgentId, session: SessionId, cancelled: Boolean, error: String?) { ended += RunEndOutcome.Completed } }) }
+            val spy = AppendSpy(fixture.store)
+            val runs = Runs(SessionLog(spy, clock = testClock), this, scripted { binding, input, _ ->
+                val id = checkNotNull(input.runId)
+                binding.store.append(id, listOf(SessionEntry.AssistantMessage("done", "m"), SessionEntry.RunEnded(id.value, RunEndOutcome.Failed("durable"))))
+                binding.events.emit(HarnessEvent.TurnTerminal(id, RunEndOutcome.Completed))
+                ExecutionAcceptance()
+            }, fixedSources().ids, observers)
+            runs.admit(session.id, Admission(fixture.agent, ExecutionInput("hi"))).job.join()
+            val endings = fixture.store.entries(fixture.agent.id, session.id).filterIsInstance<SessionEntry.RunEnded>()
+            assertEquals(listOf<RunEndOutcome>(RunEndOutcome.Failed("durable")), endings.map { it.outcome })
+            assertEquals(1, spy.ends.size)
+            assertEquals(1, ended.size)
+        }
+    }
+
+    test("a Remote checkpoint with the run's RunEnded reaches the host's port and is the run's only end", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            val fixture = RuntimeFixture()
+            val session = fixture.store.createSession(fixture.agent.id, "")
+            val spy = AppendSpy(fixture.store)
+            val log = SessionLog(spy, clock = testClock)
+            val cursors = mutableListOf<RemoteCursor>()
+            val port = RemotePort({ cursors.lastOrNull() }) { commits, cursor -> log.appendAll(fixture.agent.id, session.id, commits.flatMap { it.entries }); cursors += cursor }
+            val runs = Runs(log, this, scripted { binding, input, _ ->
+                val id = checkNotNull(input.runId)
+                assertEquals(null, binding.store.remoteCursor())
+                binding.store.commitRemote(listOf(RemoteCommit(id, listOf(SessionEntry.AssistantMessage("done", "m"), SessionEntry.RunEnded(id.value, RunEndOutcome.Completed)))), RemoteCursor(session.id))
+                assertEquals(session.id, binding.store.remoteCursor()?.sessionId)
+                binding.events.emit(HarnessEvent.TurnTerminal(id, RunEndOutcome.Completed))
+                ExecutionAcceptance()
+            }, fixedSources().ids, remote = { _, _ -> port })
+            runs.admit(session.id, Admission(fixture.agent, ExecutionInput("hi"))).job.join()
+            assertEquals(1, spy.ends.size)
+            assertEquals(1, cursors.size)
+        }
+    }
+
+    test("a Remote checkpoint that arrives after its run ended carries no second RunEnded, whichever run is active", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            val fixture = RuntimeFixture()
+            val session = fixture.store.createSession(fixture.agent.id, "")
+            val spy = AppendSpy(fixture.store)
+            val log = SessionLog(spy, clock = testClock)
+            val checkpoints = mutableListOf<List<SessionEntry>>()
+            val port = RemotePort({ null }) { commits, _ -> checkpoints += commits.flatMap { it.entries } }
+            lateinit var bound: SessionBinding
+            val turns = ArrayDeque<CompletableDeferred<RunId>>().apply { addLast(CompletableDeferred()); addLast(CompletableDeferred()) }
+            val runs = Runs(log, this, scripted({ bound = it }) { _, input, _ ->
+                turns.removeFirst().complete(checkNotNull(input.runId))
+                awaitCancellation()
+            }, fixedSources().ids, remote = { _, _ -> port })
+            val first = runs.admit(session.id, Admission(fixture.agent, ExecutionInput("a")))
+            runs.stop(session.id)
+            first.job.join()
+            val aId = first.id
+            val late = SessionEntry.RunEnded(aId.value, RunEndOutcome.Completed)
+            bound.store.commitRemote(listOf(RemoteCommit(aId, listOf(late, SessionEntry.Notice("n", "test", "kept")))), RemoteCursor(session.id))
+            assertEquals(1, spy.ends.size)
+            assertEquals(listOf("kept"), checkpoints.single().filterIsInstance<SessionEntry.Notice>().map { it.message })
+            assertTrue(checkpoints.single().none { it is SessionEntry.RunEnded })
+            val second = runs.admit(session.id, Admission(fixture.agent, ExecutionInput("b")))
+            bound.store.commitRemote(listOf(RemoteCommit(aId, listOf(late))), RemoteCursor(session.id))
+            assertTrue(checkpoints.last().none { it is SessionEntry.RunEnded })
+            runs.stop(session.id)
+            second.job.join()
+        }
+    }
+
+    test("an approval raised before the harness's turn is adopted holds its idle clock", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            val fixture = RuntimeFixture()
+            val session = fixture.store.createSession(fixture.agent.id, "")
+            lateinit var bound: SessionBinding
+            val runs = Runs(SessionLog(fixture.store, clock = testClock), this, scripted({ bound = it }) { binding, input, _ ->
+                binding.events.emit(HarnessEvent.TurnTerminal(checkNotNull(input.runId), RunEndOutcome.Completed))
+                ExecutionAcceptance()
+            }, fixedSources().ids)
+            runs.admit(session.id, Admission(fixture.agent, ExecutionInput("hi"))).job.join()
+            val link = PendingInteraction.OpenLink(InteractionId("i"), "m", "https://example.com", "example.com")
+            bound.state.boundSink().publish(AgentEvent.InteractionRequested(link))
+            bound.events.emit(HarnessEvent.TurnStarted(null, RunId("local-1")))
+            testScheduler.runCurrent()
+            testScheduler.advanceTimeBy(30.minutes)
+            assertTrue(runs.isActive(session.id))
+            bound.state.boundSink().publish(AgentEvent.InteractionResolved(link.id))
+            bound.events.emit(HarnessEvent.TurnTerminal(RunId("local-1"), RunEndOutcome.Completed))
+            runs.join(session.id)
+            val started = fixture.store.entries(fixture.agent.id, session.id).filterIsInstance<SessionEntry.RunStarted>().last()
+            assertEquals(kinuvo.harness.BUILT_IN_HARNESS.id, started.connectionId)
+        }
+    }
+
+    test("a harness that goes quiet is cancelled when its turn ends as Lost", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            val fixture = RuntimeFixture()
+            val session = fixture.store.createSession(fixture.agent.id, "")
+            lateinit var bound: SessionBinding
+            var cancelled = 0
+            val runs = Runs(SessionLog(fixture.store, clock = testClock), this, scripted({ bound = it }, { cancelled++ }) { binding, input, _ ->
+                binding.events.emit(HarnessEvent.TurnTerminal(checkNotNull(input.runId), RunEndOutcome.Completed))
+                ExecutionAcceptance()
+            }, fixedSources().ids)
+            runs.admit(session.id, Admission(fixture.agent, ExecutionInput("hi"))).job.join()
+            bound.events.emit(HarnessEvent.TurnStarted(null, RunId("local-1")))
+            testScheduler.runCurrent()
+            testScheduler.advanceTimeBy(11.minutes)
+            runs.join(session.id)
+            assertEquals(1, cancelled)
+        }
+    }
+
+    test("a harness turn waiting on an approval is not lost while it is open", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            val fixture = RuntimeFixture()
+            val session = fixture.store.createSession(fixture.agent.id, "")
+            lateinit var bound: SessionBinding
+            val runs = Runs(SessionLog(fixture.store, clock = testClock), this, scripted({ bound = it }) { binding, input, _ ->
+                binding.events.emit(HarnessEvent.TurnTerminal(checkNotNull(input.runId), RunEndOutcome.Completed))
+                ExecutionAcceptance()
+            }, fixedSources().ids)
+            runs.admit(session.id, Admission(fixture.agent, ExecutionInput("hi"))).job.join()
+            bound.events.emit(HarnessEvent.TurnStarted(null, RunId("local-1")))
+            testScheduler.runCurrent()
+            val link = PendingInteraction.OpenLink(InteractionId("i"), "m", "https://example.com", "example.com")
+            bound.state.boundSink().publish(AgentEvent.InteractionRequested(link))
+            testScheduler.advanceTimeBy(30.minutes)
+            assertTrue(runs.isActive(session.id))
+            bound.state.boundSink().publish(AgentEvent.InteractionResolved(link.id))
+            bound.events.emit(HarnessEvent.TurnTerminal(RunId("local-1"), RunEndOutcome.Completed))
+            runs.join(session.id)
+            assertEquals(RunEndOutcome.Completed, fixture.store.entries(fixture.agent.id, session.id).filterIsInstance<SessionEntry.RunEnded>().last().outcome)
+        }
+    }
+
+    test("a Stop's partial output and Notice reach the log even when the harness reports them after the run ended", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            val fixture = RuntimeFixture()
+            val session = fixture.store.createSession(fixture.agent.id, "")
+            val started = CompletableDeferred<RunId>()
+            lateinit var bound: SessionBinding
+            val runs = Runs(SessionLog(fixture.store, clock = testClock), this, scripted({ bound = it }) { _, input, _ ->
+                started.complete(checkNotNull(input.runId))
+                awaitCancellation()
+            }, fixedSources().ids)
+            val run = runs.admit(session.id, Admission(fixture.agent, ExecutionInput("hi")))
+            val id = started.await()
+            runs.stop(session.id)
+            run.job.join()
+            val partial = listOf(SessionEntry.AssistantMessage("partial", "m"), SessionEntry.Notice("n", "interrupted", "The harness stopped this turn (cancelled)."))
+            bound.events.emit(HarnessEvent.Commit(id, partial, written = false))
+            val entries = fixture.store.entries(fixture.agent.id, session.id)
+            assertTrue(entries.any { it is SessionEntry.AssistantMessage && it.text == "partial" })
+            assertTrue(entries.any { it is SessionEntry.Notice && it.code == "interrupted" })
+        }
+    }
+
+    test("a turn the harness starts by itself runs as a harness run, whose local ids map to it", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            val fixture = RuntimeFixture()
+            val session = fixture.store.createSession(fixture.agent.id, "")
+            lateinit var bound: SessionBinding
+            val kinds = mutableListOf<Runs.Kind>()
+            val observers = RunObservers().apply { register(object : RunObserver { override suspend fun started(agent: AgentId, session: SessionId, kind: Runs.Kind) { kinds += kind } }) }
+            val runs = Runs(SessionLog(fixture.store, clock = testClock), this, scripted({ bound = it }) { binding, input, _ ->
+                binding.events.emit(HarnessEvent.TurnTerminal(checkNotNull(input.runId), RunEndOutcome.Completed))
+                ExecutionAcceptance()
+            }, fixedSources().ids, observers)
+            runs.admit(session.id, Admission(fixture.agent, ExecutionInput("hi"))).job.join()
+            val local = RunId("local-1")
+            bound.events.emit(HarnessEvent.TurnStarted(null, local))
+            assertTrue(runs.isActive(session.id))
+            bound.store.append(local, listOf(SessionEntry.AssistantMessage("by itself", "m")))
+            bound.events.emit(HarnessEvent.TurnTerminal(local, RunEndOutcome.Completed))
+            runs.join(session.id)
+            val entries = fixture.store.entries(fixture.agent.id, session.id)
+            val started = entries.filterIsInstance<SessionEntry.RunStarted>().last()
+            assertEquals("harness", started.kind)
+            assertEquals(listOf(Runs.Kind.User, Runs.Kind.Harness), kinds)
+            assertEquals(started.runId, entries.filterIsInstance<SessionEntry.RunEnded>().last().runId)
+            assertEquals(RunEndOutcome.Completed, entries.filterIsInstance<SessionEntry.RunEnded>().last().outcome)
+            assertTrue(entries.indexOfFirst { it is SessionEntry.AssistantMessage && it.text == "by itself" } > entries.indexOf(started))
+            assertFalse(runs.isActive(session.id))
+        }
+    }
+
+    test("a harness turn that reports nothing for the idle time ends as Lost and frees the Session", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            val fixture = RuntimeFixture()
+            val session = fixture.store.createSession(fixture.agent.id, "")
+            lateinit var bound: SessionBinding
+            val runs = Runs(SessionLog(fixture.store, clock = testClock), this, scripted({ bound = it }) { binding, input, _ ->
+                binding.events.emit(HarnessEvent.TurnTerminal(checkNotNull(input.runId), RunEndOutcome.Completed))
+                ExecutionAcceptance()
+            }, fixedSources().ids)
+            runs.admit(session.id, Admission(fixture.agent, ExecutionInput("hi"))).job.join()
+            bound.events.emit(HarnessEvent.TurnStarted(null, RunId("local-1")))
+            testScheduler.runCurrent()
+            testScheduler.advanceTimeBy(9.minutes)
+            bound.events.emit(HarnessEvent.Output(RunId("local-1"), AgentEvent.TextMessageContent("m", "still here")))
+            testScheduler.advanceTimeBy(9.minutes)
+            assertTrue(runs.isActive(session.id))
+            testScheduler.advanceTimeBy(2.minutes)
+            runs.join(session.id)
+            assertEquals(RunEndOutcome.Failed("Harness connection lost"), fixture.store.entries(fixture.agent.id, session.id).filterIsInstance<SessionEntry.RunEnded>().last().outcome)
+            assertFalse(runs.isActive(session.id))
+        }
+    }
+
+    test("a turn the harness adopts after refusing the dispatched one runs once that run is over", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            val fixture = RuntimeFixture()
+            val session = fixture.store.createSession(fixture.agent.id, "")
+            lateinit var bound: SessionBinding
+            val adopted = CompletableDeferred<Unit>()
+            val runScope = CoroutineScope(coroutineContext + kotlinx.coroutines.SupervisorJob(coroutineContext[kotlinx.coroutines.Job]) + kotlinx.coroutines.CoroutineExceptionHandler { _, _ -> })
+            val runs = Runs(SessionLog(fixture.store, clock = testClock), runScope, scripted({ bound = it }) { binding, _, _ ->
+                runScope.launch { binding.events.emit(HarnessEvent.TurnStarted(null, RunId("local-1"))); adopted.complete(Unit) }
+                testScheduler.runCurrent()
+                throw ExecutionRejected("The harness is already running a turn")
+            }, fixedSources().ids)
+            try {
+                val run = runs.admit(session.id, Admission(fixture.agent, ExecutionInput("hi")))
+                run.job.join()
+                withTimeout(1000) { adopted.await() }
+                assertTrue(runs.isActive(session.id))
+                bound.events.emit(HarnessEvent.TurnTerminal(RunId("local-1"), RunEndOutcome.Completed))
+                runs.join(session.id)
+                val entries = fixture.store.entries(fixture.agent.id, session.id)
+                assertEquals(listOf("user", "harness"), entries.filterIsInstance<SessionEntry.RunStarted>().map { it.kind })
+                assertEquals(listOf<RunEndOutcome>(RunEndOutcome.Failed("The harness is already running a turn"), RunEndOutcome.Completed), entries.filterIsInstance<SessionEntry.RunEnded>().map { it.outcome })
+            } finally { runScope.coroutineContext[kotlinx.coroutines.Job]?.cancel() }
         }
     }
 }

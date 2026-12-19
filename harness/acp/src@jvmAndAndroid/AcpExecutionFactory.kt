@@ -156,7 +156,7 @@ class AcpExecutionFactory(private val sources: Sources, private val probeTimeout
         val allow = request.options.firstOrNull { it.kind == PermissionOptionKind.AllowOnce }
         val answer = when {
             verdict is HarnessVerdict.Deny -> {
-                state.boundSink().commit(listOf(SessionEntry.Notice("harness-call-denied:${sources.ids.next()}", "harness_call_denied", "Refused a tool call: ${verdict.reason}")))
+                reducer.notice(listOf(SessionEntry.Notice("harness-call-denied:${sources.ids.next()}", "harness_call_denied", "Refused a tool call: ${verdict.reason}")))
                 choose(request.options.firstOrNull { it.kind == PermissionOptionKind.RejectOnce })
             }
             verdict == HarnessVerdict.Allow && allow != null && active && kind != null -> choose(allow)
