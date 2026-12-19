@@ -124,17 +124,17 @@ class NativeExecution(
     /** Delivers again to Sessions whose queued message waited for readiness. */
     internal fun retry() = runs.unblock().forEach(::pump)
 
-    internal suspend fun owe(agent: AgentId, sessionId: SessionId, children: Collection<String>) = inbox(sessionId).owe(agent, sessionId, children)
+    internal suspend fun owe(agent: AgentId, sessionId: SessionId, children: Collection<String>) { runs.runnerUnlessDeleted(sessionId)?.inbox?.owe(agent, sessionId, children) }
 
-    internal fun owed(sessionId: SessionId) = inbox(sessionId).owed(sessionId)
+    internal fun owed(sessionId: SessionId) = runs.runnerUnlessDeleted(sessionId)?.inbox?.owed(sessionId).orEmpty()
 
-    internal suspend fun delivered(sessionId: SessionId, children: Collection<String>) = inbox(sessionId).delivered(sessionId, children)
+    internal suspend fun delivered(sessionId: SessionId, children: Collection<String>) { runs.runnerUnlessDeleted(sessionId)?.inbox?.delivered(sessionId, children) }
 
     internal suspend fun forget(agent: AgentId, sessionId: SessionId) = delivering(sessionId) {
         blocked(sessionId, false)
         receipts.delete(sessionId)
         inbox(sessionId).forget(agent, sessionId)
-        runs.evict(sessionId)
+        runs.delete(sessionId)
     }
 
     internal fun quarantine(sessionId: SessionId) = inbox(sessionId).quarantine(sessionId)
@@ -151,15 +151,17 @@ class NativeExecution(
         override val closing get() = this@NativeExecution.closing || runs.isShut
         override val retry get() = this@NativeExecution.retry
         override suspend fun ready(session: SessionId) = harness.interactions.awaitClear(session)
-        override fun closed(session: SessionId) = inbox(session).closed(session)
-        override fun pending(session: SessionId) =
+        override fun closed(session: SessionId) = runs.isDeleted(session) || inbox(session).closed(session)
+        override fun pending(session: SessionId) = !runs.isDeleted(session) &&
             inbox(session).hasWake(session) || inbox(session).claims(session).isNotEmpty() || (!inbox(session).paused(session) && !runs.runner(session).blocked && inbox(session).hasQueued(session))
 
         override suspend fun stalled(session: SessionId, error: Exception) {
+            if (runs.isDeleted(session)) return
             inbox(session).agent(session)?.let { a -> try { harness.log.deliveryStalled(a, session, error) } catch (n: Exception) { log.warn(n) { "Stalled delivery notice not saved" } } }
         }
 
         override suspend fun step(session: SessionId): Boolean {
+            if (runs.isDeleted(session)) return false
             if (runs.isActive(session) || harness.interactions.open(session)) return true
             val stops = runs.runner(session).stops
             inbox(session).takeWake(session)?.let { pending ->
@@ -334,6 +336,7 @@ class NativeExecution(
 
     context(_: Raise<AgentError>, _: Raise<SessionError>)
     private suspend fun send(p: SendParams, requested: List<UiCatalog>?, onEvent: suspend (AgentEvent) -> Unit, runKind: Runs.Kind, unsteered: (suspend () -> Unit)?, steerAllowed: suspend () -> Boolean = { true }): SendResult? {
+        p.sessionId?.let { if (runs.isDeleted(it)) raise(SessionError.NotOfAgent(it, p.agentId)) }
         // Outside the lock: the ended run's cleanup takes it.
         if (p.delivery == SendDelivery.Turn && unsteered == null) p.sessionId?.let { runs.awaitEnded(it) }
         // A Session this send creates is not reachable by anyone else yet, so it needs no lane.
@@ -378,9 +381,10 @@ class NativeExecution(
                 }
                 queued -> enqueue()
                 else -> {
+                    val stops = runs.runner(sessionId).stops
                     inbox(sessionId).resume(sessionId)
                     blocked(sessionId, false)
-                    try { start(pending, commit = { write ->
+                    try { start(pending, stops = stops, commit = { write ->
                         receipts.admit(harness.database, p, SendResult(sessionId, requireNotNull(pending.input.runId), pending.message.text, activation), write)
                     }) }
                     catch (e: Runs.Busy) {
@@ -388,6 +392,7 @@ class NativeExecution(
                         queued = true
                         enqueue()
                     }
+                    catch (_: Runs.StopRaced) { raise(SessionError.Conflict("Stopped before the message was sent")) }
                 }
             }
             return SendResult(sessionId, requireNotNull(pending.input.runId), pending.message.text, activation, queued).also { result ->
@@ -434,6 +439,7 @@ class NativeExecution(
     }
 
     internal suspend fun report(agentId: AgentId, sessionId: SessionId, take: suspend () -> SubAgentWake?, restore: suspend (SubAgentWake, Exception?) -> Boolean) {
+        if (runs.isDeleted(sessionId)) return
         val agent = throwing<AgentError, _> { agent(agentId) }
         // No lane: a child's cleanup, which holds its own, reports here and must not wait on its parent's.
         inbox(sessionId).offerWake(agent.id, sessionId, ChildReport(agent, take, restore))
@@ -461,7 +467,8 @@ class NativeExecution(
         ToolReports(scope) { startReport(agent, sessionId, catalogs, it) }
 
     override suspend fun stop(sessionId: SessionId) {
-        runs.runner(sessionId).stop { try { inbox(sessionId).pauseForStop(sessionId) } finally { inbox(sessionId).settleWake(sessionId) } }
+        val runner = runs.runnerUnlessDeleted(sessionId) ?: return
+        runner.stop { try { runner.inbox.pauseForStop(sessionId) } finally { runner.inbox.settleWake(sessionId) } }
     }
 }
 
