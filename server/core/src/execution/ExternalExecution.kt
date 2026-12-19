@@ -1,0 +1,245 @@
+package kinuvo.server.execution
+
+import io.github.oshai.kotlinlogging.KotlinLogging
+import kinuvo.harness.ExecutionDispatch
+import kinuvo.protocol.agent.AgentId
+import kinuvo.protocol.approval.RespondParams
+import kinuvo.protocol.execution.ExecutionSnapshot
+import kinuvo.protocol.session.*
+import kinuvo.server.AgentRuntime
+import kinuvo.server.RunObserver
+import kinuvo.server.Runs
+import kinuvo.server.SubAgentWake
+import kinuvo.server.storage.SubmissionConsumption
+import kinuvo.server.storage.SubmissionOutcome
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.concurrent.Volatile
+import kotlin.uuid.Uuid
+
+private val logger = KotlinLogging.logger("kinuvo.server")
+
+/**
+ * Runs the Agents of external harnesses: a turn is a run of its Session's [SessionRunner], over the durable binding [bindings] keeps. Its
+ * inbox, queue delivery and Sub-agent wakes live on that runner, as the built-in ones do in [NativeExecution].
+ */
+internal class ExternalExecution(
+    private val harness: AgentRuntime,
+    private val bindings: ExecutionBindings,
+    private val runs: Runs,
+    private val turns: ExternalTurns,
+    private val newSession: suspend (AgentId) -> SessionInfo,
+) : ExecutionDispatch {
+    private val receipts = harness.submissionReceipts
+    /** Set as the Server shuts down, so queued messages stay journalled instead of racing closing harnesses. */
+    @Volatile private var closing = false
+    internal var retry = DeliveryRetry()
+
+    fun close() { closing = true }
+
+    private fun inbox(session: SessionId) = runs.runner(session).inbox
+
+    private suspend fun publishQueue(agent: AgentId, session: SessionId) =
+        harness.log.publish(agent, session, AgentEvent.QueueChanged(inbox(session).queued(session).map { it.display }))
+
+    /** Forgets a Session's reported results once its run ends, then delivers what's next. Claims are the pump's. */
+    val observer = object : RunObserver {
+        override suspend fun ended(agent: AgentId, session: SessionId, cancelled: Boolean, error: String?) {
+            if (!bindings.isBound(session)) return
+            val runner = runs.runnerUnlessDeleted(session) ?: return
+            val reported = if (runner.inbox.owed(session).isEmpty()) emptySet() else reportedChildren(harness.store.entries(agent, session))
+            runner.delivering {
+                try { runner.inbox.delivered(session, reported) }
+                catch (e: Exception) { logger.error(e) { "Inbox of Session $session could not forget reported results" } }
+                if (!closing && (runner.inbox.hasWake(session) || (!runner.inbox.paused(session) && runner.inbox.hasQueued(session)))) runner.pump(delivery)
+            }
+        }
+    }
+
+    /** Delivers what was journalled for external Session [record] before the Server stopped, once its inbox is restored. */
+    internal suspend fun deliverRestored(record: InboxRecord) = runs.runner(record.sessionId).exclusive {
+        publishQueue(record.agentId, record.sessionId)
+        runs.runner(record.sessionId).pump(delivery)
+    }
+
+    /** Delivers what waits in external Session [id], e.g. once it was resumed. */
+    internal suspend fun deliver(id: SessionId) {
+        val runner = runs.runnerUnlessDeleted(id) ?: return
+        runner.exclusive {
+            val agent = runner.inbox.agent(id) ?: return@exclusive
+            if (runner.inbox.hasWake(id) || (!runner.inbox.paused(id) && runner.inbox.hasQueued(id))) runner.pump(delivery)
+        }
+    }
+
+    /**
+     * Settles external claim [message] once its send returned or failed: acked if the log shows its run took it, put back if its send failed while
+     * delivery may not run, and otherwise recorded as failed, then acked. Only this message's own claim is touched: the pump claims one at a time.
+     */
+    private suspend fun settle(agent: AgentId, id: SessionId, message: String, error: Exception?) {
+        val inbox = inbox(id)
+        if (inbox.claims(id).none { it.message.id == message }) return
+        when {
+            admitted(harness.store.entries(agent, id), message) -> inbox.ack(id, message)
+            error != null && (closing || runs.isShut || inbox.paused(id) || !bindings.isDeliverable(id) || runs.isActive(id)) -> { inbox.unclaim(id, message); publishQueue(agent, id) }
+            else -> {
+                val reason = error?.message ?: "Its run ended before taking it"
+                harness.log.queuedFailed(agent, id, message, reason) { write ->
+                    inbox.ack(id, message) { ack ->
+                        receipts.settle(harness.database, id, message, SubmissionConsumption(null, null, SubmissionOutcome.Failed, reason)) { write(); ack() }
+                    }
+                }
+            }
+        }
+    }
+
+    internal val delivery = object : Delivery {
+        override val closing get() = this@ExternalExecution.closing || runs.isShut
+        override val retry get() = this@ExternalExecution.retry
+        override suspend fun ready(session: SessionId) = harness.interactions.awaitClear(session)
+        override fun closed(session: SessionId) = runs.isDeleted(session) || inbox(session).closed(session)
+        // A lost or closed execution keeps its queue until it is resumed.
+        override fun pending(session: SessionId) = !runs.isDeleted(session) && (inbox(session).hasWake(session) ||
+            inbox(session).claims(session).isNotEmpty() || (!inbox(session).paused(session) && inbox(session).hasQueued(session) && bindings.isDeliverable(session)))
+
+        override suspend fun stalled(session: SessionId, error: Exception) {
+            if (runs.isDeleted(session)) return
+            inbox(session).agent(session)?.let { a -> try { harness.log.deliveryStalled(a, session, error) } catch (n: Exception) { logger.warn(n) { "Stalled delivery notice not saved" } } }
+        }
+
+        override suspend fun step(session: SessionId): Boolean {
+            if (runs.isDeleted(session)) return false
+            if (runs.isActive(session) || harness.interactions.open(session)) return true
+            val inbox = inbox(session)
+            val stops = runs.runner(session).stops
+            inbox.takeWake(session)?.let { pending ->
+                inbox.settleWake(session)
+                val wake = pending.take()
+                if (wake != null) {
+                    suspend fun restore(error: Exception?) { inbox.owe(pending.agent.id, session, wake.children); pending.restore(wake, error) }
+                    try { turns.send(SendParams(pending.agent.id, session, wake.report.content), wake.saved, onRejected = { restore(it) }, onStopped = { restore(null) }, kind = Runs.Kind.Wake, stops = stops) }
+                    catch (e: CancellationException) { throw e }
+                    catch (e: Exception) {
+                        withContext(NonCancellable) { restore(if (e is Runs.StopRaced || e is Runs.ShutDown) null else e) }
+                        logger.warn(e) { "Sub-agent report could not start in Session $session" }
+                    }
+                    return true
+                }
+            }
+            // A claim left by a failed settle: its send is over, so the log tells whether its run took it.
+            if (inbox.claims(session).isNotEmpty()) inbox.agent(session)?.let { inbox.reconcile(session, harness.store.entries(it, session)); publishQueue(it, session) }
+            if (!bindings.isDeliverable(session)) return false
+            val next = inbox.take(session)?.also { inbox.agent(session)?.let { agent -> publishQueue(agent, session) } } ?: return false
+            val message = next.message
+            val agent = message.params.agentId
+            try {
+                turns.send(message.params.copy(delivery = SendDelivery.Turn, submissionId = message.id), null,
+                    kind = Runs.Kind.entries.firstOrNull { it.name == message.kind } ?: Runs.Kind.User, stops = stops, commit = { result, write ->
+                        val attempt = bindings.record(session).generation
+                        inbox.ack(session, message.id) { ack ->
+                            receipts.settle(harness.database, session, message.id, SubmissionConsumption(result.runId.value, attempt, SubmissionOutcome.Consumed)) { write(); ack() }
+                        }
+                    })
+            } catch (e: CancellationException) {
+                withContext(NonCancellable) { inbox.unclaim(session, message.id); publishQueue(agent, session) }
+                currentCoroutineContext().ensureActive()
+                // An observer vetoed the run, e.g. a stopped parent: try again later, not right away.
+                throw VetoedRun(e)
+            } catch (e: Runs.StoppedBeforeStart) {
+                // Its run's end put it back already.
+                return false
+            } catch (e: Runs.StopRaced) {
+                inbox.unclaim(session, message.id); publishQueue(agent, session)
+                return false
+            } catch (e: Runs.ShutDown) {
+                inbox.unclaim(session, message.id); publishQueue(agent, session)
+                return false
+            } catch (e: Exception) {
+                settle(agent, session, message.id, e)
+                return runs.isActive(session) || inbox.queued(session).firstOrNull()?.message?.id != message.id
+            }
+            settle(agent, session, message.id, null)
+            return true
+        }
+    }
+
+    /** Offers a Sub-agent's report to external Session [id], delivered once it is idle with nothing to answer. */
+    internal suspend fun report(agent: AgentId, id: SessionId, take: suspend () -> SubAgentWake?, restore: suspend (SubAgentWake, Exception?) -> Boolean) {
+        val registration = bindings.registrationOrArchived(agent) ?: return
+        val runner = runs.runnerUnlessDeleted(id) ?: return
+        // No lane: a child's cleanup, which holds its own, reports here and must not wait on its parent's.
+        runner.inbox.offerWake(agent, id, ChildReport(registration.serverToolAgent(), take, restore))
+        runner.pump(delivery)
+    }
+
+    /** Sends [params] to its external Session, or a new one: now, or queued behind the run in flight as [params] asks. */
+    suspend fun send(params: SendParams, kind: Runs.Kind, commit: suspend (SendResult, suspend () -> Unit) -> Unit): SendResult {
+        val session = params.sessionId
+        val turn = params.copy(delivery = if (params.delivery == SendDelivery.QueueIfBusy) SendDelivery.Turn else params.delivery)
+        if (session == null && params.delivery != SendDelivery.Queue) return turns.send(turn, null, kind = kind, commit = commit)
+        val id = session ?: newSession(params.agentId).id
+        require(bindings.owns(id) && bindings.sessionAgent(id) == params.agentId) { "Session does not belong to this Agent" }
+        val runner = runs.runner(id)
+        val submission = params.submissionId?.let { submission ->
+            val used = submission in bindings.record(id).submissions || (runner.inbox.queued(id) + runner.inbox.claims(id)).any { it.message.id == submission }
+            if (used) Uuid.random().toString() else submission
+        }
+        // A send made after a Stop lifts its pause even when it queues, e.g. while the stopped run's cleanup still holds the Session.
+        if (params.delivery != SendDelivery.Queue) runner.exclusive { runner.inbox.resume(id) }
+        val queued = params.delivery == SendDelivery.Queue || params.delivery == SendDelivery.QueueIfBusy &&
+            (runs.isActive(id) || harness.interactions.open(id))
+        suspend fun enqueue(): SendResult {
+            val message = QueuedMessage(submission ?: Uuid.random().toString(), params.text)
+            runner.exclusive {
+                runner.inbox.enqueue(params.agentId, id, Queued(InboxMessage(message.id, params.copy(sessionId = id, submissionId = message.id), kind.name), message, null), commit = { write ->
+                    commit(SendResult(id, RunId(message.id), params.text, queued = true), write)
+                })
+                publishQueue(params.agentId, id)
+                runner.pump(delivery)
+            }
+            return SendResult(id, RunId(message.id), params.text, queued = true)
+        }
+        if (queued) return enqueue()
+        return try { turns.send(turn.copy(sessionId = id, submissionId = submission), null, kind = kind, commit = commit) }
+        catch (e: Runs.Busy) {
+            if (params.delivery != SendDelivery.QueueIfBusy) throw e
+            enqueue()
+        }
+    }
+
+    suspend fun cancelQueued(params: CancelQueuedParams) {
+        require(bindings.sessionAgent(params.sessionId) == params.agentId) { "Session does not belong to this Agent" }
+        val runner = runs.runner(params.sessionId)
+        runner.exclusive {
+            if (runner.inbox.cancel(params.sessionId, params.id) { write ->
+                receipts.settle(harness.database, params.sessionId, params.id, SubmissionConsumption(null, null, SubmissionOutcome.Cancelled), write)
+            } && !closing) runner.pump(delivery)
+            publishQueue(params.agentId, params.sessionId)
+        }
+    }
+
+    override suspend fun create(agentId: AgentId) = newSession(agentId)
+
+    override suspend fun snapshot(agentId: AgentId, sessionId: SessionId): ExecutionSnapshot { bindings.session(agentId, sessionId); return bindings.snapshot(sessionId) }
+
+    override suspend fun answer(answer: RespondParams) = bindings.answer(answer)
+
+    override suspend fun send(params: SendParams) = turns.send(params, null)
+
+    /** Stops [sessionId]'s run, and keeps its queued messages from starting until it is sent to again. */
+    override suspend fun stop(sessionId: SessionId) {
+        val runner = runs.runnerUnlessDeleted(sessionId) ?: return
+        runner.stop { try { runner.inbox.pauseForStop(sessionId) } finally { runner.inbox.settleWake(sessionId) } }
+    }
+
+    /** Stops what runs in a Session that is about to be deleted, then removes its binding. */
+    internal suspend fun delete(agent: AgentId, id: SessionId) {
+        try { withTimeoutOrNull(runs.deleteStopTimeout) { stop(id) } }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { /* Discard the connection even if the harness rejected cancellation. */ }
+        bindings.delete(agent, id)
+    }
+}

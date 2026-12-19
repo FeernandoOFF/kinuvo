@@ -43,7 +43,7 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
             with(it) {
                 with(it.testScope) {
                     val registry = registry()
-                    val coordinator = ExecutionCoordinator(registry, null, backgroundScope, SessionLog(TestHome(fixedSources()).store, clock = testClock), newRecovery())
+                    val coordinator = ExternalFixture(registry, null, backgroundScope, SessionLog(TestHome(fixedSources()).store, clock = testClock), newRecovery())
                     val agent = AgentId("a")
                     val readiness = ExecutionReadiness(true, true)
                     val server = ServerCapabilities("server")
@@ -57,7 +57,7 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
             }
         }
 
-        suspend fun ExecutionCoordinatorTestFixture.stuckTurn(endsItself: Boolean, check: suspend (SessionLog, ExecutionCoordinator, AgentId, SessionId, CompletableDeferred<Unit>) -> Unit) {
+        suspend fun ExecutionCoordinatorTestFixture.stuckTurn(endsItself: Boolean, check: suspend (SessionLog, ExternalFixture, AgentId, SessionId, CompletableDeferred<Unit>) -> Unit) {
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
             try {
                 val log = SessionLog(TestHome(fixedSources()).store, clock = testClock)
@@ -69,8 +69,7 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                             override val capabilities = ExecutionCapabilities(cancel = true)
                             override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance {
                                 if (endsItself) scope.launch {
-                                    state.boundSink().publish(AgentEvent.ExecutionPhaseChanged(ExecutionPhase.Idle))
-                                    state.update(ExecutionPhase.Idle, "end_turn")
+                                    state.boundSink().publish(AgentEvent.RunFinished(requireNotNull(input.runId)))
                                 }
                                 return ExecutionAcceptance()
                             }
@@ -80,10 +79,9 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                     }
                 }
                 val stuck = CompletableDeferred<Unit>()
-                val coordinator = ExecutionCoordinator(registry(), factory, scope, log, newRecovery(), observers = RunObservers().apply { register(object : RunObserver {
+                val coordinator = ExternalFixture(registry(), factory, scope, log, newRecovery(), observers = RunObservers().apply { register(object : RunObserver {
                     override suspend fun ended(agent: AgentId, session: SessionId, cancelled: Boolean, error: String?) = stuck.await()
-                }) })
-                coordinator.drainTimeout = 200.milliseconds
+                }) }, drainTimeout = 200.milliseconds)
                 val agent = AgentId("a")
                 val id = coordinator.send(SendParams(agent, null, "Go")).sessionId
                 withTimeout(5_000) { while (log.entries(agent, id).none { it is SessionEntry.RunStarted } || !coordinator.isActive(id)) delay(10) }
@@ -102,8 +100,7 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                     override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance {
                         prompts += input.text
                         scope.launch {
-                            state.boundSink().publish(AgentEvent.ExecutionPhaseChanged(ExecutionPhase.Idle))
-                            state.update(ExecutionPhase.Idle, "end_turn")
+                            state.boundSink().publish(AgentEvent.RunFinished(requireNotNull(input.runId)))
                         }
                         return ExecutionAcceptance()
                     }
@@ -126,7 +123,7 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                     }
                     val log = SessionLog(store, clock = testClock)
                     val prompts = mutableListOf<String>()
-                    val coordinator = ExecutionCoordinator(registry(), finishingFactory(prompts), backgroundScope, log, newRecovery())
+                    val coordinator = ExternalFixture(registry(), finishingFactory(prompts), backgroundScope, log, newRecovery())
                     val agent = AgentId("a")
                     val id = coordinator.create(agent).id
                     val caller = launch { coordinator.send(SendParams(agent, id, "Go")) }
@@ -156,7 +153,7 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                     val observers = RunObservers().apply { register(object : RunObserver {
                         override suspend fun started(agent: AgentId, session: SessionId, kind: Runs.Kind) = gate.await()
                     }) }
-                    val coordinator = ExecutionCoordinator(registry(), finishingFactory(prompts), backgroundScope, log, newRecovery(), observers = observers)
+                    val coordinator = ExternalFixture(registry(), finishingFactory(prompts), backgroundScope, log, newRecovery(), observers = observers)
                     val agent = AgentId("a")
                     val id = coordinator.create(agent).id
                     val caller = launch { coordinator.send(SendParams(agent, id, "Go")) }
@@ -176,7 +173,7 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
             }
         }
 
-        test("a caller cancelled after its run began holds the turn until the rollback's terminal event is out", testConfig = TestConfig.testScope(true)) {
+        test("a caller cancelled after its run began leaves the run going, and the next send waits out its cleanup", testConfig = TestConfig.testScope(true)) {
             with(it) {
                 with(it.testScope) {
                     var publishing: CompletableDeferred<Unit>? = null
@@ -195,7 +192,7 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                         override suspend fun ended(agent: AgentId, session: SessionId, cancelled: Boolean, error: String?) = ended.await()
                     }) }
                     val prompts = mutableListOf<String>()
-                    val coordinator = ExecutionCoordinator(registry(), finishingFactory(prompts), backgroundScope, log, newRecovery(), observers = observers)
+                    val coordinator = ExternalFixture(registry(), finishingFactory(prompts), backgroundScope, log, newRecovery(), observers = observers)
                     val agent = AgentId("a")
                     val id = coordinator.create(agent).id
                     phases.clear()
@@ -205,16 +202,18 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                     caller.cancel()
                     runCurrent()
                     publishing.complete(Unit)
+                    runCurrent()
                     val again = launch { coordinator.send(SendParams(agent, id, "Again")) }
                     runCurrent()
-                    assertTrue(prompts.isEmpty())
+                    assertEquals(listOf("Go"), prompts)
                     assertTrue(coordinator.isActive(id))
+                    assertFalse(again.isCompleted)
                     ended.complete(Unit)
                     again.join()
                     advanceUntilIdle()
                     coordinator.join(id)
-                    assertEquals(listOf("Again"), prompts)
-                    assertEquals(listOf(ExecutionPhase.Idle, ExecutionPhase.Running, ExecutionPhase.Idle), phases)
+                    assertEquals(listOf("Go", "Again"), prompts)
+                    assertEquals(listOf(ExecutionPhase.Running, ExecutionPhase.Idle, ExecutionPhase.Running, ExecutionPhase.Idle), phases)
                 }
             }
         }
@@ -232,17 +231,19 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
             }
         }
 
-        test("a turn whose terminal event never comes is sealed as interrupted once when its execution closes") {
+        test("a turn whose terminal event never comes is sealed as lost once when its execution closes") {
             with(it) {
-                stuckTurn(endsItself = false) { log, coordinator, agent, id, _ ->
+                stuckTurn(endsItself = false) { log, coordinator, agent, id, stuck ->
                     val phases = mutableListOf<ExecutionPhase>()
                     log.onEvent { _, _, event -> if (event is AgentEvent.ExecutionPhaseChanged) synchronized(phases) { phases += event.phase } }
-                    coordinator.dropsTerminal = { true }
                     coordinator.closeExecution(id)
                     val ended = log.entries(agent, id).filterIsInstance<SessionEntry.RunEnded>().single()
-                    assertEquals(listOf<Any?>(RunEndOutcome.Failed("interrupted"), "native-1"), listOf(ended.outcome, ended.nativeRef))
+                    assertEquals(listOf<Any?>(RunEndOutcome.Failed("Harness connection lost"), "native-1"), listOf(ended.outcome, ended.nativeRef))
+                    stuck.complete(Unit)
+                    coordinator.join(id)
                     assertEquals(listOf(ExecutionPhase.Lost), synchronized(phases) { phases.toList() })
                     assertFalse(coordinator.isActive(id))
+                    assertEquals(ExecutionPhase.Lost, coordinator.snapshot(id).phase)
                 }
             }
         }
@@ -263,7 +264,7 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                             error("Open failed")
                         }
                     }
-                    val coordinator = ExecutionCoordinator(registry(), factory, backgroundScope, log, recovery)
+                    val coordinator = ExternalFixture(registry(), factory, backgroundScope, log, recovery)
                     log.onDelete = { _, id -> assertFalse(coordinator.owns(id)) }
                     val error = assertFailsWith<IllegalStateException> {
                         coordinator.create(agent, SessionParent(parent.agentId, parent.id, ToolCallId("spawn"), 1))
@@ -305,7 +306,7 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                             }
                         }
                     }
-                    val coordinator = ExecutionCoordinator(registry(), factory, backgroundScope, log, recovery)
+                    val coordinator = ExternalFixture(registry(), factory, backgroundScope, log, recovery)
                     log.onDelete = { _, deleted -> assertFalse(coordinator.owns(deleted)) }
                     val failure = assertFailsWith<IllegalStateException> {
                         coordinator.create(agent, SessionParent(parent.agentId, parent.id, ToolCallId("spawn"), 1))
@@ -341,7 +342,7 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                             }
                     }
                     val recovery = newRecovery()
-                    val coordinator = ExecutionCoordinator(registry(), factory, backgroundScope, log, recovery, observers = RunObservers().apply { register(object : RunObserver {
+                    val coordinator = ExternalFixture(registry(), factory, backgroundScope, log, recovery, observers = RunObservers().apply { register(object : RunObserver {
                         override suspend fun started(agent: AgentId, session: SessionId, kind: Runs.Kind) {
                             started.complete(Unit)
                             continueSend.await()
@@ -351,7 +352,7 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                     var restored = 0
                     val report = SessionEntry.ToolReport(ToolNames.AGENTS_SPAWN, null, "completion")
                     val sending = launch {
-                        coordinator.send(SendParams(agent, id, report.content, submissionId = "wake"), report, onStopped = { restored++ })
+                        assertFailsWith<Runs.StoppedBeforeStart> { coordinator.send(SendParams(agent, id, report.content, submissionId = "wake"), report, onStopped = { restored++ }) }
                     }
                     started.await()
                     val stopping = launch(start = CoroutineStart.UNDISPATCHED) { coordinator.stop(id) }
@@ -363,21 +364,19 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                     assertTrue(prompts.isEmpty())
                     assertTrue(recovery.load().single().submissions.isEmpty())
                     coordinator.send(SendParams(agent, id, "next turn"))
+                    runCurrent()
                     assertEquals(listOf("next turn"), prompts)
                 }
             }
         }
 
-        test("a delayed Stop retry finishes before the next turn is admitted", testConfig = TestConfig.testScope(true)) {
+        test("a Stop cancels the harness once and the next turn waits for the stopped run's end", testConfig = TestConfig.testScope(true)) {
             with(it) {
                 with(it.testScope) {
                     val agent = AgentId("a")
                     val log = SessionLog(TestHome(fixedSources()).store, clock = testClock)
-                    val accept = CompletableDeferred<Unit>()
-                    val cancelling = CompletableDeferred<Unit>()
-                    val continueCancel = CompletableDeferred<Unit>()
                     val prompts = mutableListOf<String>()
-                    val cancelled = mutableListOf<String>()
+                    val runIds = mutableListOf<RunId>()
                     var cancellations = 0
                     lateinit var state: ExecutionState
                     val factory = object : ExecutionFactory {
@@ -388,39 +387,31 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                                 override val capabilities = ExecutionCapabilities(cancel = true)
                                 override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance {
                                     prompts += input.text
-                                    if (input.text == "first") accept.await()
+                                    runIds += requireNotNull(input.runId)
                                     return ExecutionAcceptance()
                                 }
-                                override suspend fun cancel() {
-                                    if (++cancellations == 1) return
-                                    cancelling.complete(Unit)
-                                    continueCancel.await()
-                                    cancelled += prompts.last()
-                                }
+                                override suspend fun cancel() { cancellations++ }
                                 override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
                             }
                         }
                     }
-                    val coordinator = ExecutionCoordinator(registry(), factory, backgroundScope, log, newRecovery())
+                    val coordinator = ExternalFixture(registry(), factory, backgroundScope, log, newRecovery())
                     val id = coordinator.create(agent).id
                     coordinator.send(SendParams(agent, id, "first"))
+                    runCurrent()
                     coordinator.stop(id)
+                    runCurrent()
                     assertEquals(1, cancellations)
-                    accept.complete(Unit)
-                    cancelling.await()
-                    state.boundSink().publish(AgentEvent.ExecutionPhaseChanged(ExecutionPhase.Idle))
-                    coordinator.join(id)
                     val next = async { coordinator.send(SendParams(agent, id, "next")) }
                     runCurrent()
                     assertFalse(next.isCompleted)
                     assertEquals(listOf("first"), prompts)
-                    continueCancel.complete(Unit)
+                    state.boundSink().publish(AgentEvent.RunFinished(runIds.last(), cancelled = true))
                     next.await()
-                    assertEquals(listOf("first"), cancelled)
                     assertEquals(listOf("first", "next"), prompts)
-                    assertEquals(2, cancellations)
+                    assertEquals(1, cancellations)
                     assertTrue(coordinator.isActive(id))
-                    state.boundSink().publish(AgentEvent.ExecutionPhaseChanged(ExecutionPhase.Idle))
+                    state.boundSink().publish(AgentEvent.RunFinished(runIds.last()))
                     coordinator.join(id)
                 }
             }
@@ -447,7 +438,7 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                             }
                         }
                     }
-                    val coordinator = ExecutionCoordinator(registry, factory, backgroundScope, log, recovery)
+                    val coordinator = ExternalFixture(registry, factory, backgroundScope, log, recovery)
                     val id = coordinator.create(AgentId("a")).id
                     assertFailsWith<IllegalArgumentException> {
                         coordinator.send(SendParams(AgentId("a"), id, "steer", delivery = SendDelivery.Steer))
@@ -487,7 +478,7 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                     val reply = SessionEntry.AssistantMessage("complete", "m")
                     storage.save(ExecutionRecovery(AgentId("a"), complete, config, registration, "one", checkpoint = listOf(reply)))
                     storage.save(ExecutionRecovery(AgentId("a"), incomplete, config, registration, "two", draft = listOf(SessionEntry.AssistantMessage("partial", "draft"))))
-                    val coordinator = ExecutionCoordinator(registry, null, backgroundScope, log, storage)
+                    val coordinator = ExternalFixture(registry, null, backgroundScope, log, storage)
                     coordinator.reload()
                     repeat(2) { coordinator.recover() }
                     assertEquals(listOf(reply), log.entries(AgentId("a"), complete).filterIsInstance<SessionEntry.AssistantMessage>().map { it.copy(writtenAt = null) })
@@ -523,13 +514,13 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                     }
                     val agent = AgentId("a")
                     val registry = registry()
-                    val coordinator = ExecutionCoordinator(registry, factory, scope, log, storage)
+                    val coordinator = ExternalFixture(registry, factory, scope, log, storage)
                     assertFailsWith<IllegalStateException> { coordinator.send(SendParams(agent, null, "Go", submissionId = "sent")) }
                     val id = storage.load().single().sessionId
                     assertTrue(log.entries(agent, id).none { it is SessionEntry.RunStarted || it is SessionEntry.UserMessage })
                     val batch = storage.load().single().admission
                     assertEquals(listOf("RunStarted", "UserMessage"), batch.map { it::class.simpleName })
-                    val restarted = ExecutionCoordinator(registry, null, scope, log, storage)
+                    val restarted = ExternalFixture(registry, null, scope, log, storage)
                     restarted.reload()
                     repeat(2) { restarted.recover() }
                     val entries = log.entries(agent, id)
@@ -558,7 +549,7 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                     log.appendAll(agent, logged, batch)
                     storage.save(ExecutionRecovery(agent, legacy, config, registration, "one", inputCheckpoint = SessionEntry.UserMessage("Old", submissionId = "old")))
                     storage.save(ExecutionRecovery(agent, logged, config, registration, "two", admission = batch))
-                    val coordinator = ExecutionCoordinator(registry, null, backgroundScope, log, storage)
+                    val coordinator = ExternalFixture(registry, null, backgroundScope, log, storage)
                     coordinator.reload()
                     repeat(2) { coordinator.recover() }
                     assertEquals(listOf("old"), log.entries(agent, legacy).filterIsInstance<SessionEntry.UserMessage>().map { it.submissionId })
@@ -569,7 +560,7 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
             }
         }
 
-        test("late old prompt failure cannot revoke replacement and stop does not wait for acceptance", testConfig = TestConfig.testScope(true)) {
+        test("a Stop does not wait for the prompt to be accepted, and a replacement generation outlives the old one's loss", testConfig = TestConfig.testScope(true)) {
             with(it) {
                 with(it.testScope) {
                     val registry = registry()
@@ -584,7 +575,7 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                             state.reference("source")
                             return object : ExecutionSession {
                                 override val capabilities = ExecutionCapabilities(resume = true, cancel = true)
-                                override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance = withContext(NonCancellable) {
+                                override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance {
                                     promptStarted = true
                                     oldFailure.await(); error("Late old prompt failure")
                                 }
@@ -593,10 +584,12 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                             }
                         }
                     }
-                    val coordinator = ExecutionCoordinator(registry, factory, backgroundScope, SessionLog(TestHome(fixedSources()).store, clock = testClock), newRecovery())
+                    val coordinator = ExternalFixture(registry, factory, backgroundScope, SessionLog(TestHome(fixedSources()).store, clock = testClock), newRecovery())
                     val id = coordinator.create(AgentId("a")).id
                     coordinator.send(SendParams(AgentId("a"), id, "hello", submissionId = "one"))
+                    runCurrent()
                     coordinator.stop(id)
+                    runCurrent()
                     assertEquals(1, cancellations)
                     assertFalse(oldFailure.isCompleted)
                     states.first().lost()
@@ -631,7 +624,7 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                             }
                     }
                     val recovery = newRecovery()
-                    val coordinator = ExecutionCoordinator(registry(), factory, backgroundScope, log, recovery)
+                    val coordinator = ExternalFixture(registry(), factory, backgroundScope, log, recovery)
                     val id = coordinator.create(agent).id
                     var restored = false
                     val report = SessionEntry.ToolReport(ToolNames.AGENTS_SPAWN, null, "completion")
@@ -646,12 +639,13 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
             }
         }
 
-        test("stop cancels untracked harness work and delete settles an unconfirmed turn", testConfig = TestConfig.testScope(true)) {
+        test("a Stop cancels the harness's run, and delete settles an unconfirmed turn", testConfig = TestConfig.testScope(true)) {
             with(it) {
                 with(it.testScope) {
                     val agent = AgentId("a")
                     val log = SessionLog(TestHome(fixedSources()).store, clock = testClock)
                     lateinit var sink: ExecutionSink
+                    val runIds = mutableListOf<RunId>()
                     var cancellations = 0
                     val factory = object : ExecutionFactory {
                         override fun gates(config: HarnessConnection, mode: String?) = HarnessGates(HarnessToolCategory.entries.associateWith { HarnessGate.Disabled })
@@ -659,38 +653,40 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                             sink = state.boundSink()
                             return object : ExecutionSession {
                                 override val capabilities = ExecutionCapabilities(cancel = true)
-                                override suspend fun prompt(input: ExecutionInput) = ExecutionAcceptance()
+                                override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance { runIds += requireNotNull(input.runId); return ExecutionAcceptance() }
                                 override suspend fun cancel() { cancellations++ }
                                 override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
                             }
                         }
                     }
                     val finished = mutableListOf<Pair<Boolean, String?>>()
-                    val coordinator = ExecutionCoordinator(registry(), factory, backgroundScope, log, newRecovery(), observers = RunObservers().apply { register(object : RunObserver {
+                    val coordinator = ExternalFixture(registry(), factory, backgroundScope, log, newRecovery(), observers = RunObservers().apply { register(object : RunObserver {
                         override suspend fun ended(agent: AgentId, session: SessionId, cancelled: Boolean, error: String?) { finished += cancelled to error }
                     }) })
                     val id = coordinator.create(agent).id
+                    coordinator.send(SendParams(agent, id, "go"))
+                    runCurrent()
                     coordinator.stop(id)
+                    runCurrent()
                     assertEquals(1, cancellations)
-
-                    sink.publish(AgentEvent.ExecutionPhaseChanged(ExecutionPhase.Running))
-                    coordinator.stop(id)
-                    assertEquals(2, cancellations)
-                    sink.publish(AgentEvent.ExecutionPhaseChanged(ExecutionPhase.Idle))
+                    sink.publish(AgentEvent.RunFinished(runIds.last(), cancelled = true))
                     withTimeout(1_000) { coordinator.join(id) }
                     assertEquals(true to null, finished.single())
 
                     coordinator.send(SendParams(agent, id, "unconfirmed"))
+                    runCurrent()
                     coordinator.stop(id)
+                    runCurrent()
                     withTimeout(1_000) { coordinator.delete(agent, id) }
                     assertFalse(coordinator.owns(id))
+                    assertEquals(2, finished.size)
                     assertEquals(true to "Harness connection lost", finished.last())
                     assertFailsWith<IllegalStateException> { sink.commit(listOf(SessionEntry.AssistantMessage("late"))) }
                 }
             }
         }
 
-        test("a Stop that reaches the harness before its prompt does is repeated once the prompt is accepted", testConfig = TestConfig.testScope(true)) {
+        test("a Stop while the prompt is unaccepted cancels it and the harness once", testConfig = TestConfig.testScope(true)) {
             with(it) {
                 with(it.testScope) {
                     val gate = CompletableDeferred<Unit>()
@@ -706,14 +702,135 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                                 override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
                             }
                     }
-                    val coordinator = ExecutionCoordinator(registry(), factory, backgroundScope, SessionLog(TestHome(fixedSources()).store, clock = testClock), newRecovery())
+                    val coordinator = ExternalFixture(registry(), factory, backgroundScope, SessionLog(TestHome(fixedSources()).store, clock = testClock), newRecovery())
                     val id = coordinator.create(AgentId("a")).id
                     coordinator.send(SendParams(AgentId("a"), id, "slow"))
+                    runCurrent()
                     coordinator.stop(id)
-                    assertEquals(listOf(false), cancels)
+                    withTimeout(30_000) { coordinator.join(id) }
+                    assertEquals(listOf(false, false), cancels)
+                    assertFalse(received)
+                    assertFalse(coordinator.isActive(id))
+                }
+            }
+        }
+
+        test("a replaced generation's events and writes are dropped", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    val agent = AgentId("a")
+                    val log = SessionLog(TestHome(fixedSources()).store, clock = testClock)
+                    val bindings = mutableListOf<SessionBinding>()
+                    val factory = object : ExecutionFactory {
+                        override fun gates(config: HarnessConnection, mode: String?) = HarnessGates(HarnessToolCategory.entries.associateWith { HarnessGate.Disabled })
+                        override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession = error("Legacy open")
+                        override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession {
+                            bindings += binding
+                            binding.state.reference("source")
+                            return object : ExecutionSession {
+                                override val capabilities = ExecutionCapabilities(resume = true, cancel = true)
+                                override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance = error("Legacy prompt")
+                                override suspend fun submit(input: ExecutionInput, steering: SteeringSource): ExecutionAcceptance {
+                                    binding.events.emit(HarnessEvent.TurnTerminal(requireNotNull(input.runId), RunEndOutcome.Completed))
+                                    return ExecutionAcceptance()
+                                }
+                                override suspend fun cancel() {}
+                                override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
+                            }
+                        }
+                    }
+                    val coordinator = ExternalFixture(registry(), factory, backgroundScope, log, newRecovery())
+                    val id = coordinator.create(agent).id
+                    val run = coordinator.send(SendParams(agent, id, "go")).runId
+                    runCurrent()
+                    coordinator.join(id)
+                    coordinator.discard(id)
+                    assertNull(either { coordinator.resume(id) }.leftOrNull())
+                    assertEquals(2, bindings.size)
+                    assertFailsWith<IllegalStateException> { bindings[0].store.append(run, listOf(SessionEntry.AssistantMessage("late", "m"))) }
+                    bindings[0].events.emit(HarnessEvent.Commit(null, listOf(SessionEntry.AssistantMessage("late", "m")), written = false))
+                    assertTrue(log.entries(agent, id).none { it is SessionEntry.AssistantMessage })
+                    assertEquals(1, log.entries(agent, id).filterIsInstance<SessionEntry.RunEnded>().size)
+                }
+            }
+        }
+
+        test("an admitted turn silent for longer than the harness idle limit is still running and ends normally", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    val agent = AgentId("a")
+                    val log = SessionLog(TestHome(fixedSources()).store, clock = testClock)
+                    lateinit var state: ExecutionState
+                    val runIds = mutableListOf<RunId>()
+                    val factory = object : ExecutionFactory {
+                        override fun gates(config: HarnessConnection, mode: String?) = HarnessGates(HarnessToolCategory.entries.associateWith { HarnessGate.Disabled })
+                        override suspend fun open(config: HarnessConnection, registration: AgentRegistration, execution: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession {
+                            state = execution
+                            return object : ExecutionSession {
+                                override val capabilities = ExecutionCapabilities(cancel = true)
+                                override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance { runIds += requireNotNull(input.runId); return ExecutionAcceptance() }
+                                override suspend fun cancel() {}
+                                override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
+                            }
+                        }
+                    }
+                    val coordinator = ExternalFixture(registry(), factory, backgroundScope, log, newRecovery())
+                    val id = coordinator.create(agent).id
+                    coordinator.send(SendParams(agent, id, "build"))
+                    runCurrent()
+                    advanceTimeBy(15 * 60 * 1000L)
+                    runCurrent()
+                    assertTrue(coordinator.isActive(id))
+                    assertTrue(log.entries(agent, id).none { it is SessionEntry.RunEnded })
+                    state.boundSink().publish(AgentEvent.RunFinished(runIds.single()))
+                    coordinator.join(id)
+                    assertEquals(RunEndOutcome.Completed, log.entries(agent, id).filterIsInstance<SessionEntry.RunEnded>().single().outcome)
+                }
+            }
+        }
+
+        test("a Stop that reaches the harness before its prompt does still reaches it once the prompt is accepted", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    val agent = AgentId("a")
+                    val log = SessionLog(TestHome(fixedSources()).store, clock = testClock)
+                    val gate = CompletableDeferred<Unit>()
+                    var received = false
+                    val cancels = mutableListOf<Boolean>()
+                    lateinit var state: ExecutionState
+                    val runIds = mutableListOf<RunId>()
+                    val factory = object : ExecutionFactory {
+                        override fun gates(config: HarnessConnection, mode: String?) = HarnessGates(HarnessToolCategory.entries.associateWith { HarnessGate.Disabled })
+                        override suspend fun open(config: HarnessConnection, registration: AgentRegistration, execution: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession {
+                            state = execution
+                            return object : ExecutionSession {
+                                override val capabilities = ExecutionCapabilities(cancel = true)
+                                override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance {
+                                    runIds += requireNotNull(input.runId)
+                                    withContext(NonCancellable) { gate.await() }
+                                    received = true
+                                    return ExecutionAcceptance()
+                                }
+                                override suspend fun cancel() {
+                                    cancels += received
+                                    if (received) state.boundSink().publish(AgentEvent.RunFinished(runIds.last(), cancelled = true))
+                                }
+                                override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
+                            }
+                        }
+                    }
+                    val coordinator = ExternalFixture(registry(), factory, backgroundScope, log, newRecovery())
+                    val id = coordinator.create(agent).id
+                    coordinator.send(SendParams(agent, id, "slow"))
+                    runCurrent()
+                    coordinator.stop(id)
+                    runCurrent()
                     gate.complete(Unit)
                     runCurrent()
-                    assertEquals(listOf(false, true), cancels)
+                    withTimeout(30_000) { coordinator.join(id) }
+                    assertEquals(true, cancels.last())
+                    assertEquals(RunEndOutcome.Cancelled, log.entries(agent, id).filterIsInstance<SessionEntry.RunEnded>().single().outcome)
+                    assertFalse(coordinator.isActive(id))
                 }
             }
         }

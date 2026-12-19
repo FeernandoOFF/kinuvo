@@ -6,13 +6,13 @@ import arrow.core.raise.context.raise
 
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.execution.ExecutionConnection
-import kinuvo.server.execution.ExecutionCoordinator
+import kinuvo.server.execution.ExecutionBindings
 import kinuvo.server.execution.serverToolAgent
 import kinuvo.protocol.session.*
 import kinuvo.protocol.execution.HarnessOptionCategory
 
 /** Changes to a Session's settings and details, for Sessions that exist. */
-class SessionService internal constructor(private val harness: AgentRuntime, private val admin: Admin, private val external: ExecutionCoordinator) {
+class SessionService internal constructor(private val harness: AgentRuntime, private val admin: Admin, private val external: ExecutionBindings) {
     context(_: Raise<SessionError>)
     suspend fun requireSession(agentId: AgentId, sessionId: SessionId) {
         if (harness.store.entries(agentId, sessionId).isEmpty()) raise(SessionError.NotFound(sessionId))
@@ -20,7 +20,7 @@ class SessionService internal constructor(private val harness: AgentRuntime, pri
 
     context(_: Raise<AgentError>, _: Raise<SessionError>)
     suspend fun configure(p: ConfigureSessionParams): SessionInfo {
-        if (external.owns(p.sessionId)) {
+        if (external.isBound(p.sessionId)) {
             external.session(p.agentId, p.sessionId)
             val saved = external.record(p.sessionId)
             require(saved.connection.connection is ExecutionConnection.Acp) { "Session settings belong to the remote Server" }
@@ -58,7 +58,7 @@ class SessionService internal constructor(private val harness: AgentRuntime, pri
             }
             val chosen = saved.harnessOptions[p.connectionId].orEmpty() + (p.optionId to p.value)
             val next = external.clampModes(agent, saved.copy(harnessOptions = saved.harnessOptions + (p.connectionId to chosen)), p.sessionId)
-            if (external.owns(p.sessionId) && external.record(p.sessionId).connection.id == p.connectionId)
+            if (external.isBound(p.sessionId) && external.record(p.sessionId).connection.id == p.connectionId)
                 external.setOption(p.sessionId, p.optionId, p.value)
             next
         }

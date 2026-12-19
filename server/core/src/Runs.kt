@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.joinAll
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 
 /** How many runs are going and how many events they've produced, e.g. for a host keeping them alive in the background. */
 data class RunActivity(val runs: Int = 0, val steps: Long = 0)
@@ -42,6 +43,10 @@ class Runs(
     internal val harnessIdle: Duration = 10.minutes,
     /** The Session's atomic Remote checkpoint for [Agent]'s harness, when the host has one. */
     internal val remote: (Agent, SessionId) -> RemotePort? = { _, _ -> null },
+    /** How long a stopped or replaced external run waits for its harness to report an end before it is cut off. */
+    internal val drainTimeout: Duration = 10.seconds,
+    /** How long deleting a Session waits for its Stop before discarding the connection anyway. */
+    internal val deleteStopTimeout: Duration = 1.seconds,
 ) {
     class Run(val id: RunId, val job: Job)
     class Busy : IllegalStateException("A run is already active in this session")

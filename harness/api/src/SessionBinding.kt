@@ -1,5 +1,6 @@
 package kinuvo.harness
 
+import kinuvo.protocol.execution.ExecutionSnapshot
 import kinuvo.protocol.execution.PolicyCeiling
 import kinuvo.protocol.execution.ExecutionPhase
 import kinuvo.protocol.session.AgentEvent
@@ -112,8 +113,10 @@ class SessionBinding private constructor(
     }
 
     companion object {
-        fun of(sessionId: SessionId, sink: ExecutionSink, events: HarnessSink, store: RunStore, scope: CoroutineScope, generation: String = Uuid.random().toString(), policyCeiling: suspend () -> PolicyCeiling = { error("Remote needs the originating Policy constraints") }): SessionBinding {
-            val state = ExecutionState(sessionId, generation = generation, sink = sink, store = store, policyCeiling = policyCeiling)
+        /** [initial] is the harness session the Session was last bound to, and [changed] is told of every change to the state, e.g. to save it. */
+        fun of(sessionId: SessionId, sink: ExecutionSink, events: HarnessSink, store: RunStore, scope: CoroutineScope, generation: String = Uuid.random().toString(), policyCeiling: suspend () -> PolicyCeiling = { error("Remote needs the originating Policy constraints") },
+            initial: ExecutionSnapshot = ExecutionSnapshot(sessionId), changed: suspend (ExecutionSnapshot) -> Unit = {}): SessionBinding {
+            val state = ExecutionState(sessionId, changed, initial, generation = generation, sink = sink, store = store, policyCeiling = policyCeiling)
             return SessionBinding(state, ExecutionBroker(state), events, store, scope, TurnTerminals(events))
         }
     }

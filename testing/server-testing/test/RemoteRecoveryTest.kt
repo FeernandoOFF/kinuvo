@@ -65,13 +65,14 @@ private class RecoveringSource : Remote, Remote.Connection {
 }
 
 val RemoteRecoveryTest by testSuite(testConfig = TestConfig.testScope(true)) {
-    for (mode in listOf("crash", "loss", "receipt", "receipt-unconfirmed", "close", "resume-close", "receipt-close", "continuation-close", "crash-close", "rollback-close")) {
+    for (mode in listOf("crash", "loss", "loss-resume", "receipt", "receipt-unconfirmed", "close", "resume-close", "receipt-close", "continuation-close", "crash-close", "rollback-close")) {
         val beforeReceipt = mode.startsWith("receipt")
         val unconfirmed = mode == "receipt-unconfirmed"
         val closing = mode.endsWith("close")
         test(when (mode) {
             "receipt" -> "output committed before receipt leaves no interrupted draft after restart"
             "receipt-unconfirmed" -> "output ended before receipt without confirmation leaves one unconfirmed Notice after restart"
+            "loss-resume" -> "a resume in the same process after a Remote run was lost applies the source's terminal once"
             "close" -> "explicitly closing a pending Remote run seals its output and terminal"
             "resume-close" -> "loss then resume and fresh text survive immediate close and restart once"
             "receipt-close" -> "receipt release then immediate close preserves streamed text after restart once"
@@ -115,7 +116,7 @@ val RemoteRecoveryTest by testSuite(testConfig = TestConfig.testScope(true)) {
                         register(AgentRegistration(agent, "Agent", "remote", remoteAgentId = "source-agent"))
                     }
                     val source = RecoveringSource().apply { if (beforeReceipt) sendGate = CompletableDeferred() }
-                    val first = ExecutionCoordinator(registry, RemoteExecutionFactory(source).withToolFreeFixture(), scope, log, recovery)
+                    val first = ExternalFixture(registry, RemoteExecutionFactory(source).withToolFreeFixture(), scope, log, recovery)
                     val sent = first.send(SendParams(agent, null, "hello", submissionId = "admission"))
                     source.snapshot(); runCurrent()
                     val beforeOutput = saves
@@ -179,7 +180,7 @@ val RemoteRecoveryTest by testSuite(testConfig = TestConfig.testScope(true)) {
                             history += SessionChange.Entry(history.size, SessionEntry.RunEnded("remote", RunEndOutcome.Completed), "remote")
                             receiptAvailable = true
                         }
-                        val restarted = ExecutionCoordinator(registry, RemoteExecutionFactory(replacement).withToolFreeFixture(), backgroundScope, log, recovery)
+                        val restarted = ExternalFixture(registry, RemoteExecutionFactory(replacement).withToolFreeFixture(), backgroundScope, log, recovery)
                         restarted.reload()
                         repeat(2) { restarted.recover() }
                         assertEquals(SessionError.CannotResume, either { restarted.resume(sent.sessionId) }.leftOrNull())
@@ -190,7 +191,7 @@ val RemoteRecoveryTest by testSuite(testConfig = TestConfig.testScope(true)) {
                         assertEquals(1, log.entries(agent, sent.sessionId).filterIsInstance<SessionEntry.RunEnded>().size)
                         return@with
                     }
-                    if (mode == "loss") {
+                    if (mode == "loss" || mode == "loss-resume") {
                         source.updates.close(); runCurrent()
                         assertTrue(recovery.load().single().remoteCursor!!.lost)
                     }
@@ -205,13 +206,26 @@ val RemoteRecoveryTest by testSuite(testConfig = TestConfig.testScope(true)) {
                     } else {
                         assertTrue(log.entries(agent, sent.sessionId).none { it is SessionEntry.RunEnded })
                     }
+                    if (mode == "loss-resume") {
+                        source.updates = Channel(Channel.UNLIMITED)
+                        assertNull(either { first.resume(sent.sessionId) }.leftOrNull())
+                        source.history += terminal
+                        source.snapshot(); runCurrent()
+                        val entries = log.entries(agent, sent.sessionId)
+                        assertEquals("hello", entries.filterIsInstance<SessionEntry.AssistantMessage>().single().text)
+                        val ended = entries.filterIsInstance<SessionEntry.RunEnded>().single()
+                        assertEquals(sent.runId.value, ended.runId)
+                        assertEquals(RunEndOutcome.Completed, ended.outcome)
+                        assertTrue(first.pendingRemoteRuns(sent.sessionId).isEmpty())
+                        return@with
+                    }
                     scope.cancel(); runCurrent()
                     val replacement = RecoveringSource().apply {
                         history += source.history
                         if (!beforeReceipt) history += terminal
                         receiptAvailable = true
                     }
-                    val restarted = ExecutionCoordinator(registry, RemoteExecutionFactory(replacement).withToolFreeFixture(), backgroundScope, log, recovery)
+                    val restarted = ExternalFixture(registry, RemoteExecutionFactory(replacement).withToolFreeFixture(), backgroundScope, log, recovery)
                     restarted.reload()
                     repeat(2) { restarted.recover() }
                     log.recoverOrphanedToolCalls(restarted::pendingRemoteRuns, restarted::owns)

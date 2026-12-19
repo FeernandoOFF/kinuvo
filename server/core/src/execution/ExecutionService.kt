@@ -33,7 +33,7 @@ class ExecutionService internal constructor(
     private val harness: AgentRuntime,
     private val admin: Admin,
     private val registry: ExecutionRegistry,
-    private val external: ExecutionCoordinator,
+    private val external: ExecutionBindings,
     private val dispatch: AgentExecution,
     private val management: Mutex,
     private val factory: ExecutionFactory,
@@ -99,7 +99,7 @@ class ExecutionService internal constructor(
     suspend fun snapshot(id: String): ExecutionSnapshot = mapped { dispatch.snapshot(SessionId(id)) }
 
     context(_: Raise<ExecutionError>)
-    private suspend fun ownedSession(id: String) = SessionId(id).also { if (!external.owns(it)) raise(ExecutionError.NotFound("Unknown Session")) }
+    private suspend fun ownedSession(id: String) = SessionId(id).also { if (!external.isBound(it)) raise(ExecutionError.NotFound("Unknown Session")) }
 
     /** Another family's failure, such as a Session or Agent that isn't there, keeps its code and message. */
     context(_: Raise<ExecutionError>)
@@ -143,7 +143,7 @@ class ExecutionService internal constructor(
     context(_: Raise<SessionError>)
     suspend fun respond(answer: RespondParams, management: Boolean, deviceId: String? = null): Boolean {
         if (!management) {
-            val pending = if (external.owns(answer.sessionId)) external.snapshot(answer.sessionId).pending else harness.log.pending(answer.sessionId)
+            val pending = harness.log.pending(answer.sessionId)
             val approving = answer.answer is InteractionAnswer.Approval ||
                 pending.any { p -> p.id == answer.requestId && (p is PendingInteraction.Approval || p is PendingInteraction.HarnessApproval) }
             if (approving) raise(SessionError.ManagementRequired)

@@ -44,7 +44,7 @@ val PolicyAdmissionLifecycleTest by testSuite(testConfig = TestConfig.testScope(
                     }
                 }
             }
-            val coordinator = ExecutionCoordinator(registry, factory, backgroundScope, log, RoomExecutionRecoveryStore(inMemoryDatabase(Path("unused"))),
+            val coordinator = ExternalFixture(registry, factory, backgroundScope, log, RoomExecutionRecoveryStore(inMemoryDatabase(Path("unused"))),
                 policyAdmission = { _, _, declaration -> Policy(home.agent, home.trustRules).admission(declaration) })
             val session = coordinator.create(home.agent.id)
             gates = HarnessGates.Unproven

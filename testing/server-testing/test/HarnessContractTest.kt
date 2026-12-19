@@ -202,7 +202,7 @@ private sealed class Subject(
         )
     }
 
-    /** A real AcpExecutionFactory and AcpSession driving [acpScript] through the ExecutionCoordinator. */
+    /** A real AcpExecutionFactory and AcpSession driving [acpScript] through the Server. */
     data object AcpScript : Subject("acp-script", AgentId("acp"), "acp-script", queue = true, steer = false, wake = false, separateProcess = true, authority = InteractionAuthority.Harness) {
         val python by lazy { AcpExecutionFactory(Sources.system(), policy = HarnessPolicy.Ask).locate("python3") != null }
 

@@ -59,10 +59,16 @@ class McpExecutionFactory(
 
     override suspend fun probe(config: HarnessConnection) = delegate.probe(config)
 
-    override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession {
+    override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession =
+        decorated(registration, state, scope) { delegate.open(config, registration, state, broker, scope) }
+
+    override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession =
+        decorated(registration, binding.state, binding.scope) { delegate.open(config, registration, binding) }
+
+    private suspend fun decorated(registration: AgentRegistration, state: ExecutionState, scope: CoroutineScope, open: suspend () -> ExecutionSession): ExecutionSession {
         val lease = Lease()
         leases[state.sessionId] = lease
-        val session = try { delegate.open(config, registration, state, broker, scope) }
+        val session = try { open() }
         catch (e: Throwable) { leases.remove(state.sessionId, lease); lease.close(); throw e }
         if (!session.acceptsMcp) { leases.remove(state.sessionId, lease); return session }
 

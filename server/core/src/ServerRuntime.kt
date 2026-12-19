@@ -155,7 +155,6 @@ class ServerRuntime(
     private suspend fun stopWaiting() {
         val waiting = runs.sessions().filter { harness.log.status(it) == SessionStatus.Waiting && !connecting(it) }
         waiting.forEach(runs::stop)
-        executions.catalog().agents.flatMap { harness.store.sessions(it.id) }.filter { harness.log.status(it.id) == SessionStatus.Waiting && !connecting(it.id) }.forEach { external.stop(it.id) }
         waiting.forEach { runs.join(it) }
     }
 

@@ -40,10 +40,17 @@ internal suspend fun openRemoteView(
         val lock = Mutex()
         var lostReported = false
         val sink = state.boundSink()
+        val cancelParams = SessionParams(agent, session)
+        // A cancel that reached the source before it had the prompt did nothing; it goes again once the source shows the prompt.
+        val early = object { @Volatile var cancel = false }
 
         suspend fun apply(transition: RemoteTransition) {
             store.commitRemote(transition.commits, transition.cursor)
             cursor = transition.cursor
+            if (early.cancel && cursor.submissions.any { (id, it) -> !it.terminal && (it.receipt != null || cursor.runs.values.any { run -> run.submissionId == id }) }) {
+                early.cancel = false
+                scope.launch { runCatching { source.cancel(cancelParams) } }
+            }
             for (event in transition.events.filterIsInstance<HarnessEvent.Output>()) {
                 when (val output = event.event) {
                     is AgentEvent.InteractionRequested -> state.request(output.interaction)
@@ -155,7 +162,10 @@ internal suspend fun openRemoteView(
                 return ExecutionAcceptance()
             }
             override suspend fun submit(input: ExecutionInput, steering: SteeringSource) = prompt(input)
-            override suspend fun cancel() { source.cancel(SessionParams(agent, session)) }
+            override suspend fun cancel() {
+                if (cursor.submissions.values.any { !it.terminal && it.receipt == null }) early.cancel = true
+                source.cancel(cancelParams)
+            }
             override suspend fun respond(requestId: InteractionId, answer: InteractionAnswer): Boolean {
                 return source.answer(RemoteAnswerParams(agent, RespondParams(session, requestId, answer)))
             }
