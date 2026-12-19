@@ -24,6 +24,7 @@ import kinuvo.harness.RunStore
 import kinuvo.harness.SessionStorage
 import kinuvo.harness.SessionBinding
 import kinuvo.harness.SteeringSource
+import kinuvo.harness.ReflectionTurn
 import kinuvo.harness.RunKind
 import kinuvo.protocol.session.AgentEvent
 import kinuvo.protocol.execution.AgentRegistration
@@ -66,6 +67,11 @@ class NativeExecutionFactory(
     override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession =
         NativeExecutionSession(this, host, registration.id, binding.state, binding.events, binding.store)
 
+    override suspend fun reflect(agentId: AgentId, sessionId: SessionId, turn: ReflectionTurn) {
+        val reflection = host.reflection(agentId, sessionId)
+        runReflection(turn, reflection.model, sessionId, tracing(reflection.traces), host.sources)
+    }
+
     override fun runner(run: NativeRun): AgentRunner {
         val model = model(run.model)
         val client = if (modelFactory != null) model.modelClient() else KoogModelClient(model, source(run.model)::models)
@@ -104,7 +110,6 @@ private class NativeExecutionSession(private val factory: NativeExecutionFactory
 
     override suspend fun submit(input: ExecutionInput, steering: SteeringSource): ExecutionAcceptance {
         if (lane == null) return super.submit(input, steering)
-        require(input.kind !is RunKind.Reflection) { "A Reflection doesn't run under a runner; see ADR 0049, 5b-4" }
         return execute(input.copy(steering = { input.steering() + steering.drain() }))
     }
 
@@ -194,11 +199,7 @@ private class NativeExecutionSession(private val factory: NativeExecutionFactory
 
     private suspend fun run(input: ExecutionInput) {
         val sessionId = state.sessionId
-        when (val kind = input.kind) {
-            is RunKind.Reflection -> {
-                val reflection = host.reflection(agentId, sessionId)
-                runReflection(kind.turn, reflection.model, sessionId, factory.tracing(reflection.traces), host.sources)
-            }
+        when (input.kind) {
             is RunKind.Chat, is RunKind.Routine -> {
                 val sink = state.boundSink()
                 val runId = input.runId ?: RunId(host.sources.ids.next())

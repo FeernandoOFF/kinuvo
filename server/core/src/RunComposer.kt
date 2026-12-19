@@ -147,7 +147,6 @@ class RunComposer internal constructor(
         return when (val kind = input.kind) {
             is RunKind.Chat -> compose(agent, sessionId, taskId = kind.taskId, catalogs = kind.catalogs ?: uiCatalogs.forRun(), reports = kind.reports, discovery = kind.discovery && kind.report == null)
             is RunKind.Routine -> compose(agent, sessionId, routine = kind.turn)
-            is RunKind.Reflection -> error("A Reflection has no chat run")
         }
     }
 

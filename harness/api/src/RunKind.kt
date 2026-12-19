@@ -23,9 +23,6 @@ sealed interface RunKind {
 
     /** An unattended Routine run; the prompt's text is the Routine's own. */
     class Routine(val turn: RoutineTurn) : RunKind
-
-    /** Reflection on a finished conversation; the Server stages each stage's tools and keeps its result. */
-    class Reflection(val turn: ReflectionTurn) : RunKind
 }
 
 /** One unattended run of a Routine as the Server sees it: what it knows going in, and how the Agent's report reaches the user. */

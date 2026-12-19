@@ -121,7 +121,7 @@ val NativeExecutionPathTest by testSuite(testConfig = TestConfig.testScope(false
             }
         }
 
-        test("a reflection starts as a reflection kind and saves memory") {
+        test("a reflection runs through the harness's reflect entry and saves memory") {
             with(it) {
                 val server = TestServer.start(
                     script = {
@@ -138,7 +138,8 @@ val NativeExecutionPathTest by testSuite(testConfig = TestConfig.testScope(false
                     assertEquals(null, result.error)
                     assertEquals(1, result.memory)
                     assertTrue("Clear the cache after changing the SDK" in server.harness.docs.read(AgentId("work"), AgentDoc.Memory))
-                    assertIs<RunKind.Reflection>(server.prompts.inputs.single().kind)
+                    assertEquals(listOf(SessionId("s1")), server.prompts.reflections)
+                    assertTrue(server.prompts.inputs.isEmpty())
                     Unit
                 }
             }

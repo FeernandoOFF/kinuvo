@@ -21,6 +21,7 @@ import kinuvo.protocol.session.RunId
 import kinuvo.protocol.session.SessionEntry
 import kinuvo.protocol.session.SessionId
 import kinuvo.server.execution.admitted
+import kinuvo.server.execution.Admission
 import kinuvo.protocol.agent.AgentId
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
@@ -46,7 +47,7 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             val runScope = CoroutineScope(coroutineContext + SupervisorJob(coroutineContext[kotlinx.coroutines.Job]) + CoroutineExceptionHandler { _, e -> failure.complete(e) })
             try {
                 val runs = Runs(SessionLog(fixture.store, clock = testClock), runScope, bindingFactory(bindings) { _, _ -> error("Submit failed") }, fixedSources().ids)
-                val run = runs.start(fixture.agent, session.id, ExecutionInput("hi"))
+                val run = runs.admit(session.id, Admission(fixture.agent, ExecutionInput("hi")))
                 run.job.join()
                 assertEquals("Submit failed", failure.await().message)
                 val entries = fixture.store.entries(fixture.agent.id, session.id)
@@ -76,9 +77,9 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     ExecutionAcceptance()
                 }
                 val runs = Runs(SessionLog(fixture.store, clock = testClock), runScope, factory, fixedSources().ids)
-                val first = runs.start(fixture.agent, session.id, ExecutionInput("one"))
+                val first = runs.admit(session.id, Admission(fixture.agent, ExecutionInput("one")))
                 first.job.join()
-                val second = runs.start(fixture.agent, session.id, ExecutionInput("two"))
+                val second = runs.admit(session.id, Admission(fixture.agent, ExecutionInput("two")))
                 second.job.join()
                 val ended = fixture.store.entries(fixture.agent.id, session.id).filterIsInstance<SessionEntry.RunEnded>()
                 assertEquals(listOf(first.id.value, second.id.value), ended.map { it.runId })
@@ -111,7 +112,7 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 }
                 val runs = Runs(SessionLog(fixture.store, clock = testClock), this, factory, fixedSources().ids)
                 val start = async(start = CoroutineStart.UNDISPATCHED) {
-                    runCatching { runs.start(fixture.agent, session.id, ExecutionInput("start")) }
+                    runCatching { runs.admit(session.id, Admission(fixture.agent, ExecutionInput("start"))) }
                 }
                 val join = async(start = CoroutineStart.UNDISPATCHED) { runs.join(session.id) }
                 assertFalse(join.isCompleted)
@@ -160,9 +161,9 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 })
                 val input = ExecutionInput("start")
                 if (duringSetup) {
-                    assertFailsWith<Runs.StoppedBeforeStart> { runs.start(fixture.agent, session.id, input, onDone = { done += it }) }
+                    assertFailsWith<Runs.StoppedBeforeStart> { runs.admit(session.id, Admission(fixture.agent, input, onDone = { done += it })) }
                 } else {
-                    val run = runs.start(fixture.agent, session.id, input, onDone = { done += it })
+                    val run = runs.admit(session.id, Admission(fixture.agent, input, onDone = { done += it }))
                     runs.stop(session.id)
                     run.job.join()
                 }
@@ -194,7 +195,7 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 }
             }
             val runs = Runs(SessionLog(fixture.store, clock = testClock), this, factory, fixedSources().ids)
-            val run = runs.start(fixture.agent, session.id, ExecutionInput("slow", submissionId = "sent"))
+            val run = runs.admit(session.id, Admission(fixture.agent, ExecutionInput("slow", submissionId = "sent")))
             composing.await()
             runs.stop(session.id)
             run.job.join()
@@ -228,7 +229,7 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             }
             runs = Runs(SessionLog(store, clock = testClock), this, factory, fixedSources().ids)
             val done = mutableListOf<Boolean>()
-            val run = runs.start(agent, session.id, ExecutionInput("hi", submissionId = "sent"), onDone = { done += it })
+            val run = runs.admit(session.id, Admission(agent, ExecutionInput("hi", submissionId = "sent"), onDone = { done += it }))
             run.job.join()
             val entries = store.entries(agent.id, session.id)
             assertEquals(listOf("RunStarted", "UserMessage", "RunEnded"), entries.filter { it is SessionEntry.RunStarted || it is SessionEntry.UserMessage || it is SessionEntry.RunEnded }.map { it::class.simpleName })
@@ -258,7 +259,7 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 }
                 val runs = Runs(SessionLog(fixture.store, clock = testClock), this, factory, fixedSources().ids)
                 val interrupted = mutableListOf<RunId>()
-                val run = runs.start(fixture.agent, session.id, ExecutionInput("hi"), onInterrupted = { interrupted += it })
+                val run = runs.admit(session.id, Admission(fixture.agent, ExecutionInput("hi"), onInterrupted = { interrupted += it }))
                 prompted.await()
                 if (stopAll) runs.stopAll() else runs.stop(session.id)
                 run.job.join()
@@ -297,7 +298,7 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             runs = Runs(SessionLog(store, clock = testClock), this, factory, fixedSources().ids)
             val interrupted = mutableListOf<RunId>()
             val done = mutableListOf<Boolean>()
-            val run = runs.start(agent, session.id, ExecutionInput("hi", submissionId = "sent"), onDone = { done += it }, onInterrupted = { interrupted += it })
+            val run = runs.admit(session.id, Admission(agent, ExecutionInput("hi", submissionId = "sent"), onDone = { done += it }, onInterrupted = { interrupted += it }))
             run.job.join()
             testScheduler.advanceUntilIdle()
             val seen = assertNotNull(stoppedAll)
@@ -332,7 +333,7 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             }
             runs = Runs(SessionLog(store, clock = testClock), scope, factory, fixedSources().ids)
             // Unconfined runs the run's body inside launch, before start hands the handle its job.
-            val run = runs.start(agent, session.id, ExecutionInput("hi"))
+            val run = runs.admit(session.id, Admission(agent, ExecutionInput("hi")))
             run.job.join()
             assertEquals(0, prompts)
             assertEquals(RunEndOutcome.Cancelled, store.entries(agent.id, session.id).filterIsInstance<SessionEntry.RunEnded>().single().outcome)
@@ -349,7 +350,7 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             }
             val runs = Runs(SessionLog(fixture.store, clock = testClock), this, factory, fixedSources().ids)
             val done = mutableListOf<Boolean>()
-            val start = async { runCatching { runs.start(fixture.agent, session.id, ExecutionInput("hi"), onDone = { done += it }) } }
+            val start = async { runCatching { runs.admit(session.id, Admission(fixture.agent, ExecutionInput("hi"), onDone = { done += it })) } }
             opening.await()
             runs.stopAll()
             assertIs<Runs.StoppedBeforeStart>(start.await().exceptionOrNull())
@@ -375,7 +376,7 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             }) }
             val runs = Runs(SessionLog(fixture.store, clock = testClock), this, factory, fixedSources().ids, observers)
             val done = mutableListOf<Boolean>()
-            val start = async { runCatching { runs.start(fixture.agent, session.id, ExecutionInput("hi"), onDone = { done += it }) } }
+            val start = async { runCatching { runs.admit(session.id, Admission(fixture.agent, ExecutionInput("hi"), onDone = { done += it })) } }
             observing.await()
             runs.stopAll()
             assertIs<Runs.StoppedBeforeStart>(start.await().exceptionOrNull())
@@ -396,7 +397,7 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             }
             val runs = Runs(SessionLog(fixture.store, clock = testClock), this, factory, fixedSources().ids)
             val done = mutableListOf<Boolean>()
-            val failure = runCatching { runs.start(fixture.agent, session.id, ExecutionInput("hi"), onDone = { done += it }) }.exceptionOrNull()
+            val failure = runCatching { runs.admit(session.id, Admission(fixture.agent, ExecutionInput("hi"), onDone = { done += it })) }.exceptionOrNull()
             assertIs<kotlinx.coroutines.TimeoutCancellationException>(failure)
             assertTrue(done.isEmpty())
             assertTrue(runs.sessions().isEmpty())
@@ -424,7 +425,7 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 }
             }
             val runs = Runs(SessionLog(store, clock = testClock), this, factory, fixedSources().ids)
-            assertFailsWith<IllegalStateException> { runs.start(agent, session.id, ExecutionInput("hi")) }
+            assertFailsWith<IllegalStateException> { runs.admit(session.id, Admission(agent, ExecutionInput("hi"))) }
             assertEquals(0, closed)
             assertTrue(runs.sessions().isEmpty())
             runs.join(session.id)
@@ -447,10 +448,10 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             val log = SessionLog(fixture.store, clock = testClock)
             val runs = Runs(log, this, factory, fixedSources().ids)
             // Run "a" holds its cleanup here, after clients already saw the Session idle.
-            runs.start(fixture.agent, session.id, ExecutionInput("a"), onDone = { closing.await(); order += "a done" })
+            runs.admit(session.id, Admission(fixture.agent, ExecutionInput("a"), onDone = { closing.await(); order += "a done" }))
             testScheduler.runCurrent()
             assertEquals(SessionStatus.Idle, log.status(session.id))
-            val b = async { runs.start(fixture.agent, session.id, ExecutionInput("b"), reserved = { order += "b reserved" }, onDone = { order += "b done" }) }
+            val b = async { runs.admit(session.id, Admission(fixture.agent, ExecutionInput("b"), reserved = { order += "b reserved" }, onDone = { order += "b done" })) }
             try {
                 testScheduler.runCurrent()
                 assertFalse(b.isCompleted)
@@ -476,9 +477,9 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 }
             }
             val runs = Runs(SessionLog(fixture.store, clock = testClock), this, factory, fixedSources().ids)
-            val a = runs.start(fixture.agent, session.id, ExecutionInput("a"), onDone = { closing.await() })
+            val a = runs.admit(session.id, Admission(fixture.agent, ExecutionInput("a"), onDone = { closing.await() }))
             testScheduler.runCurrent()
-            val b = async { runCatching { runs.start(fixture.agent, session.id, ExecutionInput("b")) } }
+            val b = async { runCatching { runs.admit(session.id, Admission(fixture.agent, ExecutionInput("b"))) } }
             try {
                 testScheduler.advanceTimeBy(31_000)
                 testScheduler.runCurrent()
@@ -505,8 +506,8 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             }
             val observers = RunObservers().apply { register(object : RunObserver { override suspend fun cancelled(session: SessionId) { cancelled += session } }) }
             val runs = Runs(SessionLog(fixture.store, clock = testClock), this, factory, fixedSources().ids, observers)
-            val keptRun = runs.start(fixture.agent, kept.id, ExecutionInput("start"))
-            val stoppedRun = runs.start(fixture.agent, stopped.id, ExecutionInput("start"))
+            val keptRun = runs.admit(kept.id, Admission(fixture.agent, ExecutionInput("start")))
+            val stoppedRun = runs.admit(stopped.id, Admission(fixture.agent, ExecutionInput("start")))
             runs.stopAll(except = setOf(kept.id))
             stoppedRun.job.join()
             assertEquals(listOf(stopped.id), cancelled)

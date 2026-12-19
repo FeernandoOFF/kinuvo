@@ -81,6 +81,9 @@ interface NativeHarnessHost {
 interface NativeHarness : ExecutionFactory, AutoCloseable {
     fun runner(run: NativeRun): AgentRunner
 
+    /** Runs [turn], the Reflection of [sessionId], on its own: it opens no session and shares none with the Session's runs. */
+    suspend fun reflect(agentId: AgentId, sessionId: SessionId, turn: ReflectionTurn)
+
     /** The [ModelClient] of [selection]'s provider and model. */
     fun modelClient(selection: ModelSelection): ModelClient
 

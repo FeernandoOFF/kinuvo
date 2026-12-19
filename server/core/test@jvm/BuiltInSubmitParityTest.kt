@@ -239,20 +239,6 @@ val BuiltInSubmitParityTest by testSuite(testConfig = TestConfig.testScope(false
         }
     }
 
-    test("a Reflection doesn't run under a ported session", testConfig = TestConfig.testScope(true)) {
-        with(testScope) {
-            val run = start(Scenario("normal"), ported = true)
-            run.job.join()
-            val input = ExecutionInput("", kind = RunKind.Reflection(object : ReflectionTurn {
-                override val stages = emptyList<String>()
-                override suspend fun prepare(stage: String): ReflectionStep? = null
-                override fun failed(message: String) {}
-                override fun measured(metrics: kinuvo.protocol.usage.RequestMetrics) {}
-            }))
-            assertFailsWith<IllegalArgumentException> { run.execution.submit(input, SteeringSource.None) }
-        }
-    }
-
     test("a stop while the sink is suspended before recording RunStarted ends the run Cancelled once", testConfig = TestConfig.testScope(true)) {
         with(testScope) {
             val release = CompletableDeferred<Unit>()

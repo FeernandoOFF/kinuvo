@@ -6,6 +6,7 @@ import kinuvo.sources.Sources
 
 import de.infix.testBalloon.framework.core.testSuite
 import kinuvo.server.tasks.createOrThrow
+import kinuvo.server.execution.Admission
 import kinuvo.server.tasks.updateOrThrow
 import kinuvo.server.tasks.getOrThrow
 import de.infix.testBalloon.framework.core.TestConfig
@@ -136,7 +137,7 @@ val TaskDispatcherTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 }
                 val failingRuns = Runs(harness.log, scope, failing, harness.sources.ids)
                 val started = scope.async {
-                    kotlin.runCatching { failingRuns.start(agent, session.id, ExecutionInput("hi")) }
+                    kotlin.runCatching { failingRuns.admit(session.id, Admission(agent, ExecutionInput("hi"))) }
                 }
                 awaitCondition("the run to be counted", 5.seconds) { failingRuns.activity.value.runs == 1 }
                 preparing.complete(Unit)
