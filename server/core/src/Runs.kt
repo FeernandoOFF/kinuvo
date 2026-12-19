@@ -46,6 +46,12 @@ class Runs(
     internal val activityState = MutableStateFlow(RunActivity())
     val activity: StateFlow<RunActivity> get() = activityState
 
+    /** The Server is shutting down, so no run starts. */
+    class ShutDown : IllegalStateException("Runs are shut down")
+
+    /** The Session's runner was evicted while a start waited on it; the start asks for the Session's current runner. */
+    internal class Evicted : IllegalStateException("Runner was evicted")
+
     /** The run was stopped before its input was logged, so nothing ran; its onDone has been called. */
     class StoppedBeforeStart : IllegalStateException("Stopped before it started")
 
@@ -58,12 +64,15 @@ class Runs(
     private val closed = mutableSetOf<AgentId>()
     private var shut = false
 
+    internal val isShut get() = runners.block { shut }
+
     internal fun runner(sessionId: SessionId): SessionRunner = runners.block { it.getOrPut(sessionId) { SessionRunner(sessionId, this) } }
 
-    /** Runs [block], which reserves a Session for [agent], unless [agent] is being deleted. */
-    internal fun <T> admit(agent: AgentId, block: () -> T): T = runners.block {
-        check(!shut) { "Runs are shut down" }
+    /** Runs [block], which reserves [runner]'s Session for [agent], unless [agent] is being deleted or [runner] was evicted. */
+    internal fun <T> admit(runner: SessionRunner, agent: AgentId, block: () -> T): T = runners.block {
+        if (shut) throw ShutDown()
         check(agent !in closed) { "Agent '$agent' is being deleted" }
+        if (it[runner.sessionId] !== runner) throw Evicted()
         block()
     }
 
@@ -112,7 +121,12 @@ class Runs(
         onDone: suspend (stopped: Boolean) -> Unit = {},
         onInterrupted: suspend (RunId) -> Unit = {},
         steering: (suspend () -> List<SessionEntry>)? = null,
-    ): Run = runner(sessionId).start(RunSpec(agent, input, queued, kind, reserved, commit, onEvent, onDone, onInterrupted, steering))
+    ): Run {
+        val spec = RunSpec(agent, input, queued, kind, reserved, commit, onEvent, onDone, onInterrupted, steering)
+        while (true) {
+            try { return runner(sessionId).start(spec) } catch (_: Evicted) { continue }
+        }
+    }
 
     fun stop(sessionId: SessionId) { runners.block { it[sessionId] }?.stop() }
 

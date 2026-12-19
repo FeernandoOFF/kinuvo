@@ -151,7 +151,7 @@ class NativeExecution(
     private fun pump(session: SessionId) = runs.runner(session).pump(delivery)
 
     private val delivery = object : Delivery {
-        override val closing get() = this@NativeExecution.closing
+        override val closing get() = this@NativeExecution.closing || runs.isShut
         override val retry get() = this@NativeExecution.retry
         override suspend fun ready(session: SessionId) = harness.interactions.awaitClear(session)
         override fun closed(session: SessionId) = inbox.closed(session)
@@ -184,7 +184,7 @@ class NativeExecution(
                         return true
                     } catch (e: Exception) {
                         currentCoroutineContext().ensureActive()
-                        if (e is Runs.StoppedBeforeStart || e is CancellationException) restore(null)
+                        if (e is Runs.StoppedBeforeStart || e is Runs.ShutDown || e is CancellationException) restore(null)
                         else failed(e)
                         log.warn(e) { "Sub-agent report could not start in Session $session" }
                     }
@@ -212,6 +212,11 @@ class NativeExecution(
             }
             // Stopped while it was set up: its run's end put it back already.
             catch (_: Runs.StoppedBeforeStart) { return false }
+            // Shutdown came after this step's closing check: nothing ran, so it is delivered again after a restart.
+            catch (_: Runs.ShutDown) {
+                inbox.unclaim(session, id)
+                return false
+            }
             catch (e: Exception) {
                 if (inbox.claims(session).any { it.message.id == id }) {
                     fail(agent, session, id, e.message ?: "Queued message failed")
