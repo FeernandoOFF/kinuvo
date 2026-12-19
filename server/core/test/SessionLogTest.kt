@@ -45,11 +45,32 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import kinuvo.protocol.session.SessionStatus
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 
 val SessionLogTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    test("a write cancelled once the store has committed it still counts its entries") {
+        val fixture = RuntimeFixture()
+        val committed = CompletableDeferred<Unit>()
+        val slow = object : Store by fixture.store {
+            override suspend fun appendAll(agentId: AgentId, sessionId: SessionId, entries: List<SessionEntry>): List<SessionEntry> =
+                fixture.store.appendAll(agentId, sessionId, entries).also { committed.complete(Unit); yield() }
+        }
+        val log = SessionLog(slow, clock = testClock)
+        val agent = fixture.agent.id
+        val id = log.createSession(agent, "").id
+        val updates = mutableListOf<SessionChange>()
+        log.subscribe(agent, id, 1, 3, { updates += it.change; true })
+        val write = async(start = CoroutineStart.UNDISPATCHED) { runCatching { log.appendAll(agent, id, listOf(SessionEntry.UserMessage("kept"))) } }
+        committed.await()
+        write.cancel()
+        write.join()
+        log.append(agent, id, SessionEntry.UserMessage("next"))
+        val total = fixture.store.entryCount(agent, id)
+        assertEquals(listOf(total - 2, total - 1), updates.filterIsInstance<SessionChange.Entry>().map { it.seq })
+    }
     test("range recovers a gap beyond the catch up window at a fixed cutoff") {
         val fixture = RuntimeFixture()
         val log = SessionLog(fixture.store, snapshotEntryBytes = 200, clock = testClock)

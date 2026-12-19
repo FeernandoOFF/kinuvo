@@ -82,7 +82,7 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 second.job.join()
                 val ended = fixture.store.entries(fixture.agent.id, session.id).filterIsInstance<SessionEntry.RunEnded>()
                 assertEquals(listOf(first.id.value, second.id.value), ended.map { it.runId })
-                assertEquals(listOf<RunEndOutcome>(RunEndOutcome.Completed, RunEndOutcome.Completed), ended.map { it.outcome })
+                assertEquals(listOf<RunEndOutcome>(RunEndOutcome.Failed("first"), RunEndOutcome.Failed("first")), ended.map { it.outcome })
                 val (old, current) = bindings
                 assertFailsWith<IllegalStateException> { old.store.append(first.id, emptyList()) }
                 assertFailsWith<IllegalStateException> { current.store.append(first.id, emptyList()) }
@@ -431,24 +431,15 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             val session = fixture.store.createSession(fixture.agent.id, "")
             val closing = CompletableDeferred<Unit>()
             val order = mutableListOf<String>()
-            val factory = object : ExecutionFactory {
-                override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope) = object : ExecutionSession {
-                    override val capabilities = ExecutionCapabilities()
-                    override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance {
-                        val tokens = if (input.text == "a") 1 else 10
-                        state.boundSink().commit(listOf(SessionEntry.Measurement(RequestMetrics(input.text, 0, RequestKind.Chat, "test", "tools", "", 0, inputTokens = tokens))))
-                        state.boundSink().publish(AgentEvent.RunFinished(requireNotNull(input.runId)))
-                        return ExecutionAcceptance()
-                    }
-                    // Run "a" holds its cleanup here, after clients already saw the Session idle.
-                    override suspend fun close() { if (order.isEmpty()) closing.await() }
-                    override suspend fun cancel() {}
-                    override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
-                }
+            val bindings = mutableListOf<SessionBinding>()
+            val factory = bindingFactory(bindings) { binding, input ->
+                binding.events.emit(HarnessEvent.TurnTerminal(checkNotNull(input.runId), RunEndOutcome.Completed, RunUsage(inputTokens = if (input.text == "a") 1 else 10)))
+                ExecutionAcceptance()
             }
             val log = SessionLog(fixture.store, clock = testClock)
             val runs = Runs(log, this, factory, fixedSources().ids)
-            runs.start(fixture.agent, session.id, ExecutionInput("a"), onDone = { order += "a done" })
+            // Run "a" holds its cleanup here, after clients already saw the Session idle.
+            runs.start(fixture.agent, session.id, ExecutionInput("a"), onDone = { closing.await(); order += "a done" })
             testScheduler.runCurrent()
             assertEquals(SessionStatus.Idle, log.status(session.id))
             val b = async { runs.start(fixture.agent, session.id, ExecutionInput("b"), reserved = { order += "b reserved" }, onDone = { order += "b done" }) }

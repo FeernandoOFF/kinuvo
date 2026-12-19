@@ -6,6 +6,14 @@ import kinuvo.harness.RunStore
 import kinuvo.protocol.session.RunEndOutcome
 import kinuvo.protocol.session.RunId
 import kinuvo.protocol.session.SessionEntry
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -14,6 +22,10 @@ internal class RunnerTurn(private val runId: RunId, private val append: suspend 
     private val lock = Mutex()
     private var terminal: HarnessEvent.TurnTerminal? = null
     private var sealed = false
+    private val writes = mutableSetOf<Job>()
+
+    /** Whether the run's ports are revoked: its terminal was reported or it was sealed. */
+    val revoked get() = sealed || terminal != null
 
     val events = HarnessSink { event ->
         lock.withLock {
@@ -26,16 +38,30 @@ internal class RunnerTurn(private val runId: RunId, private val append: suspend 
         }
     }
 
+    /** A write the run's revocation cancels fails with [IllegalStateException], and never holds a lock while it suspends. */
     val store = RunStore { id, entries ->
-        lock.withLock {
-            check(id == runId && !sealed && terminal == null) { "Revoked run port" }
-            append(entries)
+        coroutineScope {
+            val write = async(start = CoroutineStart.LAZY) { append(entries) }
+            lock.withLock {
+                check(id == runId && !sealed && terminal == null) { "Revoked run port" }
+                writes += write
+            }
+            try { write.await() }
+            catch (e: CancellationException) {
+                currentCoroutineContext().ensureActive()
+                throw IllegalStateException("Revoked run port", e)
+            } finally { lock.withLock { writes -= write } }
         }
     }
 
-    /** Also seals failed submissions that never reported a terminal. Revocation waits for in-flight store IO. */
-    suspend fun seal(fallback: RunEndOutcome): HarnessEvent.TurnTerminal = lock.withLock {
-        sealed = true
-        (terminal ?: HarnessEvent.TurnTerminal(runId, fallback)).also { terminal = it }
+    /** Also seals failed submissions that never reported a terminal. Revocation releases the writes in flight, so a hung one never blocks it. */
+    suspend fun seal(fallback: RunEndOutcome): HarnessEvent.TurnTerminal {
+        val (sealedTerminal, inFlight) = lock.withLock {
+            sealed = true
+            (terminal ?: HarnessEvent.TurnTerminal(runId, fallback)).also { terminal = it } to writes.toList()
+        }
+        inFlight.forEach { it.cancel() }
+        inFlight.joinAll()
+        return sealedTerminal
     }
 }

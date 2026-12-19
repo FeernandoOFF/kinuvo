@@ -1,0 +1,428 @@
+package kinuvo.server.execution
+
+import co.touchlab.stately.concurrency.Lock
+import co.touchlab.stately.concurrency.withLock
+import io.github.oshai.kotlinlogging.KotlinLogging
+import kinuvo.harness.Agent
+import kinuvo.harness.BUILT_IN_HARNESS
+import kinuvo.harness.ExecutionInput
+import kinuvo.harness.ExecutionSession
+import kinuvo.harness.ExecutionSink
+import kinuvo.harness.RunKind
+import kinuvo.harness.SessionBinding
+import kinuvo.harness.SteeringSource
+import kinuvo.harness.admission
+import kinuvo.harness.builtInRegistration
+import kinuvo.protocol.session.AgentEvent
+import kinuvo.protocol.session.RunEndOutcome
+import kinuvo.protocol.session.RunId
+import kinuvo.protocol.session.SessionEntry
+import kinuvo.protocol.session.SessionId
+import kinuvo.server.Runs
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.concurrent.Volatile
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
+
+private val logger = KotlinLogging.logger("kinuvo.runs")
+
+/** What [SessionRunner.start] needs to run one turn. */
+internal class RunSpec(
+    val agent: Agent,
+    val input: ExecutionInput,
+    val queued: Boolean,
+    val kind: Runs.Kind,
+    val reserved: suspend () -> Unit,
+    val commit: suspend (suspend () -> Unit) -> Unit,
+    val onEvent: suspend (AgentEvent) -> Unit,
+    val onDone: suspend (stopped: Boolean) -> Unit,
+    val onInterrupted: suspend (RunId) -> Unit,
+    val steering: (suspend () -> List<SessionEntry>)?,
+)
+
+/** What a [SessionRunner]'s delivery pump asks of the queue it delivers; every call but [step] and [ready] is quick. */
+internal interface Delivery {
+    val closing: Boolean
+    val retry: DeliveryRetry
+    /** Returns once the Session has no open interaction. */
+    suspend fun ready(session: SessionId)
+    /** One delivery under the lane: takes the next wake or queued message and starts its run; false when nothing started. */
+    suspend fun step(session: SessionId): Boolean
+    fun closed(session: SessionId): Boolean
+    suspend fun stalled(session: SessionId, error: Exception)
+    /** Whether something still waits for a pump, e.g. a wake, a claim or a queued message. */
+    fun pending(session: SessionId): Boolean
+}
+
+/**
+ * The actor of one Session's built-in runs (ADR 0049, 5b-1): admission, Stop, run reservation and its cleanup, the run's ports and its
+ * terminal, and the pump that delivers queued messages and wakes. Its mailbox serializes state transitions; a handler is a plain function,
+ * so it can't suspend. What suspends (open, submit, observers, prepare) runs in jobs the runner owns, or in its caller, and posts back.
+ */
+internal class SessionRunner(val sessionId: SessionId, private val runs: Runs) {
+    /** One run's handle from its reservation through its cleanup; its flags change only in handlers. */
+    class Slot {
+        val done = Job()
+        @Volatile var cancelled = false; internal set
+        /** [stopAll], not a Stop of its own, cancelled it. */
+        @Volatile var interrupted = false; internal set
+        /** Its run has ended, so clients see the Session idle, and only its cleanup is left. */
+        @Volatile var ending = false; internal set
+        /** Its setup while that runs, then its run. */
+        @Volatile var job: Job? = null; internal set
+        internal fun cancel() { cancelled = true; job?.cancel() }
+    }
+
+    private sealed interface Command {
+        class Reserve(val agent: Agent, val queued: Boolean, val reply: CompletableDeferred<Slot>) : Command
+        class Withdraw(val reply: CompletableDeferred<Slot>) : Command
+        class Bind(val slot: Slot, val job: Job, val reply: CompletableDeferred<Boolean>) : Command
+        class Cancel(val interrupted: Boolean, val reply: CompletableDeferred<Job?>?) : Command
+        class Ending(val slot: Slot) : Command
+        class Release(val slot: Slot) : Command
+        class Probe(val block: () -> Unit) : Command
+    }
+
+    private val mailbox = Lock()
+    private val pending = ArrayDeque<Command>()
+    private var draining = false
+
+    @Volatile private var slot: Slot? = null
+    private val waiting = ArrayDeque<Command.Reserve>()
+
+    val active get() = slot != null
+
+    internal val idle get() = slot == null && waiting.isEmpty() && pumping == null
+
+    private fun post(command: Command) {
+        mailbox.withLock { pending.addLast(command); if (draining) return; draining = true }
+        while (true) {
+            val next = mailbox.withLock { pending.removeFirstOrNull().also { if (it == null) draining = false } } ?: return
+            try { handle(next) } catch (e: Throwable) { logger.error(e) { "Runner of Session $sessionId failed a command" } }
+        }
+    }
+
+    private fun handle(command: Command) {
+        when (command) {
+            is Command.Reserve -> reserve(command)
+            is Command.Withdraw -> {
+                waiting.removeAll { it.reply === command.reply }
+                if (command.reply.isCompleted && command.reply.getCompletionExceptionOrNull() == null) release(command.reply.getCompleted())
+            }
+            is Command.Bind -> {
+                command.slot.job = command.job
+                if (command.slot.cancelled) command.job.cancel()
+                command.reply.complete(command.slot.cancelled)
+            }
+            is Command.Cancel -> {
+                val current = slot
+                if (current != null) {
+                    if (command.interrupted && !current.cancelled) current.interrupted = true
+                    current.cancel()
+                }
+                command.reply?.complete(current?.done)
+            }
+            is Command.Ending -> command.slot.ending = true
+            is Command.Release -> release(command.slot)
+            is Command.Probe -> command.block()
+        }
+    }
+
+    private fun reserve(command: Command.Reserve) {
+        try {
+            val reserved = runs.admit(command.agent.id) {
+                when {
+                    slot == null -> Slot().also { slot = it }
+                    command.queued -> null
+                    else -> throw Runs.Busy()
+                }
+            }
+            if (reserved == null) waiting.addLast(command) else command.reply.complete(reserved)
+        } catch (e: Throwable) { command.reply.completeExceptionally(e) }
+    }
+
+    private fun release(released: Slot) {
+        if (slot === released) {
+            slot = null
+            while (true) {
+                val next = waiting.removeFirstOrNull() ?: break
+                try { runs.admit(next.agent.id) { Slot().also { slot = it } }.also { next.reply.complete(it) }; break }
+                catch (e: Throwable) { next.reply.completeExceptionally(e) }
+            }
+        }
+        released.done.complete()
+    }
+
+    /** The reservation of this Session for [agent]; a [queued] caller waits for the run before it. */
+    private suspend fun reserve(agent: Agent, queued: Boolean): Slot {
+        val reply = CompletableDeferred<Slot>()
+        post(Command.Reserve(agent, queued, reply))
+        try { return reply.await() }
+        catch (e: CancellationException) {
+            post(Command.Withdraw(reply))
+            throw e
+        }
+    }
+
+    /** Stops the run or its setup in flight; effective at once unless another coroutine is draining the mailbox, which applies it next. */
+    fun stop() = post(Command.Cancel(false, null))
+
+    /** A Stop: [pause] keeps queued input from starting, durably when it can, and the run in flight is cancelled whether or not it succeeded. */
+    suspend fun stop(pause: suspend () -> Unit) {
+        try { pause() } finally { stop() }
+    }
+
+    /** Stops the run for [stopAll], which returns what completes once its cleanup is over. */
+    suspend fun interrupt(): Job? = CompletableDeferred<Job?>().also { post(Command.Cancel(true, it)) }.await()
+
+    /** Waits for the active run, if any. */
+    suspend fun join() { slot?.done?.join() }
+
+    /** The slot of the run that has ended and has only its cleanup left. */
+    private fun ending() = slot?.takeIf(Slot::ending)
+
+    /** Waits, for up to [ENDING_WAIT], until a run that has ended finishes its cleanup. Returns at once inside that run's own cleanup. */
+    suspend fun awaitEnded() {
+        if (currentCoroutineContext()[EndingRun.Key]?.sessionId == sessionId) return
+        withTimeoutOrNull(ENDING_WAIT) {
+            while (true) {
+                val ending = ending() ?: break
+                runs.awaitingEnd(sessionId)
+                ending.done.join()
+            }
+        }
+    }
+
+    private class EndingRun(val sessionId: SessionId) : AbstractCoroutineContextElement(Key) {
+        companion object Key : CoroutineContext.Key<EndingRun>
+    }
+
+    internal fun probe(block: () -> Unit) = post(Command.Probe(block))
+
+    /**
+     * Runs [spec]'s input in this Session, or fails when one is active ([Runs.Busy]). The run's start and input are logged before this
+     * returns, so an acknowledged send is never lost to a Stop; the sealed terminal's outcome and usage close it (see [Runs.start]).
+     */
+    suspend fun start(spec: RunSpec): Runs.Run {
+        val agent = spec.agent
+        val input = spec.input
+        val kind = spec.kind
+        if (!spec.queued) awaitEnded()
+        val reservation = reserve(agent, spec.queued)
+        // Counted from the reservation, while the session is still being opened; completing it releases the count once.
+        val counted = Job().also { runs.activityState.update { a -> a.copy(runs = a.runs + 1) } }
+        counted.invokeOnCompletion { runs.activityState.update { a -> a.copy(runs = a.runs - 1) } }
+        var ports: RunnerTurn? = null
+        var opened: ExecutionSession? = null
+        var notified = false
+        try {
+            val runId = input.runId ?: RunId(runs.ids.next())
+            val turn = RunnerTurn(runId) { entries -> runs.log.appendAll(agent.id, sessionId, entries) }.also { ports = it }
+            suspend fun emit(event: AgentEvent) {
+                spec.onEvent(event); runs.log.publish(agent.id, sessionId, event); runs.activityState.update { a -> a.copy(steps = a.steps + 1) }
+            }
+            val sink = object : ExecutionSink {
+                override suspend fun publish(event: AgentEvent) {
+                    // The runner publishes the run's own end, after its RunEnded and observers.
+                    if (event is AgentEvent.RunFinished && event.runId == runId || event is AgentEvent.RunError && event.runId == runId) return
+                    emit(event)
+                }
+                override suspend fun commit(entries: List<SessionEntry>) { runs.log.appendAll(agent.id, sessionId, entries) }
+            }
+            val binding = SessionBinding.of(sessionId, sink, turn.events, turn.store, runs.scope)
+            // Setup runs under the handle, so a Stop meanwhile cancels it rather than waiting it out.
+            try {
+                supervisorScope {
+                    val setup = async(start = CoroutineStart.LAZY) {
+                        notified = true
+                        runs.observers.started(agent.id, sessionId, kind)
+                        spec.reserved()
+                        opened = runs.factory.open(BUILT_IN_HARNESS, builtInRegistration(agent), binding)
+                    }
+                    bind(reservation, setup)
+                    setup.await()
+                }
+            } catch (e: CancellationException) {
+                // Only a Stop makes it a run stopped before it started; any other cancellation, e.g. a timeout, is the caller's.
+                currentCoroutineContext().ensureActive()
+                if (!reservation.cancelled) throw e
+            }
+            val session = opened
+            val admitted = session != null && withContext(NonCancellable) {
+                if (reservation.cancelled) return@withContext false
+                val model = runs.log.storedSettings(agent.id, sessionId).model ?: agent.config.model
+                runs.log.appendCommitted(agent.id, sessionId, listOf(SessionEntry.RunStarted(runId.value, kind.name.lowercase(), BUILT_IN_HARNESS.id, model = model)) + input.admission(), spec.commit)
+                true
+            }
+            val installed = CompletableDeferred<Unit>()
+            val job = if (admitted && session != null) {
+                (input.kind as? RunKind.Routine)?.let { runs.routines[sessionId] = it.turn.ref }
+                // Cancellation before dispatch must still enter the cleanup block.
+                runs.scope.launch(start = CoroutineStart.ATOMIC) {
+                    var stopped = false
+                    var setupFailed = false
+                    var setupError: Exception? = null
+                    var failure: Throwable? = null
+                    var composed = false
+                    var finished = false
+                    val began = TimeSource.Monotonic.markNow()
+                    logger.info { "run.start session=${sessionId.value} agent=${agent.id.value} run=${runId.value}" }
+                    try {
+                        // Not before the handle holds this job, so a Stop that came meanwhile has been applied.
+                        installed.await()
+                        ensureActive()
+                        val steering = SteeringSource { if (turn.revoked) emptyList() else spec.steering?.invoke().orEmpty() }
+                        session.submit(input.copy(runId = runId, admitted = true, onComposed = { composed = true }, onSetupFailure = input.onSetupFailure?.let { failed ->
+                            { error ->
+                                setupFailed = true
+                                setupError = error
+                                // Clients see the Session idle from its cancelled finish, so cleanup is marked ending first.
+                                post(Command.Ending(reservation))
+                                // The caller reports the failure itself, so the run's cancelled finish goes out before it does.
+                                withContext(NonCancellable) { emit(AgentEvent.RunFinished(runId, cancelled = true)) }
+                                finished = true
+                                failed(error)
+                            }
+                        }), steering)
+                    } catch (e: CancellationException) {
+                        stopped = true
+                        throw e
+                    } catch (e: Throwable) {
+                        failure = e
+                        throw e
+                    } finally {
+                        val took = began.elapsedNow().inWholeMilliseconds
+                        if (failure != null) logger.warn { "run.failed session=${sessionId.value} run=${runId.value} duration=${took}ms error=${failure::class.simpleName}: ${failure.message?.take(200)}" }
+                        else logger.info { "run.finish session=${sessionId.value} run=${runId.value} stopped=$stopped duration=${took}ms" }
+                        post(Command.Ending(reservation))
+                        // The Session stays reserved until all of this is done, so the next run never overlaps it.
+                        withContext(NonCancellable + EndingRun(sessionId)) {
+                            try { session.close() } finally {
+                                val fallback = failure?.let { RunEndOutcome.Failed(it.message ?: "Run failed") } ?: RunEndOutcome.Completed
+                                var outcome: RunEndOutcome = if (stopped) RunEndOutcome.Cancelled else fallback
+                                runCatching {
+                                    val sealed = turn.seal(fallback)
+                                    outcome = when {
+                                        stopped -> RunEndOutcome.Cancelled
+                                        setupFailed -> RunEndOutcome.Failed(setupError?.message ?: (sealed.outcome as? RunEndOutcome.Failed)?.message ?: "Run failed")
+                                        else -> sealed.outcome
+                                    }
+                                    runs.log.appendAll(agent.id, sessionId, listOf(SessionEntry.RunEnded(runId.value, outcome, sealed.usage)))
+                                }.onFailure { logger.warn { "run.end.unsaved session=${sessionId.value} run=${runId.value}: ${it.message}" } }
+                                try {
+                                    try {
+                                        if (stopped) runs.observers.cancelled(sessionId)
+                                        if (!setupFailed || stopped) runs.observers.ended(agent.id, sessionId, stopped, (outcome as? RunEndOutcome.Failed)?.message)
+                                    } finally { if (!finished) emit(terminal(runId, outcome)) }
+                                } finally {
+                                    try { if (stopped && !composed && reservation.interrupted) spec.onInterrupted(runId) }
+                                    finally { spec.onDone(stopped) }
+                                }
+                            }
+                        }
+                    }
+                }.also { job ->
+                    // A cancel that came after the admission check stops the run, which still ends through its cleanup.
+                    bind(reservation, job)
+                    installed.complete(Unit)
+                    job.invokeOnCompletion { runs.routines.remove(sessionId); post(Command.Release(reservation)); counted.complete() }
+                }
+            } else withContext(NonCancellable) {
+                val closing = opened.also { opened = null }
+                post(Command.Ending(reservation))
+                try { closing?.close() } finally {
+                    try {
+                        turn.seal(RunEndOutcome.Cancelled)
+                        emit(terminal(runId, RunEndOutcome.Cancelled))
+                        if (notified) {
+                            runs.observers.cancelled(sessionId)
+                            runs.observers.ended(agent.id, sessionId, true, null)
+                        }
+                    } finally { spec.onDone(true) }
+                }
+                throw Runs.StoppedBeforeStart()
+            }
+            return Runs.Run(runId, job)
+        } catch (e: Throwable) {
+            // E.g. the admission write failed: the opened session is closed before the handle completes.
+            val closing = opened.also { opened = null }
+            withContext(NonCancellable) {
+                ports?.seal(RunEndOutcome.Failed(e.message ?: "Run failed"))
+                if (closing != null) runCatching { closing.close() }
+            }
+            post(Command.Release(reservation))
+            counted.complete()
+            throw e
+        }
+    }
+
+    private suspend fun bind(reservation: Slot, job: Job): Boolean {
+        val reply = CompletableDeferred<Boolean>()
+        post(Command.Bind(reservation, job, reply))
+        return reply.await()
+    }
+
+    /** The client terminal for a run that ended [outcome]. */
+    private fun terminal(runId: RunId, outcome: RunEndOutcome): AgentEvent = when (outcome) {
+        is RunEndOutcome.Failed -> AgentEvent.RunError(runId, outcome.message)
+        RunEndOutcome.Cancelled -> AgentEvent.RunFinished(runId, cancelled = true)
+        else -> AgentEvent.RunFinished(runId)
+    }
+
+    /** Sessions whose next queued message waits for its model or attachments to be ready; see [Runs.unblock]. */
+    @Volatile var blocked = false
+
+    @Volatile private var pumping: Backoff? = null
+
+    /** Delivers what waits in this Session once its run and open interactions are done; callers hold the delivery lane. */
+    fun pump(delivery: Delivery) {
+        pumping?.let { it.kick(); return }
+        val backoff = Backoff(delivery.retry).also { pumping = it }
+        runs.scope.launch {
+            try {
+                while (true) {
+                    join()
+                    delivery.ready(sessionId)
+                    backoff.await()
+                    val started = try { runs.exclusive { !delivery.closing && delivery.step(sessionId) } }
+                    catch (e: CancellationException) { throw e }
+                    catch (e: Exception) {
+                        // E.g. its journal couldn't be written: the message stays queued, so try again a little later.
+                        if (delivery.closed(sessionId)) break
+                        if (backoff.failed(veto = e is VetoedRun)) {
+                            logger.error(e) { "Queued delivery in Session $sessionId keeps failing; retrying every ${delivery.retry.slow}ms" }
+                            delivery.stalled(sessionId, e)
+                        }
+                        logger.warn { "Queued delivery failed in Session $sessionId; retrying in ${backoff.delay}ms: ${e.message}" }
+                        continue
+                    }
+                    if (backoff.reset()) logger.info { "Queued delivery in Session $sessionId recovered" }
+                    if (!started) break
+                }
+            } finally {
+                withContext(NonCancellable) {
+                    runs.exclusive {
+                        pumping = null
+                        if (!delivery.closing && delivery.pending(sessionId)) pump(delivery)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private val ENDING_WAIT = 30.seconds

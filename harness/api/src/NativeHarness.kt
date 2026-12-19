@@ -57,7 +57,10 @@ class NativeRun(
     val routine: RoutineTurn? = null,
     val profile: ModelProfile,
     val traces: Path? = null,
-)
+) {
+    /** The same turn writing to [store], e.g. the run-scoped port of the Session a runner opened it for. */
+    fun on(store: SessionStorage) = NativeRun(agent, store, model, tools, gate, warnings, context, contextTokens, routine, profile, traces)
+}
 
 /** The model a Reflection runs on, as [Models] chose it for [ModelPurpose.Reflection]. */
 class NativeReflection(val model: ModelChoice, val traces: Path? = null)
