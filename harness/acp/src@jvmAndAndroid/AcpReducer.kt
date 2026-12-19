@@ -16,6 +16,7 @@ import kotlin.uuid.Uuid
 /** All source updates, completion and loss pass through this queue. */
 internal class AcpReducer(private val state: ExecutionState,
     val lane: AcpLane? = null,
+    private val turnEnded: () -> Unit = {},
     private val persist: suspend (AttachmentData) -> Attachment = { error("Output attachment persistence is unavailable") },
 ) {
     private val queue = Mutex()
@@ -230,6 +231,7 @@ internal class AcpReducer(private val state: ExecutionState,
             else -> AgentEvent.RunFinished(RunId(runId()))
         })
         terminated()
+        turnEnded()
         sink.publish(AgentEvent.ExecutionPhaseChanged(ExecutionPhase.Idle))
         state.update(ExecutionPhase.Idle, reason)
         finalized.putAll(currentSources)

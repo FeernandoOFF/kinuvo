@@ -29,6 +29,9 @@ class PromptContext {
 
     fun cancelled() = state.update { Unknown }
 
+    /** The turn of an accepted prompt ended: what the harness starts next is its own, so it inherits nothing. */
+    fun ended() = state.update { if (it is Accepted) Unknown else it }
+
     private fun RunKind.withoutVoice() = if (this is RunKind.Chat && voice)
         RunKind.Chat(activation, attachments, false, report, catalogs, reports, taskId, discovery) else this
 }

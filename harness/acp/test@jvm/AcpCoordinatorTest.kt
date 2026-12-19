@@ -94,6 +94,54 @@ val AcpCoordinatorTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 }
             }
         }
+        test("a turn the harness starts after an accepted prompt does not inherit that prompt's trust") {
+            with(it) {
+                val dir = temporaryDirectories.create("kinuvo-acp-unsolicited")
+                val script = dir.resolve("mock.py")
+                val flag = dir.resolve("flag")
+                Files.writeString(script, """
+                    import sys,json,os,threading,time
+                    def emit(v): print(json.dumps(v),flush=True)
+                    def reply(r,result): emit({'jsonrpc':'2.0','id':r['id'],'result':result})
+                    def update(v): emit({'jsonrpc':'2.0','method':'session/update','params':{'sessionId':'s1','update':v}})
+                    def own():
+                        while not os.path.exists(sys.argv[1]): time.sleep(0.02)
+                        update({'sessionUpdate':'state_update','state':'running'})
+                        emit({'jsonrpc':'2.0','id':'permission-1','method':'session/request_permission','params':{'sessionId':'s1','title':'Run?','options':[{'optionId':'yes','name':'Allow','kind':'allow_once'}]}})
+                    threading.Thread(target=own,daemon=True).start()
+                    for line in sys.stdin:
+                        r=json.loads(line); m=r.get('method')
+                        if m=='initialize': reply(r,{'protocolVersion':r['params']['protocolVersion'],'info':{'name':'mock','version':'1'},'capabilities':{'session':{'prompt':{}}}})
+                        elif m=='session/new': reply(r,{'sessionId':'s1'})
+                        elif m=='session/prompt':
+                            update({'sessionUpdate':'user_message','messageId':'m1','content':r['params']['prompt']})
+                            reply(r,{'messageId':'m1'})
+                            update({'sessionUpdate':'state_update','state':'idle','stopReason':'end_turn'})
+                """.trimIndent())
+                val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+                val ended = CompletableDeferred<Unit>()
+                val state = ExecutionState(SessionId("s"), sink = object : ExecutionSink {
+                    override suspend fun publish(event: AgentEvent) { if (event is AgentEvent.ExecutionPhaseChanged && event.phase == ExecutionPhase.Idle) ended.complete(Unit) }
+                    override suspend fun commit(entries: List<SessionEntry>) {}
+                })
+                val config = HarnessConnection("mock", "Mock", ExecutionConnection.Acp(listOf("/usr/bin/env", "python3", script.toString(), flag.toString())))
+                val allowAll = HarnessPolicy { _, _, _, _ -> HarnessVerdict.Allow }
+                var session: ExecutionSession? = null
+                try {
+                    session = withTimeout(10_000) { AcpExecutionFactory(Sources.system(), policy = allowAll).open(config, AgentRegistration(AgentId("external"), "External", "mock", cwd = dir.toString()), state, ExecutionBroker(state), scope) }
+                    withTimeout(10_000) {
+                        session.prompt(ExecutionInput("go", kind = RunKind.Chat()))
+                        ended.await()
+                    }
+                    Files.createFile(flag)
+                    withTimeout(10_000) { while (state.snapshot().pending.isEmpty()) delay(10) }
+                    assertIs<PendingInteraction.HarnessApproval>(state.snapshot().pending.single())
+                } finally {
+                    session?.close(); scope.cancel()
+                    dir.toFile().deleteRecursively()
+                }
+            }
+        }
         test("a resumed session whose mode can't be reset is never prompted again") {
             with(it) {
                 val dir = temporaryDirectories.create("kinuvo-acp-mode-reset")

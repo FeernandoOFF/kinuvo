@@ -83,4 +83,17 @@ val PromptContextTest by testSuite(testConfig = TestConfig.testScope(false)) {
         context.cancelled()
         assertNull(context.kind)
     }
+
+    test("an accepted prompt's kind ends with its turn, but a prompt being sent keeps its own") {
+        val context = PromptContext()
+        context.dispatch(chat)
+        context.sent(id(1))
+        context.settled(id(1), accepted = true)
+        context.ended()
+        assertNull(context.kind)
+        context.dispatch(voice)
+        context.sent(id(2))
+        context.ended()
+        assertEquals(voice, context.kind)
+    }
 }
