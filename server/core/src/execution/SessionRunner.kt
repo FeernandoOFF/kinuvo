@@ -106,7 +106,7 @@ internal class SessionRunner(val sessionId: SessionId, private val runs: Runs) {
 
     val active get() = slot != null
 
-    internal val idle get() = slot == null && waiting.isEmpty() && pumping == null
+    internal val idle get() = slot == null && pumping == null
 
     private fun post(command: Command) {
         mailbox.withLock { pending.addLast(command); if (draining) return; draining = true }
@@ -144,7 +144,7 @@ internal class SessionRunner(val sessionId: SessionId, private val runs: Runs) {
 
     private fun reserve(command: Command.Reserve) {
         try {
-            val reserved = runs.admit(command.agent.id) {
+            val reserved = runs.admit(this, command.agent.id) {
                 when {
                     slot == null -> Slot().also { slot = it }
                     command.queued -> null
@@ -160,7 +160,7 @@ internal class SessionRunner(val sessionId: SessionId, private val runs: Runs) {
             slot = null
             while (true) {
                 val next = waiting.removeFirstOrNull() ?: break
-                try { runs.admit(next.agent.id) { Slot().also { slot = it } }.also { next.reply.complete(it) }; break }
+                try { runs.admit(this, next.agent.id) { Slot().also { slot = it } }.also { next.reply.complete(it) }; break }
                 catch (e: Throwable) { next.reply.completeExceptionally(e) }
             }
         }

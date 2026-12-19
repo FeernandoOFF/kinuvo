@@ -7,7 +7,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-val RunInboxTest by testSuite {
+val RunInboxWakeTest by testSuite {
     test("taking a wake clears it alone, so one offered meanwhile is kept") {
         val inbox = RunInbox<String, String>(kinuvo.server.testInboxJournal())
         val agent = AgentId("agent")

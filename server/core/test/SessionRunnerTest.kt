@@ -275,7 +275,40 @@ val SessionRunnerTest by testSuite(testConfig = TestConfig.testScope(false)) {
             runs.evict(session.id)
             assertNotSame(runner, runs.runner(session.id))
             runs.shutdown()
-            assertFailsWith<IllegalStateException> { runs.start(fixture.agent, session.id, ExecutionInput("again")) }
+            assertFailsWith<Runs.ShutDown> { runs.start(fixture.agent, session.id, ExecutionInput("again")) }
+        }
+    }
+
+    test("a runner evicted while a send waits out the last run's cleanup does not reserve the Session behind the Server's back", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            val fixture = RuntimeFixture()
+            val session = fixture.store.createSession(fixture.agent.id, "")
+            val cleaned = CompletableDeferred<Unit>()
+            val idle = CompletableDeferred<Unit>()
+            val waiting = CompletableDeferred<Unit>()
+            val held = CompletableDeferred<Unit>()
+            val factory = scripted { binding, input, _ ->
+                if (input.text == "second") held.await()
+                binding.events.emit(HarnessEvent.TurnTerminal(checkNotNull(input.runId), RunEndOutcome.Completed))
+                ExecutionAcceptance()
+            }
+            val runs = Runs(SessionLog(fixture.store, clock = testClock), this, factory, fixedSources().ids)
+            runs.awaitingEnd = { waiting.complete(Unit) }
+            val orphan = runs.runner(session.id)
+            val first = runs.start(fixture.agent, session.id, ExecutionInput("first"), onEvent = { if (it is AgentEvent.RunFinished) idle.complete(Unit) }, onDone = { cleaned.await() })
+            // Runs after the runner's own handler: the Session is idle, and the waiting send has not reserved it yet.
+            first.job.invokeOnCompletion { runs.evict(session.id) }
+            idle.await()
+            val second = async { runs.start(fixture.agent, session.id, ExecutionInput("second")) }
+            withTimeout(1000) { waiting.await() }
+            cleaned.complete(Unit)
+            val run = withTimeout(1000) { second.await() }
+            assertNotSame(orphan, runs.runner(session.id))
+            assertTrue(runs.isActive(session.id))
+            assertIs<Runs.Busy>(runCatching { runs.start(fixture.agent, session.id, ExecutionInput("third")) }.exceptionOrNull())
+            held.complete(Unit)
+            withTimeout(1000) { run.job.join() }
+            assertFalse(runs.isActive(session.id))
         }
     }
 
