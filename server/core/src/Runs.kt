@@ -104,30 +104,14 @@ class Runs(
     internal var awaitingEnd: (SessionId) -> Unit = {}
 
     /**
-     * Starts a run of [input] in [sessionId], or fails when one is already active there. [onEvent] sees every event of the
-     * run; [onDone] runs once it ends, [stopped] or not, while the Session is still reserved, in the caller's coroutine
-     * when the run is stopped before it starts, so it must not wait on a lock the caller holds. [reserved] runs once the
+     * Asks [sessionId]'s runner to run [admission], or to fail it with [Busy]. [Admission.onEvent] sees every event of the
+     * run; [Admission.onDone] runs once it ends, stopped or not, while the Session is still reserved, in the caller's coroutine
+     * when the run is stopped before it starts, so it must not wait on a lock the caller holds. [Admission.reserved] runs once the
      * Session is reserved, before the run is set up. The run's start and input are logged before this returns, so an
-     * acknowledged send is never lost to a Stop. [onInterrupted] runs before [onDone] when [stopAll], not a Stop, ended
-     * the run before its prompt reached the model, so the caller may deliver that input again. [steering] is what the run drains at its
+     * acknowledged send is never lost to a Stop. [Admission.onInterrupted] runs before [Admission.onDone] when [stopAll], not a Stop, ended
+     * the run before its prompt reached the model, so the caller may deliver that input again. [Admission.steering] is what the run drains at its
      * safe points; it never waits on the runner. The run's end is the sealed terminal's outcome and usage, then its observers, then its client terminal.
      */
-    suspend fun start(
-        agent: Agent,
-        sessionId: SessionId,
-        input: ExecutionInput,
-        queued: Boolean = false,
-        kind: Kind = Kind.User,
-        reserved: suspend () -> Unit = {},
-        commit: suspend (suspend () -> Unit) -> Unit = { it() },
-        onEvent: suspend (AgentEvent) -> Unit = {},
-        onDone: suspend (stopped: Boolean) -> Unit = {},
-        onInterrupted: suspend (RunId) -> Unit = {},
-        steering: (suspend () -> List<SessionEntry>)? = null,
-    ): Run =
-        admit(sessionId, Admission(agent, input, if (queued) WhenBusy.WaitThenStart else WhenBusy.Fail, kind, reserved, commit, onEvent, onDone, onInterrupted, steering))
-
-    /** Asks [sessionId]'s runner to run [admission], or to fail it with [Busy]; see [start] for what the callbacks see. */
     internal suspend fun admit(sessionId: SessionId, admission: Admission): Run {
         while (true) {
             try { return runner(sessionId).admit(admission) } catch (_: Evicted) { continue }
@@ -148,8 +132,14 @@ class Runs(
         runners.block { all -> all.values.mapNotNull(SessionRunner::retire) }.joinAll()
     }
 
-    /** Drops [sessionId]'s runner once it has nothing active, queued or pumping, e.g. when the Session is deleted. */
-    internal fun evict(sessionId: SessionId) { runners.block { all -> if (all[sessionId]?.idle == true) all.remove(sessionId)?.retire() } }
+    /** Drops [sessionId]'s runner once it has nothing active, queued or pumping, e.g. when the Session is deleted; a busy one goes as soon as it is idle. */
+    internal fun evict(sessionId: SessionId, only: SessionRunner? = null) {
+        runners.block { all ->
+            val runner = all[sessionId]?.takeIf { only == null || it === only } ?: return@block
+            runner.evicting = true
+            if (runner.idle) all.remove(sessionId)?.retire()
+        }
+    }
 
     /** Stops every run but those in [except], and waits for the stopped ones to save their partial output. */
     suspend fun stopAll(except: Set<SessionId> = emptySet()) {

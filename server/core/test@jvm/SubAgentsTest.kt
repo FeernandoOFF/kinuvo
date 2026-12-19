@@ -23,6 +23,7 @@ import kinuvo.harness.HarnessToolCategory
 import kinuvo.harness.ExecutionFactory
 import kinuvo.harness.ExecutionState
 import kinuvo.server.plugin.PluginTools
+import kinuvo.server.execution.Admission
 import kinuvo.server.plugin.RunContext
 import kinuvo.server.plugin.ServerPlugin
 import kinuvo.server.plugin.Tool
@@ -364,14 +365,14 @@ val SubAgentsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     }) })
                     val background = listOf(Runs.Kind.Report, Runs.Kind.Task)
                     repeat(32) { children.consume(parent.id) }
-                    for (kind in background) runs.start(agent, parent.id, ExecutionInput("background turn"), kind = kind).job.join()
+                    for (kind in background) runs.admit(parent.id, Admission(agent, ExecutionInput("background turn"), kind = kind)).job.join()
                     repeat(32) { children.consume(parent.id) }
                     assertFailsWith<CancellationException> { children.consume(parent.id) }
-                    runs.start(agent, parent.id, ExecutionInput("background report"), kind = Runs.Kind.Report).job.join()
+                    runs.admit(parent.id, Admission(agent, ExecutionInput("background report"), kind = Runs.Kind.Report)).job.join()
                     assertFailsWith<CancellationException> { children.consume(parent.id) }
-                    assertFailsWith<CancellationException> { runs.start(agent, parent.id, ExecutionInput("background turn"), kind = Runs.Kind.Task) }
+                    assertFailsWith<CancellationException> { runs.admit(parent.id, Admission(agent, ExecutionInput("background turn"), kind = Runs.Kind.Task)) }
                     for (kind in listOf(Runs.Kind.Routine, Runs.Kind.Workflow, Runs.Kind.User)) {
-                        runs.start(agent, parent.id, ExecutionInput("new turn"), kind = kind).job.join()
+                        runs.admit(parent.id, Admission(agent, ExecutionInput("new turn"), kind = kind)).job.join()
                         repeat(63) { children.consume(parent.id) }
                     }
                     val child = value { children.spawn(agent.id, parent.id, ToolCallId("child"), agent.id, "work") }
@@ -543,6 +544,41 @@ val SubAgentsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val report = harness.store.entries(agent.id, parent.id).filterIsInstance<SessionEntry.ToolReport>().single()
                     assertEquals(child.sessionId, report.children.single().sessionId)
                     assertEquals(2, attempts)
+                } finally {
+                    runtime.close()
+                    directory.deleteRecursively()
+                }
+            }
+        }
+
+        test("root native wake publishes error only after both opens of its first run fail") {
+            with(it) {
+                val fixture = RuntimeFixture()
+                val harness = fixture.runtime(ModelScript().apply { reply("reply") }.model)
+                val agent = fixture.agent
+                val parent = harness.newSession(agent)
+                val attempts = AtomicInteger()
+                val factory = object : ExecutionFactory by harness.native {
+                    override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession {
+                        if (binding.state.sessionId == parent.id) {
+                            attempts.incrementAndGet()
+                            error("Wake open failed")
+                        }
+                        return harness.native.open(config, registration, binding)
+                    }
+                }
+                val errors = AtomicInteger()
+                harness.log.onEvent { _, id, event -> if (id == parent.id && event is AgentEvent.RunError) errors.incrementAndGet() }
+                val directory = Files.createTempDirectory("native-wake-open").toFile()
+                val runtime = ServerRuntime(harness, DeviceAuth { testNow() }, serverRoutes(), nativeFactory = factory, executionStorage = testExecutionRecovery(), inboxJournal = testInboxJournal())
+                try {
+                    runtime.start()
+                    value { harness.subAgents!!.spawn(agent.id, parent.id, ToolCallId("child"), agent.id, "work") }
+                    untilReady { errors.get() > 0 }
+                    assertEquals(1, errors.get())
+                    assertEquals(2, attempts.get())
+                    assertEquals("Wake open failed", assertIs<AgentEvent.RunError>(harness.log.completion(parent.id)).message)
+                    assertTrue(harness.store.entries(agent.id, parent.id).none { entry -> entry is SessionEntry.AssistantMessage })
                 } finally {
                     runtime.close()
                     directory.deleteRecursively()

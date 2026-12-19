@@ -80,7 +80,7 @@ val SessionRunnerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 ExecutionAcceptance()
             }
             val runs = Runs(log, this, factory, fixedSources().ids, observers)
-            val run = runs.start(fixture.agent, session.id, ExecutionInput("hi"), onEvent = { if (it is AgentEvent.RunFinished) order += "terminal" }, onDone = { order += "done" })
+            val run = runs.admit(session.id, Admission(fixture.agent, ExecutionInput("hi"), onEvent = { if (it is AgentEvent.RunFinished) order += "terminal" }, onDone = { order += "done" }))
             val join = async(start = CoroutineStart.UNDISPATCHED) { runs.join(session.id); order += "join" }
             run.job.join()
             join.await()
@@ -107,7 +107,7 @@ val SessionRunnerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 }
             }
             val runs = Runs(SessionLog(fixture.store, clock = testClock), this, factory, fixedSources().ids)
-            val run = runs.start(fixture.agent, session.id, ExecutionInput("hi"))
+            val run = runs.admit(session.id, Admission(fixture.agent, ExecutionInput("hi")))
             testScheduler.runCurrent()
             runs.stop(session.id)
             withTimeout(1000) { sent.await() }
@@ -128,7 +128,7 @@ val SessionRunnerTest by testSuite(testConfig = TestConfig.testScope(false)) {
             try {
                 val events = mutableListOf<AgentEvent>()
                 val runs = Runs(SessionLog(fixture.store, clock = testClock), runScope, scripted { _, _, _ -> error("Submit failed") }, fixedSources().ids)
-                val run = runs.start(fixture.agent, session.id, ExecutionInput("hi"), onEvent = { events += it })
+                val run = runs.admit(session.id, Admission(fixture.agent, ExecutionInput("hi"), onEvent = { events += it }))
                 run.job.join()
                 failure.await()
                 val entries = fixture.store.entries(fixture.agent.id, session.id)
@@ -153,8 +153,8 @@ val SessionRunnerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 ExecutionAcceptance()
             }
             val runs = Runs(SessionLog(fixture.store, clock = testClock), this, factory, fixedSources().ids)
-            runs.start(fixture.agent, session.id, ExecutionInput("stopped")).also { running.await(); runs.stop(session.id) }.job.join()
-            runs.start(fixture.agent, session.id, ExecutionInput("failed")).job.join()
+            runs.admit(session.id, Admission(fixture.agent, ExecutionInput("stopped"))).also { running.await(); runs.stop(session.id) }.job.join()
+            runs.admit(session.id, Admission(fixture.agent, ExecutionInput("failed"))).job.join()
             val outcomes = fixture.store.entries(fixture.agent.id, session.id).filterIsInstance<SessionEntry.RunEnded>().map { it.outcome }
             assertEquals(listOf<RunEndOutcome>(RunEndOutcome.Cancelled, RunEndOutcome.Failed("harness failed")), outcomes)
         }
@@ -177,7 +177,7 @@ val SessionRunnerTest by testSuite(testConfig = TestConfig.testScope(false)) {
             val held = CompletableDeferred<Unit>()
             val lane = launch { runs.exclusive { held.await() } }
             testScheduler.runCurrent()
-            val run = runs.start(fixture.agent, session.id, ExecutionInput("hi"), steering = { listOf(SessionEntry.Notice("n", "test", "steered")) })
+            val run = runs.admit(session.id, Admission(fixture.agent, ExecutionInput("hi"), steering = { listOf(SessionEntry.Notice("n", "test", "steered")) }))
             run.job.join()
             assertEquals(listOf(listOf<SessionEntry>(SessionEntry.Notice("n", "test", "steered")), emptyList()), drained)
             assertTrue(lane.isActive)
@@ -198,8 +198,8 @@ val SessionRunnerTest by testSuite(testConfig = TestConfig.testScope(false)) {
             assertIs<Runs.Busy>(runCatching {
                 val parked = CompletableDeferred<Unit>()
                 val busy = Runs(SessionLog(fixture.store, clock = testClock), this, scripted { _, _, _ -> parked.await(); ExecutionAcceptance() }, fixedSources().ids)
-                busy.start(fixture.agent, session.id, ExecutionInput("one"))
-                try { busy.start(fixture.agent, session.id, ExecutionInput("two")) } finally { parked.complete(Unit); busy.join(session.id) }
+                busy.admit(session.id, Admission(fixture.agent, ExecutionInput("one")))
+                try { busy.admit(session.id, Admission(fixture.agent, ExecutionInput("two"))) } finally { parked.complete(Unit); busy.join(session.id) }
             }.exceptionOrNull())
         }
     }
@@ -222,9 +222,9 @@ val SessionRunnerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 }
                 val runs = Runs(SessionLog(fixture.store, clock = testClock), this, factory, fixedSources().ids)
                 runs.awaitingEnd = { waiting.complete(Unit) }
-                val first = runs.start(fixture.agent, session.id, ExecutionInput("first", onSetupFailure = { }), onEvent = { if (it is AgentEvent.RunFinished || it is AgentEvent.RunError) idle.complete(Unit) }, onDone = { cleaned.await() })
+                val first = runs.admit(session.id, Admission(fixture.agent, ExecutionInput("first", onSetupFailure = { }), onEvent = { if (it is AgentEvent.RunFinished || it is AgentEvent.RunError) idle.complete(Unit) }, onDone = { cleaned.await() }))
                 idle.await()
-                val second = async { runs.start(fixture.agent, session.id, ExecutionInput("second")) }
+                val second = async { runs.admit(session.id, Admission(fixture.agent, ExecutionInput("second"))) }
                 withTimeout(1000) { waiting.await() }
                 assertFalse(second.isCompleted)
                 cleaning.complete(Unit)
@@ -249,8 +249,8 @@ val SessionRunnerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 ExecutionAcceptance()
             }
             val runs = Runs(SessionLog(fixture.store, clock = testClock), this, factory, fixedSources().ids)
-            val second = runs.start(fixture.agent, two, ExecutionInput("two"), onDone = { hold.await(); order += "two done" })
-            val first = runs.start(fixture.agent, one, ExecutionInput("one"), onDone = { runs.awaitEnded(one); runs.awaitEnded(two); order += "one saw two end" })
+            val second = runs.admit(two, Admission(fixture.agent, ExecutionInput("two"), onDone = { hold.await(); order += "two done" }))
+            val first = runs.admit(one, Admission(fixture.agent, ExecutionInput("one"), onDone = { runs.awaitEnded(one); runs.awaitEnded(two); order += "one saw two end" }))
             testScheduler.runCurrent()
             holding.complete(Unit)
             testScheduler.runCurrent()
@@ -261,22 +261,21 @@ val SessionRunnerTest by testSuite(testConfig = TestConfig.testScope(false)) {
         }
     }
 
-    test("a shut down Runs refuses new runs, and an idle Session's runner is evicted", testConfig = TestConfig.testScope(true)) {
+    test("a shut down Runs refuses new runs, and a runner evicted while busy goes when its run releases", testConfig = TestConfig.testScope(true)) {
         with(testScope) {
             val fixture = RuntimeFixture()
             val session = fixture.store.createSession(fixture.agent.id, "")
             val held = CompletableDeferred<Unit>()
             val runs = Runs(SessionLog(fixture.store, clock = testClock), this, scripted { _, _, _ -> held.await(); ExecutionAcceptance() }, fixedSources().ids)
             val runner = runs.runner(session.id)
-            val run = runs.start(fixture.agent, session.id, ExecutionInput("hi"))
+            val run = runs.admit(session.id, Admission(fixture.agent, ExecutionInput("hi")))
             runs.evict(session.id)
             assertSame(runner, runs.runner(session.id))
             held.complete(Unit)
             run.job.join()
-            runs.evict(session.id)
             assertNotSame(runner, runs.runner(session.id))
             runs.shutdown()
-            assertFailsWith<Runs.ShutDown> { runs.start(fixture.agent, session.id, ExecutionInput("again")) }
+            assertFailsWith<Runs.ShutDown> { runs.admit(session.id, Admission(fixture.agent, ExecutionInput("again"))) }
         }
     }
 
@@ -296,17 +295,17 @@ val SessionRunnerTest by testSuite(testConfig = TestConfig.testScope(false)) {
             val runs = Runs(SessionLog(fixture.store, clock = testClock), this, factory, fixedSources().ids)
             runs.awaitingEnd = { waiting.complete(Unit) }
             val orphan = runs.runner(session.id)
-            val first = runs.start(fixture.agent, session.id, ExecutionInput("first"), onEvent = { if (it is AgentEvent.RunFinished) idle.complete(Unit) }, onDone = { cleaned.await() })
+            val first = runs.admit(session.id, Admission(fixture.agent, ExecutionInput("first"), onEvent = { if (it is AgentEvent.RunFinished) idle.complete(Unit) }, onDone = { cleaned.await() }))
             // Runs after the runner's own handler: the Session is idle, and the waiting send has not reserved it yet.
             first.job.invokeOnCompletion { runs.evict(session.id) }
             idle.await()
-            val second = async { runs.start(fixture.agent, session.id, ExecutionInput("second")) }
+            val second = async { runs.admit(session.id, Admission(fixture.agent, ExecutionInput("second"))) }
             withTimeout(1000) { waiting.await() }
             cleaned.complete(Unit)
             val run = withTimeout(1000) { second.await() }
             assertNotSame(orphan, runs.runner(session.id))
             assertTrue(runs.isActive(session.id))
-            assertIs<Runs.Busy>(runCatching { runs.start(fixture.agent, session.id, ExecutionInput("third")) }.exceptionOrNull())
+            assertIs<Runs.Busy>(runCatching { runs.admit(session.id, Admission(fixture.agent, ExecutionInput("third"))) }.exceptionOrNull())
             held.complete(Unit)
             withTimeout(1000) { run.job.join() }
             assertFalse(runs.isActive(session.id))
@@ -323,7 +322,7 @@ val SessionRunnerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 ExecutionAcceptance()
             }
             val runs = Runs(SessionLog(fixture.store, clock = testClock), this, factory, fixedSources().ids)
-            val first = runs.start(fixture.agent, session.id, ExecutionInput("one"))
+            val first = runs.admit(session.id, Admission(fixture.agent, ExecutionInput("one")))
             first.job.join()
             val binding = bindings.single()
             binding.events.emit(HarnessEvent.Lost("late"))
@@ -331,7 +330,7 @@ val SessionRunnerTest by testSuite(testConfig = TestConfig.testScope(false)) {
             binding.state.boundSink().publish(AgentEvent.TextMessageContent("late", "late"))
             assertFailsWith<IllegalStateException> { binding.store.append(first.id, emptyList()) }
             val events = mutableListOf<AgentEvent>()
-            val second = runs.start(fixture.agent, session.id, ExecutionInput("two"), onEvent = { events += it })
+            val second = runs.admit(session.id, Admission(fixture.agent, ExecutionInput("two"), onEvent = { events += it }))
             second.job.join()
             assertEquals(1, bindings.size)
             assertTrue(events.none { it is AgentEvent.TextMessageContent })
@@ -380,7 +379,7 @@ val SessionRunnerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     try { awaitCancellation() } finally { withContext(NonCancellable) { binding.events.emit(HarnessEvent.TurnTerminal(checkNotNull(input.runId), RunEndOutcome.Cancelled)) } }
                 }
                 val runs = Runs(SessionLog(fixture.store, clock = testClock), this, factory, fixedSources().ids, observers)
-                val started = async(start = CoroutineStart.UNDISPATCHED) { runCatching { runs.start(fixture.agent, session.id, ExecutionInput("hi")) } }
+                val started = async(start = CoroutineStart.UNDISPATCHED) { runCatching { runs.admit(session.id, Admission(fixture.agent, ExecutionInput("hi"))) } }
                 repeat(round % 7) { yield() }
                 runs.stop(session.id)
                 val result = withTimeout(1000) { started.await() }
@@ -390,7 +389,7 @@ val SessionRunnerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 assertTrue(runs.sessions().isEmpty())
                 val ended = fixture.store.entries(fixture.agent.id, session.id).filterIsInstance<SessionEntry.RunEnded>()
                 assertTrue(ended.size <= 1 && ended.all { it.outcome == RunEndOutcome.Cancelled })
-                val again = runs.start(fixture.agent, session.id, ExecutionInput("again"))
+                val again = runs.admit(session.id, Admission(fixture.agent, ExecutionInput("again")))
                 runs.stop(session.id)
                 withTimeout(1000) { again.job.join() }
             }
@@ -420,8 +419,8 @@ val SessionRunnerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     ExecutionAcceptance()
                 }
                 runs = Runs(SessionLog(fixture.store, clock = testClock), this, factory, fixedSources().ids, observers)
-                val parentRun = runs.start(fixture.agent, parent, ExecutionInput("parent"))
-                val childRun = runs.start(fixture.agent, child, ExecutionInput("child"))
+                val parentRun = runs.admit(parent, Admission(fixture.agent, ExecutionInput("parent")))
+                val childRun = runs.admit(child, Admission(fixture.agent, ExecutionInput("child")))
                 repeat(round % 4) { yield() }
                 when (round % 3) {
                     0 -> { runs.stop(parent); gates.getValue(child).complete(Unit) }

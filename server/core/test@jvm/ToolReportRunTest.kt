@@ -18,6 +18,7 @@ import kinuvo.harness.NativeRun
 import kinuvo.harness.RunKind
 import kinuvo.protocol.model.ModelTier
 import kinuvo.server.tools.ToolService
+import kinuvo.server.execution.Admission
 import kinuvo.testing.harness.scriptedModel
 import kinuvo.protocol.session.SessionEntry
 import kinuvo.protocol.agent.AgentId
@@ -49,10 +50,10 @@ val ToolReportRunTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 override suspend fun reflection(agentId: AgentId, sessionId: SessionId): NativeReflection = error("No Reflection")
             }
             val runs = Runs(SessionLog(fixture.store, clock = testClock), this, NativeExecutionFactory(host, modelFactory = { model }), fixture.sources.ids)
-            val first = runs.start(fixture.agent, session.id, ExecutionInput("start"))
+            val first = runs.admit(session.id, Admission(fixture.agent, ExecutionInput("start")))
             runCurrent()
             val report = SessionEntry.ToolReport("shell", ToolCallId("call"), "exit 0: done")
-            val second = async { runs.start(fixture.agent, session.id, ExecutionInput("", kind = RunKind.Chat(report = report)), queued = true) }
+            val second = async { runs.admit(session.id, Admission(fixture.agent, ExecutionInput("", kind = RunKind.Chat(report = report)), busy = Runs.WhenBusy.WaitThenStart)) }
             runCurrent()
             assertFalse(second.isCompleted)
             assertEquals(1, calls)

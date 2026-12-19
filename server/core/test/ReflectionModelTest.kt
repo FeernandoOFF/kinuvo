@@ -121,4 +121,33 @@ val ReflectionModelTest by testSuite(testConfig = TestConfig.testScope(false)) {
             } finally { harness.close() }
         }
     }
+
+    test("a Hidden Session's Reflection runs only on its pinned model, an open one's on the utility model", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            val configs = mutableListOf<AgentConfig>()
+            val provider = object : TestModelProvider {
+                override val id = "test"
+                override suspend fun models() = listOf(ModelInfo("tools"), ModelInfo("small"), ModelInfo("custom"))
+                override fun model(config: AgentConfig): AgentModel {
+                    configs += config
+                    return scriptedModel { _, _ -> flowOf(StreamFrame.End()) }
+                }
+            }
+            val fixture = RuntimeFixture(providers = listOf(provider))
+            val harness = fixture.runtime()
+            try {
+                val agent = fixture.agent.copy(config = fixture.agent.config.copy(tools = listOf(ToolNames.MEMORY)))
+                fixture.reflectionConfig = ReflectionConfig("test", "small")
+                val entries = listOf(SessionEntry.UserMessage("My preference"), SessionEntry.AssistantMessage("Use examples"))
+                val open = harness.store.createSession(agent.id, "")
+                assertNull(harness.reflect(agent, open.id, entries).error)
+                assertEquals("small", configs.last().model)
+                val hidden = harness.store.createSession(agent.id, "")
+                harness.store.append(agent.id, hidden.id, SessionEntry.Settings(SessionSettings(model = "custom", provider = "test")))
+                harness.store.append(agent.id, hidden.id, SessionEntry.Details(hidden = true))
+                assertNull(harness.reflect(agent, hidden.id, entries).error)
+                assertEquals("custom", configs.last().model)
+            } finally { harness.close() }
+        }
+    }
 }

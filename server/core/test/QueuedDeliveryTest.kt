@@ -40,6 +40,8 @@ private class QueuedDeliveryTestFixture {
     @Volatile var failed = 0
     /** Told of each journal write before it happens. */
     @Volatile var saving: suspend (InboxRecord) -> Unit = {}
+    /** Told of each journal write once it is saved. */
+    @Volatile var saved: suspend (InboxRecord) -> Unit = {}
     /** Built on the first [exercise], from its RuntimeFixture's dispatcher, and reused across a test's later restarts. */
     private var _database: KinuvoDatabase? = null
     private var _journal: InboxJournal? = null
@@ -77,7 +79,7 @@ private class QueuedDeliveryTestFixture {
                 _journal = object : InboxJournal {
                     val inner = RoomInboxJournal(database)
                     override suspend fun load() = inner.load()
-                    override suspend fun save(record: InboxRecord) { saving(record); if (failing || failsFor(record)) { failed++; error("Disk full") }; inner.save(record) }
+                    override suspend fun save(record: InboxRecord) { saving(record); if (failing || failsFor(record)) { failed++; error("Disk full") }; inner.save(record); saved(record) }
                     override suspend fun delete(agentId: AgentId, sessionId: SessionId) { check(!failing) { "Disk full" }; inner.delete(agentId, sessionId) }
                 }
             }
@@ -291,17 +293,18 @@ val QueuedDeliveryTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     started.receive()
                     val waiting = native.send(SendParams(agent, session, "waiting", delivery = SendDelivery.Queue))
                     val claimed = CompletableDeferred<Unit>()
+                    val putBack = CompletableDeferred<Unit>()
                     saving = { record ->
                         if (record.queued.any { m -> m.claimed }) {
                             saving = {}
+                            saved = { after -> if (after.queued.map { m -> m.id to m.claimed } == listOf(waiting.runId.value to false)) putBack.complete(Unit) }
                             runs.shutdown()
                             claimed.complete(Unit)
                         }
                     }
                     release.send(Unit)
                     claimed.await()
-                    withTimeout(5_000) { while (journal.load().singleOrNull()?.queued?.map { m -> m.id to m.claimed } != listOf(waiting.runId.value to false)) delay(10) }
-                    delay(200)
+                    withTimeout(5_000) { putBack.await() }
                     assertEquals(listOf(waiting.runId.value to false), journal.load().single().queued.map { m -> m.id to m.claimed })
                     assertTrue(entries(session).none { e -> e is SessionEntry.Notice && e.code == "queued_message_failed" })
                 }

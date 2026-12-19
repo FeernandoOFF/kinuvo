@@ -235,7 +235,7 @@ class NativeExecution(
         var startingWake = wake
         val claim = inbox.claims(p.session).firstOrNull { it.message.id == p.message.id }
         try {
-            return withContext(Runs.Delivering) { runs.start(p.agent, p.session, p.input, steering = {
+            return withContext(Runs.Delivering) { runs.admit(p.session, Admission(p.agent, p.input, steering = {
                 inbox.drainSteering(p.session).map { pending ->
                     val kind = pending.input.kind as RunKind.Chat
                     SessionEntry.UserMessage(pending.input.text, null, kind.attachments, kind.voice, submissionId = pending.input.submissionId ?: pending.message.id, action = pending.input.action, inputs = pending.input.inputs)
@@ -294,7 +294,7 @@ class NativeExecution(
                         }
                     }
                 }
-            }) }
+            })) }
         } catch (e: Exception) { inbox.closeSteering(p.session); throw e }
     }
 

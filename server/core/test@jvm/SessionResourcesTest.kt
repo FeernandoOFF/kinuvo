@@ -13,6 +13,7 @@ import kinuvo.protocol.session.RunEndOutcome
 import kinuvo.protocol.session.SessionEntry
 import kinuvo.protocol.session.SessionId
 import kinuvo.server.tools.ToolService
+import kinuvo.server.execution.Admission
 import kinuvo.testing.fixedSources
 import kinuvo.testing.harness.ModelScript
 import kinuvo.testing.testClock
@@ -53,9 +54,9 @@ val SessionResourcesTest by testSuite(testConfig = TestConfig.testScope(false)) 
             }
             val runs = Runs(SessionLog(fixture.store, clock = testClock), this, factory, fixedSources().ids)
             assertEquals(0, selections.size)
-            runs.start(fixture.agent, session.id, ExecutionInput("first")).job.join()
+            runs.admit(session.id, Admission(fixture.agent, ExecutionInput("first"))).job.join()
             assertEquals(listOf("model-1"), selections)
-            runs.start(fixture.agent, session.id, ExecutionInput("second")).job.join()
+            runs.admit(session.id, Admission(fixture.agent, ExecutionInput("second"))).job.join()
             assertEquals(listOf("model-1", "model-2"), selections)
             assertEquals(2, toolSets.distinct().size)
             assertEquals(1, opens)
@@ -66,7 +67,7 @@ val SessionResourcesTest by testSuite(testConfig = TestConfig.testScope(false)) 
             runs.evict(session.id)
             testScheduler.runCurrent()
             assertEquals(1, closes)
-            runs.start(fixture.agent, session.id, ExecutionInput("third")).job.join()
+            runs.admit(session.id, Admission(fixture.agent, ExecutionInput("third"))).job.join()
             assertEquals(2, opens)
             runs.shutdown()
             assertEquals(2, closes)

@@ -127,6 +127,9 @@ internal class SessionRunner(val sessionId: SessionId, private val runs: Runs) {
 
     internal val idle get() = slot == null && pumping == null
 
+    /** Its Session was evicted while it was busy, so [Runs.evict] runs again when its run and pump are done. Set once, never cleared. */
+    @Volatile internal var evicting = false
+
     private fun post(command: Command) {
         mailbox.withLock { pending.addLast(command); if (draining) return; draining = true }
         while (true) {
@@ -184,6 +187,7 @@ internal class SessionRunner(val sessionId: SessionId, private val runs: Runs) {
             }
         }
         released.done.complete()
+        if (evicting) runs.evict(sessionId, this)
     }
 
     /** The reservation of this Session for [agent]; a caller that [busy] makes wait waits for the run before it. */
@@ -241,7 +245,7 @@ internal class SessionRunner(val sessionId: SessionId, private val runs: Runs) {
 
     /**
      * Runs [spec]'s input in this Session, or fails when one is active ([Runs.Busy]). The run's start and input are logged before this
-     * returns, so an acknowledged send is never lost to a Stop; the sealed terminal's outcome and usage close it (see [Runs.start]).
+     * returns, so an acknowledged send is never lost to a Stop; the sealed terminal's outcome and usage close it (see [Runs.admit]).
      */
     suspend fun admit(spec: Admission): Runs.Run {
         val agent = spec.agent
@@ -439,6 +443,7 @@ internal class SessionRunner(val sessionId: SessionId, private val runs: Runs) {
                     runs.exclusive {
                         pumping = null
                         if (!delivery.closing && delivery.pending(sessionId)) pump(delivery)
+                        else if (evicting) runs.evict(sessionId, this@SessionRunner)
                     }
                 }
             }
