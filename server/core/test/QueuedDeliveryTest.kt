@@ -646,5 +646,40 @@ val QueuedDeliveryTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 }
             }
         }
+
+        test("a report that arrives after its Session was deleted creates no runner and journals nothing") {
+            with(it) {
+                exercise { native, _, _, runs, session ->
+                    native.forget(agent, session)
+                    val saves = mutableListOf<SessionId>()
+                    saving = { record -> saves += record.sessionId }
+                    native.report(agent, session, { null }) { _, _ -> false }
+                    native.stop(session)
+                    assertNull(runs.runnerOrNull(session))
+                    assertTrue(saves.isEmpty() && journal.load().none { record -> record.sessionId == session })
+                    assertFails { native.send(SendParams(agent, session, "late")) }
+                    assertNull(runs.runnerOrNull(session))
+                }
+            }
+        }
+
+        test("a Stop that lands between a turn's resume and its admission refuses the send instead of running it") {
+            with(it) {
+                exercise { native, started, _, runs, session ->
+                    native.send(SendParams(agent, session, "first"))
+                    started.receive()
+                    native.send(SendParams(agent, session, "waiting", delivery = SendDelivery.Queue))
+                    native.stop(session)
+                    runs.join(session)
+                    var stopped = false
+                    saving = { record -> if (record.sessionId == session && !stopped) { stopped = true; runs.stop(session) } }
+                    assertFailsWith<ServerException> { native.send(SendParams(agent, session, "raced")) }
+                    assertTrue(stopped)
+                    assertTrue(started.tryReceive().isFailure)
+                    assertFalse(runs.isActive(session))
+                    assertEquals(listOf("first"), entries(session).filterIsInstance<SessionEntry.UserMessage>().map { message -> message.text })
+                }
+            }
+        }
     }
 }
