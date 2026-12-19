@@ -52,34 +52,24 @@ for line in sys.stdin:
 
 val AcpPortedTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
-    test("a stale refusal cannot restore voice policy over a newer chat") {
+    test("an accepted chat prompt keeps trusted calls allowed while its turn runs") {
         val dir = Files.createTempDirectory("kinuvo-acp-ported")
         val rig = Ported(server("""
 elif m=='session/prompt':
-    if 'old' not in globals():
-        old=r
-        update({'sessionUpdate':'state_update','state':'running'})
-        update({'sessionUpdate':'state_update','state':'idle','stopReason':'end_turn'})
-    else:
-        emit({'jsonrpc':'2.0','id':old['id'],'error':{'code':-32000,'message':'busy'}})
-        emit({'jsonrpc':'2.0','id':'p1','method':'session/request_permission','params':{'sessionId':'external-1','title':'One?','options':[{'optionId':'yes','name':'Allow','kind':'allow_once'}]}})
+    update({'sessionUpdate':'state_update','state':'running'})
+    reply(r,{'messageId':'u'})
+    emit({'jsonrpc':'2.0','id':'p1','method':'session/request_permission','params':{'sessionId':'external-1','title':'One?','options':[{'optionId':'yes','name':'Allow','kind':'allow_once'}]}})
 elif r.get('id')=='p1':
     open('chosen','w').write(r['result']['outcome'].get('optionId','none'))
+    update({'sessionUpdate':'state_update','state':'idle','stopReason':'end_turn'})
 """.trimStart()), dir)
-        val observedKind = CompletableDeferred<RunKind>()
         val session = rig.open(AcpExecutionFactory(Sources.system(), policy = { _, _, kind, _ ->
-            observedKind.complete(kind)
-            if ((kind as? RunKind.Chat)?.voice == true) HarnessVerdict.Allow else HarnessVerdict.Ask
+            if ((kind as? RunKind.Chat)?.voice == false) HarnessVerdict.Allow else HarnessVerdict.Ask
         }))
         try {
-            val voice = rig.scope.async { session.submit(ExecutionInput("voice", runId = RunId("voice"), kind = RunKind.Chat(voice = true)), SteeringSource.None) }
-            rig.until { events -> events.any { it is HarnessEvent.TurnTerminal } }
-            voice.cancelAndJoin()
-            val chat = rig.scope.async { session.submit(ExecutionInput("chat", runId = RunId("chat"), kind = RunKind.Chat()), SteeringSource.None) }
-            assertEquals(false, (withTimeout(10_000) { observedKind.await() } as RunKind.Chat).voice)
-            withTimeout(10_000) { while (rig.binding.state.snapshot().pending.size != 1) yield() }
-            assertFalse(Files.exists(dir.resolve("chosen")))
-            chat.cancelAndJoin()
+            rig.scope.launch { runCatching { session.submit(ExecutionInput("go", runId = RunId("c"), kind = RunKind.Chat()), SteeringSource.None) } }
+            withTimeout(10_000) { while (!Files.exists(dir.resolve("chosen"))) delay(20) }
+            assertEquals("yes", Files.readString(dir.resolve("chosen")))
         } finally { session.close(); rig.scope.cancel() }
     }
 

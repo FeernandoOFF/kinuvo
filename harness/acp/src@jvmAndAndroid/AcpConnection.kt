@@ -175,7 +175,7 @@ private class Responses(private val delegate: Transport, private val initialized
     override fun onFrame(handler: (TransportFrame) -> Unit) = delegate.onFrame { frame ->
         messages(frame).forEach { message ->
             if (!seen && message is JsonRpcSuccessResponse) { seen = true; initialized(message.result) }
-            if (message is JsonRpcResponse) context.settled(message.id)
+            if (message is JsonRpcResponse) context.settled(message.id, accepted = message is JsonRpcSuccessResponse)
         }
         handler(frame)
     }

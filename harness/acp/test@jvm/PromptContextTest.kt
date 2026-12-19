@@ -21,7 +21,7 @@ val PromptContextTest by testSuite(testConfig = TestConfig.testScope(false)) {
         assertNull(context.kind)
         context.sent(id(1))
         assertEquals(voice, context.kind)
-        context.settled(id(1))
+        context.settled(id(1), accepted = false)
         assertNull(context.kind)
     }
 
@@ -33,9 +33,9 @@ val PromptContextTest by testSuite(testConfig = TestConfig.testScope(false)) {
         context.dispatch(chat)
         context.sent(id(2))
         assertEquals(chat, context.kind)
-        context.settled(id(2))
+        context.settled(id(2), accepted = false)
         assertNull(context.kind)
-        context.settled(id(1))
+        context.settled(id(1), accepted = false)
         assertNull(context.kind)
     }
 
@@ -47,18 +47,18 @@ val PromptContextTest by testSuite(testConfig = TestConfig.testScope(false)) {
         assertNull(context.kind)
         context.sent(id(2))
         assertEquals(chat, context.kind)
-        context.settled(id(1))
+        context.settled(id(1), accepted = false)
         assertEquals(chat, context.kind)
-        context.settled(id(2))
+        context.settled(id(2), accepted = false)
         assertNull(context.kind)
     }
 
     test("repeated supersession keeps only the latest prompt") {
         val context = PromptContext()
         repeat(1_000) { context.dispatch(voice); context.sent(id(it)) }
-        repeat(999) { context.settled(id(it)) }
+        repeat(999) { context.settled(id(it), accepted = false) }
         assertEquals(voice, context.kind)
-        context.settled(id(999))
+        context.settled(id(999), accepted = false)
         assertNull(context.kind)
     }
 
@@ -70,13 +70,17 @@ val PromptContextTest by testSuite(testConfig = TestConfig.testScope(false)) {
         assertNull(context.kind)
     }
 
-    test("a binding keeps its dispatch generation and every end moves it on") {
+    test("an accepted prompt keeps its kind without voice until the next dispatch") {
         val context = PromptContext()
-        context.dispatch(voice)
-        val dispatched = context.generation
+        context.dispatch(chat)
         context.sent(id(1))
-        assertEquals(dispatched, context.generation)
-        context.settled(id(1))
-        assertTrue(context.generation > dispatched)
+        context.settled(id(1), accepted = true)
+        assertSame(chat, context.kind)
+        context.dispatch(voice)
+        context.sent(id(2))
+        context.settled(id(2), accepted = true)
+        assertEquals(false, (context.kind as RunKind.Chat).voice)
+        context.cancelled()
+        assertNull(context.kind)
     }
 }
