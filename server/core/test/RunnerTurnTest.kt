@@ -8,6 +8,7 @@ import kinuvo.protocol.session.SessionEntry
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.yield
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -56,6 +57,7 @@ val RunnerTurnTest by testSuite {
             val write = async { turn.store.append(id, emptyList()) }
             entered.await()
             val sealed = async { turn.seal(RunEndOutcome.Completed) }
+            yield()
             assertFalse(sealed.isCompleted)
             release.complete(Unit)
             write.await(); sealed.await()

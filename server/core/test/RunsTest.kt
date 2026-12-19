@@ -59,7 +59,7 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
         }
     }
 
-    test("a run ends once however its harness repeats, delays or reorders terminals, and a stale generation cannot write", testConfig = TestConfig.testScope(true)) {
+    test("one RunEnded however the harness repeats, delays or reorders terminals, and a stale binding cannot write", testConfig = TestConfig.testScope(true)) {
         with(testScope) {
             val fixture = RuntimeFixture()
             val session = fixture.store.createSession(fixture.agent.id, "")
