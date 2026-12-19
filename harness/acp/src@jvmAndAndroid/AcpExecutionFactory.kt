@@ -3,7 +3,6 @@ package kinuvo.harness.acp
 
 import com.agentclientprotocol.client.v2.*
 import com.agentclientprotocol.model.v2.*
-import com.agentclientprotocol.rpc.RequestId
 import kinuvo.harness.*
 import kinuvo.protocol.*
 import kinuvo.protocol.approval.*
@@ -11,8 +10,6 @@ import kinuvo.protocol.execution.*
 import kinuvo.protocol.session.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.serialization.json.*
 import kinuvo.sources.Sources
 import java.io.IOException
@@ -123,7 +120,7 @@ class AcpExecutionFactory(private val sources: Sources, private val probeTimeout
                 val answer = requests.ask(prompt)
                 return ProtocolJson.decodeFromJsonElement(CreateElicitationResponse.serializer(), prompt.encodeAnswer(answer))
             }
-        }, { reducer.lost(broker::lost) }, cwd = registration.cwd, launcher = launcher, io = sources.dispatchers.io, onPromptSent = context::sent) } catch (e: Throwable) { lane.close(); throw e }
+        }, { reducer.lost(broker::lost) }, cwd = registration.cwd, launcher = launcher, io = sources.dispatchers.io, context = context) } catch (e: Throwable) { lane.close(); throw e }
         try {
             val operations = object : ClientSessionOperations {
                 override suspend fun requestPermission(request: RequestPermissionRequest) = permission(request, registration, state, requests, reducer, context.kind)
@@ -171,25 +168,5 @@ class AcpExecutionFactory(private val sources: Sources, private val probeTimeout
     private suspend fun reported(request: JsonObject, reducer: AcpReducer): JsonObject? {
         val call = ((request["subject"] as? JsonObject)?.get("toolCall") ?: request["toolCall"]) as? JsonObject
         return (call?.get("toolCallId") as? JsonPrimitive)?.contentOrNull?.let { reducer.reported(it) }
-    }
-}
-
-private class PromptContext {
-    private data class Context(val generation: Long = 0, val kind: RunKind? = null, val prior: RunKind? = null, val request: RequestId? = null)
-    private val current = MutableStateFlow(Context())
-    val kind get() = current.value.kind
-
-    fun dispatch(kind: RunKind) {
-        current.update { Context(it.generation + 1, kind, it.kind) }
-    }
-
-    fun sent(id: RequestId): () -> Unit {
-        val sent = current.updateAndGet {
-            if (it.request == null) it.copy(request = id) else Context(it.generation + 1, request = id)
-        }
-        return {
-            current.compareAndSet(sent, sent.copy(kind = sent.prior))
-            Unit
-        }
     }
 }
