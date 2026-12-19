@@ -83,10 +83,9 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val ended = fixture.store.entries(fixture.agent.id, session.id).filterIsInstance<SessionEntry.RunEnded>()
                 assertEquals(listOf(first.id.value, second.id.value), ended.map { it.runId })
                 assertEquals(listOf<RunEndOutcome>(RunEndOutcome.Failed("first"), RunEndOutcome.Failed("first")), ended.map { it.outcome })
-                val (old, current) = bindings
-                assertFailsWith<IllegalStateException> { old.store.append(first.id, emptyList()) }
-                assertFailsWith<IllegalStateException> { current.store.append(first.id, emptyList()) }
-                assertFailsWith<IllegalStateException> { current.store.append(second.id, emptyList()) }
+                val binding = bindings.single()
+                assertFailsWith<IllegalStateException> { binding.store.append(first.id, emptyList()) }
+                assertFailsWith<IllegalStateException> { binding.store.append(second.id, emptyList()) }
             } finally { runScope.cancel() }
         }
     }
@@ -125,6 +124,7 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 withTimeout(1000) { join.await() }
                 result.getOrNull()?.job?.join()
                 assertFalse(runs.isActive(session.id))
+                runs.shutdown()
             }
         }
     }
@@ -170,10 +170,12 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 assertEquals(listOf("first", "second"), order)
                 assertEquals(listOf(true), done)
                 assertEquals(listOf(session.id), cancelled)
-                assertEquals(1, closed)
+                assertEquals(0, closed)
                 assertEquals(0, prompts)
                 assertTrue(runs.sessions().isEmpty())
                 assertEquals(0, runs.activity.value.runs)
+                runs.shutdown()
+                assertEquals(1, closed)
             }
         }
     }
@@ -201,6 +203,7 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             assertEquals("sent", entries.filterIsInstance<SessionEntry.UserMessage>().single().submissionId)
             assertEquals(RunEndOutcome.Cancelled, entries.filterIsInstance<SessionEntry.RunEnded>().single().outcome)
             assertTrue(admitted(entries, "sent"))
+            runs.shutdown()
         }
     }
 
@@ -232,6 +235,7 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             assertEquals(RunEndOutcome.Cancelled, entries.filterIsInstance<SessionEntry.RunEnded>().single().outcome)
             assertEquals(listOf(true), done)
             assertEquals(0, prompts)
+            runs.shutdown()
         }
     }
 
@@ -259,6 +263,7 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 if (stopAll) runs.stopAll() else runs.stop(session.id)
                 run.job.join()
                 assertEquals(if (stopAll && !composed) listOf(run.id) else emptyList(), interrupted, "stopAll=$stopAll composed=$composed")
+                runs.shutdown()
             }
         }
     }
@@ -301,6 +306,7 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             assertEquals(listOf(run.id), interrupted)
             assertEquals(listOf(true), done)
             assertTrue(runs.sessions().isEmpty())
+            runs.shutdown()
         }
     }
 
@@ -398,7 +404,7 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
         }
     }
 
-    test("a run whose admission can't be logged closes its execution before releasing the Session", testConfig = TestConfig.testScope(true)) {
+    test("a run whose admission can't be logged releases the Session and leaves its execution open for the next run", testConfig = TestConfig.testScope(true)) {
         with(testScope) {
             val inner = TestHome(fixedSources()).store
             val store = object : kinuvo.server.store.Store by inner {
@@ -419,9 +425,11 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             }
             val runs = Runs(SessionLog(store, clock = testClock), this, factory, fixedSources().ids)
             assertFailsWith<IllegalStateException> { runs.start(agent, session.id, ExecutionInput("hi")) }
-            assertEquals(1, closed)
+            assertEquals(0, closed)
             assertTrue(runs.sessions().isEmpty())
             runs.join(session.id)
+            runs.shutdown()
+            assertEquals(1, closed)
         }
     }
 
@@ -463,13 +471,12 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope) = object : ExecutionSession {
                     override val capabilities = ExecutionCapabilities()
                     override suspend fun prompt(input: ExecutionInput) = ExecutionAcceptance()
-                    override suspend fun close() { closing.await() }
                     override suspend fun cancel() {}
                     override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
                 }
             }
             val runs = Runs(SessionLog(fixture.store, clock = testClock), this, factory, fixedSources().ids)
-            val a = runs.start(fixture.agent, session.id, ExecutionInput("a"))
+            val a = runs.start(fixture.agent, session.id, ExecutionInput("a"), onDone = { closing.await() })
             testScheduler.runCurrent()
             val b = async { runCatching { runs.start(fixture.agent, session.id, ExecutionInput("b")) } }
             try {
@@ -478,6 +485,7 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 assertEquals("A run is already active in this session", b.await().exceptionOrNull()?.message)
             } finally { closing.complete(Unit) }
             a.job.join()
+            runs.shutdown()
         }
     }
 
@@ -506,6 +514,7 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             assertTrue(keptRun.job.isActive)
             runs.stopAll()
             keptRun.job.join()
+            runs.shutdown()
         }
     }
 }

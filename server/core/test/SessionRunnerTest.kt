@@ -10,6 +10,7 @@ import kinuvo.harness.ExecutionInput
 import kinuvo.harness.ExecutionSession
 import kinuvo.harness.ExecutionState
 import kinuvo.harness.HarnessEvent
+import kinuvo.server.execution.Admission
 import kinuvo.harness.SessionBinding
 import kinuvo.harness.SteeringSource
 import kinuvo.protocol.agent.AgentId
@@ -309,6 +310,60 @@ val SessionRunnerTest by testSuite(testConfig = TestConfig.testScope(false)) {
             held.complete(Unit)
             withTimeout(1000) { run.job.join() }
             assertFalse(runs.isActive(session.id))
+        }
+    }
+
+    test("the Session's one opened session reports to the run holding it: a finished run's late events reach neither the next run nor the log", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            val fixture = RuntimeFixture()
+            val session = fixture.store.createSession(fixture.agent.id, "")
+            val bindings = mutableListOf<SessionBinding>()
+            val factory = scripted(onOpen = { bindings += it }) { binding, input, _ ->
+                binding.events.emit(HarnessEvent.TurnTerminal(checkNotNull(input.runId), RunEndOutcome.Completed, RunUsage(1, 1)))
+                ExecutionAcceptance()
+            }
+            val runs = Runs(SessionLog(fixture.store, clock = testClock), this, factory, fixedSources().ids)
+            val first = runs.start(fixture.agent, session.id, ExecutionInput("one"))
+            first.job.join()
+            val binding = bindings.single()
+            binding.events.emit(HarnessEvent.Lost("late"))
+            binding.events.emit(HarnessEvent.TurnTerminal(first.id, RunEndOutcome.Cancelled))
+            binding.state.boundSink().publish(AgentEvent.TextMessageContent("late", "late"))
+            assertFailsWith<IllegalStateException> { binding.store.append(first.id, emptyList()) }
+            val events = mutableListOf<AgentEvent>()
+            val second = runs.start(fixture.agent, session.id, ExecutionInput("two"), onEvent = { events += it })
+            second.job.join()
+            assertEquals(1, bindings.size)
+            assertTrue(events.none { it is AgentEvent.TextMessageContent })
+            assertEquals(listOf(RunEndOutcome.Completed, RunEndOutcome.Completed), fixture.store.entries(fixture.agent.id, session.id).filterIsInstance<SessionEntry.RunEnded>().map { it.outcome })
+            runs.shutdown()
+        }
+    }
+
+    test("a busy Session fails the run asking to fail, and starts the one asking to wait once the run before it ends", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            val fixture = RuntimeFixture()
+            val session = fixture.store.createSession(fixture.agent.id, "")
+            val held = CompletableDeferred<Unit>()
+            val ran = mutableListOf<String>()
+            val factory = scripted { binding, input, _ ->
+                ran += input.text
+                if (input.text == "first") held.await()
+                binding.events.emit(HarnessEvent.TurnTerminal(checkNotNull(input.runId), RunEndOutcome.Completed))
+                ExecutionAcceptance()
+            }
+            val runs = Runs(SessionLog(fixture.store, clock = testClock), this, factory, fixedSources().ids)
+            val first = runs.admit(session.id, Admission(fixture.agent, ExecutionInput("first")))
+            testScheduler.runCurrent()
+            assertIs<Runs.Busy>(runCatching { runs.admit(session.id, Admission(fixture.agent, ExecutionInput("refused"), Runs.WhenBusy.Fail)) }.exceptionOrNull())
+            val waiting = async { runs.admit(session.id, Admission(fixture.agent, ExecutionInput("report"), Runs.WhenBusy.WaitThenStart, Runs.Kind.Report)) }
+            testScheduler.runCurrent()
+            assertFalse(waiting.isCompleted)
+            held.complete(Unit)
+            first.job.join()
+            withTimeout(1000) { waiting.await() }.job.join()
+            assertEquals(listOf("first", "report"), ran)
+            runs.shutdown()
         }
     }
 

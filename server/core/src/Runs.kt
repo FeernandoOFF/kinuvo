@@ -10,7 +10,7 @@ import kinuvo.protocol.session.AgentEvent
 import kinuvo.protocol.session.RunId
 import kinuvo.protocol.session.SessionEntry
 import kinuvo.protocol.session.SessionId
-import kinuvo.server.execution.RunSpec
+import kinuvo.server.execution.Admission
 import kinuvo.server.execution.SessionRunner
 import kinuvo.sources.IdSource
 import kotlinx.coroutines.CoroutineScope
@@ -28,7 +28,7 @@ import kotlin.coroutines.CoroutineContext
 data class RunActivity(val runs: Int = 0, val steps: Long = 0)
 
 /**
- * The active runs, at most one per Session, each driven by its Session's [SessionRunner], which opens its built-in session per run. They
+ * The active runs, at most one per Session, each driven by its Session's [SessionRunner], which opens its built-in session once per Session. They
  * belong to the server: they outlive the client that started them.
  */
 class Runs(
@@ -40,6 +40,9 @@ class Runs(
 ) {
     class Run(val id: RunId, val job: Job)
     class Busy : IllegalStateException("A run is already active in this session")
+
+    /** What a run does when its Session already has one: fails with [Busy], or waits for the run before it. */
+    enum class WhenBusy { Fail, WaitThenStart }
 
     enum class Kind { User, Child, Routine, Workflow, Report, Wake, Task }
 
@@ -69,7 +72,7 @@ class Runs(
     internal fun runner(sessionId: SessionId): SessionRunner = runners.block { it.getOrPut(sessionId) { SessionRunner(sessionId, this) } }
 
     /** Runs [block], which reserves [runner]'s Session for [agent], unless [agent] is being deleted or [runner] was evicted. */
-    internal fun <T> admit(runner: SessionRunner, agent: AgentId, block: () -> T): T = runners.block {
+    internal fun <T> reserving(runner: SessionRunner, agent: AgentId, block: () -> T): T = runners.block {
         if (shut) throw ShutDown()
         check(agent !in closed) { "Agent '$agent' is being deleted" }
         if (it[runner.sessionId] !== runner) throw Evicted()
@@ -121,10 +124,13 @@ class Runs(
         onDone: suspend (stopped: Boolean) -> Unit = {},
         onInterrupted: suspend (RunId) -> Unit = {},
         steering: (suspend () -> List<SessionEntry>)? = null,
-    ): Run {
-        val spec = RunSpec(agent, input, queued, kind, reserved, commit, onEvent, onDone, onInterrupted, steering)
+    ): Run =
+        admit(sessionId, Admission(agent, input, if (queued) WhenBusy.WaitThenStart else WhenBusy.Fail, kind, reserved, commit, onEvent, onDone, onInterrupted, steering))
+
+    /** Asks [sessionId]'s runner to run [admission], or to fail it with [Busy]; see [start] for what the callbacks see. */
+    internal suspend fun admit(sessionId: SessionId, admission: Admission): Run {
         while (true) {
-            try { return runner(sessionId).start(spec) } catch (_: Evicted) { continue }
+            try { return runner(sessionId).admit(admission) } catch (_: Evicted) { continue }
         }
     }
 
@@ -139,10 +145,11 @@ class Runs(
     suspend fun shutdown() {
         runners.block { shut = true }
         stopAll()
+        runners.block { all -> all.values.mapNotNull(SessionRunner::retire) }.joinAll()
     }
 
     /** Drops [sessionId]'s runner once it has nothing active, queued or pumping, e.g. when the Session is deleted. */
-    internal fun evict(sessionId: SessionId) { runners.block { all -> if (all[sessionId]?.idle == true) all.remove(sessionId) } }
+    internal fun evict(sessionId: SessionId) { runners.block { all -> if (all[sessionId]?.idle == true) all.remove(sessionId)?.retire() } }
 
     /** Stops every run but those in [except], and waits for the stopped ones to save their partial output. */
     suspend fun stopAll(except: Set<SessionId> = emptySet()) {

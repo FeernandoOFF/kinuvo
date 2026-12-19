@@ -1,5 +1,6 @@
 package kinuvo.server
 
+import kinuvo.server.execution.Admission
 import kinuvo.harness.messageText
 import kinuvo.protocol.session.MessageInput
 import kinuvo.protocol.surface.SurfaceAction
@@ -265,7 +266,7 @@ class Workflows internal constructor(
                             val prompt = render(run.id, step.prompt)
                             var failure: String? = null
                             var stopped = false
-                            val active = runs.start(agent, session, ExecutionInput(prompt, inputs = step.inputs.map { (name, text) -> MessageInput(name, render(run.id, text)) }), kind = Runs.Kind.Workflow, onEvent = { if (it is AgentEvent.RunError) failure = it.message }, onDone = { stopped = it })
+                            val active = runs.admit(session, Admission(agent, ExecutionInput(prompt, inputs = step.inputs.map { (name, text) -> MessageInput(name, render(run.id, text)) }), kind = Runs.Kind.Workflow, onEvent = { if (it is AgentEvent.RunError) failure = it.message }, onDone = { stopped = it }))
                             active.job.join()
                             if (stopped) error("Step Session was cancelled")
                             failure?.let { error(it) }

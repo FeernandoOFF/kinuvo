@@ -8,6 +8,8 @@ import kinuvo.harness.BUILT_IN_HARNESS
 import kinuvo.harness.ExecutionInput
 import kinuvo.harness.ExecutionSession
 import kinuvo.harness.ExecutionSink
+import kinuvo.harness.HarnessSink
+import kinuvo.harness.RunStore
 import kinuvo.harness.RunKind
 import kinuvo.harness.SessionBinding
 import kinuvo.harness.SteeringSource
@@ -40,18 +42,18 @@ import kotlin.time.TimeSource
 
 private val logger = KotlinLogging.logger("kinuvo.runs")
 
-/** What [SessionRunner.start] needs to run one turn. */
-internal class RunSpec(
+/** What a Session's runner is asked to run: one turn and how it reacts to a Session that is busy. */
+internal class Admission(
     val agent: Agent,
     val input: ExecutionInput,
-    val queued: Boolean,
-    val kind: Runs.Kind,
-    val reserved: suspend () -> Unit,
-    val commit: suspend (suspend () -> Unit) -> Unit,
-    val onEvent: suspend (AgentEvent) -> Unit,
-    val onDone: suspend (stopped: Boolean) -> Unit,
-    val onInterrupted: suspend (RunId) -> Unit,
-    val steering: (suspend () -> List<SessionEntry>)?,
+    val busy: Runs.WhenBusy = Runs.WhenBusy.Fail,
+    val kind: Runs.Kind = Runs.Kind.User,
+    val reserved: suspend () -> Unit = {},
+    val commit: suspend (suspend () -> Unit) -> Unit = { it() },
+    val onEvent: suspend (AgentEvent) -> Unit = {},
+    val onDone: suspend (stopped: Boolean) -> Unit = {},
+    val onInterrupted: suspend (RunId) -> Unit = {},
+    val steering: (suspend () -> List<SessionEntry>)? = null,
 )
 
 /** What a [SessionRunner]'s delivery pump asks of the queue it delivers; every call but [step] and [ready] is quick. */
@@ -88,7 +90,7 @@ internal class SessionRunner(val sessionId: SessionId, private val runs: Runs) {
     }
 
     private sealed interface Command {
-        class Reserve(val agent: Agent, val queued: Boolean, val reply: CompletableDeferred<Slot>) : Command
+        class Reserve(val agent: Agent, val busy: Runs.WhenBusy, val reply: CompletableDeferred<Slot>) : Command
         class Withdraw(val reply: CompletableDeferred<Slot>) : Command
         class Bind(val slot: Slot, val job: Job, val reply: CompletableDeferred<Boolean>) : Command
         class Cancel(val interrupted: Boolean, val reply: CompletableDeferred<Job?>?) : Command
@@ -102,6 +104,23 @@ internal class SessionRunner(val sessionId: SessionId, private val runs: Runs) {
     private var draining = false
 
     @Volatile private var slot: Slot? = null
+
+    /** The ports of the run holding the reservation; runs never overlap, so the Session's one opened session reports to this run alone. */
+    private class TurnPorts(val turn: RunnerTurn, val sink: ExecutionSink)
+    @Volatile private var ports: TurnPorts? = null
+    /** The Session's built-in session, opened by its first run and closed when the runner retires; each turn resolves its own resources. */
+    @Volatile private var shared: ExecutionSession? = null
+
+    private val binding by lazy {
+        val sink = object : ExecutionSink {
+            override suspend fun publish(event: AgentEvent) { ports?.sink?.publish(event) }
+            override suspend fun commit(entries: List<SessionEntry>) { checkNotNull(ports) { "No run is active" }.sink.commit(entries) }
+        }
+        val events = HarnessSink { event -> ports?.turn?.events?.emit(event) }
+        val store = RunStore { id, entries -> (ports ?: error("Revoked run port")).turn.store.append(id, entries) }
+        SessionBinding.of(sessionId, sink, events, store, runs.scope)
+    }
+
     private val waiting = ArrayDeque<Command.Reserve>()
 
     val active get() = slot != null
@@ -144,10 +163,10 @@ internal class SessionRunner(val sessionId: SessionId, private val runs: Runs) {
 
     private fun reserve(command: Command.Reserve) {
         try {
-            val reserved = runs.admit(this, command.agent.id) {
+            val reserved = runs.reserving(this, command.agent.id) {
                 when {
                     slot == null -> Slot().also { slot = it }
-                    command.queued -> null
+                    command.busy == Runs.WhenBusy.WaitThenStart -> null
                     else -> throw Runs.Busy()
                 }
             }
@@ -160,22 +179,29 @@ internal class SessionRunner(val sessionId: SessionId, private val runs: Runs) {
             slot = null
             while (true) {
                 val next = waiting.removeFirstOrNull() ?: break
-                try { runs.admit(this, next.agent.id) { Slot().also { slot = it } }.also { next.reply.complete(it) }; break }
+                try { runs.reserving(this, next.agent.id) { Slot().also { slot = it } }.also { next.reply.complete(it) }; break }
                 catch (e: Throwable) { next.reply.completeExceptionally(e) }
             }
         }
         released.done.complete()
     }
 
-    /** The reservation of this Session for [agent]; a [queued] caller waits for the run before it. */
-    private suspend fun reserve(agent: Agent, queued: Boolean): Slot {
+    /** The reservation of this Session for [agent]; a caller that [busy] makes wait waits for the run before it. */
+    private suspend fun reserve(agent: Agent, busy: Runs.WhenBusy): Slot {
         val reply = CompletableDeferred<Slot>()
-        post(Command.Reserve(agent, queued, reply))
+        post(Command.Reserve(agent, busy, reply))
         try { return reply.await() }
         catch (e: CancellationException) {
             post(Command.Withdraw(reply))
             throw e
         }
+    }
+
+    /** Closes the Session's opened built-in session; a later run opens it again. Callers hold no reservation, e.g. once the runner is evicted. */
+    internal fun retire(): Job? {
+        val closing = shared ?: return null
+        shared = null
+        return runs.scope.launch { runCatching { closing.close() } }
     }
 
     /** Stops the run or its setup in flight; effective at once unless another coroutine is draining the mailbox, which applies it next. */
@@ -217,21 +243,21 @@ internal class SessionRunner(val sessionId: SessionId, private val runs: Runs) {
      * Runs [spec]'s input in this Session, or fails when one is active ([Runs.Busy]). The run's start and input are logged before this
      * returns, so an acknowledged send is never lost to a Stop; the sealed terminal's outcome and usage close it (see [Runs.start]).
      */
-    suspend fun start(spec: RunSpec): Runs.Run {
+    suspend fun admit(spec: Admission): Runs.Run {
         val agent = spec.agent
         val input = spec.input
         val kind = spec.kind
-        if (!spec.queued) awaitEnded()
-        val reservation = reserve(agent, spec.queued)
+        if (spec.busy == Runs.WhenBusy.Fail) awaitEnded()
+        val reservation = reserve(agent, spec.busy)
         // Counted from the reservation, while the session is still being opened; completing it releases the count once.
         val counted = Job().also { runs.activityState.update { a -> a.copy(runs = a.runs + 1) } }
         counted.invokeOnCompletion { runs.activityState.update { a -> a.copy(runs = a.runs - 1) } }
-        var ports: RunnerTurn? = null
+        var current: RunnerTurn? = null
         var opened: ExecutionSession? = null
         var notified = false
         try {
             val runId = input.runId ?: RunId(runs.ids.next())
-            val turn = RunnerTurn(runId) { entries -> runs.log.appendAll(agent.id, sessionId, entries) }.also { ports = it }
+            val turn = RunnerTurn(runId) { entries -> runs.log.appendAll(agent.id, sessionId, entries) }.also { current = it }
             suspend fun emit(event: AgentEvent) {
                 spec.onEvent(event); runs.log.publish(agent.id, sessionId, event); runs.activityState.update { a -> a.copy(steps = a.steps + 1) }
             }
@@ -243,7 +269,7 @@ internal class SessionRunner(val sessionId: SessionId, private val runs: Runs) {
                 }
                 override suspend fun commit(entries: List<SessionEntry>) { runs.log.appendAll(agent.id, sessionId, entries) }
             }
-            val binding = SessionBinding.of(sessionId, sink, turn.events, turn.store, runs.scope)
+            ports = TurnPorts(turn, sink)
             // Setup runs under the handle, so a Stop meanwhile cancels it rather than waiting it out.
             try {
                 supervisorScope {
@@ -251,7 +277,7 @@ internal class SessionRunner(val sessionId: SessionId, private val runs: Runs) {
                         notified = true
                         runs.observers.started(agent.id, sessionId, kind)
                         spec.reserved()
-                        opened = runs.factory.open(BUILT_IN_HARNESS, builtInRegistration(agent), binding)
+                        opened = shared ?: runs.factory.open(BUILT_IN_HARNESS, builtInRegistration(agent), binding).also { shared = it }
                     }
                     bind(reservation, setup)
                     setup.await()
@@ -311,27 +337,25 @@ internal class SessionRunner(val sessionId: SessionId, private val runs: Runs) {
                         post(Command.Ending(reservation))
                         // The Session stays reserved until all of this is done, so the next run never overlaps it.
                         withContext(NonCancellable + EndingRun(sessionId)) {
-                            try { session.close() } finally {
-                                val fallback = failure?.let { RunEndOutcome.Failed(it.message ?: "Run failed") } ?: RunEndOutcome.Completed
-                                var outcome: RunEndOutcome = if (stopped) RunEndOutcome.Cancelled else fallback
-                                runCatching {
-                                    val sealed = turn.seal(fallback)
-                                    outcome = when {
-                                        stopped -> RunEndOutcome.Cancelled
-                                        setupFailed -> RunEndOutcome.Failed(setupError?.message ?: (sealed.outcome as? RunEndOutcome.Failed)?.message ?: "Run failed")
-                                        else -> sealed.outcome
-                                    }
-                                    runs.log.appendAll(agent.id, sessionId, listOf(SessionEntry.RunEnded(runId.value, outcome, sealed.usage)))
-                                }.onFailure { logger.warn { "run.end.unsaved session=${sessionId.value} run=${runId.value}: ${it.message}" } }
-                                try {
-                                    try {
-                                        if (stopped) runs.observers.cancelled(sessionId)
-                                        if (!setupFailed || stopped) runs.observers.ended(agent.id, sessionId, stopped, (outcome as? RunEndOutcome.Failed)?.message)
-                                    } finally { if (!finished) emit(terminal(runId, outcome)) }
-                                } finally {
-                                    try { if (stopped && !composed && reservation.interrupted) spec.onInterrupted(runId) }
-                                    finally { spec.onDone(stopped) }
+                            val fallback = failure?.let { RunEndOutcome.Failed(it.message ?: "Run failed") } ?: RunEndOutcome.Completed
+                            var outcome: RunEndOutcome = if (stopped) RunEndOutcome.Cancelled else fallback
+                            runCatching {
+                                val sealed = turn.seal(fallback)
+                                outcome = when {
+                                    stopped -> RunEndOutcome.Cancelled
+                                    setupFailed -> RunEndOutcome.Failed(setupError?.message ?: (sealed.outcome as? RunEndOutcome.Failed)?.message ?: "Run failed")
+                                    else -> sealed.outcome
                                 }
+                                runs.log.appendAll(agent.id, sessionId, listOf(SessionEntry.RunEnded(runId.value, outcome, sealed.usage)))
+                            }.also { ports = null }.onFailure { logger.warn { "run.end.unsaved session=${sessionId.value} run=${runId.value}: ${it.message}" } }
+                            try {
+                                try {
+                                    if (stopped) runs.observers.cancelled(sessionId)
+                                    if (!setupFailed || stopped) runs.observers.ended(agent.id, sessionId, stopped, (outcome as? RunEndOutcome.Failed)?.message)
+                                } finally { if (!finished) emit(terminal(runId, outcome)) }
+                            } finally {
+                                try { if (stopped && !composed && reservation.interrupted) spec.onInterrupted(runId) }
+                                finally { spec.onDone(stopped) }
                             }
                         }
                     }
@@ -342,27 +366,24 @@ internal class SessionRunner(val sessionId: SessionId, private val runs: Runs) {
                     job.invokeOnCompletion { runs.routines.remove(sessionId); post(Command.Release(reservation)); counted.complete() }
                 }
             } else withContext(NonCancellable) {
-                val closing = opened.also { opened = null }
                 post(Command.Ending(reservation))
-                try { closing?.close() } finally {
-                    try {
-                        turn.seal(RunEndOutcome.Cancelled)
-                        emit(terminal(runId, RunEndOutcome.Cancelled))
-                        if (notified) {
-                            runs.observers.cancelled(sessionId)
-                            runs.observers.ended(agent.id, sessionId, true, null)
-                        }
-                    } finally { spec.onDone(true) }
-                }
+                try {
+                    turn.seal(RunEndOutcome.Cancelled)
+                    ports = null
+                    emit(terminal(runId, RunEndOutcome.Cancelled))
+                    if (notified) {
+                        runs.observers.cancelled(sessionId)
+                        runs.observers.ended(agent.id, sessionId, true, null)
+                    }
+                } finally { spec.onDone(true) }
                 throw Runs.StoppedBeforeStart()
             }
             return Runs.Run(runId, job)
         } catch (e: Throwable) {
-            // E.g. the admission write failed: the opened session is closed before the handle completes.
-            val closing = opened.also { opened = null }
+            // E.g. the admission write failed: its ports are sealed before the handle completes.
             withContext(NonCancellable) {
-                ports?.seal(RunEndOutcome.Failed(e.message ?: "Run failed"))
-                if (closing != null) runCatching { closing.close() }
+                current?.seal(RunEndOutcome.Failed(e.message ?: "Run failed"))
+                ports = null
             }
             post(Command.Release(reservation))
             counted.complete()
