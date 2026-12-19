@@ -285,10 +285,13 @@ private suspend fun ApplicationCall.body(limit: Long): ByteArray? {
 @OptIn(ExperimentalCoroutinesApi::class)
 internal suspend fun Connection.write(out: ByteWriteChannel, epoch: String, heartbeat: Duration) = coroutineScope {
     val writing = Mutex()
-    suspend fun event(event: String, data: String, id: StreamPosition?): Boolean = writing.withLock {
+    suspend fun event(event: String, data: String, id: StreamPosition?): Boolean {
         if (ended.isCompleted || !stream.authorize()) return false
-        out.send(event, data, id)
-        true
+        return writing.withLock {
+            if (ended.isCompleted) return false
+            out.send(event, data, id)
+            true
+        }
     }
     val writer = launch {
         if (!event(StreamEvents.Opened, ProtocolJson.encodeToString(StreamOpened.serializer(), StreamOpened(stream.id, epoch, resumed)), null)) return@launch
