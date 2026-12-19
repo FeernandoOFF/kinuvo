@@ -59,8 +59,12 @@ class Runs(
     /** The run was stopped before its input was logged, so nothing ran; its onDone has been called. */
     class StoppedBeforeStart : IllegalStateException("Stopped before it started")
 
-    /** Each Session's runner, created on first use; the lock also guards [closed], so closing an Agent and reserving a Session are one step. */
+    /** The Session was deleted, so its runner is never created again. */
+    class Deleted : IllegalStateException("Session was deleted")
+
+    /** Each Session's runner, created on first use; the lock also guards [closed] and [deleted], so closing an Agent and reserving a Session are one step. */
     private val runners = ConcurrentMutableMap<SessionId, SessionRunner>()
+    private val deleted = mutableSetOf<SessionId>()
 
     /** The Routine behind each active run a Routine started, by Session. */
     internal val routines = ConcurrentMutableMap<SessionId, RoutineRef>()
@@ -70,7 +74,18 @@ class Runs(
 
     internal val isShut get() = runners.block { shut }
 
-    internal fun runner(sessionId: SessionId): SessionRunner = runners.block { it.getOrPut(sessionId) { SessionRunner(sessionId, this) } }
+    /** [sessionId]'s runner; a deleted Session's is never created again, though a busy one still serves its own cleanup. */
+    internal fun runner(sessionId: SessionId): SessionRunner = runnerUnlessDeleted(sessionId) ?: throw Deleted()
+
+    /** [runner], or null when [sessionId] was deleted and its runner is gone. */
+    internal fun runnerUnlessDeleted(sessionId: SessionId): SessionRunner? = runners.block {
+        it[sessionId] ?: if (sessionId in deleted) null else SessionRunner(sessionId, this).also { runner -> it[sessionId] = runner }
+    }
+
+    /** [sessionId]'s runner if one exists; never creates it. */
+    internal fun runnerOrNull(sessionId: SessionId): SessionRunner? = runners.block { it[sessionId] }
+
+    internal fun isDeleted(sessionId: SessionId) = runners.block { sessionId in deleted }
 
     /** Runs [block], which reserves [runner]'s Session for [agent], unless [agent] is being deleted or [runner] was evicted. */
     internal fun <T> reserving(runner: SessionRunner, agent: AgentId, block: () -> T): T = runners.block {
@@ -99,7 +114,7 @@ class Runs(
      * Waits, for up to 30 seconds, until a run in [sessionId] that has ended finishes its cleanup, so a send made once
      * the Session shows idle starts after it rather than being refused. Returns at once inside that run's own cleanup.
      */
-    suspend fun awaitEnded(sessionId: SessionId) = runner(sessionId).awaitEnded()
+    suspend fun awaitEnded(sessionId: SessionId) = runnerOrNull(sessionId)?.awaitEnded()
 
     /** Told when [awaitEnded] starts waiting, for tests. */
     internal var awaitingEnd: (SessionId) -> Unit = {}
@@ -133,6 +148,12 @@ class Runs(
         runners.block { all -> all.values.mapNotNull(SessionRunner::retire) }.joinAll()
     }
 
+    /** Refuses [sessionId]'s runner from now on, e.g. a late report, then drops it as [evict] does. */
+    internal fun delete(sessionId: SessionId) {
+        runners.block { deleted += sessionId }
+        evict(sessionId)
+    }
+
     /** Drops [sessionId]'s runner once it has nothing active, queued or pumping, e.g. when the Session is deleted; a busy one goes as soon as it is idle. */
     internal fun evict(sessionId: SessionId, only: SessionRunner? = null) {
         runners.block { all ->
@@ -149,7 +170,7 @@ class Runs(
     }
 
     /** The Sessions whose next queued message waited for readiness, cleared; deliver to them again. */
-    internal fun unblock(): List<SessionId> = runners.block { all -> all.filterValues { it.blocked }.keys.toList() }.also { ids -> ids.forEach { runner(it).blocked = false } }
+    internal fun unblock(): List<SessionId> = runners.block { all -> all.filterValues { it.blocked }.keys.toList() }.also { ids -> ids.forEach { runnerOrNull(it)?.blocked = false } }
 }
 
 /** Removes [key] only while it still maps to [value]. */
