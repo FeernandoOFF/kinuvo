@@ -186,7 +186,7 @@ val QueuedDeliveryTest by testSuite(testConfig = TestConfig.testScope(false)) {
             }
         }
 
-        test("a send once the Session shows idle waits out the last run's cleanup and keeps its steering") {
+        test("a send while the last run's observers still run waits out its cleanup and keeps its steering") {
             with(it) {
                 val cleaning = CompletableDeferred<Unit>()
                 val cleanup = CompletableDeferred<Unit>()
@@ -202,7 +202,7 @@ val QueuedDeliveryTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertEquals("first", started.receive())
                     release.send(Unit)
                     cleaning.await()
-                    assertEquals(SessionStatus.Idle, log.status(session))
+                    assertEquals(SessionStatus.Running, log.status(session))
                     val second = async { native.send(SendParams(agent, session, "second")) }
                     // Released either way, so a send that never waits fails here rather than hanging the run's cleanup.
                     try { waiting.await() } finally { cleanup.complete(Unit) }
@@ -218,7 +218,7 @@ val QueuedDeliveryTest by testSuite(testConfig = TestConfig.testScope(false)) {
             }
         }
 
-        test("a send once a stopped run shows idle resumes the inbox after that run's end paused it") {
+        test("a send while a stopped run's observers still run resumes the inbox after that run's end paused it") {
             with(it) {
                 val cleaning = CompletableDeferred<Unit>()
                 val cleanup = CompletableDeferred<Unit>()
@@ -234,7 +234,7 @@ val QueuedDeliveryTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertEquals("first", started.receive())
                     native.stop(session)
                     cleaning.await()
-                    assertEquals(SessionStatus.Idle, log.status(session))
+                    assertEquals(SessionStatus.Running, log.status(session))
                     val second = async { native.send(SendParams(agent, session, "second")) }
                     // Released either way, so a send that never waits fails here rather than hanging the run's cleanup.
                     try { waiting.await() } finally { cleanup.complete(Unit) }

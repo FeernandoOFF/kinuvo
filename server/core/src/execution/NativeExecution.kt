@@ -27,16 +27,12 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlin.concurrent.Volatile
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.currentCoroutineContext
-import kotlin.coroutines.AbstractCoroutineContextElement
-import kotlin.coroutines.CoroutineContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
@@ -55,20 +51,17 @@ class NativeExecution(
 ) : ExecutionDispatch {
     /** [params] is what a client sent, for the journal; null for runs the Server starts itself. */
     private data class Pending(val agent: Agent, val session: SessionId, val input: ExecutionInput, val message: QueuedMessage, val onEvent: suspend (AgentEvent) -> Unit, val kind: Runs.Kind, val unsteered: (suspend () -> Unit)? = null, val params: SendParams? = null)
-    private val deliveryLock = Mutex()
     private val receipts = harness.submissionReceipts
     private class ChildReport(val agent: Agent, val take: suspend () -> SubAgentWake?, val restore: suspend (SubAgentWake, Exception?) -> Boolean)
     private val inbox = RunInbox<Pending, ChildReport>(journal)
     internal var takeRetryWakes: suspend (SessionId) -> List<SubAgentWake> = { emptyList() }
-    /** Each running pump's retry state, so a new trigger can cut its wait short. */
-    private val pumping = mutableMapOf<SessionId, Backoff>()
-    /** Sessions whose next queued message waits for its model or attachments to be ready; see [retry]. */
-    private val blocked = mutableSetOf<SessionId>()
     /** Set as the Server shuts down, so no queued message starts a run that would only be cut short. */
     @Volatile private var closing = false
     internal var retry = DeliveryRetry()
 
     fun close() { closing = true }
+
+    private fun blocked(session: SessionId, value: Boolean) { runs.runner(session).blocked = value }
 
     private inline fun logged(what: String, session: SessionId, block: () -> Unit) =
         try { block() } catch (e: Exception) { log.error(e) { "Inbox of Session $session could not $what" } }
@@ -108,7 +101,7 @@ class NativeExecution(
         if (inbox.cancel(p.sessionId, p.id) { write ->
             receipts.settle(harness.database, p.sessionId, p.id, SubmissionConsumption(null, null, SubmissionOutcome.Cancelled), write)
         }) {
-            blocked -= p.sessionId
+            blocked(p.sessionId, false)
             pump(p.sessionId)
         }
         publishQueue(p.agentId, p.sessionId)
@@ -121,18 +114,18 @@ class NativeExecution(
     }
 
     /** Restores [record] settled against [entries], without delivering it yet. */
-    internal suspend fun restore(record: InboxRecord, entries: List<SessionEntry>) = deliveryLock.withLock {
+    internal suspend fun restore(record: InboxRecord, entries: List<SessionEntry>) = runs.exclusive {
         inbox.restore(record)
         inbox.reconcile(record.sessionId, entries)
     }
 
-    internal suspend fun deliverRestored(record: InboxRecord) = deliveryLock.withLock {
+    internal suspend fun deliverRestored(record: InboxRecord) = runs.exclusive {
         publishQueue(record.agentId, record.sessionId)
         pump(record.sessionId)
     }
 
     /** Delivers again to Sessions whose queued message waited for readiness. */
-    internal suspend fun retry() = delivering { blocked.toList().also { blocked.clear() }.forEach(::pump) }
+    internal suspend fun retry() = delivering { runs.unblock().forEach(::pump) }
 
     internal suspend fun owe(agent: AgentId, sessionId: SessionId, children: Collection<String>) = inbox.owe(agent, sessionId, children)
 
@@ -141,9 +134,10 @@ class NativeExecution(
     internal suspend fun delivered(sessionId: SessionId, children: Collection<String>) = inbox.delivered(sessionId, children)
 
     internal suspend fun forget(agent: AgentId, sessionId: SessionId) = delivering {
-        blocked -= sessionId
+        blocked(sessionId, false)
         receipts.delete(sessionId)
         inbox.forget(agent, sessionId)
+        runs.evict(sessionId)
     }
 
     internal fun quarantine(sessionId: SessionId) = inbox.quarantine(sessionId)
@@ -154,129 +148,99 @@ class NativeExecution(
             RunId(Uuid.random().toString()), submission = next.message.id).first
     }
 
-    private fun pump(session: SessionId) {
-        pumping[session]?.let { it.kick(); return }
-        val backoff = Backoff(retry).also { pumping[session] = it }
-        scope.launch {
-            try {
-                while (true) {
-                    runs.join(session)
-                    harness.interactions.awaitClear(session)
-                    backoff.await()
-                    val started = try { deliveryLock.withLock {
-                        if (closing) return@withLock false
-                        if (runs.isActive(session) || harness.interactions.open(session)) return@withLock true
-                        inbox.takeWake(session)?.let { pending ->
-                            inbox.settleWake(session)
-                            val wake = pending.take()
-                            if (wake != null) {
-                                val runId = RunId(Uuid.random().toString())
-                                suspend fun restore(error: Exception?): Boolean {
-                                    inbox.owe(pending.agent.id, session, wake.children)
-                                    return pending.restore(wake, error)
-                                }
-                                suspend fun failed(error: Exception) {
-                                    if (restore(error)) {
-                                        harness.log.publish(pending.agent.id, session, AgentEvent.RunStarted(runId))
-                                        harness.log.publish(pending.agent.id, session, AgentEvent.RunError(runId, error.message ?: error.toString()))
-                                    }
-                                }
-                                try {
-                                    startReport(pending.agent, session, harness.uiCatalogs.forRun(), wake = wake, runId = runId, onSetupFailure = ::failed)
-                                    return@withLock true
-                                } catch (e: Exception) {
-                                    ensureActive()
-                                    if (e is Runs.StoppedBeforeStart || e is CancellationException) restore(null)
-                                    else failed(e)
-                                    log.warn(e) { "Sub-agent report could not start in Session $session" }
-                                }
-                            }
-                        }
-                        // A claim left by a failed settle: its run is over, so the log tells whether it took it.
-                        if (inbox.claims(session).isNotEmpty()) inbox.agent(session)?.let { inbox.reconcile(session, harness.store.entries(it, session)) { p -> p.retried() } }
-                        val next = inbox.take(session) ?: return@withLock false
-                        val id = next.message.id
-                        val agent = next.message.params.agentId
-                        publishQueue(agent, session)
-                        try { start(restored(next)) }
-                        catch (e: CancellationException) {
-                            withContext(NonCancellable) { logged("put back $id", session) { inbox.unclaim(session, id) { it.retried() } } }
-                            currentCoroutineContext().ensureActive()
-                            // An observer vetoed the run, e.g. a stopped parent: try again later, not right away.
-                            throw VetoedRun(e)
-                        }
-                        catch (e: InputNotReady) {
-                            inbox.unclaim(session, id)
-                            blocked += session
-                            publishQueue(agent, session)
-                            log.info { "Queued message $id waits for readiness in Session $session: ${e.message}" }
-                            return@withLock false
-                        }
-                        // Stopped while it was set up: its run's end put it back already.
-                        catch (_: Runs.StoppedBeforeStart) { return@withLock false }
-                        catch (e: Exception) {
-                            if (inbox.claims(session).any { it.message.id == id }) {
-                                fail(agent, session, id, e.message ?: "Queued message failed")
-                            }
-                        }
-                        true
-                    } } catch (e: CancellationException) { throw e }
-                    catch (e: Exception) {
-                        // E.g. its journal couldn't be written: the message stays queued, so try again a little later.
-                        if (inbox.closed(session)) break
-                        if (backoff.failed(veto = e is VetoedRun)) {
-                            log.error(e) { "Queued delivery in Session $session keeps failing; retrying every ${retry.slow}ms" }
-                            inbox.agent(session)?.let { a -> try { harness.log.deliveryStalled(a, session, e) } catch (n: Exception) { log.warn(n) { "Stalled delivery notice not saved" } } }
-                        }
-                        log.warn { "Queued delivery failed in Session $session; retrying in ${backoff.delay}ms: ${e.message}" }
-                        continue
+    private fun pump(session: SessionId) = runs.runner(session).pump(delivery)
+
+    private val delivery = object : Delivery {
+        override val closing get() = this@NativeExecution.closing
+        override val retry get() = this@NativeExecution.retry
+        override suspend fun ready(session: SessionId) = harness.interactions.awaitClear(session)
+        override fun closed(session: SessionId) = inbox.closed(session)
+        override fun pending(session: SessionId) =
+            inbox.hasWake(session) || inbox.claims(session).isNotEmpty() || (!inbox.paused(session) && !runs.runner(session).blocked && inbox.hasQueued(session))
+
+        override suspend fun stalled(session: SessionId, error: Exception) {
+            inbox.agent(session)?.let { a -> try { harness.log.deliveryStalled(a, session, error) } catch (n: Exception) { log.warn(n) { "Stalled delivery notice not saved" } } }
+        }
+
+        override suspend fun step(session: SessionId): Boolean {
+            if (runs.isActive(session) || harness.interactions.open(session)) return true
+            inbox.takeWake(session)?.let { pending ->
+                inbox.settleWake(session)
+                val wake = pending.take()
+                if (wake != null) {
+                    val runId = RunId(Uuid.random().toString())
+                    suspend fun restore(error: Exception?): Boolean {
+                        inbox.owe(pending.agent.id, session, wake.children)
+                        return pending.restore(wake, error)
                     }
-                    if (backoff.reset()) log.info { "Queued delivery in Session $session recovered" }
-                    if (!started) break
-                }
-            } finally {
-                withContext(NonCancellable) {
-                    deliveryLock.withLock {
-                        pumping.remove(session)
-                        if (!closing && (inbox.hasWake(session) || inbox.claims(session).isNotEmpty() || (!inbox.paused(session) && session !in blocked && inbox.hasQueued(session)))) pump(session)
+                    suspend fun failed(error: Exception) {
+                        if (restore(error)) {
+                            harness.log.publish(pending.agent.id, session, AgentEvent.RunStarted(runId))
+                            harness.log.publish(pending.agent.id, session, AgentEvent.RunError(runId, error.message ?: error.toString()))
+                        }
+                    }
+                    try {
+                        startReport(pending.agent, session, harness.uiCatalogs.forRun(), wake = wake, runId = runId, onSetupFailure = ::failed)
+                        return true
+                    } catch (e: Exception) {
+                        currentCoroutineContext().ensureActive()
+                        if (e is Runs.StoppedBeforeStart || e is CancellationException) restore(null)
+                        else failed(e)
+                        log.warn(e) { "Sub-agent report could not start in Session $session" }
                     }
                 }
             }
+            // A claim left by a failed settle: its run is over, so the log tells whether it took it.
+            if (inbox.claims(session).isNotEmpty()) inbox.agent(session)?.let { inbox.reconcile(session, harness.store.entries(it, session)) { p -> p.retried() } }
+            val next = inbox.take(session) ?: return false
+            val id = next.message.id
+            val agent = next.message.params.agentId
+            publishQueue(agent, session)
+            try { start(restored(next)) }
+            catch (e: CancellationException) {
+                withContext(NonCancellable) { logged("put back $id", session) { inbox.unclaim(session, id) { it.retried() } } }
+                currentCoroutineContext().ensureActive()
+                // An observer vetoed the run, e.g. a stopped parent: try again later, not right away.
+                throw VetoedRun(e)
+            }
+            catch (e: InputNotReady) {
+                inbox.unclaim(session, id)
+                blocked(session, true)
+                publishQueue(agent, session)
+                log.info { "Queued message $id waits for readiness in Session $session: ${e.message}" }
+                return false
+            }
+            // Stopped while it was set up: its run's end put it back already.
+            catch (_: Runs.StoppedBeforeStart) { return false }
+            catch (e: Exception) {
+                if (inbox.claims(session).any { it.message.id == id }) {
+                    fail(agent, session, id, e.message ?: "Queued message failed")
+                }
+            }
+            return true
         }
     }
 
-    /** Marks a coroutine that holds [deliveryLock] while it starts a run. */
-    private object Delivering : AbstractCoroutineContextElement(Key) {
-        object Key : CoroutineContext.Key<Delivering>
-    }
+    private suspend fun <T> delivering(block: suspend () -> T): T = runs.delivering(block)
 
-    /**
-     * [block] under [deliveryLock], unless this coroutine holds it already: a run stopped while set up ends inside [start],
-     * where its observers may stop, wake or forget Sessions (SubAgents' cancelChildren stops the children).
-     */
-    private suspend fun <T> delivering(block: suspend () -> T): T =
-        if (currentCoroutineContext()[Delivering.Key] != null) block() else deliveryLock.withLock { block() }
-
-    /** Starts [p]; callers hold [deliveryLock]. */
+    /** Starts [p]; callers hold the delivery lane. */
     private suspend fun start(p: Pending, wake: SubAgentWake? = null, commit: suspend (suspend () -> Unit) -> Unit = { it() }): Runs.Run {
         if (runs.isActive(p.session)) throw Runs.Busy()
         inbox.openSteering(p.agent.id, p.session)
         var startingWake = wake
         val claim = inbox.claims(p.session).firstOrNull { it.message.id == p.message.id }
         try {
-            return withContext(Delivering) { runs.start(p.agent, p.session, p.input.copy(steering = {
-                deliveryLock.withLock {
-                    inbox.drainSteering(p.session).map { pending ->
-                        val kind = pending.input.kind as RunKind.Chat
-                        SessionEntry.UserMessage(pending.input.text, null, kind.attachments, kind.voice, submissionId = pending.input.submissionId ?: pending.message.id, action = pending.input.action, inputs = pending.input.inputs)
-                    } + buildList<SessionEntry> {
-                        startingWake?.let { add(it.report) }
-                        startingWake = null
-                        if (p.kind == Runs.Kind.User) takeRetryWakes(p.session).forEach { add(it.report) }
-                        inbox.takeWake(p.session)?.also { inbox.settleWake(p.session) }?.take?.invoke()?.let { add(it.report) }
-                    }
+            return withContext(Runs.Delivering) { runs.start(p.agent, p.session, p.input, steering = {
+                inbox.drainSteering(p.session).map { pending ->
+                    val kind = pending.input.kind as RunKind.Chat
+                    SessionEntry.UserMessage(pending.input.text, null, kind.attachments, kind.voice, submissionId = pending.input.submissionId ?: pending.message.id, action = pending.input.action, inputs = pending.input.inputs)
+                } + buildList<SessionEntry> {
+                    startingWake?.let { add(it.report) }
+                    startingWake = null
+                    if (p.kind == Runs.Kind.User) takeRetryWakes(p.session).forEach { add(it.report) }
+                    inbox.takeWake(p.session)?.take?.invoke()?.let { add(it.report) }
                 }
-            }), kind = p.kind, commit = { write ->
+            }, kind = p.kind, commit = { write ->
                 if (claim == null) commit(write) else inbox.ack(p.session, p.message.id) { ack ->
                     val run = requireNotNull(p.input.runId).value
                     receipts.settle(harness.database, p.session, p.message.id, SubmissionConsumption(run, run, SubmissionOutcome.Consumed)) { write(); ack() }
@@ -364,13 +328,13 @@ class NativeExecution(
     private suspend fun send(p: SendParams, requested: List<UiCatalog>?, onEvent: suspend (AgentEvent) -> Unit, runKind: Runs.Kind, unsteered: (suspend () -> Unit)?, steerAllowed: suspend () -> Boolean = { true }): SendResult? {
         // Outside the lock: the ended run's cleanup takes it.
         if (p.delivery == SendDelivery.Turn && unsteered == null) p.sessionId?.let { runs.awaitEnded(it) }
-        return deliveryLock.withLock {
+        return runs.exclusive {
             receipts.get(p)?.let { receipt ->
                 if (!receipts.matches(receipt, p)) raise(SessionError.Conflict("Submission identity reused with different content"))
                 val agent = agent(p.agentId)
                 if (harness.store.sessions(agent.id).none { it.id == p.sessionId }) raise(SessionError.NotOfAgent(requireNotNull(p.sessionId), agent.id))
                 val activation = if (ServerFeature.Skills in capabilities().features) harness.slashActivation(agent, p.text) else null
-                return@withLock receipts.result(receipt, p).copy(message = activation?.second ?: p.text, activation = activation?.first)
+                return@exclusive receipts.result(receipt, p).copy(message = activation?.second ?: p.text, activation = activation?.first)
             }
             if (p.requireNoInterrupts && p.sessionId?.let { harness.interactions.open(it) } == true)
                 raise(SessionError.Conflict("Answer the open interrupts with resume"))
@@ -383,12 +347,12 @@ class NativeExecution(
             val (pending, activation) = prepare(p, requested, onEvent, runKind, unsteered, RunId(submission ?: Uuid.random().toString()), submission)
             val sessionId = pending.session
             val agent = pending.agent
-            if (unsteered != null && (inbox.paused(sessionId) || !inbox.steerable(sessionId) || !runs.isActive(sessionId) || !steerAllowed())) return@withLock null
+            if (unsteered != null && (inbox.paused(sessionId) || !inbox.steerable(sessionId) || !runs.isActive(sessionId) || !steerAllowed())) return@exclusive null
             var queued = p.delivery == SendDelivery.Queue ||
                 p.delivery == SendDelivery.QueueIfBusy && (runs.isActive(sessionId) || harness.interactions.open(sessionId)) ||
                 p.delivery == SendDelivery.Turn && harness.interactions.open(sessionId)
             suspend fun enqueue() {
-                blocked -= sessionId
+                blocked(sessionId, false)
                 inbox.enqueue(agent.id, sessionId, pending.queued(), commit = { write ->
                     receipts.admit(harness.database, p, SendResult(sessionId, requireNotNull(pending.input.runId), pending.message.text, activation, queued = true), write)
                 })
@@ -406,7 +370,7 @@ class NativeExecution(
                 queued -> enqueue()
                 else -> {
                     inbox.resume(sessionId)
-                    blocked -= sessionId
+                    blocked(sessionId, false)
                     try { start(pending, commit = { write ->
                         receipts.admit(harness.database, p, SendResult(sessionId, requireNotNull(pending.input.runId), pending.message.text, activation), write)
                     }) }
@@ -487,10 +451,7 @@ class NativeExecution(
 
     override suspend fun stop(sessionId: SessionId) {
         delivering {
-            try { inbox.pauseForStop(sessionId) } finally {
-                inbox.settleWake(sessionId)
-                runs.stop(sessionId)
-            }
+            runs.runner(sessionId).stop { try { inbox.pauseForStop(sessionId) } finally { inbox.settleWake(sessionId) } }
         }
     }
 }

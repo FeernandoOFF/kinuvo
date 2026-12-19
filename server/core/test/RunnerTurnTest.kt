@@ -8,10 +8,12 @@ import kinuvo.protocol.session.SessionEntry
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.yield
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.CancellationException
+import kinuvo.protocol.session.RunUsage
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertFalse
+import kotlin.test.assertIs
 
 val RunnerTurnTest by testSuite {
     val id = RunId("run")
@@ -49,19 +51,34 @@ val RunnerTurnTest by testSuite {
         assertEquals(listOf("current"), writes.filterIsInstance<SessionEntry.Notice>().map { it.message })
         assertEquals(RunEndOutcome.Completed, next.seal(RunEndOutcome.Completed).outcome)
     }
-    test("revocation waits for an in-flight write and rejects subsequent writes") {
+    test("revocation releases a write suspended in the store, so a hung write never blocks the seal") {
         coroutineScope {
             val entered = CompletableDeferred<Unit>()
-            val release = CompletableDeferred<Unit>()
-            val turn = RunnerTurn(id) { entered.complete(Unit); release.await() }
+            val turn = RunnerTurn(id) { entered.complete(Unit); awaitCancellation() }
+            val write = async { runCatching { turn.store.append(id, emptyList()) } }
+            entered.await()
+            assertEquals(RunEndOutcome.Completed, turn.seal(RunEndOutcome.Completed).outcome)
+            assertIs<IllegalStateException>(write.await().exceptionOrNull())
+            assertFailsWith<IllegalStateException> { turn.store.append(id, emptyList()) }
+        }
+    }
+    test("a write finished before the seal is kept, and the terminal carries the turn's usage") {
+        val writes = mutableListOf<SessionEntry>()
+        val turn = RunnerTurn(id) { writes += it }
+        turn.store.append(id, listOf(SessionEntry.Notice("n", "test", "kept")))
+        turn.events.emit(HarnessEvent.TurnTerminal(id, RunEndOutcome.Completed, RunUsage(inputTokens = 3, outputTokens = 4)))
+        assertEquals(1, writes.size)
+        assertEquals(RunUsage(inputTokens = 3, outputTokens = 4), turn.seal(RunEndOutcome.Cancelled).usage)
+    }
+    test("a write cancelled by its caller is not mistaken for a revocation") {
+        coroutineScope {
+            val entered = CompletableDeferred<Unit>()
+            val turn = RunnerTurn(id) { entered.complete(Unit); awaitCancellation() }
             val write = async { turn.store.append(id, emptyList()) }
             entered.await()
-            val sealed = async { turn.seal(RunEndOutcome.Completed) }
-            yield()
-            assertFalse(sealed.isCompleted)
-            release.complete(Unit)
-            write.await(); sealed.await()
-            assertFailsWith<IllegalStateException> { turn.store.append(id, emptyList()) }
+            write.cancel()
+            assertFailsWith<CancellationException> { write.await() }
+            assertEquals(RunEndOutcome.Completed, turn.seal(RunEndOutcome.Completed).outcome)
         }
     }
 }

@@ -23,6 +23,8 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
 import kotlin.uuid.Uuid
 
 /** What a harness reports to its Session's runner over the life of an [ExecutionSession] (ADR 0049). */
@@ -45,6 +47,11 @@ interface BackgroundTask {
     val label: String?
     val active: Boolean
     suspend fun cancel()
+}
+
+/** The run a coroutine works for, so Server-side tool writes it makes go through [store], the run's own port, and fail once the run is sealed. */
+class CallingRun(val runId: RunId, val store: RunStore) : AbstractCoroutineContextElement(Key) {
+    companion object Key : CoroutineContext.Key<CallingRun>
 }
 
 /** Where a runner takes harness events. An emit after the port is revoked or closed is dropped, and returns or throws promptly. */

@@ -15,6 +15,7 @@ import kinuvo.protocol.execution.ExecutionPhase
 import kotlin.time.Duration.Companion.minutes
 import kotlin.uuid.Uuid
 import kinuvo.server.plugin.*
+import kinuvo.harness.CallingRun
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.selects.select
@@ -279,8 +280,10 @@ class SubAgents internal constructor(
                 val delivered = states.filter { it.status != SubAgentStatus.Running }
                 // Logged before the journal forgets them, so a restart between the two still knows they were delivered.
                 val owed = dispatch.owed(parent)
+                val calling = currentCoroutineContext()[CallingRun.Key]
                 if (parent !in deleting) delivered.filter { childKey(it) in owed }.forEach {
-                    harness.log.append(agent, parent, SessionEntry.Notice("taken-${childKey(it)}-${Uuid.random()}", SUB_AGENT_TAKEN, "", child = it.copy(result = null)))
+                    val taken = SessionEntry.Notice("taken-${childKey(it)}-${Uuid.random()}", SUB_AGENT_TAKEN, "", child = it.copy(result = null))
+                    if (calling != null) calling.store.append(calling.runId, listOf(taken)) else harness.log.append(agent, parent, taken)
                 }
                 dispatch.delivered(parent, delivered.map(::childKey))
                 wakes[parent]?.removeAll { pending -> delivered.any { sameTurn(it, pending) } }
