@@ -49,6 +49,7 @@ import com.composables.icons.lucide.Globe
 import com.composables.icons.lucide.Lucide
 import com.composables.ui.components.Text
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import kinuvo.app.screen.LiveViewModel
 import kinuvo.app.screen.ScreensRepository
 import kinuvo.ui.panel.*
@@ -242,7 +243,8 @@ val ChatChromeTest by testSuite(testConfig = TestConfig.testScope(false)) {
                                 }
                             }
                         }).use { scene ->
-                            fun frame() { repeat(5) { scene.render(testScheduler.currentTime * 1_000_000); testScheduler.advanceTimeBy(100) } }
+                            // Applies writes made outside a snapshot, the test's and the strip's effects', before each render.
+                            fun frame() { repeat(5) { Snapshot.sendApplyNotifications(); scene.render(testScheduler.currentTime * 1_000_000); testScheduler.advanceTimeBy(100) } }
                             frame()
                             connection.value = ConnectionState.Disconnected("Connection lost")
                             frame()
