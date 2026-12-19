@@ -17,6 +17,9 @@ import com.agentclientprotocol.protocol.Protocol
 import com.agentclientprotocol.transport.StdioTransport
 import com.agentclientprotocol.transport.Transport
 import com.agentclientprotocol.rpc.JsonRpcSuccessResponse
+import com.agentclientprotocol.rpc.JsonRpcRequest
+import com.agentclientprotocol.rpc.JsonRpcResponse
+import com.agentclientprotocol.rpc.JsonRpcNotification
 import com.agentclientprotocol.rpc.TransportFrame
 import com.agentclientprotocol.rpc.MethodName
 import kotlinx.coroutines.*
@@ -124,6 +127,7 @@ class AcpConnection private constructor(
             cwd: String? = null,
             launcher: AcpLauncher = DefaultAcpLauncher,
             io: CoroutineDispatcher,
+            context: PromptContext = PromptContext(),
         ): AcpConnection {
             require(config.command.isNotEmpty())
             var process: Process? = null
@@ -136,7 +140,8 @@ class AcpConnection private constructor(
                 currentCoroutineContext().ensureActive()
                 val owned = requireNotNull(process)
                 var initialized: JsonObject? = null
-                val transport = FirstResult(StdioTransport(parentScope = scope, ioDispatcher = io, input = owned.inputStream.asSource().buffered(), output = owned.outputStream.asSink().buffered())) { initialized = it as? JsonObject }
+                val transport = Responses(StdioTransport(parentScope = scope, ioDispatcher = io, input = owned.inputStream.asSource().buffered(), output = owned.outputStream.asSink().buffered()),
+                    { initialized = it as? JsonObject }, context)
                 val activeProtocol = Protocol(scope, transport)
                 protocol = activeProtocol
                 val client = Client(activeProtocol, elicitation)
@@ -155,12 +160,30 @@ class AcpConnection private constructor(
     }
 }
 
-/** Hands the first successful result it receives (the `initialize` response) to [observe], then passes every frame on. */
-private class FirstResult(private val delegate: Transport, private val observe: (JsonElement) -> Unit) : Transport by delegate {
+/** Reports prompts, their responses and cancellations to [context] in wire order, before SDK handlers can race a later permission request. */
+private class Responses(private val delegate: Transport, private val initialized: (JsonElement) -> Unit, private val context: PromptContext) : Transport by delegate {
     @Volatile private var seen = false
+
+    override fun send(frame: TransportFrame) {
+        messages(frame).forEach {
+            if (it is JsonRpcRequest && it.method == AcpMethod.AgentMethods.V2.SessionPrompt.methodName) context.sent(it.id)
+            if (it is JsonRpcNotification && it.method == AcpMethod.AgentMethods.V2.SessionCancel.methodName) context.cancelled()
+        }
+        delegate.send(frame)
+    }
+
     override fun onFrame(handler: (TransportFrame) -> Unit) = delegate.onFrame { frame ->
-        if (!seen) ((frame as? TransportFrame.Single)?.message as? JsonRpcSuccessResponse)?.let { seen = true; observe(it.result) }
+        messages(frame).forEach { message ->
+            if (!seen && message is JsonRpcSuccessResponse) { seen = true; initialized(message.result) }
+            if (message is JsonRpcResponse) context.settled(message.id, accepted = message is JsonRpcSuccessResponse)
+        }
         handler(frame)
+    }
+
+    private fun messages(frame: TransportFrame) = when (frame) {
+        is TransportFrame.Single -> listOf(frame.message)
+        is TransportFrame.Batch -> frame.entries.filterIsInstance<TransportFrame.Single>().map { it.message }
+        else -> emptyList()
     }
 }
 

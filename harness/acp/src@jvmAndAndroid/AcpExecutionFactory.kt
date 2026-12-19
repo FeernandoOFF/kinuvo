@@ -112,8 +112,7 @@ class AcpExecutionFactory(private val sources: Sources, private val probeTimeout
         val acp = config.connection as? ExecutionConnection.Acp ?: error("Remote execution is not installed")
         val lane = AcpLane(binding.events).also { it.start(scope) }
         val requests = AcpRequests(broker)
-        val kind = MutableStateFlow<RunKind?>(null)
-        var prior: RunKind? = null
+        val context = PromptContext()
         val reducer = AcpReducer(state, lane) { persistAttachment(state, it) }
         val connection = try { AcpConnection.open(scope, acp, object : ElicitationHandler {
             override suspend fun createElicitation(request: CreateElicitationRequest): CreateElicitationResponse {
@@ -121,10 +120,10 @@ class AcpExecutionFactory(private val sources: Sources, private val probeTimeout
                 val answer = requests.ask(prompt)
                 return ProtocolJson.decodeFromJsonElement(CreateElicitationResponse.serializer(), prompt.encodeAnswer(answer))
             }
-        }, { reducer.lost(broker::lost) }, cwd = registration.cwd, launcher = launcher, io = sources.dispatchers.io) } catch (e: Throwable) { lane.close(); throw e }
+        }, { reducer.lost(broker::lost) }, cwd = registration.cwd, launcher = launcher, io = sources.dispatchers.io, context = context) } catch (e: Throwable) { lane.close(); throw e }
         try {
             val operations = object : ClientSessionOperations {
-                override suspend fun requestPermission(request: RequestPermissionRequest) = permission(request, registration, state, requests, reducer, kind.value)
+                override suspend fun requestPermission(request: RequestPermissionRequest) = permission(request, registration, state, requests, reducer, context.kind)
             }
             val previous = state.snapshot().externalSessionId
             val session = if (connection.supportsMcp()) null else if (previous == null) connection.newSession(requireNotNull(registration.cwd), operations)
@@ -134,7 +133,7 @@ class AcpExecutionFactory(private val sources: Sources, private val probeTimeout
             val adapter = AcpSession(session, previous, requireNotNull(registration.cwd), operations, connection, state, broker, reducer, requests::cancel, ExecutionCapabilities(
                 resume = connection.supportsResume(), cancel = true, questions = true, approvals = true,
                 supportedMimeTypes = info.capabilities.session?.prompt.supportedMimeTypes(), options = session?.configOptions?.harnessOptions().orEmpty().map { if (previous == null) it else it.copy(current = null) }), acceptsMcp = connection.supportsMcp(),
-                dispatched = { prior = kind.value; kind.value = it.kind }, refused = { kind.value = prior })
+                dispatched = { context.dispatch(it.kind) })
             val collecting = scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 try { adapter.collect() }
                 finally { withContext(NonCancellable) { try { reducer.lost(broker::lost) } finally { connection.close() } } }
