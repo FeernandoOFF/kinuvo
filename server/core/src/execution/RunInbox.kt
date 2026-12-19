@@ -71,6 +71,13 @@ interface InboxJournal {
     fun rejected(): List<SessionId> = emptyList()
 }
 
+/** Journals nothing, for a [kinuvo.server.Runs] that nothing restarts. */
+object NoInboxJournal : InboxJournal {
+    override suspend fun load() = emptyList<InboxRecord>()
+    override suspend fun save(record: InboxRecord) {}
+    override suspend fun delete(agentId: AgentId, sessionId: SessionId) {}
+}
+
 /** Journals each Session's inbox as a row in [database]'s inbox table. */
 class RoomInboxJournal(private val database: KinuvoDatabase) : InboxJournal {
     private val json = ProtocolJson

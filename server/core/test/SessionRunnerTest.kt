@@ -175,7 +175,7 @@ val SessionRunnerTest by testSuite(testConfig = TestConfig.testScope(false)) {
             }
             val runs = Runs(SessionLog(fixture.store, clock = testClock), this, factory, fixedSources().ids)
             val held = CompletableDeferred<Unit>()
-            val lane = launch { runs.exclusive { held.await() } }
+            val lane = launch { runs.runner(session.id).exclusive { held.await() } }
             testScheduler.runCurrent()
             val run = runs.admit(session.id, Admission(fixture.agent, ExecutionInput("hi"), steering = { listOf(SessionEntry.Notice("n", "test", "steered")) }))
             run.job.join()
@@ -431,6 +431,24 @@ val SessionRunnerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 assertTrue(runs.sessions().isEmpty())
                 for (id in listOf(parent, child)) assertEquals(1, fixture.store.entries(fixture.agent.id, id).count { it is SessionEntry.RunEnded })
             }
+        }
+    }
+
+    test("a Stop after a caller took its input and before its run was reserved refuses the admission", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            val fixture = RuntimeFixture()
+            val session = fixture.store.createSession(fixture.agent.id, "")
+            val runs = Runs(SessionLog(fixture.store, clock = testClock), this, scripted { binding, input, _ ->
+                binding.events.emit(HarnessEvent.TurnTerminal(checkNotNull(input.runId), RunEndOutcome.Completed))
+                ExecutionAcceptance()
+            }, fixedSources().ids)
+            val taken = runs.runner(session.id).stops
+            runs.stop(session.id)
+            assertFailsWith<Runs.StopRaced> { runs.admit(session.id, Admission(fixture.agent, ExecutionInput("hi"), stops = taken)) }
+            assertFalse(runs.isActive(session.id))
+            assertEquals(emptyList(), fixture.store.entries(fixture.agent.id, session.id).filterIsInstance<SessionEntry.RunStarted>())
+            runs.admit(session.id, Admission(fixture.agent, ExecutionInput("hi"), stops = runs.runner(session.id).stops)).job.join()
+            assertEquals(1, fixture.store.entries(fixture.agent.id, session.id).count { it is SessionEntry.RunEnded })
         }
     }
 }

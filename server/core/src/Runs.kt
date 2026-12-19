@@ -11,18 +11,15 @@ import kinuvo.protocol.session.RunId
 import kinuvo.protocol.session.SessionEntry
 import kinuvo.protocol.session.SessionId
 import kinuvo.server.execution.Admission
+import kinuvo.server.execution.InboxJournal
+import kinuvo.server.execution.NoInboxJournal
 import kinuvo.server.execution.SessionRunner
 import kinuvo.sources.IdSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.joinAll
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import kotlin.coroutines.AbstractCoroutineContextElement
-import kotlin.coroutines.CoroutineContext
 
 /** How many runs are going and how many events they've produced, e.g. for a host keeping them alive in the background. */
 data class RunActivity(val runs: Int = 0, val steps: Long = 0)
@@ -37,6 +34,7 @@ class Runs(
     internal val factory: ExecutionFactory,
     internal val ids: IdSource,
     internal val observers: RunObservers = RunObservers(),
+    internal val journal: InboxJournal = NoInboxJournal,
 ) {
     class Run(val id: RunId, val job: Job)
     class Busy : IllegalStateException("A run is already active in this session")
@@ -54,6 +52,9 @@ class Runs(
 
     /** The Session's runner was evicted while a start waited on it; the start asks for the Session's current runner. */
     internal class Evicted : IllegalStateException("Runner was evicted")
+
+    /** A Stop came after the caller took the input it admits, so nothing ran and the input stays where it was. */
+    class StopRaced : IllegalStateException("Stopped before it was admitted")
 
     /** The run was stopped before its input was logged, so nothing ran; its onDone has been called. */
     class StoppedBeforeStart : IllegalStateException("Stopped before it started")
@@ -149,24 +150,6 @@ class Runs(
 
     /** The Sessions whose next queued message waited for readiness, cleared; deliver to them again. */
     internal fun unblock(): List<SessionId> = runners.block { all -> all.filterValues { it.blocked }.keys.toList() }.also { ids -> ids.forEach { runner(it).blocked = false } }
-
-    /** The delivery lane: one delivery step, send or stop at a time, until admission moves into each runner (ADR 0055, step 7). */
-    private val lane = Mutex()
-
-    /** [block] under the delivery lane; a coroutine already holding it must not call this. */
-    internal suspend fun <T> exclusive(block: suspend () -> T): T = lane.withLock { block() }
-
-    /** Marks a coroutine that holds the delivery lane while it starts a run. */
-    internal object Delivering : AbstractCoroutineContextElement(Key) {
-        object Key : CoroutineContext.Key<Delivering>
-    }
-
-    /**
-     * [block] under the delivery lane, unless this coroutine holds it already: a run stopped while set up ends inside the delivery
-     * that started it, where its observers may stop, wake or forget Sessions (SubAgents' cancelChildren stops the children).
-     */
-    internal suspend fun <T> delivering(block: suspend () -> T): T =
-        if (currentCoroutineContext()[Delivering.Key] != null) block() else lane.withLock { block() }
 }
 
 /** Removes [key] only while it still maps to [value]. */

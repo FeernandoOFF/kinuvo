@@ -55,6 +55,7 @@ private class QueuedDeliveryTestFixture {
     private var held = false
     /** A new NativeExecution on the current exercise's runtime and journal, as after a restart. */
     lateinit var restarted: () -> NativeExecution
+    lateinit var restartedRuns: Runs
     /** The current exercise's Session log, to write to. */
     lateinit var log: SessionLog
     /** The current exercise's Session log. */
@@ -112,13 +113,16 @@ private class QueuedDeliveryTestFixture {
                     override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
                 }
             }
-            val runs = Runs(runtime.log, scope, factory, runtime.sources.ids, observers)
+            val runs = Runs(runtime.log, scope, factory, runtime.sources.ids, observers, journal)
             val session = runtime.newSession(fixture.agent).id
             entries = { runtime.store.entries(fixture.agent.id, it) }
             log = runtime.log
             receipt = { runtime.submissionReceipts.get(it) }
-            restarted = { NativeExecution(runtime, runs, scope, { fixture.agent }, { ServerCapabilities("test") }, { _, _ -> }, { _, _ -> }, journal).also { it.retry = retry } }
-            val native = restarted()
+            restarted = {
+                restartedRuns = Runs(runtime.log, scope, factory, runtime.sources.ids, observers, journal)
+                NativeExecution(runtime, restartedRuns, scope, { fixture.agent }, { ServerCapabilities("test") }, { _, _ -> }, { _, _ -> }).also { it.retry = retry }
+            }
+            val native = NativeExecution(runtime, runs, scope, { fixture.agent }, { ServerCapabilities("test") }, { _, _ -> }, { _, _ -> }).also { it.retry = retry }
             try { test(native, started, release, runs, session); runs.join(session) }
             finally { scope.cancel(); scope.coroutineContext.job.join(); runtime.close() }
         }
@@ -499,7 +503,7 @@ val QueuedDeliveryTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertNotEquals(queued.runId.value, assertNotNull(receipt(params)?.consumption).runId)
                     release.send(Unit)
                     // Joining waits for the run's cleanup, which acks its claim; with the inbox empty nothing is left to deliver.
-                    runs.join(session)
+                    restartedRuns.join(session)
                     assertEquals(2, entries(session).count { e -> e is SessionEntry.RunEnded })
                     assertEquals(emptyList(), journal.load())
                     assertTrue(started.tryReceive().isFailure)
@@ -623,6 +627,22 @@ val QueuedDeliveryTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     release.send(Unit)
                     assertEquals("next", started.receive())
                     release.send(Unit)
+                }
+            }
+        }
+
+        test("a Stop and a report take no lane, so neither waits on a Session whose lane is held") {
+            with(it) {
+                exercise { native, _, _, runs, session ->
+                    val held = CompletableDeferred<Unit>()
+                    val lane = launch { runs.runner(session).exclusive { held.await() } }
+                    yield()
+                    withTimeout(2_000) {
+                        native.stop(session)
+                        native.report(agent, session, { null }) { _, _ -> false }
+                    }
+                    held.complete(Unit)
+                    lane.join()
                 }
             }
         }

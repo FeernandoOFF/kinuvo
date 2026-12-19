@@ -232,7 +232,7 @@ val RunPreparationRuntimeTest by testSuite(testConfig = TestConfig.testScope(fal
                 })
                 val scope = CoroutineScope(coroutineContext + SupervisorJob())
                 val runs = Runs(harness.log, scope, harness.native, harness.sources.ids)
-                val native = NativeExecution(harness, runs, scope, { fixture.agent }, { ServerCapabilities("test") }, { _, _ -> }, { _, _ -> }, testInboxJournal())
+                val native = NativeExecution(harness, runs, scope, { fixture.agent }, { ServerCapabilities("test") }, { _, _ -> }, { _, _ -> })
                 try {
                     val agent = fixture.agent
                     for (source in listOf("remote grant", "ACP gateway", "automated paired client", "Live voice delegation", "interactive chat")) {
