@@ -401,6 +401,7 @@ class AgentExecution(
     internal suspend fun delete(agent: AgentId, id: SessionId) {
         subAgents?.cancelChildren(id, deletingSession = true)
         delivery.withLock { inbox.forget(agent, id) }
+        if (!external.owns(id)) native.stop(id)
         native.forget(agent, id)
         receipts.delete(id)
         if (external.owns(id)) management.withLock {
@@ -408,10 +409,7 @@ class AgentExecution(
             catch (e: CancellationException) { throw e }
             catch (_: Exception) { /* Discard the connection even if the harness rejected cancellation. */ }
             external.delete(agent, id)
-        } else {
-            native.stop(id)
-            runs.join(id)
-        }
+        } else runs.join(id)
     }
 }
 

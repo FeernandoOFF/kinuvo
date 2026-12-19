@@ -16,6 +16,9 @@ import kinuvo.harness.SteeringSource
 import kinuvo.harness.admission
 import kinuvo.harness.builtInRegistration
 import kinuvo.protocol.session.AgentEvent
+import kinuvo.protocol.session.QueuedMessage
+import kinuvo.protocol.session.SendParams
+import kinuvo.server.SubAgentWake
 import kinuvo.protocol.session.RunEndOutcome
 import kinuvo.protocol.session.RunId
 import kinuvo.protocol.session.SessionEntry
@@ -32,6 +35,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.concurrent.Volatile
@@ -54,7 +59,15 @@ internal class Admission(
     val onDone: suspend (stopped: Boolean) -> Unit = {},
     val onInterrupted: suspend (RunId) -> Unit = {},
     val steering: (suspend () -> List<SessionEntry>)? = null,
+    /** The runner's [SessionRunner.stops] when the caller took its input; a Stop since then refuses the admission with [Runs.StopRaced]. */
+    val stops: Long? = null,
 )
+
+/** A built-in run waiting in the inbox: [params] is what a client sent, for the journal; null for runs the Server starts itself. */
+internal data class Pending(val agent: Agent, val session: SessionId, val input: ExecutionInput, val message: QueuedMessage, val onEvent: suspend (AgentEvent) -> Unit, val kind: Runs.Kind, val unsteered: (suspend () -> Unit)? = null, val params: SendParams? = null)
+
+/** A Sub-agent report waiting for its parent's run to end. */
+internal class ChildReport(val agent: Agent, val take: suspend () -> SubAgentWake?, val restore: suspend (SubAgentWake, Exception?) -> Boolean)
 
 /** What a [SessionRunner]'s delivery pump asks of the queue it delivers; every call but [step] and [ready] is quick. */
 internal interface Delivery {
@@ -62,7 +75,7 @@ internal interface Delivery {
     val retry: DeliveryRetry
     /** Returns once the Session has no open interaction. */
     suspend fun ready(session: SessionId)
-    /** One delivery under the lane: takes the next wake or queued message and starts its run; false when nothing started. */
+    /** One delivery, under the runner's lane: takes the next wake or queued message and starts its run; false when nothing started. */
     suspend fun step(session: SessionId): Boolean
     fun closed(session: SessionId): Boolean
     suspend fun stalled(session: SessionId, error: Exception)
@@ -90,7 +103,7 @@ internal class SessionRunner(val sessionId: SessionId, private val runs: Runs) {
     }
 
     private sealed interface Command {
-        class Reserve(val agent: Agent, val busy: Runs.WhenBusy, val reply: CompletableDeferred<Slot>) : Command
+        class Reserve(val agent: Agent, val busy: Runs.WhenBusy, val stops: Long?, val reply: CompletableDeferred<Slot>) : Command
         class Withdraw(val reply: CompletableDeferred<Slot>) : Command
         class Bind(val slot: Slot, val job: Job, val reply: CompletableDeferred<Boolean>) : Command
         class Cancel(val interrupted: Boolean, val reply: CompletableDeferred<Job?>?) : Command
@@ -98,6 +111,35 @@ internal class SessionRunner(val sessionId: SessionId, private val runs: Runs) {
         class Release(val slot: Slot) : Command
         class Probe(val block: () -> Unit) : Command
     }
+
+    /** What waits to reach this Session's harness. It lives and dies with the runner, which only a deleted Session evicts. */
+    internal val inbox = RunInbox<Pending, ChildReport>(runs.journal)
+
+    /**
+     * One delivery step, send or cleanup at a time. Nothing holding it waits for another runner's lane: Stop and a child's report to its
+     * parent take none, so a parent stopping its children and a child reporting to its parent never wait on each other.
+     */
+    private val lane = Mutex()
+
+    /** Counts Stops, so an admission whose input was taken before one is refused, not run after it. Changes only in handlers. */
+    @Volatile var stops = 0L; private set
+
+    /** The lanes this coroutine holds, so its own cleanup, run inside a delivery that started it, doesn't wait on itself. */
+    private class LanesHeld(val sessions: Set<SessionId>) : AbstractCoroutineContextElement(Key) {
+        companion object Key : CoroutineContext.Key<LanesHeld>
+    }
+
+    /** [block] under the lane; a coroutine already holding it must use [delivering]. */
+    suspend fun <T> exclusive(block: suspend () -> T): T = lane.withLock {
+        withContext(LanesHeld(currentCoroutineContext()[LanesHeld.Key]?.sessions.orEmpty() + sessionId)) { block() }
+    }
+
+    /**
+     * [block] under the lane, unless this coroutine holds it already: a run stopped while set up ends inside the delivery that started it,
+     * where its observers may stop, wake or forget Sessions.
+     */
+    suspend fun <T> delivering(block: suspend () -> T): T =
+        if (currentCoroutineContext()[LanesHeld.Key]?.sessions?.contains(sessionId) == true) block() else exclusive(block)
 
     private val mailbox = Lock()
     private val pending = ArrayDeque<Command>()
@@ -151,6 +193,7 @@ internal class SessionRunner(val sessionId: SessionId, private val runs: Runs) {
                 command.reply.complete(command.slot.cancelled)
             }
             is Command.Cancel -> {
+                stops++
                 val current = slot
                 if (current != null) {
                     if (command.interrupted && !current.cancelled) current.interrupted = true
@@ -166,6 +209,7 @@ internal class SessionRunner(val sessionId: SessionId, private val runs: Runs) {
 
     private fun reserve(command: Command.Reserve) {
         try {
+            if (command.stops != null && command.stops != stops) throw Runs.StopRaced()
             val reserved = runs.reserving(this, command.agent.id) {
                 when {
                     slot == null -> Slot().also { slot = it }
@@ -191,9 +235,9 @@ internal class SessionRunner(val sessionId: SessionId, private val runs: Runs) {
     }
 
     /** The reservation of this Session for [agent]; a caller that [busy] makes wait waits for the run before it. */
-    private suspend fun reserve(agent: Agent, busy: Runs.WhenBusy): Slot {
+    private suspend fun reserve(agent: Agent, busy: Runs.WhenBusy, stops: Long?): Slot {
         val reply = CompletableDeferred<Slot>()
-        post(Command.Reserve(agent, busy, reply))
+        post(Command.Reserve(agent, busy, stops, reply))
         try { return reply.await() }
         catch (e: CancellationException) {
             post(Command.Withdraw(reply))
@@ -252,7 +296,7 @@ internal class SessionRunner(val sessionId: SessionId, private val runs: Runs) {
         val input = spec.input
         val kind = spec.kind
         if (spec.busy == Runs.WhenBusy.Fail) awaitEnded()
-        val reservation = reserve(agent, spec.busy)
+        val reservation = reserve(agent, spec.busy, spec.stops)
         // Counted from the reservation, while the session is still being opened; completing it releases the count once.
         val counted = Job().also { runs.activityState.update { a -> a.copy(runs = a.runs + 1) } }
         counted.invokeOnCompletion { runs.activityState.update { a -> a.copy(runs = a.runs - 1) } }
@@ -412,41 +456,54 @@ internal class SessionRunner(val sessionId: SessionId, private val runs: Runs) {
     @Volatile var blocked = false
 
     @Volatile private var pumping: Backoff? = null
+    private val pumpLock = Lock()
 
-    /** Delivers what waits in this Session once its run and open interactions are done; callers hold the delivery lane. */
+    /**
+     * Delivers what waits in this Session once its run and open interactions are done. It takes no lane, so a report from a child's cleanup never waits
+     * on its parent's: whoever queued something calls this after, and a pump that is ending decides to stop or go on under [pumpLock].
+     */
     fun pump(delivery: Delivery) {
-        pumping?.let { it.kick(); return }
-        val backoff = Backoff(delivery.retry).also { pumping = it }
+        val first = pumpLock.withLock {
+            pumping?.let { it.kick(); return }
+            Backoff(delivery.retry).also { pumping = it }
+        }
         runs.scope.launch {
+            var backoff = first
             try {
                 while (true) {
-                    join()
-                    delivery.ready(sessionId)
-                    backoff.await()
-                    val started = try { runs.exclusive { !delivery.closing && delivery.step(sessionId) } }
-                    catch (e: CancellationException) { throw e }
-                    catch (e: Exception) {
-                        // E.g. its journal couldn't be written: the message stays queued, so try again a little later.
-                        if (delivery.closed(sessionId)) break
-                        if (backoff.failed(veto = e is VetoedRun)) {
-                            logger.error(e) { "Queued delivery in Session $sessionId keeps failing; retrying every ${delivery.retry.slow}ms" }
-                            delivery.stalled(sessionId, e)
-                        }
-                        logger.warn { "Queued delivery failed in Session $sessionId; retrying in ${backoff.delay}ms: ${e.message}" }
-                        continue
-                    }
-                    if (backoff.reset()) logger.info { "Queued delivery in Session $sessionId recovered" }
-                    if (!started) break
+                    deliver(delivery, backoff)
+                    val again = pumpLock.withLock { (!delivery.closing && delivery.pending(sessionId)).also { if (!it) pumping = null } }
+                    if (!again) break
+                    backoff = Backoff(delivery.retry).also { pumping = it }
                 }
             } finally {
                 withContext(NonCancellable) {
-                    runs.exclusive {
-                        pumping = null
-                        if (!delivery.closing && delivery.pending(sessionId)) pump(delivery)
-                        else if (evicting) runs.evict(sessionId, this@SessionRunner)
-                    }
+                    pumpLock.withLock { if (pumping === backoff) pumping = null }
+                    if (evicting) runs.evict(sessionId, this@SessionRunner)
                 }
             }
+        }
+    }
+
+    private suspend fun deliver(delivery: Delivery, backoff: Backoff) {
+        while (true) {
+            join()
+            delivery.ready(sessionId)
+            backoff.await()
+            val started = try { exclusive { !delivery.closing && delivery.step(sessionId) } }
+            catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                // E.g. its journal couldn't be written: the message stays queued, so try again a little later.
+                if (delivery.closed(sessionId)) return
+                if (backoff.failed(veto = e is VetoedRun)) {
+                    logger.error(e) { "Queued delivery in Session $sessionId keeps failing; retrying every ${delivery.retry.slow}ms" }
+                    delivery.stalled(sessionId, e)
+                }
+                logger.warn { "Queued delivery failed in Session $sessionId; retrying in ${backoff.delay}ms: ${e.message}" }
+                continue
+            }
+            if (backoff.reset()) logger.info { "Queued delivery in Session $sessionId recovered" }
+            if (!started) return
         }
     }
 }

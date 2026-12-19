@@ -82,7 +82,7 @@ internal class ServerAssembly(
         }
     }
     val screenBudget = ScreenBudget()
-    val runs = Runs(harness.log, scope, nativeFactory, harness.sources.ids, runObservers)
+    val runs = Runs(harness.log, scope, nativeFactory, harness.sources.ids, runObservers, inboxJournal)
     val devicePush = devicePush(auth, harness.serverId)
     val notifications = Notifications(harness, scope, runs::routine, { external.registrationOrArchived(AgentId(it))?.name }, devicePush)
     val workflows: Workflows = Workflows(harness, runs, scope, { hub.broadcast(WorkflowOperations.WorkflowsChanged, it) }, { hub.broadcast(WorkflowOperations.WorkflowRunChanged, it) }, stopSession = { dispatch.stop(it) }, wakeScheduler = { scheduler.wakeUp() }).also { harness.workflows = it }
@@ -92,7 +92,7 @@ internal class ServerAssembly(
     val logins = ProviderLogins(harness.modelProviders, scope) { hub.broadcast(ProviderOperations.ProvidersChanged, it); hub.changedCapabilities() }
     private val reflector = Reflector(harness, scope, runs::isActive)
     val dispatch: AgentExecution = AgentExecution(executions, external,
-        NativeExecution(harness, runs, scope, { admin.agent(it) }, { hub.capabilities }, reflector::ran, reported = { sessionId, text -> hub.notifyVoice(sessionId, text) }, journal = inboxJournal),
+        NativeExecution(harness, runs, scope, { admin.agent(it) }, { hub.capabilities }, reflector::ran, reported = { sessionId, text -> hub.notifyVoice(sessionId, text) }),
         executionManagement, runs, harness.log, harness, workflows::submitSurface, inboxJournal, scope)
     val dispatcher = TaskDispatcher(harness, runs, scope)
     private val sessions = SessionService(harness, admin, external)
