@@ -39,6 +39,7 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.test.*
 import kotlin.time.Clock
 import kotlin.time.Instant
+import kotlin.time.Duration.Companion.milliseconds
 
 private fun remoteView(session: SessionId) = listOf(ViewRequest("remote", ExecutionOperations.RemoteSession.name,
     ProtocolJson.encodeToJsonElement(SubscribeParams.serializer(), SubscribeParams(Default, session))))
@@ -151,10 +152,16 @@ val GatewayRemoteTest by testSuite(testConfig = TestConfig.testScope(false)) {
         val validations = AtomicInteger()
         val entered = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
-        gateway(runtime = { original -> object : OperationRuntime by original {
+        val detached = CompletableDeferred<Unit>()
+        // A heartbeat write makes the Server see the first connection leave even if no delta write fails.
+        gateway(StreamLimits(heartbeat = 100.milliseconds), runtime = { original -> object : OperationRuntime by original {
             override suspend fun authorizeView(operation: String, params: JsonElement, credential: Credential): Outcome<Unit> {
                 if (replaying.get() && validations.incrementAndGet() == 3) { entered.complete(Unit); release.await() }
                 return original.authorizeView(operation, params, credential)
+            }
+            override suspend fun attach(credential: Credential, stream: String): kinuvo.protocol.runtime.Attachment {
+                val held = original.attach(credential, stream)
+                return kinuvo.protocol.runtime.Attachment { held.detach(); detached.complete(Unit) }
             }
         } }) {
             val token = server.runtime.remoteLinks.grant(ExposureGrant("friend", setOf(Default)))
@@ -164,6 +171,8 @@ val GatewayRemoteTest by testSuite(testConfig = TestConfig.testScope(false)) {
             val snapshot = first.next(StreamEvents.Snapshot)
             first.job.cancelAndJoin()
             repeat(10) { server.harness.log.append(Default, session, SessionEntry.UserMessage("$it")) }
+            // The first connection's writer takes authorizations until its writes fail and the Server sees it leave.
+            within { detached.await() }
             replaying.set(true)
             val resumed = RawStream(scope, http, url, token, emptyList(), last = snapshot.id, views = remoteView(session))
             try {
