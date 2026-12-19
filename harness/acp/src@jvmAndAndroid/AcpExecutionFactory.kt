@@ -66,7 +66,7 @@ class AcpExecutionFactory(private val sources: Sources, private val probeTimeout
         val acp = config.connection as? ExecutionConnection.Acp ?: error("Remote execution is not installed")
         val requests = AcpRequests(broker)
         val kind = MutableStateFlow<RunKind?>(null)
-        val reducer = AcpReducer(state) { persistAttachment(state, it) }
+        val reducer = AcpReducer(state, turnEnded = { kind.value = null }) { persistAttachment(state, it) }
         val connection = AcpConnection.open(scope, acp, object : ElicitationHandler {
             override suspend fun createElicitation(request: CreateElicitationRequest): CreateElicitationResponse {
                 val prompt = decodePrompt(sources.ids.next(), AcpRequestKind.Question, ProtocolJson.encodeToJsonElement(CreateElicitationRequest.serializer(), request))
@@ -113,7 +113,7 @@ class AcpExecutionFactory(private val sources: Sources, private val probeTimeout
         val lane = AcpLane(binding.events).also { it.start(scope) }
         val requests = AcpRequests(broker)
         val context = PromptContext()
-        val reducer = AcpReducer(state, lane) { persistAttachment(state, it) }
+        val reducer = AcpReducer(state, lane, context::ended) { persistAttachment(state, it) }
         val connection = try { AcpConnection.open(scope, acp, object : ElicitationHandler {
             override suspend fun createElicitation(request: CreateElicitationRequest): CreateElicitationResponse {
                 val prompt = decodePrompt(sources.ids.next(), AcpRequestKind.Question, ProtocolJson.encodeToJsonElement(CreateElicitationRequest.serializer(), request))
