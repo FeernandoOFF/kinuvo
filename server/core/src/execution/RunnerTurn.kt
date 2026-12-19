@@ -27,6 +27,13 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+import io.github.oshai.kotlinlogging.KotlinLogging
+
+private val logger = KotlinLogging.logger("kinuvo.runs")
+
+/** How long a seal waits for a Remote terminal commit already underway before it treats the run's end as uncertain. */
+internal val TERMINAL_COMMIT_WAIT = 30.seconds
 
 /** The Session's atomic Remote checkpoint, for a run whose harness commits its turns that way. [commit] is never cancelled once it starts: it lands, or it doesn't. */
 class RemotePort(val cursor: suspend () -> RemoteCursor?, val commit: suspend (List<RemoteCommit>, RemoteCursor) -> Unit)
@@ -50,6 +57,13 @@ internal class RunnerTurn(private val runId: RunId, private val remote: RemotePo
     /** Whether the run's own RunEnded reached the log through its store, so it must not be appended again. */
     @Volatile var endedInLog = false
         private set
+
+    /** A terminal commit that may have landed was left unresolved, so the runner appends no end of its own. */
+    @Volatile var endUncertain = false
+        private set
+
+    /** Whether the runner still has to append the run's RunEnded: its own end is neither in the log nor possibly on its way there. */
+    val needsEnd get() = !endedInLog && !endUncertain
 
     /** Whether the run's ports are revoked: its terminal was reported or it was sealed. */
     val revoked get() = sealed || terminal != null
@@ -130,12 +144,25 @@ internal class RunnerTurn(private val runId: RunId, private val remote: RemotePo
             val duplicate = lock.withLock { (sealed && !endedInLog).also { if (!it) terminalCommits += landing } }
             try {
                 if (duplicate) port.commit(commits.map { c -> c.copy(entries = c.entries.filterNot { it.endsThis() }) }, cursor)
-                else withContext(NonCancellable) { port.commit(commits, cursor); endedInLog = true }
+                else withContext(NonCancellable) { commitTerminal(port, commits, cursor) }
             } finally {
                 landing.complete()
                 lock.withLock { terminalCommits -= landing }
             }
         }
+    }
+
+    /** A commit that threw may still have landed: the cursor tells. Unreadable, it is uncertain, so no second end follows. */
+    private suspend fun commitTerminal(port: RemotePort, commits: List<RemoteCommit>, cursor: RemoteCursor) {
+        try { port.commit(commits, cursor) }
+        catch (e: CancellationException) { throw e }
+        catch (e: Exception) {
+            val landed = runCatching { port.cursor() == cursor }.getOrNull()
+            if (landed == null) endUncertain = true
+            if (landed != true) throw e
+            logger.warn { "Remote terminal commit of run ${runId.value} landed but reported: ${e.message}" }
+        }
+        endedInLog = true
     }
 
     private fun SessionEntry.endsThis() = this is SessionEntry.RunEnded && this.runId == this@RunnerTurn.runId.value
@@ -154,7 +181,7 @@ internal class RunnerTurn(private val runId: RunId, private val remote: RemotePo
 
     /**
      * Also seals failed submissions that never reported a terminal. Revocation releases the writes in flight, so a hung one never blocks it; a
-     * Remote terminal commit already underway is waited for, so the runner knows whether the run has ended in the log.
+     * Remote terminal commit already underway is waited for up to [TERMINAL_COMMIT_WAIT], so the runner knows whether the run has ended in the log; one that outlasts it leaves the end uncertain.
      */
     suspend fun seal(fallback: RunEndOutcome): HarnessEvent.TurnTerminal {
         val (sealedTerminal, inFlight, landing) = lock.withLock {
@@ -164,7 +191,10 @@ internal class RunnerTurn(private val runId: RunId, private val remote: RemotePo
         revokedSignal.complete(Unit)
         inFlight.forEach { it.cancel() }
         inFlight.joinAll()
-        landing.joinAll()
+        if (withTimeoutOrNull(TERMINAL_COMMIT_WAIT) { landing.joinAll() } == null) {
+            logger.warn { "Remote terminal commit of run ${runId.value} did not finish in $TERMINAL_COMMIT_WAIT; its end is uncertain" }
+            endUncertain = true
+        }
         return sealedTerminal
     }
 }
