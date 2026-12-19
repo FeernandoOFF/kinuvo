@@ -12,6 +12,7 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 import kinuvo.protocol.session.RunEndOutcome
 import kinuvo.protocol.session.RunId
 import kinuvo.protocol.session.SessionEntry
@@ -225,6 +226,43 @@ val RunnerTurnTest by testSuite {
             val reported = RunnerTurn(id) {}
             reported.events.emit(HarnessEvent.TurnTerminal(id, RunEndOutcome.Completed))
             assertTrue(reported.awaitTerminal(10.minutes))
+        }
+    }
+    test("a hung Remote terminal commit does not hold the seal forever, and the end it leaves uncertain is not appended again") {
+        runTest {
+            val gate = CompletableDeferred<Unit>()
+            val port = RemotePort({ null }) { _, _ -> gate.await() }
+            val turn = RunnerTurn(id, port) {}
+            val commit = async { turn.store.commitRemote(listOf(RemoteCommit(id, listOf(SessionEntry.RunEnded(id.value, RunEndOutcome.Completed)))), RemoteCursor(SessionId("s"))) }
+            testScheduler.runCurrent()
+            val sealing = async { turn.seal(RunEndOutcome.Cancelled) }
+            testScheduler.runCurrent()
+            assertFalse(sealing.isCompleted)
+            testScheduler.advanceTimeBy(TERMINAL_COMMIT_WAIT + 1.seconds)
+            assertEquals(RunEndOutcome.Cancelled, sealing.await().outcome)
+            assertFalse(turn.needsEnd)
+            assertFalse(turn.endedInLog)
+            gate.complete(Unit)
+            commit.await()
+            assertTrue(turn.endedInLog)
+        }
+    }
+    test("a terminal commit that threw after it landed is the run's end, and one that did not land is not") {
+        runTest {
+            val ended = SessionEntry.RunEnded(id.value, RunEndOutcome.Completed)
+            val cursor = RemoteCursor(SessionId("s"), position = 3)
+            var stored: RemoteCursor? = null
+            val landed = RunnerTurn(id, RemotePort({ stored }) { _, next -> stored = next; error("after the write") }) {}
+            landed.store.commitRemote(listOf(RemoteCommit(id, listOf(ended))), cursor)
+            assertTrue(landed.endedInLog)
+            assertFalse(landed.needsEnd)
+            val missed = RunnerTurn(id, RemotePort({ null }) { _, _ -> error("before the write") }) {}
+            assertFailsWith<IllegalStateException> { missed.store.commitRemote(listOf(RemoteCommit(id, listOf(ended))), cursor) }
+            assertFalse(missed.endedInLog)
+            assertTrue(missed.needsEnd)
+            val unknown = RunnerTurn(id, RemotePort({ error("unreadable") }) { _, _ -> error("unknown") }) {}
+            assertFailsWith<IllegalStateException> { unknown.store.commitRemote(listOf(RemoteCommit(id, listOf(ended))), cursor) }
+            assertFalse(unknown.needsEnd)
         }
     }
 }
