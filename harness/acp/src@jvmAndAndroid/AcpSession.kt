@@ -81,7 +81,7 @@ class AcpSession internal constructor(
                 }
             }
         }
-        if (refused.isNotEmpty()) state.boundSink().commit(listOf(SessionEntry.Notice("option-refused:${state.generation}:${Uuid.random()}", "harness_option_refused",
+        if (refused.isNotEmpty()) reducer.notice(listOf(SessionEntry.Notice("option-refused:${state.generation}:${Uuid.random()}", "harness_option_refused",
             "The harness refused saved options: ${refused.joinToString()}")))
         if (acceptsMcp) connection.offer(input.mcp)
         val content = input.content(capabilities)

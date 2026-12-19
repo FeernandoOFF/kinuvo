@@ -8,6 +8,11 @@ import kinuvo.harness.BUILT_IN_HARNESS
 import kinuvo.harness.ExecutionInput
 import kinuvo.harness.ExecutionSession
 import kinuvo.harness.ExecutionSink
+import kinuvo.harness.HarnessEvent
+import kinuvo.protocol.approval.InteractionId
+import kinuvo.protocol.execution.HarnessConnection
+import kinuvo.harness.RemoteCommit
+import kinuvo.harness.RemoteCursor
 import kinuvo.harness.HarnessSink
 import kinuvo.harness.RunStore
 import kinuvo.harness.RunKind
@@ -155,15 +160,59 @@ internal class SessionRunner(val sessionId: SessionId, private val runs: Runs) {
 
     private val binding by lazy {
         val sink = object : ExecutionSink {
-            override suspend fun publish(event: AgentEvent) { ports?.sink?.publish(event) }
+            override suspend fun publish(event: AgentEvent) {
+                val current = ports
+                if (current != null) current.sink.publish(event)
+                // A harness raises these between runs too, e.g. an approval of a turn it started that waits to be adopted.
+                else if (event is AgentEvent.ExecutionPhaseChanged || event is AgentEvent.InteractionRequested || event is AgentEvent.InteractionResolved) {
+                    when (event) {
+                        is AgentEvent.InteractionRequested -> endedLock.withLock { unadopted += event.interaction.id }
+                        is AgentEvent.InteractionResolved -> endedLock.withLock { unadopted -= event.id }
+                        else -> Unit
+                    }
+                    harnessAgent?.let { runs.log.publish(it.id, sessionId, event) }
+                }
+            }
             override suspend fun commit(entries: List<SessionEntry>) { checkNotNull(ports) { "No run is active" }.sink.commit(entries) }
         }
-        val events = HarnessSink { event -> ports?.turn?.events?.emit(event) }
-        val store = RunStore { id, entries -> (ports ?: error("Revoked run port")).turn.store.append(id, entries) }
+        val events = HarnessSink { event ->
+            if (event is HarnessEvent.TurnStarted && event.runId == null) {
+                // A turn the harness started by itself: held until the run in flight, e.g. the one it refused, is over, and its events wait behind this one.
+                while (true) { val current = ports?.turn?.takeUnless { it.revoked } ?: break; current.awaitRevoked() }
+                adopt(event.local)
+            } else if (event is HarnessEvent.Commit && (event.runId == null || ports == null)) {
+                // A write of the Session's, e.g. a Notice the harness raised between turns, or the tail of a run that has ended.
+                if (!event.written && !runs.isDeleted(sessionId)) harnessAgent?.let { runs.log.appendAll(it.id, sessionId, event.entries) }
+            } else ports?.turn?.events?.emit(event)
+        }
+        val store = object : RunStore {
+            override suspend fun append(id: RunId, entries: List<SessionEntry>) = (ports ?: error("Revoked run port")).turn.store.append(id, entries)
+            override suspend fun remoteCursor() = harnessAgent?.let { runs.remote(it, sessionId) }?.cursor?.invoke()
+            override suspend fun commitRemote(commits: List<RemoteCommit>, cursor: RemoteCursor) {
+                val gone = endedLock.withLock { endedRuns.toSet() }
+                val kept = if (gone.isEmpty()) commits else commits.map { c -> c.copy(entries = c.entries.filterNot { it is SessionEntry.RunEnded && it.runId in gone }) }
+                val turn = ports?.turn
+                if (turn != null) turn.store.commitRemote(kept, cursor)
+                else (checkNotNull(harnessAgent?.let { runs.remote(it, sessionId) }) { "This host does not support atomic Remote checkpoints" }).commit(kept, cursor)
+            }
+        }
         SessionBinding.of(sessionId, sink, events, store, runs.scope)
     }
 
     private val waiting = ArrayDeque<Command.Reserve>()
+
+    /** The Agent of the latest run, which a turn the harness starts by itself belongs to. */
+    @Volatile private var harnessAgent: Agent? = null
+    /** The connection [shared] was opened with, whose id a turn the harness starts by itself is recorded under. */
+    @Volatile private var harness: HarnessConnection = BUILT_IN_HARNESS
+
+    /** Runs the runner appended a RunEnded for, newest last, so a Remote checkpoint that arrives later can't end them again. */
+    private val endedRuns = ArrayDeque<String>()
+    private val endedLock = Lock()
+    private fun ended(runId: RunId) = endedLock.withLock { endedRuns.addLast(runId.value); if (endedRuns.size > ENDED_RUNS) endedRuns.removeFirst() }
+
+    /** Interactions a harness raised while no run held the Session, e.g. an approval for a turn waiting to be adopted. */
+    private val unadopted = mutableSetOf<InteractionId>()
 
     val active get() = slot != null
 
@@ -297,6 +346,7 @@ internal class SessionRunner(val sessionId: SessionId, private val runs: Runs) {
         val kind = spec.kind
         if (spec.busy == Runs.WhenBusy.Fail) awaitEnded()
         val reservation = reserve(agent, spec.busy, spec.stops)
+        harnessAgent = agent
         // Counted from the reservation, while the session is still being opened; completing it releases the count once.
         val counted = Job().also { runs.activityState.update { a -> a.copy(runs = a.runs + 1) } }
         counted.invokeOnCompletion { runs.activityState.update { a -> a.copy(runs = a.runs - 1) } }
@@ -305,7 +355,7 @@ internal class SessionRunner(val sessionId: SessionId, private val runs: Runs) {
         var notified = false
         try {
             val runId = input.runId ?: RunId(runs.ids.next())
-            val turn = RunnerTurn(runId) { entries -> runs.log.appendAll(agent.id, sessionId, entries) }.also { current = it }
+            val turn = RunnerTurn(runId, runs.remote(agent, sessionId), { runs.isDeleted(sessionId) }) { entries -> runs.log.appendAll(agent.id, sessionId, entries) }.also { current = it }
             suspend fun emit(event: AgentEvent) {
                 spec.onEvent(event); runs.log.publish(agent.id, sessionId, event); runs.activityState.update { a -> a.copy(steps = a.steps + 1) }
             }
@@ -325,7 +375,7 @@ internal class SessionRunner(val sessionId: SessionId, private val runs: Runs) {
                         notified = true
                         runs.observers.started(agent.id, sessionId, kind)
                         spec.reserved()
-                        opened = shared ?: runs.factory.open(BUILT_IN_HARNESS, builtInRegistration(agent), binding).also { shared = it }
+                        opened = shared ?: runs.factory.open(harness, builtInRegistration(agent), binding).also { shared = it }
                     }
                     bind(reservation, setup)
                     setup.await()
@@ -339,7 +389,7 @@ internal class SessionRunner(val sessionId: SessionId, private val runs: Runs) {
             val admitted = session != null && withContext(NonCancellable) {
                 if (reservation.cancelled) return@withContext false
                 val model = runs.log.storedSettings(agent.id, sessionId).model ?: agent.config.model
-                runs.log.appendCommitted(agent.id, sessionId, listOf(SessionEntry.RunStarted(runId.value, kind.name.lowercase(), BUILT_IN_HARNESS.id, model = model)) + input.admission(), spec.commit)
+                runs.log.appendCommitted(agent.id, sessionId, listOf(SessionEntry.RunStarted(runId.value, kind.name.lowercase(), harness.id, model = model)) + input.admission(), spec.commit)
                 true
             }
             val installed = CompletableDeferred<Unit>()
@@ -394,7 +444,8 @@ internal class SessionRunner(val sessionId: SessionId, private val runs: Runs) {
                                     setupFailed -> RunEndOutcome.Failed(setupError?.message ?: (sealed.outcome as? RunEndOutcome.Failed)?.message ?: "Run failed")
                                     else -> sealed.outcome
                                 }
-                                runs.log.appendAll(agent.id, sessionId, listOf(SessionEntry.RunEnded(runId.value, outcome, sealed.usage)))
+                                if (!turn.endedInLog) runs.log.appendAll(agent.id, sessionId, listOf(SessionEntry.RunEnded(runId.value, outcome, sealed.usage)))
+                                ended(runId)
                             }.also { ports = null }.onFailure { logger.warn { "run.end.unsaved session=${sessionId.value} run=${runId.value}: ${it.message}" } }
                             try {
                                 try {
@@ -433,6 +484,74 @@ internal class SessionRunner(val sessionId: SessionId, private val runs: Runs) {
                 current?.seal(RunEndOutcome.Failed(e.message ?: "Run failed"))
                 ports = null
             }
+            post(Command.Release(reservation))
+            counted.complete()
+            throw e
+        }
+    }
+
+    /**
+     * Runs a turn the harness started by itself as a run of its own, kind [Runs.Kind.Harness], once the Session is free. The turn is the
+     * harness's: it ends at its terminal, as Lost when [Runs.harnessIdle] passes without an event, or when it is stopped. Policy is the
+     * Session's own; nothing of a prompt's kind carries over.
+     */
+    private suspend fun adopt(local: RunId?) {
+        val agent = harnessAgent ?: return
+        val reservation = try { reserve(agent, Runs.WhenBusy.WaitThenStart, null) }
+        catch (e: CancellationException) { throw e }
+        catch (e: Exception) { logger.warn { "A turn the harness started in Session $sessionId was not adopted: ${e.message}" }; return }
+        val counted = Job().also { runs.activityState.update { a -> a.copy(runs = a.runs + 1) } }
+        counted.invokeOnCompletion { runs.activityState.update { a -> a.copy(runs = a.runs - 1) } }
+        try {
+            val runId = RunId(runs.ids.next())
+            val turn = RunnerTurn(runId, runs.remote(agent, sessionId), { runs.isDeleted(sessionId) }) { entries -> runs.log.appendAll(agent.id, sessionId, entries) }.also { t -> local?.let(t::alias) }
+            val sink = object : ExecutionSink {
+                override suspend fun publish(event: AgentEvent) {
+                    if (event is AgentEvent.RunFinished && event.runId == runId || event is AgentEvent.RunError && event.runId == runId) return
+                    turn.interaction(event)
+                    runs.log.publish(agent.id, sessionId, event); runs.activityState.update { a -> a.copy(steps = a.steps + 1) }
+                }
+                override suspend fun commit(entries: List<SessionEntry>) { runs.log.appendAll(agent.id, sessionId, entries) }
+            }
+            ports = TurnPorts(turn, sink)
+            turn.seed(endedLock.withLock { unadopted.toSet().also { unadopted.clear() } })
+            val job = runs.scope.launch(start = CoroutineStart.ATOMIC) {
+                var stopped = false
+                var lost = false
+                try {
+                    runs.observers.started(agent.id, sessionId, Runs.Kind.Harness)
+                    withContext(NonCancellable) {
+                        runs.log.appendCommitted(agent.id, sessionId, listOf(SessionEntry.RunStarted(runId.value, Runs.Kind.Harness.name.lowercase(), harness.id))) { it() }
+                        runs.log.publish(agent.id, sessionId, AgentEvent.RunStarted(runId))
+                    }
+                    lost = !turn.awaitTerminal(runs.harnessIdle)
+                } catch (e: CancellationException) {
+                    stopped = true
+                    throw e
+                } catch (e: Exception) {
+                    logger.warn { "run.failed session=${sessionId.value} run=${runId.value} error=${e::class.simpleName}: ${e.message?.take(200)}" }
+                } finally {
+                    post(Command.Ending(reservation))
+                    withContext(NonCancellable + EndingRun(sessionId)) {
+                        if (stopped || lost) runCatching { shared?.cancel() }
+                        var outcome: RunEndOutcome = RunEndOutcome.Cancelled
+                        runCatching {
+                            val sealed = turn.seal(if (stopped) RunEndOutcome.Cancelled else RunEndOutcome.Failed("Run failed"))
+                            outcome = if (stopped) RunEndOutcome.Cancelled else sealed.outcome
+                            if (!turn.endedInLog) runs.log.appendAll(agent.id, sessionId, listOf(SessionEntry.RunEnded(runId.value, outcome, sealed.usage)))
+                            ended(runId)
+                        }.also { ports = null }.onFailure { logger.warn { "run.end.unsaved session=${sessionId.value} run=${runId.value}: ${it.message}" } }
+                        try {
+                            if (stopped) runs.observers.cancelled(sessionId)
+                            runs.observers.ended(agent.id, sessionId, stopped, (outcome as? RunEndOutcome.Failed)?.message)
+                        } finally { runs.log.publish(agent.id, sessionId, terminal(runId, outcome)) }
+                    }
+                }
+            }
+            bind(reservation, job)
+            job.invokeOnCompletion { post(Command.Release(reservation)); counted.complete() }
+        } catch (e: Throwable) {
+            ports = null
             post(Command.Release(reservation))
             counted.complete()
             throw e
@@ -509,3 +628,4 @@ internal class SessionRunner(val sessionId: SessionId, private val runs: Runs) {
 }
 
 private val ENDING_WAIT = 30.seconds
+private const val ENDED_RUNS = 32

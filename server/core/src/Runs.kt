@@ -13,6 +13,7 @@ import kinuvo.protocol.session.SessionId
 import kinuvo.server.execution.Admission
 import kinuvo.server.execution.InboxJournal
 import kinuvo.server.execution.NoInboxJournal
+import kinuvo.server.execution.RemotePort
 import kinuvo.server.execution.SessionRunner
 import kinuvo.sources.IdSource
 import kotlinx.coroutines.CoroutineScope
@@ -20,6 +21,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.joinAll
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
 
 /** How many runs are going and how many events they've produced, e.g. for a host keeping them alive in the background. */
 data class RunActivity(val runs: Int = 0, val steps: Long = 0)
@@ -35,6 +38,10 @@ class Runs(
     internal val ids: IdSource,
     internal val observers: RunObservers = RunObservers(),
     internal val journal: InboxJournal = NoInboxJournal,
+    /** How long a turn the harness started itself may go without an event before it ends as Lost. */
+    internal val harnessIdle: Duration = 10.minutes,
+    /** The Session's atomic Remote checkpoint for [Agent]'s harness, when the host has one. */
+    internal val remote: (Agent, SessionId) -> RemotePort? = { _, _ -> null },
 ) {
     class Run(val id: RunId, val job: Job)
     class Busy : IllegalStateException("A run is already active in this session")
@@ -42,7 +49,7 @@ class Runs(
     /** What a run does when its Session already has one: fails with [Busy], or waits for the run before it. */
     enum class WhenBusy { Fail, WaitThenStart }
 
-    enum class Kind { User, Child, Routine, Workflow, Report, Wake, Task }
+    enum class Kind { User, Child, Routine, Workflow, Report, Wake, Task, Harness }
 
     internal val activityState = MutableStateFlow(RunActivity())
     val activity: StateFlow<RunActivity> get() = activityState

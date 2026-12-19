@@ -50,10 +50,9 @@ val AcpLaneTest by testSuite(testConfig = TestConfig.testScope(false)) {
             rig.lane.release()
             rig.reducer.update(raw(IDLE))
             runCurrent()
-            assertEquals(HarnessEvent.TurnStarted(RunId("requested")), rig.seen.first())
+            assertEquals(HarnessEvent.TurnStarted(RunId("requested"), RunId("g:1")), rig.seen.first())
             assertEquals(listOf(HarnessEvent.TurnTerminal(RunId("requested"), RunEndOutcome.Completed)), rig.terminals)
-            assertTrue(rig.sink.events.contains(AgentEvent.RunStarted(RunId("g:1"))))
-            assertTrue(rig.sink.events.contains(AgentEvent.RunFinished(RunId("g:1"))))
+            assertTrue(rig.sink.events.none { it is AgentEvent.RunStarted || it is AgentEvent.RunFinished })
             assertTrue(rig.seen.filterIsInstance<HarnessEvent.Output>().none { it.event is AgentEvent.RunStarted || it.event is AgentEvent.RunFinished })
             assertEquals(1, rig.seen.count { it is HarnessEvent.Commit })
         }
@@ -65,8 +64,25 @@ val AcpLaneTest by testSuite(testConfig = TestConfig.testScope(false)) {
             rig.reducer.update(raw(RUNNING))
             rig.reducer.update(raw(IDLE))
             runCurrent()
-            assertEquals(HarnessEvent.TurnStarted(null), rig.seen.first())
+            assertEquals(HarnessEvent.TurnStarted(null, RunId("g:1")), rig.seen.first())
             assertEquals(listOf(RunId("g:1")), rig.terminals.map { it.runId })
+        }
+    }
+
+    test("a write between turns reaches the lane as the Session's and one during a turn as the run's, neither written", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            val rig = rig()
+            val between = SessionEntry.Notice("n1", "harness_call_denied", "between")
+            val during = SessionEntry.Notice("n2", "harness_call_denied", "during")
+            rig.reducer.notice(listOf(between))
+            rig.reducer.update(raw(RUNNING))
+            rig.reducer.notice(listOf(during))
+            rig.reducer.update(raw(IDLE))
+            runCurrent()
+            val commits = rig.seen.filterIsInstance<HarnessEvent.Commit>()
+            assertEquals(HarnessEvent.Commit(null, listOf(between), written = false), commits.first())
+            assertEquals(HarnessEvent.Commit(RunId("g:1"), listOf(during), written = false), commits[1])
+            assertEquals(0, rig.seen.indexOf(commits.first()))
         }
     }
 
@@ -102,7 +118,7 @@ val AcpLaneTest by testSuite(testConfig = TestConfig.testScope(false)) {
             assertEquals(emptyList(), rig.seen)
             rig.reducer.update(raw(MESSAGE))
             runCurrent()
-            assertEquals(HarnessEvent.TurnStarted(RunId("requested")), rig.seen.first())
+            assertEquals(HarnessEvent.TurnStarted(RunId("requested"), RunId("g:1")), rig.seen.first())
         }
     }
 
@@ -114,7 +130,7 @@ val AcpLaneTest by testSuite(testConfig = TestConfig.testScope(false)) {
             assertEquals(emptyList(), rig.seen)
             rig.lane.release()
             runCurrent()
-            assertEquals(HarnessEvent.TurnStarted(RunId("r")), rig.seen.first())
+            assertEquals(HarnessEvent.TurnStarted(RunId("r"), RunId("g:1")), rig.seen.first())
         }
     }
 
@@ -222,7 +238,7 @@ val AcpLaneTest by testSuite(testConfig = TestConfig.testScope(false)) {
             val seen = mutableListOf<HarnessEvent>()
             val sink = object : ExecutionSink {
                 val events = mutableListOf<AgentEvent>()
-                override suspend fun publish(event: AgentEvent) { if (event is AgentEvent.RunFinished) gate.await(); events += event }
+                override suspend fun publish(event: AgentEvent) { if (event is AgentEvent.ExecutionPhaseChanged && event.phase == ExecutionPhase.Idle) gate.await(); events += event }
                 override suspend fun commit(entries: List<SessionEntry>) {}
             }
             val lane = AcpLane { seen += it }.also { it.start(backgroundScope) }
@@ -235,7 +251,7 @@ val AcpLaneTest by testSuite(testConfig = TestConfig.testScope(false)) {
             gate.complete(Unit)
             update.join()
             runCurrent()
-            assertEquals(1, sink.events.count { it is AgentEvent.RunFinished })
+            assertEquals(1, sink.events.count { it is AgentEvent.ExecutionPhaseChanged && it.phase == ExecutionPhase.Idle })
             assertEquals(1, seen.count { it is HarnessEvent.TurnTerminal })
         }
     }
@@ -277,7 +293,7 @@ val AcpLaneTest by testSuite(testConfig = TestConfig.testScope(false)) {
             reducer.update(raw(IDLE))
             runCurrent()
             assertEquals(1, seen.count { it is HarnessEvent.TurnTerminal })
-            assertEquals(1, sink.events.count { it is AgentEvent.RunFinished })
+            assertTrue(sink.events.none { it is AgentEvent.RunFinished })
         }
     }
 

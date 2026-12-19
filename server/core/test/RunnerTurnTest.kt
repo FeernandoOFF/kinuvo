@@ -2,6 +2,16 @@ package kinuvo.server.execution
 
 import de.infix.testBalloon.framework.core.testSuite
 import kinuvo.harness.HarnessEvent
+import kinuvo.harness.RemoteCommit
+import kinuvo.harness.RemoteCursor
+import kinuvo.protocol.approval.InteractionId
+import kinuvo.protocol.approval.PendingInteraction
+import kinuvo.protocol.session.AgentEvent
+import kinuvo.protocol.session.SessionId
+import kotlinx.coroutines.test.runTest
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.minutes
 import kinuvo.protocol.session.RunEndOutcome
 import kinuvo.protocol.session.RunId
 import kinuvo.protocol.session.SessionEntry
@@ -79,6 +89,142 @@ val RunnerTurnTest by testSuite {
             write.cancel()
             assertFailsWith<CancellationException> { write.await() }
             assertEquals(RunEndOutcome.Completed, turn.seal(RunEndOutcome.Completed).outcome)
+        }
+    }
+    test("a local id the harness names maps to the run in its events and its store") {
+        val writes = mutableListOf<SessionEntry>()
+        val turn = RunnerTurn(id) { writes += it }
+        turn.events.emit(HarnessEvent.TurnStarted(null, RunId("local")))
+        turn.store.append(RunId("local"), listOf(SessionEntry.Notice("n", "test", "mapped")))
+        assertFailsWith<IllegalStateException> { turn.store.append(RunId("other"), emptyList()) }
+        turn.events.emit(HarnessEvent.TurnTerminal(RunId("local"), RunEndOutcome.Completed))
+        assertEquals(HarnessEvent.TurnTerminal(id, RunEndOutcome.Completed), turn.seal(RunEndOutcome.Cancelled))
+        assertEquals(1, writes.size)
+    }
+    test("a RunEnded of the run in a store write or a Remote commit is its terminal append, and a duplicate after the seal is dropped") {
+        val committed = mutableListOf<RemoteCommit>()
+        val port = RemotePort({ null }) { commits, _ -> committed += commits }
+        val ended = SessionEntry.RunEnded(id.value, RunEndOutcome.Completed)
+        val first = RunnerTurn(id, port) {}
+        first.store.commitRemote(listOf(RemoteCommit(id, listOf(ended))), RemoteCursor(SessionId("s")))
+        assertTrue(first.endedInLog)
+        val sealed = RunnerTurn(id, port) {}
+        sealed.seal(RunEndOutcome.Cancelled)
+        sealed.store.commitRemote(listOf(RemoteCommit(id, listOf(ended, SessionEntry.Notice("n", "test", "kept")))), RemoteCursor(SessionId("s")))
+        assertFalse(sealed.endedInLog)
+        assertEquals(listOf(listOf<SessionEntry>(ended), listOf(SessionEntry.Notice("n", "test", "kept"))), committed.map { it.entries })
+        val plain = RunnerTurn(id) {}
+        plain.store.append(id, listOf(ended))
+        assertTrue(plain.endedInLog)
+    }
+    test("a Remote terminal commit in flight is waited for by the seal, so the runner knows the run ended") {
+        runTest {
+            val gate = CompletableDeferred<Unit>()
+            val committed = mutableListOf<RemoteCommit>()
+            val port = RemotePort({ null }) { commits, _ -> gate.await(); committed += commits }
+            val ended = SessionEntry.RunEnded(id.value, RunEndOutcome.Completed)
+            val turn = RunnerTurn(id, port) {}
+            val commit = async { turn.store.commitRemote(listOf(RemoteCommit(id, listOf(ended))), RemoteCursor(SessionId("s"))) }
+            testScheduler.runCurrent()
+            val sealing = async { turn.seal(RunEndOutcome.Cancelled) }
+            testScheduler.runCurrent()
+            assertFalse(sealing.isCompleted)
+            gate.complete(Unit)
+            commit.await()
+            sealing.await()
+            assertTrue(turn.endedInLog)
+            assertEquals(listOf<SessionEntry>(ended), committed.flatMap { it.entries })
+        }
+    }
+    test("a Remote terminal commit whose caller is cancelled still lands and is counted") {
+        runTest {
+            val gate = CompletableDeferred<Unit>()
+            val committed = mutableListOf<RemoteCommit>()
+            val port = RemotePort({ null }) { commits, _ -> gate.await(); committed += commits }
+            val turn = RunnerTurn(id, port) {}
+            val commit = async { turn.store.commitRemote(listOf(RemoteCommit(id, listOf(SessionEntry.RunEnded(id.value, RunEndOutcome.Completed)))), RemoteCursor(SessionId("s"))) }
+            testScheduler.runCurrent()
+            commit.cancel()
+            gate.complete(Unit)
+            testScheduler.runCurrent()
+            assertTrue(turn.endedInLog)
+            assertEquals(1, committed.size)
+        }
+    }
+    test("an unwritten commit is written once even when a seal lands during the write") {
+        runTest {
+            val gate = CompletableDeferred<Unit>()
+            val writes = mutableListOf<SessionEntry>()
+            val turn = RunnerTurn(id) { gate.await(); writes += it }
+            val partial = SessionEntry.Notice("n", "interrupted", "stopped")
+            val emitting = async { turn.events.emit(HarnessEvent.Commit(id, listOf(partial), written = false)) }
+            testScheduler.runCurrent()
+            turn.seal(RunEndOutcome.Cancelled)
+            gate.complete(Unit)
+            emitting.await()
+            assertEquals(listOf<SessionEntry>(partial), writes)
+        }
+    }
+    test("an unwritten commit of another run is the Session's, and none is written for a deleted Session") {
+        val writes = mutableListOf<SessionEntry>()
+        var deleted = false
+        val turn = RunnerTurn(id, deleted = { deleted }) { writes += it }
+        val tail = SessionEntry.Notice("tail", "test", "earlier run")
+        turn.events.emit(HarnessEvent.Commit(RunId("earlier"), listOf(tail), written = false))
+        assertEquals(listOf<SessionEntry>(tail), writes)
+        deleted = true
+        turn.events.emit(HarnessEvent.Commit(id, listOf(SessionEntry.Notice("gone", "test", "x")), written = false))
+        assertEquals(1, writes.size)
+    }
+    test("interactions open when the turn is adopted hold its idle clock") {
+        runTest {
+            val turn = RunnerTurn(id) {}
+            turn.seed(setOf(InteractionId("i")))
+            val waiting = async { turn.awaitTerminal(10.minutes) }
+            testScheduler.advanceTimeBy(60.minutes)
+            assertFalse(waiting.isCompleted)
+            turn.interaction(AgentEvent.InteractionResolved(InteractionId("i")))
+            testScheduler.advanceTimeBy(11.minutes)
+            assertFalse(waiting.await())
+        }
+    }
+    test("a sealed run's unwritten commits are kept as the Session's") {
+        val writes = mutableListOf<SessionEntry>()
+        val turn = RunnerTurn(id) { writes += it }
+        turn.seal(RunEndOutcome.Cancelled)
+        val partial = SessionEntry.Notice("partial", "interrupted", "The harness stopped this turn (cancelled).")
+        turn.events.emit(HarnessEvent.Commit(id, listOf(partial), written = false))
+        assertEquals(listOf<SessionEntry>(partial), writes)
+    }
+    test("an open interaction holds the idle clock until it is answered") {
+        runTest {
+            val turn = RunnerTurn(id) {}
+            val link = PendingInteraction.OpenLink(InteractionId("i"), "m", "https://example.com", "example.com")
+            turn.interaction(AgentEvent.InteractionRequested(link))
+            val waiting = async { turn.awaitTerminal(10.minutes) }
+            testScheduler.advanceTimeBy(60.minutes)
+            assertFalse(waiting.isCompleted)
+            turn.interaction(AgentEvent.InteractionResolved(link.id))
+            testScheduler.advanceTimeBy(9.minutes)
+            assertFalse(waiting.isCompleted)
+            testScheduler.advanceTimeBy(2.minutes)
+            assertFalse(waiting.await())
+        }
+    }
+    test("a turn that reports nothing for the idle time is taken as lost") {
+        runTest {
+            val turn = RunnerTurn(id) {}
+            val waiting = async { turn.awaitTerminal(10.minutes) }
+            testScheduler.advanceTimeBy(9.minutes)
+            turn.events.emit(HarnessEvent.Output(id, AgentEvent.TextMessageContent("m", "x")))
+            testScheduler.advanceTimeBy(9.minutes)
+            assertFalse(waiting.isCompleted)
+            testScheduler.advanceTimeBy(2.minutes)
+            assertFalse(waiting.await())
+            assertEquals(RunEndOutcome.Failed("Harness connection lost"), turn.seal(RunEndOutcome.Completed).outcome)
+            val reported = RunnerTurn(id) {}
+            reported.events.emit(HarnessEvent.TurnTerminal(id, RunEndOutcome.Completed))
+            assertTrue(reported.awaitTerminal(10.minutes))
         }
     }
 }

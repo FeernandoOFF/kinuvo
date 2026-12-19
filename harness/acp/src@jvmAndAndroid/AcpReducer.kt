@@ -20,7 +20,7 @@ internal class AcpReducer(private val state: ExecutionState,
     private val persist: suspend (AttachmentData) -> Attachment = { error("Output attachment persistence is unavailable") },
 ) {
     private val queue = Mutex()
-    private val sink: ExecutionSink = state.boundSink().let { real -> lane?.let { LanedSink(real, it) { RunId(runId()) } } ?: real }
+    private val sink: ExecutionSink = state.boundSink().let { real -> lane?.let { LanedSink(real, it, { RunId(runId()) }, { active }, state::committed) } ?: real }
     private var turn = 0L
     private var active = false
     private var harnessRunning = false
@@ -77,6 +77,9 @@ internal class AcpReducer(private val state: ExecutionState,
         }
         return true
     }
+
+    /** Commits [entries] the harness raised outside its output, e.g. a refused call's Notice: the turn's when one is active, otherwise the Session's. */
+    suspend fun notice(entries: List<SessionEntry>) = queue.withLock { sink.commit(entries) }
 
     /** The tool call [toolCallId] as the harness has reported it so far. */
     suspend fun reported(toolCallId: String): JsonObject? = queue.withLock { tools[toolCallId] }
