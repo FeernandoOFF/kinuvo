@@ -42,18 +42,15 @@ val RemoteCheckpointTest by testSuite(testConfig = TestConfig.testScope(true)) {
                     save(HarnessConnection("remote", "Remote", ExecutionConnection.Remote("link")))
                     register(AgentRegistration(agent, "Agent", "remote", remoteAgentId = "source-agent"))
                 }
-                lateinit var receiving: ExecutionState
+                lateinit var receiving: SessionBinding
                 var submitted: ExecutionInput? = null
-                val factory = object : ExecutionFactory {
+                val factory = object : PortedFactory() {
                     override fun gates(config: HarnessConnection, mode: String?) = HarnessGates(HarnessToolCategory.entries.associateWith { HarnessGate.Disabled })
-                    override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession {
-                        receiving = state
-                        state.reference("source-session")
-                        return object : ExecutionSession {
-                            override val capabilities = ExecutionCapabilities()
-                            override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance { submitted = input; return ExecutionAcceptance() }
-                            override suspend fun cancel() {}
-                            override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
+                    override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession {
+                        receiving = binding
+                        binding.state.reference("source-session")
+                        return object : PortedSession() {
+                            override suspend fun submit(input: ExecutionInput, steering: SteeringSource): ExecutionAcceptance { submitted = input; return ExecutionAcceptance() }
                         }
                     }
                 }
@@ -62,7 +59,7 @@ val RemoteCheckpointTest by testSuite(testConfig = TestConfig.testScope(true)) {
                 runCurrent()
                 assertEquals("admission", submitted!!.submissionId)
                 assertEquals(admitted.runId, submitted!!.runId)
-                val store = requireNotNull(receiving.store)
+                val store = requireNotNull(receiving.state.store)
                 val before = log.entries(agent, admitted.sessionId)
                 val draft = listOf(SessionEntry.AssistantMessage("partial", "answer"))
                 val cursor = RemoteCursor(SessionId("source-session"), position = 12, initialized = true,
@@ -95,8 +92,8 @@ val RemoteCheckpointTest by testSuite(testConfig = TestConfig.testScope(true)) {
                     assertTrue(durable.load().single().draft.isEmpty())
                     return@with
                 }
-                receiving.boundSink().publish(AgentEvent.RunFinished(admitted.runId))
-                receiving.boundSink().publish(AgentEvent.ExecutionPhaseChanged(ExecutionPhase.Idle))
+                receiving.events.emit(HarnessEvent.TurnTerminal(admitted.runId, RunEndOutcome.Completed))
+                receiving.state.boundSink().publish(AgentEvent.ExecutionPhaseChanged(ExecutionPhase.Idle))
                 runCurrent()
                 coordinator.join(admitted.sessionId)
                 assertEquals(1, log.entries(agent, admitted.sessionId).filterIsInstance<SessionEntry.RunEnded>().size)

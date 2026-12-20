@@ -43,19 +43,18 @@ val ExternalSendAfterStopTest by testSuite(testConfig = TestConfig.testScope(fal
                 val prompts = mutableListOf<String>()
                 val second = CompletableDeferred<Unit>()
                 val first = CompletableDeferred<Unit>()
-                val factory = object : ExecutionFactory {
+                val factory = object : PortedFactory() {
                     override fun gates(config: HarnessConnection, mode: String?) = HarnessGates(HarnessToolCategory.entries.associateWith { HarnessGate.Disabled })
-                    override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession = object : ExecutionSession {
+                    override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession = object : PortedSession() {
                         private var run: RunId? = null
                         override val capabilities = ExecutionCapabilities(cancel = true)
-                        override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance {
+                        override suspend fun submit(input: ExecutionInput, steering: SteeringSource): ExecutionAcceptance {
                             prompts += input.text
                             run = input.runId
                             if (input.text == "first") first.complete(Unit) else second.complete(Unit)
                             return ExecutionAcceptance()
                         }
-                        override suspend fun cancel() { state.boundSink().publish(AgentEvent.RunFinished(requireNotNull(run), cancelled = true)) }
-                        override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
+                        override suspend fun cancel() { binding.events.emit(HarnessEvent.TurnTerminal(requireNotNull(run), RunEndOutcome.Cancelled)) }
                     }
                 }
                 val fixture = RuntimeFixture()

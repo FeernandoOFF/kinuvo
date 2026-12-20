@@ -32,15 +32,13 @@ val PolicyAdmissionLifecycleTest by testSuite(testConfig = TestConfig.testScope(
             var gates = HarnessGates.BuiltIn
             var opens = 0
             var prompts = 0
-            val factory = object : ExecutionFactory {
+            val factory = object : PortedFactory() {
                 override fun gates(config: HarnessConnection, mode: String?) = gates
-                override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession {
+                override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession {
                     opens++
-                    return object : ExecutionSession {
+                    return object : PortedSession() {
                         override val capabilities = ExecutionCapabilities(resume = true)
-                        override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance { prompts++; return ExecutionAcceptance() }
-                        override suspend fun cancel() {}
-                        override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
+                        override suspend fun submit(input: ExecutionInput, steering: SteeringSource): ExecutionAcceptance { prompts++; return ExecutionAcceptance() }
                     }
                 }
             }

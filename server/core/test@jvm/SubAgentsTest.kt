@@ -89,19 +89,17 @@ private class SubAgentsTestFixture {
         val external = FakeHarness()
         val attempts = AtomicInteger()
         val rejectsWake = object : ExecutionFactory by external {
-            override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession =
-                binding.bridge { state, broker, scope -> open(config, registration, state, broker, scope) }
-            override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession {
-                parentState = state
-                val delegate = external.open(config, registration, state, broker, scope)
+            override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession {
+                parentState = binding.state
+                val delegate = external.open(config, registration, binding)
                 return object : ExecutionSession by delegate {
-                    override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance {
+                    override suspend fun submit(input: ExecutionInput, steering: SteeringSource): ExecutionAcceptance {
                         if (attempts.incrementAndGet() <= rejections) {
                             prompted.complete(Unit)
                             reject.await()
                             throw ExecutionRejected("Confirmed rejection")
                         }
-                        return delegate.prompt(input)
+                        return delegate.submit(input, steering)
                     }
                 }
             }
@@ -527,12 +525,10 @@ val SubAgentsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val parent = harness.newSession(agent)
                 var attempts = 0
                 val factory = object : ExecutionFactory by harness.native {
-                    override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession {
-                        if (state.sessionId == parent.id && ++attempts == 1) error("Temporary factory startup failure")
-                        return harness.native.open(config, registration, state, broker, scope)
+                    override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession {
+                        if (binding.state.sessionId == parent.id && ++attempts == 1) error("Temporary factory startup failure")
+                        return harness.native.open(config, registration, binding)
                     }
-                    override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession =
-                        binding.bridge { state, broker, scope -> open(config, registration, state, broker, scope) }
                 }
                 val directory = Files.createTempDirectory("native-wake").toFile()
                 val runtime = ServerRuntime(harness, DeviceAuth { testNow() }, serverRoutes(), nativeFactory = factory, executionStorage = testExecutionRecovery(), inboxJournal = testInboxJournal())
@@ -632,9 +628,7 @@ val SubAgentsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val external = FakeHarness()
                 val busyHarness = object : ExecutionFactory by external {
                     override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession =
-                        binding.bridge { state, broker, scope -> open(config, registration, state, broker, scope) }
-                    override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope) =
-                        external.open(config, registration, state, broker, scope).also { state.update(ExecutionPhase.Running) }
+                        external.open(config, registration, binding).also { binding.state.update(ExecutionPhase.Running) }
                 }
                 TestServer.start(executionFactory = { busyHarness }, scenario = {
                     agent = agent("work") { it.copy(approvals = "full") }
@@ -677,14 +671,11 @@ val SubAgentsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         return response
                     }
                 }
-                val factory = object : ExecutionFactory {
+                val factory = object : PortedFactory() {
                     override fun gates(config: HarnessConnection, mode: String?) = HarnessGates(HarnessToolCategory.entries.associateWith { HarnessGate.Disabled })
-                    override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope) =
-                        object : ExecutionSession {
-                            override val capabilities = ExecutionCapabilities()
-                            override suspend fun prompt(input: ExecutionInput): Nothing = awaitCancellation()
-                            override suspend fun cancel() {}
-                            override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
+                    override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding) =
+                        object : PortedSession() {
+                            override suspend fun submit(input: ExecutionInput, steering: SteeringSource): Nothing = awaitCancellation()
                         }
                 }
                 val runtime = ServerRuntime(source, auth, cancelOnSend, nativeFactory = factory, remoteLinks = links, executionStorage = testExecutionRecovery(), inboxJournal = testInboxJournal())
@@ -731,11 +722,9 @@ val SubAgentsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val external = FakeHarness()
                 val busyHarness = object : ExecutionFactory by external {
                     override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession =
-                        binding.bridge { state, broker, scope -> open(config, registration, state, broker, scope) }
-                    override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope) =
-                        external.open(config, registration, state, broker, scope).also {
-                            parentState = state
-                            state.update(ExecutionPhase.Running)
+                        external.open(config, registration, binding).also {
+                            parentState = binding.state
+                            binding.state.update(ExecutionPhase.Running)
                         }
                 }
                 TestServer.start(executionFactory = { busyHarness }, scenario = {
@@ -776,15 +765,13 @@ val SubAgentsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val rejected = AtomicInteger()
                 val external = FakeHarness()
                 val rejectsFirstWake = object : ExecutionFactory by external {
-                    override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession =
-                        binding.bridge { state, broker, scope -> open(config, registration, state, broker, scope) }
-                    override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession {
-                        parentState = state
-                        val delegate = external.open(config, registration, state, broker, scope)
+                    override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession {
+                        parentState = binding.state
+                        val delegate = external.open(config, registration, binding)
                         return object : ExecutionSession by delegate {
-                            override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance {
+                            override suspend fun submit(input: ExecutionInput, steering: SteeringSource): ExecutionAcceptance {
                                 if (rejected.compareAndSet(0, 1)) throw ExecutionRejected("Retry this wake")
-                                return delegate.prompt(input)
+                                return delegate.submit(input, steering)
                             }
                         }
                     }
@@ -811,14 +798,12 @@ val SubAgentsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 lateinit var agent: Agent
                 val external = FakeHarness()
                 val rejectsWake = object : ExecutionFactory by external {
-                    override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession =
-                        binding.bridge { state, broker, scope -> open(config, registration, state, broker, scope) }
-                    override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession {
-                        val delegate = external.open(config, registration, state, broker, scope)
+                    override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession {
+                        val delegate = external.open(config, registration, binding)
                         return object : ExecutionSession by delegate {
-                            override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance {
+                            override suspend fun submit(input: ExecutionInput, steering: SteeringSource): ExecutionAcceptance {
                                 if (input.text.startsWith("Sub-agent ")) throw ExecutionRejected("Wake rejected")
-                                return delegate.prompt(input)
+                                return delegate.submit(input, steering)
                             }
                         }
                     }
@@ -847,12 +832,10 @@ val SubAgentsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val release = CompletableDeferred<Unit>()
                 val external = FakeHarness()
                 val slow = object : ExecutionFactory by external {
-                    override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession =
-                        binding.bridge { state, broker, scope -> open(config, registration, state, broker, scope) }
-                    override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession {
+                    override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession {
                         opening.complete(Unit)
                         release.await()
-                        return external.open(config, registration, state, broker, scope)
+                        return external.open(config, registration, binding)
                     }
                 }
                 TestServer.start(executionFactory = { slow }, scenario = {

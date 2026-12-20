@@ -40,26 +40,24 @@ private class AutoResumeFixture(val scope: CoroutineScope, val agent: AgentId = 
     val entered = Channel<Unit>(Channel.UNLIMITED)
     val attempts = mutableListOf<TimeSource.Monotonic.ValueTimeMark>()
 
-    val factory = object : ExecutionFactory {
+    val factory = object : PortedFactory() {
         override fun gates(config: HarnessConnection, mode: String?) =
             if (unproven) HarnessGates.Unproven else HarnessGates(HarnessToolCategory.entries.associateWith { HarnessGate.Disabled })
-        override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession {
+        override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession {
             val waiting = gate
             counting.withLock { opens++; inFlight++; peak = maxOf(peak, inFlight); if (recording) { attempts += TimeSource.Monotonic.markNow(); opened.send(Unit) } }
             try {
                 if (waiting != null) { entered.send(Unit); waiting.await() }
                 if (counting.withLock { failures.also { if (it > 0) failures-- } } > 0) error("Harness did not start")
             } finally { counting.withLock { inFlight-- } }
-            state.reference("native-1")
-            return object : ExecutionSession {
+            binding.state.reference("native-1")
+            return object : PortedSession() {
                 override val capabilities = ExecutionCapabilities(cancel = true)
-                override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance {
+                override suspend fun submit(input: ExecutionInput, steering: SteeringSource): ExecutionAcceptance {
                     prompts.send(input.text)
-                    scope.launch { state.boundSink().publish(AgentEvent.RunFinished(requireNotNull(input.runId))) }
+                    scope.launch { binding.events.emit(HarnessEvent.TurnTerminal(requireNotNull(input.runId), RunEndOutcome.Completed)) }
                     return ExecutionAcceptance()
                 }
-                override suspend fun cancel() {}
-                override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
             }
         }
     }

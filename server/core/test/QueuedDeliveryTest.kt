@@ -88,29 +88,26 @@ private class QueuedDeliveryTestFixture {
             val scope = CoroutineScope(coroutineContext + SupervisorJob(coroutineContext.job))
             val started = Channel<String>(Channel.UNLIMITED)
             val release = Channel<Unit>(Channel.UNLIMITED)
-            val factory = object : ExecutionFactory {
+            val factory = object : PortedFactory() {
                 override fun gates(config: HarnessConnection, mode: String?) = HarnessGates(HarnessToolCategory.entries.associateWith { HarnessGate.Disabled })
-                override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope) = opened(state)
-                private suspend fun opened(state: ExecutionState): ExecutionSession {
+                override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding) = opened(binding)
+                private suspend fun opened(binding: SessionBinding): ExecutionSession {
                     opening?.let { openingStarted.complete(Unit); it.await() }
-                    return session(state)
+                    return session(binding)
                 }
-                private fun session(state: ExecutionState) = object : ExecutionSession {
-                    override val capabilities = ExecutionCapabilities()
-                    override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance {
-                        val sink = state.boundSink()
+                private fun session(binding: SessionBinding) = object : PortedSession() {
+                    override suspend fun submit(input: ExecutionInput, steering: SteeringSource): ExecutionAcceptance {
+                        val sink = binding.state.boundSink()
                         sink.publish(AgentEvent.RunStarted(requireNotNull(input.runId)))
                         if (input.text == "held" && !held) { held = true; holding.complete(Unit); awaitCancellation() }
                         started.send(input.text)
                         if (input.text == "stubborn") { withContext(NonCancellable) { release.receive() }; currentCoroutineContext().ensureActive() } else release.receive()
-                        val steering = if (input.text == "no-safe-point") emptyList() else input.steering()
-                        sink.commit(steering)
-                        if (input.text == "first" && steering.isNotEmpty()) assertEquals(listOf("adjust"), steering.map { assertIs<SessionEntry.UserMessage>(it).text })
-                        sink.publish(if (input.text == "fail") AgentEvent.RunError(requireNotNull(input.runId), "failed") else AgentEvent.RunFinished(requireNotNull(input.runId)))
+                        val drained = if (input.text == "no-safe-point") emptyList() else input.steering() + steering.drain()
+                        sink.commit(drained)
+                        if (input.text == "first" && drained.isNotEmpty()) assertEquals(listOf("adjust"), drained.map { assertIs<SessionEntry.UserMessage>(it).text })
+                        binding.events.emit(HarnessEvent.TurnTerminal(requireNotNull(input.runId), if (input.text == "fail") RunEndOutcome.Failed("failed") else RunEndOutcome.Completed))
                         return ExecutionAcceptance()
                     }
-                    override suspend fun cancel() {}
-                    override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
                 }
             }
             val runs = Runs(runtime.log, scope, factory, runtime.sources.ids, observers, journal)

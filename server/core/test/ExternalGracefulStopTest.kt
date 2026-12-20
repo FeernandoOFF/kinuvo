@@ -24,15 +24,14 @@ private suspend fun stopping(endsCancelled: Boolean, check: suspend (List<Sessio
     try {
         val log = SessionLog(TestHome(fixedSources()).store, clock = testClock)
         val prompted = Channel<Unit>(Channel.UNLIMITED)
-        val factory = object : ExecutionFactory {
+        val factory = object : PortedFactory() {
             override fun gates(config: HarnessConnection, mode: String?) = HarnessGates(HarnessToolCategory.entries.associateWith { HarnessGate.Disabled })
-            override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession {
+            override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession {
                 var run: RunId? = null
-                return object : ExecutionSession {
+                return object : PortedSession() {
                     override val capabilities = ExecutionCapabilities(cancel = true)
-                    override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance { run = input.runId; prompted.send(Unit); return ExecutionAcceptance() }
-                    override suspend fun cancel() { if (endsCancelled) state.boundSink().publish(AgentEvent.RunFinished(requireNotNull(run), cancelled = true)) }
-                    override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
+                    override suspend fun submit(input: ExecutionInput, steering: SteeringSource): ExecutionAcceptance { run = input.runId; prompted.send(Unit); return ExecutionAcceptance() }
+                    override suspend fun cancel() { if (endsCancelled) binding.events.emit(HarnessEvent.TurnTerminal(requireNotNull(run), RunEndOutcome.Cancelled)) }
                 }
             }
         }
