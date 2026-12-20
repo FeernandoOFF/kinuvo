@@ -26,6 +26,7 @@ import kinuvo.protocol.execution.ExecutionRef
 import kinuvo.protocol.execution.HarnessConnection
 import kinuvo.protocol.session.*
 import kinuvo.protocol.tool.ToolNames
+import kinuvo.server.RunObserver
 import kinuvo.server.execution.InboxMessage
 import kinuvo.server.execution.InboxRecord
 import kinuvo.server.execution.RoomInboxJournal
@@ -405,6 +406,26 @@ val HarnessContractTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertTrue("3" in result.output, result.output)
                     assertTrue(entries.indexOf(decision) < entries.indexOf(result))
                 }
+            }
+        }
+
+        test("a stopped run fires the cancelled observer and RunFinished(cancelled) for every harness", testConfig = TestConfig.testScope(true)) {
+            subject.contract {
+                val cancelled = mutableListOf<SessionId>()
+                val ended = mutableListOf<Boolean>()
+                val finished = mutableListOf<Boolean>()
+                server.runtime.runObservers.register(object : RunObserver {
+                    override suspend fun cancelled(session: SessionId) { synchronized(cancelled) { cancelled += session } }
+                    override suspend fun ended(agent: AgentId, session: SessionId, cancelled: Boolean, error: String?) { synchronized(ended) { ended += cancelled } }
+                })
+                server.harness.log.onEvent { _, id, event -> if (id == session && event is AgentEvent.RunFinished) synchronized(finished) { finished += event.cancelled } }
+                send("slow"); started()
+                client.call(ChatOperations.Stop, StopParams(session))
+                assertEquals(RunEndOutcome.Cancelled, ended().single().outcome)
+                idle()
+                assertEquals(listOf(session), synchronized(cancelled) { cancelled.toList() })
+                assertEquals(listOf(true), synchronized(ended) { ended.toList() })
+                assertEquals(listOf(true), synchronized(finished) { finished.toList() })
             }
         }
 
