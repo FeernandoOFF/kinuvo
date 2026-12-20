@@ -14,6 +14,7 @@ import com.lemonappdev.konsist.api.provider.KoNameProvider
 import com.lemonappdev.konsist.api.provider.KoTextProvider
 import java.io.File
 import java.nio.file.Files
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 private class ArchitectureTestFixture {
@@ -97,25 +98,16 @@ val ArchitectureTest by testSuite(testConfig = TestConfig.testScope(false)) {
             } finally { directory.deleteRecursively() }
         }
 
-        test("a by decorator of an ExecutionFactory that overrides the old open also overrides open(binding), and of a ported session prompt with submit") {
+        test("no adapter, decorator or caller uses a prompt compatibility path") {
             with(it) {
                 val roots = listOf("apps", "gateways", "harness", "plugins", "providers", "server", "testing")
-                val files = roots.flatMap { File(root, it).walkTopDown().onEnter { dir -> dir.name != "build" && !dir.name.startsWith(".") }.filter { f -> f.isFile && f.extension == "kt" }.toList() }
-                    .filterNot { f -> f.name == "PromptBridgeTest.kt" }
-                var seen = 0
+                val files = roots.flatMap { File(root, it).walkTopDown().onEnter { dir -> dir.name != "build" && !dir.name.startsWith(".") }.filter { f -> f.isFile && f.extension == "kt" && f.name != "ArchitectureTest.kt" }.toList() }
+                val legacy = listOf("PromptBridge", "override suspend fun prompt(input: ExecutionInput", "state: ExecutionState, broker: ExecutionBroker, scope", ".prompt(ExecutionInput(", "binding.bridge")
+                assertTrue(files.isNotEmpty())
                 for (file in files) {
                     val text = file.readText()
-                    for (match in Regex("""ExecutionFactory\s+by\s""").findAll(text)) {
-                        val body = decoratorBody(text, match.range.last)
-                        seen++
-                        if ("state: ExecutionState" in body) assertTrue("binding: SessionBinding" in body, "${file.name}: a factory decorator must override open(binding) too")
-                    }
-                    for (match in Regex("""ExecutionSession\s+by\s""").findAll(text)) {
-                        val body = decoratorBody(text, match.range.last)
-                        if ("fun prompt(" in body && "fun submit(" !in body) assertTrue("bridge" in text, "${file.name}: a session decorator of a ported session must override submit with prompt")
-                    }
+                    for (pattern in legacy) assertFalse(pattern in text, "${file.name}: $pattern")
                 }
-                assertTrue(seen > 0)
             }
         }
 
@@ -240,18 +232,4 @@ private fun withoutComments(text: String, strings: Boolean = false): String = bu
             else -> append(text[at++])
         }
     }
-}
-
-
-/** The braces after [from], or empty when the decorator has no body. */
-private fun decoratorBody(text: String, from: Int): String {
-    val open = text.indexOf('{', from).takeIf { it >= 0 } ?: return ""
-    var depth = 0
-    for (at in open until text.length) {
-        when (text[at]) {
-            '{' -> depth++
-            '}' -> if (--depth == 0) return text.substring(open, at + 1)
-        }
-    }
-    return text.substring(open)
 }

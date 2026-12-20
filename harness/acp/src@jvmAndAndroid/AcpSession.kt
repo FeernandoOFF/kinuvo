@@ -108,7 +108,8 @@ class AcpSession internal constructor(
         ExecutionAcceptance((response as? JsonObject)?.string("messageId"))
     }
 
-    override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance {
+    /** Under a binding, the lane hears of the turn once it can no longer be rejected, and of its end. */
+    override suspend fun submit(input: ExecutionInput, steering: SteeringSource): ExecutionAcceptance {
         val lane = reducer.lane ?: return dispatch(input)
         var sent = false
         try {
@@ -121,12 +122,6 @@ class AcpSession internal constructor(
             if (!sent) input.runId?.let { withContext(NonCancellable) { reducer.abandoned(it) } }
             throw e
         }
-    }
-
-    /** Under a binding, the lane hears of the turn once it can no longer be rejected, and of its end; without one this is [prompt]. */
-    override suspend fun submit(input: ExecutionInput, steering: SteeringSource): ExecutionAcceptance {
-        if (reducer.lane == null) return super.submit(input, steering)
-        return prompt(input)
     }
 
     override suspend fun setOption(optionId: String, value: String): Boolean = commands.withLock {

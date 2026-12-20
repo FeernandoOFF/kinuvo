@@ -12,7 +12,6 @@ import kinuvo.harness.ModelSelection
 import kinuvo.harness.builtin.knowledge.runReflection
 import kinuvo.harness.builtin.plugin.ModelSource
 import kinuvo.harness.ExecutionAcceptance
-import kinuvo.harness.ExecutionBroker
 import kinuvo.harness.ExecutionInput
 import kinuvo.harness.ExecutionSession
 import kinuvo.harness.ExecutionState
@@ -40,7 +39,6 @@ import kinuvo.protocol.session.SessionEntry
 import kinuvo.protocol.session.SessionId
 import kinuvo.protocol.usage.RequestMetrics
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
@@ -49,7 +47,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.io.files.Path
-import kotlin.coroutines.EmptyCoroutineContext
 
 /** Runs prompts with Kinuvo's own agent loop by [RunKind]. [models] are the sources a host registered; [modelFactory] replaces them, e.g. in tests. */
 class NativeExecutionFactory(
@@ -60,9 +57,6 @@ class NativeExecutionFactory(
     override fun gates(config: HarnessConnection, mode: String?) = HarnessGates.BuiltIn
 
     private val tracers = ConcurrentMutableMap<Path, AgentTracing>()
-
-    override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession =
-        NativeExecutionSession(this, host, registration.id, state, null, null)
 
     override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession =
         NativeExecutionSession(this, host, registration.id, binding.state, binding.events, binding.store)
@@ -97,24 +91,18 @@ class NativeExecutionFactory(
 }
 
 /**
- * With a [lane] it is a ported adapter: the Session sink gets the turn's start and output, the runner's lane gets the same output and exactly
- * one end carrying the turn's usage, and the Session's writes go through the run's [store]. The turn's client terminal is the runner's to publish.
+ * The Session sink gets the turn's start and output, the runner's [lane] gets the same output and exactly one end carrying the turn's usage,
+ * and the Session's writes go through the run's [store]. The turn's client terminal is the runner's to publish.
  */
-private class NativeExecutionSession(private val factory: NativeExecutionFactory, private val host: NativeHarnessHost, private val agentId: AgentId, private val state: ExecutionState, private val lane: HarnessSink?, private val store: RunStore?) : ExecutionSession {
+private class NativeExecutionSession(private val factory: NativeExecutionFactory, private val host: NativeHarnessHost, private val agentId: AgentId, private val state: ExecutionState, private val lane: HarnessSink, private val store: RunStore) : ExecutionSession {
     override val capabilities = ExecutionCapabilities(cancel = true, questions = true, approvals = true)
     private var turn: Job? = null
     private val closing = Job()
 
-    /** Returns when the turn has ended, however it ended; a stopped turn has published its [AgentEvent.RunFinished]. */
-    override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance = execute(input)
-
-    override suspend fun submit(input: ExecutionInput, steering: SteeringSource): ExecutionAcceptance {
-        if (lane == null) return super.submit(input, steering)
-        return execute(input.copy(steering = { input.steering() + steering.drain() }))
-    }
-
-    private suspend fun execute(input: ExecutionInput): ExecutionAcceptance = coroutineScope {
-        val job = launch { if (lane == null) run(input) else runPorted(input) }
+    /** Returns when the turn has ended, however it ended. */
+    override suspend fun submit(input: ExecutionInput, steering: SteeringSource): ExecutionAcceptance = coroutineScope {
+        val merged = input.copy(steering = { input.steering() + steering.drain() })
+        val job = launch { runPorted(merged) }
         turn = job
         try { job.join() } finally { turn = null }
         ExecutionAcceptance()
@@ -131,21 +119,19 @@ private class NativeExecutionSession(private val factory: NativeExecutionFactory
 
     /** A send the turn's cancellation interrupts; a lane that fails drops the event, it never fails the turn. */
     private suspend fun sendLive(event: HarnessEvent) {
-        val target = lane ?: return
-        try { target.emit(event) }
+        try { lane.emit(event) }
         catch (e: CancellationException) { currentCoroutineContext().ensureActive() }
         catch (e: Exception) { /* dropped */ }
     }
 
     /** A send only [close] interrupts, for what a stopped turn still owes the lane. */
     private suspend fun sendFinal(event: HarnessEvent) {
-        val target = lane ?: return
-        try { withContext(closing) { target.emit(event) } }
+        try { withContext(closing) { lane.emit(event) } }
         catch (e: CancellationException) { /* released by close */ }
         catch (e: Exception) { /* dropped */ }
     }
 
-    /** The turn as a ported session runs it: only the turn's own start is published uninterruptibly, and its end goes to the lane alone. */
+    /** The turn as the runner sees it: only the turn's own start is published uninterruptibly, and its end goes to the lane alone. */
     private suspend fun runPorted(input: ExecutionInput) {
         val sink = state.boundSink()
         val runId = input.runId ?: RunId(host.sources.ids.next())
@@ -163,7 +149,7 @@ private class NativeExecutionSession(private val factory: NativeExecutionFactory
             publish(AgentEvent.RunStarted(runId))
             currentCoroutineContext().ensureActive()
             sendLive(HarnessEvent.TurnStarted(runId))
-            val run = try { factory.runner(host.run(agentId, state.sessionId, input).let { composed -> store?.let { composed.on(RunScopedStorage(composed.store, it, runId, usage)) } ?: composed }) }
+            val run = try { factory.runner(host.run(agentId, state.sessionId, input).let { it.on(RunScopedStorage(it.store, store, runId, usage)) }) }
             catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 val message = e.message ?: e.toString()
@@ -174,8 +160,7 @@ private class NativeExecutionSession(private val factory: NativeExecutionFactory
             }
             input.onComposed?.invoke()
             val chat = input.kind as? RunKind.Chat
-            val writes = store?.let { CallingRun(runId, it) } ?: EmptyCoroutineContext
-            withContext(writes) {
+            withContext(CallingRun(runId, store)) {
                 run.run(state.sessionId, input.text, chat?.activation, runId, chat?.attachments.orEmpty(), chat?.voice ?: false, input.action, chat?.report, input.inputs, input.steering, input.submissionId, input.admitted)
                     .collect {
                         if (it is AgentEvent.RunStarted && it.runId == runId) return@collect
@@ -194,40 +179,6 @@ private class NativeExecutionSession(private val factory: NativeExecutionFactory
             throw e
         } finally {
             finish(outcome ?: RunEndOutcome.Completed)
-        }
-    }
-
-    private suspend fun run(input: ExecutionInput) {
-        val sessionId = state.sessionId
-        when (input.kind) {
-            is RunKind.Chat, is RunKind.Routine -> {
-                val sink = state.boundSink()
-                val runId = input.runId ?: RunId(host.sources.ids.next())
-                // Started before composing, which loads tools and can take a while, so clients show the run right away.
-                sink.publish(AgentEvent.RunStarted(runId))
-                val run = try { factory.runner(host.run(agentId, sessionId, input)) }
-                catch (e: CancellationException) {
-                    withContext(NonCancellable) { sink.publish(AgentEvent.RunFinished(runId, cancelled = true)) }
-                    throw e
-                }
-                catch (e: Exception) {
-                    val failed = input.onSetupFailure
-                    if (failed != null) {
-                        sink.publish(AgentEvent.RunFinished(runId, cancelled = true))
-                        failed(e)
-                    } else sink.publish(AgentEvent.RunError(runId, e.message ?: e.toString()))
-                    return
-                }
-                input.onComposed?.invoke()
-                val chat = input.kind as? RunKind.Chat
-                try {
-                    run.run(sessionId, input.text, chat?.activation, runId, chat?.attachments.orEmpty(), chat?.voice ?: false, input.action, chat?.report, input.inputs, input.steering, input.submissionId, input.admitted)
-                        .collect { if (it !is AgentEvent.RunStarted || it.runId != runId) sink.publish(it) }
-                } catch (e: CancellationException) {
-                    withContext(NonCancellable) { sink.publish(AgentEvent.RunFinished(runId, cancelled = true)) }
-                    throw e
-                }
-            }
         }
     }
 }

@@ -55,19 +55,22 @@ val AcpCoordinatorTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         elif m=='session/cancel': update({'sessionUpdate':'state_update','state':'idle','stopReason':'cancelled'})
                         elif r.get('id') in ['permission-1','permission-2']:
                             assert r['result']['outcome']['outcome']=='selected'
+                            if r['id']=='permission-2': update({'sessionUpdate':'state_update','state':'idle','stopReason':'end_turn'})
                 """.trimIndent())
                 val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
                 val events = mutableListOf<AgentEvent>()
                 val batches = mutableListOf<List<SessionEntry>>()
-                val state = ExecutionState(SessionId("s"), initial = ExecutionSnapshot(SessionId("s"), externalSessionId = "external-1"), sink = object : ExecutionSink {
+                val lane = mutableListOf<HarnessEvent>()
+                val binding = SessionBinding.of(SessionId("s"), object : ExecutionSink {
                     override suspend fun publish(event: AgentEvent) { synchronized(events) { events += event } }
                     override suspend fun commit(entries: List<SessionEntry>) { synchronized(batches) { batches += entries } }
-                })
-                val broker = ExecutionBroker(state)
+                }, { synchronized(lane) { lane += it } }, { _, _ -> }, scope, initial = ExecutionSnapshot(SessionId("s"), externalSessionId = "external-1"))
+                val state = binding.state
+                val broker = binding.broker
                 val config = HarnessConnection("mock", "Mock", ExecutionConnection.Acp(listOf("/usr/bin/env", "python3", script.toString())))
                 var session: ExecutionSession? = null
                 try {
-                    session = withTimeout(10_000) { AcpExecutionFactory(Sources.system(), policy = HarnessPolicy.Ask).open(config, AgentRegistration(AgentId("external"), "External", "mock", cwd = dir.toString()), state, broker, scope) }
+                    session = withTimeout(10_000) { AcpExecutionFactory(Sources.system(), policy = HarnessPolicy.Ask).open(config, AgentRegistration(AgentId("external"), "External", "mock", cwd = dir.toString()), binding) }
                     withTimeout(10_000) { while (state.live().entries.isEmpty() || state.snapshot().pending.size != 2) delay(10) }
                     assertEquals("before response", (state.live().entries.single() as SessionEntry.AssistantMessage).text)
                     assertTrue(synchronized(events) { events.none { it is AgentEvent.RunFinished } })
@@ -80,12 +83,13 @@ val AcpCoordinatorTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertEquals(2, state.snapshot().pending.size)
                     requests.forEach { assertTrue(broker.answer(it.id, buildJsonObject { put("optionId", "yes") })) }
                     assertFalse(broker.answer(requests[0].id, JsonNull))
-                    assertEquals("accepted-real", session.prompt(ExecutionInput("same")).messageId)
-                    withTimeout(10_000) { while (state.live().entries.size < 2) delay(10) }
+                    withTimeout(10_000) { while (state.snapshot().phase != ExecutionPhase.Idle) delay(10) }
+                    assertEquals("accepted-real", session.submit(ExecutionInput("same"), SteeringSource.None).messageId)
+                    withTimeout(10_000) { while (state.live().entries.isEmpty()) delay(10) }
                     assertTrue(state.live().entries.none { it is SessionEntry.UserMessage })
                     session.cancel()
                     withTimeout(10_000) { while (state.snapshot().phase != ExecutionPhase.Idle) delay(10) }
-                    assertIs<SessionEntry.Notice>(synchronized(batches) { batches.single().single() })
+                    assertIs<SessionEntry.Notice>(synchronized(lane) { lane.filterIsInstance<HarnessEvent.Commit>().last().entries.single() })
                     session.close()
                     assertEquals(ExecutionPhase.Lost, state.snapshot().phase)
                 } finally {
@@ -120,17 +124,18 @@ val AcpCoordinatorTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 """.trimIndent())
                 val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
                 val ended = CompletableDeferred<Unit>()
-                val state = ExecutionState(SessionId("s"), sink = object : ExecutionSink {
+                val binding = SessionBinding.of(SessionId("s"), object : ExecutionSink {
                     override suspend fun publish(event: AgentEvent) { if (event is AgentEvent.ExecutionPhaseChanged && event.phase == ExecutionPhase.Idle) ended.complete(Unit) }
                     override suspend fun commit(entries: List<SessionEntry>) {}
-                })
+                }, {}, { _, _ -> }, scope)
+                val state = binding.state
                 val config = HarnessConnection("mock", "Mock", ExecutionConnection.Acp(listOf("/usr/bin/env", "python3", script.toString(), flag.toString())))
                 val allowAll = HarnessPolicy { _, _, _, _ -> HarnessVerdict.Allow }
                 var session: ExecutionSession? = null
                 try {
-                    session = withTimeout(10_000) { AcpExecutionFactory(Sources.system(), policy = allowAll).open(config, AgentRegistration(AgentId("external"), "External", "mock", cwd = dir.toString()), state, ExecutionBroker(state), scope) }
+                    session = withTimeout(10_000) { AcpExecutionFactory(Sources.system(), policy = allowAll).open(config, AgentRegistration(AgentId("external"), "External", "mock", cwd = dir.toString()), binding) }
                     withTimeout(10_000) {
-                        session.prompt(ExecutionInput("go", kind = RunKind.Chat()))
+                        session.submit(ExecutionInput("go", kind = RunKind.Chat()), SteeringSource.None)
                         ended.await()
                     }
                     Files.createFile(flag)
@@ -162,17 +167,18 @@ val AcpCoordinatorTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 """.trimIndent())
                 val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
                 val batches = mutableListOf<List<SessionEntry>>()
-                val state = ExecutionState(SessionId("s"), initial = ExecutionSnapshot(SessionId("s"), externalSessionId = "old"), sink = object : ExecutionSink {
+                val binding = SessionBinding.of(SessionId("s"), object : ExecutionSink {
                     override suspend fun publish(event: AgentEvent) {}
                     override suspend fun commit(entries: List<SessionEntry>) { synchronized(batches) { batches += entries } }
-                })
+                }, {}, { _, _ -> }, scope, initial = ExecutionSnapshot(SessionId("s"), externalSessionId = "old"))
+                val state = binding.state
                 val config = HarnessConnection("mock", "Mock", ExecutionConnection.Acp(listOf("/usr/bin/env", "python3", script.toString(), trace.toString())))
                 var session: ExecutionSession? = null
                 try {
-                    session = withTimeout(10_000) { AcpExecutionFactory(Sources.system(), policy = HarnessPolicy.Ask).open(config, AgentRegistration(AgentId("external"), "External", "mock", cwd = dir.toString()), state, ExecutionBroker(state), scope) }
+                    session = withTimeout(10_000) { AcpExecutionFactory(Sources.system(), policy = HarnessPolicy.Ask).open(config, AgentRegistration(AgentId("external"), "External", "mock", cwd = dir.toString()), binding) }
                     withTimeout(10_000) {
-                        session.prompt(ExecutionInput("loose", options = mapOf("mode" to "bypass")))
-                        assertFailsWith<ExecutionRejected> { session.prompt(ExecutionInput("strict")) }
+                        session.submit(ExecutionInput("loose", options = mapOf("mode" to "bypass")), SteeringSource.None)
+                        assertFailsWith<ExecutionRejected> { session.submit(ExecutionInput("strict"), SteeringSource.None) }
                     }
                     val calls = Files.readAllLines(trace).filter { it.startsWith("session/") }.map { it.trim() }
                     assertEquals(listOf("session/resume old", "session/set_config_option old bypass", "session/prompt old"), calls)

@@ -7,9 +7,8 @@ import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
 
 import kinuvo.harness.Agent
-import kinuvo.harness.ExecutionBroker
+import kinuvo.harness.SessionBinding
 import kinuvo.harness.ExecutionFactory
-import kinuvo.harness.ExecutionState
 import kinuvo.harness.ToolSpec
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.agent.ConfigScope
@@ -74,7 +73,7 @@ private class McpLoginToolTestFixture {
         val fixture = RuntimeFixture(plugins = listOf(plugin))
         val harness = fixture.runtime()
         val runs = Runs(harness.log, CoroutineScope(EmptyCoroutineContext), object : ExecutionFactory {
-            override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope) =
+            override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding) =
                 error("Not used")
         }, harness.sources.ids)
         val admin = Admin(harness, runs) {}

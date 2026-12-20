@@ -67,8 +67,6 @@ internal class ServerAssembly(
         override fun locate(binary: String) = executionFactory?.locate(binary)
         override suspend fun install(argv: List<String>, timeoutMillis: Long) = executionFactory?.install(argv, timeoutMillis) ?: HarnessInstallResult(false, "ACP unavailable")
         override suspend fun discover(config: HarnessConnection, cwd: String) = if (config.connection is ExecutionConnection.Acp) executionFactory?.discover(config, cwd) else null
-        override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope) =
-            if (config.connection is ExecutionConnection.Remote) (remoteFactory ?: throw ServerException(ExecutionError.NoRemoteServers)).open(config, registration, state, broker, scope) else requireNotNull(executionFactory).open(config, registration, state, broker, scope)
         override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding) =
             if (config.connection is ExecutionConnection.Remote) (remoteFactory ?: throw ServerException(ExecutionError.NoRemoteServers)).open(config, registration, binding) else requireNotNull(executionFactory).open(config, registration, binding)
     }
@@ -87,8 +85,6 @@ internal class ServerAssembly(
     val screenBudget = ScreenBudget()
     /** Opens each Session's harness session by its connection: the built-in one, or an installed one. */
     private val routedFactory = object : ExecutionFactory {
-        override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope) =
-            if (config.connection is ExecutionConnection.BuiltIn) nativeFactory.open(config, registration, state, broker, scope) else installedFactory.open(config, registration, state, broker, scope)
         override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding) =
             if (config.connection is ExecutionConnection.BuiltIn) nativeFactory.open(config, registration, binding) else installedFactory.open(config, registration, binding)
     }

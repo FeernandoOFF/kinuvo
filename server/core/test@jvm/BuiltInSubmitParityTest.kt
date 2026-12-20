@@ -31,13 +31,14 @@ private class Scenario(
     val setupSuspends: Boolean = false,
     val cancelMidTurn: Boolean = false,
     val steering: List<SessionEntry> = emptyList(),
+    val failure: String? = null,
     val steeringFails: Boolean = false,
     val tools: List<kinuvo.server.plugin.Tool> = emptyList(),
 )
 
 private val scenarios = listOf(
     Scenario("a normal turn"),
-    Scenario("a tool call", { on { toolCall("missing_tool"); reply("after the tool") } }),
+    Scenario("a tool call", { on { toolCall("missing_tool"); reply("after the tool") } }, failure = "Stopped: the model kept repeating a tool call that failed"),
     Scenario("a turn cancelled midway", cancelMidTurn = true),
     Scenario("a setup failure", setupFails = true),
     Scenario("a setup failure without a callback", setupFails = true, callback = false),
@@ -51,8 +52,8 @@ private class Run(val hostCalls: IntArray, val execution: ExecutionSession, val 
     val prompts get() = script.prompts.map { it.toString() }
 }
 
-/** Starts one run of [scenario] on the legacy path, or the ported one; [lane] sees the ported lane's events before the run's own log does. */
-private suspend fun TestScope.start(scenario: Scenario, ported: Boolean, lane: HarnessSink = HarnessSink {}, beforeSink: suspend (AgentEvent) -> Unit = {}, afterSink: suspend (AgentEvent) -> Unit = {}): Run {
+/** Starts one run of [scenario]; [lane] sees the lane's events before the run's own log does. */
+private suspend fun TestScope.start(scenario: Scenario, lane: HarnessSink = HarnessSink {}, beforeSink: suspend (AgentEvent) -> Unit = {}, afterSink: suspend (AgentEvent) -> Unit = {}): Run {
     val fixture = RuntimeFixture()
     val gate = CompletableDeferred<Unit>()
     val script = ModelScript().apply(scenario.script)
@@ -82,19 +83,14 @@ private suspend fun TestScope.start(scenario: Scenario, ported: Boolean, lane: H
     val registration = builtInRegistration(fixture.agent)
     val input = ExecutionInput("start", runId = RunId("run"),
         onSetupFailure = if (scenario.setupFails && scenario.callback) { _ -> trace += "callback" } else null,
-        steering = if (ported) ({ emptyList() }) else ({ if (scenario.steeringFails) error("steering failed") else scenario.steering }))
+        steering = { emptyList() })
     val steering = SteeringSource { if (scenario.steeringFails) error("steering failed") else scenario.steering }
-    val execution = if (ported) {
-        val events = HarnessSink { trace += "lane:${it::class.simpleName}"; laneLog += it; lane.emit(it) }
-        val store = RunStore { _, entries -> entries.forEach { fixture.store.append(fixture.agent.id, sessionId, it) }; storeLog += entries }
-        factory.open(BUILT_IN_HARNESS, registration, SessionBinding.of(sessionId, recording, events, store, backgroundScope))
-    } else {
-        val state = ExecutionState(sessionId, sink = recording)
-        factory.open(BUILT_IN_HARNESS, registration, state, ExecutionBroker(state), backgroundScope)
-    }
+    val events = HarnessSink { trace += "lane:${it::class.simpleName}"; laneLog += it; lane.emit(it) }
+    val store = RunStore { _, entries -> entries.forEach { fixture.store.append(fixture.agent.id, sessionId, it) }; storeLog += entries }
+    val execution = factory.open(BUILT_IN_HARNESS, registration, SessionBinding.of(sessionId, recording, events, store, backgroundScope))
     val run = Run(hostCalls, execution, sinkLog, laneLog, trace, script, gate, storeLog)
     run.job = launch {
-        try { if (ported) execution.submit(input, steering) else execution.prompt(input) } catch (e: Throwable) { run.thrown = e; if (e is kotlinx.coroutines.CancellationException) throw e }
+        try { execution.submit(input, steering) } catch (e: Throwable) { run.thrown = e; if (e is kotlinx.coroutines.CancellationException) throw e }
     }
     runCurrent()
     return run
@@ -112,33 +108,26 @@ private fun terminals(lane: List<HarnessEvent>) = lane.filterIsInstance<HarnessE
 
 val BuiltInSubmitParityTest by testSuite(testConfig = TestConfig.testScope(false)) {
     for (scenario in scenarios) {
-        test("legacy prompt and submit publish the same Session events for ${scenario.name}", testConfig = TestConfig.testScope(true)) {
+        test("submit publishes the Session events and the lane's terminal for ${scenario.name}", testConfig = TestConfig.testScope(true)) {
             with(testScope) {
-                val legacy = finish(start(scenario, ported = false), scenario)
-                val ported = finish(start(scenario, ported = true), scenario)
-                assertTrue(legacy.sink.isNotEmpty())
-                assertEquals(legacy.sink.filterNot(::isEnd), ported.sink)
-                assertEquals(emptyList(), legacy.lane)
-                assertEquals(legacy.trace.filter { it == "callback" }, ported.trace.filter { it == "callback" })
-                assertEquals(HarnessEvent.TurnStarted(RunId("run")), ported.lane.first())
-                val terminal = terminals(ported.lane).single()
-                assertEquals(ported.lane.last(), terminal)
-                val completion = legacy.sink.last()
+                val run = finish(start(scenario), scenario)
+                assertEquals("RunStarted(runId=run)", run.sink.first())
+                assertEquals(if (scenario.setupFails && scenario.callback) listOf("callback") else emptyList(), run.trace.filter { it == "callback" })
+                assertEquals(HarnessEvent.TurnStarted(RunId("run")), run.lane.first())
+                val terminal = terminals(run.lane).single()
+                assertEquals(run.lane.last(), terminal)
                 assertEquals(when {
                     scenario.setupFails -> RunEndOutcome.Failed("no model")
-                    "cancelled=true" in completion -> RunEndOutcome.Cancelled
-                    completion.startsWith("RunError") -> RunEndOutcome.Failed(completion.substringAfter("message=").removeSuffix(")"))
+                    scenario.cancelMidTurn -> RunEndOutcome.Cancelled
+                    scenario.failure != null -> RunEndOutcome.Failed(scenario.failure)
                     else -> RunEndOutcome.Completed
                 }, terminal.outcome)
                 val brackets = { line: String -> line.startsWith("RunStarted") || line.startsWith("RunFinished") || line.startsWith("RunError") }
-                val outputs = ported.lane.filterIsInstance<HarnessEvent.Output>().map { ids.replace(it.event.toString(), "<id>") }
-                assertEquals(legacy.sink.filterNot(brackets), outputs)
-                assertTrue(ported.sink.none(::isEnd), "the runner publishes the turn's client terminal")
+                val outputs = run.lane.filterIsInstance<HarnessEvent.Output>().map { ids.replace(it.event.toString(), "<id>") }
+                assertEquals(run.sink.filterNot(brackets), outputs)
+                assertTrue(run.sink.none(::isEnd), "the runner publishes the turn's client terminal")
                 assertEquals(!scenario.setupFails && !scenario.setupSuspends, terminal.usage != null)
-                if (scenario.steering.isNotEmpty()) {
-                    assertTrue(legacy.prompts.any { "adjust" in it })
-                    assertTrue(ported.prompts.any { "adjust" in it })
-                }
+                if (scenario.steering.isNotEmpty()) assertTrue(run.prompts.any { "adjust" in it })
             }
         }
     }
@@ -146,7 +135,7 @@ val BuiltInSubmitParityTest by testSuite(testConfig = TestConfig.testScope(false
     test("a setup failure traces sink, lane and callback in one order", testConfig = TestConfig.testScope(true)) {
         with(testScope) {
             val scenario = Scenario("setup", setupFails = true)
-            val run = finish(start(scenario, ported = true), scenario)
+            val run = finish(start(scenario), scenario)
             assertEquals(listOf(
                 "sink:RunStarted(runId=run)", "lane:TurnStarted", "lane:TurnTerminal", "callback",
             ), run.trace)
@@ -156,7 +145,7 @@ val BuiltInSubmitParityTest by testSuite(testConfig = TestConfig.testScope(false
     test("a stop while the lane is suspended at TurnStarted still ends the run once", testConfig = TestConfig.testScope(true)) {
         with(testScope) {
             val release = CompletableDeferred<Unit>()
-            val run = start(Scenario("normal"), ported = true, lane = { if (it is HarnessEvent.TurnStarted) release.await() })
+            val run = start(Scenario("normal"), lane = { if (it is HarnessEvent.TurnStarted) release.await() })
             run.job.cancel()
             runCurrent()
             release.complete(Unit)
@@ -169,7 +158,7 @@ val BuiltInSubmitParityTest by testSuite(testConfig = TestConfig.testScope(false
     test("a stop after the loop ended can't drop or repeat the terminal", testConfig = TestConfig.testScope(true)) {
         with(testScope) {
             val release = CompletableDeferred<Unit>()
-            val run = start(Scenario("normal"), ported = true, lane = { if (it is HarnessEvent.TurnTerminal) release.await() })
+            val run = start(Scenario("normal"), lane = { if (it is HarnessEvent.TurnTerminal) release.await() })
             run.job.cancel()
             runCurrent()
             release.complete(Unit)
@@ -181,7 +170,7 @@ val BuiltInSubmitParityTest by testSuite(testConfig = TestConfig.testScope(false
 
     test("a lane that never returns can't hold a stopped turn once the session is closed", testConfig = TestConfig.testScope(true)) {
         with(testScope) {
-            val run = start(Scenario("normal"), ported = true, lane = { awaitCancellation() })
+            val run = start(Scenario("normal"), lane = { awaitCancellation() })
             run.job.cancel()
             runCurrent()
             run.execution.close()
@@ -193,26 +182,26 @@ val BuiltInSubmitParityTest by testSuite(testConfig = TestConfig.testScope(false
     test("a lane that fails doesn't change what the Session sink gets", testConfig = TestConfig.testScope(true)) {
         with(testScope) {
             val scenario = Scenario("a tool call", { on { toolCall("missing_tool"); reply("after the tool") } })
-            val legacy = finish(start(scenario, ported = false), scenario)
-            val ported = finish(start(scenario, ported = true, lane = { error("lane failed") }), scenario)
-            assertEquals(legacy.sink.filterNot(::isEnd), ported.sink)
-            assertNull(ported.thrown)
+            val baseline = finish(start(scenario), scenario)
+            val failing = finish(start(scenario, lane = { error("lane failed") }), scenario)
+            assertEquals(baseline.sink, failing.sink)
+            assertNull(failing.thrown)
         }
     }
 
     test("an exception past setup ends the lane Failed and still propagates", testConfig = TestConfig.testScope(true)) {
         with(testScope) {
             val scenario = Scenario("sink fails")
-            val run = start(scenario, ported = true, afterSink = { if (it is AgentEvent.TextMessageContent) error("sink failed") })
+            val run = start(scenario, afterSink = { if (it is AgentEvent.TextMessageContent) error("sink failed") })
             run.job.join()
             assertEquals("sink failed", run.thrown?.message)
             assertEquals(RunEndOutcome.Failed("sink failed"), terminals(run.lane).single().outcome)
         }
     }
 
-    test("a ported turn writes through its run's store", testConfig = TestConfig.testScope(true)) {
+    test("a turn writes through its run's store", testConfig = TestConfig.testScope(true)) {
         with(testScope) {
-            val run = start(Scenario("a tool call", { on { toolCall("missing_tool"); reply("after the tool") } }), ported = true)
+            val run = start(Scenario("a tool call", { on { toolCall("missing_tool"); reply("after the tool") } }))
             run.job.join()
             assertTrue(run.stored.any { it is SessionEntry.UserMessage })
             assertTrue(run.stored.any { it is SessionEntry.Measurement })
@@ -232,7 +221,7 @@ val BuiltInSubmitParityTest by testSuite(testConfig = TestConfig.testScope(false
                     return "ok"
                 }
             }
-            val run = start(Scenario("a caller", { on { toolCall("caller"); reply("after") } }, tools = listOf(tool)), ported = true)
+            val run = start(Scenario("a caller", { on { toolCall("caller"); reply("after") } }, tools = listOf(tool)))
             run.job.join()
             assertEquals(listOf<RunId?>(RunId("run")), calling)
             assertTrue(run.stored.any { it is SessionEntry.Notice && it.id == "taken" })
@@ -242,7 +231,7 @@ val BuiltInSubmitParityTest by testSuite(testConfig = TestConfig.testScope(false
     test("a stop while the sink is suspended before recording RunStarted ends the run Cancelled once", testConfig = TestConfig.testScope(true)) {
         with(testScope) {
             val release = CompletableDeferred<Unit>()
-            val run = start(Scenario("normal"), ported = true, beforeSink = { if (it is AgentEvent.RunStarted) release.await() })
+            val run = start(Scenario("normal"), beforeSink = { if (it is AgentEvent.RunStarted) release.await() })
             run.job.cancel()
             runCurrent()
             release.complete(Unit)
@@ -255,7 +244,7 @@ val BuiltInSubmitParityTest by testSuite(testConfig = TestConfig.testScope(false
     test("a stop during RunStarted ends the run Cancelled without setting it up", testConfig = TestConfig.testScope(true)) {
         with(testScope) {
             val release = CompletableDeferred<Unit>()
-            val run = start(Scenario("setup", setupFails = true), ported = true, beforeSink = { if (it is AgentEvent.RunStarted) release.await() })
+            val run = start(Scenario("setup", setupFails = true), beforeSink = { if (it is AgentEvent.RunStarted) release.await() })
             run.execution.cancel()
             release.complete(Unit)
             run.job.join()

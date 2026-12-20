@@ -1,10 +1,9 @@
 package kinuvo.testing.server
 
 import arrow.core.raise.Raise
-import kinuvo.harness.ExecutionBroker
+import kinuvo.harness.SessionBinding
 import kinuvo.harness.ExecutionFactory
 import kinuvo.harness.ExecutionSession
-import kinuvo.harness.ExecutionState
 import kinuvo.harness.HarnessGates
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.approval.RespondParams
@@ -30,7 +29,7 @@ import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 private object NoFactory : ExecutionFactory {
-    override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession = error("No factory")
+    override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession = error("No factory")
 }
 
 /** An external Session's durable bindings and the runner that runs its turns, wired as the Server wires them. */

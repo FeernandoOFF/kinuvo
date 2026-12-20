@@ -44,7 +44,7 @@ val AcpCancellationTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
                 val starting = CompletableDeferred<Unit>()
                 val release = CompletableDeferred<Unit>()
-                val state = ExecutionState(SessionId("local"), sink = object : ExecutionSink {
+                val binding = SessionBinding.of(SessionId("local"), object : ExecutionSink {
                     override suspend fun publish(event: AgentEvent) {
                         if (event is AgentEvent.ExecutionPhaseChanged && event.phase == ExecutionPhase.Running) {
                             starting.complete(Unit)
@@ -52,14 +52,15 @@ val AcpCancellationTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         }
                     }
                     override suspend fun commit(entries: List<SessionEntry>) {}
-                })
+                }, {}, { _, _ -> }, scope)
+                val state = binding.state
                 var session: ExecutionSession? = null
                 try {
                     val config = HarnessConnection("mock", "Mock", ExecutionConnection.Acp(listOf("/usr/bin/env", "python3", script.path, trace.path)))
-                    val active = AcpExecutionFactory(Sources.system(), policy = HarnessPolicy.Ask).open(config, AgentRegistration(AgentId("a"), "Agent", "mock", cwd = dir.path), state, ExecutionBroker(state), scope)
+                    val active = AcpExecutionFactory(Sources.system(), policy = HarnessPolicy.Ask).open(config, AgentRegistration(AgentId("a"), "Agent", "mock", cwd = dir.path), binding)
                     session = active
                     withTimeout(10_000) {
-                        val prompt = async(start = CoroutineStart.UNDISPATCHED) { active.prompt(ExecutionInput("wait")) }
+                        val prompt = async(start = CoroutineStart.UNDISPATCHED) { active.submit(ExecutionInput("wait"), SteeringSource.None) }
                         starting.await()
                         val cancel = async(start = CoroutineStart.UNDISPATCHED) { active.cancel() }
                         release.complete(Unit)

@@ -59,9 +59,6 @@ class McpExecutionFactory(
 
     override suspend fun probe(config: HarnessConnection) = delegate.probe(config)
 
-    override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession =
-        decorated(registration, state, scope) { delegate.open(config, registration, state, broker, scope) }
-
     override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession =
         decorated(registration, binding.state, binding.scope) { delegate.open(config, registration, binding) }
 
@@ -75,7 +72,6 @@ class McpExecutionFactory(
         val toolInteractions = ConcurrentHashMap.newKeySet<InteractionId>()
         return object : ExecutionSession by session {
             override val capabilities = session.capabilities.copy(mcp = true)
-            override suspend fun prompt(input: ExecutionInput) = leased(input) { session.prompt(it) }
             override suspend fun submit(input: ExecutionInput, steering: SteeringSource) = leased(input) { session.submit(it, steering) }
             private suspend fun leased(input: ExecutionInput, send: suspend (ExecutionInput) -> ExecutionAcceptance): ExecutionAcceptance {
                 val revision = lease.revision()

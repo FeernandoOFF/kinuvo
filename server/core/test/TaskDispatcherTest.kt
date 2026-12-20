@@ -18,11 +18,10 @@ import kinuvo.testing.harness.*
 import ai.koog.prompt.message.Message
 
 import ai.koog.prompt.streaming.StreamFrame
-import kinuvo.harness.ExecutionBroker
+import kinuvo.harness.SessionBinding
 import kinuvo.harness.ExecutionFactory
 import kinuvo.harness.ExecutionInput
 import kinuvo.harness.ExecutionSession
-import kinuvo.harness.ExecutionState
 import kinuvo.protocol.execution.AgentRegistration
 import kinuvo.protocol.execution.HarnessConnection
 import kinuvo.protocol.board.TaskStatus
@@ -133,7 +132,7 @@ val TaskDispatcherTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val session = harness.newSession(agent)
                 val preparing = kotlinx.coroutines.CompletableDeferred<Unit>()
                 val failing = object : ExecutionFactory {
-                    override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession { preparing.await(); error("no session") }
+                    override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession { preparing.await(); error("no session") }
                 }
                 val failingRuns = Runs(harness.log, scope, failing, harness.sources.ids)
                 val started = scope.async {

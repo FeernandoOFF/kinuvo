@@ -160,7 +160,7 @@ internal suspend fun openRemoteView(
         }
         return object : ExecutionSession {
             override val capabilities = ExecutionCapabilities(resume = true, cancel = true, questions = true, approvals = true)
-            override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance {
+            override suspend fun submit(input: ExecutionInput, steering: SteeringSource): ExecutionAcceptance {
                 require(input.attachments.isEmpty()) { "Remote attachments are unsupported" }
                 val id = requireNotNull(input.submissionId) { "Remote submission needs its local admission identity" }
                 val run = requireNotNull(input.runId) { "Remote submission needs its admitted run" }
@@ -195,7 +195,6 @@ internal suspend fun openRemoteView(
                 lock.withLock { apply(RemoteReducer(cursor).receipt(id, RemoteReceipt(receipt.runId.value, receipt.queued))) }
                 return ExecutionAcceptance()
             }
-            override suspend fun submit(input: ExecutionInput, steering: SteeringSource) = prompt(input)
             override suspend fun cancel() {
                 pending.withLock { cursor.submissions.entries.firstOrNull { (id, it) -> !it.terminal && !accepted(id, it) }?.let { cancelFor = it.key } }
                 source.cancel(cancelParams)

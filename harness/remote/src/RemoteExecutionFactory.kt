@@ -31,12 +31,6 @@ class RemoteExecutionFactory(
         catch (_: Exception) { ExecutionProbe(ExecutionReadiness(true, false, "Remote Server unavailable", "host_offline")) }
     }
 
-    override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession =
-        open(config, registration, state, broker, scope, HarnessSink {}, state.store)
-
     override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession =
-        open(config, registration, binding.state, binding.broker, binding.scope, binding.events, binding.store)
-
-    private suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope, events: HarnessSink, store: RunStore?): ExecutionSession =
-        openRemoteView(remote, readiness, config, registration, state, broker, scope, events, requireNotNull(store) { "A Remote view needs atomic checkpoints" })
+        openRemoteView(remote, readiness, config, registration, binding.state, binding.broker, binding.scope, binding.events, binding.store)
 }

@@ -33,7 +33,7 @@ val HarnessRestartTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 if (config.id == "timeout") withTimeout(1) { awaitCancellation() }
                 return ExecutionProbe(ExecutionReadiness(true, true))
             }
-            override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession = error("Check must not start a Session")
+            override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession = error("Check must not start a Session")
         }
         val peers = object : PeerRegistry {
             override suspend fun authenticate(device: String, token: String?, pairingCode: String?) = "token"
