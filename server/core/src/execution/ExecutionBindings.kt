@@ -2,6 +2,7 @@ package kinuvo.server.execution
 
 
 import arrow.core.raise.Raise
+import arrow.core.raise.context.either
 import arrow.core.raise.context.raise
 import kinuvo.harness.liveVoiceInstructions
 import kinuvo.harness.*
@@ -50,16 +51,21 @@ class ExecutionBindings(
     lateinit var runs: Runs
 
     @Volatile private var deliverable: Set<SessionId> = emptySet()
+    @Volatile private var resumable: Set<SessionId> = emptySet()
 
     private fun trackBound() {
         bound = records.keys.toSet()
         deliverable = records.values.filter { !it.archived && !it.closed && !it.lost && it.failure == null }.mapTo(mutableSetOf()) { it.sessionId }
+        resumable = records.values.filter { it.lost && !it.archived && !it.closed && it.failure == null }.mapTo(mutableSetOf()) { it.sessionId }
     }
 
     fun isBound(id: SessionId) = id in bound
 
     /** Whether Session [id] is external and open to take a queued message now, readable without suspending. */
     fun isDeliverable(id: SessionId) = id in deliverable
+
+    /** Whether Session [id] is lost but may resume by itself when input waits for it; an archived, closed or failed one never does. */
+    fun isResumable(id: SessionId) = id in resumable
 
     suspend fun reload() { val loaded = recovery.load(); lock.withLock { records.clear(); records.putAll(loaded.associateBy { it.sessionId }); trackBound() } }
 
@@ -220,6 +226,11 @@ class ExecutionBindings(
         open(record(id).copy(generation = Uuid.random().toString(), lost = false, failure = null))
         snapshot(id)
     }
+    /** Resumes lost Session [id] for input that waits on it; a Session that was resumed meanwhile, or can't be, is left as it is. */
+    internal suspend fun autoResume(id: SessionId) {
+        either<SessionError, ExecutionSnapshot> { resume(id) }
+    }
+
     internal suspend fun admit(r: ExecutionRecovery, requested: SessionSettings? = null) {
         val settings = requested ?: log.storedSettings(r.agentId, r.sessionId)
         val mode = registry.catalog().connections.firstOrNull { it.config.id == r.connection.id }?.capabilities?.options
