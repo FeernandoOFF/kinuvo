@@ -160,8 +160,7 @@ class FakeExternalSession internal constructor(
         running.set(true)
         job = scope.launch {
             try {
-                output(AgentEvent.RunStarted(runId))
-                events?.emit(HarnessEvent.TurnStarted(runId))
+                if (events == null) output(AgentEvent.RunStarted(runId)) else events.emit(HarnessEvent.TurnStarted(runId))
                 turn(input.text)
                 finish("end_turn", RunEndOutcome.Completed)
             } catch (_: IllegalStateException) { /* The execution was lost or replaced mid-turn. */ }
@@ -186,6 +185,8 @@ class FakeExternalSession internal constructor(
 
     /** Drops the harness connection mid-turn. */
     suspend fun disconnect() {
+        // A lost turn owes no terminal: Lost ends it.
+        if (events != null) running.set(false)
         try { broker.lost() } finally { if (lost.compareAndSet(false, true)) events?.emit(HarnessEvent.Lost("Fake harness connection lost")) }
     }
 
