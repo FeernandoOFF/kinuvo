@@ -35,10 +35,14 @@ internal class RemoteReducer(private val cursor: RemoteCursor) {
             next.interactions.staged.map { HarnessEvent.Output(prior.localRunId, AgentEvent.InteractionStaged(it)) }) else result
     }
 
-    fun rejected(submission: String, reason: String): RemoteTransition {
+    fun rejected(submission: String, reason: String): RemoteTransition = ended(submission, RunEndOutcome.Failed(reason))
+
+    /** The submission's send was cancelled before the source had it. */
+    fun abandoned(submission: String): RemoteTransition = ended(submission, RunEndOutcome.Cancelled)
+
+    private fun ended(submission: String, outcome: RunEndOutcome): RemoteTransition {
         val prior = cursor.submissions[submission] ?: return RemoteTransition(cursor)
         if (cursor.lost || prior.terminal) return RemoteTransition(cursor)
-        val outcome = RunEndOutcome.Failed(reason)
         return RemoteTransition(cursor.copy(submissions = cursor.submissions + (submission to prior.copy(terminal = true))),
             listOf(RemoteCommit(prior.localRunId, listOf(SessionEntry.RunEnded(prior.localRunId.value, outcome, nativeRef = cursor.sessionId.value)))),
             listOf(HarnessEvent.TurnTerminal(prior.localRunId, outcome)))
