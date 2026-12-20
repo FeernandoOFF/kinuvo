@@ -1,7 +1,10 @@
 package kinuvo.server.execution
 
+import arrow.core.raise.Raise
+import arrow.core.raise.context.raise
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kinuvo.harness.ExecutionDispatch
+import kinuvo.protocol.agent.AgentError
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.approval.RespondParams
 import kinuvo.protocol.execution.ExecutionSnapshot
@@ -9,9 +12,12 @@ import kinuvo.protocol.session.*
 import kinuvo.server.AgentRuntime
 import kinuvo.server.RunObserver
 import kinuvo.server.Runs
+import kinuvo.server.ServerError
 import kinuvo.server.SubAgentWake
+import kinuvo.server.storage.SubmissionReceipt
 import kinuvo.server.storage.SubmissionConsumption
 import kinuvo.server.storage.SubmissionOutcome
+import kinuvo.server.throwing
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
@@ -40,6 +46,7 @@ internal class ExternalExecution(
     private val newSession: suspend (AgentId) -> SessionInfo,
 ) : ExecutionDispatch {
     private val receipts = harness.submissionReceipts
+    private val path = SendPath(harness, runs)
     /** Caps the Lost Sessions resuming at once, so a Server starting with many of them doesn't open every harness together. */
     private val resumes = Semaphore(resumeCap)
     /** Set as the Server shuts down, so queued messages stay journalled instead of racing closing harnesses. */
@@ -191,39 +198,66 @@ internal class ExternalExecution(
     }
 
     /** Sends [params] to its external Session, or a new one: now, or queued behind the run in flight as [params] asks. */
-    suspend fun send(params: SendParams, kind: Runs.Kind, commit: suspend (SendResult, suspend () -> Unit) -> Unit): SendResult {
-        val session = params.sessionId
-        val turn = params.copy(delivery = if (params.delivery == SendDelivery.QueueIfBusy) SendDelivery.Turn else params.delivery)
-        if (session == null && params.delivery != SendDelivery.Queue) return turns.send(turn, null, kind = kind, commit = commit)
-        val id = session ?: newSession(params.agentId).id
-        require(bindings.owns(id) && bindings.sessionAgent(id) == params.agentId) { "Session does not belong to this Agent" }
-        val runner = runs.runner(id)
-        val submission = params.submissionId?.let { submission ->
-            val used = submission in bindings.record(id).submissions || (runner.inbox.queued(id) + runner.inbox.claims(id)).any { it.message.id == submission }
-            if (used) Uuid.random().toString() else submission
+    suspend fun send(params: SendParams, kind: Runs.Kind, commit: SendAdmit): SendResult = throwing<ServerError, _> {
+        send(params, params, kind, { it() }, commit)
+    }
+
+    /** As [send] for [params] normalized from [sent], which keys its receipt, under what [guard] holds. */
+    context(_: Raise<AgentError>, _: Raise<SessionError>)
+    suspend fun send(sent: SendParams, params: SendParams, kind: Runs.Kind, guard: suspend (suspend () -> SendResult?) -> SendResult?, commit: SendAdmit): SendResult =
+        requireNotNull(path.send(ExternalSend(kind, guard), sent, params, commit))
+
+    private class ExternalPrepared(override val session: SessionId, val params: SendParams, val submission: String?, override val runId: RunId) : Prepared {
+        override val agent get() = params.agentId
+        override val text get() = params.text
+        override val activation: SessionEntry.Activation? get() = null
+    }
+
+    private inner class ExternalSend(val kind: Runs.Kind, val guard: suspend (suspend () -> SendResult?) -> SendResult?) : SendPreparation<ExternalPrepared> {
+        private fun SendParams.asTurn() = copy(delivery = if (delivery == SendDelivery.QueueIfBusy) SendDelivery.Turn else delivery)
+
+        context(_: Raise<AgentError>, _: Raise<SessionError>)
+        override suspend fun guarded(p: SendParams, block: suspend () -> SendResult?) = guard(block)
+
+        context(_: Raise<AgentError>, _: Raise<SessionError>)
+        override suspend fun replay(receipt: SubmissionReceipt, sent: SendParams): SendResult {
+            require(bindings.isBound(requireNotNull(sent.sessionId)) && bindings.sessionAgent(sent.sessionId!!) == sent.agentId) { "Session does not belong to this Agent" }
+            if (!receipts.matches(receipt, sent)) raise(SessionError.Conflict("Submission identity reused with different content"))
+            return receipts.result(receipt, sent)
         }
-        // A send made after a Stop lifts its pause even when it queues, e.g. while the stopped run's cleanup still holds the Session.
-        if (params.delivery != SendDelivery.Queue) runner.exclusive { runner.inbox.resume(id) }
-        if (params.delivery != SendDelivery.Queue && bindings.isLost(id)) resumes.withPermit { bindings.resumeForSend(id) }
-        val queued = params.delivery == SendDelivery.Queue || params.delivery == SendDelivery.QueueIfBusy &&
-            (runs.isActive(id) || harness.interactions.open(id))
-        suspend fun enqueue(): SendResult {
-            val message = QueuedMessage(submission ?: Uuid.random().toString(), params.text)
-            runner.exclusive {
-                runner.inbox.enqueue(params.agentId, id, Queued(InboxMessage(message.id, params.copy(sessionId = id, submissionId = message.id), kind.name), message, null), commit = { write ->
-                    commit(SendResult(id, RunId(message.id), params.text, queued = true), write)
-                })
-                publishQueue(params.agentId, id)
-                runner.pump(delivery)
-            }
-            return SendResult(id, RunId(message.id), params.text, queued = true)
+
+        override suspend fun direct(p: SendParams, admit: SendAdmit) =
+            if (p.sessionId == null && p.delivery != SendDelivery.Queue) turns.send(p.asTurn(), null, kind = kind, commit = admit) else null
+
+        context(_: Raise<AgentError>, _: Raise<SessionError>)
+        override suspend fun prepare(p: SendParams, fresh: suspend (SessionId?) -> String?): ExternalPrepared {
+            val id = p.sessionId ?: newSession(p.agentId).id
+            require(bindings.owns(id) && bindings.sessionAgent(id) == p.agentId) { "Session does not belong to this Agent" }
+            val submission = fresh(id)
+            return ExternalPrepared(id, p, submission, RunId(submission ?: Uuid.random().toString()))
         }
-        if (queued) return enqueue()
-        return try { turns.send(turn.copy(sessionId = id, submissionId = submission), null, kind = kind, commit = commit) }
-        catch (e: Runs.Busy) {
-            if (params.delivery != SendDelivery.QueueIfBusy) throw e
-            enqueue()
+
+        override suspend fun used(p: SendParams, session: SessionId, submission: String): Boolean {
+            val inbox = inbox(session)
+            return submission in bindings.record(session).submissions || (inbox.queued(session) + inbox.claims(session)).any { it.message.id == submission }
         }
+
+        override suspend fun <T> laned(session: SessionId, block: suspend () -> T) = runs.runner(session).exclusive { block() }
+
+        override suspend fun ready(prepared: ExternalPrepared, p: SendParams) {
+            if (p.delivery != SendDelivery.Queue && bindings.isLost(prepared.session)) resumes.withPermit { bindings.resumeForSend(prepared.session) }
+        }
+
+        override fun queued(prepared: ExternalPrepared): Queued<Pending> {
+            val id = prepared.runId.value
+            return Queued(InboxMessage(id, prepared.params.copy(sessionId = prepared.session, submissionId = id), kind.name), QueuedMessage(id, prepared.text), null)
+        }
+
+        override fun pump(session: SessionId) = runs.runner(session).pump(delivery)
+
+        context(_: Raise<AgentError>, _: Raise<SessionError>)
+        override suspend fun start(prepared: ExternalPrepared, stops: Long?, admit: SendAdmit) =
+            turns.send(prepared.params.asTurn().copy(sessionId = prepared.session, submissionId = prepared.submission), null, kind = kind, commit = admit)
     }
 
     suspend fun cancelQueued(params: CancelQueuedParams) {
