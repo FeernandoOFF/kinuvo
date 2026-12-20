@@ -12,6 +12,7 @@ import kinuvo.harness.ExecutionSession
 import kinuvo.harness.ExecutionSink
 import kinuvo.harness.HarnessEvent
 import kinuvo.protocol.approval.InteractionId
+import kinuvo.protocol.execution.ExecutionConnection
 import kinuvo.protocol.execution.AgentRegistration
 import kinuvo.protocol.execution.ExecutionPhase
 import kinuvo.protocol.execution.ExecutionSnapshot
@@ -296,6 +297,9 @@ internal class SessionRunner(val sessionId: SessionId, private val runs: Runs) {
             throw e
         }
     }
+
+    /** Whether the open external session is a Remote Server's, whose runs go on at their source when this Server stops. */
+    internal val isRemote get() = open?.connection?.connection is ExecutionConnection.Remote
 
     /** Whether an external session is open, or opening, for [generation]. */
     internal fun isOpen(generation: String? = null) = (open?.external != null || this.generation != null) && (generation == null || this.generation == generation)
@@ -597,6 +601,7 @@ internal class SessionRunner(val sessionId: SessionId, private val runs: Runs) {
                     var finished = false
                     var submitted = false
                     var lost = false
+                    var gaveUp = false
                     val began = TimeSource.Monotonic.markNow()
                     logger.info { "run.start session=${sessionId.value} agent=${agent.id.value} run=${runId.value}" }
                     try {
@@ -643,15 +648,20 @@ internal class SessionRunner(val sessionId: SessionId, private val runs: Runs) {
                         // The Session stays reserved until all of this is done, so the next run never overlaps it.
                         withContext(NonCancellable + EndingRun(sessionId)) {
                             if (spec.external != null) {
-                                if (stopped || lost) withTimeoutOrNull(runs.drainTimeout) { runCatching { session.cancel() } }
-                                if (stopped && submitted && withTimeoutOrNull(runs.drainTimeout) { turn.awaitReported() } == null) withTimeoutOrNull(runs.drainTimeout) { runCatching { session.cancel() } }
+                                val drain = if (runs.isShut) runs.grace else runs.drainTimeout
+                                if (stopped || lost) withTimeoutOrNull(drain) { runCatching { session.cancel() } }
+                                if (stopped && submitted && withTimeoutOrNull(drain) { turn.awaitReported() } == null) {
+                                    if (runs.isShut) gaveUp = true else withTimeoutOrNull(drain) { runCatching { session.cancel() } }
+                                }
                                 if (!submitted) runCatching { spec.external.unsent() }
                             }
                             val fallback = failure?.let { RunEndOutcome.Failed(it.message ?: "Run failed") } ?: RunEndOutcome.Completed
-                            var outcome: RunEndOutcome = if (stopped) RunEndOutcome.Cancelled else fallback
+                            val interrupted = RunEndOutcome.Failed("interrupted")
+                            var outcome: RunEndOutcome = if (gaveUp) interrupted else if (stopped) RunEndOutcome.Cancelled else fallback
                             runCatching {
                                 val sealed = turn.seal(fallback)
                                 outcome = when {
+                                    gaveUp -> interrupted
                                     stopped -> RunEndOutcome.Cancelled
                                     setupFailed -> RunEndOutcome.Failed(setupError?.message ?: (sealed.outcome as? RunEndOutcome.Failed)?.message ?: "Run failed")
                                     else -> sealed.outcome

@@ -570,9 +570,7 @@ val HarnessContractTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     withContext(Dispatchers.Default) {
                         val client = server.client().also { it.connect() }
                         Contract(subject, server, client, session, gates).run {
-                            // differs: stopping the Server cancels a built-in run but loses an external one's connection.
-                            val outcome = if (subject == Subject.AcpScript) RunEndOutcome.Failed("Harness connection lost") else RunEndOutcome.Cancelled
-                            assertEquals(outcome, ended().single().outcome)
+                            assertEquals(RunEndOutcome.Cancelled, ended().single().outcome)
                             send("hello")
                             assertEquals(RunEndOutcome.Completed, ended(2).last().outcome)
                             if (subject == Subject.AcpScript) assertResumed("acp-1")

@@ -232,8 +232,8 @@ class ServerRuntime(
         closed = true
         try {
             assembly.dispatch.close()
-            external.close()
             runs.shutdown()
+            external.close()
         } finally {
             try { scope.coroutineContext[Job]?.cancelAndJoin() } finally { try { assembly.devicePush?.close() } finally { harness.close() } }
         }
