@@ -177,7 +177,7 @@ val LiveCallRpcTest by testSuite(testConfig = TestConfig.testScope(false)) {
                                 scope.launch {
                                     delay(200)
                                     state.boundSink().commit(listOf(SessionEntry.AssistantMessage("external reply", "reply")))
-                                    state.boundSink().publish(AgentEvent.ExecutionPhaseChanged(ExecutionPhase.Idle))
+                                    state.boundSink().publish(AgentEvent.RunFinished(requireNotNull(input.runId)))
                                 }
                                 return ExecutionAcceptance("accepted")
                             }
@@ -256,7 +256,7 @@ val LiveCallRpcTest by testSuite(testConfig = TestConfig.testScope(false)) {
                                 scope.launch {
                                     delay(300)
                                     state.boundSink().commit(listOf(SessionEntry.AssistantMessage("the long result", "reply")))
-                                    state.boundSink().publish(AgentEvent.ExecutionPhaseChanged(ExecutionPhase.Idle))
+                                    state.boundSink().publish(AgentEvent.RunFinished(requireNotNull(input.runId)))
                                 }
                                 return ExecutionAcceptance("accepted")
                             }

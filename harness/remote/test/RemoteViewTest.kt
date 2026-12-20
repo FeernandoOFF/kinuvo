@@ -19,6 +19,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.test.*
+import kotlin.time.Duration.Companion.seconds
 import kotlin.test.*
 
 private class ViewSource : Remote, Remote.Connection {
@@ -27,9 +28,12 @@ private class ViewSource : Remote, Remote.Connection {
     val history = mutableListOf<SessionChange.Entry>()
     val ranges = mutableListOf<HistoryRangeParams>()
     val sent = mutableListOf<SendParams>()
+    val cancels = mutableListOf<SessionParams>()
     var result = RemoteReceipt("remote", false)
     var receiptAvailable = false
     var sendGate: CompletableDeferred<Unit>? = null
+    var receiptGate: CompletableDeferred<Unit>? = null
+    val receiptLookups = mutableListOf<String>()
     var confirmed = true
     var created = false
     var closed = false
@@ -47,10 +51,10 @@ private class ViewSource : Remote, Remote.Connection {
         receiptAvailable = true
         return SendResult(session, RunId(result.runId), params.text, queued = result.queued)
     }
-    override suspend fun cancel(params: SessionParams) {}
+    override suspend fun cancel(params: SessionParams) { cancels += params }
     override suspend fun answer(params: RemoteAnswerParams) = true
     override fun view(params: SubscribeParams) = updates.receiveAsFlow()
-    override suspend fun receipt(params: RemoteReceiptParams) = result.takeIf { receiptAvailable }
+    override suspend fun receipt(params: RemoteReceiptParams): RemoteReceipt? { receiptLookups += params.submissionId; receiptGate?.await(); return result.takeIf { receiptAvailable } }
     override suspend fun history(params: HistoryRangeParams): HistoryRangePage {
         ranges += params
         val entries = history.filter { it.seq >= params.after && it.seq < params.cutoff }.take(params.limit)
@@ -292,6 +296,153 @@ val RemoteViewTest by testSuite(testConfig = TestConfig.testScope(true)) {
                 runCurrent()
                 assertTrue(receiving.state.snapshot().pending.isEmpty())
                 assertEquals(setOf("q"), receiving.store.cursor!!.resolved)
+            } finally { session.close() }
+        }
+    }
+    test("a Stop that reaches the source before it has the prompt is sent again once the receipt arrives") {
+        with(testScope) {
+            val source = ViewSource().apply { sendGate = CompletableDeferred() }
+            val receiving = ViewReceiver(backgroundScope)
+            val session = receiving.open(source, true)
+            try {
+                source.snapshot(); runCurrent()
+                val submission = async { session.submit(receiving.input, SteeringSource.None) }
+                runCurrent()
+                session.cancel()
+                assertEquals(1, source.cancels.size)
+                source.sendGate!!.complete(Unit); runCurrent(); submission.await()
+                assertEquals(2, source.cancels.size)
+                assertEquals(0L, testScheduler.currentTime)
+            } finally { session.close() }
+        }
+    }
+    test("a Stop that reaches the source before it has a prompt whose send was cancelled is sent again once the source shows it") {
+        with(testScope) {
+            val source = ViewSource().apply { sendGate = CompletableDeferred() }
+            val receiving = ViewReceiver(backgroundScope)
+            val session = receiving.open(source, true)
+            try {
+                source.snapshot(); runCurrent()
+                val submission = async { session.submit(receiving.input, SteeringSource.None) }
+                runCurrent()
+                session.cancel()
+                submission.cancel(); runCurrent()
+                assertEquals(1, source.cancels.size)
+                source.receiptAvailable = true
+                source.delta(SessionChange.Entry(0, SessionEntry.UserMessage("hello", submissionId = "local-admission"), "remote"))
+                runCurrent()
+                assertEquals(2, source.cancels.size)
+                assertEquals(0L, testScheduler.currentTime)
+            } finally { session.close() }
+        }
+    }
+    test("a Stop after the source accepted the prompt is sent once") {
+        with(testScope) {
+            val source = ViewSource()
+            val receiving = ViewReceiver(backgroundScope)
+            val session = receiving.open(source, true)
+            try {
+                source.snapshot(); runCurrent()
+                session.submit(receiving.input, SteeringSource.None)
+                session.cancel()
+                source.delta(SessionChange.Entry(0, SessionEntry.UserMessage("hello", submissionId = "local-admission"), "remote"))
+                source.snapshot(); runCurrent()
+                assertEquals(1, source.cancels.size)
+            } finally { session.close() }
+        }
+    }
+    test("a send cancelled before the source has it ends its turn as cancelled at once, and is cancelled at the source if it lands late") {
+        with(testScope) {
+            val source = ViewSource().apply { sendGate = CompletableDeferred() }
+            val receiving = ViewReceiver(backgroundScope)
+            val session = receiving.open(source, true)
+            try {
+                source.snapshot(); runCurrent()
+                val submission = async { session.submit(receiving.input, SteeringSource.None) }
+                runCurrent()
+                submission.cancel(); runCurrent()
+                assertEquals(listOf(HarnessEvent.TurnTerminal(RunId("local-run"), RunEndOutcome.Cancelled)), receiving.events.filterIsInstance<HarnessEvent.TurnTerminal>())
+                assertEquals(RunEndOutcome.Cancelled, receiving.store.entries.filterIsInstance<SessionEntry.RunEnded>().single().outcome)
+                assertEquals(0L, testScheduler.currentTime)
+                assertTrue(source.cancels.isEmpty())
+                source.receiptAvailable = true
+                source.snapshot(); runCurrent()
+                assertEquals(1, source.cancels.size)
+                source.snapshot(); runCurrent()
+                assertEquals(1, source.cancels.size)
+            } finally { session.close() }
+        }
+    }
+    test("a Stop ends its send's turn even when the source can't say whether it has the prompt") {
+        with(testScope) {
+            val source = ViewSource().apply { sendGate = CompletableDeferred() }
+            val receiving = ViewReceiver(backgroundScope)
+            val session = receiving.open(source, true)
+            try {
+                source.snapshot(); runCurrent()
+                val submission = async { session.submit(receiving.input, SteeringSource.None) }
+                runCurrent()
+                source.receiptGate = CompletableDeferred()
+                submission.cancel(); runCurrent()
+                assertTrue(receiving.events.none { it is HarnessEvent.TurnTerminal })
+                advanceTimeBy(5.seconds); runCurrent()
+                assertEquals(listOf(HarnessEvent.TurnTerminal(RunId("local-run"), RunEndOutcome.Cancelled)), receiving.events.filterIsInstance<HarnessEvent.TurnTerminal>())
+            } finally { session.close() }
+        }
+    }
+    test("a send that never lands stops being looked up") {
+        with(testScope) {
+            val source = ViewSource().apply { sendGate = CompletableDeferred() }
+            val receiving = ViewReceiver(backgroundScope)
+            val session = receiving.open(source, true)
+            try {
+                source.snapshot(); runCurrent()
+                val submission = async { session.submit(receiving.input, SteeringSource.None) }
+                runCurrent()
+                submission.cancel(); runCurrent()
+                val id = requireNotNull(receiving.input.submissionId)
+                repeat(30) { source.snapshot(); runCurrent() }
+                assertEquals(21, source.receiptLookups.count { it == id })
+            } finally { session.close() }
+        }
+    }
+    test("a send cancelled after the source accepted it keeps its turn open for the source's end") {
+        with(testScope) {
+            val source = ViewSource().apply { sendGate = CompletableDeferred() }
+            val receiving = ViewReceiver(backgroundScope)
+            val session = receiving.open(source, true)
+            try {
+                source.snapshot(); runCurrent()
+                val submission = async { session.submit(receiving.input, SteeringSource.None) }
+                runCurrent()
+                source.receiptAvailable = true
+                submission.cancel(); runCurrent()
+                assertTrue(receiving.events.none { it is HarnessEvent.TurnTerminal })
+                assertTrue(receiving.store.entries.none { it is SessionEntry.RunEnded })
+            } finally { session.close() }
+        }
+    }
+    test("a Stop's pending cancel does not outlive its submission, so a refused prompt leaves the next turn alone") {
+        with(testScope) {
+            val source = ViewSource().apply { sendGate = CompletableDeferred() }
+            val receiving = ViewReceiver(backgroundScope)
+            val session = receiving.open(source, true)
+            try {
+                source.snapshot(); runCurrent()
+                val first = async { session.submit(receiving.input, SteeringSource.None) }
+                runCurrent()
+                session.cancel()
+                assertEquals(1, source.cancels.size)
+                source.result = RemoteReceipt("remote", false, outcome = "Failed", reason = "refused")
+                source.receiptAvailable = true
+                source.snapshot(); runCurrent()
+                assertEquals(1, receiving.events.filterIsInstance<HarnessEvent.TurnTerminal>().size)
+                source.sendGate!!.complete(Unit); runCurrent(); first.await()
+                source.result = RemoteReceipt("next-remote", false)
+                session.submit(receiving.input.copy(runId = RunId("next"), submissionId = "next"), SteeringSource.None)
+                source.delta(SessionChange.Entry(0, SessionEntry.UserMessage("hello", submissionId = "next"), "next-remote"))
+                source.snapshot(); runCurrent()
+                assertEquals(1, source.cancels.size)
             } finally { session.close() }
         }
     }

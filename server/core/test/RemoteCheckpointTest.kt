@@ -57,7 +57,7 @@ val RemoteCheckpointTest by testSuite(testConfig = TestConfig.testScope(true)) {
                         }
                     }
                 }
-                val coordinator = ExecutionCoordinator(registry, factory, backgroundScope, log, recovery)
+                val coordinator = ExternalFixture(registry, factory, backgroundScope, log, recovery)
                 val admitted = coordinator.send(SendParams(agent, null, "hello", submissionId = "admission"))
                 runCurrent()
                 assertEquals("admission", submitted!!.submissionId)
@@ -86,7 +86,7 @@ val RemoteCheckpointTest by testSuite(testConfig = TestConfig.testScope(true)) {
                 if (streaming) {
                     assertEquals(draft, durable.load().single().draft)
                     coordinator.closeExecution(admitted.sessionId); runCurrent()
-                    val restarted = ExecutionCoordinator(registry, null, backgroundScope, log, recovery)
+                    val restarted = ExternalFixture(registry, null, backgroundScope, log, recovery)
                     repeat(2) { restarted.recover() }
                     val saved = log.entries(agent, admitted.sessionId)
                     assertEquals(draft, saved.filterIsInstance<SessionEntry.Notice>().single { it.code == "execution_interrupted" }.draft)
@@ -129,14 +129,14 @@ val RemoteCheckpointTest by testSuite(testConfig = TestConfig.testScope(true)) {
                         if (crash) throw CancellationException("crash after recovery commits")
                     }
                 }
-                val first = ExecutionCoordinator(ExecutionRegistry(), null, backgroundScope, log, recovery)
+                val first = ExternalFixture(ExecutionRegistry(), null, backgroundScope, log, recovery)
                 first.reload()
                 assertFailsWith<CancellationException> { first.recover() }
                 assertEquals(afterCommit, durable.load().single().draft.isEmpty())
                 assertEquals(if (afterCommit) 1 else 0, log.entries(agent, id).filterIsInstance<SessionEntry.Notice>().size)
                 assertEquals(if (afterCommit) 1 else 0, log.entries(agent, id).filterIsInstance<SessionEntry.RunEnded>().size)
                 crash = false
-                val restarted = ExecutionCoordinator(ExecutionRegistry(), null, backgroundScope, SessionLog(home.reopenedStore(), clock = testClock), recovery)
+                val restarted = ExternalFixture(ExecutionRegistry(), null, backgroundScope, SessionLog(home.reopenedStore(), clock = testClock), recovery)
                 restarted.reload()
                 repeat(2) { restarted.recover() }
                 val entries = log.entries(agent, id)
@@ -162,7 +162,7 @@ val RemoteCheckpointTest by testSuite(testConfig = TestConfig.testScope(true)) {
                 val checkpoint = listOf(SessionEntry.AssistantMessage("conflicting", "answer"), SessionEntry.RunEnded("run", RunEndOutcome.Completed))
                 log.appendAll(agent, id, listOf(SessionEntry.RunStarted("run", "user", "acp"), SessionEntry.AssistantMessage("saved", "answer")))
                 recovery.save(ExecutionRecovery(agent, id, config, registration, "generation", checkpoint = checkpoint))
-                val coordinator = ExecutionCoordinator(ExecutionRegistry(), null, backgroundScope, log, recovery)
+                val coordinator = ExternalFixture(ExecutionRegistry(), null, backgroundScope, log, recovery)
                 coordinator.reload()
                 repeat(2) { coordinator.recover() }
                 val entries = log.entries(agent, id)

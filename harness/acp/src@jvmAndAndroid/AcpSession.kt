@@ -52,7 +52,7 @@ class AcpSession internal constructor(
     private val applied = mutableMapOf<String, String>()
     private val refusedSeen = mutableSetOf<Triple<String, String, String>>()
 
-    private suspend fun dispatch(input: ExecutionInput): ExecutionAcceptance = coroutineScope {
+    private suspend fun dispatch(input: ExecutionInput, sent: () -> Unit = {}): ExecutionAcceptance = coroutineScope {
         if (sessions.value == null || input.mcp?.let { acceptsMcp && (it.url != mcp?.url || it.authorization != mcp?.authorization) } == true) {
             val id = sessions.value?.sessionId?.toString() ?: previous
             val next = if (id == null) connection.newSession(cwd, operations, input.mcp)
@@ -102,7 +102,7 @@ class AcpSession internal constructor(
                     }
                     throw ExecutionRejected(e.message, e)
                 }
-            }
+            }.also { if (!it.isCancelled) sent() }
         }.await()
         state.accepted()
         ExecutionAcceptance((response as? JsonObject)?.string("messageId"))
@@ -110,9 +110,16 @@ class AcpSession internal constructor(
 
     override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance {
         val lane = reducer.lane ?: return dispatch(input)
-        return submits.withLock {
-            try { dispatch(input).also { lane.release() } }
-            catch (e: Throwable) { withContext(NonCancellable) { lane.release() }; throw e }
+        var sent = false
+        try {
+            return submits.withLock {
+                try { dispatch(input) { sent = true }.also { lane.release() } }
+                catch (e: Throwable) { withContext(NonCancellable) { lane.release() }; throw e }
+            }
+        } catch (e: CancellationException) {
+            // A Stop before the prompt was written leaves the harness nothing to end, so nothing would ever report this turn's end.
+            if (!sent) input.runId?.let { withContext(NonCancellable) { reducer.abandoned(it) } }
+            throw e
         }
     }
 

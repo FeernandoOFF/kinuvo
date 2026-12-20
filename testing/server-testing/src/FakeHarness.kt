@@ -113,6 +113,7 @@ class FakeExternalSession internal constructor(
     private val messages = AtomicInteger()
     private val requests = AtomicInteger()
     private var job: Job? = null
+    @Volatile private var running = false
 
     val prompts = CopyOnWriteArrayList<ExecutionInput>()
     /** Options set live, as (option, value). */
@@ -125,14 +126,16 @@ class FakeExternalSession internal constructor(
         return true
     }
 
-    private val runId get() = "${state.generation}:${turns.get()}"
+    @Volatile private var runId = RunId("${state.generation}:0")
 
     override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance {
         prompts += input
         val number = turns.incrementAndGet()
+        runId = input.runId ?: RunId("${state.generation}:$number")
+        running = true
         job = scope.launch {
             try {
-                sink.publish(AgentEvent.RunStarted(RunId(runId)))
+                sink.publish(AgentEvent.RunStarted(runId))
                 turn(input.text)
                 finish("end_turn")
             } catch (_: IllegalStateException) { /* The execution was lost or replaced mid-turn. */ }
@@ -142,7 +145,7 @@ class FakeExternalSession internal constructor(
 
     override suspend fun cancel() {
         job?.cancelAndJoin()
-        if (state.snapshot().phase != ExecutionPhase.Idle) finish("cancelled")
+        if (running) finish("cancelled", cancelled = true)
     }
 
     override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
@@ -180,9 +183,9 @@ class FakeExternalSession internal constructor(
         return ask(PendingInteraction.HarnessApproval(InteractionId(id), title, description, options))
     }
 
-    private suspend fun finish(reason: String) {
-        sink.publish(AgentEvent.RunFinished(RunId(runId)))
-        sink.publish(AgentEvent.ExecutionPhaseChanged(ExecutionPhase.Idle))
+    private suspend fun finish(reason: String, cancelled: Boolean = false) {
+        running = false
+        sink.publish(AgentEvent.RunFinished(runId, cancelled))
         state.update(ExecutionPhase.Idle, reason)
     }
 }

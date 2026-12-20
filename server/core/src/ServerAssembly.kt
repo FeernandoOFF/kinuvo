@@ -21,6 +21,7 @@ import kinuvo.protocol.workflow.WorkflowOperations
 import kinuvo.protocol.operation.Event
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /** What the services need from the [ServerRuntime] they were built for: its connections and what it is doing. */
 internal interface ServerHub {
@@ -68,12 +69,14 @@ internal class ServerAssembly(
         override suspend fun discover(config: HarnessConnection, cwd: String) = if (config.connection is ExecutionConnection.Acp) executionFactory?.discover(config, cwd) else null
         override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope) =
             if (config.connection is ExecutionConnection.Remote) (remoteFactory ?: throw ServerException(ExecutionError.NoRemoteServers)).open(config, registration, state, broker, scope) else requireNotNull(executionFactory).open(config, registration, state, broker, scope)
+        override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding) =
+            if (config.connection is ExecutionConnection.Remote) (remoteFactory ?: throw ServerException(ExecutionError.NoRemoteServers)).open(config, registration, binding) else requireNotNull(executionFactory).open(config, registration, binding)
     }
     private val executionManagement = Mutex()
     /** Told of every run, built-in or external, in the order registered at the end of assembly. */
     private val runObservers = RunObservers()
-    val external = ExecutionCoordinator(executions, installedFactory, scope, harness.log, executionStorage,
-        resolve = { harness.attachments.download(it) }, readinessChanged = { catalogChanged() }, toolCatalog = harness.composer::externalTools, observers = runObservers, policyCeiling = harness.composer::policyCeiling, policyAdmission = harness.composer::admitHarness)
+    val external = ExecutionBindings(executions, installedFactory, harness.log, executionStorage, readinessChanged = { catalogChanged() },
+        toolCatalog = harness.composer::externalTools, policyCeiling = harness.composer::policyCeiling, policyAdmission = harness.composer::admitHarness)
     suspend fun persistExecutionAttachment(state: ExecutionState, data: AttachmentData): Attachment {
         external.currentStateOwner(state)
         require(attachmentMimeType(data.attachment.name) == data.attachment.mimeType) { "Output filename and MIME differ" }
@@ -82,7 +85,15 @@ internal class ServerAssembly(
         }
     }
     val screenBudget = ScreenBudget()
-    val runs = Runs(harness.log, scope, nativeFactory, harness.sources.ids, runObservers, inboxJournal)
+    /** Opens each Session's harness session by its connection: the built-in one, or an installed one. */
+    private val routedFactory = object : ExecutionFactory {
+        override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope) =
+            if (config.connection is ExecutionConnection.BuiltIn) nativeFactory.open(config, registration, state, broker, scope) else installedFactory.open(config, registration, state, broker, scope)
+        override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding) =
+            if (config.connection is ExecutionConnection.BuiltIn) nativeFactory.open(config, registration, binding) else installedFactory.open(config, registration, binding)
+    }
+    val runs = Runs(harness.log, scope, routedFactory, harness.sources.ids, runObservers, inboxJournal, remote = { _, session -> external.remotePort(session) }).also { external.runs = it }
+    private val externalTurns = ExternalTurns(external, runs, harness.log, { harness.attachments.download(it) }) { agent -> executionManagement.withLock { external.create(agent, null) } }
     val devicePush = devicePush(auth, harness.serverId)
     val notifications = Notifications(harness, scope, runs::routine, { external.registrationOrArchived(AgentId(it))?.name }, devicePush)
     val workflows: Workflows = Workflows(harness, runs, scope, { hub.broadcast(WorkflowOperations.WorkflowsChanged, it) }, { hub.broadcast(WorkflowOperations.WorkflowRunChanged, it) }, stopSession = { dispatch.stop(it) }, wakeScheduler = { scheduler.wakeUp() }).also { harness.workflows = it }
@@ -91,9 +102,10 @@ internal class ServerAssembly(
     private val reflectionReview = ReflectionReview(harness)
     val logins = ProviderLogins(harness.modelProviders, scope) { hub.broadcast(ProviderOperations.ProvidersChanged, it); hub.changedCapabilities() }
     private val reflector = Reflector(harness, scope, runs::isActive)
-    val dispatch: AgentExecution = AgentExecution(executions, external,
+    private val externalExecution = ExternalExecution(harness, external, runs, externalTurns) { agent -> executionManagement.withLock { external.create(agent, null) } }
+    val dispatch: AgentExecution = AgentExecution(executions, externalExecution, external,
         NativeExecution(harness, runs, scope, { admin.agent(it) }, { hub.capabilities }, reflector::ran, reported = { sessionId, text -> hub.notifyVoice(sessionId, text) }),
-        executionManagement, runs, harness.log, harness, workflows::submitSurface, inboxJournal, scope)
+        executionManagement, runs, harness.log, harness, workflows::submitSurface, inboxJournal)
     val dispatcher = TaskDispatcher(harness, runs, scope)
     private val sessions = SessionService(harness, admin, external)
     private val routines = RoutineService(harness, admin, sessions) { hub.scheduling }

@@ -62,6 +62,10 @@ internal class RunnerTurn(private val runId: RunId, private val remote: RemotePo
     @Volatile var endUncertain = false
         private set
 
+    /** Whether the harness's connection was lost, rather than the turn ending by itself. */
+    @Volatile var lost = false
+        private set
+
     /** Whether the runner still has to append the run's RunEnded: its own end is neither in the log nor possibly on its way there. */
     val needsEnd get() = !endedInLog && !endUncertain
 
@@ -70,6 +74,9 @@ internal class RunnerTurn(private val runId: RunId, private val remote: RemotePo
 
     /** Names the harness's own id for this run, before its ports are published. */
     fun alias(local: RunId) { aliases += local }
+
+    /** Returns once the harness reported the run's end or its loss. */
+    suspend fun awaitReported() { reported.await() }
 
     /** Returns once the run's ports are revoked. */
     suspend fun awaitRevoked() { revokedSignal.await() }
@@ -92,7 +99,7 @@ internal class RunnerTurn(private val runId: RunId, private val remote: RemotePo
             when (event) {
                 is HarnessEvent.TurnStarted -> event.local?.let { aliases += it }
                 is HarnessEvent.TurnTerminal -> if (event.runId.mapped() == runId) terminal = event.copy(runId = runId)
-                is HarnessEvent.Lost -> terminal = HarnessEvent.TurnTerminal(runId, RunEndOutcome.Failed(event.reason))
+                is HarnessEvent.Lost -> { lost = true; terminal = HarnessEvent.TurnTerminal(runId, RunEndOutcome.Failed(event.reason)) }
                 else -> Unit
             }
             activity.trySend(Unit)
@@ -168,11 +175,11 @@ internal class RunnerTurn(private val runId: RunId, private val remote: RemotePo
     private fun SessionEntry.endsThis() = this is SessionEntry.RunEnded && this.runId == this@RunnerTurn.runId.value
     private fun List<SessionEntry>.endsRun() = any { it.endsThis() }
 
-    /** Waits for the harness's terminal; false when [idle] passes with no event of the run and no interaction open, in which case the harness is taken as lost. */
-    suspend fun awaitTerminal(idle: Duration): Boolean {
+    /** Waits for the harness's terminal; false when [idle] passes with no event of the run and no interaction open, in which case the harness is taken as lost. A null [idle] waits for the terminal or the harness's own Lost. */
+    suspend fun awaitTerminal(idle: Duration?): Boolean {
         while (!reported.isCompleted) {
-            val waiting = lock.withLock { openInteractions.isNotEmpty() }
-            val heard = if (waiting) select<Unit> { reported.onAwait { }; activity.onReceive { } }
+            val waiting = idle == null || lock.withLock { openInteractions.isNotEmpty() }
+            val heard = if (idle == null || waiting) select<Unit> { reported.onAwait { }; activity.onReceive { } }
             else withTimeoutOrNull(idle) { select<Unit> { reported.onAwait { }; activity.onReceive { } } }
             if (!waiting && heard == null) { events.emit(HarnessEvent.Lost("Harness connection lost")); return false }
         }

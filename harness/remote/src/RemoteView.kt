@@ -12,6 +12,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlin.time.Duration.Companion.seconds
 
 internal suspend fun openRemoteView(
     remote: Remote,
@@ -40,10 +41,26 @@ internal suspend fun openRemoteView(
         val lock = Mutex()
         var lostReported = false
         val sink = state.boundSink()
+        val cancelParams = SessionParams(agent, session)
+        // The submission a Stop's cancel reached the source before it had a receipt for; guarded by [pending], which no network call holds.
+        val pending = Mutex()
+        var cancelFor: String? = null
+        // Submissions whose send was cancelled while the source had no receipt, with how often each was looked up; one that lands late is cancelled there.
+        val abandoned = mutableMapOf<String, Int>()
+
+        fun accepted(id: String, value: RemoteSubmission) = value.receipt != null || cursor.runs.values.any { it.submissionId == id }
 
         suspend fun apply(transition: RemoteTransition) {
             store.commitRemote(transition.commits, transition.cursor)
-            cursor = transition.cursor
+            val again = pending.withLock {
+                cursor = transition.cursor
+                val id = cancelFor ?: return@withLock false
+                val value = cursor.submissions[id]
+                if (value == null || value.terminal || cursor.lost) { cancelFor = null; false }
+                else accepted(id, value).also { if (it) cancelFor = null }
+            }
+            // A cancel that reached the source before it had the prompt did nothing; it goes again once the source shows the prompt.
+            if (again) scope.launch { runCatching { source.cancel(cancelParams) } }
             for (event in transition.events.filterIsInstance<HarnessEvent.Output>()) {
                 when (val output = event.event) {
                     is AgentEvent.InteractionRequested -> state.request(output.interaction)
@@ -85,7 +102,22 @@ internal suspend fun openRemoteView(
             }
         }
 
+        suspend fun abandon(id: String) = lock.withLock {
+            // Bounded, so a Stop still ends when the source can't answer.
+            val receipt = withTimeoutOrNull(ABANDON_RECEIPT_TIMEOUT) { runCatching { source.receipt(RemoteReceiptParams(agent, session, id)) }.getOrNull() }
+            if (receipt != null) apply(RemoteReducer(cursor).receipt(id, receipt))
+            else { abandoned[id] = 0; apply(RemoteReducer(cursor).abandoned(id)) }
+        }
+
         suspend fun receipts() {
+            // A later submission the source accepted is past any abandoned one.
+            if (cursor.submissions.values.any { !it.terminal && it.receipt != null }) abandoned.clear()
+            for ((id, checks) in abandoned.toList()) {
+                val landed = runCatching { source.receipt(RemoteReceiptParams(agent, session, id)) }.getOrNull()
+                if (landed == null) { if (checks + 1 >= ABANDONED_CHECKS) abandoned -= id else abandoned[id] = checks + 1; continue }
+                abandoned -= id
+                if (landed.outcome == null && cursor.submissions.values.all { it.terminal }) runCatching { source.cancel(cancelParams) }
+            }
             for ((id, submission) in cursor.submissions) if (!submission.terminal) {
                 val receipt = source.receipt(RemoteReceiptParams(agent, session, id))
                 if (receipt != null) apply(RemoteReducer(cursor).receipt(id, receipt))
@@ -132,17 +164,26 @@ internal suspend fun openRemoteView(
                 require(input.attachments.isEmpty()) { "Remote attachments are unsupported" }
                 val id = requireNotNull(input.submissionId) { "Remote submission needs its local admission identity" }
                 val run = requireNotNull(input.runId) { "Remote submission needs its admitted run" }
-                val completed = lock.withLock {
-                    check(!cursor.lost && !lostReported) { "The source connection is lost" }
-                    if (cursor.submissions.any { it.key != id && !it.value.terminal }) throw ExecutionRejected("The source is already running a turn")
-                    val admitted = id in cursor.submissions
-                    apply(RemoteReducer(cursor).admit(id, run))
-                    if (!admitted) lane.send(HarnessEvent.TurnStarted(run))
-                    cursor.submissions.getValue(id).terminal
+                val completed = try {
+                    lock.withLock {
+                        check(!cursor.lost && !lostReported) { "The source connection is lost" }
+                        if (cursor.submissions.any { it.key != id && !it.value.terminal }) throw ExecutionRejected("The source is already running a turn")
+                        val admitted = id in cursor.submissions
+                        apply(RemoteReducer(cursor).admit(id, run))
+                        if (!admitted) lane.send(HarnessEvent.TurnStarted(run))
+                        cursor.submissions.getValue(id).terminal
+                    }
+                } catch (e: CancellationException) {
+                    // Admitted or not, the turn must still report its end.
+                    withContext(NonCancellable) { if (id in cursor.submissions) runCatching { abandon(id) } else lane.send(HarnessEvent.TurnTerminal(run, RunEndOutcome.Cancelled)) }
+                    throw e
                 }
                 if (completed) return ExecutionAcceptance()
                 val receipt = try {
                     source.send(RemoteSendParams(SendParams(agent, session, messageText(input.text, input.inputs), submissionId = id, action = input.action), state.policyCeiling()))
+                } catch (e: CancellationException) {
+                    withContext(NonCancellable) { runCatching { abandon(id) } }
+                    throw e
                 } catch (e: RemoteFailure) {
                     if (e.code in setOf(WireErrorCode.InvalidParams, WireErrorCode.NotFound, WireErrorCode.Forbidden, WireErrorCode.Conflict)) {
                         lock.withLock { apply(RemoteReducer(cursor).rejected(id, e.message ?: "Remote prompt rejected")) }
@@ -155,7 +196,10 @@ internal suspend fun openRemoteView(
                 return ExecutionAcceptance()
             }
             override suspend fun submit(input: ExecutionInput, steering: SteeringSource) = prompt(input)
-            override suspend fun cancel() { source.cancel(SessionParams(agent, session)) }
+            override suspend fun cancel() {
+                pending.withLock { cursor.submissions.entries.firstOrNull { (id, it) -> !it.terminal && !accepted(id, it) }?.let { cancelFor = it.key } }
+                source.cancel(cancelParams)
+            }
             override suspend fun respond(requestId: InteractionId, answer: InteractionAnswer): Boolean {
                 return source.answer(RemoteAnswerParams(agent, RespondParams(session, requestId, answer)))
             }
@@ -164,3 +208,6 @@ internal suspend fun openRemoteView(
         }
     } catch (e: Throwable) { source.close(); lane.close(); throw e }
 }
+
+private val ABANDON_RECEIPT_TIMEOUT = 5.seconds
+private const val ABANDONED_CHECKS = 20
