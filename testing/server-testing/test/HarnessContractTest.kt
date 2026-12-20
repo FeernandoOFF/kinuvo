@@ -302,12 +302,21 @@ val HarnessContractTest by testSuite(testConfig = TestConfig.testScope(false)) {
             subject.contract {
                 val capabilities = client.call(SessionOperations.Capabilities, CapabilitiesParams(agent, session))
                 assertEquals(subject.queue to subject.steer, capabilities.queue to capabilities.steer)
-                if (!subject.steer) {
-                    // differs: an external harness can't be steered, and refuses another turn while it runs.
-                    send("slow"); started()
-                    assertTrue(runCatching { send("adjust", SendDelivery.Steer) }.isFailure)
-                    assertTrue(runCatching { send("second") }.isFailure)
-                }
+            }
+        }
+
+        test("without steer, a Steer or a Turn sent while running queues behind the run", testConfig = only(subject.queue && !subject.steer)) {
+            subject.contract {
+                send("slow"); started()
+                assertTrue(send("adjust", SendDelivery.Steer).queued)
+                assertTrue(send("second").queued)
+                gates.hold.complete(Unit)
+                val runs = ended(3)
+                assertEquals(List(3) { RunEndOutcome.Completed }, runs.map { it.outcome })
+                val entries = entries()
+                val starts = entries.withIndex().filter { it.value is SessionEntry.RunStarted }.map { it.index }
+                assertTrue(starts.zip(runs.map(entries::indexOf)).zipWithNext().all { (a, b) -> a.second < b.first }, "runs overlap: $entries")
+                assertEquals(listOf(SLOW, OTHER, OTHER), assistantTexts())
             }
         }
 

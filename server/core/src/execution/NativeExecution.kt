@@ -236,6 +236,7 @@ class NativeExecution(
     /** Starts [p]; callers hold the delivery lane. */
     private suspend fun start(p: Pending, wake: SubAgentWake? = null, commit: suspend (suspend () -> Unit) -> Unit = { it() }, stops: Long? = null): Runs.Run {
         if (runs.isActive(p.session)) throw Runs.Busy()
+        runs.runner(p.session).stopPaused = false
         inbox(p.session).openSteering(p.agent.id, p.session)
         var startingWake = wake
         val claim = inbox(p.session).claims(p.session).firstOrNull { it.message.id == p.message.id }
@@ -275,7 +276,7 @@ class NativeExecution(
                         }
                     }
                     if (stopped) {
-                        logged("pause", p.session) { inbox(p.session).pause(p.agent.id, p.session) }
+                        if (!runs.runner(p.session).stopPaused) logged("pause", p.session) { inbox(p.session).pause(p.agent.id, p.session) }
                         inbox(p.session).settleWake(p.session)
                     }
                     publishQueue(p.agent.id, p.session)
@@ -360,6 +361,8 @@ class NativeExecution(
             val sessionId = pending.session
             val agent = pending.agent
             if (unsteered != null && (inbox(sessionId).paused(sessionId) || !inbox(sessionId).steerable(sessionId) || !runs.isActive(sessionId) || !steerAllowed())) return null
+            // A send after a Stop lifts its pause even when it queues, e.g. while the stopped run's cleanup still holds the Session.
+            suspend fun lift() { if (p.delivery != SendDelivery.Queue && unsteered == null) inbox(sessionId).resume(sessionId) }
             var queued = p.delivery == SendDelivery.Queue ||
                 p.delivery == SendDelivery.QueueIfBusy && (runs.isActive(sessionId) || harness.interactions.open(sessionId)) ||
                 p.delivery == SendDelivery.Turn && harness.interactions.open(sessionId)
@@ -379,10 +382,10 @@ class NativeExecution(
                     harness.log.updateDetails(agent.id, sessionId, settled = false)
                     inbox(sessionId).steer(sessionId, pending)
                 }
-                queued -> enqueue()
+                queued -> { lift(); enqueue() }
                 else -> {
                     val stops = runs.runner(sessionId).stops
-                    inbox(sessionId).resume(sessionId)
+                    lift()
                     blocked(sessionId, false)
                     try { start(pending, stops = stops, commit = { write ->
                         receipts.admit(harness.database, p, SendResult(sessionId, requireNotNull(pending.input.runId), pending.message.text, activation), write)

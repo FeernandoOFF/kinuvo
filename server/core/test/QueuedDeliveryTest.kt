@@ -102,7 +102,7 @@ private class QueuedDeliveryTestFixture {
                         sink.publish(AgentEvent.RunStarted(requireNotNull(input.runId)))
                         if (input.text == "held" && !held) { held = true; holding.complete(Unit); awaitCancellation() }
                         started.send(input.text)
-                        release.receive()
+                        if (input.text == "stubborn") { withContext(NonCancellable) { release.receive() }; currentCoroutineContext().ensureActive() } else release.receive()
                         val steering = if (input.text == "no-safe-point") emptyList() else input.steering()
                         sink.commit(steering)
                         if (input.text == "first" && steering.isNotEmpty()) assertEquals(listOf("adjust"), steering.map { assertIs<SessionEntry.UserMessage>(it).text })
@@ -251,6 +251,24 @@ val QueuedDeliveryTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     native.send(SendParams(agent, session, "third", delivery = SendDelivery.Queue))
                     release.send(Unit)
                     assertEquals("third", started.receive())
+                    release.send(Unit)
+                }
+            }
+        }
+
+        test("a QueueIfBusy send while a stopped run is still ending lifts the pause and runs after what was queued") {
+            with(it) {
+                exercise { native, started, release, runs, session ->
+                    native.send(SendParams(agent, session, "stubborn"))
+                    assertEquals("stubborn", started.receive())
+                    native.send(SendParams(agent, session, "waiting", delivery = SendDelivery.Queue))
+                    native.stop(session)
+                    assertTrue(runs.isActive(session))
+                    native.send(SendParams(agent, session, "second", delivery = SendDelivery.QueueIfBusy))
+                    release.send(Unit)
+                    assertEquals("waiting", started.receive())
+                    release.send(Unit)
+                    assertEquals("second", started.receive())
                     release.send(Unit)
                 }
             }

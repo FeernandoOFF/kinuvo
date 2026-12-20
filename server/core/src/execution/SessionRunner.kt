@@ -482,8 +482,11 @@ internal class SessionRunner(val sessionId: SessionId, private val runs: Runs) {
 
     /** A Stop: [pause] keeps queued input from starting, durably when it can, and the run in flight is cancelled whether or not it succeeded. */
     suspend fun stop(pause: suspend () -> Unit) {
-        try { pause() } finally { stop() }
+        try { pause(); stopPaused = true } finally { stop() }
     }
+
+    /** Set once a Stop has paused the inbox, so the stopped run's cleanup doesn't pause it again over a send that resumed it. A run's start clears it. */
+    @Volatile internal var stopPaused = false
 
     /** Stops the run for [stopAll], which returns what completes once its cleanup is over. */
     suspend fun interrupt(): Job? = CompletableDeferred<Job?>().also { post(Command.Cancel(true, it)) }.await()

@@ -179,21 +179,23 @@ class AgentExecution internal constructor(
 
     /** [catalogs] are the Surface catalogs of the client sending, for the built-in harness. */
     context(_: Raise<AgentError>, _: Raise<SessionError>)
-    suspend fun send(params: SendParams, catalogs: List<UiCatalog>?, kind: Runs.Kind = Runs.Kind.User, onEvent: suspend (AgentEvent) -> Unit = {}): SendResult {
+    suspend fun send(sent: SendParams, catalogs: List<UiCatalog>?, kind: Runs.Kind = Runs.Kind.User, onEvent: suspend (AgentEvent) -> Unit = {}): SendResult {
+        val isExternal = registry.registration(sent.agentId) != null
+        val params = (if (isExternal) DeliveryCapabilities.External else DeliveryCapabilities.Builtin).admit(sent)
         val session = params.sessionId
         val action = params.action
         if (session != null && action != null && workflowSurface(params.agentId, session, action))
             return SendResult(session, RunId(Uuid.random().toString()), params.text)
-        if (registry.registration(params.agentId) == null) return native.send(params, catalogs, kind, onEvent)
+        if (!isExternal) return native.send(params, catalogs, kind, onEvent)
         return management.withLock {
-            receipts.get(params)?.let { receipt ->
+            receipts.get(sent)?.let { receipt ->
                 require(bindings.isBound(requireNotNull(session)) && bindings.sessionAgent(session) == params.agentId) { "Session does not belong to this Agent" }
-                if (!receipts.matches(receipt, params)) raise(SessionError.Conflict("Submission identity reused with different content"))
-                return@withLock receipts.result(receipt, params)
+                if (!receipts.matches(receipt, sent)) raise(SessionError.Conflict("Submission identity reused with different content"))
+                return@withLock receipts.result(receipt, sent)
             }
             if (params.requireNoInterrupts && session != null && harness.interactions.open(session))
                 raise(SessionError.Conflict("Answer the open interrupts with resume"))
-            external.send(params, kind) { result, write -> receipts.admit(harness.database, params, result, write) }
+            external.send(params, kind) { result, write -> receipts.admit(harness.database, sent, result, write) }
         }
     }
 

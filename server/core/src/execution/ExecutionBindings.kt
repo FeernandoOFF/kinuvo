@@ -170,7 +170,7 @@ class ExecutionBindings(
                 }
             },
         )
-        return SessionCapabilities(seq, server, availability, tools = tools, queue = true,
+        return SessionCapabilities(seq, server, availability, tools = tools, queue = DeliveryCapabilities.External.queue, steer = DeliveryCapabilities.External.steer,
             attachments = support?.supportedMimeTypes.orEmpty().associateWith { availability }, execution = offered)
     }
 
