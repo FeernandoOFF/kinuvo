@@ -32,6 +32,9 @@ private class AutoResumeFixture(val scope: CoroutineScope, val agent: AgentId = 
     var peak = 0; private set
     var failures = 0
     var recording = false
+    @Volatile var dropping = false
+    var ready: suspend () -> Unit = {}
+    val opened = Channel<Unit>(Channel.UNLIMITED)
     var gate: CompletableDeferred<Unit>? = null
     val entered = Channel<Unit>(Channel.UNLIMITED)
     val attempts = mutableListOf<TimeSource.Monotonic.ValueTimeMark>()
@@ -40,7 +43,7 @@ private class AutoResumeFixture(val scope: CoroutineScope, val agent: AgentId = 
         override fun gates(config: HarnessConnection, mode: String?) = HarnessGates(HarnessToolCategory.entries.associateWith { HarnessGate.Disabled })
         override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession {
             val waiting = gate
-            counting.withLock { opens++; inFlight++; peak = maxOf(peak, inFlight); if (recording) attempts += TimeSource.Monotonic.markNow() }
+            counting.withLock { opens++; inFlight++; peak = maxOf(peak, inFlight); if (recording) { attempts += TimeSource.Monotonic.markNow(); opened.send(Unit) } }
             try {
                 if (waiting != null) { entered.send(Unit); waiting.await() }
                 if (counting.withLock { failures.also { if (it > 0) failures-- } } > 0) error("Harness did not start")
@@ -78,7 +81,7 @@ private fun exercise(retry: DeliveryRetry = DeliveryRetry(), cap: Int = 4, test:
         val scope = CoroutineScope(coroutineContext + SupervisorJob(coroutineContext.job))
         val auto = AutoResumeFixture(scope)
         val observers = RunObservers()
-        val fixture = ExternalFixture(auto.registry(), auto.factory, scope, runtime.log, testExecutionRecovery(), observers = observers)
+        val fixture = ExternalFixture(auto.registry(), auto.factory, scope, runtime.log, testExecutionRecovery(), observers = observers, readinessChanged = { auto.ready() })
         val external = ExternalExecution(runtime, fixture.bindings, fixture.runs, fixture.turns, cap) { agent -> fixture.create(agent) }.also { it.retry = retry }
         observers.register(external.observer)
         try { test(auto, Wired(fixture, external, auto.agent)) }
@@ -148,6 +151,7 @@ val ExternalAutoResumeTest by testSuite(testConfig = TestConfig.testScope(false)
             val (first, second, third) = auto.attempts
             assertTrue(second - first >= 40.milliseconds)
             assertTrue(third - second >= 80.milliseconds)
+            assertEquals(1, wired.fixture.log.entries(auto.agent, id).count { it is SessionEntry.Notice && it.code == "history_gap" })
         }
     }
 
@@ -162,6 +166,22 @@ val ExternalAutoResumeTest by testSuite(testConfig = TestConfig.testScope(false)
             repeat(sessions.size) { assertEquals("hello", auto.prompts.receive()) }
             assertEquals(created + sessions.size, auto.opens)
             assertEquals(2, auto.peak)
+        }
+    }
+
+    test("a resume that works but whose harness is lost before delivery backs off before the next one") {
+        exercise(DeliveryRetry(first = 40, cap = 80, slow = 80, failures = 100)) { auto, wired ->
+            val id = wired.lost()
+            auto.dropping = true
+            auto.recording = true
+            auto.ready = { if (auto.dropping) wired.fixture.discard(id) }
+            wired.queue(id, "waiting")
+            repeat(3) { withTimeout(3_000) { auto.opened.receive() } }
+            val (first, second, third) = auto.attempts
+            assertTrue(second - first >= 40.milliseconds)
+            assertTrue(third - second >= 80.milliseconds)
+            auto.dropping = false
+            assertEquals("waiting", auto.prompts.receive())
         }
     }
 }

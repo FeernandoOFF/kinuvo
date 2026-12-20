@@ -125,7 +125,8 @@ internal class ExternalExecution(
             if (runs.isActive(session) || harness.interactions.open(session)) return true
             val inbox = inbox(session)
             val stops = runs.runner(session).stops
-            if (bindings.isResumable(session) && (inbox.hasWake(session) || !inbox.paused(session) && inbox.hasQueued(session))) resumeLost(session)
+            val resumed = bindings.isResumable(session) && (inbox.hasWake(session) || !inbox.paused(session) && inbox.hasQueued(session))
+            if (resumed) resumeLost(session)
             inbox.takeWake(session)?.let { pending ->
                 inbox.settleWake(session)
                 val wake = pending.take()
@@ -142,7 +143,8 @@ internal class ExternalExecution(
             }
             // A claim left by a failed settle: its send is over, so the log tells whether its run took it.
             if (inbox.claims(session).isNotEmpty()) inbox.agent(session)?.let { inbox.reconcile(session, harness.store.entries(it, session)); publishQueue(it, session) }
-            if (!bindings.isDeliverable(session)) return false
+            // Lost again right after its resume: the pump backs off before resuming it once more.
+            if (!bindings.isDeliverable(session)) return if (resumed) throw IllegalStateException("Harness connection lost after resume") else false
             val next = inbox.take(session)?.also { inbox.agent(session)?.let { agent -> publishQueue(agent, session) } } ?: return false
             val message = next.message
             val agent = message.params.agentId
@@ -170,7 +172,9 @@ internal class ExternalExecution(
                 return false
             } catch (e: Exception) {
                 settle(agent, session, message.id, e)
-                return runs.isActive(session) || inbox.queued(session).firstOrNull()?.message?.id != message.id
+                val moved = runs.isActive(session) || inbox.queued(session).firstOrNull()?.message?.id != message.id
+                if (resumed && !moved) throw e
+                return moved
             }
             settle(agent, session, message.id, null)
             return true

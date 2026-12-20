@@ -65,7 +65,7 @@ class ExecutionBindings(
     fun isDeliverable(id: SessionId) = id in deliverable
 
     /** Whether Session [id] is lost but may resume by itself when input waits for it; an archived, closed or failed one never does. */
-    fun isResumable(id: SessionId) = id in resumable
+    fun isResumable(id: SessionId) = id in resumable && id !in held
 
     suspend fun reload() { val loaded = recovery.load(); lock.withLock { records.clear(); records.putAll(loaded.associateBy { it.sessionId }); trackBound() } }
 
@@ -213,25 +213,35 @@ class ExecutionBindings(
         }
     }
     context(_: Raise<SessionError>)
-    suspend fun resume(id: SessionId): ExecutionSnapshot = admission(id).withLock {
+    suspend fun resume(id: SessionId, auto: Boolean = false): ExecutionSnapshot = admission(id).withLock {
         // Under admission a native session reset can't land between reading the record and opening from it.
         val old = record(id)
         if (!old.lost || old.closed || old.archived) raise(SessionError.CannotResume)
+        if (!auto) held(id, false)
         // Without a native reference the harness starts a fresh session, told the history by a handoff.
         if (old.externalSessionId == null) mutate(id) { it.copy(handoff = it.handoff ?: "native_session_missing") }
-        check(old.connection == registry.configured(old.agentId) && old.registration == registry.registration(old.agentId)) { "Execution configuration changed" }
+        if (old.connection != registry.configured(old.agentId) || old.registration != registry.registration(old.agentId)) throw ConfigChanged()
         discard(id)
         if (old.pendingRemoteRuns.isEmpty()) sealInterrupted(id)
+        open(record(id).copy(generation = Uuid.random().toString(), lost = false, failure = null), quiet = auto)
         log.appendAll(old.agentId, id, listOf(SessionEntry.Notice("gap:${Uuid.random()}", "history_gap", "The harness may restore context, but output produced while disconnected is unavailable.")))
-        open(record(id).copy(generation = Uuid.random().toString(), lost = false, failure = null))
         snapshot(id)
     }
     /** Resumes lost Session [id] for input that waits on it; a Session that was resumed meanwhile, or can't be, is left as it is. */
     internal suspend fun autoResume(id: SessionId) {
-        either<SessionError, ExecutionSnapshot> { resume(id) }
+        try { either<SessionError, ExecutionSnapshot> { resume(id, auto = true) } }
+        catch (e: ConfigChanged) { held(id, true); throw e }
+        catch (e: ExecutionRejected) { held(id, true); throw e }
     }
 
-    internal suspend fun admit(r: ExecutionRecovery, requested: SessionSettings? = null) {
+    private class ConfigChanged : IllegalStateException("Execution configuration changed")
+
+    /** Sessions whose auto-resume stopped, since the Agent's configuration moved or a Policy refused them, until a resume is asked for. */
+    @Volatile private var held: Set<SessionId> = emptySet()
+    private fun held(id: SessionId, hold: Boolean) { held = if (hold) held + id else held - id }
+    private val refusals = mutableMapOf<SessionId, String>()
+
+    internal suspend fun admit(r: ExecutionRecovery, requested: SessionSettings? = null, quiet: Boolean = false) {
         val settings = requested ?: log.storedSettings(r.agentId, r.sessionId)
         val mode = registry.catalog().connections.firstOrNull { it.config.id == r.connection.id }?.capabilities?.options
             ?.firstOrNull { it.category == HarnessOptionCategory.MODE }?.let { settings.harnessOptions[r.connection.id]?.get(it.id) ?: it.current }
@@ -240,9 +250,10 @@ class ExecutionBindings(
         val reason = if (gates.unproven.isNotEmpty()) "No proven Policy gate or verified disablement for: ${gates.unproven.joinToString()}." else
             policyAdmission(r.registration.serverToolAgent(), settings, gates)
         if (reason != null) {
-            log.appendAll(r.agentId, r.sessionId, listOf(SessionEntry.Notice("policy:${Uuid.random()}", "policy_admission_refused", reason)))
+            if (!quiet || lock.withLock { refusals.put(r.sessionId, reason) != reason }) log.appendAll(r.agentId, r.sessionId, listOf(SessionEntry.Notice("policy:${Uuid.random()}", "policy_admission_refused", reason)))
             throw ExecutionRejected(reason)
         }
+        lock.withLock { refusals.remove(r.sessionId) }
     }
 
 
@@ -261,9 +272,9 @@ class ExecutionBindings(
         )
     }
 
-    private suspend fun open(initial: ExecutionRecovery) {
+    private suspend fun open(initial: ExecutionRecovery, quiet: Boolean = false) {
         val id = initial.sessionId
-        try { admit(initial) } catch (e: ExecutionRejected) {
+        try { admit(initial, quiet = quiet) } catch (e: ExecutionRejected) {
             mutate(id) { it.copy(lost = true) }
             throw e
         }
