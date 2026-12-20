@@ -33,6 +33,7 @@ private class AutoResumeFixture(val scope: CoroutineScope, val agent: AgentId = 
     var failures = 0
     var recording = false
     @Volatile var dropping = false
+    @Volatile var unproven = false
     var ready: suspend () -> Unit = {}
     val opened = Channel<Unit>(Channel.UNLIMITED)
     var gate: CompletableDeferred<Unit>? = null
@@ -40,7 +41,8 @@ private class AutoResumeFixture(val scope: CoroutineScope, val agent: AgentId = 
     val attempts = mutableListOf<TimeSource.Monotonic.ValueTimeMark>()
 
     val factory = object : ExecutionFactory {
-        override fun gates(config: HarnessConnection, mode: String?) = HarnessGates(HarnessToolCategory.entries.associateWith { HarnessGate.Disabled })
+        override fun gates(config: HarnessConnection, mode: String?) =
+            if (unproven) HarnessGates.Unproven else HarnessGates(HarnessToolCategory.entries.associateWith { HarnessGate.Disabled })
         override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession {
             val waiting = gate
             counting.withLock { opens++; inFlight++; peak = maxOf(peak, inFlight); if (recording) { attempts += TimeSource.Monotonic.markNow(); opened.send(Unit) } }
@@ -182,6 +184,19 @@ val ExternalAutoResumeTest by testSuite(testConfig = TestConfig.testScope(false)
             assertTrue(third - second >= 80.milliseconds)
             auto.dropping = false
             assertEquals("waiting", auto.prompts.receive())
+        }
+    }
+
+    test("a send to a Session whose auto-resume a Policy refused resumes it once the refusal is fixed") {
+        exercise { auto, wired ->
+            val id = wired.lost()
+            auto.unproven = true
+            wired.queue(id, "waiting")
+            withTimeout(3_000) { while (wired.fixture.bindings.isResumable(id)) delay(10) }
+            auto.unproven = false
+            wired.external.send(SendParams(auto.agent, id, "hello", delivery = SendDelivery.QueueIfBusy), Runs.Kind.User) { _, write -> write() }
+            assertEquals(setOf("waiting", "hello"), setOf(auto.prompts.receive(), auto.prompts.receive()))
+            assertFalse(wired.fixture.record(id).lost)
         }
     }
 }

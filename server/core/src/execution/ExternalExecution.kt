@@ -204,7 +204,7 @@ internal class ExternalExecution(
         }
         // A send made after a Stop lifts its pause even when it queues, e.g. while the stopped run's cleanup still holds the Session.
         if (params.delivery != SendDelivery.Queue) runner.exclusive { runner.inbox.resume(id) }
-        if (params.delivery != SendDelivery.Queue && bindings.isResumable(id)) resumeLost(id)
+        if (params.delivery != SendDelivery.Queue && bindings.isLost(id)) resumes.withPermit { bindings.resumeForSend(id) }
         val queued = params.delivery == SendDelivery.Queue || params.delivery == SendDelivery.QueueIfBusy &&
             (runs.isActive(id) || harness.interactions.open(id))
         suspend fun enqueue(): SendResult {

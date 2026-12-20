@@ -67,6 +67,9 @@ class ExecutionBindings(
     /** Whether Session [id] is lost but may resume by itself when input waits for it; an archived, closed or failed one never does. */
     fun isResumable(id: SessionId) = id in resumable && id !in held
 
+    /** Whether Session [id] is lost and a resume may be asked for, held or not. */
+    fun isLost(id: SessionId) = id in resumable
+
     suspend fun reload() { val loaded = recovery.load(); lock.withLock { records.clear(); records.putAll(loaded.associateBy { it.sessionId }); trackBound() } }
 
     suspend fun recover() {
@@ -234,6 +237,11 @@ class ExecutionBindings(
         catch (e: ExecutionRejected) { held(id, true); throw e }
     }
 
+    /** Resumes lost Session [id] for a user's send as an explicit resume would, so a held one tries again and a refusal reaches the user. */
+    internal suspend fun resumeForSend(id: SessionId) {
+        either<SessionError, ExecutionSnapshot> { resume(id) }
+    }
+
     private class ConfigChanged : IllegalStateException("Execution configuration changed")
 
     /** Sessions whose auto-resume stopped, since the Agent's configuration moved or a Policy refused them, until a resume is asked for. */
@@ -250,7 +258,8 @@ class ExecutionBindings(
         val reason = if (gates.unproven.isNotEmpty()) "No proven Policy gate or verified disablement for: ${gates.unproven.joinToString()}." else
             policyAdmission(r.registration.serverToolAgent(), settings, gates)
         if (reason != null) {
-            if (!quiet || lock.withLock { refusals.put(r.sessionId, reason) != reason }) log.appendAll(r.agentId, r.sessionId, listOf(SessionEntry.Notice("policy:${Uuid.random()}", "policy_admission_refused", reason)))
+            val repeated = lock.withLock { refusals.put(r.sessionId, reason) == reason }
+            if (!quiet || !repeated) log.appendAll(r.agentId, r.sessionId, listOf(SessionEntry.Notice("policy:${Uuid.random()}", "policy_admission_refused", reason)))
             throw ExecutionRejected(reason)
         }
         lock.withLock { refusals.remove(r.sessionId) }
