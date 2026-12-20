@@ -198,6 +198,35 @@ elif m=='session/cancel': update({'sessionUpdate':'state_update','state':'idle',
         } finally { session.close(); rig.scope.cancel() }
     }
 
+    test("a turn stopped before its prompt reaches the harness ends once as cancelled and never sends the prompt") {
+        val dir = Files.createTempDirectory("kinuvo-acp-ported")
+        val rig = Ported(server("""
+elif m=='session/set_config_option':
+    open('option-seen','w').write('1')
+    while not __import__('os').path.exists('go'): __import__('time').sleep(0.01)
+    reply(r,{'configOptions':[]})
+elif m=='session/prompt':
+    open('prompt-seen','w').write('1')
+    reply(r,{'messageId':'u'})
+elif m=='session/cancel': update({'sessionUpdate':'state_update','state':'idle','stopReason':'cancelled'})
+""".trimStart()), dir)
+        val session = rig.open()
+        try {
+            val turn = rig.scope.launch { session.submit(ExecutionInput("hi", runId = RunId("r1"), options = mapOf("mode" to "gated")), SteeringSource.None) }
+            withTimeout(10_000) { while (!Files.exists(dir.resolve("option-seen"))) delay(10) }
+            turn.cancel(); withTimeout(5_000) { turn.join() }
+            session.cancel()
+            withTimeout(2_000) { while (rig.snapshot().none { it is HarnessEvent.TurnTerminal }) delay(10) }
+            Files.writeString(dir.resolve("go"), "1")
+            delay(300)
+            assertEquals(listOf(HarnessEvent.TurnTerminal(RunId("r1"), RunEndOutcome.Cancelled)), rig.snapshot().filterIsInstance<HarnessEvent.TurnTerminal>())
+            assertFalse(Files.exists(dir.resolve("prompt-seen")))
+        } finally {
+            Files.writeString(dir.resolve("go"), "1")
+            withContext(NonCancellable) { withTimeoutOrNull(5_000) { session.close() }; rig.scope.cancel() }
+        }
+    }
+
     test("a process that dies reports the loss and no terminal") {
         val rig = Ported(server("""
 elif m=='session/prompt':

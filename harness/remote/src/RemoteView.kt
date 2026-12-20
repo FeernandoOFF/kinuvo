@@ -12,6 +12,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlin.time.Duration.Companion.seconds
 
 internal suspend fun openRemoteView(
     remote: Remote,
@@ -44,8 +45,8 @@ internal suspend fun openRemoteView(
         // The submission a Stop's cancel reached the source before it had a receipt for; guarded by [pending], which no network call holds.
         val pending = Mutex()
         var cancelFor: String? = null
-        // Submissions whose send was cancelled while the source had no receipt; one that lands late is cancelled there.
-        val abandoned = mutableSetOf<String>()
+        // Submissions whose send was cancelled while the source had no receipt, with how often each was looked up; one that lands late is cancelled there.
+        val abandoned = mutableMapOf<String, Int>()
 
         fun accepted(id: String, value: RemoteSubmission) = value.receipt != null || cursor.runs.values.any { it.submissionId == id }
 
@@ -102,16 +103,20 @@ internal suspend fun openRemoteView(
         }
 
         suspend fun abandon(id: String) = lock.withLock {
-            val receipt = runCatching { source.receipt(RemoteReceiptParams(agent, session, id)) }.getOrNull()
+            // Bounded, so a Stop still ends when the source can't answer.
+            val receipt = withTimeoutOrNull(ABANDON_RECEIPT_TIMEOUT) { runCatching { source.receipt(RemoteReceiptParams(agent, session, id)) }.getOrNull() }
             if (receipt != null) apply(RemoteReducer(cursor).receipt(id, receipt))
-            else { abandoned += id; apply(RemoteReducer(cursor).abandoned(id)) }
+            else { abandoned[id] = 0; apply(RemoteReducer(cursor).abandoned(id)) }
         }
 
         suspend fun receipts() {
-            for (id in abandoned.toList()) {
-                val landed = runCatching { source.receipt(RemoteReceiptParams(agent, session, id)) }.getOrNull() ?: continue
-                if (landed.outcome != null) abandoned -= id
-                else if (cursor.submissions.values.all { it.terminal }) { abandoned -= id; runCatching { source.cancel(cancelParams) } }
+            // A later submission the source accepted is past any abandoned one.
+            if (cursor.submissions.values.any { !it.terminal && it.receipt != null }) abandoned.clear()
+            for ((id, checks) in abandoned.toList()) {
+                val landed = runCatching { source.receipt(RemoteReceiptParams(agent, session, id)) }.getOrNull()
+                if (landed == null) { if (checks + 1 >= ABANDONED_CHECKS) abandoned -= id else abandoned[id] = checks + 1; continue }
+                abandoned -= id
+                if (landed.outcome == null && cursor.submissions.values.all { it.terminal }) runCatching { source.cancel(cancelParams) }
             }
             for ((id, submission) in cursor.submissions) if (!submission.terminal) {
                 val receipt = source.receipt(RemoteReceiptParams(agent, session, id))
@@ -203,3 +208,6 @@ internal suspend fun openRemoteView(
         }
     } catch (e: Throwable) { source.close(); lane.close(); throw e }
 }
+
+private val ABANDON_RECEIPT_TIMEOUT = 5.seconds
+private const val ABANDONED_CHECKS = 20
