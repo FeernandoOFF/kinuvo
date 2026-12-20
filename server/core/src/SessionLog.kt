@@ -348,6 +348,12 @@ class SessionLog(
         return true
     }
 
+    /** Whether [sessionId]'s owner already has the decision on [requestId] in its log. */
+    suspend fun decided(sessionId: SessionId, requestId: String): Boolean {
+        val agentId = lock.withLock { owners[sessionId] } ?: return false
+        return store.entries(agentId, sessionId).any { it is SessionEntry.InteractionResolved && it.requestId == requestId }
+    }
+
     suspend fun publish(agentId: AgentId, sessionId: SessionId, update: AgentEvent) {
         lock.withLock { publishLocked(agentId, sessionId, update) }
         if (update is AgentEvent.InteractionResolved) onInteractionResolved(sessionId, update.id)

@@ -184,8 +184,10 @@ class AgentExecution internal constructor(
             val backoff = Backoff(DeliveryRetry())
             while (!runs.isShut && !runs.isDeleted(session)) {
                 if (backoff.failed(false)) runCatching { log.appendToOwner(session, SessionEntry.Notice("decision-unrecorded:${request?.id?.value}", "decision_unrecorded", "An approval was given, but it could not be recorded yet; retrying every few minutes.")) }
+                    .onFailure { logger.warn { "Session $session couldn't be told its decision is unrecorded: ${it.message}" } }
                 backoff.await()
-                try { return@launch record() } catch (e: CancellationException) { throw e } catch (_: Exception) {}
+                // A write that reached the log but failed after it isn't recorded twice.
+                try { if (request == null || !log.decided(session, request.id.value)) record(); return@launch } catch (e: CancellationException) { throw e } catch (_: Exception) {}
             }
         }
     }
@@ -265,6 +267,7 @@ private fun PendingInteraction.kind(answer: InteractionAnswer): DecisionKind? = 
     is InteractionAnswer.Harness -> {
         val chosen = (answer.answer as? JsonPrimitive)?.contentOrNull ?: (answer.answer as? JsonObject)?.let { (it["optionId"] as? JsonPrimitive)?.contentOrNull }
         if (this is PendingInteraction.HarnessApproval) DecisionKind.of(options.firstOrNull { it.id == chosen }?.kind)
+        else if (this !is PendingInteraction.Approval) null
         else when (chosen) {
             "allow_session" -> DecisionKind.AllowForSession
             "always_allow" -> DecisionKind.AllowAlways
