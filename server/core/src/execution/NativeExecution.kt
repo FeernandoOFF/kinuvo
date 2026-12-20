@@ -15,6 +15,7 @@ import kinuvo.harness.ToolReports
 import kinuvo.server.AgentRuntime
 import kinuvo.server.Runs
 import kinuvo.server.SubAgentWake
+import kinuvo.server.storage.SubmissionReceipt
 import kinuvo.server.storage.SubmissionConsumption
 import kinuvo.server.storage.SubmissionOutcome
 import kinuvo.protocol.approval.*
@@ -49,6 +50,7 @@ class NativeExecution(
     private val reported: suspend (sessionId: SessionId, text: String) -> Unit,
 ) : ExecutionDispatch {
     private val receipts = harness.submissionReceipts
+    private val path = SendPath(harness, runs)
     internal var takeRetryWakes: suspend (SessionId) -> List<SubAgentWake> = { emptyList() }
     /** Set as the Server shuts down, so no queued message starts a run that would only be cut short. */
     @Volatile private var closing = false
@@ -336,78 +338,85 @@ class NativeExecution(
     }
 
     context(_: Raise<AgentError>, _: Raise<SessionError>)
-    private suspend fun send(p: SendParams, requested: List<UiCatalog>?, onEvent: suspend (AgentEvent) -> Unit, runKind: Runs.Kind, unsteered: (suspend () -> Unit)?, steerAllowed: suspend () -> Boolean = { true }): SendResult? {
-        p.sessionId?.let { if (runs.isDeleted(it)) raise(SessionError.NotOfAgent(it, p.agentId)) }
-        // Outside the lock: the ended run's cleanup takes it.
-        if (p.delivery == SendDelivery.Turn && unsteered == null) p.sessionId?.let { runs.awaitEnded(it) }
-        // A Session this send creates is not reachable by anyone else yet, so it needs no lane.
-        suspend fun deliver(): SendResult? {
-            receipts.get(p)?.let { receipt ->
-                if (!receipts.matches(receipt, p)) raise(SessionError.Conflict("Submission identity reused with different content"))
-                val agent = agent(p.agentId)
-                if (harness.store.sessions(agent.id).none { it.id == p.sessionId }) raise(SessionError.NotOfAgent(requireNotNull(p.sessionId), agent.id))
-                val activation = if (ServerFeature.Skills in capabilities().features) harness.slashActivation(agent, p.text) else null
-                return receipts.result(receipt, p).copy(message = activation?.second ?: p.text, activation = activation?.first)
-            }
-            if (p.requireNoInterrupts && p.sessionId?.let { harness.interactions.open(it) } == true)
-                raise(SessionError.Conflict("Answer the open interrupts with resume"))
-            val submission = p.submissionId?.let { id ->
-                val session = p.sessionId
-                val used = session != null && ((inbox(session).queued(session) + inbox(session).claims(session)).any { it.message.id == id } ||
-                    harness.store.entries(p.agentId, session).any { it is SessionEntry.UserMessage && it.submissionId == id })
-                if (used) Uuid.random().toString() else id
-            }
-            val (pending, activation) = prepare(p, requested, onEvent, runKind, unsteered, RunId(submission ?: Uuid.random().toString()), submission)
-            val sessionId = pending.session
-            val agent = pending.agent
-            if (unsteered != null && (inbox(sessionId).paused(sessionId) || !inbox(sessionId).steerable(sessionId) || !runs.isActive(sessionId) || !steerAllowed())) return null
-            // A send after a Stop lifts its pause even when it queues, e.g. while the stopped run's cleanup still holds the Session.
-            suspend fun lift() { if (p.delivery != SendDelivery.Queue && unsteered == null) inbox(sessionId).resume(sessionId) }
-            var queued = p.delivery == SendDelivery.Queue ||
-                p.delivery == SendDelivery.QueueIfBusy && (runs.isActive(sessionId) || harness.interactions.open(sessionId)) ||
-                p.delivery == SendDelivery.Turn && harness.interactions.open(sessionId)
-            suspend fun enqueue() {
-                blocked(sessionId, false)
-                inbox(sessionId).enqueue(agent.id, sessionId, pending.queued(), commit = { write ->
-                    receipts.admit(harness.database, p, SendResult(sessionId, requireNotNull(pending.input.runId), pending.message.text, activation, queued = true), write)
-                })
-                publishQueue(agent.id, sessionId)
-                pump(sessionId)
-            }
-            val steering = p.delivery == SendDelivery.Steer && runs.isActive(sessionId)
-            when {
-                steering -> {
-                    check(inbox(sessionId).steerable(sessionId)) { "This run cannot take steering input" }
-                    require(activation == null) { "Skill commands cannot steer a running turn" }
-                    harness.log.updateDetails(agent.id, sessionId, settled = false)
-                    inbox(sessionId).steer(sessionId, pending)
-                }
-                queued -> { lift(); enqueue() }
-                else -> {
-                    val stops = runs.runner(sessionId).stops
-                    lift()
-                    blocked(sessionId, false)
-                    try { start(pending, stops = stops, commit = { write ->
-                        receipts.admit(harness.database, p, SendResult(sessionId, requireNotNull(pending.input.runId), pending.message.text, activation), write)
-                    }) }
-                    catch (e: Runs.Busy) {
-                        if (p.delivery != SendDelivery.QueueIfBusy) throw e
-                        queued = true
-                        enqueue()
-                    }
-                    catch (_: Runs.StopRaced) { raise(SessionError.Conflict("Stopped before the message was sent")) }
-                }
-            }
-            return SendResult(sessionId, requireNotNull(pending.input.runId), pending.message.text, activation, queued).also { result ->
-                if (steering) withContext(NonCancellable) { receipts.put(p, result) }
-            }
-        }
-        val session = p.sessionId
-        if (session == null) return deliver()
-        // A delete can land after the check above.
-        return try { runs.runner(session).exclusive { deliver() } } catch (_: Runs.Deleted) { raise(SessionError.NotOfAgent(session, p.agentId)) }
+    private suspend fun send(p: SendParams, requested: List<UiCatalog>?, onEvent: suspend (AgentEvent) -> Unit, runKind: Runs.Kind, unsteered: (suspend () -> Unit)?, steerAllowed: suspend () -> Boolean = { true }): SendResult? =
+        path.send(NativeSend(requested, onEvent, runKind, unsteered, steerAllowed), p, p) { result, write -> receipts.admit(harness.database, p, result, write) }
+
+    private class NativePrepared(val pending: Pending, override val activation: SessionEntry.Activation?) : Prepared {
+        override val session get() = pending.session
+        override val agent get() = pending.agent.id
+        override val runId get() = requireNotNull(pending.input.runId)
+        override val text get() = pending.message.text
     }
 
+    private inner class NativeSend(
+        val requested: List<UiCatalog>?, val onEvent: suspend (AgentEvent) -> Unit, val runKind: Runs.Kind,
+        val unsteered: (suspend () -> Unit)?, val steerAllowed: suspend () -> Boolean,
+    ) : SendPreparation<NativePrepared> {
+        override val steers get() = true
+
+        context(_: Raise<AgentError>, _: Raise<SessionError>)
+        override suspend fun before(p: SendParams) {
+            p.sessionId?.let { if (runs.isDeleted(it)) raise(SessionError.NotOfAgent(it, p.agentId)) }
+            // Outside the lock: the ended run's cleanup takes it.
+            if (p.delivery == SendDelivery.Turn && unsteered == null) p.sessionId?.let { runs.awaitEnded(it) }
+        }
+
+        // A Session this send creates is not reachable by anyone else yet, so it needs no lane.
+        context(_: Raise<AgentError>, _: Raise<SessionError>)
+        override suspend fun guarded(p: SendParams, block: suspend () -> SendResult?): SendResult? {
+            val session = p.sessionId ?: return block()
+            // A delete can land after the check in [before].
+            return try { runs.runner(session).exclusive { block() } } catch (_: Runs.Deleted) { raise(SessionError.NotOfAgent(session, p.agentId)) }
+        }
+
+        context(_: Raise<AgentError>, _: Raise<SessionError>)
+        override suspend fun replay(receipt: SubmissionReceipt, sent: SendParams): SendResult {
+            if (!receipts.matches(receipt, sent)) raise(SessionError.Conflict("Submission identity reused with different content"))
+            val agent = agent(sent.agentId)
+            if (harness.store.sessions(agent.id).none { it.id == sent.sessionId }) raise(SessionError.NotOfAgent(requireNotNull(sent.sessionId), agent.id))
+            val activation = if (ServerFeature.Skills in capabilities().features) harness.slashActivation(agent, sent.text) else null
+            return receipts.result(receipt, sent).copy(message = activation?.second ?: sent.text, activation = activation?.first)
+        }
+
+        override suspend fun used(p: SendParams, session: SessionId, submission: String) =
+            (inbox(session).queued(session) + inbox(session).claims(session)).any { it.message.id == submission } ||
+                harness.store.entries(p.agentId, session).any { it is SessionEntry.UserMessage && it.submissionId == submission }
+
+        context(_: Raise<AgentError>, _: Raise<SessionError>)
+        override suspend fun prepare(p: SendParams, fresh: suspend (SessionId?) -> String?): NativePrepared? {
+            val submission = fresh(p.sessionId)
+            val (pending, activation) = this@NativeExecution.prepare(p, requested, onEvent, runKind, unsteered, RunId(submission ?: Uuid.random().toString()), submission)
+            val sessionId = pending.session
+            if (unsteered != null && (inbox(sessionId).paused(sessionId) || !inbox(sessionId).steerable(sessionId) || !runs.isActive(sessionId) || !steerAllowed())) return null
+            return NativePrepared(pending, activation)
+        }
+
+        override fun lifts(p: SendParams) = p.delivery != SendDelivery.Queue && unsteered == null
+
+        override fun stops(prepared: NativePrepared) = runs.runner(prepared.session).stops
+
+        override fun unblock(session: SessionId) = blocked(session, false)
+
+        override fun queued(prepared: NativePrepared) = prepared.pending.queued()
+
+        override fun pump(session: SessionId) = this@NativeExecution.pump(session)
+
+        context(_: Raise<AgentError>, _: Raise<SessionError>)
+        override suspend fun steer(prepared: NativePrepared) {
+            check(inbox(prepared.session).steerable(prepared.session)) { "This run cannot take steering input" }
+            require(prepared.activation == null) { "Skill commands cannot steer a running turn" }
+            harness.log.updateDetails(prepared.agent, prepared.session, settled = false)
+            inbox(prepared.session).steer(prepared.session, prepared.pending)
+        }
+
+        context(_: Raise<AgentError>, _: Raise<SessionError>)
+        override suspend fun start(prepared: NativePrepared, stops: Long?, admit: SendAdmit): SendResult {
+            val result = SendResult(prepared.session, prepared.runId, prepared.text, prepared.activation)
+            try { this@NativeExecution.start(prepared.pending, stops = stops, commit = { write -> admit(result, write) }) }
+            catch (_: Runs.StopRaced) { raise(SessionError.Conflict("Stopped before the message was sent")) }
+            return result
+        }
+    }
 
     /** Checks and stages what [p] sends, as the run it would start under [id]. */
     context(_: Raise<AgentError>, _: Raise<SessionError>)

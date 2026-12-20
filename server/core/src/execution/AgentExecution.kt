@@ -207,16 +207,7 @@ class AgentExecution internal constructor(
         if (session != null && action != null && workflowSurface(params.agentId, session, action))
             return SendResult(session, RunId(Uuid.random().toString()), params.text)
         if (!isExternal) return native.send(params, catalogs, kind, onEvent)
-        return management.withLock {
-            receipts.get(sent)?.let { receipt ->
-                require(bindings.isBound(requireNotNull(session)) && bindings.sessionAgent(session) == params.agentId) { "Session does not belong to this Agent" }
-                if (!receipts.matches(receipt, sent)) raise(SessionError.Conflict("Submission identity reused with different content"))
-                return@withLock receipts.result(receipt, sent)
-            }
-            if (params.requireNoInterrupts && session != null && harness.interactions.open(session))
-                raise(SessionError.Conflict("Answer the open interrupts with resume"))
-            external.send(params, kind) { result, write -> receipts.admit(harness.database, sent, result, write) }
-        }
+        return external.send(sent, params, kind, { block -> management.withLock { block() } }) { result, write -> receipts.admit(harness.database, sent, result, write) }
     }
 
     suspend fun cancelQueued(params: CancelQueuedParams) {
