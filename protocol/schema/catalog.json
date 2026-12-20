@@ -8929,6 +8929,17 @@
             }
           },
           "optional": true
+        },
+        {
+          "name": "kind",
+          "shape": {
+            "type": "nullable",
+            "of": {
+              "type": "ref",
+              "name": "kinuvo.protocol.session.DecisionKind"
+            }
+          },
+          "optional": true
         }
       ]
     },
@@ -19103,6 +19114,16 @@
           },
           "optional": true
         }
+      ]
+    },
+    "kinuvo.protocol.session.DecisionKind": {
+      "type": "enum",
+      "values": [
+        "allow_once",
+        "allow_session",
+        "allow_always",
+        "reject_once",
+        "reject_always"
       ]
     },
     "kinuvo.protocol.session.HistoryParams": {

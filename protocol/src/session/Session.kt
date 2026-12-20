@@ -180,9 +180,12 @@ sealed interface SessionEntry {
     @Serializable @SerialName("run_ended")
     data class RunEnded(val runId: String, val outcome: RunEndOutcome, val usage: RunUsage? = null, val nativeRef: String? = null, override val writtenAt: Long? = null) : SessionEntry
 
-    /** An Approval or question was answered: [authority] says who decided, Kinuvo's policy or the harness's own prompt. */
+    /**
+     * An Approval or question was answered: [authority] says who decided, Kinuvo's policy or the harness's own prompt. [decision] is the harness's
+     * own word for it, e.g. an ACP option id; [kind] is the same choice for every harness, absent for a question and in older logs.
+     */
     @Serializable @SerialName("interaction_resolved")
-    data class InteractionResolved(val requestId: String, val summary: String, val decision: String, val answeredBy: String? = null, val authority: InteractionAuthority = InteractionAuthority.Kinuvo, val toolCallId: String? = null, override val writtenAt: Long? = null) : SessionEntry
+    data class InteractionResolved(val requestId: String, val summary: String, val decision: String, val answeredBy: String? = null, val authority: InteractionAuthority = InteractionAuthority.Kinuvo, val toolCallId: String? = null, override val writtenAt: Long? = null, val kind: DecisionKind? = null) : SessionEntry
 
     /** Stands where entries were dropped, so positions never repeat. */
     @Serializable @SerialName("discarded")
@@ -351,3 +354,24 @@ val SessionEntryModule = SerializersModule {
 }
 
 @Serializable data class MessageInput(val name: String, val text: String)
+
+/** What an Approval's decision came to, the same for every harness. */
+@Serializable
+enum class DecisionKind {
+    @SerialName("allow_once") AllowOnce,
+    @SerialName("allow_session") AllowForSession,
+    @SerialName("allow_always") AllowAlways,
+    @SerialName("reject_once") RejectOnce,
+    @SerialName("reject_always") RejectAlways;
+
+    companion object {
+        /** The kind an external harness's option names, or null for one it makes up. */
+        fun of(option: String?) = when (option) {
+            "allow_once" -> AllowOnce
+            "allow_always" -> AllowAlways
+            "reject_once" -> RejectOnce
+            "reject_always" -> RejectAlways
+            else -> null
+        }
+    }
+}

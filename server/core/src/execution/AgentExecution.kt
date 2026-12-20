@@ -169,7 +169,25 @@ class AgentExecution internal constructor(
         // The answer is claimed, so nothing else can settle the waiting tool: log the decision before it resumes.
         if (request != null && harness.toolWaiting(request, answer.answer))
             return withContext(NonCancellable) { record(); harness.respondToTool(request, answer.answer) }
-        return withContext(NonCancellable) { forSession(answer.sessionId).answer(answer).also { if (it) record() } }
+        return withContext(NonCancellable) { forSession(answer.sessionId).answer(answer).also { if (it) recordAccepted(answer.sessionId, request, ::record) } }
+    }
+
+    /**
+     * Logs a decision its harness already accepted. A write that fails isn't asked again: it is retried on the delivery backoff, and the Session
+     * is told once the retries slow down.
+     */
+    private suspend fun recordAccepted(session: SessionId, request: PendingInteraction?, record: suspend () -> Unit) {
+        try { return record() }
+        catch (e: CancellationException) { throw e }
+        catch (e: Exception) { logger.warn { "Decision of Session $session could not be recorded; retrying: ${e.message}" } }
+        runs.scope.launch {
+            val backoff = Backoff(DeliveryRetry())
+            while (!runs.isShut && !runs.isDeleted(session)) {
+                if (backoff.failed(false)) runCatching { log.appendToOwner(session, SessionEntry.Notice("decision-unrecorded:${request?.id?.value}", "decision_unrecorded", "An approval was given, but it could not be recorded yet; retrying every few minutes.")) }
+                backoff.await()
+                try { return@launch record() } catch (e: CancellationException) { throw e } catch (_: Exception) {}
+            }
+        }
     }
 
     override suspend fun send(params: SendParams): SendResult = throwing<ServerError, _> { send(params, null) }
@@ -234,7 +252,28 @@ internal fun PendingInteraction.resolution(answer: RespondParams) = SessionEntry
         is PendingInteraction.Connect -> toolCallId.value
         else -> null
     },
+    kind = kind(answer.answer),
 )
+
+private fun PendingInteraction.kind(answer: InteractionAnswer): DecisionKind? = when (answer) {
+    is InteractionAnswer.Approval -> when (answer.decision) {
+        ApprovalDecision.AllowOnce -> DecisionKind.AllowOnce
+        ApprovalDecision.AllowForSession -> DecisionKind.AllowForSession
+        ApprovalDecision.AlwaysAllow -> DecisionKind.AllowAlways
+        is ApprovalDecision.Deny -> DecisionKind.RejectOnce
+    }
+    is InteractionAnswer.Harness -> {
+        val chosen = (answer.answer as? JsonPrimitive)?.contentOrNull ?: (answer.answer as? JsonObject)?.let { (it["optionId"] as? JsonPrimitive)?.contentOrNull }
+        if (this is PendingInteraction.HarnessApproval) DecisionKind.of(options.firstOrNull { it.id == chosen }?.kind)
+        else when (chosen) {
+            "allow_session" -> DecisionKind.AllowForSession
+            "always_allow" -> DecisionKind.AllowAlways
+            "deny" -> DecisionKind.RejectOnce
+            else -> DecisionKind.of(chosen)
+        }
+    }
+    else -> null
+}
 
 private fun PendingInteraction.summary(): String = when (this) {
     is PendingInteraction.Approval -> reason ?: toolCallName

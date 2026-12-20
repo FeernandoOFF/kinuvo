@@ -6048,6 +6048,16 @@
               "type": "null"
             }
           ]
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/kinuvo.protocol.session.DecisionKind"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -14180,6 +14190,16 @@
         "agentId",
         "sessionId",
         "settings"
+      ]
+    },
+    "kinuvo.protocol.session.DecisionKind": {
+      "type": "string",
+      "enum": [
+        "allow_once",
+        "allow_session",
+        "allow_always",
+        "reject_once",
+        "reject_always"
       ]
     },
     "kinuvo.protocol.session.HistoryParams": {
