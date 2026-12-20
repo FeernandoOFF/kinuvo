@@ -151,7 +151,6 @@ class FakeExternalSession internal constructor(
         running.set(true)
         job = binding.scope.launch {
             try {
-                output(AgentEvent.RunStarted(runId))
                 events.emit(HarnessEvent.TurnStarted(runId))
                 turn(input.text)
                 finish("end_turn", RunEndOutcome.Completed)
@@ -177,6 +176,8 @@ class FakeExternalSession internal constructor(
 
     /** Drops the harness connection mid-turn. */
     suspend fun disconnect() {
+        // A lost turn owes no terminal: Lost ends it.
+        running.set(false)
         try { broker.lost() } finally { if (lost.compareAndSet(false, true)) events.emit(HarnessEvent.Lost("Fake harness connection lost")) }
     }
 
