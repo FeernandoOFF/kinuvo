@@ -585,7 +585,11 @@ internal class SessionRunner(val sessionId: SessionId, private val runs: Runs) {
                 val entries = listOf(started) + (spec.external?.logged ?: input.admission())
                 if (spec.external != null) spec.external.admit { commit -> runs.log.appendCommitted(agent.id, sessionId, entries, commit) }
                 else runs.log.appendCommitted(agent.id, sessionId, entries, spec.commit)
-                if (spec.external != null) runs.log.publish(agent.id, sessionId, AgentEvent.ExecutionPhaseChanged(ExecutionPhase.Running))
+                if (spec.external != null) {
+                    // The harness's own start isn't passed on, so clients learn of the run here, as for a built-in one.
+                    runs.log.publish(agent.id, sessionId, AgentEvent.RunStarted(runId))
+                    runs.log.publish(agent.id, sessionId, AgentEvent.ExecutionPhaseChanged(ExecutionPhase.Running))
+                }
                 true
             }
             val installed = CompletableDeferred<Unit>()
