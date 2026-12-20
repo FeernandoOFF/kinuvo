@@ -43,7 +43,7 @@ class Runs(
     internal val harnessIdle: Duration = 10.minutes,
     /** The Session's atomic Remote checkpoint for [Agent]'s harness, when the host has one. */
     internal val remote: (Agent, SessionId) -> RemotePort? = { _, _ -> null },
-    /** How long a stopped or replaced external run waits for its harness to report an end before it is cut off. */
+    /** How long each step of draining a stopped or replaced external run waits for its harness (cancel, its reported end, a second cancel). A harness that reports nothing holds the Session for up to three times this. */
     internal val drainTimeout: Duration = 10.seconds,
     /** How long deleting a Session waits for its Stop before discarding the connection anyway. */
     internal val deleteStopTimeout: Duration = 1.seconds,
