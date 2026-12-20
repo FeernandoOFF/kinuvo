@@ -3,6 +3,10 @@ package kinuvo.testing.server
 import kinuvo.protocol.approval.InteractionId
 import kinuvo.harness.ExecutionAcceptance
 import kinuvo.harness.ExecutionBroker
+import kinuvo.harness.HarnessEvent
+import kinuvo.harness.HarnessSink
+import kinuvo.harness.SessionBinding
+import kinuvo.harness.SteeringSource
 import kinuvo.harness.HarnessGates
 import kinuvo.harness.HarnessGate
 import kinuvo.harness.HarnessToolCategory
@@ -11,6 +15,7 @@ import kinuvo.harness.ExecutionInput
 import kinuvo.harness.ExecutionSession
 import kinuvo.harness.ExecutionState
 import kinuvo.protocol.session.AgentEvent
+import kinuvo.protocol.session.RunEndOutcome
 import kinuvo.protocol.execution.AgentRegistration
 import kinuvo.protocol.execution.ExecutionCapabilities
 import kinuvo.protocol.execution.ExecutionConnection
@@ -32,6 +37,7 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -67,12 +73,17 @@ class FakeHarness(
 
     override suspend fun open(
         config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope,
-    ): ExecutionSession {
+    ): ExecutionSession = open(state, broker, scope, null)
+
+    override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession =
+        open(binding.state, binding.broker, binding.scope, binding.events)
+
+    private suspend fun open(state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope, events: HarnessSink?): ExecutionSession {
         val previous = state.snapshot().externalSessionId
         opened += previous
         openGates.poll()?.await()
         check(failingOpens.getAndUpdate { maxOf(0, it - 1) } == 0) { "Fake harness failed to open" }
-        return FakeExternalSession(capabilities, state, broker, scope, turn, refusedOptions, previous).also {
+        return FakeExternalSession(capabilities, state, broker, scope, events, turn, refusedOptions, previous).also {
             state.reference("fake-${sessions.size + 1}")
             sessions += it
         }
@@ -91,18 +102,24 @@ internal class FakeHarnesses(harnesses: List<FakeHarness>) : ExecutionFactory {
         config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope,
     ) = harness(config).open(config, registration, state, broker, scope)
 
+    override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding) =
+        harness(config).open(config, registration, binding)
+
     private fun harness(config: HarnessConnection) = requireNotNull(byId[config.id]) { "No fake harness ${config.id}" }
 }
 
 /**
- * One Session on a [FakeHarness]. Its turn writes through the same ordered sink an ACP adapter does: [say] commits an
- * assistant message, [ask] leaves a request pending until a client answers it, and the turn ends when the script returns.
+ * One Session on a [FakeHarness]. Its turn reports like a ported adapter: output goes to the Session sink and the binding's events,
+ * [say] commits an assistant message, [ask] leaves a request pending until a client answers it, and the turn ends with one terminal
+ * when the script returns.
  */
 class FakeExternalSession internal constructor(
     override val capabilities: ExecutionCapabilities,
     private val state: ExecutionState,
     private val broker: ExecutionBroker,
     private val scope: CoroutineScope,
+    /** Where a ported session reports; null for the legacy session, which only publishes to the Session sink. */
+    private val events: HarnessSink?,
     private val turn: suspend FakeExternalSession.(String) -> Unit,
     private val refusedOptions: Set<String> = emptySet(),
     /** The native reference this session resumed; null when it started fresh. */
@@ -113,7 +130,8 @@ class FakeExternalSession internal constructor(
     private val messages = AtomicInteger()
     private val requests = AtomicInteger()
     private var job: Job? = null
-    @Volatile private var running = false
+    private val running = AtomicBoolean()
+    private val lost = AtomicBoolean()
 
     val prompts = CopyOnWriteArrayList<ExecutionInput>()
     /** Options set live, as (option, value). */
@@ -129,15 +147,23 @@ class FakeExternalSession internal constructor(
     @Volatile private var runId = RunId("${state.generation}:0")
 
     override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance {
+        check(events == null) { "Legacy prompt" }
+        return start(input)
+    }
+
+    override suspend fun submit(input: ExecutionInput, steering: SteeringSource) = if (events == null) super.submit(input, steering) else start(input)
+
+    private suspend fun start(input: ExecutionInput): ExecutionAcceptance {
         prompts += input
         val number = turns.incrementAndGet()
         runId = input.runId ?: RunId("${state.generation}:$number")
-        running = true
+        running.set(true)
         job = scope.launch {
             try {
-                sink.publish(AgentEvent.RunStarted(runId))
+                output(AgentEvent.RunStarted(runId))
+                events?.emit(HarnessEvent.TurnStarted(runId))
                 turn(input.text)
-                finish("end_turn")
+                finish("end_turn", RunEndOutcome.Completed)
             } catch (_: IllegalStateException) { /* The execution was lost or replaced mid-turn. */ }
         }
         return ExecutionAcceptance("accepted-$number")
@@ -145,7 +171,7 @@ class FakeExternalSession internal constructor(
 
     override suspend fun cancel() {
         job?.cancelAndJoin()
-        if (running) finish("cancelled", cancelled = true)
+        finish("cancelled", RunEndOutcome.Cancelled)
     }
 
     override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
@@ -153,12 +179,15 @@ class FakeExternalSession internal constructor(
     /** Commits an assistant message to the Session's transcript. */
     suspend fun say(text: String) {
         val entry = SessionEntry.AssistantMessage(text, "${state.generation}:${turns.get()}:${messages.incrementAndGet()}")
-        sink.publish(AgentEvent.ExecutionEntryChanged(entry))
+        output(AgentEvent.ExecutionEntryChanged(entry))
         sink.commit(listOf(entry))
+        events?.emit(HarnessEvent.Commit(runId, listOf(entry)))
     }
 
     /** Drops the harness connection mid-turn. */
-    suspend fun disconnect() = broker.lost()
+    suspend fun disconnect() {
+        try { broker.lost() } finally { if (lost.compareAndSet(false, true)) events?.emit(HarnessEvent.Lost("Fake harness connection lost")) }
+    }
 
     /** Same as [say]; reads as the turn's last word. */
     suspend fun reply(text: String) = say(text)
@@ -183,9 +212,15 @@ class FakeExternalSession internal constructor(
         return ask(PendingInteraction.HarnessApproval(InteractionId(id), title, description, options))
     }
 
-    private suspend fun finish(reason: String, cancelled: Boolean = false) {
-        running = false
-        sink.publish(AgentEvent.RunFinished(runId, cancelled))
+    private suspend fun output(event: AgentEvent) {
+        sink.publish(event)
+        events?.emit(HarnessEvent.Output(runId, event))
+    }
+
+    private suspend fun finish(reason: String, outcome: RunEndOutcome) {
+        if (!running.compareAndSet(true, false)) return
+        if (events == null) sink.publish(AgentEvent.RunFinished(runId, outcome == RunEndOutcome.Cancelled))
+        else events.emit(HarnessEvent.TurnTerminal(runId, outcome))
         state.update(ExecutionPhase.Idle, reason)
     }
 }
