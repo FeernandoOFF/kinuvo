@@ -18,9 +18,11 @@ import kinuvo.server.execution.SessionRunner
 import kinuvo.sources.IdSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -163,7 +165,7 @@ class Runs(
     suspend fun shutdown() {
         val remote = runners.block { all -> shut = true; all.filterValues { it.isRemote }.keys.toSet() }
         stopAll(except = remote)
-        remote.forEach { runnerOrNull(it)?.discard() }
+        coroutineScope { remote.forEach { launch { runnerOrNull(it)?.discard() } } }
         runners.block { all -> all.values.mapNotNull(SessionRunner::retire) }.joinAll()
     }
 
