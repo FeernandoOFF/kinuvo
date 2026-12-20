@@ -85,6 +85,8 @@ class ServerRuntime(
     private val assembly = ServerAssembly(harness, auth, name, scope, hub, executionRegistry, executionFactory, nativeFactory, executionStorage, inboxJournal, remoteLinks, remoteHarness, prepareAttachment)
     private val seq = AtomicLong(0)
     private val runs = assembly.runs
+    /** Told of every run, built-in or external; a host or test may register its own. */
+    val runObservers get() = assembly.runObservers
     private val external = assembly.external
     private val services = assembly.services
     suspend fun persistExecutionAttachment(state: ExecutionState, data: AttachmentData): Attachment = assembly.persistExecutionAttachment(state, data)

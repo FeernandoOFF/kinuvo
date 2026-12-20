@@ -74,7 +74,7 @@ internal class ServerAssembly(
     }
     private val executionManagement = Mutex()
     /** Told of every run, built-in or external, in the order registered at the end of assembly. */
-    private val runObservers = RunObservers()
+    val runObservers = RunObservers()
     val external = ExecutionBindings(executions, installedFactory, harness.log, executionStorage, readinessChanged = { catalogChanged() },
         toolCatalog = harness.composer::externalTools, policyCeiling = harness.composer::policyCeiling, policyAdmission = harness.composer::admitHarness)
     suspend fun persistExecutionAttachment(state: ExecutionState, data: AttachmentData): Attachment {

@@ -16,7 +16,7 @@ private val logger = KotlinLogging.logger("kinuvo.server")
 interface RunObserver {
     /** Before the run is set up; throwing cancels it and skips the observers after this one. */
     suspend fun started(agent: AgentId, session: SessionId, kind: Runs.Kind) {}
-    /** A built-in run was stopped, before [ended]. A failure is logged and doesn't reach other observers or the run. */
+    /** A run was stopped, built-in or external, before [ended]. A failure is logged and doesn't reach other observers or the run. */
     suspend fun cancelled(session: SessionId) {}
     /** The run ended. A failure is logged and doesn't reach other observers or the run. */
     suspend fun ended(agent: AgentId, session: SessionId, cancelled: Boolean, error: String?) {}
