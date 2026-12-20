@@ -167,22 +167,19 @@ val LiveCallRpcTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         it.save(HarnessConnection("c", "ACP", ExecutionConnection.Acp(listOf("mock"))))
                         it.register(AgentRegistration(AgentId("external"), "Agent", "c", cwd = "/tmp"))
                     }
-                    val factory = object : ExecutionFactory {
+                    val factory = object : PortedFactory() {
                         override fun gates(config: HarnessConnection, mode: String?) = HarnessGates(HarnessToolCategory.entries.associateWith { HarnessGate.Disabled })
-                        override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession = object : ExecutionSession {
-                            override val capabilities = ExecutionCapabilities()
-                            override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance {
+                        override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession = object : PortedSession() {
+                            override suspend fun submit(input: ExecutionInput, steering: SteeringSource): ExecutionAcceptance {
                                 assertTrue(input.text.startsWith(liveVoiceInstructions))
                                 assertTrue(input.text.endsWith("\n\ntask"))
-                                scope.launch {
+                                binding.scope.launch {
                                     delay(200)
-                                    state.boundSink().commit(listOf(SessionEntry.AssistantMessage("external reply", "reply")))
-                                    state.boundSink().publish(AgentEvent.RunFinished(requireNotNull(input.runId)))
+                                    binding.state.boundSink().commit(listOf(SessionEntry.AssistantMessage("external reply", "reply")))
+                                    binding.events.emit(HarnessEvent.TurnTerminal(requireNotNull(input.runId), RunEndOutcome.Completed))
                                 }
                                 return ExecutionAcceptance("accepted")
                             }
-                            override suspend fun cancel() {}
-                            override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
                         }
                     }
                     val calls = FakeCalls()
@@ -247,21 +244,19 @@ val LiveCallRpcTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     }
                     val cancelled = CompletableDeferred<Boolean>()
                     val prompted = CompletableDeferred<Unit>()
-                    val factory = object : ExecutionFactory {
+                    val factory = object : PortedFactory() {
                         override fun gates(config: HarnessConnection, mode: String?) = HarnessGates(HarnessToolCategory.entries.associateWith { HarnessGate.Disabled })
-                        override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession = object : ExecutionSession {
-                            override val capabilities = ExecutionCapabilities()
-                            override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance {
+                        override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession = object : PortedSession() {
+                            override suspend fun submit(input: ExecutionInput, steering: SteeringSource): ExecutionAcceptance {
                                 prompted.complete(Unit)
-                                scope.launch {
+                                binding.scope.launch {
                                     delay(300)
-                                    state.boundSink().commit(listOf(SessionEntry.AssistantMessage("the long result", "reply")))
-                                    state.boundSink().publish(AgentEvent.RunFinished(requireNotNull(input.runId)))
+                                    binding.state.boundSink().commit(listOf(SessionEntry.AssistantMessage("the long result", "reply")))
+                                    binding.events.emit(HarnessEvent.TurnTerminal(requireNotNull(input.runId), RunEndOutcome.Completed))
                                 }
                                 return ExecutionAcceptance("accepted")
                             }
                             override suspend fun cancel() { cancelled.complete(true) }
-                            override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
                         }
                     }
                     val calls = FakeCalls()

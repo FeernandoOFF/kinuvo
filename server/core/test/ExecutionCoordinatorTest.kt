@@ -61,20 +61,18 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
             try {
                 val log = SessionLog(TestHome(fixedSources()).store, clock = testClock)
-                val factory = object : ExecutionFactory {
+                val factory = object : PortedFactory() {
                     override fun gates(config: HarnessConnection, mode: String?) = HarnessGates(HarnessToolCategory.entries.associateWith { HarnessGate.Disabled })
-                    override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession {
-                        state.reference("native-1")
-                        return object : ExecutionSession {
+                    override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession {
+                        binding.state.reference("native-1")
+                        return object : PortedSession() {
                             override val capabilities = ExecutionCapabilities(cancel = true)
-                            override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance {
+                            override suspend fun submit(input: ExecutionInput, steering: SteeringSource): ExecutionAcceptance {
                                 if (endsItself) scope.launch {
-                                    state.boundSink().publish(AgentEvent.RunFinished(requireNotNull(input.runId)))
+                                    binding.events.emit(HarnessEvent.TurnTerminal(requireNotNull(input.runId), RunEndOutcome.Completed))
                                 }
                                 return ExecutionAcceptance()
                             }
-                            override suspend fun cancel() {}
-                            override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
                         }
                     }
                 }
@@ -90,22 +88,20 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
             } finally { scope.cancel() }
         }
 
-        fun finishingFactory(prompts: MutableList<String> = mutableListOf()) = object : ExecutionFactory {
+        fun finishingFactory(prompts: MutableList<String> = mutableListOf()) = object : PortedFactory() {
 
             override fun gates(config: HarnessConnection, mode: String?) = HarnessGates(HarnessToolCategory.entries.associateWith { HarnessGate.Disabled })
-            override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession {
-                state.reference("native-1")
-                return object : ExecutionSession {
+            override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession {
+                binding.state.reference("native-1")
+                return object : PortedSession() {
                     override val capabilities = ExecutionCapabilities(cancel = true)
-                    override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance {
+                    override suspend fun submit(input: ExecutionInput, steering: SteeringSource): ExecutionAcceptance {
                         prompts += input.text
-                        scope.launch {
-                            state.boundSink().publish(AgentEvent.RunFinished(requireNotNull(input.runId)))
+                        binding.scope.launch {
+                            binding.events.emit(HarnessEvent.TurnTerminal(requireNotNull(input.runId), RunEndOutcome.Completed))
                         }
                         return ExecutionAcceptance()
                     }
-                    override suspend fun cancel() {}
-                    override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
                 }
             }
         }
@@ -256,11 +252,11 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                     val recovery = newRecovery()
                     val agent = AgentId("a")
                     val parent = log.createSession(AgentId("parent"), "")
-                    val factory = object : ExecutionFactory {
+                    val factory = object : PortedFactory() {
                         override fun gates(config: HarnessConnection, mode: String?) = HarnessGates(HarnessToolCategory.entries.associateWith { HarnessGate.Disabled })
-                        override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession {
-                            assertEquals(state.sessionId, recovery.load().single().sessionId)
-                            state.reference("allocated")
+                        override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession {
+                            assertEquals(binding.state.sessionId, recovery.load().single().sessionId)
+                            binding.state.reference("allocated")
                             error("Open failed")
                         }
                     }
@@ -293,16 +289,14 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                     val parent = log.createSession(AgentId("parent"), "")
                     var opened: SessionId? = null
                     var closed = false
-                    val factory = object : ExecutionFactory {
+                    val factory = object : PortedFactory() {
                         override fun gates(config: HarnessConnection, mode: String?) = HarnessGates(HarnessToolCategory.entries.associateWith { HarnessGate.Disabled })
-                        override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession {
-                            opened = state.sessionId
-                            return object : ExecutionSession {
+                        override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession {
+                            opened = binding.state.sessionId
+                            return object : PortedSession() {
                                 override val capabilities = ExecutionCapabilities(cancel = true)
-                                override suspend fun prompt(input: ExecutionInput) = ExecutionAcceptance()
-                                override suspend fun cancel() {}
+                                override suspend fun submit(input: ExecutionInput, steering: SteeringSource) = ExecutionAcceptance()
                                 override suspend fun close() { closed = true }
-                                override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
                             }
                         }
                     }
@@ -328,17 +322,16 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                     val started = CompletableDeferred<Unit>()
                     val continueSend = CompletableDeferred<Unit>()
                     val prompts = mutableListOf<String>()
-                    val factory = object : ExecutionFactory {
+                    val factory = object : PortedFactory() {
                         override fun gates(config: HarnessConnection, mode: String?) = HarnessGates(HarnessToolCategory.entries.associateWith { HarnessGate.Disabled })
-                        override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope) =
-                            object : ExecutionSession {
+                        override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding) =
+                            object : PortedSession() {
                                 override val capabilities = ExecutionCapabilities(cancel = true)
-                                override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance {
+                                override suspend fun submit(input: ExecutionInput, steering: SteeringSource): ExecutionAcceptance {
                                     prompts += input.text
                                     return ExecutionAcceptance()
                                 }
                                 override suspend fun cancel() { error("No prompt was submitted") }
-                                override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
                             }
                     }
                     val recovery = newRecovery()
@@ -378,20 +371,19 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                     val prompts = mutableListOf<String>()
                     val runIds = mutableListOf<RunId>()
                     var cancellations = 0
-                    lateinit var state: ExecutionState
-                    val factory = object : ExecutionFactory {
+                    lateinit var captured: SessionBinding
+                    val factory = object : PortedFactory() {
                         override fun gates(config: HarnessConnection, mode: String?) = HarnessGates(HarnessToolCategory.entries.associateWith { HarnessGate.Disabled })
-                        override suspend fun open(config: HarnessConnection, registration: AgentRegistration, execution: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession {
-                            state = execution
-                            return object : ExecutionSession {
+                        override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession {
+                            captured = binding
+                            return object : PortedSession() {
                                 override val capabilities = ExecutionCapabilities(cancel = true)
-                                override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance {
+                                override suspend fun submit(input: ExecutionInput, steering: SteeringSource): ExecutionAcceptance {
                                     prompts += input.text
                                     runIds += requireNotNull(input.runId)
                                     return ExecutionAcceptance()
                                 }
                                 override suspend fun cancel() { cancellations++ }
-                                override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
                             }
                         }
                     }
@@ -406,12 +398,12 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                     runCurrent()
                     assertFalse(next.isCompleted)
                     assertEquals(listOf("first"), prompts)
-                    state.boundSink().publish(AgentEvent.RunFinished(runIds.last(), cancelled = true))
+                    captured.events.emit(HarnessEvent.TurnTerminal(runIds.last(), RunEndOutcome.Cancelled))
                     next.await()
                     assertEquals(listOf("first", "next"), prompts)
                     assertEquals(1, cancellations)
                     assertTrue(coordinator.isActive(id))
-                    state.boundSink().publish(AgentEvent.RunFinished(runIds.last()))
+                    captured.events.emit(HarnessEvent.TurnTerminal(runIds.last(), RunEndOutcome.Completed))
                     coordinator.join(id)
                 }
             }
@@ -424,17 +416,15 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                     val log = SessionLog(TestHome(fixedSources()).store, clock = testClock)
                     val recovery = newRecovery()
                     var prompts = 0
-                    lateinit var state: ExecutionState
-                    val factory = object : ExecutionFactory {
+                    lateinit var captured: SessionBinding
+                    val factory = object : PortedFactory() {
                         override fun gates(config: HarnessConnection, mode: String?) = HarnessGates(HarnessToolCategory.entries.associateWith { HarnessGate.Disabled })
-                        override suspend fun open(config: HarnessConnection, registration: AgentRegistration, execution: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession {
-                            state = execution
-                            state.reference("source")
-                            return object : ExecutionSession {
+                        override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession {
+                            captured = binding
+                            binding.state.reference("source")
+                            return object : PortedSession() {
                                 override val capabilities = ExecutionCapabilities(cancel = true)
-                                override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance { prompts++; return ExecutionAcceptance("accepted") }
-                                override suspend fun cancel() {}
-                                override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
+                                override suspend fun submit(input: ExecutionInput, steering: SteeringSource): ExecutionAcceptance { prompts++; return ExecutionAcceptance("accepted") }
                             }
                         }
                     }
@@ -451,10 +441,10 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                     coordinator.send(SendParams(AgentId("a"), id, "hello", submissionId = "submission"))
                     assertEquals(1, prompts)
                     assertEquals("accepted", recovery.load().single().submissions["submission"])
-                    val sink = state.boundSink()
+                    val sink = captured.state.boundSink()
                     sink.publish(AgentEvent.ExecutionEntryChanged(SessionEntry.AssistantMessage("reply", "reply")))
                     sink.commit(listOf(SessionEntry.AssistantMessage("reply", "reply")))
-                    sink.publish(AgentEvent.RunFinished(RunId("run")))
+                    captured.events.emit(HarnessEvent.TurnTerminal(RunId("run"), RunEndOutcome.Completed))
                     sink.publish(AgentEvent.ExecutionPhaseChanged(ExecutionPhase.Idle))
                     assertEquals("reply", log.entries(AgentId("a"), id).filterIsInstance<SessionEntry.AssistantMessage>().single().text)
                     assertTrue(recovery.load().single().checkpoint.isEmpty())
@@ -503,13 +493,10 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                     }
                     val log = SessionLog(store, clock = testClock)
                     val storage = newRecovery()
-                    val factory = object : ExecutionFactory {
+                    val factory = object : PortedFactory() {
                         override fun gates(config: HarnessConnection, mode: String?) = HarnessGates(HarnessToolCategory.entries.associateWith { HarnessGate.Disabled })
-                        override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope) = object : ExecutionSession {
-                            override val capabilities = ExecutionCapabilities()
-                            override suspend fun prompt(input: ExecutionInput) = ExecutionAcceptance()
-                            override suspend fun cancel() {}
-                            override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
+                        override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding) = object : PortedSession() {
+                            override suspend fun submit(input: ExecutionInput, steering: SteeringSource) = ExecutionAcceptance()
                         }
                     }
                     val agent = AgentId("a")
@@ -568,19 +555,18 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                     val oldFailure = CompletableDeferred<Unit>()
                     var cancellations = 0
                     var promptStarted = false
-                    val factory = object : ExecutionFactory {
+                    val factory = object : PortedFactory() {
                         override fun gates(config: HarnessConnection, mode: String?) = HarnessGates(HarnessToolCategory.entries.associateWith { HarnessGate.Disabled })
-                        override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession {
-                            states += state
-                            state.reference("source")
-                            return object : ExecutionSession {
+                        override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession {
+                            states += binding.state
+                            binding.state.reference("source")
+                            return object : PortedSession() {
                                 override val capabilities = ExecutionCapabilities(resume = true, cancel = true)
-                                override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance {
+                                override suspend fun submit(input: ExecutionInput, steering: SteeringSource): ExecutionAcceptance {
                                     promptStarted = true
                                     oldFailure.await(); error("Late old prompt failure")
                                 }
                                 override suspend fun cancel() { assertTrue(promptStarted); cancellations++ }
-                                override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
                             }
                         }
                     }
@@ -610,17 +596,14 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                     val agent = AgentId("a")
                     val log = SessionLog(TestHome(fixedSources()).store, clock = testClock)
                     val failPrompt = CompletableDeferred<Unit>()
-                    val factory = object : ExecutionFactory {
+                    val factory = object : PortedFactory() {
                         override fun gates(config: HarnessConnection, mode: String?) = HarnessGates(HarnessToolCategory.entries.associateWith { HarnessGate.Disabled })
-                        override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope) =
-                            object : ExecutionSession {
-                                override val capabilities = ExecutionCapabilities()
-                                override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance {
+                        override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding) =
+                            object : PortedSession() {
+                                override suspend fun submit(input: ExecutionInput, steering: SteeringSource): ExecutionAcceptance {
                                     failPrompt.await()
                                     error("Connection ended without a prompt acknowledgement")
                                 }
-                                override suspend fun cancel() {}
-                                override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
                             }
                     }
                     val recovery = newRecovery()
@@ -645,17 +628,18 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                     val agent = AgentId("a")
                     val log = SessionLog(TestHome(fixedSources()).store, clock = testClock)
                     lateinit var sink: ExecutionSink
+                    lateinit var captured: SessionBinding
                     val runIds = mutableListOf<RunId>()
                     var cancellations = 0
-                    val factory = object : ExecutionFactory {
+                    val factory = object : PortedFactory() {
                         override fun gates(config: HarnessConnection, mode: String?) = HarnessGates(HarnessToolCategory.entries.associateWith { HarnessGate.Disabled })
-                        override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession {
-                            sink = state.boundSink()
-                            return object : ExecutionSession {
+                        override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession {
+                            captured = binding
+                            sink = binding.state.boundSink()
+                            return object : PortedSession() {
                                 override val capabilities = ExecutionCapabilities(cancel = true)
-                                override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance { runIds += requireNotNull(input.runId); return ExecutionAcceptance() }
+                                override suspend fun submit(input: ExecutionInput, steering: SteeringSource): ExecutionAcceptance { runIds += requireNotNull(input.runId); return ExecutionAcceptance() }
                                 override suspend fun cancel() { cancellations++ }
-                                override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
                             }
                         }
                     }
@@ -669,7 +653,7 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                     coordinator.stop(id)
                     runCurrent()
                     assertEquals(1, cancellations)
-                    sink.publish(AgentEvent.RunFinished(runIds.last(), cancelled = true))
+                    captured.events.emit(HarnessEvent.TurnTerminal(runIds.last(), RunEndOutcome.Cancelled))
                     withTimeout(1_000) { coordinator.join(id) }
                     assertEquals(true to null, finished.single())
 
@@ -692,14 +676,13 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                     val gate = CompletableDeferred<Unit>()
                     var received = false
                     val cancels = mutableListOf<Boolean>()
-                    val factory = object : ExecutionFactory {
+                    val factory = object : PortedFactory() {
                         override fun gates(config: HarnessConnection, mode: String?) = HarnessGates(HarnessToolCategory.entries.associateWith { HarnessGate.Disabled })
-                        override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession =
-                            object : ExecutionSession {
+                        override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession =
+                            object : PortedSession() {
                                 override val capabilities = ExecutionCapabilities(cancel = true)
-                                override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance { gate.await(); received = true; return ExecutionAcceptance() }
+                                override suspend fun submit(input: ExecutionInput, steering: SteeringSource): ExecutionAcceptance { gate.await(); received = true; return ExecutionAcceptance() }
                                 override suspend fun cancel() { cancels += received }
-                                override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
                             }
                     }
                     val coordinator = ExternalFixture(registry(), factory, backgroundScope, SessionLog(TestHome(fixedSources()).store, clock = testClock), newRecovery())
@@ -721,21 +704,17 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                     val agent = AgentId("a")
                     val log = SessionLog(TestHome(fixedSources()).store, clock = testClock)
                     val bindings = mutableListOf<SessionBinding>()
-                    val factory = object : ExecutionFactory {
+                    val factory = object : PortedFactory() {
                         override fun gates(config: HarnessConnection, mode: String?) = HarnessGates(HarnessToolCategory.entries.associateWith { HarnessGate.Disabled })
-                        override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession = error("Legacy open")
                         override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession {
                             bindings += binding
                             binding.state.reference("source")
-                            return object : ExecutionSession {
+                            return object : PortedSession() {
                                 override val capabilities = ExecutionCapabilities(resume = true, cancel = true)
-                                override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance = error("Legacy prompt")
                                 override suspend fun submit(input: ExecutionInput, steering: SteeringSource): ExecutionAcceptance {
                                     binding.events.emit(HarnessEvent.TurnTerminal(requireNotNull(input.runId), RunEndOutcome.Completed))
                                     return ExecutionAcceptance()
                                 }
-                                override suspend fun cancel() {}
-                                override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
                             }
                         }
                     }
@@ -760,17 +739,15 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                 with(it.testScope) {
                     val agent = AgentId("a")
                     val log = SessionLog(TestHome(fixedSources()).store, clock = testClock)
-                    lateinit var state: ExecutionState
+                    lateinit var captured: SessionBinding
                     val runIds = mutableListOf<RunId>()
-                    val factory = object : ExecutionFactory {
+                    val factory = object : PortedFactory() {
                         override fun gates(config: HarnessConnection, mode: String?) = HarnessGates(HarnessToolCategory.entries.associateWith { HarnessGate.Disabled })
-                        override suspend fun open(config: HarnessConnection, registration: AgentRegistration, execution: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession {
-                            state = execution
-                            return object : ExecutionSession {
+                        override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession {
+                            captured = binding
+                            return object : PortedSession() {
                                 override val capabilities = ExecutionCapabilities(cancel = true)
-                                override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance { runIds += requireNotNull(input.runId); return ExecutionAcceptance() }
-                                override suspend fun cancel() {}
-                                override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
+                                override suspend fun submit(input: ExecutionInput, steering: SteeringSource): ExecutionAcceptance { runIds += requireNotNull(input.runId); return ExecutionAcceptance() }
                             }
                         }
                     }
@@ -782,7 +759,7 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                     runCurrent()
                     assertTrue(coordinator.isActive(id))
                     assertTrue(log.entries(agent, id).none { it is SessionEntry.RunEnded })
-                    state.boundSink().publish(AgentEvent.RunFinished(runIds.single()))
+                    captured.events.emit(HarnessEvent.TurnTerminal(runIds.single(), RunEndOutcome.Completed))
                     coordinator.join(id)
                     assertEquals(RunEndOutcome.Completed, log.entries(agent, id).filterIsInstance<SessionEntry.RunEnded>().single().outcome)
                 }
@@ -797,15 +774,15 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                     val gate = CompletableDeferred<Unit>()
                     var received = false
                     val cancels = mutableListOf<Boolean>()
-                    lateinit var state: ExecutionState
+                    lateinit var captured: SessionBinding
                     val runIds = mutableListOf<RunId>()
-                    val factory = object : ExecutionFactory {
+                    val factory = object : PortedFactory() {
                         override fun gates(config: HarnessConnection, mode: String?) = HarnessGates(HarnessToolCategory.entries.associateWith { HarnessGate.Disabled })
-                        override suspend fun open(config: HarnessConnection, registration: AgentRegistration, execution: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession {
-                            state = execution
-                            return object : ExecutionSession {
+                        override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession {
+                            captured = binding
+                            return object : PortedSession() {
                                 override val capabilities = ExecutionCapabilities(cancel = true)
-                                override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance {
+                                override suspend fun submit(input: ExecutionInput, steering: SteeringSource): ExecutionAcceptance {
                                     runIds += requireNotNull(input.runId)
                                     withContext(NonCancellable) { gate.await() }
                                     received = true
@@ -813,9 +790,8 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
                                 }
                                 override suspend fun cancel() {
                                     cancels += received
-                                    if (received) state.boundSink().publish(AgentEvent.RunFinished(runIds.last(), cancelled = true))
+                                    if (received) binding.events.emit(HarnessEvent.TurnTerminal(runIds.last(), RunEndOutcome.Cancelled))
                                 }
-                                override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
                             }
                         }
                     }

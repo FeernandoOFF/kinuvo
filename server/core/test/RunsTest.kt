@@ -98,15 +98,12 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             for (failOpen in listOf(false, true)) {
                 val opening = CompletableDeferred<Unit>()
                 val prompt = CompletableDeferred<Unit>()
-                val factory = object : ExecutionFactory {
-                    override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession {
+                val factory = object : PortedFactory() {
+                    override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession {
                         opening.await()
                         check(!failOpen) { "Factory open failed" }
-                        return object : ExecutionSession {
-                            override val capabilities = ExecutionCapabilities()
-                            override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance { prompt.await(); return ExecutionAcceptance() }
-                            override suspend fun cancel() {}
-                            override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
+                        return object : PortedSession() {
+                            override suspend fun submit(input: ExecutionInput, steering: SteeringSource): ExecutionAcceptance { prompt.await(); return ExecutionAcceptance() }
                         }
                     }
                 }
@@ -140,13 +137,10 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val finished = mutableListOf<Boolean>()
                 val done = mutableListOf<Boolean>()
                 val cancelled = mutableListOf<SessionId>()
-                val factory = object : ExecutionFactory {
-                    override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope) = object : ExecutionSession {
-                        override val capabilities = ExecutionCapabilities()
-                        override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance { prompts++; awaitCancellation() }
+                val factory = object : PortedFactory() {
+                    override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding) = object : PortedSession() {
+                        override suspend fun submit(input: ExecutionInput, steering: SteeringSource): ExecutionAcceptance { prompts++; awaitCancellation() }
                         override suspend fun close() { closed++ }
-                        override suspend fun cancel() {}
-                        override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
                     }
                 }
                 val observers = RunObservers()
@@ -186,12 +180,9 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             val fixture = RuntimeFixture()
             val session = fixture.store.createSession(fixture.agent.id, "")
             val composing = CompletableDeferred<Unit>()
-            val factory = object : ExecutionFactory {
-                override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope) = object : ExecutionSession {
-                    override val capabilities = ExecutionCapabilities()
-                    override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance { composing.complete(Unit); awaitCancellation() }
-                    override suspend fun cancel() {}
-                    override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
+            val factory = object : PortedFactory() {
+                override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding) = object : PortedSession() {
+                    override suspend fun submit(input: ExecutionInput, steering: SteeringSource): ExecutionAcceptance { composing.complete(Unit); awaitCancellation() }
                 }
             }
             val runs = Runs(SessionLog(fixture.store, clock = testClock), this, factory, fixedSources().ids)
@@ -219,12 +210,9 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             val agent = RuntimeFixture().agent
             val session = store.createSession(agent.id, "")
             var prompts = 0
-            val factory = object : ExecutionFactory {
-                override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope) = object : ExecutionSession {
-                    override val capabilities = ExecutionCapabilities()
-                    override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance { prompts++; awaitCancellation() }
-                    override suspend fun cancel() {}
-                    override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
+            val factory = object : PortedFactory() {
+                override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding) = object : PortedSession() {
+                    override suspend fun submit(input: ExecutionInput, steering: SteeringSource): ExecutionAcceptance { prompts++; awaitCancellation() }
                 }
             }
             runs = Runs(SessionLog(store, clock = testClock), this, factory, fixedSources().ids)
@@ -246,15 +234,12 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val fixture = RuntimeFixture()
                 val session = fixture.store.createSession(fixture.agent.id, "")
                 val prompted = CompletableDeferred<Unit>()
-                val factory = object : ExecutionFactory {
-                    override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope) = object : ExecutionSession {
-                        override val capabilities = ExecutionCapabilities()
-                        override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance {
+                val factory = object : PortedFactory() {
+                    override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding) = object : PortedSession() {
+                        override suspend fun submit(input: ExecutionInput, steering: SteeringSource): ExecutionAcceptance {
                             if (composed) input.onComposed?.invoke()
                             prompted.complete(Unit); awaitCancellation()
                         }
-                        override suspend fun cancel() {}
-                        override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
                     }
                 }
                 val runs = Runs(SessionLog(fixture.store, clock = testClock), this, factory, fixedSources().ids)
@@ -287,12 +272,9 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             val agent = RuntimeFixture().agent
             val session = store.createSession(agent.id, "")
             var prompts = 0
-            val factory = object : ExecutionFactory {
-                override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope) = object : ExecutionSession {
-                    override val capabilities = ExecutionCapabilities()
-                    override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance { prompts++; awaitCancellation() }
-                    override suspend fun cancel() {}
-                    override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
+            val factory = object : PortedFactory() {
+                override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding) = object : PortedSession() {
+                    override suspend fun submit(input: ExecutionInput, steering: SteeringSource): ExecutionAcceptance { prompts++; awaitCancellation() }
                 }
             }
             runs = Runs(SessionLog(store, clock = testClock), this, factory, fixedSources().ids)
@@ -323,12 +305,9 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             val agent = RuntimeFixture().agent
             val session = store.createSession(agent.id, "")
             var prompts = 0
-            val factory = object : ExecutionFactory {
-                override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope) = object : ExecutionSession {
-                    override val capabilities = ExecutionCapabilities()
-                    override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance { prompts++; awaitCancellation() }
-                    override suspend fun cancel() {}
-                    override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
+            val factory = object : PortedFactory() {
+                override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding) = object : PortedSession() {
+                    override suspend fun submit(input: ExecutionInput, steering: SteeringSource): ExecutionAcceptance { prompts++; awaitCancellation() }
                 }
             }
             runs = Runs(SessionLog(store, clock = testClock), scope, factory, fixedSources().ids)
@@ -345,8 +324,8 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             val fixture = RuntimeFixture()
             val session = fixture.store.createSession(fixture.agent.id, "")
             val opening = CompletableDeferred<Unit>()
-            val factory = object : ExecutionFactory {
-                override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession { opening.complete(Unit); awaitCancellation() }
+            val factory = object : PortedFactory() {
+                override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession { opening.complete(Unit); awaitCancellation() }
             }
             val runs = Runs(SessionLog(fixture.store, clock = testClock), this, factory, fixedSources().ids)
             val done = mutableListOf<Boolean>()
@@ -365,8 +344,8 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             val fixture = RuntimeFixture()
             val session = fixture.store.createSession(fixture.agent.id, "")
             var opens = 0
-            val factory = object : ExecutionFactory {
-                override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession { opens++; awaitCancellation() }
+            val factory = object : PortedFactory() {
+                override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession { opens++; awaitCancellation() }
             }
             val observing = CompletableDeferred<Unit>()
             val ended = mutableListOf<Boolean>()
@@ -391,8 +370,8 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
         with(testScope) {
             val fixture = RuntimeFixture()
             val session = fixture.store.createSession(fixture.agent.id, "")
-            val factory = object : ExecutionFactory {
-                override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession =
+            val factory = object : PortedFactory() {
+                override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession =
                     withTimeout(1_000) { awaitCancellation() }
             }
             val runs = Runs(SessionLog(fixture.store, clock = testClock), this, factory, fixedSources().ids)
@@ -415,13 +394,10 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             val agent = RuntimeFixture().agent
             val session = store.createSession(agent.id, "")
             var closed = 0
-            val factory = object : ExecutionFactory {
-                override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope) = object : ExecutionSession {
-                    override val capabilities = ExecutionCapabilities()
-                    override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance = awaitCancellation()
+            val factory = object : PortedFactory() {
+                override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding) = object : PortedSession() {
+                    override suspend fun submit(input: ExecutionInput, steering: SteeringSource): ExecutionAcceptance = awaitCancellation()
                     override suspend fun close() { closed++ }
-                    override suspend fun cancel() {}
-                    override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
                 }
             }
             val runs = Runs(SessionLog(store, clock = testClock), this, factory, fixedSources().ids)
@@ -468,12 +444,9 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             val fixture = RuntimeFixture()
             val session = fixture.store.createSession(fixture.agent.id, "")
             val closing = CompletableDeferred<Unit>()
-            val factory = object : ExecutionFactory {
-                override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope) = object : ExecutionSession {
-                    override val capabilities = ExecutionCapabilities()
-                    override suspend fun prompt(input: ExecutionInput) = ExecutionAcceptance()
-                    override suspend fun cancel() {}
-                    override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
+            val factory = object : PortedFactory() {
+                override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding) = object : PortedSession() {
+                    override suspend fun submit(input: ExecutionInput, steering: SteeringSource) = ExecutionAcceptance()
                 }
             }
             val runs = Runs(SessionLog(fixture.store, clock = testClock), this, factory, fixedSources().ids)
@@ -496,12 +469,9 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
             val kept = fixture.store.createSession(fixture.agent.id, "")
             val stopped = fixture.store.createSession(fixture.agent.id, "")
             val cancelled = mutableListOf<SessionId>()
-            val factory = object : ExecutionFactory {
-                override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope) = object : ExecutionSession {
-                    override val capabilities = ExecutionCapabilities()
-                    override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance = awaitCancellation()
-                    override suspend fun cancel() {}
-                    override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
+            val factory = object : PortedFactory() {
+                override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding) = object : PortedSession() {
+                    override suspend fun submit(input: ExecutionInput, steering: SteeringSource): ExecutionAcceptance = awaitCancellation()
                 }
             }
             val observers = RunObservers().apply { register(object : RunObserver { override suspend fun cancelled(session: SessionId) { cancelled += session } }) }
@@ -521,16 +491,11 @@ val RunsTest by testSuite(testConfig = TestConfig.testScope(false)) {
 }
 
 /** An [ExecutionFactory] whose ported sessions run [turn], recording each run's binding in [bindings]. */
-private fun bindingFactory(bindings: MutableList<SessionBinding>, turn: suspend (SessionBinding, ExecutionInput) -> ExecutionAcceptance) = object : ExecutionFactory {
-    override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession = error("Legacy open")
+private fun bindingFactory(bindings: MutableList<SessionBinding>, turn: suspend (SessionBinding, ExecutionInput) -> ExecutionAcceptance) = object : PortedFactory() {
     override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession {
         bindings += binding
-        return object : ExecutionSession {
-            override val capabilities = ExecutionCapabilities()
-            override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance = error("Legacy prompt")
+        return object : PortedSession() {
             override suspend fun submit(input: ExecutionInput, steering: SteeringSource): ExecutionAcceptance = turn(binding, input)
-            override suspend fun cancel() {}
-            override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
         }
     }
 }

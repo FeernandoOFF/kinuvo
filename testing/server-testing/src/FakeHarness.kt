@@ -4,7 +4,6 @@ import kinuvo.protocol.approval.InteractionId
 import kinuvo.harness.ExecutionAcceptance
 import kinuvo.harness.ExecutionBroker
 import kinuvo.harness.HarnessEvent
-import kinuvo.harness.HarnessSink
 import kinuvo.harness.SessionBinding
 import kinuvo.harness.SteeringSource
 import kinuvo.harness.HarnessGates
@@ -73,17 +72,15 @@ class FakeHarness(
 
     override suspend fun open(
         config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope,
-    ): ExecutionSession = open(state, broker, scope, null)
+    ): ExecutionSession = error("Legacy open")
 
-    override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession =
-        open(binding.state, binding.broker, binding.scope, binding.events)
-
-    private suspend fun open(state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope, events: HarnessSink?): ExecutionSession {
+    override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession {
+        val state = binding.state
         val previous = state.snapshot().externalSessionId
         opened += previous
         openGates.poll()?.await()
         check(failingOpens.getAndUpdate { maxOf(0, it - 1) } == 0) { "Fake harness failed to open" }
-        return FakeExternalSession(capabilities, state, broker, scope, events, turn, refusedOptions, previous).also {
+        return FakeExternalSession(capabilities, binding, turn, refusedOptions, previous).also {
             state.reference("fake-${sessions.size + 1}")
             sessions += it
         }
@@ -100,7 +97,7 @@ internal class FakeHarnesses(harnesses: List<FakeHarness>) : ExecutionFactory {
 
     override suspend fun open(
         config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope,
-    ) = harness(config).open(config, registration, state, broker, scope)
+    ): ExecutionSession = error("Legacy open")
 
     override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding) =
         harness(config).open(config, registration, binding)
@@ -115,16 +112,15 @@ internal class FakeHarnesses(harnesses: List<FakeHarness>) : ExecutionFactory {
  */
 class FakeExternalSession internal constructor(
     override val capabilities: ExecutionCapabilities,
-    private val state: ExecutionState,
-    private val broker: ExecutionBroker,
-    private val scope: CoroutineScope,
-    /** Where a ported session reports; null for the legacy session, which only publishes to the Session sink. */
-    private val events: HarnessSink?,
+    private val binding: SessionBinding,
     private val turn: suspend FakeExternalSession.(String) -> Unit,
     private val refusedOptions: Set<String> = emptySet(),
     /** The native reference this session resumed; null when it started fresh. */
     val previous: String? = null,
 ) : ExecutionSession {
+    private val state = binding.state
+    private val broker = binding.broker
+    private val events = binding.events
     private val sink = state.boundSink()
     private val turns = AtomicInteger()
     private val messages = AtomicInteger()
@@ -146,22 +142,17 @@ class FakeExternalSession internal constructor(
 
     @Volatile private var runId = RunId("${state.generation}:0")
 
-    override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance {
-        check(events == null) { "Legacy prompt" }
-        return start(input)
-    }
+    override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance = error("Legacy prompt")
 
-    override suspend fun submit(input: ExecutionInput, steering: SteeringSource) = if (events == null) super.submit(input, steering) else start(input)
-
-    private suspend fun start(input: ExecutionInput): ExecutionAcceptance {
+    override suspend fun submit(input: ExecutionInput, steering: SteeringSource): ExecutionAcceptance {
         prompts += input
         val number = turns.incrementAndGet()
         runId = input.runId ?: RunId("${state.generation}:$number")
         running.set(true)
-        job = scope.launch {
+        job = binding.scope.launch {
             try {
                 output(AgentEvent.RunStarted(runId))
-                events?.emit(HarnessEvent.TurnStarted(runId))
+                events.emit(HarnessEvent.TurnStarted(runId))
                 turn(input.text)
                 finish("end_turn", RunEndOutcome.Completed)
             } catch (_: IllegalStateException) { /* The execution was lost or replaced mid-turn. */ }
@@ -181,12 +172,12 @@ class FakeExternalSession internal constructor(
         val entry = SessionEntry.AssistantMessage(text, "${state.generation}:${turns.get()}:${messages.incrementAndGet()}")
         output(AgentEvent.ExecutionEntryChanged(entry))
         sink.commit(listOf(entry))
-        events?.emit(HarnessEvent.Commit(runId, listOf(entry)))
+        events.emit(HarnessEvent.Commit(runId, listOf(entry)))
     }
 
     /** Drops the harness connection mid-turn. */
     suspend fun disconnect() {
-        try { broker.lost() } finally { if (lost.compareAndSet(false, true)) events?.emit(HarnessEvent.Lost("Fake harness connection lost")) }
+        try { broker.lost() } finally { if (lost.compareAndSet(false, true)) events.emit(HarnessEvent.Lost("Fake harness connection lost")) }
     }
 
     /** Same as [say]; reads as the turn's last word. */
@@ -214,13 +205,12 @@ class FakeExternalSession internal constructor(
 
     private suspend fun output(event: AgentEvent) {
         sink.publish(event)
-        events?.emit(HarnessEvent.Output(runId, event))
+        events.emit(HarnessEvent.Output(runId, event))
     }
 
     private suspend fun finish(reason: String, outcome: RunEndOutcome) {
         if (!running.compareAndSet(true, false)) return
-        if (events == null) sink.publish(AgentEvent.RunFinished(runId, outcome == RunEndOutcome.Cancelled))
-        else events.emit(HarnessEvent.TurnTerminal(runId, outcome))
+        events.emit(HarnessEvent.TurnTerminal(runId, outcome))
         state.update(ExecutionPhase.Idle, reason)
     }
 }
