@@ -102,7 +102,7 @@ class AcpSession internal constructor(
                     }
                     throw ExecutionRejected(e.message, e)
                 }
-            }.also { sent() }
+            }.also { if (!it.isCancelled) sent() }
         }.await()
         state.accepted()
         ExecutionAcceptance((response as? JsonObject)?.string("messageId"))
@@ -118,7 +118,7 @@ class AcpSession internal constructor(
             }
         } catch (e: CancellationException) {
             // A Stop before the prompt was written leaves the harness nothing to end, so nothing would ever report this turn's end.
-            if (!sent) input.runId?.let { lane.abandoned(it) }
+            if (!sent) input.runId?.let { withContext(NonCancellable) { reducer.abandoned(it) } }
             throw e
         }
     }
