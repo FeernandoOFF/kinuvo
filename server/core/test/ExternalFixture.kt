@@ -41,11 +41,12 @@ internal class ExternalFixture(
     observers: RunObservers = RunObservers(),
     drainTimeout: Duration = 10.seconds,
     harnessIdle: Duration = 10.minutes,
+    grace: Duration = 5.seconds,
     policyAdmission: suspend (kinuvo.harness.Agent, SessionSettings, HarnessGates) -> String? = { _, _, _ -> null },
     readinessChanged: suspend () -> Unit = {},
 ) {
     val bindings = ExecutionBindings(registry, factory, log, recovery, readinessChanged = readinessChanged, policyAdmission = policyAdmission)
-    val runs = Runs(log, CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]) + CoroutineExceptionHandler { _, _ -> }), factory ?: NoFactory, ids, observers, harnessIdle = harnessIdle, remote = { _, session -> bindings.remotePort(session) }, drainTimeout = drainTimeout).also { bindings.runs = it }
+    val runs = Runs(log, CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]) + CoroutineExceptionHandler { _, _ -> }), factory ?: NoFactory, ids, observers, harnessIdle = harnessIdle, remote = { _, session -> bindings.remotePort(session) }, drainTimeout = drainTimeout, grace = grace).also { bindings.runs = it }
     val turns = ExternalTurns(bindings, runs, log)
 
     suspend fun send(p: SendParams, report: SessionEntry.ToolReport? = null, kind: Runs.Kind = if (report != null) Runs.Kind.Wake else Runs.Kind.User,
@@ -61,7 +62,7 @@ internal class ExternalFixture(
     suspend fun closeExecution(id: SessionId) = bindings.closeExecution(id)
     suspend fun reload() = bindings.reload()
     suspend fun recover() = bindings.recover()
-    suspend fun close() { bindings.close(); runs.shutdown() }
+    suspend fun close() { runs.shutdown(); bindings.close() }
     suspend fun owns(id: SessionId) = bindings.owns(id)
     suspend fun record(id: SessionId) = bindings.record(id)
     suspend fun pendingRemoteRuns(id: SessionId) = bindings.pendingRemoteRuns(id)

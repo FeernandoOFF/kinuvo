@@ -64,7 +64,7 @@ internal class ExternalFixture(
     suspend fun closeExecution(id: SessionId) = bindings.closeExecution(id)
     suspend fun reload() = bindings.reload()
     suspend fun recover() = bindings.recover()
-    suspend fun close() { bindings.close(); runs.shutdown() }
+    suspend fun close() { runs.shutdown(); bindings.close() }
     suspend fun owns(id: SessionId) = bindings.owns(id)
     suspend fun record(id: SessionId) = bindings.record(id)
     suspend fun pendingRemoteRuns(id: SessionId) = bindings.pendingRemoteRuns(id)

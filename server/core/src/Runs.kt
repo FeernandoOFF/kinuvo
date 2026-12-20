@@ -18,9 +18,11 @@ import kinuvo.server.execution.SessionRunner
 import kinuvo.sources.IdSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -47,6 +49,8 @@ class Runs(
     internal val drainTimeout: Duration = 10.seconds,
     /** How long deleting a Session waits for its Stop before discarding the connection anyway. */
     internal val deleteStopTimeout: Duration = 1.seconds,
+    /** How long a graceful stop waits for an external harness to end its cancelled turn, before the run is sealed as interrupted. */
+    internal val grace: Duration = 5.seconds,
 ) {
     class Run(val id: RunId, val job: Job)
     class Busy : IllegalStateException("A run is already active in this session")
@@ -153,10 +157,15 @@ class Runs(
     /** Waits for the active run in [sessionId], if any. */
     suspend fun join(sessionId: SessionId) = runners.block { it[sessionId] }?.join()
 
-    /** Refuses new runs, then stops every run, so none starts between choosing the runs to stop and stopping them. */
+    /**
+     * Refuses new runs, then stops every run, so none starts between choosing the runs to stop and stopping them. An external harness gets [grace]
+     * to end its turn Cancelled; a run it doesn't end is sealed Failed("interrupted"). A Remote Server's run isn't cancelled: its connection is
+     * lost and the run goes on at its source.
+     */
     suspend fun shutdown() {
-        runners.block { shut = true }
-        stopAll()
+        val remote = runners.block { all -> shut = true; all.filterValues { it.isRemote }.keys.toSet() }
+        stopAll(except = remote)
+        coroutineScope { remote.forEach { launch { runnerOrNull(it)?.discard() } } }
         runners.block { all -> all.values.mapNotNull(SessionRunner::retire) }.joinAll()
     }
 
