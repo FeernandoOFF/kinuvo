@@ -55,12 +55,10 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 private fun scripted(onOpen: (SessionBinding) -> Unit = {}, onCancel: () -> Unit = {}, turn: suspend (SessionBinding, ExecutionInput, SteeringSource) -> ExecutionAcceptance) = object : ExecutionFactory {
-    override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession = error("Legacy open")
     override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession {
         onOpen(binding)
         return object : ExecutionSession {
             override val capabilities = ExecutionCapabilities()
-            override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance = error("Legacy prompt")
             override suspend fun submit(input: ExecutionInput, steering: SteeringSource): ExecutionAcceptance = turn(binding, input, steering)
             override suspend fun cancel() { onCancel() }
             override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}

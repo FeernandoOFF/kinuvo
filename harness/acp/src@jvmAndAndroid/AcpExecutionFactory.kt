@@ -62,49 +62,6 @@ class AcpExecutionFactory(private val sources: Sources, private val probeTimeout
         finally { scope.cancel() }
     }
 
-    override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession {
-        val acp = config.connection as? ExecutionConnection.Acp ?: error("Remote execution is not installed")
-        val requests = AcpRequests(broker)
-        val kind = MutableStateFlow<RunKind?>(null)
-        val reducer = AcpReducer(state, turnEnded = { kind.value = null }) { persistAttachment(state, it) }
-        val connection = AcpConnection.open(scope, acp, object : ElicitationHandler {
-            override suspend fun createElicitation(request: CreateElicitationRequest): CreateElicitationResponse {
-                val prompt = decodePrompt(sources.ids.next(), AcpRequestKind.Question, ProtocolJson.encodeToJsonElement(CreateElicitationRequest.serializer(), request))
-                val answer = requests.ask(prompt)
-                return ProtocolJson.decodeFromJsonElement(CreateElicitationResponse.serializer(), prompt.encodeAnswer(answer))
-            }
-        }, { reducer.lost(broker::lost) }, cwd = registration.cwd, launcher = launcher, io = sources.dispatchers.io)
-        try {
-            val operations = object : ClientSessionOperations {
-                override suspend fun requestPermission(request: RequestPermissionRequest) = permission(request, registration, state, requests, reducer, kind.value)
-            }
-            val previous = state.snapshot().externalSessionId
-            val session = if (connection.supportsMcp()) null else if (previous == null) connection.newSession(requireNotNull(registration.cwd), operations)
-                else connection.resumeSession(previous, requireNotNull(registration.cwd), operations)
-            session?.let { state.reference(it.sessionId.toString()) }
-            val info = connection.client.agentInfo.await()
-            val adapter = AcpSession(session, previous, requireNotNull(registration.cwd), operations, connection, state, broker, reducer, requests::cancel, ExecutionCapabilities(
-                resume = connection.supportsResume(), cancel = true, questions = true, approvals = true,
-                supportedMimeTypes = info.capabilities.session?.prompt.supportedMimeTypes(), options = session?.configOptions?.harnessOptions().orEmpty().map { if (previous == null) it else it.copy(current = null) }), acceptsMcp = connection.supportsMcp())
-            val collecting = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                try { adapter.collect() }
-                finally { withContext(NonCancellable) { try { reducer.lost(broker::lost) } finally { connection.close() } } }
-            }
-            return object : ExecutionSession by adapter {
-                override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance {
-                    kind.value = input.kind
-                    return adapter.prompt(input)
-                }
-                override suspend fun submit(input: ExecutionInput, steering: SteeringSource): ExecutionAcceptance {
-                    kind.value = input.kind
-                    return adapter.submit(input, steering)
-                }
-                override suspend fun close() { collecting.cancelAndJoin(); connection.close() }
-            }
-        } catch(e: Throwable) { reducer.lost(broker::lost); connection.close(); throw e }
-    }
-
-    /** The same connection as [open], reporting to the binding's lane; kept as its own body so the legacy path stays as it was. */
     override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession {
         val state = binding.state
         val broker = binding.broker

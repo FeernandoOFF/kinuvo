@@ -91,70 +91,61 @@ private class ViewReceiver(val scope: CoroutineScope, val store: ViewStore = Vie
         override suspend fun commit(entries: List<SessionEntry>) = error("Use the atomic port")
     }
     lateinit var state: ExecutionState
-    suspend fun open(source: ViewSource, bindingPath: Boolean): ExecutionSession {
+    suspend fun open(source: ViewSource): ExecutionSession {
         val factory = RemoteExecutionFactory(source)
         val config = HarnessConnection("remote", "Remote", ExecutionConnection.Remote("link"))
         val registration = AgentRegistration(AgentId("alias"), "Alias", "remote", remoteAgentId = "agent")
-        return if (bindingPath) {
-            val binding = SessionBinding.of(SessionId("local"), sink, HarnessSink { events += it }, store, scope, policyCeiling = { PolicyCeiling(tolerance = "full") })
-            state = binding.state
-            factory.open(config, registration, binding)
-        } else {
-            state = ExecutionState(SessionId("local"), sink = sink, store = store, policyCeiling = { PolicyCeiling(tolerance = "full") })
-            factory.open(config, registration, state, ExecutionBroker(state), scope)
-        }
+        val binding = SessionBinding.of(SessionId("local"), sink, HarnessSink { events += it }, store, scope, policyCeiling = { PolicyCeiling(tolerance = "full") })
+        state = binding.state
+        return factory.open(config, registration, binding)
     }
     val input = ExecutionInput("hello", runId = RunId("local-run"), submissionId = "local-admission")
 }
 
 val RemoteViewTest by testSuite(testConfig = TestConfig.testScope(true)) {
-    for (bindingPath in listOf(false, true)) {
-        test("${if (bindingPath) "binding" else "legacy"} factory correlates events before receipt and catches up resets durably") {
-            with(testScope) {
-                val source = ViewSource().apply { sendGate = CompletableDeferred() }
-                val receiving = ViewReceiver(backgroundScope)
-                val session = receiving.open(source, bindingPath)
-                try {
-                    source.snapshot(); runCurrent()
-                    receiving.state.begin()
-                    receiving.state.boundSink().publish(AgentEvent.ExecutionPhaseChanged(ExecutionPhase.Running))
-                    val submission = async { session.submit(receiving.input, SteeringSource.None) }
-                    runCurrent()
-                    source.delta(SessionChange.Run(AgUiEvent.RunStarted("source", "remote"), "remote", 0))
-                    source.delta(SessionChange.Run(AgUiEvent.TextMessageContent("answer", "hello"), "remote", 1))
-                    val question = PendingInteraction.Unsupported(InteractionId("q"), "answer")
-                    source.delta(SessionChange.Item(AgentEvent.InteractionRequested(question)))
-                    runCurrent()
-                    assertEquals(listOf<AgentEvent>(AgentEvent.ExecutionPhaseChanged(ExecutionPhase.Running)), receiving.output)
-                    source.sendGate!!.complete(Unit); runCurrent(); submission.await()
-                    assertEquals("local-admission", source.sent.single().submissionId)
-                    assertEquals(listOf(question), receiving.state.snapshot().pending)
-                    repeat(450) { source.history += SessionChange.Entry(it, SessionEntry.AssistantMessage("$it", "m$it"), "remote") }
-                    source.history += SessionChange.Entry(450, SessionEntry.AssistantMessage("hello", "answer"), "remote")
-                    source.history += SessionChange.Entry(451, SessionEntry.RunEnded("remote", RunEndOutcome.Completed), "remote")
-                    source.snapshot(); runCurrent()
-                    repeat(2) { source.snapshot(); runCurrent() }
-                    assertEquals(452, receiving.store.cursor!!.position)
-                    assertEquals(451, receiving.store.entries.filterIsInstance<SessionEntry.AssistantMessage>().size)
-                    assertEquals(RunEndOutcome.Completed, receiving.store.entries.filterIsInstance<SessionEntry.RunEnded>().single().outcome)
-                    assertTrue(receiving.state.live().entries.isEmpty())
-                    assertTrue(receiving.state.snapshot().pending.isEmpty())
-                    assertTrue(source.ranges.size >= 3)
-                    if (bindingPath) {
-                        assertEquals(1, receiving.events.count { it is HarnessEvent.TurnTerminal })
-                        assertTrue(receiving.events.filterIsInstance<HarnessEvent.Commit>().all { it.runId == RunId("local-run") })
-                        assertTrue(receiving.events.last() is HarnessEvent.TurnTerminal)
-                    }
-                } finally { session.close() }
-                assertTrue(source.closed)
-            }
+    test("factory correlates events before receipt and catches up resets durably") {
+        with(testScope) {
+            val source = ViewSource().apply { sendGate = CompletableDeferred() }
+            val receiving = ViewReceiver(backgroundScope)
+            val session = receiving.open(source)
+            try {
+                source.snapshot(); runCurrent()
+                receiving.state.begin()
+                receiving.state.boundSink().publish(AgentEvent.ExecutionPhaseChanged(ExecutionPhase.Running))
+                val submission = async { session.submit(receiving.input, SteeringSource.None) }
+                runCurrent()
+                source.delta(SessionChange.Run(AgUiEvent.RunStarted("source", "remote"), "remote", 0))
+                source.delta(SessionChange.Run(AgUiEvent.TextMessageContent("answer", "hello"), "remote", 1))
+                val question = PendingInteraction.Unsupported(InteractionId("q"), "answer")
+                source.delta(SessionChange.Item(AgentEvent.InteractionRequested(question)))
+                runCurrent()
+                assertEquals(listOf<AgentEvent>(AgentEvent.ExecutionPhaseChanged(ExecutionPhase.Running)), receiving.output)
+                source.sendGate!!.complete(Unit); runCurrent(); submission.await()
+                assertEquals("local-admission", source.sent.single().submissionId)
+                assertEquals(listOf(question), receiving.state.snapshot().pending)
+                repeat(450) { source.history += SessionChange.Entry(it, SessionEntry.AssistantMessage("$it", "m$it"), "remote") }
+                source.history += SessionChange.Entry(450, SessionEntry.AssistantMessage("hello", "answer"), "remote")
+                source.history += SessionChange.Entry(451, SessionEntry.RunEnded("remote", RunEndOutcome.Completed), "remote")
+                source.snapshot(); runCurrent()
+                repeat(2) { source.snapshot(); runCurrent() }
+                assertEquals(452, receiving.store.cursor!!.position)
+                assertEquals(451, receiving.store.entries.filterIsInstance<SessionEntry.AssistantMessage>().size)
+                assertEquals(RunEndOutcome.Completed, receiving.store.entries.filterIsInstance<SessionEntry.RunEnded>().single().outcome)
+                assertTrue(receiving.state.live().entries.isEmpty())
+                assertTrue(receiving.state.snapshot().pending.isEmpty())
+                assertTrue(source.ranges.size >= 3)
+                assertEquals(1, receiving.events.count { it is HarnessEvent.TurnTerminal })
+                assertTrue(receiving.events.filterIsInstance<HarnessEvent.Commit>().all { it.runId == RunId("local-run") })
+                assertTrue(receiving.events.last() is HarnessEvent.TurnTerminal)
+            } finally { session.close() }
+            assertTrue(source.closed)
         }
     }
     test("an unconfirmed ceiling refuses production admission before Session creation") {
         with(testScope) {
             val source = ViewSource().apply { confirmed = false }
             val receiver = ViewReceiver(backgroundScope)
-            assertFailsWith<IllegalArgumentException> { receiver.open(source, true) }
+            assertFailsWith<IllegalArgumentException> { receiver.open(source) }
             assertFalse(source.created)
             assertTrue(source.sent.isEmpty())
             assertTrue(source.closed)
@@ -165,7 +156,7 @@ val RemoteViewTest by testSuite(testConfig = TestConfig.testScope(true)) {
         with(testScope) {
             val source = ViewSource().apply { result = RemoteReceipt("queued", true) }
             val receiving = ViewReceiver(backgroundScope)
-            val session = receiving.open(source, true)
+            val session = receiving.open(source)
             try {
                 source.snapshot(); runCurrent()
                 session.submit(receiving.input, SteeringSource.None)
@@ -184,7 +175,7 @@ val RemoteViewTest by testSuite(testConfig = TestConfig.testScope(true)) {
         with(testScope) {
             val source = ViewSource()
             val receiving = ViewReceiver(backgroundScope)
-            val session = receiving.open(source, true)
+            val session = receiving.open(source)
             try {
                 source.snapshot(); runCurrent()
                 session.submit(receiving.input, SteeringSource.None); runCurrent()
@@ -207,7 +198,7 @@ val RemoteViewTest by testSuite(testConfig = TestConfig.testScope(true)) {
             val scope = CoroutineScope(backgroundScope.coroutineContext + Job(backgroundScope.coroutineContext[Job]))
             val source = ViewSource()
             val receiving = ViewReceiver(scope)
-            val session = receiving.open(source, true)
+            val session = receiving.open(source)
             scope.cancel(); runCurrent()
             assertTrue(source.closed)
             session.close()
@@ -217,7 +208,7 @@ val RemoteViewTest by testSuite(testConfig = TestConfig.testScope(true)) {
         with(testScope) {
             val source = ViewSource()
             val first = ViewReceiver(backgroundScope)
-            val session = first.open(source, true)
+            val session = first.open(source)
             source.snapshot(); runCurrent()
             session.submit(first.input, SteeringSource.None)
             source.delta(SessionChange.Run(AgUiEvent.RunStarted("source", "remote"), "remote", 0))
@@ -226,7 +217,7 @@ val RemoteViewTest by testSuite(testConfig = TestConfig.testScope(true)) {
             runCurrent(); session.close()
             val replacement = ViewSource().apply { history += source.history; receiptAvailable = true }
             val second = ViewReceiver(backgroundScope, first.store)
-            val resumed = second.open(replacement, true)
+            val resumed = second.open(replacement)
             try {
                 replacement.snapshot()
                 replacement.delta(SessionChange.Run(AgUiEvent.TextMessageContent("answer", "hello"), "remote", 1))
@@ -243,7 +234,7 @@ val RemoteViewTest by testSuite(testConfig = TestConfig.testScope(true)) {
         with(testScope) {
             val source = ViewSource()
             val first = ViewReceiver(backgroundScope)
-            val session = first.open(source, true)
+            val session = first.open(source)
             source.snapshot(); runCurrent()
             session.submit(first.input, SteeringSource.None)
             source.delta(SessionChange.Entry(0, SessionEntry.AssistantMessage("hello", "answer"), "remote"))
@@ -253,7 +244,7 @@ val RemoteViewTest by testSuite(testConfig = TestConfig.testScope(true)) {
             session.close()
             val replacement = ViewSource().apply { history += source.history; receiptAvailable = true }
             val second = ViewReceiver(backgroundScope, first.store)
-            val resumed = second.open(replacement, true)
+            val resumed = second.open(replacement)
             try {
                 replacement.snapshot()
                 replacement.delta(SessionChange.Entry(1, SessionEntry.RunEnded("remote", RunEndOutcome.Completed), "remote"))
@@ -274,7 +265,7 @@ val RemoteViewTest by testSuite(testConfig = TestConfig.testScope(true)) {
         with(testScope) {
             val source = ViewSource()
             val receiving = ViewReceiver(backgroundScope)
-            val session = receiving.open(source, true)
+            val session = receiving.open(source)
             try {
                 source.snapshot(); runCurrent()
                 session.submit(receiving.input, SteeringSource.None)
@@ -303,7 +294,7 @@ val RemoteViewTest by testSuite(testConfig = TestConfig.testScope(true)) {
         with(testScope) {
             val source = ViewSource().apply { sendGate = CompletableDeferred() }
             val receiving = ViewReceiver(backgroundScope)
-            val session = receiving.open(source, true)
+            val session = receiving.open(source)
             try {
                 source.snapshot(); runCurrent()
                 val submission = async { session.submit(receiving.input, SteeringSource.None) }
@@ -320,7 +311,7 @@ val RemoteViewTest by testSuite(testConfig = TestConfig.testScope(true)) {
         with(testScope) {
             val source = ViewSource().apply { sendGate = CompletableDeferred() }
             val receiving = ViewReceiver(backgroundScope)
-            val session = receiving.open(source, true)
+            val session = receiving.open(source)
             try {
                 source.snapshot(); runCurrent()
                 val submission = async { session.submit(receiving.input, SteeringSource.None) }
@@ -340,7 +331,7 @@ val RemoteViewTest by testSuite(testConfig = TestConfig.testScope(true)) {
         with(testScope) {
             val source = ViewSource()
             val receiving = ViewReceiver(backgroundScope)
-            val session = receiving.open(source, true)
+            val session = receiving.open(source)
             try {
                 source.snapshot(); runCurrent()
                 session.submit(receiving.input, SteeringSource.None)
@@ -355,7 +346,7 @@ val RemoteViewTest by testSuite(testConfig = TestConfig.testScope(true)) {
         with(testScope) {
             val source = ViewSource().apply { sendGate = CompletableDeferred() }
             val receiving = ViewReceiver(backgroundScope)
-            val session = receiving.open(source, true)
+            val session = receiving.open(source)
             try {
                 source.snapshot(); runCurrent()
                 val submission = async { session.submit(receiving.input, SteeringSource.None) }
@@ -377,7 +368,7 @@ val RemoteViewTest by testSuite(testConfig = TestConfig.testScope(true)) {
         with(testScope) {
             val source = ViewSource().apply { sendGate = CompletableDeferred() }
             val receiving = ViewReceiver(backgroundScope)
-            val session = receiving.open(source, true)
+            val session = receiving.open(source)
             try {
                 source.snapshot(); runCurrent()
                 val submission = async { session.submit(receiving.input, SteeringSource.None) }
@@ -394,7 +385,7 @@ val RemoteViewTest by testSuite(testConfig = TestConfig.testScope(true)) {
         with(testScope) {
             val source = ViewSource().apply { sendGate = CompletableDeferred() }
             val receiving = ViewReceiver(backgroundScope)
-            val session = receiving.open(source, true)
+            val session = receiving.open(source)
             try {
                 source.snapshot(); runCurrent()
                 val submission = async { session.submit(receiving.input, SteeringSource.None) }
@@ -410,7 +401,7 @@ val RemoteViewTest by testSuite(testConfig = TestConfig.testScope(true)) {
         with(testScope) {
             val source = ViewSource().apply { sendGate = CompletableDeferred() }
             val receiving = ViewReceiver(backgroundScope)
-            val session = receiving.open(source, true)
+            val session = receiving.open(source)
             try {
                 source.snapshot(); runCurrent()
                 val submission = async { session.submit(receiving.input, SteeringSource.None) }
@@ -426,7 +417,7 @@ val RemoteViewTest by testSuite(testConfig = TestConfig.testScope(true)) {
         with(testScope) {
             val source = ViewSource().apply { sendGate = CompletableDeferred() }
             val receiving = ViewReceiver(backgroundScope)
-            val session = receiving.open(source, true)
+            val session = receiving.open(source)
             try {
                 source.snapshot(); runCurrent()
                 val first = async { session.submit(receiving.input, SteeringSource.None) }
@@ -450,7 +441,7 @@ val RemoteViewTest by testSuite(testConfig = TestConfig.testScope(true)) {
         with(testScope) {
             val source = ViewSource().apply { rejection = RemoteFailure(WireErrorCode.Conflict, "refused") }
             val receiving = ViewReceiver(backgroundScope)
-            val session = receiving.open(source, true)
+            val session = receiving.open(source)
             try {
                 source.snapshot(); runCurrent()
                 assertFailsWith<ExecutionRejected> { session.submit(receiving.input, SteeringSource.None) }

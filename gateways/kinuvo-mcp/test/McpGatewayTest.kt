@@ -15,6 +15,11 @@ import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 import kotlin.test.*
 
+private fun binding(id: SessionId, scope: CoroutineScope) = SessionBinding.of(id, object : ExecutionSink {
+    override suspend fun publish(event: AgentEvent) {}
+    override suspend fun commit(entries: List<SessionEntry>) {}
+}, {}, { _, _ -> }, scope)
+
 val McpGatewayTest by testSuite(testConfig = TestConfig.testScope(false)) {
     test("rejection is unsafe when a tool starts before the lease drains") {
         val external = FakeHarness()
@@ -22,16 +27,14 @@ val McpGatewayTest by testSuite(testConfig = TestConfig.testScope(false)) {
         TestServer.start(harnesses = listOf(external), scenario = { externalAgent(external, agent.value) }).use { server ->
             val id = server.startSession(agent).id
             val access = McpAccess()
-            val state = ExecutionState(id, sink = object : ExecutionSink {
-                override suspend fun publish(event: AgentEvent) {}
-                override suspend fun commit(entries: List<SessionEntry>) {}
-            })
+            val binding = binding(id, this)
+            val state = binding.state
             val delegate = object : ExecutionFactory {
-                override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope) =
+                override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding) =
                     object : ExecutionSession {
                         override val acceptsMcp = true
                         override val capabilities = ExecutionCapabilities()
-                        override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance {
+                        override suspend fun submit(input: ExecutionInput, steering: SteeringSource): ExecutionAcceptance {
                             val lease = either { access.resolve(requireNotNull(input.mcp).authorization) }.getOrNull()!!
                             val run = requireNotNull(lease.run)
                             CoroutineScope(run.job).launch(start = CoroutineStart.UNDISPATCHED) {
@@ -51,31 +54,28 @@ val McpGatewayTest by testSuite(testConfig = TestConfig.testScope(false)) {
             }
             val factory = McpExecutionFactory(delegate, server.harness, access) { "http://127.0.0.1" }
             val registration = AgentRegistration(agent, "External", "acp")
-            val session = factory.open(HarnessConnection("acp", "ACP", ExecutionConnection.Acp(listOf("mock"))), registration, state, ExecutionBroker(state), this)
+            val session = factory.open(HarnessConnection("acp", "ACP", ExecutionConnection.Acp(listOf("mock"))), registration, binding)
             try {
-                val failure = assertFailsWith<IllegalStateException> { session.prompt(ExecutionInput("wake")) }
+                val failure = assertFailsWith<IllegalStateException> { session.submit(ExecutionInput("wake"), SteeringSource.None) }
                 assertIs<ExecutionRejected>(failure.cause)
                 assertTrue(state.hasStartedTool())
             } finally { session.close() }
         }
     }
 
-    test("submit takes the lease like prompt") {
+    test("submit takes the lease") {
         val external = FakeHarness()
         val agent = AgentId("external")
         TestServer.start(harnesses = listOf(external), scenario = { externalAgent(external, agent.value) }).use { server ->
             val id = server.startSession(agent).id
             val access = McpAccess()
-            val state = ExecutionState(id, sink = object : ExecutionSink {
-                override suspend fun publish(event: AgentEvent) {}
-                override suspend fun commit(entries: List<SessionEntry>) {}
-            })
+            val binding = binding(id, this)
+            val state = binding.state
             val delegate = object : ExecutionFactory {
-                override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope) =
+                override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding) =
                     object : ExecutionSession {
                         override val acceptsMcp = true
                         override val capabilities = ExecutionCapabilities()
-                        override suspend fun prompt(input: ExecutionInput) = error("submit must not fall back to prompt")
                         override suspend fun submit(input: ExecutionInput, steering: SteeringSource): ExecutionAcceptance {
                             assertNotNull(either { access.resolve(requireNotNull(input.mcp).authorization) }.getOrNull()?.run)
                             return ExecutionAcceptance("leased")
@@ -85,7 +85,7 @@ val McpGatewayTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     }
             }
             val factory = McpExecutionFactory(delegate, server.harness, access) { "http://127.0.0.1" }
-            val session = factory.open(HarnessConnection("acp", "ACP", ExecutionConnection.Acp(listOf("mock"))), AgentRegistration(agent, "External", "acp"), state, ExecutionBroker(state), this)
+            val session = factory.open(HarnessConnection("acp", "ACP", ExecutionConnection.Acp(listOf("mock"))), AgentRegistration(agent, "External", "acp"), binding)
             try { assertEquals(ExecutionAcceptance("leased"), session.submit(ExecutionInput("wake"), SteeringSource.None)) }
             finally { session.close() }
         }
@@ -98,11 +98,11 @@ val McpGatewayTest by testSuite(testConfig = TestConfig.testScope(false)) {
             val id = server.startSession(agent).id
             val access = McpAccess()
             val delegate = object : ExecutionFactory {
-                override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope) =
+                override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding) =
                     object : ExecutionSession {
                         override val acceptsMcp = true
                         override val capabilities = ExecutionCapabilities()
-                        override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance {
+                        override suspend fun submit(input: ExecutionInput, steering: SteeringSource): ExecutionAcceptance {
                             assertNotNull(either { access.resolve(requireNotNull(input.mcp).authorization) }.getOrNull()?.run)
                             return ExecutionAcceptance()
                         }
@@ -113,15 +113,11 @@ val McpGatewayTest by testSuite(testConfig = TestConfig.testScope(false)) {
             val factory = McpExecutionFactory(delegate, server.harness, access) { "http://127.0.0.1" }
             val config = HarnessConnection("acp", "ACP", ExecutionConnection.Acp(listOf("mock")))
             val registration = AgentRegistration(agent, "External", "acp")
-            fun state() = ExecutionState(id, sink = object : ExecutionSink {
-                override suspend fun publish(event: AgentEvent) {}
-                override suspend fun commit(entries: List<SessionEntry>) {}
-            })
-            val old = state().let { factory.open(config, registration, it, ExecutionBroker(it), this) }
-            val replacement = state().let { factory.open(config, registration, it, ExecutionBroker(it), this) }
+            val old = factory.open(config, registration, binding(id, this))
+            val replacement = factory.open(config, registration, binding(id, this))
             try {
                 server.harness.log.publish(agent, id, AgentEvent.ExecutionPhaseChanged(ExecutionPhase.Lost))
-                replacement.prompt(ExecutionInput("still leased"))
+                replacement.submit(ExecutionInput("still leased"), SteeringSource.None)
             } finally { old.close(); replacement.close() }
         }
     }

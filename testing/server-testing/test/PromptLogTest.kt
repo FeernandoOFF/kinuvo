@@ -14,17 +14,16 @@ import kinuvo.protocol.session.AgentEvent
 import kinuvo.protocol.session.RunId
 import kinuvo.protocol.session.SessionEntry
 import kinuvo.protocol.session.SessionId
-import kotlinx.coroutines.CoroutineScope
 import kotlin.test.assertEquals
 
 private class EchoHarness : NativeHarness {
     override fun runner(run: NativeRun): AgentRunner = error("unused")
     override fun modelClient(selection: ModelSelection): ModelClient = error("unused")
     override suspend fun reflect(agentId: AgentId, sessionId: SessionId, turn: ReflectionTurn) {}
-    override suspend fun open(config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope): ExecutionSession =
+    override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession =
         object : ExecutionSession {
             override val capabilities = ExecutionCapabilities()
-            override suspend fun prompt(input: ExecutionInput) = ExecutionAcceptance(input.text)
+            override suspend fun submit(input: ExecutionInput, steering: SteeringSource) = ExecutionAcceptance(input.text)
             override suspend fun cancel() {}
             override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {}
         }

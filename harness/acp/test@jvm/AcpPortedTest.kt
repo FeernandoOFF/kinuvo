@@ -157,7 +157,7 @@ elif m=='session/prompt':
 """.trimStart()), Files.createTempDirectory("kinuvo-acp-policy-mode"))
         val session = rig.open()
         try {
-            assertFailsWith<ExecutionRejected> { session.prompt(ExecutionInput("go", options = mapOf("mode" to "gated"))) }
+            assertFailsWith<ExecutionRejected> { session.submit(ExecutionInput("go", options = mapOf("mode" to "gated")), SteeringSource.None) }
             assertFalse(Files.exists(rig.dir.resolve("prompted")))
         } finally { session.close(); rig.scope.cancel() }
     }
@@ -377,7 +377,7 @@ elif m=='session/prompt': reply(r,{'messageId':'u'})
 """.trimStart()), Files.createTempDirectory("kinuvo-acp-ported"))
         val session = rig.open()
         try {
-            withTimeout(10_000) { session.prompt(ExecutionInput("hi", runId = RunId("r1"))) }
+            withTimeout(10_000) { session.submit(ExecutionInput("hi", runId = RunId("r1")), SteeringSource.None) }
             rig.until { events -> events.any { it is HarnessEvent.TurnStarted } }
             assertEquals(RunId("r1"), (rig.snapshot().first() as HarnessEvent.TurnStarted).runId)
         } finally { session.close(); rig.scope.cancel() }
@@ -443,9 +443,9 @@ elif m=='session/prompt':
         val session = rig.open()
         try {
             val finished = java.util.concurrent.CopyOnWriteArrayList<String>()
-            val first = rig.scope.async { session.prompt(ExecutionInput("a", runId = RunId("a"))).also { finished += "a" } }
+            val first = rig.scope.async { session.submit(ExecutionInput("a", runId = RunId("a")), SteeringSource.None).also { finished += "a" } }
             delay(100)
-            val second = rig.scope.async { runCatching { session.prompt(ExecutionInput("b", runId = RunId("b"))) }.also { finished += "b" } }
+            val second = rig.scope.async { runCatching { session.submit(ExecutionInput("b", runId = RunId("b")), SteeringSource.None) }.also { finished += "b" } }
             first.await(); second.await()
             assertEquals(listOf("a", "b"), finished.toList())
         } finally { session.close(); rig.scope.cancel() }
@@ -550,7 +550,7 @@ elif r.get('id')=='p1':
         } finally { session.close(); rig.scope.cancel() }
     }
 
-    for (legacy in listOf(false, true)) for (denied in listOf(false, true)) test("policy applies before a run kind is known: legacy=$legacy denied=$denied") {
+    for (denied in listOf(false, true)) test("policy applies before a run kind is known: denied=$denied") {
         val rig = Ported("""
 for line in sys.stdin:
     r=json.loads(line); m=r.get('method')
@@ -571,10 +571,7 @@ for line in sys.stdin:
         val registration = AgentRegistration(AgentId("external"), "External", "mock", cwd = rig.dir.toString())
         var session: ExecutionSession? = null
         try {
-            session = withTimeout(10_000) {
-                if (legacy) factory.open(config, registration, rig.binding.state, rig.binding.broker, rig.scope)
-                else factory.open(config, registration, rig.binding)
-            }
+            session = withTimeout(10_000) { factory.open(config, registration, rig.binding) }
             if (!denied) {
                 withTimeout(10_000) { while (rig.binding.state.snapshot().pending.isEmpty()) delay(10) }
                 assertTrue(rig.binding.broker.answer(rig.binding.state.snapshot().pending.single().id, buildJsonObject { put("optionId", "no") }))

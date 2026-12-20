@@ -70,10 +70,6 @@ class FakeHarness(
         return ExecutionProbe(ExecutionReadiness(true, true), title = name, version = "1.0")
     }
 
-    override suspend fun open(
-        config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope,
-    ): ExecutionSession = error("Legacy open")
-
     override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession {
         val state = binding.state
         val previous = state.snapshot().externalSessionId
@@ -94,10 +90,6 @@ internal class FakeHarnesses(harnesses: List<FakeHarness>) : ExecutionFactory {
     private val byId = harnesses.associateBy { it.id }
 
     override suspend fun probe(config: HarnessConnection) = harness(config).probe(config)
-
-    override suspend fun open(
-        config: HarnessConnection, registration: AgentRegistration, state: ExecutionState, broker: ExecutionBroker, scope: CoroutineScope,
-    ): ExecutionSession = error("Legacy open")
 
     override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding) =
         harness(config).open(config, registration, binding)
@@ -142,7 +134,6 @@ class FakeExternalSession internal constructor(
 
     @Volatile private var runId = RunId("${state.generation}:0")
 
-    override suspend fun prompt(input: ExecutionInput): ExecutionAcceptance = error("Legacy prompt")
 
     override suspend fun submit(input: ExecutionInput, steering: SteeringSource): ExecutionAcceptance {
         prompts += input

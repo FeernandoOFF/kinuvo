@@ -76,13 +76,13 @@ val AcpReducerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
                     try {
                         withTimeout(10_000) {
-                            val state = ExecutionState(SessionId("local"), sink = Recording())
+                            val binding = SessionBinding.of(SessionId("local"), Recording(), {}, { _, _ -> }, scope)
                             val config = HarnessConnection("mock", "Mock", ExecutionConnection.Acp(listOf("/usr/bin/env", "python3", script.path)))
-                            val session = AcpExecutionFactory(Sources.system(), policy = HarnessPolicy.Ask).open(config, AgentRegistration(AgentId("a"), "Agent", "mock", cwd = dir.path), state, ExecutionBroker(state), scope)
+                            val session = AcpExecutionFactory(Sources.system(), policy = HarnessPolicy.Ask).open(config, AgentRegistration(AgentId("a"), "Agent", "mock", cwd = dir.path), binding)
                             try {
                                 val input = ExecutionInput("work", instructions = "context")
-                                assertFailsWith<ExecutionRejected> { session.prompt(input) }
-                                assertEquals("<kinuvo_context>\ncontext\n</kinuvo_context>", session.prompt(input).messageId)
+                                assertFailsWith<ExecutionRejected> { session.submit(input, SteeringSource.None) }
+                                assertEquals("<kinuvo_context>\ncontext\n</kinuvo_context>", session.submit(input, SteeringSource.None).messageId)
                             } finally { session.close() }
                         }
                     } finally { scope.cancel() }
