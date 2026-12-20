@@ -361,7 +361,7 @@ val HarnessContractTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val entries = entries()
                 val decision = entries.filterIsInstance<SessionEntry.InteractionResolved>().single()
                 assertEquals(listOf<Any?>(request.id.value, subject.authority), listOf(decision.requestId, decision.authority))
-                // differs: built-in logs Kinuvo's decision, ACP the harness's option id.
+                assertEquals(DecisionKind.AllowOnce, decision.kind)
                 assertEquals(if (subject == Subject.BuiltIn) "allow_once" else "yes", decision.decision)
                 assertNotNull(decision.answeredBy)
                 assertTrue(entries.indexOf(decision) < entries.indexOfOnly { it is SessionEntry.AssistantMessage && it.text == DEPLOYED })
@@ -380,6 +380,7 @@ val HarnessContractTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 assertEquals(RunEndOutcome.Completed, ended().single().outcome)
                 val entries = entries()
                 val decision = entries.filterIsInstance<SessionEntry.InteractionResolved>().single()
+                assertEquals(DecisionKind.RejectOnce, decision.kind)
                 assertEquals(if (subject == Subject.BuiltIn) "deny" else "no", decision.decision)
                 // differs: the built-in harness reports the denial to the model as a failed tool; an external harness gets the option and decides.
                 if (subject == Subject.BuiltIn) {
