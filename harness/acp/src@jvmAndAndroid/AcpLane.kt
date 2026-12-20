@@ -107,7 +107,11 @@ internal class AcpLane(private val events: HarnessSink) {
     }
 
     /** The turn was cancelled before its prompt reached the harness, so no terminal will ever come from it: the lane reports its end itself. */
-    fun abandoned(requested: RunId) { outbox.trySend(Item(HarnessEvent.TurnTerminal(requested, RunEndOutcome.Cancelled), null)) }
+    suspend fun abandoned(requested: RunId, began: Boolean) = box.withLock {
+        settle(Decision.Release)
+        if (began) { current = null; reserved = null }
+        outbox.trySend(Item(HarnessEvent.TurnTerminal(requested, RunEndOutcome.Cancelled), null))
+    }
 
     /** A rejected prompt began no turn the runner knows of; only what that turn queued is dropped. */
     suspend fun discard() = box.withLock {
