@@ -539,8 +539,6 @@ val HarnessContractTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val session = client.call(SessionOperations.List, SessionsParams(subject.agent)).sessions.single().id
                     Contract(subject, server, client, session, gates).run {
                         assertEquals("cut" to RunEndOutcome.Failed("interrupted"), ended().single().let { it.runId to it.outcome })
-                        // differs: an external Session must be resumed explicitly; a built-in one just takes the next message.
-                        if (subject == Subject.AcpScript) client.call(ExecutionOperations.Resume, ExecutionRef(session.value))
                         send("hello")
                         assertEquals(RunEndOutcome.Completed, ended(2).last().outcome)
                         val entries = entries()
@@ -575,7 +573,6 @@ val HarnessContractTest by testSuite(testConfig = TestConfig.testScope(false)) {
                             // differs: stopping the Server cancels a built-in run but loses an external one's connection.
                             val outcome = if (subject == Subject.AcpScript) RunEndOutcome.Failed("Harness connection lost") else RunEndOutcome.Cancelled
                             assertEquals(outcome, ended().single().outcome)
-                            if (subject == Subject.AcpScript) client.call(ExecutionOperations.Resume, ExecutionRef(session.value))
                             send("hello")
                             assertEquals(RunEndOutcome.Completed, ended(2).last().outcome)
                             if (subject == Subject.AcpScript) assertResumed("acp-1")
@@ -591,8 +588,6 @@ val HarnessContractTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 send("second", SendDelivery.Queue)
             }) {
                 ended()
-                // differs: an external Session is resumed first, then delivers its queue.
-                if (subject == Subject.AcpScript) client.call(ExecutionOperations.Resume, ExecutionRef(session.value))
                 assertEquals(RunEndOutcome.Completed, ended(2).last().outcome)
                 val entries = entries()
                 assertTrue(entries.indexOf(entries.filterIsInstance<SessionEntry.RunEnded>().first()) < entries.indexOfOnly { it is SessionEntry.UserMessage && it.text == "second" })
@@ -607,7 +602,6 @@ val HarnessContractTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 client.call(ChatOperations.CancelQueued, CancelQueuedParams(agent, session, queued.runId.value))
             }) {
                 ended()
-                if (subject == Subject.AcpScript) client.call(ExecutionOperations.Resume, ExecutionRef(session.value))
                 send("hello")
                 assertEquals(RunEndOutcome.Completed, ended(2).last().outcome)
                 assertTrue(entries().none { it is SessionEntry.UserMessage && it.text == "second" })
@@ -623,7 +617,6 @@ val HarnessContractTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 ended()
             }) {
                 ended()
-                if (subject == Subject.AcpScript) client.call(ExecutionOperations.Resume, ExecutionRef(session.value))
                 delay(500)
                 assertTrue(entries().none { it is SessionEntry.UserMessage && it.text == "second" })
                 send("hello")
@@ -647,7 +640,6 @@ val HarnessContractTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 journal.save(record.copy(queued = listOf(claim(slow!!, "slow"), claim(second!!, "second"))))
             }) {
                 ended()
-                if (subject == Subject.AcpScript) client.call(ExecutionOperations.Resume, ExecutionRef(session.value))
                 assertEquals(RunEndOutcome.Completed, ended(2).last().outcome)
                 delay(300)
                 val texts = entries().filterIsInstance<SessionEntry.UserMessage>().map { it.text }

@@ -16,12 +16,16 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.concurrent.Volatile
 import kotlin.uuid.Uuid
 
 private val logger = KotlinLogging.logger("kinuvo.server")
+
+private const val RESUME_CAP = 4
 
 /**
  * Runs the Agents of external harnesses: a turn is a run of its Session's [SessionRunner], over the durable binding [bindings] keeps. Its
@@ -32,9 +36,12 @@ internal class ExternalExecution(
     private val bindings: ExecutionBindings,
     private val runs: Runs,
     private val turns: ExternalTurns,
+    resumeCap: Int = RESUME_CAP,
     private val newSession: suspend (AgentId) -> SessionInfo,
 ) : ExecutionDispatch {
     private val receipts = harness.submissionReceipts
+    /** Caps the Lost Sessions resuming at once, so a Server starting with many of them doesn't open every harness together. */
+    private val resumes = Semaphore(resumeCap)
     /** Set as the Server shuts down, so queued messages stay journalled instead of racing closing harnesses. */
     @Volatile private var closing = false
     internal var retry = DeliveryRetry()
@@ -42,6 +49,8 @@ internal class ExternalExecution(
     fun close() { closing = true }
 
     private fun inbox(session: SessionId) = runs.runner(session).inbox
+
+    private suspend fun resumeLost(session: SessionId) = resumes.withPermit { bindings.autoResume(session) }
 
     private suspend fun publishQueue(agent: AgentId, session: SessionId) =
         harness.log.publish(agent, session, AgentEvent.QueueChanged(inbox(session).queued(session).map { it.display }))
@@ -101,9 +110,10 @@ internal class ExternalExecution(
         override val retry get() = this@ExternalExecution.retry
         override suspend fun ready(session: SessionId) = harness.interactions.awaitClear(session)
         override fun closed(session: SessionId) = runs.isDeleted(session) || inbox(session).closed(session)
-        // A lost or closed execution keeps its queue until it is resumed.
+        // A closed or archived execution keeps its queue; a lost one resumes for it.
         override fun pending(session: SessionId) = !runs.isDeleted(session) && (inbox(session).hasWake(session) ||
-            inbox(session).claims(session).isNotEmpty() || (!inbox(session).paused(session) && inbox(session).hasQueued(session) && bindings.isDeliverable(session)))
+            inbox(session).claims(session).isNotEmpty() || (!inbox(session).paused(session) && inbox(session).hasQueued(session) &&
+                (bindings.isDeliverable(session) || bindings.isResumable(session))))
 
         override suspend fun stalled(session: SessionId, error: Exception) {
             if (runs.isDeleted(session)) return
@@ -115,6 +125,8 @@ internal class ExternalExecution(
             if (runs.isActive(session) || harness.interactions.open(session)) return true
             val inbox = inbox(session)
             val stops = runs.runner(session).stops
+            val resumed = bindings.isResumable(session) && (inbox.hasWake(session) || !inbox.paused(session) && inbox.hasQueued(session))
+            if (resumed) resumeLost(session)
             inbox.takeWake(session)?.let { pending ->
                 inbox.settleWake(session)
                 val wake = pending.take()
@@ -131,7 +143,8 @@ internal class ExternalExecution(
             }
             // A claim left by a failed settle: its send is over, so the log tells whether its run took it.
             if (inbox.claims(session).isNotEmpty()) inbox.agent(session)?.let { inbox.reconcile(session, harness.store.entries(it, session)); publishQueue(it, session) }
-            if (!bindings.isDeliverable(session)) return false
+            // Lost again right after its resume: the pump backs off before resuming it once more.
+            if (!bindings.isDeliverable(session)) return if (resumed) throw IllegalStateException("Harness connection lost after resume") else false
             val next = inbox.take(session)?.also { inbox.agent(session)?.let { agent -> publishQueue(agent, session) } } ?: return false
             val message = next.message
             val agent = message.params.agentId
@@ -159,7 +172,9 @@ internal class ExternalExecution(
                 return false
             } catch (e: Exception) {
                 settle(agent, session, message.id, e)
-                return runs.isActive(session) || inbox.queued(session).firstOrNull()?.message?.id != message.id
+                val moved = runs.isActive(session) || inbox.queued(session).firstOrNull()?.message?.id != message.id
+                if (resumed && !moved) throw e
+                return moved
             }
             settle(agent, session, message.id, null)
             return true
@@ -189,6 +204,7 @@ internal class ExternalExecution(
         }
         // A send made after a Stop lifts its pause even when it queues, e.g. while the stopped run's cleanup still holds the Session.
         if (params.delivery != SendDelivery.Queue) runner.exclusive { runner.inbox.resume(id) }
+        if (params.delivery != SendDelivery.Queue && bindings.isLost(id)) resumes.withPermit { bindings.resumeForSend(id) }
         val queued = params.delivery == SendDelivery.Queue || params.delivery == SendDelivery.QueueIfBusy &&
             (runs.isActive(id) || harness.interactions.open(id))
         suspend fun enqueue(): SendResult {
