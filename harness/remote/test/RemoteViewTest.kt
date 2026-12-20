@@ -19,6 +19,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.test.*
+import kotlin.time.Duration.Companion.seconds
 import kotlin.test.*
 
 private class ViewSource : Remote, Remote.Connection {
@@ -31,6 +32,8 @@ private class ViewSource : Remote, Remote.Connection {
     var result = RemoteReceipt("remote", false)
     var receiptAvailable = false
     var sendGate: CompletableDeferred<Unit>? = null
+    var receiptGate: CompletableDeferred<Unit>? = null
+    val receiptLookups = mutableListOf<String>()
     var confirmed = true
     var created = false
     var closed = false
@@ -51,7 +54,7 @@ private class ViewSource : Remote, Remote.Connection {
     override suspend fun cancel(params: SessionParams) { cancels += params }
     override suspend fun answer(params: RemoteAnswerParams) = true
     override fun view(params: SubscribeParams) = updates.receiveAsFlow()
-    override suspend fun receipt(params: RemoteReceiptParams) = result.takeIf { receiptAvailable }
+    override suspend fun receipt(params: RemoteReceiptParams): RemoteReceipt? { receiptLookups += params.submissionId; receiptGate?.await(); return result.takeIf { receiptAvailable } }
     override suspend fun history(params: HistoryRangeParams): HistoryRangePage {
         ranges += params
         val entries = history.filter { it.seq >= params.after && it.seq < params.cutoff }.take(params.limit)
@@ -367,6 +370,39 @@ val RemoteViewTest by testSuite(testConfig = TestConfig.testScope(true)) {
                 assertEquals(1, source.cancels.size)
                 source.snapshot(); runCurrent()
                 assertEquals(1, source.cancels.size)
+            } finally { session.close() }
+        }
+    }
+    test("a Stop ends its send's turn even when the source can't say whether it has the prompt") {
+        with(testScope) {
+            val source = ViewSource().apply { sendGate = CompletableDeferred() }
+            val receiving = ViewReceiver(backgroundScope)
+            val session = receiving.open(source, true)
+            try {
+                source.snapshot(); runCurrent()
+                val submission = async { session.submit(receiving.input, SteeringSource.None) }
+                runCurrent()
+                source.receiptGate = CompletableDeferred()
+                submission.cancel(); runCurrent()
+                assertTrue(receiving.events.none { it is HarnessEvent.TurnTerminal })
+                advanceTimeBy(5.seconds); runCurrent()
+                assertEquals(listOf(HarnessEvent.TurnTerminal(RunId("local-run"), RunEndOutcome.Cancelled)), receiving.events.filterIsInstance<HarnessEvent.TurnTerminal>())
+            } finally { session.close() }
+        }
+    }
+    test("a send that never lands stops being looked up") {
+        with(testScope) {
+            val source = ViewSource().apply { sendGate = CompletableDeferred() }
+            val receiving = ViewReceiver(backgroundScope)
+            val session = receiving.open(source, true)
+            try {
+                source.snapshot(); runCurrent()
+                val submission = async { session.submit(receiving.input, SteeringSource.None) }
+                runCurrent()
+                submission.cancel(); runCurrent()
+                val id = requireNotNull(receiving.input.submissionId)
+                repeat(30) { source.snapshot(); runCurrent() }
+                assertEquals(21, source.receiptLookups.count { it == id })
             } finally { session.close() }
         }
     }
