@@ -11,6 +11,8 @@ dependencies {
     implementation(projects.harness.remote)
     implementation(projects.server.remote)
     testImplementation(projects.harness.acp)
+    testImplementation(projects.harness.claudeCode)
+    testImplementation(projects.gateways.kinuvoMcp)
     testImplementation(libs.konsist)
     testImplementation(libs.json.schema.validator)
     testImplementation(libs.turbine)

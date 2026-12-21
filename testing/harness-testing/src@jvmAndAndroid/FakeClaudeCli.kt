@@ -246,7 +246,7 @@ private fun fakeSession(input: BufferedReader, emit: (String) -> Unit) {
                         stream("""{"type":"content_block_start","index":0,"content_block":{"type":"text","text":"Working"}}""")
                     }
                     "stay-silent" in prompt -> interruptible = true
-                    "use-tool" in prompt || prompt.startsWith("call ") -> {
+                    "use-tool" in prompt || prompt.lines().any { it.startsWith("call ") } -> {
                         val lines = if ("use-tool" in prompt) listOf("call Bash toolu_1 {\"command\":\"ls\"}") else prompt.lines().filter { it.startsWith("call ") }
                         outstanding = lines.size
                         interruptible = true

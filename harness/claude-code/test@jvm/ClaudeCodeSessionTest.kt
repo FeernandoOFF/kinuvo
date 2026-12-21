@@ -10,7 +10,8 @@ import kinuvo.harness.ExecutionRejected
 import kinuvo.harness.ExecutionSession
 import kinuvo.harness.ExecutionSink
 import kinuvo.harness.HarnessEvent
-import kinuvo.harness.HarnessGates
+import kinuvo.harness.HarnessGate
+import kinuvo.harness.HarnessToolCategory
 import kinuvo.harness.HarnessPolicy
 import kinuvo.harness.HarnessVerdict
 import kinuvo.harness.HarnessSink
@@ -425,9 +426,11 @@ val ClaudeCodeSessionTest by testSuite(testConfig = TestConfig.testScope(false))
         }
     }
 
-    test("the factory declares unproven gates and the capabilities it can honor") {
+    test("the factory declares its proven gates and the capabilities it can honor") {
         val factory = ClaudeCodeExecutionFactory(Dispatchers.IO, DenyAll)
-        assertEquals(HarnessGates.Unproven, factory.gates(HarnessConnection("c", "C", ExecutionConnection.Acp(emptyList()))))
+        val gates = factory.gates(HarnessConnection("c", "C", ExecutionConnection.Acp(emptyList())))
+        assertTrue(gates.toolIdentity && gates.unproven.isEmpty())
+        assertEquals(HarnessGate.Disabled, gates.categories[HarnessToolCategory.Other])
         withSession { _, session ->
             assertTrue(session.capabilities.resume && session.capabilities.cancel && session.capabilities.approvals)
             assertFalse(session.capabilities.questions || session.capabilities.mcp)
