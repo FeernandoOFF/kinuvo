@@ -221,7 +221,8 @@ internal class ExternalExecution(
 
         context(_: Raise<AgentError>, _: Raise<SessionError>)
         override suspend fun replay(receipt: SubmissionReceipt, sent: SendParams): SendResult {
-            require(bindings.isBound(requireNotNull(sent.sessionId)) && bindings.sessionAgent(sent.sessionId!!) == sent.agentId) { "Session does not belong to this Agent" }
+            val session = requireNotNull(sent.sessionId)
+            require(bindings.isBound(session) && bindings.sessionAgent(session) == sent.agentId) { "Session does not belong to this Agent" }
             if (!receipts.matches(receipt, sent)) raise(SessionError.Conflict("Submission identity reused with different content"))
             return receipts.result(receipt, sent)
         }
@@ -230,14 +231,14 @@ internal class ExternalExecution(
             if (p.sessionId == null && p.delivery != SendDelivery.Queue) turns.send(p.asTurn(), null, kind = kind, commit = admit) else null
 
         context(_: Raise<AgentError>, _: Raise<SessionError>)
-        override suspend fun prepare(p: SendParams, fresh: suspend (SessionId?) -> String?): ExternalPrepared {
+        override suspend fun prepare(p: SendParams): ExternalPrepared {
             val id = p.sessionId ?: newSession(p.agentId).id
             require(bindings.owns(id) && bindings.sessionAgent(id) == p.agentId) { "Session does not belong to this Agent" }
-            val submission = fresh(id)
+            val submission = p.unusedSubmission(id, ::used)
             return ExternalPrepared(id, p, submission, RunId(submission ?: Uuid.random().toString()))
         }
 
-        override suspend fun used(p: SendParams, session: SessionId, submission: String): Boolean {
+        private suspend fun used(session: SessionId, submission: String): Boolean {
             val inbox = inbox(session)
             return submission in bindings.record(session).submissions || (inbox.queued(session) + inbox.claims(session)).any { it.message.id == submission }
         }

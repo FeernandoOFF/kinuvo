@@ -32,10 +32,7 @@ internal interface SendPreparation<P : Prepared> {
     /** Whether a Turn sent to a Session with a run in flight steers it, and a Turn waiting on an open interrupt queues. */
     val steers: Boolean get() = false
 
-    context(_: Raise<AgentError>, _: Raise<SessionError>)
-    suspend fun before(p: SendParams) {}
-
-    /** Runs [block] under the lock a send of [p] holds. */
+    /** Checks what needs no lock, then runs [block] under the lock a send of [p] holds. */
     context(_: Raise<AgentError>, _: Raise<SessionError>)
     suspend fun guarded(p: SendParams, block: suspend () -> SendResult?): SendResult?
 
@@ -46,11 +43,9 @@ internal interface SendPreparation<P : Prepared> {
     /** Starts [p] without a Session to order it in, when it needs none. */
     suspend fun direct(p: SendParams, admit: SendAdmit): SendResult? = null
 
-    /** Checks and stages [p]; null when it is not to be sent. [fresh] gives the submission it carries, replaced if its id was used already. */
+    /** Checks and stages [p]; null when it is not to be sent. */
     context(_: Raise<AgentError>, _: Raise<SessionError>)
-    suspend fun prepare(p: SendParams, fresh: suspend (SessionId?) -> String?): P?
-
-    suspend fun used(p: SendParams, session: SessionId, submission: String): Boolean
+    suspend fun prepare(p: SendParams): P?
 
     fun lifts(p: SendParams) = p.delivery != SendDelivery.Queue
 
@@ -73,13 +68,16 @@ internal interface SendPreparation<P : Prepared> {
     suspend fun start(prepared: P, stops: Long?, admit: SendAdmit): SendResult
 }
 
+/** [SendParams.submissionId], replaced when [session] already used it. */
+internal suspend fun SendParams.unusedSubmission(session: SessionId?, used: suspend (SessionId, String) -> Boolean): String? =
+    submissionId?.let { id -> if (session != null && used(session, id)) Uuid.random().toString() else id }
+
 /** Sends to any Agent's Session: [SendPreparation] hooks supply what is harness-specific, the order lives here. */
 internal class SendPath(private val harness: AgentRuntime, private val runs: Runs) {
     private val receipts = harness.submissionReceipts
 
     context(_: Raise<AgentError>, _: Raise<SessionError>)
     suspend fun <P : Prepared> send(hook: SendPreparation<P>, sent: SendParams, p: SendParams, admit: SendAdmit): SendResult? {
-        hook.before(p)
         return hook.guarded(p) { deliver(hook, sent, p, admit) }
     }
 
@@ -89,9 +87,7 @@ internal class SendPath(private val harness: AgentRuntime, private val runs: Run
         if (p.requireNoInterrupts && p.sessionId?.let { harness.interactions.open(it) } == true)
             raise(SessionError.Conflict("Answer the open interrupts with resume"))
         hook.direct(p, admit)?.let { return it }
-        val prepared = hook.prepare(p) { session ->
-            p.submissionId?.let { id -> if (session != null && hook.used(p, session, id)) Uuid.random().toString() else id }
-        } ?: return null
+        val prepared = hook.prepare(p) ?: return null
         val session = prepared.session
         val inbox = runs.runner(session).inbox
         fun result(queued: Boolean) = SendResult(session, prepared.runId, prepared.text, prepared.activation, queued)
