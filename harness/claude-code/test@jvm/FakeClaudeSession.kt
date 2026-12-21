@@ -1,14 +1,22 @@
 package kinuvo.harness.claudecode
 
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import java.io.BufferedReader
 import java.io.File
 import kotlin.system.exitProcess
 
 /**
  * A multi-turn `claude` stand-in; the prompt picks the turn: say-hello, say-second, use-tool, do-fail, do-crash, go-slow, result-then-eof, stay-silent.
- * Environment: FAKE_JOURNAL (file that records input, interrupts and init), FAKE_RESUME or FAKE_SESSION_ID (the id it reports), FAKE_INTERRUPT=ack-only (never ends an interrupted turn).
+ * `call <Tool> <tool_use_id> <json input>` lines (several per prompt) make it attempt those tools: it sends the PreToolUse hook, obeys the reply (allow executes; deny or an
+ * error blocks; ask issues can_use_tool with the same id and input and executes only on allow), and journals attempt, hook:<decision>, permission:<behavior>, executed and denied.
+ * Environment: FAKE_JOURNAL (file that records input, interrupts and init), FAKE_RESUME or FAKE_SESSION_ID (the id it reports), FAKE_INTERRUPT=ack-only (never ends an interrupted turn),
+ * FAKE_MODE (change-input, change-id: the can_use_tool for an ask differs from the hook's call),
+ * FAKE_LISTING (managed, extra: what get_hooks_listing reports; extra-after-open, error-after-open: only from the second listing on).
  * Like the real CLI it reports its session id only after the first input.
  */
 internal fun fakeSession(input: BufferedReader, emit: (String) -> Unit) {
@@ -35,32 +43,100 @@ internal fun fakeSession(input: BufferedReader, emit: (String) -> Unit) {
         result(text = text)
     }
 
+    val mode = System.getenv("FAKE_MODE")
     val initialize = json(input.readLine() ?: exitProcess(3))
+    val hookEvents = initialize["request"]!!.jsonObject["hooks"]?.jsonObject?.keys.orEmpty()
     val hooksApplied = System.getenv("FAKE_NO_HOOKS") == null
     emit(successFrame(initialize["request_id"]!!.jsonPrimitive.content, json(VERIFIED_INITIALIZE_RESPONSE.let { if (hooksApplied) it else it.replace("\"hooks_applied\": true", "\"hooks_applied\": false") }).toString()))
 
     var inited = false
     var interruptible = false
-    var afterHook: (() -> Unit)? = null
+    val awaiting = mutableMapOf<String, (JsonObject?) -> Unit>()
+    var outstanding = 0
+    var listings = 0
+    fun finishCall(callId: String, executed: Boolean) {
+        emit("""{"type":"user","session_id":"$sid","uuid":"u-${next()}","parent_tool_use_id":null,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"$callId","content":"${if (executed) "done" else "blocked by hook"}","is_error":${!executed}}]}}""")
+        if (--outstanding == 0) {
+            interruptible = false
+            assistant("msg_t_end", """{"type":"text","text":"Blocked."}""")
+            result(text = "Blocked.")
+        }
+    }
+    fun attempt(name: String, callId: String, toolInput: JsonObject) {
+        fun execute() { record("executed:$name:$callId"); finishCall(callId, true) }
+        fun deny() { record("denied:$name:$callId"); finishCall(callId, false) }
+        record("attempt:$name:$callId")
+        assistant("msg_t_$callId", """{"type":"tool_use","id":"$callId","name":"$name","input":$toolInput}""")
+        val hookId = "hook-${next()}"
+        emit(buildJsonObject {
+            put("type", "control_request")
+            put("request_id", hookId)
+            put("request", buildJsonObject {
+                put("subtype", "hook_callback")
+                put("callback_id", "kinuvo-policy")
+                put("tool_use_id", callId)
+                put("input", buildJsonObject {
+                    put("hook_event_name", "PreToolUse")
+                    put("tool_name", name)
+                    put("tool_input", toolInput)
+                    put("tool_use_id", callId)
+                    put("session_id", sid)
+                })
+            })
+        }.toString())
+        awaiting[hookId] = { body ->
+            val decision = body?.get("hookSpecificOutput")?.jsonObject?.get("permissionDecision")?.jsonPrimitive?.content ?: "error"
+            record("hook:$decision")
+            when {
+                decision == "allow" -> execute()
+                decision == "ask" -> {
+                    val permissionId = "perm-${next()}"
+                    emit(buildJsonObject {
+                        put("type", "control_request")
+                        put("request_id", permissionId)
+                        put("request", buildJsonObject {
+                            put("subtype", "can_use_tool")
+                            put("tool_name", name)
+                            put("tool_use_id", if (mode == "change-id") "other-$callId" else callId)
+                            put("input", if (mode == "change-input") buildJsonObject { put("changed", true) } else toolInput)
+                        })
+                    }.toString())
+                    awaiting[permissionId] = { reply ->
+                        val behavior = reply?.get("behavior")?.jsonPrimitive?.content ?: "error"
+                        record("permission:$behavior${if (reply != null && "updatedPermissions" in reply) ":updatedPermissions" else ""}")
+                        if (behavior == "allow") execute() else deny()
+                    }
+                }
+                else -> deny()
+            }
+        }
+    }
     while (true) {
         val frame = json(input.readLine() ?: return)
         when (frame["type"]?.jsonPrimitive?.content) {
             "control_request" -> {
                 val request = frame["request"]!!.jsonObject
+                if (request["subtype"]?.jsonPrimitive?.content == "get_hooks_listing" && ++listings > 1 && System.getenv("FAKE_LISTING") == "error-after-open") {
+                    emit(errorFrame(frame["request_id"]!!.jsonPrimitive.content, "listing failed"))
+                } else if (request["subtype"]?.jsonPrimitive?.content == "get_hooks_listing") {
+                    val rows = hookEvents.map { """{"event":"$it","matcher":"","source":"sessionHook","sourceLabel":"Session","type":"callback","displayText":"","commandText":"","contentLabel":""}""" } +
+                        listOfNotNull(if (System.getenv("FAKE_LISTING") == "extra" || (System.getenv("FAKE_LISTING") == "extra-after-open" && listings > 1)) """{"event":"PostToolUse","matcher":"","source":"userSettings","sourceLabel":"User","type":"command","displayText":"","commandText":"","contentLabel":""}""" else null)
+                    val managed = System.getenv("FAKE_LISTING") == "managed"
+                    emit(successFrame(frame["request_id"]!!.jsonPrimitive.content, """{"events":[],"hooks":[${rows.joinToString(",")}],"eventCatalog":[],"policy":{"disabledByPolicy":false,"managedOnly":$managed,"pluginOnly":false,"allDisabled":false,"policyHookCount":0}}"""))
+                }
                 if (request["subtype"]?.jsonPrimitive?.content == "interrupt") {
                     record("interrupt")
                     emit(successFrame(frame["request_id"]!!.jsonPrimitive.content))
                     if (interruptible && System.getenv("FAKE_INTERRUPT") != "ack-only") {
                         interruptible = false
+                        awaiting.clear()
                         result(subtype = "error_during_execution", isError = true, errors = """["interrupted"]""")
                     }
                 }
             }
-            "control_response" -> afterHook?.let {
-                afterHook = null
-                val reply = frame["response"]!!.jsonObject["response"]?.jsonObject?.get("hookSpecificOutput")?.jsonObject
-                record("hook:${reply?.get("permissionDecision")?.jsonPrimitive?.content}")
-                it()
+            "control_response" -> {
+                val response = frame["response"]!!.jsonObject
+                awaiting.remove(response["request_id"]!!.jsonPrimitive.content)?.invoke(if (response["subtype"]?.jsonPrimitive?.content == "success") response["response"]?.jsonObject else null)
             }
             "user" -> {
                 val prompt = frame["message"]!!.jsonObject["content"]!!.jsonPrimitive.content
@@ -90,19 +166,14 @@ internal fun fakeSession(input: BufferedReader, emit: (String) -> Unit) {
                         stream("""{"type":"content_block_start","index":0,"content_block":{"type":"text","text":"Working"}}""")
                     }
                     "stay-silent" in prompt -> interruptible = true
-                    "use-tool" in prompt -> {
-                        stream("""{"type":"message_start","message":{"id":"msg_t","role":"assistant"}}""")
-                        stream("""{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_1","name":"Bash","input":{}}}""")
-                        stream("""{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"command\":"}}""")
-                        stream("""{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"\"ls\"}"}}""")
-                        stream("""{"type":"content_block_stop","index":0}""")
-                        assistant("msg_t", """{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"ls"}}""")
-                        afterHook = {
-                            emit("""{"type":"user","session_id":"$sid","uuid":"u-${next()}","parent_tool_use_id":null,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"blocked by hook","is_error":true}]}}""")
-                            assistant("msg_t2", """{"type":"text","text":"Blocked."}""")
-                            result(text = "Blocked.")
+                    "use-tool" in prompt || prompt.startsWith("call ") -> {
+                        val lines = if ("use-tool" in prompt) listOf("call Bash toolu_1 {\"command\":\"ls\"}") else prompt.lines().filter { it.startsWith("call ") }
+                        outstanding = lines.size
+                        interruptible = true
+                        for (line in lines) {
+                            val (_, name, callId, body) = line.split(' ', limit = 4)
+                            attempt(name, callId, json(body))
                         }
-                        emit(HOOK_CALLBACK.replace("\"tu1\"", "\"toolu_1\""))
                     }
                 }
             }

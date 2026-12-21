@@ -4,6 +4,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -62,6 +63,9 @@ sealed interface ClaudeCodeRequest {
 
     @Serializable @SerialName("set_model")
     data class SetModel(val model: String? = null) : ClaudeCodeRequest
+
+    @Serializable @SerialName("get_hooks_listing")
+    data object GetHooksListing : ClaudeCodeRequest
 }
 
 /** The success body of `initialize`; unknown capabilities and fields are ignored. */
@@ -72,7 +76,38 @@ data class InitializeResponse(
     @SerialName("hooks_applied") val hooksApplied: Boolean? = null,
     @SerialName("hook_on_failure_supported") val hookOnFailureSupported: Boolean? = null,
     @SerialName("session_state") val sessionState: String? = null,
+    @SerialName("work_in_flight") val workInFlight: WorkInFlight? = null,
     val capabilities: List<String> = emptyList(),
+)
+
+@Serializable
+data class WorkInFlight(
+    @SerialName("background_tasks") val backgroundTasks: Int,
+    @SerialName("session_crons") val sessionCrons: Int,
+    val busy: Boolean,
+)
+
+/** The hooks the CLI lists, with the policy that can disable or add some; unknown fields are ignored. */
+@Serializable
+internal data class HooksListing(
+    val hooks: List<ListedHook>,
+    val policy: HooksPolicy,
+    val safeMode: JsonElement? = null,
+    val bareMode: JsonElement? = null,
+    val errors: List<JsonElement> = emptyList(),
+)
+
+@Serializable
+internal data class ListedHook(val event: String, val source: String, val disabled: Boolean? = null)
+
+@Serializable
+internal data class HooksPolicy(
+    val disabledByPolicy: Boolean,
+    val managedOnly: Boolean,
+    val pluginOnly: Boolean,
+    val allDisabled: Boolean,
+    val policyHookCount: Int,
+    val policyUnreadable: Boolean? = null,
 )
 
 /** Incoming `control_request` payloads. */
