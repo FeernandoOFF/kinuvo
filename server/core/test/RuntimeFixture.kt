@@ -58,7 +58,10 @@ internal class RuntimeFixture(plugins: List<ServerPlugin> = emptyList(), private
     val transcripts: Store = TestHome(sources, database).store
     /** Sessions whose metadata reads fail, as a broken store would. */
     var unreadable = emptySet<SessionId>()
+    /** Wraps every single-entry append, to fail it before or after it lands. */
+    var appends: suspend (SessionEntry, suspend () -> Unit) -> Unit = { _, write -> write() }
     val store = object : Store by transcripts {
+        override suspend fun append(agentId: AgentId, sessionId: SessionId, entry: SessionEntry) = appends(entry) { transcripts.append(agentId, sessionId, entry) }
         override suspend fun agents() = listOf(agent)
         override suspend fun session(agentId: AgentId, sessionId: SessionId) = if (sessionId in unreadable) error("Session store unavailable") else transcripts.session(agentId, sessionId).copy(settings = transcripts.entries(agentId, sessionId).filterIsInstance<SessionEntry.Settings>().lastOrNull()?.settings ?: SessionSettings())
     }
