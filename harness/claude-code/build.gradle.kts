@@ -8,6 +8,8 @@ kotlin {
     sourceSets {
         commonMain {
             dependencies {
+                implementation(projects.harness.api)
+                implementation(projects.protocol)
                 implementation(libs.kotlinx.coroutines.core)
             }
         }
