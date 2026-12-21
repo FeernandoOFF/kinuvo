@@ -42,6 +42,7 @@ import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -73,6 +74,7 @@ private class LiveRig(private val previous: String? = null, val dir: File = File
     init { dir.mkdirs(); File(dir, "a.txt").writeText(MARKER) }
 
     suspend fun open(): ExecutionSession = withTimeout(DEADLINE_MILLIS) {
+        // The factory ignores the connection record until Claude Code has its own variant.
         factory.open(HarnessConnection("c", "Claude", ExecutionConnection.Acp(emptyList())), AgentRegistration(AgentId("a"), "Agent", "c", cwd = dir.canonicalPath), binding)
     }
 
@@ -137,7 +139,7 @@ val ClaudeCodeLiveTest by testSuite(testConfig = TestConfig.testScope(false).onl
         live { rig, session ->
             rig.send(session, READ_PROMPT, "r1")
             rig.answer(session, "deny")
-            assertNotNull(rig.terminal().single().outcome)
+            assertFalse(rig.terminal().single().outcome is RunEndOutcome.Failed)
             assertTrue(rig.toolOutputs().none { MARKER in it })
             assertTrue(MARKER !in rig.text())
         }
