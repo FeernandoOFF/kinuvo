@@ -15,7 +15,7 @@ data class ClaudeCodeLaunchOptions(
 ) {
     init {
         require(executable.isNotBlank()) { "Executable is blank" }
-        for ((flag, value) in listOf("resume" to resume, "model" to model)) {
+        for ((flag, value) in listOf("resume" to resume, "model" to model, "mcpConfig" to mcpConfig)) {
             require(value == null || (value.isNotBlank() && !value.startsWith("-"))) { "Invalid $flag '$value'" }
         }
         for (entry in (tools.orEmpty() + allowedTools + disallowedTools + settingSources.orEmpty())) {

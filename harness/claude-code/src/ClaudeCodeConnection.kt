@@ -4,6 +4,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
@@ -70,7 +71,7 @@ class ClaudeCodeConnection(
     val messages: Flow<OutputMessage> = outputs.receiveAsFlow()
 
     /** Completes exactly once, when the connection ends for any reason. */
-    val lost: CompletableDeferred<ClaudeCodeLost> get() = lostSignal
+    val lost: Deferred<ClaudeCodeLost> get() = lostSignal
 
     init {
         this.scope.launch { readLoop() }
@@ -215,5 +216,6 @@ class ClaudeCodeConnection(
         waiting.forEach { it.completeExceptionally(failure) }
         running.forEach { it.cancel() }
         outputs.close()
+        job.complete()
     }
 }

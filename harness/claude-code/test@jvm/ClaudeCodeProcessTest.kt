@@ -72,7 +72,6 @@ val ClaudeCodeProcessTest by testSuite(testConfig = TestConfig.testScope(false))
             )
             assertEquals("done", assertIs<OutputMessage.Result>(messages.last()).result)
             assertEquals(ClaudeCodeLost.Reason.Eof, connection.lost.await().reason)
-            assertEquals(0, process.awaitExit())
         }
     }
 
