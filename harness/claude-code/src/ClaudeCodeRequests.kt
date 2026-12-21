@@ -161,7 +161,7 @@ internal class ClaudeCodeRequests(
     /** A Kinuvo MCP call is decided by its own tool gate behind the endpoint, so the hook only checks it is that server's call for this run; anything else under `mcp__` is refused. */
     private suspend fun delegateKinuvoMcp(run: ClaudeCodeRun, id: String, name: String, provenance: ClaudeCodeMcpProvenance?): JsonObject {
         val descriptor = run.mcp
-        val delegated = descriptor != null && run.mcpAcknowledged && name.removePrefix(KINUVO_PREFIX) in descriptor.toolNames && name.startsWith(KINUVO_PREFIX) &&
+        val delegated = descriptor != null && run.mcpAcknowledged && name.startsWith(KINUVO_PREFIX) && name.removePrefix(KINUVO_PREFIX) in descriptor.toolNames &&
             provenance == ClaudeCodeMcpProvenance(KINUVO_MCP, "dynamic")
         if (!delegated) return refuse(run, id, "MCP tools are not available")
         val allowed = lock.withLock {

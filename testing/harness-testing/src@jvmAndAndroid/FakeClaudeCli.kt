@@ -13,7 +13,17 @@ import java.net.HttpURLConnection
 import java.net.URI
 import kotlin.system.exitProcess
 
-private const val INITIALIZE_RESPONSE = """{"claude_code_version":"2.1.341","current_permission_mode":"default","hooks_applied":true,"hook_on_failure_supported":true,"session_state":"idle","capabilities":[],"work_in_flight":{"background_tasks":0,"session_crons":0,"busy":false}}"""
+/** The `initialize` response recorded from CLI 2.1.341. */
+const val VERIFIED_INITIALIZE_RESPONSE = """{
+  "claude_code_version": "2.1.341",
+  "current_permission_mode": "default",
+  "hooks_applied": true,
+  "hook_on_failure_supported": true,
+  "other_hook_ask_outranks_host": true,
+  "session_state": "idle",
+  "capabilities": ["ui_surface_v1", "mcp_call_result_not_for_model_v1", "future_capability_v9"],
+  "work_in_flight": {"background_tasks": 0, "session_crons": 0, "busy": false}
+}"""
 
 private fun json(text: String): JsonObject = Json.parseToJsonElement(text).jsonObject
 
@@ -35,7 +45,7 @@ fun main() {
  * error blocks; ask issues can_use_tool with the same id and input and executes only on allow), and journals attempt, hook:<decision>, permission:<behavior>, executed and denied.
  * Environment: FAKE_JOURNAL (file that records input, interrupts and init), FAKE_RESUME or FAKE_SESSION_ID (the id it reports), FAKE_INTERRUPT=ack-only (never ends an interrupted turn),
  * FAKE_MODE (change-input, change-id: the can_use_tool for an ask differs from the hook's call; bypass: executes every call without either callback),
- * FAKE_MCP (set-error, set-errors, status-wrong: how it answers mcp_set_servers and mcp_status) and FAKE_MCP_PROVENANCE (none, foreign: what a `mcp__kinuvo__*` call reports as its server),
+ * FAKE_MCP (set-error, set-errors, status-error, status-wrong: how it answers mcp_set_servers and mcp_status) and FAKE_MCP_PROVENANCE (none, foreign: what a `mcp__kinuvo__*` call reports as its server),
  * mcp_set_servers keeps the configured servers; an allowed `mcp__<server>__<tool>` call is POSTed to that server's url as tools/call and journals mcp:<id>:ok|error (the tool's own effect is counted by the host),
  * FAKE_LISTING (managed, extra: what get_hooks_listing reports; extra-after-open, error-after-open: only from the second listing on).
  * Like the real CLI it reports its session id only after the first input.
@@ -68,7 +78,7 @@ private fun fakeSession(input: BufferedReader, emit: (String) -> Unit) {
     val initialize = json(input.readLine() ?: exitProcess(3))
     val hookEvents = initialize["request"]!!.jsonObject["hooks"]?.jsonObject?.keys.orEmpty()
     val hooksApplied = System.getenv("FAKE_NO_HOOKS") == null
-    emit(successFrame(initialize["request_id"]!!.jsonPrimitive.content, json(INITIALIZE_RESPONSE.let { if (hooksApplied) it else it.replace("\"hooks_applied\":true", "\"hooks_applied\":false") }).toString()))
+    emit(successFrame(initialize["request_id"]!!.jsonPrimitive.content, json(VERIFIED_INITIALIZE_RESPONSE.let { if (hooksApplied) it else it.replace("\"hooks_applied\": true", "\"hooks_applied\": false") }).toString()))
 
     var servers = JsonObject(emptyMap())
     var inited = false
@@ -196,7 +206,7 @@ private fun fakeSession(input: BufferedReader, emit: (String) -> Unit) {
                         if (failure == "set-error") emit(errorFrame(id, "set failed"))
                         else emit(successFrame(id, """{"added":${servers.keys.toList().let { names -> "[" + names.joinToString(",") { "\"$it\"" } + "]" }},"removed":[],"errors":${if (failure == "set-errors") """{"kinuvo":"unreachable"}""" else "{}"}}"""))
                     }
-                    "mcp_status" -> {
+                    "mcp_status" -> if (System.getenv("FAKE_MCP") == "status-error") emit(errorFrame(frame["request_id"]!!.jsonPrimitive.content, "status failed")) else {
                         val rows = servers.map { (name, config) ->
                             val status = if (System.getenv("FAKE_MCP") == "status-wrong") "failed" else "connected"
                             """{"name":"$name","status":"$status","source":"dynamic","config":$config}"""

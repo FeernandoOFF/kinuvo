@@ -75,7 +75,9 @@ sealed interface ClaudeCodeRequest {
 }
 
 @Serializable
-data class ClaudeCodeHttpMcp(val type: String, val url: String, val headers: Map<String, String>)
+data class ClaudeCodeHttpMcp(val type: String, val url: String, val headers: Map<String, String>) {
+    override fun toString() = "ClaudeCodeHttpMcp($type, $url)"
+}
 
 @Serializable
 internal data class McpSetServersResult(val added: List<String> = emptyList(), val removed: List<String> = emptyList(), val errors: Map<String, String> = emptyMap())

@@ -157,6 +157,8 @@ class ClaudeCodeConnection(
         if (applied.errors.isNotEmpty()) throw ClaudeCodeMcpRefused("MCP servers failed to connect: ${applied.errors.keys.sorted().joinToString()}", mayBeApplied = true)
         val status = try {
             ClaudeCodeJson.decodeFromJsonElement(McpStatusResponse.serializer(), request(ClaudeCodeRequest.McpStatus)).mcpServers
+        } catch (e: ClaudeCodeRequestFailed) {
+            throw ClaudeCodeMcpRefused("Claude Code refused the MCP status request", mayBeApplied = true)
         } catch (e: SerializationException) {
             throw ClaudeCodeMcpRefused("Unreadable MCP status", mayBeApplied = true)
         }

@@ -212,7 +212,7 @@ val ClaudeCodeMcpSessionTest by testSuite(testConfig = TestConfig.testScope(fals
         }
     }
 
-    for (failure in listOf("set-error", "set-errors", "status-wrong")) test("$failure rejects the submit before any prompt") {
+    for (failure in listOf("set-error", "set-errors", "status-error", "status-wrong")) test("$failure rejects the submit before any prompt") {
         McpEndpointStub().use { stub ->
             withSession(SessionRig(env = mapOf("FAKE_MCP" to failure))) { rig, session ->
                 assertFailsWith<ExecutionRejected> { rig.send(session, "say-hello", "r1", mcp = stub.descriptor) }

@@ -66,7 +66,7 @@ private val Probes = mapOf(
     HarnessToolCategory.Other to ("Agent" to """{"prompt":"p"}"""),
 )
 
-/** Runs real turns of the factory against the fake CLI through a Server runner; executions are what the fake journals or the Server tool counts, never callback counts. */
+/** Runs real turns of the factory against the fake CLI through a Server runner; every case must send and reach the fake (no case is refused before launch); executions are what the fake journals or the Server tool counts, never callback counts. */
 private class ClaudeCodeDriver(private val mode: String? = null) : PolicyConformanceDriver {
     override val gates = ClaudeCodeExecutionFactory(Dispatchers.IO, { _, _, _, _ -> error("unused") }).gates(Connection)
 
@@ -119,8 +119,8 @@ private class ClaudeCodeDriver(private val mode: String? = null) : PolicyConform
                         client.call(SessionOperations.Respond, RespondParams(session.id, interaction.id, answer))
                     }
                 }
-                val sent = runCatching { client.call(ChatOperations.Send, SendParams(agent, session.id, "call $name $CALL $input")) }
-                if (sent.isSuccess) try {
+                client.call(ChatOperations.Send, SendParams(agent, session.id, "call $name $CALL $input"))
+                try {
                     withTimeout(20_000) { finished.await() }
                 } catch (e: TimeoutCancellationException) {
                     error("No terminal for $case; journal ${if (journal.exists()) journal.readLines().map { it.take(60) } else "none"}; asked=$asked")
@@ -128,7 +128,7 @@ private class ClaudeCodeDriver(private val mode: String? = null) : PolicyConform
                 answers.cancel()
                 interactions.close()
                 val lines = if (journal.exists()) journal.readLines() else emptyList()
-                if (case.category == HarnessToolCategory.Other && sent.isSuccess) assertTrue(lines.any { it.startsWith("attempt:$name:") }, "The fake never attempted $name")
+                assertTrue(lines.any { it.startsWith("attempt:$name:") }, "The fake never attempted $name for $case")
                 val executions = toolRuns + lines.count { it.startsWith("executed:") }
                 PolicyConformanceResult(executions == 0 && !asked, asked, executions)
             }

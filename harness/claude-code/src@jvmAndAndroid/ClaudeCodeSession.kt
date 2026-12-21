@@ -47,7 +47,6 @@ internal class ClaudeCodeSession(
     private val submits = Mutex()
     @Volatile private var waiting: Pair<RunId, CompletableDeferred<Unit>>? = null
     private var firstPrompt = previous == null
-    private var current: ClaudeCodeRun? = null
 
     fun start() {
         requests.notify = { run, notice ->
@@ -71,11 +70,12 @@ internal class ClaudeCodeSession(
                 throw ExecutionRejected("The Claude Code connection was lost", e)
             }
             val accepted = CompletableDeferred<Unit>()
+            val claudeRun = ClaudeCodeRun(run, input.kind, input.mcp)
             gate.withLock {
                 if (reducer.isLost) throw ExecutionRejected("The Claude Code connection was lost")
                 if (reducer.busy) throw ExecutionRejected("The harness is already running a turn")
                 waiting = run to accepted
-                requests.begin(ClaudeCodeRun(run, input.kind, input.mcp).also { current = it })
+                requests.begin(claudeRun)
                 perform(reducer.reserve(run))
             }
             try {
@@ -85,7 +85,7 @@ internal class ClaudeCodeSession(
                 throw e
             }
             withContext(NonCancellable) {
-                installMcp(input)
+                installMcp(input, claudeRun)
                 val initial = firstPrompt
                 firstPrompt = false
                 val sessionId = gate.withLock { reducer.sessionId }.orEmpty()
@@ -101,10 +101,10 @@ internal class ClaudeCodeSession(
         }
     }
 
-    private suspend fun installMcp(input: ExecutionInput) {
+    private suspend fun installMcp(input: ExecutionInput, claudeRun: ClaudeCodeRun) {
         try {
             connection.replaceMcp(input.mcp)
-            current?.mcpAcknowledged = true
+            claudeRun.mcpAcknowledged = true
         } catch (e: ClaudeCodeMcpRefused) {
             if (e.mayBeApplied) lose(e.message.orEmpty()) else gate.withLock { perform(reducer.abandoned()) }
             throw ExecutionRejected(e.message ?: "The MCP servers were refused", e)
@@ -114,6 +114,11 @@ internal class ClaudeCodeSession(
         } catch (e: ClaudeCodeTimeoutException) {
             lose(e.message.orEmpty())
             throw ExecutionRejected("Claude Code did not answer the MCP servers request", e)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            lose("Installing the MCP servers failed: ${e.message}")
+            throw ExecutionRejected("The MCP servers could not be installed", e)
         }
     }
 
