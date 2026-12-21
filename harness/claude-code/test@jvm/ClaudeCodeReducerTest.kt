@@ -92,12 +92,12 @@ val ClaudeCodeReducerTest by testSuite {
             full("m1", """{"type":"thinking","thinking":"hmm"},{"type":"text","text":"Look"},$TOOL_BLOCK"""),
         )
         assertEquals(1, rig.outputs.count { it is AgentEvent.ToolCallStart })
-        assertEquals(AgentEvent.ToolCallStart(ToolCallId("tu1"), "Bash", """{"command":"ls"}"""), rig.outputs.single { it is AgentEvent.ToolCallStart })
+        assertEquals(AgentEvent.ToolCallStart(ToolCallId("tu1"), "Bash", """{"command":"ls"}""", nativeIdentity("Bash")), rig.outputs.single { it is AgentEvent.ToolCallStart })
         assertEquals(
             listOf<SessionEntry>(
                 SessionEntry.Reasoning("hmm", messageId = "s1:m1:0"),
                 SessionEntry.AssistantMessage("Look", "s1:m1:1"),
-                SessionEntry.ToolCall(ToolCallId("tu1"), "Bash", """{"command":"ls"}"""),
+                SessionEntry.ToolCall(ToolCallId("tu1"), "Bash", """{"command":"ls"}""", nativeIdentity("Bash")),
             ),
             rig.commits,
         )
@@ -122,8 +122,8 @@ val ClaudeCodeReducerTest by testSuite {
     test("a tool result carries the call's name, is_error belongs to the result and not the run") {
         val rig = TurnRig()
         rig.feed(full("m1", TOOL_BLOCK), toolResult("tu1", """[{"type":"text","text":"a"},{"type":"image"}]""", isError = true), result(text = "done"))
-        assertEquals(AgentEvent.ToolCallResult(ToolCallId("tu1"), "a\n[unsupported image content]", true), rig.outputs.filterIsInstance<AgentEvent.ToolCallResult>().single())
-        assertEquals(SessionEntry.ToolResult(ToolCallId("tu1"), "Bash", "a\n[unsupported image content]", true), rig.commits.filterIsInstance<SessionEntry.ToolResult>().single())
+        assertEquals(AgentEvent.ToolCallResult(ToolCallId("tu1"), "a\n[unsupported image content]", true, nativeIdentity("Bash")), rig.outputs.filterIsInstance<AgentEvent.ToolCallResult>().single())
+        assertEquals(SessionEntry.ToolResult(ToolCallId("tu1"), "Bash", "a\n[unsupported image content]", true, identity = nativeIdentity("Bash")), rig.commits.filterIsInstance<SessionEntry.ToolResult>().single())
         assertEquals(RunEndOutcome.Completed, rig.terminals.single().outcome)
     }
 

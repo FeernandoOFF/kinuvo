@@ -3,6 +3,7 @@ package kinuvo.harness.claudecode
 import kinuvo.harness.ExecutionFactory
 import kinuvo.harness.ExecutionSession
 import kinuvo.harness.HarnessGates
+import kinuvo.harness.HarnessPolicy
 import kinuvo.harness.SessionBinding
 import kinuvo.protocol.execution.AgentRegistration
 import kinuvo.protocol.execution.HarnessConnection
@@ -16,14 +17,14 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
- * Not wired into any catalog, host or preset: its gates stay unproven, so the Server refuses ordinary admission, and [requests] is a fixed
- * refusal until a policy gate replaces it. There is no Claude Code connection variant yet; [launchOptions] and [launcher] stand in for one.
+ * Not wired into any catalog, host or preset: its gates stay unproven, so the Server refuses ordinary admission. Every tool call is decided by
+ * [policy]; the launch restricts the CLI's tools, settings and MCP servers. There is no Claude Code connection variant yet; [launchOptions] and [launcher] stand in for one.
  */
 class ClaudeCodeExecutionFactory(
     private val io: CoroutineDispatcher,
+    private val policy: HarnessPolicy,
     private val launchOptions: ClaudeCodeLaunchOptions = ClaudeCodeLaunchOptions(),
     private val launcher: ClaudeCodeLauncher = processLauncher(io),
-    private val requests: ClaudeCodeRequestHandler = DenyClaudeCodeRequests,
     private val stopTimeoutMillis: Long = 3_000,
 ) : ExecutionFactory {
     init {
@@ -40,14 +41,18 @@ class ClaudeCodeExecutionFactory(
         require(File(cwd).isAbsolute) { "The working directory must be absolute: $cwd" }
         val previous = binding.state.snapshot().externalSessionId
         val own = binding.scope + SupervisorJob(binding.scope.coroutineContext[Job])
+        val requests = ClaudeCodeRequests(registration, binding, policy)
         var connection: ClaudeCodeConnection? = null
         try {
-            val argv = launchOptions.copy(resume = previous, includePartialMessages = true, tools = emptyList(), settingSources = emptyList()).argv()
-            val process = ClaudeCodeProcess.start(argv, own, io, cwd, launcher = launcher)
-            connection = ClaudeCodeConnection(process, requests, own).also { it.initialize(PolicyHooks) }
-            return ClaudeCodeSession(connection, binding, own, previous, stopTimeoutMillis).also { it.start() }
+            val process = ClaudeCodeProcess.start(launchOptions.copy(resume = previous).argv(), own, io, cwd, ClaudeCodeEnvironment, launcher)
+            connection = ClaudeCodeConnection(process, requests, own).also {
+                it.initialize(PolicyHooks)
+                it.verifyHooks()
+            }
+            return ClaudeCodeSession(connection, binding, own, previous, stopTimeoutMillis, requests).also { it.start() }
         } catch (e: Throwable) {
             withContext(NonCancellable) {
+                requests.close()
                 connection?.close()
                 own.cancel()
             }

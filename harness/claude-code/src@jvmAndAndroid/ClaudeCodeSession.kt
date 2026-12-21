@@ -4,6 +4,7 @@ import kinuvo.harness.ExecutionAcceptance
 import kinuvo.harness.ExecutionInput
 import kinuvo.harness.ExecutionRejected
 import kinuvo.harness.ExecutionSession
+import kinuvo.harness.HarnessEvent
 import kinuvo.harness.RunKind
 import kinuvo.harness.SessionBinding
 import kinuvo.harness.SteeringSource
@@ -35,8 +36,9 @@ internal class ClaudeCodeSession(
     private val own: CoroutineScope,
     previous: String?,
     private val stopTimeoutMillis: Long,
+    private val requests: ClaudeCodeRequests,
 ) : ExecutionSession {
-    override val capabilities = ExecutionCapabilities(resume = true, cancel = true)
+    override val capabilities = ExecutionCapabilities(resume = true, cancel = true, approvals = true)
 
     private val reducer = ClaudeCodeReducer(previous, binding.state.generation)
     private val lane = ClaudeCodeLane(binding, ::acceptance, ::lostApplied, onFailure = { e -> own.launch { lose("Event delivery failed: ${e.message}") } })
@@ -46,6 +48,7 @@ internal class ClaudeCodeSession(
     private var firstPrompt = previous == null
 
     fun start() {
+        requests.notify = { run, notice -> lane.enqueue(listOf(ClaudeCodeEffect.Emit(HarnessEvent.Commit(run, listOf(notice), written = false)))) }
         lane.start(binding.scope)
         own.launch { collect() }
     }
@@ -54,11 +57,20 @@ internal class ClaudeCodeSession(
         val run = input.runId ?: throw ExecutionRejected("A run id is required")
         val text = prompt(input)
         return submits.withLock {
+            try {
+                connection.verifyHooks()
+            } catch (e: ClaudeCodeInitializeRefused) {
+                lose(e.message.orEmpty())
+                throw e
+            } catch (e: ClaudeCodeLostException) {
+                throw ExecutionRejected("The Claude Code connection was lost", e)
+            }
             val accepted = CompletableDeferred<Unit>()
             gate.withLock {
                 if (reducer.isLost) throw ExecutionRejected("The Claude Code connection was lost")
                 if (reducer.busy) throw ExecutionRejected("The harness is already running a turn")
                 waiting = run to accepted
+                requests.begin(ClaudeCodeRun(run, input.kind))
                 perform(reducer.reserve(run))
             }
             try {
@@ -87,6 +99,7 @@ internal class ClaudeCodeSession(
         val watched = gate.withLock {
             val first = reducer.stopping == null
             perform(reducer.stop())
+            requests.cancel()
             reducer.stopping.takeIf { first }
         }
         watched?.let { run ->
@@ -100,6 +113,7 @@ internal class ClaudeCodeSession(
     override suspend fun close() {
         withContext(NonCancellable) {
             gate.withLock { reducer.close() }
+            requests.close()
             own.cancel()
             lane.close()
             try { connection.close() } finally { runCatching { binding.broker.lost() } }
@@ -107,8 +121,10 @@ internal class ClaudeCodeSession(
         }
     }
 
+    override suspend fun respond(requestId: InteractionId, answer: InteractionAnswer): Boolean = requests.answer(requestId, answer)
+
     override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {
-        throw IllegalStateException("Request is no longer pending")
+        check(respond(requestId, answer)) { "Request is no longer pending" }
     }
 
     private fun prompt(input: ExecutionInput): String {
@@ -128,11 +144,17 @@ internal class ClaudeCodeSession(
 
     private fun lostApplied() { waiting?.second?.completeExceptionally(IllegalStateException("The Claude Code connection was lost")) }
 
-    private fun perform(effects: List<ClaudeCodeEffect>) {
+    private suspend fun perform(effects: List<ClaudeCodeEffect>) {
         if (effects.isEmpty()) return
+        for (effect in effects) when (val event = (effect as? ClaudeCodeEffect.Emit)?.event) {
+            is HarnessEvent.TurnTerminal -> requests.end(event.runId)
+            is HarnessEvent.Lost -> requests.close()
+            else -> Unit
+        }
         if (!lane.enqueue(effects)) {
             own.launch(start = CoroutineStart.ATOMIC) {
                 gate.withLock { reducer.close() }
+                requests.close()
                 connection.close()
                 lane.abort("The event buffer overflowed")
             }

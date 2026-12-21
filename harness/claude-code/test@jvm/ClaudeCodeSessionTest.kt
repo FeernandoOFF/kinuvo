@@ -11,10 +11,15 @@ import kinuvo.harness.ExecutionSession
 import kinuvo.harness.ExecutionSink
 import kinuvo.harness.HarnessEvent
 import kinuvo.harness.HarnessGates
+import kinuvo.harness.HarnessPolicy
+import kinuvo.harness.HarnessVerdict
 import kinuvo.harness.HarnessSink
+import kinuvo.harness.HarnessToolCall
 import kinuvo.harness.SessionBinding
 import kinuvo.harness.SteeringSource
 import kinuvo.protocol.agent.AgentId
+import kinuvo.protocol.approval.InteractionAnswer
+import kinuvo.protocol.approval.PendingInteraction
 import kinuvo.protocol.execution.AgentRegistration
 import kinuvo.protocol.execution.ExecutionConnection
 import kinuvo.protocol.execution.ExecutionSnapshot
@@ -36,6 +41,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.assertEquals
@@ -46,17 +53,27 @@ import kotlin.test.assertTrue
 
 private const val DEADLINE_MILLIS = 60_000L
 
-private class SessionRig(previous: String? = null, private val env: Map<String, String> = emptyMap(), stopTimeoutMillis: Long = 3_000) {
+private val DenyAll = HarnessPolicy { _, _, _, _ -> HarnessVerdict.Deny("Not allowed") }
+
+private class SessionRig(
+    previous: String? = null,
+    private val env: Map<String, String> = emptyMap(),
+    stopTimeoutMillis: Long = 3_000,
+    policy: HarnessPolicy = DenyAll,
+) {
     val dir: File = Files.createTempDirectory("claude-session").toFile()
     val journal = File(dir, "journal")
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val events = MutableStateFlow<List<HarnessEvent>>(emptyList())
     val timeline = mutableListOf<String>()
     val launches = mutableListOf<List<String>>()
+    val environments = mutableListOf<Map<String, String>>()
+    val decided = mutableListOf<HarnessToolCall>()
     private var referenced: String? = previous
 
     private val launcher = ClaudeCodeLauncher { command, cwd, environment ->
         launches += command
+        environments += environment
         val resume = command.indexOf("--resume").takeIf { it >= 0 }?.let { command[it + 1] }.orEmpty()
         val java = File(System.getProperty("java.home"), "bin/java").path
         processLauncher(Dispatchers.IO).start(
@@ -64,7 +81,7 @@ private class SessionRig(previous: String? = null, private val env: Map<String, 
             cwd, environment + env + mapOf("FAKE_JOURNAL" to journal.path, "FAKE_RESUME" to resume),
         )
     }
-    private val factory = ClaudeCodeExecutionFactory(Dispatchers.IO, launcher = launcher, stopTimeoutMillis = stopTimeoutMillis)
+    private val factory = ClaudeCodeExecutionFactory(Dispatchers.IO, { registration, session, kind, call -> decided += call; policy.decide(registration, session, kind, call) }, launcher = launcher, stopTimeoutMillis = stopTimeoutMillis)
     private val sink = object : ExecutionSink {
         override suspend fun publish(event: AgentEvent) {}
         override suspend fun commit(entries: List<SessionEntry>) {}
@@ -89,6 +106,16 @@ private class SessionRig(previous: String? = null, private val env: Map<String, 
         withTimeout(DEADLINE_MILLIS) { events.first(condition) }
 
     suspend fun journalHas(line: String) = withTimeout(DEADLINE_MILLIS) { while (!journalLines().any { it.startsWith(line) }) delay(10) }
+
+    suspend fun pending(count: Int): List<PendingInteraction> = withTimeout(DEADLINE_MILLIS) {
+        while (binding.state.snapshot().pending.size != count) delay(10)
+        binding.state.snapshot().pending
+    }
+
+    suspend fun reply(session: ExecutionSession, request: PendingInteraction, option: String?) =
+        session.answer(request.id, InteractionAnswer.Harness(option?.let { Json.parseToJsonElement("""{"optionId":"$it"}""") } ?: JsonNull))
+
+    fun executed() = journalLines().filter { it.startsWith("executed:") }
 
     fun journalLines() = if (journal.exists()) journal.readLines() else emptyList()
 
@@ -276,11 +303,10 @@ val ClaudeCodeSessionTest by testSuite(testConfig = TestConfig.testScope(false))
         }
     }
 
-    test("the process is launched without tools or settings") {
+    test("the process is launched with the restricted profile and environment") {
         withSession { rig, _ ->
-            val argv = rig.launches.single()
-            assertEquals("", argv[argv.indexOf("--tools") + 1])
-            assertEquals("", argv[argv.indexOf("--setting-sources") + 1])
+            assertEquals(ClaudeCodeLaunchOptions().argv(), rig.launches.single())
+            assertEquals(ClaudeCodeEnvironment, rig.environments.single().filterKeys { it in ClaudeCodeEnvironment })
         }
     }
 
@@ -315,11 +341,117 @@ val ClaudeCodeSessionTest by testSuite(testConfig = TestConfig.testScope(false))
     }
 
     test("the factory declares unproven gates and the capabilities it can honor") {
-        val factory = ClaudeCodeExecutionFactory(Dispatchers.IO)
+        val factory = ClaudeCodeExecutionFactory(Dispatchers.IO, DenyAll)
         assertEquals(HarnessGates.Unproven, factory.gates(HarnessConnection("c", "C", ExecutionConnection.Acp(emptyList()))))
         withSession { _, session ->
-            assertTrue(session.capabilities.resume && session.capabilities.cancel)
-            assertFalse(session.capabilities.approvals || session.capabilities.questions || session.capabilities.mcp || session.acceptsMcp)
+            assertTrue(session.capabilities.resume && session.capabilities.cancel && session.capabilities.approvals)
+            assertFalse(session.capabilities.questions || session.capabilities.mcp || session.acceptsMcp)
+        }
+    }
+
+    test("an Allow verdict lets the tool execute once, and the policy saw the native call") {
+        withSession(SessionRig(policy = { _, _, _, _ -> HarnessVerdict.Allow })) { rig, session ->
+            rig.send(session, "call Read t1 {\"file_path\":\"/work/a.txt\"}", "r1")
+            rig.until("terminal") { rig.terminals().isNotEmpty() }
+            assertEquals(listOf("attempt:Read:t1", "hook:allow", "executed:Read:t1"), rig.journalLines().filter { it.startsWith("attempt") || it.startsWith("hook") || it.startsWith("executed") })
+            assertEquals("tool:claude-code/default/Read", rig.decided.single().native!!.identity.key)
+            assertEquals("/work/a.txt", rig.decided.single().native!!.path)
+        }
+    }
+
+    test("a Deny verdict executes nothing, raises nothing and shows a notice") {
+        withSession { rig, session ->
+            rig.send(session, "call Bash t1 {\"command\":\"rm -rf x\"}", "r1")
+            rig.until("terminal") { rig.terminals().isNotEmpty() }
+            assertTrue(rig.executed().isEmpty())
+            assertEquals(listOf("hook:deny", "denied:Bash:t1"), rig.journalLines().filter { it.startsWith("hook") || it.startsWith("denied") })
+            assertTrue(rig.binding.state.snapshot().pending.isEmpty())
+            assertEquals("harness_call_denied", rig.commits().filterIsInstance<SessionEntry.Notice>().single().code)
+        }
+    }
+
+    test("an Ask verdict raises one approval; allow once executes once with no updatedPermissions") {
+        withSession(SessionRig(policy = { _, _, _, _ -> HarnessVerdict.Ask })) { rig, session ->
+            rig.send(session, "call Bash t1 {\"command\":\"echo hi\"}", "r1")
+            val request = rig.pending(1).single()
+            assertIs<PendingInteraction.HarnessApproval>(request)
+            assertTrue(rig.executed().isEmpty())
+            rig.reply(session, request, "allow-once")
+            rig.until("terminal") { rig.terminals().isNotEmpty() }
+            assertEquals(listOf("executed:Bash:t1"), rig.executed())
+            assertTrue("permission:allow" in rig.journalLines())
+            assertTrue(rig.journalLines().none { "updatedPermissions" in it })
+            assertTrue(rig.binding.state.snapshot().pending.isEmpty())
+        }
+    }
+
+    for (option in listOf("deny", null)) test("an Ask answered with ${option ?: "a skip"} executes nothing") {
+        withSession(SessionRig(policy = { _, _, _, _ -> HarnessVerdict.Ask })) { rig, session ->
+            rig.send(session, "call Write t1 {\"file_path\":\"/a\",\"content\":\"c\"}", "r1")
+            rig.reply(session, rig.pending(1).single(), option)
+            rig.until("terminal") { rig.terminals().isNotEmpty() }
+            assertTrue(rig.executed().isEmpty())
+            assertTrue("permission:deny" in rig.journalLines())
+        }
+    }
+
+    for (mode in listOf("change-input", "change-id")) test("a can_use_tool that differs from the hook's call ($mode) executes nothing and asks nothing") {
+        withSession(SessionRig(env = mapOf("FAKE_MODE" to mode), policy = { _, _, _, _ -> HarnessVerdict.Ask })) { rig, session ->
+            rig.send(session, "call Bash t1 {\"command\":\"echo hi\"}", "r1")
+            rig.until("terminal") { rig.terminals().isNotEmpty() }
+            assertTrue(rig.executed().isEmpty())
+            assertTrue("permission:deny" in rig.journalLines())
+            assertTrue(rig.binding.state.snapshot().pending.isEmpty())
+        }
+    }
+
+    test("two parallel asks are answered independently") {
+        withSession(SessionRig(policy = { _, _, _, _ -> HarnessVerdict.Ask })) { rig, session ->
+            rig.send(session, "call Read ta {\"file_path\":\"/a\"}\ncall Read tb {\"file_path\":\"/b\"}", "r1")
+            val requests = rig.pending(2)
+            rig.reply(session, requests[0], "deny")
+            rig.pending(1)
+            rig.reply(session, rig.binding.state.snapshot().pending.single(), "allow-once")
+            rig.until("terminal") { rig.terminals().isNotEmpty() }
+            assertEquals(1, rig.executed().size)
+        }
+    }
+
+    test("a Stop during a pending ask clears it, executes nothing, ends cancelled, and the next turn works") {
+        withSession(SessionRig(policy = { _, _, _, _ -> HarnessVerdict.Ask })) { rig, session ->
+            rig.send(session, "call Bash t1 {\"command\":\"echo hi\"}", "r1")
+            val request = rig.pending(1).single()
+            session.cancel()
+            rig.until("terminal") { rig.terminals().isNotEmpty() }
+            assertTrue(rig.binding.state.snapshot().pending.isEmpty())
+            assertTrue(rig.executed().isEmpty())
+            assertEquals(RunEndOutcome.Cancelled, rig.terminals().single().outcome)
+            assertEquals(false, session.respond(request.id, InteractionAnswer.Harness(Json.parseToJsonElement("""{"optionId":"allow-once"}"""))))
+            rig.send(session, "say-second", "r2")
+            rig.until("second terminal") { rig.terminals().size == 2 }
+            assertEquals(RunEndOutcome.Completed, rig.terminals()[1].outcome)
+            assertTrue(rig.executed().isEmpty())
+        }
+    }
+
+    test("closing the session with an ask pending clears it and executes nothing") {
+        withSession(SessionRig(policy = { _, _, _, _ -> HarnessVerdict.Ask })) { rig, session ->
+            rig.send(session, "call Bash t1 {\"command\":\"echo hi\"}", "r1")
+            rig.pending(1)
+            session.close()
+            assertTrue(rig.binding.state.snapshot().pending.isEmpty())
+            assertTrue(rig.executed().isEmpty())
+        }
+    }
+
+    for (listing in listOf("managed", "extra")) test("a hooks listing with $listing hooks refuses the open and leaves nothing running") {
+        val rig = SessionRig(env = mapOf("FAKE_LISTING" to listing))
+        try {
+            withTimeout(DEADLINE_MILLIS) { assertFailsWith<ClaudeCodeInitializeRefused> { rig.open() } }
+            assertTrue(rig.events.value.isEmpty())
+            assertTrue(rig.journalLines().none { it.startsWith("input:") })
+        } finally {
+            rig.finish(null)
         }
     }
 }

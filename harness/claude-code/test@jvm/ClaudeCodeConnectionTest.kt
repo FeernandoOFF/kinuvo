@@ -65,6 +65,10 @@ private suspend fun Test.ExecutionScope.virtual(block: suspend TestScope.() -> U
 
 private val hookMatchers = mapOf("PreToolUse" to listOf(HookMatcher(".*", listOf("kinuvo-policy"), 30, HookFailure.Block)))
 
+private fun listing(rows: List<Pair<String, String>> = PolicyHooks.keys.map { it to "sessionHook" }, policy: String = "", extra: String = "") =
+    """{"events":[],"eventCatalog":[],"hooks":[${rows.joinToString(",") { """{"event":"${it.first}","matcher":"","source":"${it.second}","type":"callback"}""" }}],""" +
+        """"policy":{"disabledByPolicy":false,"managedOnly":false,"pluginOnly":false,"allDisabled":false,"policyHookCount":0$policy}$extra}"""
+
 val ClaudeCodeConnectionTest by testSuite(testConfig = TestConfig.testScope(true)) {
     test("responses are matched to requests by id, in any order") { virtual {
         val rig = Rig(this)
@@ -248,6 +252,16 @@ val ClaudeCodeConnectionTest by testSuite(testConfig = TestConfig.testScope(true
         "onFailure is unsupported" to VERIFIED_INITIALIZE_RESPONSE.replace("\"hook_on_failure_supported\": true", "\"hook_on_failure_supported\": false"),
         "onFailure support is absent" to VERIFIED_INITIALIZE_RESPONSE.replace("\"hook_on_failure_supported\": true,", ""),
         "the response is empty" to "{}",
+        "the version is not supported" to VERIFIED_INITIALIZE_RESPONSE.replace("2.1.341", "9.9.9"),
+        "the version is absent" to VERIFIED_INITIALIZE_RESPONSE.replace("\"claude_code_version\": \"2.1.341\",", ""),
+        "the permission mode is not default" to VERIFIED_INITIALIZE_RESPONSE.replace("\"current_permission_mode\": \"default\"", "\"current_permission_mode\": \"acceptEdits\""),
+        "the permission mode is absent" to VERIFIED_INITIALIZE_RESPONSE.replace("\"current_permission_mode\": \"default\",", ""),
+        "the session is not idle" to VERIFIED_INITIALIZE_RESPONSE.replace("\"session_state\": \"idle\"", "\"session_state\": \"running\""),
+        "the session state is absent" to VERIFIED_INITIALIZE_RESPONSE.replace("\"session_state\": \"idle\",", ""),
+        "background tasks run" to VERIFIED_INITIALIZE_RESPONSE.replace("\"background_tasks\": 0", "\"background_tasks\": 1"),
+        "crons are scheduled" to VERIFIED_INITIALIZE_RESPONSE.replace("\"session_crons\": 0", "\"session_crons\": 2"),
+        "it is busy" to VERIFIED_INITIALIZE_RESPONSE.replace("\"busy\": false", "\"busy\": true"),
+        "work in flight is absent" to VERIFIED_INITIALIZE_RESPONSE.replace(Regex(""",\s*"work_in_flight": \{[^}]*\}"""), ""),
     )) test("initialize fails closed when $name") { virtual {
         val rig = Rig(this)
         val response = async { runCatching { rig.connection.initialize(hookMatchers) } }
@@ -255,6 +269,45 @@ val ClaudeCodeConnectionTest by testSuite(testConfig = TestConfig.testScope(true
         rig.pipe.nextWritten()
         rig.pipe.emit(successFrame("r1", body))
         assertIs<ClaudeCodeInitializeRefused>(response.await().exceptionOrNull())
+        assertEquals(ClaudeCodeLost.Reason.ProtocolFailure, rig.connection.lost.await().reason)
+        assertTrue(rig.pipe.closes > 0)
+    } }
+
+    test("hook verification accepts exactly the host's registrations") { virtual {
+        val rig = Rig(this)
+        val verified = async { rig.connection.verifyHooks() }
+        runCurrent()
+        assertEquals(json("""{"type":"control_request","request_id":"r1","request":{"subtype":"get_hooks_listing"}}"""), rig.pipe.nextWritten())
+        rig.pipe.emit(successFrame("r1", listing()))
+        verified.await()
+        assertTrue(!rig.connection.lost.isCompleted)
+    } }
+
+    for ((name, body) in listOf(
+        "a user hook is listed" to listing(PolicyHooks.keys.map { it to "sessionHook" } + ("PreToolUse" to "userSettings")),
+        "a plugin hook is listed" to listing(PolicyHooks.keys.map { it to "sessionHook" } + ("PostToolUse" to "pluginHook")),
+        "a registration is missing" to listing(listOf("PreToolUse" to "sessionHook")),
+        "a registration is listed twice" to listing(PolicyHooks.keys.map { it to "sessionHook" } + ("PreToolUse" to "sessionHook")),
+        "a registration comes from another source" to listing(listOf("PreToolUse" to "sessionHook", "PreSkillShellCommand" to "policySettings")),
+        "managed hooks exist" to listing(policy = "").replace("\"policyHookCount\":0", "\"policyHookCount\":1"),
+        "managed hooks only is set" to listing().replace("\"managedOnly\":false", "\"managedOnly\":true"),
+        "plugin only is set" to listing().replace("\"pluginOnly\":false", "\"pluginOnly\":true"),
+        "all hooks are disabled" to listing().replace("\"allDisabled\":false", "\"allDisabled\":true"),
+        "policy is disabled" to listing().replace("\"disabledByPolicy\":false", "\"disabledByPolicy\":true"),
+        "policy is unreadable" to listing(policy = ""","policyUnreadable":true"""),
+        "safe mode is on" to listing(extra = ""","safeMode":{"managedHooksStillApply":true,"exitHint":"x"}"""),
+        "bare mode is on" to listing(extra = ""","bareMode":{"exitHint":"x"}"""),
+        "settings had errors" to listing(extra = ""","errors":[{"file":"x"}]"""),
+        "a row is disabled" to listing().replace("\"type\":\"callback\"", "\"type\":\"callback\",\"disabled\":true"),
+        "the policy is missing" to """{"hooks":[]}""",
+        "the listing is empty" to "{}",
+    )) test("hook verification fails closed when $name") { virtual {
+        val rig = Rig(this)
+        val verified = async { runCatching { rig.connection.verifyHooks() } }
+        runCurrent()
+        rig.pipe.nextWritten()
+        rig.pipe.emit(successFrame("r1", body))
+        assertIs<ClaudeCodeInitializeRefused>(verified.await().exceptionOrNull())
         assertEquals(ClaudeCodeLost.Reason.ProtocolFailure, rig.connection.lost.await().reason)
         assertTrue(rig.pipe.closes > 0)
     } }

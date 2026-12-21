@@ -240,7 +240,7 @@ internal class ClaudeCodeReducer(previousSessionId: String?, private val generat
         val known = tools[id]
         if (known == null) {
             tools[id] = Tool(name, args)
-            out += output(AgentEvent.ToolCallStart(ToolCallId(id), name, args))
+            out += output(AgentEvent.ToolCallStart(ToolCallId(id), name, args, knownIdentity(name)))
         } else if (known.name != name || known.args != args) throw ClaudeCodeProtocolException("Tool call $id changed")
     }
 
@@ -291,7 +291,7 @@ internal class ClaudeCodeReducer(previousSessionId: String?, private val generat
     private fun entry(block: Block): SessionEntry? = when (block.kind) {
         Kind.Text -> block.text.takeIf { it.isNotEmpty() }?.let { SessionEntry.AssistantMessage(it.toString(), block.entryId) }
         Kind.Thinking -> block.text.takeIf { it.isNotEmpty() }?.let { SessionEntry.Reasoning(it.toString(), messageId = block.entryId) }
-        Kind.Tool -> tools[block.toolId]?.let { SessionEntry.ToolCall(ToolCallId(block.toolId!!), it.name, it.args) }
+        Kind.Tool -> tools[block.toolId]?.let { SessionEntry.ToolCall(ToolCallId(block.toolId!!), it.name, it.args, knownIdentity(it.name)) }
         Kind.Ignored -> null
     }
 
@@ -311,11 +311,11 @@ internal class ClaudeCodeReducer(previousSessionId: String?, private val generat
             val tool = tools[block.toolUseId] ?: throw ClaudeCodeProtocolException("Tool result without a call (${block.toolUseId})")
             commitBlocks(messages.values.flatMap { it.blocks.values }.filter { it.toolId == block.toolUseId }, out)
             val output = render(block.content)
-            val entry = SessionEntry.ToolResult(ToolCallId(block.toolUseId), tool.name, output, block.isError)
+            val entry = SessionEntry.ToolResult(ToolCallId(block.toolUseId), tool.name, output, block.isError, identity = knownIdentity(tool.name))
             val before = results.put(block.toolUseId, entry)
             if (before == entry) continue
             if (before != null) throw ClaudeCodeProtocolException("Conflicting result for ${block.toolUseId}")
-            out += output(AgentEvent.ToolCallResult(ToolCallId(block.toolUseId), output, block.isError))
+            out += output(AgentEvent.ToolCallResult(ToolCallId(block.toolUseId), output, block.isError, knownIdentity(tool.name)))
             commit(listOf(entry), out)
         }
     }

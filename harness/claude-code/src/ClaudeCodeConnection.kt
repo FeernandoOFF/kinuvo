@@ -18,6 +18,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -51,6 +52,10 @@ class ClaudeCodeLostException(val lost: ClaudeCodeLost) : Exception(lost.toStrin
 class ClaudeCodeTimeoutException(message: String) : Exception(message)
 
 class ClaudeCodeInitializeRefused(message: String) : Exception(message)
+
+private val SupportedVersions = setOf("2.1.341")
+private const val HOST_HOOK_SOURCE = "sessionHook"
+private val HostHookEvents = PolicyHooks.keys
 
 class ClaudeCodeConnection(
     private val channel: ClaudeCodeChannel,
@@ -110,7 +115,25 @@ class ClaudeCodeConnection(
         }
         if (response.hooksApplied != true) refuse("Claude Code did not confirm the hooks were applied")
         if (response.hookOnFailureSupported != true) refuse("Claude Code does not honor hook onFailure")
+        if (response.claudeCodeVersion !in SupportedVersions) refuse("Claude Code ${response.claudeCodeVersion} is not a supported version")
+        if (response.currentPermissionMode != ClaudeCodePermissionMode.Default.wire) refuse("Claude Code is not in default permission mode")
+        val work = response.workInFlight
+        if (response.sessionState != "idle" || work == null || work.busy || work.backgroundTasks != 0 || work.sessionCrons != 0) refuse("Claude Code is not idle")
         return response
+    }
+
+    /** Fails closed unless the only hooks the CLI would run are the host's own registrations and nothing can add or disable one. */
+    suspend fun verifyHooks() {
+        val listing = try {
+            ClaudeCodeJson.decodeFromJsonElement(HooksListing.serializer(), request(ClaudeCodeRequest.GetHooksListing))
+        } catch (e: SerializationException) {
+            refuse("Unreadable hooks listing")
+        }
+        val policy = listing.policy
+        if (policy.disabledByPolicy || policy.managedOnly || policy.pluginOnly || policy.allDisabled || policy.policyHookCount != 0 || policy.policyUnreadable == true) refuse("Managed hook policy is in effect")
+        if ((listing.safeMode != null && listing.safeMode != JsonNull) || (listing.bareMode != null && listing.bareMode != JsonNull) || listing.errors.isNotEmpty()) refuse("Hooks are not as registered")
+        val rows = listing.hooks.map { it.event to it.source }
+        if (listing.hooks.any { it.disabled == true } || rows.sortedBy { it.first } != HostHookEvents.map { it to HOST_HOOK_SOURCE }.sortedBy { it.first }) refuse("Unexpected hooks are active")
     }
 
     suspend fun interrupt() { request(ClaudeCodeRequest.Interrupt) }
