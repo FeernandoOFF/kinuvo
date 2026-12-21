@@ -10,7 +10,9 @@ import app.cash.turbine.ReceiveTurbine
 import app.cash.turbine.test
 import kinuvo.testing.harness.awaitCondition
 import kinuvo.client.KinuvoClient
+import kinuvo.harness.HarnessNativeToolCall
 import kinuvo.harness.HarnessToolCall
+import kinuvo.harness.HarnessToolCategory
 import kinuvo.protocol.approval.ApprovalDecision
 import kinuvo.protocol.session.SubscribeParams
 import kinuvo.protocol.approval.DenyRules
@@ -119,6 +121,14 @@ val ToolPolicyPathTest by testSuite(testConfig = TestConfig.testScope(false)) {
             }
             server.harness.trustRules.update(agent.id) { it.copy(deny = DenyRules()) }
             literalsRun()
+            val bash = HarnessNativeToolCall(ToolIdentity(PluginInstanceId("claude-code"), "Bash"), HarnessToolCategory.Execute)
+            for (command in commands) {
+                assertIs<Verdict.Ask>(policy.decide(HarnessToolCall("Bash", command, native = bash)), command)
+            }
+            server.harness.trustRules.update(agent.id) { it.copy(deny = DenyRules(shell = listOf("git push *"))) }
+            for (command in commands) assertIs<Verdict.Block>(policy.decide(HarnessToolCall("Bash", command, native = bash)), command)
+            for (command in literalCommands) assertIs<Verdict.Run>(policy.decide(HarnessToolCall("Bash", command, native = bash)), command)
+            server.harness.trustRules.update(agent.id) { it.copy(deny = DenyRules()) }
             for (command in commands) {
                 val ask = assertIs<Verdict.Ask>(policy.decide(HarnessToolCall("Run", command)), command)
                 assertTrue(ask.trustKeys.isEmpty(), command)

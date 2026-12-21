@@ -354,18 +354,14 @@ class NativeExecution(
     ) : SendPreparation<NativePrepared> {
         override val steers get() = true
 
-        context(_: Raise<AgentError>, _: Raise<SessionError>)
-        override suspend fun before(p: SendParams) {
-            p.sessionId?.let { if (runs.isDeleted(it)) raise(SessionError.NotOfAgent(it, p.agentId)) }
-            // Outside the lock: the ended run's cleanup takes it.
-            if (p.delivery == SendDelivery.Turn && unsteered == null) p.sessionId?.let { runs.awaitEnded(it) }
-        }
-
         // A Session this send creates is not reachable by anyone else yet, so it needs no lane.
         context(_: Raise<AgentError>, _: Raise<SessionError>)
         override suspend fun guarded(p: SendParams, block: suspend () -> SendResult?): SendResult? {
             val session = p.sessionId ?: return block()
-            // A delete can land after the check in [before].
+            if (runs.isDeleted(session)) raise(SessionError.NotOfAgent(session, p.agentId))
+            // Outside the lock: the ended run's cleanup takes it.
+            if (p.delivery == SendDelivery.Turn && unsteered == null) runs.awaitEnded(session)
+            // A delete can land after the check above.
             return try { runs.runner(session).exclusive { block() } } catch (_: Runs.Deleted) { raise(SessionError.NotOfAgent(session, p.agentId)) }
         }
 
@@ -378,13 +374,13 @@ class NativeExecution(
             return receipts.result(receipt, sent).copy(message = activation?.second ?: sent.text, activation = activation?.first)
         }
 
-        override suspend fun used(p: SendParams, session: SessionId, submission: String) =
+        private suspend fun used(p: SendParams, session: SessionId, submission: String) =
             (inbox(session).queued(session) + inbox(session).claims(session)).any { it.message.id == submission } ||
                 harness.store.entries(p.agentId, session).any { it is SessionEntry.UserMessage && it.submissionId == submission }
 
         context(_: Raise<AgentError>, _: Raise<SessionError>)
-        override suspend fun prepare(p: SendParams, fresh: suspend (SessionId?) -> String?): NativePrepared? {
-            val submission = fresh(p.sessionId)
+        override suspend fun prepare(p: SendParams): NativePrepared? {
+            val submission = p.unusedSubmission(p.sessionId) { session, id -> used(p, session, id) }
             val (pending, activation) = this@NativeExecution.prepare(p, requested, onEvent, runKind, unsteered, RunId(submission ?: Uuid.random().toString()), submission)
             val sessionId = pending.session
             if (unsteered != null && (inbox(sessionId).paused(sessionId) || !inbox(sessionId).steerable(sessionId) || !runs.isActive(sessionId) || !steerAllowed())) return null
