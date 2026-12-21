@@ -96,9 +96,14 @@ class Policy(
      * A call an external harness asks about. Its category and risk are the harness's own claims, so it is assessed as
      * High risk with no Trust rule lifting it: it runs only under Full, as before this engine. Its shell command, when it
      * names one, still meets the Deny rules, and one that can't be checked is asked about, or refused when Deny rules
-     * exist; a narrowed Tool scope, which names only Kinuvo's tools, refuses it.
+     * exist; a narrowed Tool scope, which names only Kinuvo's tools, refuses it. A native call is decided as a tool of its
+     * identity, so Deny rules, scopes and mandatory asks apply to it, and is assessed the same way; a malformed one is refused.
      */
     suspend fun decide(call: HarnessToolCall): Verdict {
+        call.native?.let {
+            val tool = NativeTool.of(call, it) ?: return Verdict.Block("Blocked: this harness's tool call is malformed.")
+            return decide(tool, tool.policyArguments)
+        }
         ceiling?.let { limit ->
             val inherited = inherited(limit).decide(call)
             if (inherited is Verdict.Block) return inherited
