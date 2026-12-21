@@ -31,6 +31,7 @@ private class Scenario(
     val setupSuspends: Boolean = false,
     val cancelMidTurn: Boolean = false,
     val steering: List<SessionEntry> = emptyList(),
+    val inputSteering: List<SessionEntry> = emptyList(),
     val failure: String? = null,
     val steeringFails: Boolean = false,
     val tools: List<kinuvo.server.plugin.Tool> = emptyList(),
@@ -44,6 +45,7 @@ private val scenarios = listOf(
     Scenario("a setup failure without a callback", setupFails = true, callback = false),
     Scenario("a cancel during setup", setupSuspends = true, cancelMidTurn = true),
     Scenario("steering at a safe point", { reply("steered") }, steering = listOf(SessionEntry.UserMessage("adjust"))),
+    Scenario("steering passed with the input", { reply("steered") }, inputSteering = listOf(SessionEntry.UserMessage("adjust"))),
 )
 
 private class Run(val hostCalls: IntArray, val execution: ExecutionSession, val sink: List<String>, val lane: List<HarnessEvent>, val trace: List<String>, val script: ModelScript, val gate: CompletableDeferred<Unit>, val stored: List<SessionEntry>) {
@@ -83,7 +85,7 @@ private suspend fun TestScope.start(scenario: Scenario, lane: HarnessSink = Harn
     val registration = builtInRegistration(fixture.agent)
     val input = ExecutionInput("start", runId = RunId("run"),
         onSetupFailure = if (scenario.setupFails && scenario.callback) { _ -> trace += "callback" } else null,
-        steering = { emptyList() })
+        steering = { scenario.inputSteering })
     val steering = SteeringSource { if (scenario.steeringFails) error("steering failed") else scenario.steering }
     val events = HarnessSink { trace += "lane:${it::class.simpleName}"; laneLog += it; lane.emit(it) }
     val store = RunStore { _, entries -> entries.forEach { fixture.store.append(fixture.agent.id, sessionId, it) }; storeLog += entries }
@@ -127,7 +129,7 @@ val BuiltInSubmitParityTest by testSuite(testConfig = TestConfig.testScope(false
                 assertEquals(run.sink.filterNot(brackets), outputs)
                 assertTrue(run.sink.none(::isEnd), "the runner publishes the turn's client terminal")
                 assertEquals(!scenario.setupFails && !scenario.setupSuspends, terminal.usage != null)
-                if (scenario.steering.isNotEmpty()) assertTrue(run.prompts.any { "adjust" in it })
+                if (scenario.steering.isNotEmpty() || scenario.inputSteering.isNotEmpty()) assertTrue(run.prompts.any { "adjust" in it })
             }
         }
     }
