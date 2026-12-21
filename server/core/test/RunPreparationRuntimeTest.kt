@@ -13,7 +13,9 @@ import kinuvo.protocol.team.TeamId
 import kinuvo.harness.ExecutionInput
 import kinuvo.harness.ModelProfile
 import kinuvo.harness.RunKind
+import kinuvo.harness.HarnessNativeToolCall
 import kinuvo.harness.HarnessToolCall
+import kinuvo.harness.HarnessToolCategory
 import kinuvo.harness.HarnessVerdict
 import kinuvo.harness.ToolSpec
 import kinuvo.harness.requiredNames
@@ -41,6 +43,7 @@ import kinuvo.protocol.*
 import kinuvo.protocol.approval.*
 import kinuvo.protocol.capability.*
 import kinuvo.protocol.device.*
+import kinuvo.protocol.execution.PolicyCeiling
 import kinuvo.protocol.computer.*
 import kinuvo.protocol.model.*
 import kinuvo.protocol.plugin.*
@@ -410,6 +413,35 @@ val RunPreparationRuntimeTest by testSuite(testConfig = TestConfig.testScope(fal
                         runtime.configure(agent, session.id, SessionSettings(approvals = tolerance))
                         assertEquals(if (tolerance == "full") HarnessVerdict.Allow else HarnessVerdict.Ask, runtime.composer.decideHarnessCall(agent, session.id, RunKind.Chat(), HarnessToolCall("Edit")))
                     }
+                } finally { runtime.close() }
+            }
+        }
+
+        test("a native call is decided by its identity under Session settings and ceilings") {
+            with(it) {
+                val fixture = RuntimeFixture()
+                val runtime = fixture.runtime()
+                try {
+                    val agent = fixture.agent.copy(config = fixture.agent.config.copy(approvals = "full"))
+                    val session = runtime.newSession(agent)
+                    val bash = ToolIdentity(PluginInstanceId("claude-code"), "Bash")
+                    val native = HarnessToolCall("Bash", "ls", native = HarnessNativeToolCall(bash, HarnessToolCategory.Execute))
+                    val anonymous = HarnessToolCall("Bash", "ls")
+                    suspend fun decide(call: HarnessToolCall, id: SessionId = session.id) = runtime.composer.decideHarnessCall(agent, id, RunKind.Chat(), call)
+                    suspend fun capped(ceiling: PolicyCeiling) = runtime.newSession(agent).id.also { runtime.configure(agent, it, SessionSettings(policyCeiling = ceiling)) }
+                    assertEquals(HarnessVerdict.Allow, decide(native))
+                    runtime.configure(agent, session.id, SessionSettings(approvals = "default"))
+                    assertEquals(HarnessVerdict.Ask, decide(native))
+                    val denied = capped(PolicyCeiling(DenyRules(tools = listOf(bash.key)), "full"))
+                    assertIs<HarnessVerdict.Deny>(decide(native, denied))
+                    assertIs<HarnessVerdict.Deny>(decide(anonymous, denied))
+                    val asking = capped(PolicyCeiling(tolerance = "full", mandatoryAsk = true))
+                    assertEquals(HarnessVerdict.Ask, decide(native, asking))
+                    assertIs<HarnessVerdict.Deny>(decide(anonymous, asking))
+                    val unrelated = capped(PolicyCeiling(DenyRules(tools = listOf("other")), "full"))
+                    assertEquals(HarnessVerdict.Allow, decide(native, unrelated))
+                    assertIs<HarnessVerdict.Deny>(decide(anonymous, unrelated))
+                    assertEquals(HarnessVerdict.Allow, decide(anonymous, capped(PolicyCeiling(tolerance = "full"))))
                 } finally { runtime.close() }
             }
         }

@@ -6,7 +6,9 @@ import de.infix.testBalloon.framework.core.testSuite
 import kinuvo.harness.BUILT_IN_HARNESS
 import kinuvo.harness.HarnessToolCategory
 import kinuvo.harness.HarnessGates
+import kinuvo.harness.HarnessNativeToolCall
 import kinuvo.harness.HarnessPolicy
+import kinuvo.harness.HarnessToolCall
 import kinuvo.harness.acp.AcpExecutionFactory
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.agent.AgentRef
@@ -14,12 +16,16 @@ import kinuvo.protocol.approval.ApprovalDecision
 import kinuvo.protocol.approval.PendingInteraction
 import kinuvo.protocol.approval.Risk
 import kinuvo.protocol.execution.ExecutionConnection
+import kinuvo.protocol.execution.PolicyCeiling
+import kinuvo.protocol.plugin.PluginInstanceId
+import kinuvo.protocol.plugin.ToolIdentity
 import kinuvo.protocol.execution.HarnessConnection
 import kinuvo.protocol.session.AgentEvent
 import kinuvo.protocol.session.SessionEntry
 import kinuvo.protocol.session.SessionOperations
 import kinuvo.server.tools.ToolScope
 import kinuvo.server.Policy
+import kinuvo.server.Verdict
 import kinuvo.server.plugin.Tool
 import kinuvo.server.plugin.ToolKind
 import kinuvo.server.plugin.Action
@@ -60,6 +66,28 @@ val PolicyConformanceTest by testSuite(testConfig = TestConfig.testScope(false))
                 }
             }
             PolicyConformance(driver).also { it.verify(); it.requireActivation() }
+        }
+    }
+
+    test("a typed native call meets Deny, scope and mandatory asks by identity") {
+        TestServer.start().use { server ->
+            val agent = server.harness.store.agents().single()
+            val driver = object : PolicyConformanceDriver {
+                override val gates = HarnessGates.BuiltIn
+                override suspend fun attempt(case: PolicyConformanceCase): PolicyConformanceResult {
+                    server.harness.trustRules.update(agent.id) { it.copy(deny = case.deny) }
+                    val ceiling = if (case.mandatoryAsk) PolicyCeiling(tolerance = case.tolerance.id, mandatoryAsk = true) else null
+                    val policy = Policy(agent, server.harness.trustRules, case.tolerance, scope = case.scope, ceiling = ceiling)
+                    val command = "echo policy-probe".takeIf { case.category == HarnessToolCategory.Execute }
+                    val native = HarnessNativeToolCall(ToolIdentity(PluginInstanceId("native-probe"), "probe"), case.category)
+                    return when (policy.decide(HarnessToolCall("probe", command, native = native))) {
+                        Verdict.Run -> PolicyConformanceResult(false, false, 1)
+                        is Verdict.Ask -> PolicyConformanceResult(false, true, if (case.approve) 1 else 0)
+                        is Verdict.Block -> PolicyConformanceResult(true, false, 0)
+                    }
+                }
+            }
+            PolicyConformance(driver).verify()
         }
     }
 
