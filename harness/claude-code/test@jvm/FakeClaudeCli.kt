@@ -38,6 +38,7 @@ fun main(args: Array<String>) {
             emit("""{"type":"future_message","payload":1}""")
             emit(RESULT)
         }
+        "session" -> fakeSession(input, ::emit)
         "no-hooks" -> {
             answerInitialize(hooksApplied = false)
             input.readLine()
