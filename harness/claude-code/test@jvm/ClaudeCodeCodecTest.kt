@@ -1,11 +1,14 @@
 package kinuvo.harness.claudecode
 
 import de.infix.testBalloon.framework.core.testSuite
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 val ClaudeCodeCodecTest by testSuite {
     test("decodes the verified initialize response and ignores unknown fields") {
@@ -99,6 +102,54 @@ val ClaudeCodeCodecTest by testSuite {
         assertEquals(listOf("too many"), failed.errors)
     }
 
+    test("decodes the real initialize, hooks listing and settings responses") {
+        fun body(frame: String) = assertIs<IncomingFrame.ControlResponse>(decodeFrame(frame)).result.getOrThrow()
+        val initialize = ClaudeCodeJson.decodeFromJsonElement(InitializeResponse.serializer(), body(REAL_INITIALIZE))
+        assertEquals("2.1.341", initialize.claudeCodeVersion)
+        assertEquals(WorkInFlight(0, 0, false), initialize.workInFlight)
+        assertEquals(true, initialize.hooksApplied)
+        val listing = ClaudeCodeJson.decodeFromJsonElement(HooksListing.serializer(), body(REAL_HOOKS_LISTING))
+        assertTrue(listing.hooks.isEmpty() && listing.events.isEmpty() && listing.policy.policyHookCount == 0)
+        val settings = ClaudeCodeJson.decodeFromJsonElement(SettingsResponse.serializer(), body(REAL_SETTINGS))
+        assertEquals("ok", settings.servedSettingsState)
+        assertEquals(listOf("policySettings"), settings.sources.map { it.source })
+        assertNull(settingsRefusal(settings))
+    }
+
+    test("decodes the real hook and permission requests with their provenance") {
+        fun request(frame: String) = assertIs<IncomingFrame.ControlRequest>(decodeFrame(frame)).request
+        val read = assertIs<IncomingRequest.HookCallback>(request(REAL_READ_HOOK_CALLBACK))
+        assertEquals("kinuvo-policy", read.callbackId)
+        assertEquals("toolu_01V8nprPqTxhHoooFdAzVLDX", read.toolUseId)
+        assertEquals(JsonPrimitive("Read"), read.input["tool_name"])
+        assertNull(read.input.mcpProvenance())
+        val ask = assertIs<IncomingRequest.CanUseTool>(request(REAL_READ_CAN_USE_TOOL))
+        assertEquals(read.toolUseId, ask.toolUseId)
+        assertEquals(read.input["tool_input"], ask.input)
+        assertNull(ask.mcpServer)
+        val kinuvo = ClaudeCodeMcpProvenance("kinuvo", "dynamic")
+        assertEquals(kinuvo, assertIs<IncomingRequest.HookCallback>(request(REAL_MCP_HOOK_CALLBACK)).input.mcpProvenance())
+        val mcpAsk = assertIs<IncomingRequest.CanUseTool>(request(REAL_MCP_CAN_USE_TOOL))
+        assertEquals("mcp__kinuvo__probe", mcpAsk.toolName)
+        assertEquals(kinuvo, mcpAsk.mcpServer)
+    }
+
+    test("decodes the real mcp_status, interrupt and system init frames") {
+        val status = ClaudeCodeJson.decodeFromJsonElement(McpStatusResponse.serializer(), assertIs<IncomingFrame.ControlResponse>(decodeFrame(REAL_MCP_STATUS)).result.getOrThrow()).mcpServers.single()
+        assertEquals("kinuvo", status.name)
+        assertEquals("connected", status.status)
+        assertEquals("dynamic", status.source)
+        assertEquals(JsonPrimitive("Bearer test-token"), (status.config?.get("headers") as JsonObject)["Authorization"])
+        assertEquals(0, assertIs<IncomingFrame.ControlResponse>(decodeFrame(REAL_INTERRUPT_ACK)).result.getOrThrow()["still_queued"]?.let { (it as JsonArray).size })
+        val result = assertIs<OutputMessage.Result>(assertIs<IncomingFrame.Output>(decodeFrame(REAL_INTERRUPT_RESULT)).message)
+        assertEquals("error_during_execution", result.subtype)
+        assertTrue(result.isError)
+        val init = assertIs<OutputMessage.SystemInit>(assertIs<IncomingFrame.Output>(decodeFrame(REAL_SYSTEM_INIT)).message)
+        assertEquals("99674eee-fbf5-4ee6-badb-4aebdd004f0d", init.sessionId)
+        assertEquals("default", init.permissionMode)
+        assertTrue(init.mcpServers.isEmpty())
+    }
+
     test("unknown types and subtypes are not failures") {
         assertIs<IncomingFrame.Unknown>(decodeFrame("""{"type":"keep_alive"}"""))
         assertIs<IncomingFrame.Unknown>(decodeFrame("""{"type":"future_message","payload":1}"""))
@@ -120,6 +171,7 @@ val ClaudeCodeCodecTest by testSuite {
             json(encodeRequest("i", ClaudeCodeRequest.Initialize(mapOf("PreToolUse" to listOf(HookMatcher(".*", listOf("kinuvo-policy"), 30, HookFailure.Block))), listOf("kinuvo")))),
         )
         assertEquals(json("""{"type":"control_request","request_id":"i","request":{"subtype":"interrupt"}}"""), json(encodeRequest("i", ClaudeCodeRequest.Interrupt)))
+        assertEquals(json("""{"type":"control_request","request_id":"i","request":{"subtype":"get_settings"}}"""), json(encodeRequest("i", ClaudeCodeRequest.GetSettings)))
         assertEquals(json("""{"type":"control_request","request_id":"i","request":{"subtype":"set_permission_mode","mode":"plan"}}"""), json(encodeRequest("i", ClaudeCodeRequest.SetPermissionMode(ClaudeCodePermissionMode.Plan))))
         assertEquals(json("""{"type":"control_request","request_id":"i","request":{"subtype":"set_model","model":"m"}}"""), json(encodeRequest("i", ClaudeCodeRequest.SetModel("m"))))
         assertEquals(json("""{"type":"control_request","request_id":"i","request":{"subtype":"set_model"}}"""), json(encodeRequest("i", ClaudeCodeRequest.SetModel(null))))

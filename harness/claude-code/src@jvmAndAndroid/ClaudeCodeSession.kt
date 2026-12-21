@@ -63,10 +63,11 @@ internal class ClaudeCodeSession(
         return submits.withLock {
             try {
                 connection.verifyHooks()
+                connection.verifySettings()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                lose("The hooks check failed: ${e.message}")
+                lose("The profile check failed: ${e.message}")
                 throw ExecutionRejected("The Claude Code connection was lost", e)
             }
             val accepted = CompletableDeferred<Unit>()

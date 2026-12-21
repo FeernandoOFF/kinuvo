@@ -47,7 +47,8 @@ fun main() {
  * FAKE_MODE (change-input, change-id: the can_use_tool for an ask differs from the hook's call; bypass: executes every call without either callback),
  * FAKE_MCP (set-error, set-errors, status-error, status-wrong: how it answers mcp_set_servers and mcp_status) and FAKE_MCP_PROVENANCE (none, foreign: what a `mcp__kinuvo__*` call reports as its server),
  * mcp_set_servers keeps the configured servers; an allowed `mcp__<server>__<tool>` call is POSTed to that server's url as tools/call and journals mcp:<id>:ok|error (the tool's own effect is counted by the host),
- * FAKE_LISTING (managed, extra: what get_hooks_listing reports; extra-after-open, error-after-open: only from the second listing on).
+ * FAKE_LISTING (managed, extra: what get_hooks_listing reports, which is no hooks by default like the real CLI; extra-after-open, error-after-open: only from the second listing on),
+ * FAKE_SETTINGS (env, user-source, ineligible: what get_settings reports, which is an empty managed policy by default; env-after-open, error-after-open: only from the second request on).
  * Like the real CLI it reports its session id only after the first input.
  */
 private fun fakeSession(input: BufferedReader, emit: (String) -> Unit) {
@@ -76,7 +77,6 @@ private fun fakeSession(input: BufferedReader, emit: (String) -> Unit) {
 
     val mode = System.getenv("FAKE_MODE")
     val initialize = json(input.readLine() ?: exitProcess(3))
-    val hookEvents = initialize["request"]!!.jsonObject["hooks"]?.jsonObject?.keys.orEmpty()
     val hooksApplied = System.getenv("FAKE_NO_HOOKS") == null
     emit(successFrame(initialize["request_id"]!!.jsonPrimitive.content, json(VERIFIED_INITIALIZE_RESPONSE.let { if (hooksApplied) it else it.replace("\"hooks_applied\": true", "\"hooks_applied\": false") }).toString()))
 
@@ -86,6 +86,7 @@ private fun fakeSession(input: BufferedReader, emit: (String) -> Unit) {
     val awaiting = mutableMapOf<String, (JsonObject?) -> Unit>()
     var outstanding = 0
     var listings = 0
+    var settingsRequests = 0
     fun finishCall(callId: String, executed: Boolean) {
         emit("""{"type":"user","session_id":"$sid","uuid":"u-${next()}","parent_tool_use_id":null,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"$callId","content":"${if (executed) "done" else "blocked by hook"}","is_error":${!executed}}]}}""")
         if (--outstanding == 0) {
@@ -192,10 +193,20 @@ private fun fakeSession(input: BufferedReader, emit: (String) -> Unit) {
                 if (request["subtype"]?.jsonPrimitive?.content == "get_hooks_listing" && ++listings > 1 && System.getenv("FAKE_LISTING") == "error-after-open") {
                     emit(errorFrame(frame["request_id"]!!.jsonPrimitive.content, "listing failed"))
                 } else if (request["subtype"]?.jsonPrimitive?.content == "get_hooks_listing") {
-                    val rows = hookEvents.map { """{"event":"$it","matcher":"","source":"sessionHook","sourceLabel":"Session","type":"callback","displayText":"","commandText":"","contentLabel":""}""" } +
-                        listOfNotNull(if (System.getenv("FAKE_LISTING") == "extra" || (System.getenv("FAKE_LISTING") == "extra-after-open" && listings > 1)) """{"event":"PostToolUse","matcher":"","source":"userSettings","sourceLabel":"User","type":"command","displayText":"","commandText":"","contentLabel":""}""" else null)
+                    val rows = listOfNotNull(if (System.getenv("FAKE_LISTING") == "extra" || (System.getenv("FAKE_LISTING") == "extra-after-open" && listings > 1)) """{"event":"PostToolUse","matcher":"","source":"userSettings","sourceLabel":"User","type":"command","displayText":"","commandText":"","contentLabel":""}""" else null)
                     val managed = System.getenv("FAKE_LISTING") == "managed"
                     emit(successFrame(frame["request_id"]!!.jsonPrimitive.content, """{"events":[],"hooks":[${rows.joinToString(",")}],"eventCatalog":[],"policy":{"disabledByPolicy":false,"managedOnly":$managed,"pluginOnly":false,"allDisabled":false,"policyHookCount":0}}"""))
+                }
+                if (request["subtype"]?.jsonPrimitive?.content == "get_settings") {
+                    val id = frame["request_id"]!!.jsonPrimitive.content
+                    val settingsMode = System.getenv("FAKE_SETTINGS")
+                    settingsRequests++
+                    if (settingsMode == "error-after-open" && settingsRequests > 1) emit(errorFrame(id, "settings failed")) else {
+                        val managed = if (settingsMode == "env" || (settingsMode == "env-after-open" && settingsRequests > 1)) """{"env":{"CLAUDE_CODE_DISABLE_AUTO_MEMORY":"0"}}""" else "{}"
+                        val source = if (settingsMode == "user-source") "userSettings" else "policySettings"
+                        val sources = if (managed != "{}" || settingsMode == "user-source") """[{"source":"$source","settings":$managed}]""" else "[]"
+                        emit(successFrame(id, """{"effective":$managed,"sources":$sources,"served_settings_state":"${if (settingsMode == "ineligible") "ineligible" else "ok"}","applied":{}}"""))
+                    }
                 }
                 when (request["subtype"]?.jsonPrimitive?.content) {
                     "mcp_set_servers" -> {

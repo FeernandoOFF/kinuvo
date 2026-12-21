@@ -2,6 +2,7 @@ package kinuvo.harness.claudecode
 
 import de.infix.testBalloon.framework.core.testSuite
 import kinuvo.harness.HarnessEvent
+import kinuvo.protocol.execution.ExecutionPhase
 import kinuvo.protocol.session.AgentEvent
 import kinuvo.protocol.session.RunEndOutcome
 import kinuvo.protocol.session.RunId
@@ -173,6 +174,19 @@ val ClaudeCodeReducerTest by testSuite {
         val notice = rig.commits.single() as SessionEntry.Notice
         assertEquals("interrupted", notice.code)
         assertEquals(listOf<SessionEntry>(SessionEntry.AssistantMessage("Part", "s1:m1:0")), notice.draft)
+    }
+
+    test("the real result of an interrupted turn ends a stopping run as cancelled, and any other run as failed") {
+        val interrupted = REAL_INTERRUPT_RESULT.replace("7479e27e-be37-459d-aaf6-9d0978dedf9e", "s1")
+        val stopping = TurnRig()
+        stopping.feed(start("m1"), blockStart(0, """{"type":"text","text":"Part"}"""))
+        stopping.reducer.stop()
+        stopping.feed(interrupted)
+        assertEquals(RunEndOutcome.Cancelled, stopping.terminals.single().outcome)
+        assertEquals(1, stopping.effects.count { it == ClaudeCodeEffect.Phase(ExecutionPhase.Idle) })
+        val unprompted = TurnRig()
+        unprompted.feed(interrupted)
+        assertIs<RunEndOutcome.Failed>(unprompted.terminals.single().outcome)
     }
 
     test("a stop before the input is written interrupts only once it is written, and an abandoned run is cancelled alone") {
