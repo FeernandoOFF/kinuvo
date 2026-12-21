@@ -3,7 +3,6 @@ package kinuvo.harness.claudecode
 /** The `claude` launch: the executable, model and resume are the only free choices; every restriction on tools, settings, MCP and slash commands is fixed. */
 data class ClaudeCodeLaunchOptions(
     val executable: String = "claude",
-    val permissionMode: ClaudeCodePermissionMode = ClaudeCodePermissionMode.Default,
     val resume: String? = null,
     val model: String? = null,
 ) {
@@ -17,7 +16,7 @@ data class ClaudeCodeLaunchOptions(
     fun argv(): List<String> = buildList {
         add(executable)
         addAll(listOf("--output-format", "stream-json", "--verbose", "--input-format", "stream-json", "--permission-prompt-tool=stdio"))
-        addAll(listOf("--permission-mode", permissionMode.wire, "--include-partial-messages"))
+        addAll(listOf("--permission-mode", ClaudeCodePermissionMode.Default.wire, "--include-partial-messages"))
         addAll(listOf("--tools", EnabledNativeTools.joinToString(",")))
         addAll(listOf("--disallowedTools", DisabledNativeTools.joinToString(",")))
         addAll(listOf("--setting-sources", ""))

@@ -28,7 +28,6 @@ class ClaudeCodeExecutionFactory(
     private val stopTimeoutMillis: Long = 3_000,
 ) : ExecutionFactory {
     init {
-        require(launchOptions.permissionMode == ClaudeCodePermissionMode.Default) { "Claude Code runs in default permission mode" }
         require(launchOptions.resume == null) { "Resume comes from the binding" }
     }
 

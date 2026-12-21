@@ -48,7 +48,10 @@ internal class ClaudeCodeSession(
     private var firstPrompt = previous == null
 
     fun start() {
-        requests.notify = { run, notice -> lane.enqueue(listOf(ClaudeCodeEffect.Emit(HarnessEvent.Commit(run, listOf(notice), written = false)))) }
+        requests.notify = { run, notice ->
+            if (!lane.enqueue(listOf(ClaudeCodeEffect.Emit(HarnessEvent.Commit(run, listOf(notice), written = false))))) overflow()
+        }
+        requests.onExhausted = { own.launch { lose("Tool call ids were exhausted") } }
         lane.start(binding.scope)
         own.launch { collect() }
     }
@@ -59,10 +62,10 @@ internal class ClaudeCodeSession(
         return submits.withLock {
             try {
                 connection.verifyHooks()
-            } catch (e: ClaudeCodeInitializeRefused) {
-                lose(e.message.orEmpty())
+            } catch (e: CancellationException) {
                 throw e
-            } catch (e: ClaudeCodeLostException) {
+            } catch (e: Exception) {
+                lose("The hooks check failed: ${e.message}")
                 throw ExecutionRejected("The Claude Code connection was lost", e)
             }
             val accepted = CompletableDeferred<Unit>()
@@ -98,8 +101,8 @@ internal class ClaudeCodeSession(
     override suspend fun cancel() {
         val watched = gate.withLock {
             val first = reducer.stopping == null
-            perform(reducer.stop())
             requests.cancel()
+            perform(reducer.stop())
             reducer.stopping.takeIf { first }
         }
         watched?.let { run ->
@@ -151,21 +154,22 @@ internal class ClaudeCodeSession(
             is HarnessEvent.Lost -> requests.close()
             else -> Unit
         }
-        if (!lane.enqueue(effects)) {
-            own.launch(start = CoroutineStart.ATOMIC) {
-                gate.withLock { reducer.close() }
-                requests.close()
-                connection.close()
-                lane.abort("The event buffer overflowed")
-            }
-            return
-        }
+        if (!lane.enqueue(effects)) return overflow()
         for (effect in effects) when (effect) {
             ClaudeCodeEffect.Interrupt -> own.launch {
                 try { connection.interrupt() } catch (e: CancellationException) { throw e } catch (e: Exception) { /* the stop deadline decides */ }
             }
             ClaudeCodeEffect.Kill -> own.launch(start = CoroutineStart.ATOMIC) { connection.close() }
             else -> Unit
+        }
+    }
+
+    private fun overflow() {
+        own.launch(start = CoroutineStart.ATOMIC) {
+            gate.withLock { reducer.close() }
+            requests.close()
+            connection.close()
+            lane.abort("The event buffer overflowed")
         }
     }
 

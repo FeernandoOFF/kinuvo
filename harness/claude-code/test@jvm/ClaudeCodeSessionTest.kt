@@ -454,4 +454,14 @@ val ClaudeCodeSessionTest by testSuite(testConfig = TestConfig.testScope(false))
             rig.finish(null)
         }
     }
+
+    for (listing in listOf("extra-after-open", "error-after-open")) test("a pre-prompt hooks check that fails ($listing) rejects the submit, loses the generation and sends nothing") {
+        withSession(SessionRig(env = mapOf("FAKE_LISTING" to listing))) { rig, session ->
+            assertFailsWith<ExecutionRejected> { rig.send(session, "say-hello", "r1") }
+            rig.until("lost") { rig.lost().size == 1 }
+            assertTrue(rig.terminals().isEmpty())
+            assertTrue(rig.journalLines().none { it.startsWith("input:") })
+            assertFailsWith<ExecutionRejected> { rig.send(session, "say-second", "r2") }
+        }
+    }
 }

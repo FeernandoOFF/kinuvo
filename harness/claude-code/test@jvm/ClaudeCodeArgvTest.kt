@@ -42,7 +42,7 @@ val ClaudeCodeArgvTest by testSuite {
     }
 
     test("no launch ever carries a bypass or allow flag") {
-        val argv = ClaudeCodeLaunchOptions(permissionMode = ClaudeCodePermissionMode.DontAsk).argv()
+        val argv = ClaudeCodeLaunchOptions().argv()
         assertFalse(argv.any { "bypass" in it.lowercase() || "skip-permissions" in it || it == "--allowedTools" })
     }
 

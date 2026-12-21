@@ -383,4 +383,30 @@ val ClaudeCodeRequestsTest by testSuite(testConfig = TestConfig.testScope(true))
         assertEquals("deny", rig.requests.hookCallback(hook("t2", "Read", READ)).decision())
         assertTrue(rig.pending().isEmpty())
     } }
+
+    test("a denial that lands after its run ended shows no notice") { virtual {
+        val rig = RequestsRig(this)
+        rig.requests.begin(rig.run1)
+        val gate = CompletableDeferred<HarnessVerdict>()
+        rig.policy.verdict = { gate.await() }
+        val reply = async { rig.requests.hookCallback(hook("t1", "Read", READ)) }
+        runCurrent()
+        rig.requests.end(RunId("r1"))
+        gate.complete(HarnessVerdict.Deny("late"))
+        runCurrent()
+        assertEquals("deny", reply.await().decision())
+        assertTrue(rig.notices.isEmpty())
+    } }
+
+    test("running out of tool use ids loses the generation") { virtual {
+        val rig = RequestsRig(this)
+        var exhausted = 0
+        rig.requests.onExhausted = { exhausted++ }
+        rig.requests.begin(rig.run1)
+        rig.policy.verdict = { HarnessVerdict.Allow }
+        for (i in 0 until 50_000) rig.requests.hookCallback(hook("t$i", "Read", READ))
+        assertEquals(0, exhausted)
+        assertEquals("deny", rig.requests.hookCallback(hook("last", "Read", READ)).decision())
+        assertEquals(1, exhausted)
+    } }
 }

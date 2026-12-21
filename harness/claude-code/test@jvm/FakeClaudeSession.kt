@@ -16,7 +16,7 @@ import kotlin.system.exitProcess
  * error blocks; ask issues can_use_tool with the same id and input and executes only on allow), and journals attempt, hook:<decision>, permission:<behavior>, executed and denied.
  * Environment: FAKE_JOURNAL (file that records input, interrupts and init), FAKE_RESUME or FAKE_SESSION_ID (the id it reports), FAKE_INTERRUPT=ack-only (never ends an interrupted turn),
  * FAKE_MODE (change-input, change-id: the can_use_tool for an ask differs from the hook's call),
- * FAKE_LISTING (managed, extra: what get_hooks_listing reports).
+ * FAKE_LISTING (managed, extra: what get_hooks_listing reports; extra-after-open, error-after-open: only from the second listing on).
  * Like the real CLI it reports its session id only after the first input.
  */
 internal fun fakeSession(input: BufferedReader, emit: (String) -> Unit) {
@@ -53,6 +53,7 @@ internal fun fakeSession(input: BufferedReader, emit: (String) -> Unit) {
     var interruptible = false
     val awaiting = mutableMapOf<String, (JsonObject?) -> Unit>()
     var outstanding = 0
+    var listings = 0
     fun finishCall(callId: String, executed: Boolean) {
         emit("""{"type":"user","session_id":"$sid","uuid":"u-${next()}","parent_tool_use_id":null,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"$callId","content":"${if (executed) "done" else "blocked by hook"}","is_error":${!executed}}]}}""")
         if (--outstanding == 0) {
@@ -115,9 +116,11 @@ internal fun fakeSession(input: BufferedReader, emit: (String) -> Unit) {
         when (frame["type"]?.jsonPrimitive?.content) {
             "control_request" -> {
                 val request = frame["request"]!!.jsonObject
-                if (request["subtype"]?.jsonPrimitive?.content == "get_hooks_listing") {
+                if (request["subtype"]?.jsonPrimitive?.content == "get_hooks_listing" && ++listings > 1 && System.getenv("FAKE_LISTING") == "error-after-open") {
+                    emit(errorFrame(frame["request_id"]!!.jsonPrimitive.content, "listing failed"))
+                } else if (request["subtype"]?.jsonPrimitive?.content == "get_hooks_listing") {
                     val rows = hookEvents.map { """{"event":"$it","matcher":"","source":"sessionHook","sourceLabel":"Session","type":"callback","displayText":"","commandText":"","contentLabel":""}""" } +
-                        listOfNotNull(if (System.getenv("FAKE_LISTING") == "extra") """{"event":"PostToolUse","matcher":"","source":"userSettings","sourceLabel":"User","type":"command","displayText":"","commandText":"","contentLabel":""}""" else null)
+                        listOfNotNull(if (System.getenv("FAKE_LISTING") == "extra" || (System.getenv("FAKE_LISTING") == "extra-after-open" && listings > 1)) """{"event":"PostToolUse","matcher":"","source":"userSettings","sourceLabel":"User","type":"command","displayText":"","commandText":"","contentLabel":""}""" else null)
                     val managed = System.getenv("FAKE_LISTING") == "managed"
                     emit(successFrame(frame["request_id"]!!.jsonPrimitive.content, """{"events":[],"hooks":[${rows.joinToString(",")}],"eventCatalog":[],"policy":{"disabledByPolicy":false,"managedOnly":$managed,"pluginOnly":false,"allDisabled":false,"policyHookCount":0}}"""))
                 }

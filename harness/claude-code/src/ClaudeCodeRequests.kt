@@ -71,6 +71,9 @@ internal class ClaudeCodeRequests(
     /** Told of a refused call, to show the owner; set by the session that owns the lane. */
     var notify: (RunId, SessionEntry.Notice) -> Unit = { _, _ -> }
 
+    /** Told when the generation's tool use ids ran out, so it is lost rather than denying every call. */
+    var onExhausted: () -> Unit = {}
+
     suspend fun begin(run: ClaudeCodeRun) {
         val jobs = lock.withLock {
             if (closed) return
@@ -152,7 +155,11 @@ internal class ClaudeCodeRequests(
         input.string("session_id")?.let { session ->
             if (cliSession == null) cliSession = session else if (cliSession != session) return null
         }
-        if (!used.add(id) || used.size > MAX_USED_IDS) {
+        if (used.size >= MAX_USED_IDS) {
+            onExhausted()
+            return null
+        }
+        if (!used.add(id)) {
             calls.remove(id)?.stage = Stage.Done
             return null
         }
@@ -161,9 +168,11 @@ internal class ClaudeCodeRequests(
     }
 
     private suspend fun refuse(run: ClaudeCodeRun, id: String, reason: String, record: Boolean = true): JsonObject {
-        if (record) lock.withLock { calls[id]?.stage = Stage.Done }
         val text = shown(reason, 200)
-        notify(run.runId, SessionEntry.Notice("harness-call-denied:$id", "harness_call_denied", "Refused a tool call: $text"))
+        lock.withLock {
+            if (record) calls[id]?.stage = Stage.Done
+            if (active === run) notify(run.runId, SessionEntry.Notice("harness-call-denied:$id", "harness_call_denied", "Refused a tool call: $text"))
+        }
         return hookReply("PreToolUse", "deny", text)
     }
 
