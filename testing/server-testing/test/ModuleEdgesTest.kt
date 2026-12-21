@@ -31,6 +31,7 @@ private class ModuleEdgesTestFixture {
         Rule("harness/api", listOf("protocol", "libs/sources"), harnessTests),
         Rule("harness/builtin", listOf("harness/api", "protocol"), harnessTests),
         Rule("harness/acp", listOf("harness/api", "protocol"), harnessTests),
+        Rule("harness/claude-code", emptyList(), harnessTests),
         Rule("harness/remote", listOf("harness/api", "protocol", "server/plugin-api"), serverTests),
         Rule("server/plugin-api", listOf("harness/api", "protocol"), serverTests),
         Rule("server/storage", listOf("protocol"), serverTests),
