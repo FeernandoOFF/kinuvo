@@ -6,16 +6,7 @@ import kotlinx.serialization.json.jsonObject
 fun json(text: String): JsonObject = ClaudeCodeJson.parseToJsonElement(text).jsonObject
 
 /** The `initialize` response recorded from CLI 2.1.341. */
-const val VERIFIED_INITIALIZE_RESPONSE = """{
-  "claude_code_version": "2.1.341",
-  "current_permission_mode": "default",
-  "hooks_applied": true,
-  "hook_on_failure_supported": true,
-  "other_hook_ask_outranks_host": true,
-  "session_state": "idle",
-  "capabilities": ["ui_surface_v1", "mcp_call_result_not_for_model_v1", "future_capability_v9"],
-  "work_in_flight": {"background_tasks": 0, "session_crons": 0, "busy": false}
-}"""
+const val VERIFIED_INITIALIZE_RESPONSE = kinuvo.testing.claudecode.VERIFIED_INITIALIZE_RESPONSE
 
 /** The `mcp_message` request recorded from CLI 2.1.341. */
 const val VERIFIED_MCP_MESSAGE = """{

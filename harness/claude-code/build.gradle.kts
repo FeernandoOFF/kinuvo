@@ -13,6 +13,11 @@ kotlin {
                 implementation(libs.kotlinx.coroutines.core)
             }
         }
+        jvmTest {
+            dependencies {
+                implementation(projects.testing.harnessTesting)
+            }
+        }
         commonTest {
             dependencies {
                 implementation(libs.kotlinx.coroutines.test)

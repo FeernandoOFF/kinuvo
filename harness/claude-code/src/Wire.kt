@@ -66,6 +66,34 @@ sealed interface ClaudeCodeRequest {
 
     @Serializable @SerialName("get_hooks_listing")
     data object GetHooksListing : ClaudeCodeRequest
+
+    @Serializable @SerialName("mcp_set_servers")
+    data class McpSetServers(val servers: Map<String, ClaudeCodeHttpMcp>) : ClaudeCodeRequest
+
+    @Serializable @SerialName("mcp_status")
+    data object McpStatus : ClaudeCodeRequest
+}
+
+@Serializable
+data class ClaudeCodeHttpMcp(val type: String, val url: String, val headers: Map<String, String>) {
+    override fun toString() = "ClaudeCodeHttpMcp($type, $url)"
+}
+
+@Serializable
+internal data class McpSetServersResult(val added: List<String> = emptyList(), val removed: List<String> = emptyList(), val errors: Map<String, String> = emptyMap())
+
+@Serializable
+internal data class McpStatusResponse(val mcpServers: List<ClaudeCodeMcpStatus>)
+
+@Serializable
+internal data class ClaudeCodeMcpStatus(val name: String, val status: String, val source: String? = null, val config: JsonObject? = null)
+
+/** The server a `mcp__*` call is for, as the CLI reports it; the name and tool prefix alone are never trusted. */
+data class ClaudeCodeMcpProvenance(val name: String, val source: String)
+
+internal fun JsonObject.mcpProvenance(): ClaudeCodeMcpProvenance? {
+    val server = this["mcp_server"] as? JsonObject ?: return null
+    return ClaudeCodeMcpProvenance(server.string("name") ?: return null, server.string("source") ?: return null)
 }
 
 /** The success body of `initialize`; unknown capabilities and fields are ignored. */
@@ -119,6 +147,7 @@ sealed interface IncomingRequest {
         val toolUseId: String?,
         val blockedPath: String?,
         val decisionReason: String?,
+        val mcpServer: ClaudeCodeMcpProvenance? = null,
     ) : IncomingRequest
     data class McpMessage(val serverName: String, val message: JsonObject) : IncomingRequest
     data class Unsupported(val subtype: String?, val raw: JsonObject, val reason: String) : IncomingRequest
@@ -171,7 +200,7 @@ private fun decodeRequest(request: JsonObject): IncomingRequest {
     return try {
         when (subtype) {
             "hook_callback" -> IncomingRequest.HookCallback(request.required("callback_id"), request.obj("input"), request.string("tool_use_id"))
-            "can_use_tool" -> IncomingRequest.CanUseTool(request.required("tool_name"), request.obj("input"), request.string("tool_use_id"), request.string("blocked_path"), request.string("decision_reason"))
+            "can_use_tool" -> IncomingRequest.CanUseTool(request.required("tool_name"), request.obj("input"), request.string("tool_use_id"), request.string("blocked_path"), request.string("decision_reason"), request.mcpProvenance())
             "mcp_message" -> IncomingRequest.McpMessage(request.required("server_name"), request.obj("message"))
             else -> IncomingRequest.Unsupported(subtype, request, "unsupported subtype")
         }

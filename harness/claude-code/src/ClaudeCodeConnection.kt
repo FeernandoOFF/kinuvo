@@ -1,5 +1,6 @@
 package kinuvo.harness.claudecode
 
+import kinuvo.harness.McpServerDescriptor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -20,6 +21,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlin.uuid.Uuid
@@ -52,6 +54,12 @@ class ClaudeCodeLostException(val lost: ClaudeCodeLost) : Exception(lost.toStrin
 class ClaudeCodeTimeoutException(message: String) : Exception(message)
 
 class ClaudeCodeInitializeRefused(message: String) : Exception(message)
+
+/** The CLI did not take the Kinuvo MCP server as supplied; [mayBeApplied] says whether any of it may have been. */
+class ClaudeCodeMcpRefused(message: String, val mayBeApplied: Boolean) : Exception(message)
+
+internal const val KINUVO_MCP = "kinuvo"
+private const val DYNAMIC_SOURCE = "dynamic"
 
 private val SupportedVersions = setOf("2.1.341")
 private const val HOST_HOOK_SOURCE = "sessionHook"
@@ -134,6 +142,38 @@ class ClaudeCodeConnection(
         if ((listing.safeMode != null && listing.safeMode != JsonNull) || (listing.bareMode != null && listing.bareMode != JsonNull) || listing.errors.isNotEmpty()) refuse("Hooks are not as registered")
         val rows = listing.hooks.map { it.event to it.source }
         if (listing.hooks.any { it.disabled == true } || rows.sortedBy { it.first } != HostHookEvents.map { it to HOST_HOOK_SOURCE }.sortedBy { it.first }) refuse("Unexpected hooks are active")
+    }
+
+    /** Replaces the dynamic MCP servers with the Kinuvo one (or none), then confirms exactly that server is connected; the Authorization is never logged or put in a message. */
+    suspend fun replaceMcp(descriptor: McpServerDescriptor?) {
+        val servers = descriptor?.let { mapOf(KINUVO_MCP to ClaudeCodeHttpMcp("http", it.url, mapOf("Authorization" to it.authorization))) }.orEmpty()
+        val applied = try {
+            ClaudeCodeJson.decodeFromJsonElement(McpSetServersResult.serializer(), request(ClaudeCodeRequest.McpSetServers(servers)))
+        } catch (e: ClaudeCodeRequestFailed) {
+            throw ClaudeCodeMcpRefused("Claude Code refused the MCP servers", mayBeApplied = false)
+        } catch (e: SerializationException) {
+            throw ClaudeCodeMcpRefused("Unreadable MCP servers response", mayBeApplied = true)
+        }
+        if (applied.errors.isNotEmpty()) throw ClaudeCodeMcpRefused("MCP servers failed to connect: ${applied.errors.keys.sorted().joinToString()}", mayBeApplied = true)
+        val status = try {
+            ClaudeCodeJson.decodeFromJsonElement(McpStatusResponse.serializer(), request(ClaudeCodeRequest.McpStatus)).mcpServers
+        } catch (e: ClaudeCodeRequestFailed) {
+            throw ClaudeCodeMcpRefused("Claude Code refused the MCP status request", mayBeApplied = true)
+        } catch (e: SerializationException) {
+            throw ClaudeCodeMcpRefused("Unreadable MCP status", mayBeApplied = true)
+        }
+        if (!matches(status, descriptor)) throw ClaudeCodeMcpRefused("The MCP servers are not as configured", mayBeApplied = true)
+    }
+
+    private fun matches(status: List<ClaudeCodeMcpStatus>, descriptor: McpServerDescriptor?): Boolean {
+        if (descriptor == null) return status.isEmpty()
+        val server = status.singleOrNull() ?: return false
+        val config = server.config
+        fun text(key: String) = (config?.get(key) as? JsonPrimitive)?.takeIf { it.isString }?.content
+        val headers = config?.get("headers") as? JsonObject
+        return server.name == KINUVO_MCP && server.status == "connected" && server.source in setOf(null, DYNAMIC_SOURCE) &&
+            text("type") == "http" && text("url") == descriptor.url &&
+            (headers == null || (headers["Authorization"] as? JsonPrimitive)?.takeIf { it.isString }?.content == descriptor.authorization)
     }
 
     suspend fun interrupt() { request(ClaudeCodeRequest.Interrupt) }

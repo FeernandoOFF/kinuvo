@@ -1,6 +1,7 @@
 package kinuvo.harness.claudecode
 
 import kinuvo.harness.HarnessVerdict
+import kinuvo.harness.McpServerDescriptor
 import kinuvo.harness.HarnessPolicy
 import kinuvo.harness.RunKind
 import kinuvo.harness.SessionBinding
@@ -29,6 +30,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlin.concurrent.Volatile
 
 internal const val POLICY_CALLBACK_ID = "kinuvo-policy"
 internal const val SKILL_DENY_CALLBACK_ID = "kinuvo-skill-deny"
@@ -42,9 +44,14 @@ private const val DENIED = "Tool calls are not available in this session"
 private const val ALLOW_ONCE = "allow-once"
 private const val DENY = "deny"
 private const val MAX_USED_IDS = 50_000
+private const val MCP_PREFIX = "mcp__"
+private const val KINUVO_PREFIX = "mcp__kinuvo__"
 
 /** The run whose tool calls are decided; compared by identity, so a call decided for an earlier run never applies to a later one. */
-internal class ClaudeCodeRun(val runId: RunId, val kind: RunKind)
+internal class ClaudeCodeRun(val runId: RunId, val kind: RunKind, val mcp: McpServerDescriptor? = null) {
+    /** Set once the CLI confirmed it runs exactly [mcp]; Kinuvo MCP calls are delegated only after that. */
+    @Volatile var mcpAcknowledged = false
+}
 
 /**
  * Decides the CLI's tool calls for one binding generation: the PreToolUse hook is the authority (policy verdict Allow, Deny or Ask), and a
@@ -58,7 +65,7 @@ internal class ClaudeCodeRequests(
 ) : ClaudeCodeRequestHandler {
     private enum class Stage { Deciding, Allowed, Asked, Asking, Done }
 
-    private class Call(val name: String, val input: JsonObject, var stage: Stage = Stage.Deciding)
+    private class Call(val name: String, val input: JsonObject, val provenance: ClaudeCodeMcpProvenance?, var stage: Stage = Stage.Deciding)
 
     private val lock = Mutex()
     private var active: ClaudeCodeRun? = null
@@ -119,7 +126,9 @@ internal class ClaudeCodeRequests(
         require(request.toolUseId == null || request.toolUseId == id) { "Tool use ids differ" }
         val name = input.string("tool_name")?.takeIf { it.isNotBlank() } ?: throw IllegalArgumentException("Hook without a tool name")
         val arguments = input["tool_input"] as? JsonObject ?: throw IllegalArgumentException("Tool input is not an object")
-        val run = lock.withLock { admit(input, id, name, arguments) } ?: return hookReply("PreToolUse", "deny", DENIED)
+        val provenance = input.mcpProvenance()
+        val run = lock.withLock { admit(input, id, name, arguments, provenance) } ?: return hookReply("PreToolUse", "deny", DENIED)
+        if (name.startsWith(MCP_PREFIX)) return delegateKinuvoMcp(run, id, name, provenance)
         val call = try {
             nativeCall(name, arguments)
         } catch (e: ClaudeCodeToolRefused) {
@@ -149,7 +158,20 @@ internal class ClaudeCodeRequests(
         }
     }
 
-    private fun admit(input: JsonObject, id: String, name: String, arguments: JsonObject): ClaudeCodeRun? {
+    /** A Kinuvo MCP call is decided by its own tool gate behind the endpoint, so the hook only checks it is that server's call for this run; anything else under `mcp__` is refused. */
+    private suspend fun delegateKinuvoMcp(run: ClaudeCodeRun, id: String, name: String, provenance: ClaudeCodeMcpProvenance?): JsonObject {
+        val descriptor = run.mcp
+        val delegated = descriptor != null && run.mcpAcknowledged && name.startsWith(KINUVO_PREFIX) && name.removePrefix(KINUVO_PREFIX) in descriptor.toolNames &&
+            provenance == ClaudeCodeMcpProvenance(KINUVO_MCP, "dynamic")
+        if (!delegated) return refuse(run, id, "MCP tools are not available")
+        val allowed = lock.withLock {
+            val record = calls[id]
+            (active === run && record != null && record.stage == Stage.Deciding).also { if (it) record!!.stage = Stage.Allowed }
+        }
+        return hookReply("PreToolUse", if (allowed) "allow" else "deny", if (allowed) null else DENIED)
+    }
+
+    private fun admit(input: JsonObject, id: String, name: String, arguments: JsonObject, provenance: ClaudeCodeMcpProvenance?): ClaudeCodeRun? {
         val run = active?.takeIf { !closed } ?: return null
         if (input["agent_id"] != null && input["agent_id"] != JsonNull) return null
         input.string("session_id")?.let { session ->
@@ -163,7 +185,7 @@ internal class ClaudeCodeRequests(
             calls.remove(id)?.stage = Stage.Done
             return null
         }
-        calls[id] = Call(name, arguments)
+        calls[id] = Call(name, arguments, provenance)
         return run
     }
 
@@ -181,7 +203,7 @@ internal class ClaudeCodeRequests(
         val (run, record) = lock.withLock {
             val run = active?.takeIf { !closed }
             val record = calls[id]
-            if (run == null || record == null || record.name != request.toolName || record.input != request.input) return denyReply(DENIED)
+            if (run == null || record == null || record.name != request.toolName || record.input != request.input || record.provenance != request.mcpServer) return denyReply(DENIED)
             when (record.stage) {
                 Stage.Allowed -> {
                     record.stage = Stage.Done
