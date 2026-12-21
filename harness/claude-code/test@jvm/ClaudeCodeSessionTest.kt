@@ -360,6 +360,7 @@ val ClaudeCodeSessionTest by testSuite(testConfig = TestConfig.testScope(false))
             assertFalse(submit.isCompleted)
             session.cancel()
             submit.await()
+            rig.until("terminal") { rig.terminals().isNotEmpty() }
             assertEquals(RunEndOutcome.Cancelled, rig.terminals().single().outcome)
         }
     }
