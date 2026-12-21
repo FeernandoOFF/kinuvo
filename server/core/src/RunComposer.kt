@@ -374,7 +374,7 @@ class RunComposer internal constructor(
             else -> routineTolerance(configured)
         }
         val policy = Policy(configured, trustRules, tolerance, sessionTrust.scope(sessionId), ceiling = settings.policyCeiling)
-        policy.admission(HarnessGates.BuiltIn.copy(toolIdentity = false), harness.mcp.mcpServers(configured).any { it.active && it.approval == "ask" })
+        policy.admission(HarnessGates.BuiltIn.copy(toolIdentity = call.native != null), harness.mcp.mcpServers(configured).any { it.active && it.approval == "ask" })
             ?.let { return HarnessVerdict.Deny(it) }
         return policy.decide(call).toHarness()
     }

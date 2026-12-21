@@ -36,5 +36,13 @@ val PolicyAdmissionTest by testSuite {
             assertNotNull(Policy(agent, trustRules, scope = ToolScope.All.child(ToolScope.only("deploy"))).admission(gates))
             assertNull(Policy(agent, trustRules, scope = ToolScope(ceiling = Tolerance.Strict)).admission(gates))
         }
+        test("identity-capable gates admit enforceable restrictions and missing categories still refuse") {
+            trustRules.update(agent.id) { rules -> rules.copy(deny = DenyRules(tools = listOf("deploy"))) }
+            val ask = ToolScope.All.child(ToolScope(names = setOf("deploy"), ask = setOf("deploy")))
+            assertNull(Policy(agent, trustRules, scope = ask).admission(HarnessGates.BuiltIn, true))
+            assertNotNull(Policy(agent, trustRules, scope = ask).admission(HarnessGates.BuiltIn.copy(toolIdentity = false), true))
+            val missing = HarnessGates.BuiltIn.copy(categories = HarnessGates.BuiltIn.categories - HarnessToolCategory.Mcp)
+            assertNotNull(Policy(agent, trustRules, scope = ask).admission(missing, true))
+        }
     }
 }

@@ -11,9 +11,13 @@ import kotlinx.serialization.json.JsonObject
 import kinuvo.protocol.execution.PolicyCeiling
 import kinuvo.protocol.execution.PolicyScope
 import kinuvo.harness.HarnessGates
+import kinuvo.harness.HarnessNativeToolCall
 import kinuvo.harness.HarnessToolCall
+import kinuvo.harness.HarnessToolCategory
 import kinuvo.harness.HarnessVerdict
 import kinuvo.protocol.approval.DenyRules
+import kinuvo.protocol.approval.Risk
+import kinuvo.protocol.tool.ToolGroup
 import kinuvo.protocol.session.SessionId
 import kinuvo.server.tools.ToolScope
 import kotlin.test.assertEquals
@@ -154,6 +158,97 @@ val PolicyTest by testSuite {
                 for (line in lines) assertIs<Verdict.Ask>(policy(Tolerance.Full).decide(HarnessToolCall("Run", line)), line)
                 trustRules.update(agent.id) { r -> r.copy(deny = DenyRules(shell = listOf("git push *"))) }
                 for (line in lines) assertIs<Verdict.Block>(policy(Tolerance.Full).decide(HarnessToolCall("Run", line)), line)
+            }
+        }
+
+        val bash = ToolIdentity(PluginInstanceId("claude-code"), "Bash")
+        val read = ToolIdentity(PluginInstanceId("claude-code"), "Read")
+        fun execute(command: String?, identity: ToolIdentity = bash, executes: Boolean = command != null) =
+            HarnessToolCall("Bash", command, executes, HarnessNativeToolCall(identity, HarnessToolCategory.Execute))
+        fun read(path: String? = "a.txt", identity: ToolIdentity = read) =
+            HarnessToolCall("Read", native = HarnessNativeToolCall(identity, HarnessToolCategory.Read, path = path))
+
+        test("a native call meets identity Deny rules by canonical key and local id") {
+            with(it) {
+                for (rule in listOf(bash.key, "Bash")) {
+                    trustRules.update(agent.id) { r -> r.copy(deny = DenyRules(tools = listOf(rule))) }
+                    assertIs<Verdict.Block>(policy(Tolerance.Full).decide(execute("ls")), rule)
+                    assertEquals(Verdict.Run, policy(Tolerance.Full).decide(read()), rule)
+                }
+                trustRules.update(agent.id) { r -> r.copy(deny = DenyRules(tools = listOf("deploy"))) }
+                assertEquals(Verdict.Run, policy(Tolerance.Full).decide(execute("ls")))
+            }
+        }
+
+        test("a native call follows the Tool scope by identity") {
+            with(it) {
+                assertEquals(Verdict.Run, policy(Tolerance.Full, ToolScope.only(read.key)).decide(read()))
+                assertIs<Verdict.Block>(policy(Tolerance.Full, ToolScope.only(read.key)).decide(execute("ls")))
+                assertIs<Verdict.Block>(policy(Tolerance.Full, ToolScope.only("shell")).decide(execute("ls")))
+                assertIs<Verdict.Block>(policy(Tolerance.Full, ToolScope.All.child(ToolScope.only(read.key))).decide(read(identity = ToolIdentity(PluginInstanceId("claude-code"), "Glob"))))
+                assertEquals(Verdict.Run, policy(Tolerance.Full, ToolScope.All.child(ToolScope.only(read.key))).decide(read()))
+                assertEquals(Verdict.Run, policy(Tolerance.Full, ToolScope.groups(ToolGroup.Exec)).decide(execute("ls")))
+                assertIs<Verdict.Block>(policy(Tolerance.Full, ToolScope.groups(ToolGroup.External)).decide(execute("ls")))
+                assertIs<Verdict.Block>(policy(Tolerance.Full, ToolScope.groups(ToolGroup.External)).decide(read()))
+            }
+        }
+
+        test("inherited ceilings cap native calls and mandatory asks become Asks") {
+            with(it) {
+                fun inherited(ceiling: PolicyCeiling) = Policy(agent, trustRules, Tolerance.Full, ceiling = ceiling)
+                assertEquals(Verdict.Run, inherited(PolicyCeiling(tolerance = "full")).decide(read()))
+                assertIs<Verdict.Ask>(inherited(PolicyCeiling(tolerance = "relaxed")).decide(read()))
+                assertIs<Verdict.Block>(inherited(PolicyCeiling(DenyRules(tools = listOf(bash.key)), "full")).decide(execute("ls")))
+                assertIs<Verdict.Block>(inherited(PolicyCeiling(tolerance = "full", scopes = listOf(PolicyScope(names = setOf("memory"))))).decide(read()))
+                assertIs<Verdict.Ask>(inherited(PolicyCeiling(tolerance = "full", mandatoryAsk = true)).decide(read()))
+                assertIs<Verdict.Ask>(inherited(PolicyCeiling(tolerance = "full", scopes = listOf(PolicyScope(ask = setOf(read.key))))).decide(read()))
+            }
+        }
+
+        test("a scope ask and Strict make a native call wait, and a ceiling caps the tolerance") {
+            with(it) {
+                assertIs<Verdict.Ask>(policy(Tolerance.Full, ToolScope.All.child(ToolScope(ask = setOf("Read")))).decide(read()))
+                assertIs<Verdict.Ask>(policy(Tolerance.Strict).decide(read()))
+                assertIs<Verdict.Ask>(policy(Tolerance.Full, ToolScope(ceiling = Tolerance.Relaxed)).decide(read()))
+            }
+        }
+
+        test("a native call is never lifted by risk or Trust rules") {
+            with(it) {
+                val session = SessionTrust().scope(SessionId("s"))
+                trustRules.update(agent.id) { r -> r.copy(shell = listOf("ls"), trusted = listOf(read.key, "Read")) }
+                session.update { r -> r.copy(shell = listOf("ls"), trusted = listOf(read.key)) }
+                for (tolerance in listOf(Tolerance.Default, Tolerance.Relaxed)) for (call in listOf(execute("ls"), read())) {
+                    val ask = assertIs<Verdict.Ask>(policy(tolerance, session = session).decide(call))
+                    assertEquals(emptyList(), ask.trustKeys)
+                    assertEquals(Risk.High, ask.assessment.risk)
+                }
+                assertEquals(Verdict.Run, policy(Tolerance.Full).decide(execute("ls")))
+            }
+        }
+
+        test("a native Execute is checked like a shell command") {
+            with(it) {
+                assertIs<Verdict.Ask>(policy(Tolerance.Full).decide(execute("bash -lc 'git push origin main'")))
+                trustRules.update(agent.id) { r -> r.copy(deny = DenyRules(shell = listOf("git push *"))) }
+                assertIs<Verdict.Block>(policy(Tolerance.Full).decide(execute("git push origin main")))
+                assertIs<Verdict.Block>(policy(Tolerance.Full).decide(execute("bash -lc 'git push origin main'")))
+                assertEquals(Verdict.Run, policy(Tolerance.Full).decide(execute("git status")))
+                assertIs<Verdict.Block>(policy(Tolerance.Full).decide(execute("rm -rf ~/")))
+            }
+        }
+
+        test("a malformed native call is denied, not decided as an anonymous one") {
+            with(it) {
+                val tool = HarnessNativeToolCall(bash, HarnessToolCategory.Execute)
+                val calls = listOf(
+                    execute(null, executes = true), execute(null), execute("  "), execute("ls", executes = false),
+                    HarnessToolCall("Bash", "ls", true, tool.copy(category = HarnessToolCategory.Read)),
+                    HarnessToolCall("Read", null, true, tool.copy(category = HarnessToolCategory.Read)),
+                    read(path = " "), HarnessToolCall("Fetch", native = tool.copy(category = HarnessToolCategory.Network, url = "")),
+                )
+                for (call in calls) assertIs<Verdict.Block>(policy(Tolerance.Full).decide(call), call.toString())
+                assertEquals(Verdict.Run, policy(Tolerance.Full).decide(HarnessToolCall("Fetch", native = tool.copy(category = HarnessToolCategory.Network, url = "https://example.com"))))
             }
         }
 

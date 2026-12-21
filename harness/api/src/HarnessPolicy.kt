@@ -1,13 +1,34 @@
 package kinuvo.harness
 
 import kinuvo.protocol.execution.AgentRegistration
+import kinuvo.protocol.plugin.ToolIdentity
 import kinuvo.protocol.session.SessionId
+import kotlinx.serialization.json.JsonObject
 
 /**
  * A tool call an external harness asks permission for: its shown [title], and whether it [executes] a command, with the
  * [command] line when it could be decoded. An executing call without one can't be checked against the Deny rules.
+ * A [native] call, from an adapter that knows the tool, is decided by its identity as well.
  */
-data class HarnessToolCall(val title: String, val command: String? = null, val executes: Boolean = command != null)
+data class HarnessToolCall(
+    val title: String,
+    val command: String? = null,
+    val executes: Boolean = command != null,
+    val native: HarnessNativeToolCall? = null,
+)
+
+/**
+ * A call to a tool the adapter identifies by a stable [identity] (never derived from a title), in a [category], with the
+ * harness's raw [arguments] and the [path] or [url] it names. An Execute call carries its command in
+ * [HarnessToolCall.command]; any other category neither executes nor has one.
+ */
+data class HarnessNativeToolCall(
+    val identity: ToolIdentity,
+    val category: HarnessToolCategory,
+    val arguments: JsonObject = JsonObject(emptyMap()),
+    val path: String? = null,
+    val url: String? = null,
+)
 
 /** The kernel's answer to a [HarnessToolCall]. */
 sealed interface HarnessVerdict {
