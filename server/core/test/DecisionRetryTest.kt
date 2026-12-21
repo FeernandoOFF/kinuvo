@@ -1,4 +1,4 @@
-// A real Server runtime on real dispatchers: the decision's retry runs on its backoff, which waits out real time.
+// A real Server runtime on real dispatchers: the decision's retry runs on a backoff that waits out real time.
 @file:RealTime
 
 package kinuvo.server
@@ -24,7 +24,6 @@ import kotlinx.coroutines.*
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlin.test.*
-import kotlin.time.Duration.Companion.milliseconds
 
 private fun managers() = object : PeerRegistry {
     override suspend fun authenticate(device: String, token: String?, pairingCode: String?) = device
@@ -83,7 +82,11 @@ private class DecisionRetryFixture {
             assertTrue(call(SessionOperations.Respond, RespondParams(id, asked, InteractionAnswer.Harness(buildJsonObject { put("optionId", "yes") }))))
             withContext(Dispatchers.Default) {
                 withTimeout(10_000) { while (runtime.log.entries(agent, id).none { it is SessionEntry.RunEnded }) delay(10) }
-                if (landed) delay(1_500.milliseconds) else withTimeout(10_000) { while (!runtime.log.decided(id, asked.value)) delay(10) }
+                if (landed) {
+                    val checked = CompletableDeferred<Unit>()
+                    fixture.reads = { checked.complete(Unit) }
+                    withTimeout(10_000) { checked.await() }
+                } else withTimeout(10_000) { while (!runtime.log.decided(id, asked.value)) delay(10) }
             }
             writes to runtime.log.entries(agent, id).count { it is SessionEntry.InteractionResolved }
         } finally { server.close() }
