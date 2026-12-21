@@ -3,6 +3,7 @@ package kinuvo.harness.claudecode
 import kinuvo.harness.HarnessEvent
 import kinuvo.harness.SessionBinding
 import kinuvo.protocol.session.AgentEvent
+import kinuvo.protocol.session.RunId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -21,7 +22,7 @@ import kotlin.concurrent.Volatile
  */
 internal class ClaudeCodeLane(
     private val binding: SessionBinding,
-    private val onAccepted: () -> Unit,
+    private val onAccepted: (RunId) -> Unit,
     private val onLost: () -> Unit,
     private val onFailure: (Exception) -> Unit,
     capacity: Int = 4096,
@@ -100,7 +101,7 @@ internal class ClaudeCodeLane(
             }
             is ClaudeCodeEffect.Reference -> binding.state.reference(effect.sessionId)
             is ClaudeCodeEffect.Phase -> sink.publish(AgentEvent.ExecutionPhaseChanged(effect.phase))
-            ClaudeCodeEffect.Accepted -> onAccepted()
+            is ClaudeCodeEffect.Accepted -> onAccepted(effect.run)
             ClaudeCodeEffect.Interrupt, ClaudeCodeEffect.Kill -> Unit
         }
     }

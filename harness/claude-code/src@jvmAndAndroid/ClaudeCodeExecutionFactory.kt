@@ -42,7 +42,7 @@ class ClaudeCodeExecutionFactory(
         val own = binding.scope + SupervisorJob(binding.scope.coroutineContext[Job])
         var connection: ClaudeCodeConnection? = null
         try {
-            val argv = launchOptions.copy(resume = previous, includePartialMessages = true).argv()
+            val argv = launchOptions.copy(resume = previous, includePartialMessages = true, tools = emptyList(), settingSources = emptyList()).argv()
             val process = ClaudeCodeProcess.start(argv, own, io, cwd, launcher = launcher)
             connection = ClaudeCodeConnection(process, requests, own).also { it.initialize(PolicyHooks) }
             return ClaudeCodeSession(connection, binding, own, previous, stopTimeoutMillis).also { it.start() }

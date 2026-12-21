@@ -21,7 +21,7 @@ internal sealed interface ClaudeCodeEffect {
     data class Reference(val sessionId: String) : ClaudeCodeEffect
     data class Phase(val phase: ExecutionPhase) : ClaudeCodeEffect
     /** The CLI showed it consumed the submitted turn. */
-    data object Accepted : ClaudeCodeEffect
+    data class Accepted(val run: RunId) : ClaudeCodeEffect
     data object Interrupt : ClaudeCodeEffect
     data object Kill : ClaudeCodeEffect
 }
@@ -152,7 +152,7 @@ internal class ClaudeCodeReducer(previousSessionId: String?, private val generat
         if (run == null) throw ClaudeCodeProtocolException("Output outside a turn")
         if (!accepted) {
             accepted = true
-            out += ClaudeCodeEffect.Accepted
+            out += ClaudeCodeEffect.Accepted(checkNotNull(run))
         }
         block()
     }

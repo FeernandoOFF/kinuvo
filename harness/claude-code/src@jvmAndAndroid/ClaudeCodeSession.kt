@@ -11,6 +11,7 @@ import kinuvo.harness.messageText
 import kinuvo.protocol.approval.InteractionAnswer
 import kinuvo.protocol.approval.InteractionId
 import kinuvo.protocol.execution.ExecutionCapabilities
+import kinuvo.protocol.session.RunId
 import kinuvo.protocol.surface.modelText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -41,7 +42,7 @@ internal class ClaudeCodeSession(
     private val lane = ClaudeCodeLane(binding, ::acceptance, ::lostApplied, onFailure = { e -> own.launch { lose("Event delivery failed: ${e.message}") } })
     private val gate = Mutex()
     private val submits = Mutex()
-    @Volatile private var waiting: CompletableDeferred<Unit>? = null
+    @Volatile private var waiting: Pair<RunId, CompletableDeferred<Unit>>? = null
     private var firstPrompt = previous == null
 
     fun start() {
@@ -54,47 +55,46 @@ internal class ClaudeCodeSession(
         val text = prompt(input)
         return submits.withLock {
             val accepted = CompletableDeferred<Unit>()
-            val reserved = gate.withLock {
+            gate.withLock {
                 if (reducer.isLost) throw ExecutionRejected("The Claude Code connection was lost")
                 if (reducer.busy) throw ExecutionRejected("The harness is already running a turn")
-                waiting = accepted
-                reducer.reserve(run)
+                waiting = run to accepted
+                perform(reducer.reserve(run))
             }
-            perform(reserved)
             try {
                 currentCoroutineContext().ensureActive()
             } catch (e: CancellationException) {
-                withContext(NonCancellable) { perform(gate.withLock { reducer.abandoned() }) }
+                withContext(NonCancellable) { gate.withLock { perform(reducer.abandoned()) } }
                 throw e
             }
-            val initial = firstPrompt
-            firstPrompt = false
-            val sessionId = gate.withLock { reducer.sessionId }.orEmpty()
-            val failure = withContext(NonCancellable) {
-                try { connection.sendUserInput(withInstructions(text, input.instructions, initial), sessionId); null } catch (e: Exception) { e }
+            withContext(NonCancellable) {
+                val initial = firstPrompt
+                firstPrompt = false
+                val sessionId = gate.withLock { reducer.sessionId }.orEmpty()
+                val failure = try { connection.sendUserInput(withInstructions(text, input.instructions, initial), sessionId); null } catch (e: Exception) { e }
+                if (failure != null) {
+                    lose("Writing the turn failed: ${failure.message}")
+                    throw IllegalStateException("The turn may have reached Claude Code; its connection was lost", failure)
+                }
+                gate.withLock { perform(reducer.written()) }
             }
-            if (failure != null) {
-                lose("Writing the turn failed: ${failure.message}")
-                throw IllegalStateException("The turn may have reached Claude Code; its connection was lost", failure)
-            }
-            perform(gate.withLock { reducer.written() })
             accepted.await()
             ExecutionAcceptance()
         }
     }
 
     override suspend fun cancel() {
-        val (effects, watched) = gate.withLock {
+        val watched = gate.withLock {
             val first = reducer.stopping == null
-            reducer.stop() to reducer.stopping.takeIf { first }
+            perform(reducer.stop())
+            reducer.stopping.takeIf { first }
         }
         watched?.let { run ->
             own.launch {
                 delay(stopTimeoutMillis)
-                perform(gate.withLock { reducer.stopExpired(run) })
+                gate.withLock { perform(reducer.stopExpired(run)) }
             }
         }
-        perform(effects)
     }
 
     override suspend fun close() {
@@ -124,9 +124,9 @@ internal class ClaudeCodeSession(
     private fun withInstructions(text: String, instructions: String?, initial: Boolean) =
         if (initial && !instructions.isNullOrBlank()) "<kinuvo_context>\n$instructions\n</kinuvo_context>\n\n$text" else text
 
-    private fun acceptance() { waiting?.complete(Unit) }
+    private fun acceptance(run: RunId) { waiting?.takeIf { it.first == run }?.second?.complete(Unit) }
 
-    private fun lostApplied() { waiting?.completeExceptionally(IllegalStateException("The Claude Code connection was lost")) }
+    private fun lostApplied() { waiting?.second?.completeExceptionally(IllegalStateException("The Claude Code connection was lost")) }
 
     private fun perform(effects: List<ClaudeCodeEffect>) {
         if (effects.isEmpty()) return
@@ -147,12 +147,12 @@ internal class ClaudeCodeSession(
         }
     }
 
-    private suspend fun lose(reason: String) = perform(gate.withLock { reducer.lost(reason) })
+    private suspend fun lose(reason: String) = gate.withLock { perform(reducer.lost(reason)) }
 
     /** Drains what the transport already buffered, so a result that came before the end of output still wins, then reports the loss. */
     private suspend fun collect() {
         try {
-            connection.messages.collect { message -> perform(gate.withLock { reducer.receive(message) }) }
+            connection.messages.collect { message -> gate.withLock { perform(reducer.receive(message)) } }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

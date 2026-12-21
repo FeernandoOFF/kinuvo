@@ -56,7 +56,12 @@ internal fun fakeSession(input: BufferedReader, emit: (String) -> Unit) {
                     }
                 }
             }
-            "control_response" -> afterHook?.let { afterHook = null; it() }
+            "control_response" -> afterHook?.let {
+                afterHook = null
+                val reply = frame["response"]!!.jsonObject["response"]?.jsonObject?.get("hookSpecificOutput")?.jsonObject
+                record("hook:${reply?.get("permissionDecision")?.jsonPrimitive?.content}")
+                it()
+            }
             "user" -> {
                 val prompt = frame["message"]!!.jsonObject["content"]!!.jsonPrimitive.content
                 record("input:$prompt")

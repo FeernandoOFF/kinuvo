@@ -42,7 +42,7 @@ private class TurnRig(previous: String? = null) {
     val commits get() = events.filterIsInstance<HarnessEvent.Commit>().flatMap { it.entries }
     val terminals get() = events.filterIsInstance<HarnessEvent.TurnTerminal>()
     val losts get() = events.filterIsInstance<HarnessEvent.Lost>()
-    val accepted get() = effects.count { it == ClaudeCodeEffect.Accepted }
+    val accepted get() = effects.count { it is ClaudeCodeEffect.Accepted }
 }
 
 private const val TEXT_BLOCK = """{"type":"text","text":"Hi there"}"""

@@ -182,6 +182,7 @@ val ClaudeCodeSessionTest by testSuite(testConfig = TestConfig.testScope(false))
             assertEquals(1, outputs.count { it is AgentEvent.ToolCallStart })
             assertEquals(true, outputs.filterIsInstance<AgentEvent.ToolCallResult>().single().isError)
             assertEquals(RunEndOutcome.Completed, rig.terminals().single().outcome)
+            assertEquals(listOf("hook:deny"), rig.journalLines().filter { it.startsWith("hook:") })
             val result = rig.commits().filterIsInstance<SessionEntry.ToolResult>().single()
             assertEquals("Bash", result.name)
             assertTrue(result.isError)
@@ -258,6 +259,28 @@ val ClaudeCodeSessionTest by testSuite(testConfig = TestConfig.testScope(false))
             rig.until("lost") { rig.lost().size == 1 }
             assertTrue(rig.terminals().isEmpty())
             assertTrue(submit.await().isSuccess)
+        }
+    }
+
+    test("a submit cancelled right after it reserved its run still ends the run exactly once") {
+        withSession { rig, session ->
+            val submit = async { runCatching { rig.send(session, "say-hello", "r1") } }
+            rig.until("started") { events -> events.any { it is HarnessEvent.TurnStarted } }
+            submit.cancel()
+            rig.until("terminal") { rig.terminals().isNotEmpty() }
+            submit.join()
+            rig.send(session, "say-second", "r2")
+            rig.until("second terminal") { rig.terminals().size == 2 }
+            assertEquals(listOf("r1", "r2"), rig.terminals().map { it.runId.value })
+            assertTrue(rig.lost().isEmpty())
+        }
+    }
+
+    test("the process is launched without tools or settings") {
+        withSession { rig, _ ->
+            val argv = rig.launches.single()
+            assertEquals("", argv[argv.indexOf("--tools") + 1])
+            assertEquals("", argv[argv.indexOf("--setting-sources") + 1])
         }
     }
 
