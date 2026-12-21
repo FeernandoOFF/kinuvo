@@ -39,6 +39,7 @@ internal class ClaudeCodeSession(
     private val requests: ClaudeCodeRequests,
 ) : ExecutionSession {
     override val capabilities = ExecutionCapabilities(resume = true, cancel = true, approvals = true)
+    override val acceptsMcp = true
 
     private val reducer = ClaudeCodeReducer(previous, binding.state.generation)
     private val lane = ClaudeCodeLane(binding, ::acceptance, ::lostApplied, onFailure = { e -> own.launch { lose("Event delivery failed: ${e.message}") } })
@@ -46,6 +47,7 @@ internal class ClaudeCodeSession(
     private val submits = Mutex()
     @Volatile private var waiting: Pair<RunId, CompletableDeferred<Unit>>? = null
     private var firstPrompt = previous == null
+    private var current: ClaudeCodeRun? = null
 
     fun start() {
         requests.notify = { run, notice ->
@@ -73,7 +75,7 @@ internal class ClaudeCodeSession(
                 if (reducer.isLost) throw ExecutionRejected("The Claude Code connection was lost")
                 if (reducer.busy) throw ExecutionRejected("The harness is already running a turn")
                 waiting = run to accepted
-                requests.begin(ClaudeCodeRun(run, input.kind))
+                requests.begin(ClaudeCodeRun(run, input.kind, input.mcp).also { current = it })
                 perform(reducer.reserve(run))
             }
             try {
@@ -83,6 +85,7 @@ internal class ClaudeCodeSession(
                 throw e
             }
             withContext(NonCancellable) {
+                installMcp(input)
                 val initial = firstPrompt
                 firstPrompt = false
                 val sessionId = gate.withLock { reducer.sessionId }.orEmpty()
@@ -95,6 +98,22 @@ internal class ClaudeCodeSession(
             }
             accepted.await()
             ExecutionAcceptance()
+        }
+    }
+
+    private suspend fun installMcp(input: ExecutionInput) {
+        try {
+            connection.replaceMcp(input.mcp)
+            current?.mcpAcknowledged = true
+        } catch (e: ClaudeCodeMcpRefused) {
+            if (e.mayBeApplied) lose(e.message.orEmpty()) else gate.withLock { perform(reducer.abandoned()) }
+            throw ExecutionRejected(e.message ?: "The MCP servers were refused", e)
+        } catch (e: ClaudeCodeLostException) {
+            lose(e.message.orEmpty())
+            throw ExecutionRejected("The Claude Code connection was lost", e)
+        } catch (e: ClaudeCodeTimeoutException) {
+            lose(e.message.orEmpty())
+            throw ExecutionRejected("Claude Code did not answer the MCP servers request", e)
         }
     }
 
@@ -134,7 +153,6 @@ internal class ClaudeCodeSession(
         if (input.kind !is RunKind.Chat) throw ExecutionRejected("Claude Code runs chat turns only")
         if (input.attachments.isNotEmpty()) throw ExecutionRejected("Claude Code does not take attachments yet")
         if (input.options.isNotEmpty()) throw ExecutionRejected("Claude Code has no options to set")
-        if (input.mcp != null) throw ExecutionRejected("Claude Code does not take MCP servers yet")
         val text = messageText(input.action?.modelText(input.text) ?: input.text, input.inputs)
         if (text.isBlank()) throw ExecutionRejected("Prompt is empty")
         return text

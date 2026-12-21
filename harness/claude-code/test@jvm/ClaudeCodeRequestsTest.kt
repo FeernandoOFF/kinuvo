@@ -10,6 +10,7 @@ import kinuvo.harness.HarnessSink
 import kinuvo.harness.HarnessToolCall
 import kinuvo.harness.HarnessToolCategory
 import kinuvo.harness.HarnessVerdict
+import kinuvo.harness.McpServerDescriptor
 import kinuvo.harness.RunKind
 import kinuvo.harness.SessionBinding
 import kinuvo.protocol.agent.AgentId
@@ -72,7 +73,7 @@ private fun hook(id: String, name: String, input: String, session: String? = "cl
     id,
 )
 
-private fun permission(id: String?, name: String, input: String) = IncomingRequest.CanUseTool(name, json(input), id, null, null)
+private fun permission(id: String?, name: String, input: String, server: ClaudeCodeMcpProvenance? = null) = IncomingRequest.CanUseTool(name, json(input), id, null, null, server)
 
 private fun JsonObject.decision() = this["hookSpecificOutput"]!!.jsonObject["permissionDecision"]!!.jsonPrimitive.content
 
@@ -119,6 +120,28 @@ val ClaudeCodeRequestsTest by testSuite(testConfig = TestConfig.testScope(true))
         rig.policy.verdict = { error("boom") }
         assertEquals("deny", rig.requests.hookCallback(hook("t1", "Read", READ)).decision())
         assertEquals("deny", rig.requests.canUseTool(permission("t1", "Read", READ)).behavior())
+        assertTrue(rig.pending().isEmpty())
+    } }
+
+    test("a Kinuvo MCP call is delegated only for the acknowledged descriptor, its tools and its dynamic server") { virtual {
+        val rig = RequestsRig(this)
+        val run = ClaudeCodeRun(RunId("r1"), RunKind.Chat(), McpServerDescriptor("http://127.0.0.1:1/mcp", "Bearer t", setOf("probe")))
+        rig.requests.begin(run)
+        val kinuvo = ClaudeCodeMcpProvenance("kinuvo", "dynamic")
+        fun mcp(id: String, name: String, source: String = "dynamic", server: String = "kinuvo") =
+            hook(id, name, "{}", extra = ""","mcp_server":{"name":"$server","source":"$source"}""")
+        assertEquals("deny", rig.requests.hookCallback(mcp("t1", "mcp__kinuvo__probe")).decision())
+        run.mcpAcknowledged = true
+        assertEquals("allow", rig.requests.hookCallback(mcp("t2", "mcp__kinuvo__probe")).decision())
+        assertEquals("deny", rig.requests.hookCallback(mcp("t3", "mcp__kinuvo__other")).decision())
+        assertEquals("deny", rig.requests.hookCallback(mcp("t4", "mcp__kinuvo__probe", source = "user")).decision())
+        assertEquals("deny", rig.requests.hookCallback(mcp("t5", "mcp__other__probe", server = "other")).decision())
+        assertEquals("deny", rig.requests.hookCallback(hook("t6", "mcp__kinuvo__probe", "{}")).decision())
+        assertEquals("deny", rig.requests.canUseTool(permission("t2", "mcp__kinuvo__probe", "{}")).behavior())
+        assertEquals("deny", rig.requests.canUseTool(permission("t3", "mcp__kinuvo__other", "{}", kinuvo)).behavior())
+        assertTrue(rig.policy.calls.isEmpty() && rig.pending().isEmpty())
+        assertEquals("allow", rig.requests.hookCallback(mcp("t7", "mcp__kinuvo__probe")).decision())
+        assertEquals("allow", rig.requests.canUseTool(permission("t7", "mcp__kinuvo__probe", "{}", kinuvo)).behavior())
         assertTrue(rig.pending().isEmpty())
     } }
 

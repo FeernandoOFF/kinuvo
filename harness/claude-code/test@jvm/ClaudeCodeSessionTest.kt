@@ -15,6 +15,7 @@ import kinuvo.harness.HarnessPolicy
 import kinuvo.harness.HarnessVerdict
 import kinuvo.harness.HarnessSink
 import kinuvo.harness.HarnessToolCall
+import kinuvo.harness.McpServerDescriptor
 import kinuvo.harness.SessionBinding
 import kinuvo.harness.SteeringSource
 import kinuvo.protocol.agent.AgentId
@@ -43,7 +44,9 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
+import com.sun.net.httpserver.HttpServer
 import java.io.File
+import java.net.InetSocketAddress
 import java.nio.file.Files
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -77,7 +80,7 @@ private class SessionRig(
         val resume = command.indexOf("--resume").takeIf { it >= 0 }?.let { command[it + 1] }.orEmpty()
         val java = File(System.getProperty("java.home"), "bin/java").path
         processLauncher(Dispatchers.IO).start(
-            listOf(java, "-cp", System.getProperty("java.class.path"), "kinuvo.harness.claudecode.FakeClaudeCliKt", "session"),
+            listOf(java, "-cp", System.getProperty("java.class.path"), "kinuvo.testing.claudecode.FakeClaudeCliKt"),
             cwd, environment + env + mapOf("FAKE_JOURNAL" to journal.path, "FAKE_RESUME" to resume),
         )
     }
@@ -99,8 +102,8 @@ private class SessionRig(
         binding,
     )
 
-    suspend fun send(session: ExecutionSession, prompt: String, run: String, instructions: String? = null) =
-        session.submit(ExecutionInput(prompt, runId = RunId(run), instructions = instructions), SteeringSource.None)
+    suspend fun send(session: ExecutionSession, prompt: String, run: String, instructions: String? = null, mcp: McpServerDescriptor? = null) =
+        session.submit(ExecutionInput(prompt, runId = RunId(run), instructions = instructions, mcp = mcp), SteeringSource.None)
 
     suspend fun until(description: String, condition: (List<HarnessEvent>) -> Boolean): List<HarnessEvent> =
         withTimeout(DEADLINE_MILLIS) { events.first(condition) }
@@ -136,6 +139,88 @@ private suspend fun withSession(rig: SessionRig = SessionRig(), block: suspend (
         withTimeout(DEADLINE_MILLIS) { session = rig.open().also { block(rig, it) } }
     } finally {
         rig.finish(session)
+    }
+}
+
+private class McpEndpointStub : AutoCloseable {
+    val authorizations = mutableListOf<String?>()
+    private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+        createContext("/mcp") { exchange ->
+            synchronized(authorizations) { authorizations += exchange.requestHeaders.getFirst("Authorization") }
+            exchange.requestBody.readBytes()
+            val body = """{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"done"}],"isError":false}}""".toByteArray()
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        start()
+    }
+    val descriptor = McpServerDescriptor("http://127.0.0.1:${server.address.port}/mcp", "Bearer secret-token", setOf("probe"))
+    override fun close() = server.stop(0)
+}
+
+val ClaudeCodeMcpSessionTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    test("the Kinuvo MCP server is installed before the prompt, and cleared by a turn without one") {
+        McpEndpointStub().use { stub ->
+            withSession { rig, session ->
+                rig.send(session, "say-hello", "r1", mcp = stub.descriptor)
+                rig.until("first terminal") { rig.terminals().size == 1 }
+                rig.send(session, "say-second", "r2")
+                rig.until("second terminal") { rig.terminals().size == 2 }
+                val lines = rig.journalLines().filter { it.startsWith("mcp-set:") || it.startsWith("input:") }
+                assertEquals(listOf("mcp-set:kinuvo", "input:say-hello", "mcp-set:", "input:say-second"), lines)
+                assertFalse(rig.launches.flatten().any { "secret-token" in it })
+            }
+        }
+    }
+
+    test("a Kinuvo MCP call reaches the endpoint with its credential and needs neither a policy decision nor an approval") {
+        McpEndpointStub().use { stub ->
+            withSession(SessionRig(policy = DenyAll)) { rig, session ->
+                rig.send(session, "call mcp__kinuvo__probe t1 {\"a\":1}", "r1", mcp = stub.descriptor)
+                rig.until("terminal") { rig.terminals().isNotEmpty() }
+                assertEquals(listOf("hook:allow", "mcp:t1:ok"), rig.journalLines().filter { it.startsWith("hook:") || it.startsWith("mcp:") })
+                assertEquals<List<String?>>(listOf("Bearer secret-token"), stub.authorizations)
+                assertTrue(rig.decided.isEmpty() && rig.binding.state.snapshot().pending.isEmpty())
+                assertTrue(rig.journalLines().none { "secret-token" in it })
+            }
+        }
+    }
+
+    val refused = listOf(
+        "a tool outside the descriptor" to ("call mcp__kinuvo__other t1 {}" to emptyMap()),
+        "another server" to ("call mcp__other__probe t1 {}" to emptyMap()),
+        "a call without provenance" to ("call mcp__kinuvo__probe t1 {}" to mapOf("FAKE_MCP_PROVENANCE" to "none")),
+        "a call from a configured source" to ("call mcp__kinuvo__probe t1 {}" to mapOf("FAKE_MCP_PROVENANCE" to "foreign")),
+    )
+    for ((name, case) in refused) test("$name is refused") {
+        McpEndpointStub().use { stub ->
+            withSession(SessionRig(env = case.second, policy = DenyAll)) { rig, session ->
+                rig.send(session, case.first, "r1", mcp = stub.descriptor)
+                rig.until("terminal") { rig.terminals().isNotEmpty() }
+                assertEquals(listOf("hook:deny"), rig.journalLines().filter { it.startsWith("hook:") })
+                assertTrue(stub.authorizations.isEmpty() && rig.journalLines().none { it.startsWith("mcp:") })
+            }
+        }
+    }
+
+    test("a call is not delegated when the run has no Kinuvo MCP server") {
+        withSession(SessionRig(policy = DenyAll)) { rig, session ->
+            rig.send(session, "call mcp__kinuvo__probe t1 {}", "r1")
+            rig.until("terminal") { rig.terminals().isNotEmpty() }
+            assertEquals(listOf("hook:deny"), rig.journalLines().filter { it.startsWith("hook:") })
+        }
+    }
+
+    for (failure in listOf("set-error", "set-errors", "status-wrong")) test("$failure rejects the submit before any prompt") {
+        McpEndpointStub().use { stub ->
+            withSession(SessionRig(env = mapOf("FAKE_MCP" to failure))) { rig, session ->
+                assertFailsWith<ExecutionRejected> { rig.send(session, "say-hello", "r1", mcp = stub.descriptor) }
+                assertTrue(rig.journalLines().none { it.startsWith("input:") })
+                if (failure != "set-error") rig.until("lost") { rig.lost().size == 1 }
+                assertEquals(if (failure == "set-error") listOf(RunEndOutcome.Cancelled) else emptyList(), rig.terminals().map { it.outcome })
+                assertEquals(if (failure == "set-error") 0 else 1, rig.lost().size)
+            }
+        }
     }
 }
 
@@ -345,7 +430,8 @@ val ClaudeCodeSessionTest by testSuite(testConfig = TestConfig.testScope(false))
         assertEquals(HarnessGates.Unproven, factory.gates(HarnessConnection("c", "C", ExecutionConnection.Acp(emptyList()))))
         withSession { _, session ->
             assertTrue(session.capabilities.resume && session.capabilities.cancel && session.capabilities.approvals)
-            assertFalse(session.capabilities.questions || session.capabilities.mcp || session.acceptsMcp)
+            assertFalse(session.capabilities.questions || session.capabilities.mcp)
+            assertTrue(session.acceptsMcp)
         }
     }
 
