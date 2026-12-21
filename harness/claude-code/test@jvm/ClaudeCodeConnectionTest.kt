@@ -4,6 +4,8 @@ import de.infix.testBalloon.framework.core.Test
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
 import de.infix.testBalloon.framework.core.testSuite
+import kinuvo.harness.McpServerDescriptor
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
@@ -55,17 +57,28 @@ private class ScriptedHandler : ClaudeCodeRequestHandler {
     override suspend fun mcpMessage(request: IncomingRequest.McpMessage) = json("""{"jsonrpc":"2.0","id":0,"result":{}}""")
 }
 
-private class Rig(scope: TestScope, val handler: ScriptedHandler = ScriptedHandler(), timeoutMillis: Long = 30_000) {
+private class Rig(scope: TestScope, val handler: ScriptedHandler = ScriptedHandler(), timeoutMillis: Long = 30_000, maxHandlers: Int = 64, maxOutputs: Int = 10_000) {
     val pipe = PipeChannel()
     private val ids = generateSequence(1) { it + 1 }.map { "r$it" }.iterator()
-    val connection = ClaudeCodeConnection(pipe, handler, scope.backgroundScope, timeoutMillis, newId = { ids.next() })
+    val connection = ClaudeCodeConnection(pipe, handler, scope.backgroundScope, timeoutMillis, newId = { ids.next() }, maxConcurrentHandlers = maxHandlers, maxBufferedOutputs = maxOutputs)
 }
+
+private fun answered(frame: String, id: String) = frame.replace(Regex(""""request_id":"[^"]*""""), """"request_id":"$id"""")
+
+private val descriptor = McpServerDescriptor("http://127.0.0.1:50011/mcp", "Bearer test-token", setOf("probe"))
+
+private const val SET_APPLIED = """{"added":["kinuvo"],"removed":[],"errors":{}}"""
+
+private fun settings(effective: String = "{}", sources: String = "[]", state: String = "ok") =
+    """{"effective":$effective,"sources":$sources,"served_settings_state":"$state","applied":{}}"""
+
+private fun managed(settings: String) = """[{"source":"policySettings","settings":$settings}]"""
 
 private suspend fun Test.ExecutionScope.virtual(block: suspend TestScope.() -> Unit) = with(testScope) { block() }
 
 private val hookMatchers = mapOf("PreToolUse" to listOf(HookMatcher(".*", listOf("kinuvo-policy"), 30, HookFailure.Block)))
 
-private fun listing(rows: List<Pair<String, String>> = PolicyHooks.keys.map { it to "sessionHook" }, policy: String = "", extra: String = "") =
+private fun listing(rows: List<Pair<String, String>> = emptyList(), policy: String = "", extra: String = "") =
     """{"events":[],"eventCatalog":[],"hooks":[${rows.joinToString(",") { """{"event":"${it.first}","matcher":"","source":"${it.second}","type":"callback"}""" }}],""" +
         """"policy":{"disabledByPolicy":false,"managedOnly":false,"pluginOnly":false,"allDisabled":false,"policyHookCount":0$policy}$extra}"""
 
@@ -273,22 +286,22 @@ val ClaudeCodeConnectionTest by testSuite(testConfig = TestConfig.testScope(true
         assertTrue(rig.pipe.closes > 0)
     } }
 
-    test("hook verification accepts exactly the host's registrations") { virtual {
+    test("hook verification accepts the real listing, which has no hooks") { virtual {
         val rig = Rig(this)
         val verified = async { rig.connection.verifyHooks() }
         runCurrent()
         assertEquals(json("""{"type":"control_request","request_id":"r1","request":{"subtype":"get_hooks_listing"}}"""), rig.pipe.nextWritten())
-        rig.pipe.emit(successFrame("r1", listing()))
+        rig.pipe.emit(answered(REAL_HOOKS_LISTING, "r1"))
         verified.await()
         assertTrue(!rig.connection.lost.isCompleted)
     } }
 
     for ((name, body) in listOf(
-        "a user hook is listed" to listing(PolicyHooks.keys.map { it to "sessionHook" } + ("PreToolUse" to "userSettings")),
-        "a plugin hook is listed" to listing(PolicyHooks.keys.map { it to "sessionHook" } + ("PostToolUse" to "pluginHook")),
-        "a registration is missing" to listing(listOf("PreToolUse" to "sessionHook")),
-        "a registration is listed twice" to listing(PolicyHooks.keys.map { it to "sessionHook" } + ("PreToolUse" to "sessionHook")),
-        "a registration comes from another source" to listing(listOf("PreToolUse" to "sessionHook", "PreSkillShellCommand" to "policySettings")),
+        "a user hook is listed" to listing(listOf("PreToolUse" to "userSettings")),
+        "a plugin hook is listed" to listing(listOf("PostToolUse" to "pluginHook")),
+        "a session hook is listed" to listing(listOf("PreToolUse" to "sessionHook")),
+        "a registration is listed from policy" to listing(listOf("PreSkillShellCommand" to "policySettings")),
+        "an event is listed" to listing(extra = "").replace("\"events\":[]", "\"events\":[\"PreToolUse\"]"),
         "managed hooks exist" to listing(policy = "").replace("\"policyHookCount\":0", "\"policyHookCount\":1"),
         "managed hooks only is set" to listing().replace("\"managedOnly\":false", "\"managedOnly\":true"),
         "plugin only is set" to listing().replace("\"pluginOnly\":false", "\"pluginOnly\":true"),
@@ -298,7 +311,7 @@ val ClaudeCodeConnectionTest by testSuite(testConfig = TestConfig.testScope(true
         "safe mode is on" to listing(extra = ""","safeMode":{"managedHooksStillApply":true,"exitHint":"x"}"""),
         "bare mode is on" to listing(extra = ""","bareMode":{"exitHint":"x"}"""),
         "settings had errors" to listing(extra = ""","errors":[{"file":"x"}]"""),
-        "a row is disabled" to listing().replace("\"type\":\"callback\"", "\"type\":\"callback\",\"disabled\":true"),
+        "a row is disabled" to listing(listOf("PreToolUse" to "sessionHook")).replace("\"type\":\"callback\"", "\"type\":\"callback\",\"disabled\":true"),
         "the policy is missing" to """{"hooks":[]}""",
         "the listing is empty" to "{}",
     )) test("hook verification fails closed when $name") { virtual {
@@ -310,5 +323,117 @@ val ClaudeCodeConnectionTest by testSuite(testConfig = TestConfig.testScope(true
         assertIs<ClaudeCodeInitializeRefused>(verified.await().exceptionOrNull())
         assertEquals(ClaudeCodeLost.Reason.ProtocolFailure, rig.connection.lost.await().reason)
         assertTrue(rig.pipe.closes > 0)
+    } }
+
+    test("settings verification accepts the real managed policy and an empty one") { virtual {
+        val rig = Rig(this)
+        val verified = async { rig.connection.verifySettings() }
+        runCurrent()
+        assertEquals(json("""{"type":"control_request","request_id":"r1","request":{"subtype":"get_settings"}}"""), rig.pipe.nextWritten())
+        rig.pipe.emit(answered(REAL_SETTINGS, "r1"))
+        verified.await()
+        val empty = async { rig.connection.verifySettings() }
+        runCurrent()
+        rig.pipe.nextWritten()
+        rig.pipe.emit(successFrame("r2", settings()))
+        empty.await()
+        assertTrue(!rig.connection.lost.isCompleted)
+    } }
+
+    val allowedPolicy = """{"permissions":{"deny":["Read(./.env)"],"ask":["Bash(*)"],"disableBypassPermissionsMode":"disable"},"model":"haiku","forceLoginOrgUUID":"o","cleanupPeriodDays":7}"""
+    for ((name, body) in listOf(
+        "a user source is present" to settings(sources = """[{"source":"userSettings","settings":{}}]"""),
+        "a project source is present" to settings(sources = """[{"source":"policySettings","settings":{}},{"source":"projectSettings","settings":{}}]"""),
+        "the policy is inaccessible" to settings(state = "ineligible"),
+        "hooks are set" to settings("""{"hooks":{"PreToolUse":[]}}""", managed("""{"hooks":{}}""")),
+        "a managed source sets hooks" to settings("{}", managed("""{"hooks":{}}""")),
+        "plugins are enabled" to settings("""{"enabledPlugins":{"x":true}}"""),
+        "env overrides a switch" to settings("""{"env":{"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS":"0"}}"""),
+        "an api key helper is set" to settings("""{"apiKeyHelper":"./key.sh"}"""),
+        "a status line command is set" to settings("""{"statusLine":{"type":"command","command":"x"}}"""),
+        "permissions allow a tool" to settings("""{"permissions":{"allow":["Bash(*)"]}}"""),
+        "a default mode is set" to settings("""{"permissions":{"defaultMode":"bypassPermissions"}}"""),
+        "bypass mode is not disabled" to settings("""{"permissions":{"disableBypassPermissionsMode":"enable"}}"""),
+        "a deny rule is not text" to settings("""{"permissions":{"deny":[{"x":1}]}}"""),
+        "permissions are not an object" to settings("""{"permissions":["Bash"]}"""),
+        "the state is absent" to """{"effective":{},"sources":[]}""",
+        "the settings are empty" to "{}",
+    )) test("settings verification fails closed when $name") { virtual {
+        val rig = Rig(this)
+        val verified = async { runCatching { rig.connection.verifySettings() } }
+        runCurrent()
+        rig.pipe.nextWritten()
+        rig.pipe.emit(successFrame("r1", body))
+        assertIs<ClaudeCodeInitializeRefused>(verified.await().exceptionOrNull())
+        assertEquals(ClaudeCodeLost.Reason.ProtocolFailure, rig.connection.lost.await().reason)
+        assertTrue(rig.pipe.closes > 0)
+    } }
+
+    test("settings verification accepts every allowlisted key") { virtual {
+        val rig = Rig(this)
+        val verified = async { rig.connection.verifySettings() }
+        runCurrent()
+        rig.pipe.nextWritten()
+        rig.pipe.emit(successFrame("r1", settings(allowedPolicy, managed(allowedPolicy))))
+        verified.await()
+    } }
+
+    test("the MCP server is accepted only as the pinned CLI reports it") { virtual {
+        val rig = Rig(this)
+        val applied = async { rig.connection.replaceMcp(descriptor) }
+        runCurrent()
+        rig.pipe.nextWritten()
+        rig.pipe.emit(successFrame("r1", SET_APPLIED))
+        runCurrent()
+        rig.pipe.nextWritten()
+        rig.pipe.emit(answered(REAL_MCP_STATUS, "r2"))
+        applied.await()
+    } }
+
+    for ((name, status) in listOf(
+        "the source is absent" to REAL_MCP_STATUS.replace(""","source":"dynamic"""", ""),
+        "the source is another" to REAL_MCP_STATUS.replace(""","source":"dynamic"""", ""","source":"user""""),
+        "the Authorization is absent" to REAL_MCP_STATUS.replace(""","headers":{"Authorization":"Bearer test-token"}""", ""),
+        "the Authorization differs" to REAL_MCP_STATUS.replace("Bearer test-token", "Bearer other"),
+        "the url differs" to REAL_MCP_STATUS.replace("127.0.0.1:50011", "127.0.0.1:50012"),
+        "the server is not connected" to REAL_MCP_STATUS.replace("\"connected\"", "\"failed\""),
+    )) test("the MCP server is refused when $name") { virtual {
+        val rig = Rig(this)
+        val applied = async { runCatching { rig.connection.replaceMcp(descriptor) } }
+        runCurrent()
+        rig.pipe.nextWritten()
+        rig.pipe.emit(successFrame("r1", SET_APPLIED))
+        runCurrent()
+        rig.pipe.nextWritten()
+        rig.pipe.emit(answered(status, "r2"))
+        assertIs<ClaudeCodeMcpRefused>(applied.await().exceptionOrNull())
+    } }
+
+    test("overflowing the output buffer loses the connection") { virtual {
+        val rig = Rig(this, maxOutputs = 2)
+        runCurrent()
+        repeat(3) { rig.pipe.emit(STREAM_EVENT) }
+        val lost = rig.connection.lost.await()
+        assertEquals(ClaudeCodeLost.Reason.ProtocolFailure, lost.reason)
+        assertEquals("Output buffer overflowed", lost.detail)
+        assertTrue(rig.pipe.closes > 0)
+        assertEquals(2, rig.connection.messages.toList().size)
+    } }
+
+    test("more concurrent requests than allowed lose the connection and cancel the running ones") { virtual {
+        val gate = CompletableDeferred<Unit>()
+        val cancelled = CompletableDeferred<Unit>()
+        val handler = ScriptedHandler().apply { onHook = { try { gate.await(); json("{}") } catch (e: CancellationException) { cancelled.complete(Unit); throw e } } }
+        val rig = Rig(this, handler, maxHandlers = 2)
+        runCurrent()
+        fun hook(id: String) = rig.pipe.emit("""{"type":"control_request","request_id":"$id","request":{"subtype":"hook_callback","callback_id":"kinuvo-policy","input":{}}}""")
+        hook("c1")
+        hook("c2")
+        runCurrent()
+        hook("c3")
+        val lost = rig.connection.lost.await()
+        assertEquals("Too many concurrent requests", lost.detail)
+        cancelled.await()
+        assertEquals(2, handler.hooks.size)
     } }
 }

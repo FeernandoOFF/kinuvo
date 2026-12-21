@@ -52,6 +52,7 @@ class ClaudeCodeExecutionFactory(
             connection = ClaudeCodeConnection(process, requests, own).also {
                 it.initialize(PolicyHooks)
                 it.verifyHooks()
+                it.verifySettings()
             }
             return ClaudeCodeSession(connection, binding, own, previous, stopTimeoutMillis, requests).also { it.start() }
         } catch (e: Throwable) {

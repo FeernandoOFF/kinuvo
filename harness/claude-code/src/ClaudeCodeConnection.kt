@@ -62,8 +62,8 @@ internal const val KINUVO_MCP = "kinuvo"
 private const val DYNAMIC_SOURCE = "dynamic"
 
 private val SupportedVersions = setOf("2.1.341")
-private const val HOST_HOOK_SOURCE = "sessionHook"
-private val HostHookEvents = PolicyHooks.keys
+private const val DEFAULT_MAX_BUFFERED_OUTPUTS = 10_000
+private const val DEFAULT_MAX_CONCURRENT_HANDLERS = 64
 
 class ClaudeCodeConnection(
     private val channel: ClaudeCodeChannel,
@@ -71,10 +71,12 @@ class ClaudeCodeConnection(
     scope: CoroutineScope,
     private val requestTimeoutMillis: Long = 30_000,
     private val newId: () -> String = { Uuid.random().toString() },
+    private val maxConcurrentHandlers: Int = DEFAULT_MAX_CONCURRENT_HANDLERS,
+    maxBufferedOutputs: Int = DEFAULT_MAX_BUFFERED_OUTPUTS,
 ) {
     private val job = SupervisorJob(scope.coroutineContext[Job])
     private val scope = scope + job
-    private val outputs = Channel<OutputMessage>(Channel.UNLIMITED)
+    private val outputs = Channel<OutputMessage>(maxBufferedOutputs)
     private val writeLock = Mutex()
     private val stateLock = Mutex()
     private val pending = mutableMapOf<String, CompletableDeferred<JsonObject>>()
@@ -130,7 +132,7 @@ class ClaudeCodeConnection(
         return response
     }
 
-    /** Fails closed unless the only hooks the CLI would run are the host's own registrations and nothing can add or disable one. */
+    /** Fails closed unless the CLI lists no hooks (the host's callback-only registrations are never listed) and nothing can add or disable one. */
     suspend fun verifyHooks() {
         val listing = try {
             ClaudeCodeJson.decodeFromJsonElement(HooksListing.serializer(), request(ClaudeCodeRequest.GetHooksListing))
@@ -140,8 +142,17 @@ class ClaudeCodeConnection(
         val policy = listing.policy
         if (policy.disabledByPolicy || policy.managedOnly || policy.pluginOnly || policy.allDisabled || policy.policyHookCount != 0 || policy.policyUnreadable == true) refuse("Managed hook policy is in effect")
         if ((listing.safeMode != null && listing.safeMode != JsonNull) || (listing.bareMode != null && listing.bareMode != JsonNull) || listing.errors.isNotEmpty()) refuse("Hooks are not as registered")
-        val rows = listing.hooks.map { it.event to it.source }
-        if (listing.hooks.any { it.disabled == true } || rows.sortedBy { it.first } != HostHookEvents.map { it to HOST_HOOK_SOURCE }.sortedBy { it.first }) refuse("Unexpected hooks are active")
+        if (listing.hooks.isNotEmpty() || listing.events.isNotEmpty()) refuse("Unexpected hooks are active")
+    }
+
+    /** Fails closed unless the settings the CLI serves are exactly the reviewed managed ones; see [settingsRefusal]. */
+    suspend fun verifySettings() {
+        val settings = try {
+            ClaudeCodeJson.decodeFromJsonElement(SettingsResponse.serializer(), request(ClaudeCodeRequest.GetSettings))
+        } catch (e: SerializationException) {
+            refuse("Unreadable settings")
+        }
+        settingsRefusal(settings)?.let { refuse(it) }
     }
 
     /** Replaces the dynamic MCP servers with the Kinuvo one (or none), then confirms exactly that server is connected; the Authorization is never logged or put in a message. */
@@ -171,9 +182,9 @@ class ClaudeCodeConnection(
         val config = server.config
         fun text(key: String) = (config?.get(key) as? JsonPrimitive)?.takeIf { it.isString }?.content
         val headers = config?.get("headers") as? JsonObject
-        return server.name == KINUVO_MCP && server.status == "connected" && server.source in setOf(null, DYNAMIC_SOURCE) &&
+        return server.name == KINUVO_MCP && server.status == "connected" && server.source == DYNAMIC_SOURCE &&
             text("type") == "http" && text("url") == descriptor.url &&
-            (headers == null || (headers["Authorization"] as? JsonPrimitive)?.takeIf { it.isString }?.content == descriptor.authorization)
+            (headers?.get("Authorization") as? JsonPrimitive)?.takeIf { it.isString }?.content == descriptor.authorization
     }
 
     suspend fun interrupt() { request(ClaudeCodeRequest.Interrupt) }
@@ -229,7 +240,10 @@ class ClaudeCodeConnection(
 
     private suspend fun dispatch(frame: IncomingFrame) {
         when (frame) {
-            is IncomingFrame.Output -> outputs.trySend(frame.message)
+            is IncomingFrame.Output -> {
+                val sent = outputs.trySend(frame.message)
+                if (sent.isFailure && !sent.isClosed) lose(ClaudeCodeLost.Reason.ProtocolFailure, "Output buffer overflowed")
+            }
             is IncomingFrame.Unknown -> Unit
             is IncomingFrame.ControlResponse -> {
                 val waiting = stateLock.withLock { pending.remove(frame.requestId) }
@@ -245,8 +259,11 @@ class ClaudeCodeConnection(
                         withContext(NonCancellable) { stateLock.withLock { handlers.remove(id) } }
                     }
                 }
-                stateLock.withLock { handlers[id] = handling }
-                handling.start()
+                val admitted = stateLock.withLock { (handlers.size < maxConcurrentHandlers).also { if (it) handlers[id] = handling } }
+                if (admitted) handling.start() else {
+                    handling.cancel()
+                    lose(ClaudeCodeLost.Reason.ProtocolFailure, "Too many concurrent requests")
+                }
             }
         }
     }

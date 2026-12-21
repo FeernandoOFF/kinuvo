@@ -67,6 +67,9 @@ sealed interface ClaudeCodeRequest {
     @Serializable @SerialName("get_hooks_listing")
     data object GetHooksListing : ClaudeCodeRequest
 
+    @Serializable @SerialName("get_settings")
+    data object GetSettings : ClaudeCodeRequest
+
     @Serializable @SerialName("mcp_set_servers")
     data class McpSetServers(val servers: Map<String, ClaudeCodeHttpMcp>) : ClaudeCodeRequest
 
@@ -115,18 +118,16 @@ data class WorkInFlight(
     val busy: Boolean,
 )
 
-/** The hooks the CLI lists, with the policy that can disable or add some; unknown fields are ignored. */
+/** The hooks the CLI lists, with the policy that can disable or add some; unknown fields are ignored. Callback-only SDK hooks are never listed. */
 @Serializable
 internal data class HooksListing(
-    val hooks: List<ListedHook>,
+    val hooks: List<JsonElement>,
+    val events: List<JsonElement> = emptyList(),
     val policy: HooksPolicy,
     val safeMode: JsonElement? = null,
     val bareMode: JsonElement? = null,
     val errors: List<JsonElement> = emptyList(),
 )
-
-@Serializable
-internal data class ListedHook(val event: String, val source: String, val disabled: Boolean? = null)
 
 @Serializable
 internal data class HooksPolicy(
@@ -137,6 +138,17 @@ internal data class HooksPolicy(
     val policyHookCount: Int,
     val policyUnreadable: Boolean? = null,
 )
+
+/** The success body of `get_settings`; unknown fields are ignored. */
+@Serializable
+internal data class SettingsResponse(
+    val effective: JsonObject,
+    val sources: List<SettingsSource>,
+    @SerialName("served_settings_state") val servedSettingsState: String,
+)
+
+@Serializable
+internal data class SettingsSource(val source: String, val settings: JsonObject)
 
 /** Incoming `control_request` payloads. */
 sealed interface IncomingRequest {

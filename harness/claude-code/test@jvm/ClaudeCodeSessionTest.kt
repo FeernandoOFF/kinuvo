@@ -545,6 +545,26 @@ val ClaudeCodeSessionTest by testSuite(testConfig = TestConfig.testScope(false))
         }
     }
 
+    for (settings in listOf("env", "user-source", "ineligible")) test("settings that are not the reviewed managed ones ($settings) refuse the open and leave nothing running") {
+        val rig = SessionRig(env = mapOf("FAKE_SETTINGS" to settings))
+        try {
+            withTimeout(DEADLINE_MILLIS) { assertFailsWith<ClaudeCodeInitializeRefused> { rig.open() } }
+            assertTrue(rig.events.value.isEmpty())
+            assertTrue(rig.journalLines().none { it.startsWith("input:") })
+        } finally {
+            rig.finish(null)
+        }
+    }
+
+    for (settings in listOf("env-after-open", "error-after-open")) test("a pre-prompt settings check that fails ($settings) rejects the submit, loses the generation and sends nothing") {
+        withSession(SessionRig(env = mapOf("FAKE_SETTINGS" to settings))) { rig, session ->
+            assertFailsWith<ExecutionRejected> { rig.send(session, "say-hello", "r1") }
+            rig.until("lost") { rig.lost().size == 1 }
+            assertTrue(rig.terminals().isEmpty())
+            assertTrue(rig.journalLines().none { it.startsWith("input:") })
+        }
+    }
+
     for (listing in listOf("extra-after-open", "error-after-open")) test("a pre-prompt hooks check that fails ($listing) rejects the submit, loses the generation and sends nothing") {
         withSession(SessionRig(env = mapOf("FAKE_LISTING" to listing))) { rig, session ->
             assertFailsWith<ExecutionRejected> { rig.send(session, "say-hello", "r1") }
