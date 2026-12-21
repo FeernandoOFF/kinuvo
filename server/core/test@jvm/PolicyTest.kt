@@ -17,6 +17,7 @@ import kinuvo.harness.HarnessToolCategory
 import kinuvo.harness.HarnessVerdict
 import kinuvo.protocol.approval.DenyRules
 import kinuvo.protocol.approval.Risk
+import kinuvo.protocol.tool.ToolGroup
 import kinuvo.protocol.session.SessionId
 import kinuvo.server.tools.ToolScope
 import kotlin.test.assertEquals
@@ -186,6 +187,9 @@ val PolicyTest by testSuite {
                 assertIs<Verdict.Block>(policy(Tolerance.Full, ToolScope.only("shell")).decide(execute("ls")))
                 assertIs<Verdict.Block>(policy(Tolerance.Full, ToolScope.All.child(ToolScope.only(read.key))).decide(read(identity = ToolIdentity(PluginInstanceId("claude-code"), "Glob"))))
                 assertEquals(Verdict.Run, policy(Tolerance.Full, ToolScope.All.child(ToolScope.only(read.key))).decide(read()))
+                assertEquals(Verdict.Run, policy(Tolerance.Full, ToolScope.groups(ToolGroup.Exec)).decide(execute("ls")))
+                assertIs<Verdict.Block>(policy(Tolerance.Full, ToolScope.groups(ToolGroup.External)).decide(execute("ls")))
+                assertIs<Verdict.Block>(policy(Tolerance.Full, ToolScope.groups(ToolGroup.External)).decide(read()))
             }
         }
 

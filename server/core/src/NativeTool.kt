@@ -5,13 +5,13 @@ import kinuvo.harness.HarnessToolCall
 import kinuvo.harness.HarnessToolCategory
 import kinuvo.protocol.approval.Risk
 import kinuvo.protocol.plugin.ToolIdentity
+import kinuvo.protocol.tool.ToolGroup
 import kinuvo.server.plugin.Action
 import kinuvo.server.plugin.Assessment
 import kinuvo.server.plugin.ShellCommand
 import kinuvo.server.plugin.Tool
 import kinuvo.server.plugin.ToolKind
 import kinuvo.server.plugin.toolSpec
-import kinuvo.protocol.tool.ToolGroup
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -23,21 +23,19 @@ import kotlinx.serialization.json.JsonPrimitive
 internal class NativeTool private constructor(
     override val identity: ToolIdentity,
     override val kind: ToolKind,
+    override val group: ToolGroup,
     private val title: String,
     private val command: String?,
     private val arguments: JsonObject,
 ) : Tool {
     override val descriptor = toolSpec(identity.key, title)
-    override val group = ToolGroup.External
 
     val policyArguments: String get() = JsonObject(if (command == null) arguments else arguments + ("command" to JsonPrimitive(command))).toString()
 
     override fun assess(args: JsonObject): Assessment {
         val parsed = command?.let(ShellCommand::parse)
-        if (parsed != null) {
-            val checked = parsed.assess(emptyList()).actions.all { it.checked }
-            if (!checked) return parsed.assess(emptyList())
-        }
+        val assessed = parsed?.assess(emptyList())
+        if (assessed != null && !assessed.actions.all { it.checked }) return assessed
         return Assessment(listOf(Action(Risk.High, listOf(title), trustable = false, floor = Risk.High)))
     }
 
@@ -50,7 +48,12 @@ internal class NativeTool private constructor(
             val valid = call.executes == execute && (command?.isNotBlank() ?: !execute) &&
                 (execute || command == null) && native.path?.isNotBlank() != false && native.url?.isNotBlank() != false
             if (!valid) return null
-            return NativeTool(native.identity, if (execute) ToolKind.Shell else ToolKind.Standard, call.title, command, native.arguments)
+            val group = when (native.category) {
+                HarnessToolCategory.Execute, HarnessToolCategory.Read, HarnessToolCategory.Edit -> ToolGroup.Exec
+                HarnessToolCategory.Network -> ToolGroup.Core
+                HarnessToolCategory.Mcp, HarnessToolCategory.Other -> ToolGroup.External
+            }
+            return NativeTool(native.identity, if (execute) ToolKind.Shell else ToolKind.Standard, group, call.title, command, native.arguments)
         }
     }
 }
