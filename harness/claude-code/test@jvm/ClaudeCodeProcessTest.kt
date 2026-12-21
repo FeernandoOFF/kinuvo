@@ -1,8 +1,12 @@
+// Real child processes: their pipes block threads and their exits take real time.
+@file:RealTime
+
 package kinuvo.harness.claudecode
 
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
 import de.infix.testBalloon.framework.core.testSuite
+import kinuvo.testing.RealTime
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -26,7 +30,7 @@ private const val DEADLINE_MILLIS = 60_000L
 private val fakeCli = ClaudeCodeLauncher { _, cwd, environment ->
     val java = File(System.getProperty("java.home"), "bin/java").path
     val script = environment.getValue("FAKE_CLAUDE_SCRIPT")
-    DefaultClaudeCodeLauncher.start(listOf(java, "-cp", System.getProperty("java.class.path"), "kinuvo.harness.claudecode.FakeClaudeCliKt", script), cwd, environment)
+    processLauncher(Dispatchers.IO).start(listOf(java, "-cp", System.getProperty("java.class.path"), "kinuvo.harness.claudecode.FakeClaudeCliKt", script), cwd, environment)
 }
 
 private class HookHandler : ClaudeCodeRequestHandler {
@@ -39,7 +43,7 @@ private class HookHandler : ClaudeCodeRequestHandler {
 private suspend fun withFakeCli(script: String, maxLineBytes: Int = DEFAULT_MAX_LINE_BYTES, block: suspend (ClaudeCodeProcess, ClaudeCodeConnection) -> Unit) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val process = ClaudeCodeProcess.start(
-        ClaudeCodeLaunchOptions().argv(), scope,
+        ClaudeCodeLaunchOptions().argv(), scope, Dispatchers.IO,
         environment = mapOf("FAKE_CLAUDE_SCRIPT" to script), launcher = fakeCli, maxLineBytes = maxLineBytes,
     )
     val connection = ClaudeCodeConnection(process, HookHandler(), scope)

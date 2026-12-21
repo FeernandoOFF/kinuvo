@@ -1,7 +1,7 @@
 package kinuvo.harness.claudecode
 
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -15,8 +15,9 @@ fun interface ClaudeCodeLauncher {
     suspend fun start(command: List<String>, cwd: String?, environment: Map<String, String>): Process
 }
 
-val DefaultClaudeCodeLauncher = ClaudeCodeLauncher { command, cwd, environment ->
-    withContext(Dispatchers.IO) {
+/** Starts the argv as a local process, blocking on [io]. */
+fun processLauncher(io: CoroutineDispatcher) = ClaudeCodeLauncher { command, cwd, environment ->
+    withContext(io) {
         ProcessBuilder(command).directory(cwd?.let(::File)).apply { environment().putAll(environment) }.start()
     }
 }
@@ -28,6 +29,7 @@ private const val STDERR_DRAIN_MILLIS = 1_000L
 /** A `claude` process speaking newline-delimited JSON; the argv runs without a shell. */
 class ClaudeCodeProcess private constructor(
     private val process: Process,
+    private val io: CoroutineDispatcher,
     private val maxLineBytes: Int,
     private val stderrLimit: Int,
 ) : ClaudeCodeChannel {
@@ -47,7 +49,7 @@ class ClaudeCodeProcess private constructor(
 
     val exitCode: Int? get() = if (process.isAlive) null else process.exitValue()
 
-    override suspend fun readLine(): String? = withContext(Dispatchers.IO) { readBounded() }
+    override suspend fun readLine(): String? = withContext(io) { readBounded() }
 
     private fun readBounded(): String? {
         val line = ByteArrayOutputStream()
@@ -60,13 +62,13 @@ class ClaudeCodeProcess private constructor(
         }
     }
 
-    override suspend fun writeLine(line: String) = withContext(Dispatchers.IO) {
+    override suspend fun writeLine(line: String) = withContext(io) {
         output.write(line.toByteArray(Charsets.UTF_8))
         output.write('\n'.code)
         output.flush()
     }
 
-    suspend fun awaitExit(): Int = withContext(Dispatchers.IO) { process.waitFor() }
+    suspend fun awaitExit(): Int = withContext(io) { process.waitFor() }
 
     override fun close() = killTree(process)
 
@@ -90,14 +92,15 @@ class ClaudeCodeProcess private constructor(
         suspend fun start(
             command: List<String>,
             scope: CoroutineScope,
+            io: CoroutineDispatcher,
             cwd: String? = null,
             environment: Map<String, String> = emptyMap(),
-            launcher: ClaudeCodeLauncher = DefaultClaudeCodeLauncher,
+            launcher: ClaudeCodeLauncher = processLauncher(io),
             maxLineBytes: Int = DEFAULT_MAX_LINE_BYTES,
             stderrTailBytes: Int = DEFAULT_STDERR_TAIL_BYTES,
         ): ClaudeCodeProcess {
-            val process = ClaudeCodeProcess(launcher.start(command, cwd, environment), maxLineBytes, stderrTailBytes)
-            process.drain = scope.launch(Dispatchers.IO) { process.drainStderr() }
+            val process = ClaudeCodeProcess(launcher.start(command, cwd, environment), io, maxLineBytes, stderrTailBytes)
+            process.drain = scope.launch(io) { process.drainStderr() }
             return process
         }
     }
