@@ -15,14 +15,27 @@ import java.io.InputStream
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.nio.file.Files
+import java.nio.file.attribute.PosixFilePermissions
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.concurrent.atomic.AtomicInteger
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
 
 internal const val MAX_HOOK_BYTES = 2 * 1024 * 1024
 private const val MAX_HEADER_BYTES = 128
 private const val HEADER_TIMEOUT_MILLIS = 10_000
 private const val MAX_CONNECTIONS = 16
+internal const val MAX_NONCE_BYTES = 64
+internal const val MAX_PROOF_BYTES = 80
+
+/** What an endpoint that knows [token] answers with, so the helper can tell it reached the real endpoint and not a stand-in on a reused port. */
+internal fun answerProof(token: String, nonce: String, status: String, body: ByteArray): String {
+    val mac = Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(token.toByteArray(), "HmacSHA256")) }
+    mac.update("$nonce\n$status\n".toByteArray())
+    return mac.doFinal(body).joinToString("") { "%02x".format(it) }
+}
 
 /** Reads one `\n`-terminated header line of at most [max] bytes; null at end of input or when the line is longer. */
 internal fun InputStream.readHeader(max: Int): String? {
@@ -36,7 +49,7 @@ internal fun InputStream.readHeader(max: Int): String? {
 }
 
 /**
- * The private, per-process loopback endpoint the hook helper talks to. A request is `token\n length\n bytes`, the answer `allow|block\n length\n bytes`.
+ * The private, per-process loopback endpoint the hook helper talks to. A request is `token\n nonce\n length\n bytes`, the answer `proof\n allow|block\n length\n bytes`, where the proof is a MAC of the answer under the token.
  * A request with the wrong token, a malformed header, or one that exceeds the limits gets no answer, which the helper turns into a block. The handler
  * is cancelled when the helper disconnects, so a call whose hook timed out or crashed settles instead of waiting on an owner who can no longer be heard.
  */
@@ -51,10 +64,17 @@ internal class CodexHookEndpoint private constructor(
     private val open = mutableSetOf<Socket>()
     private val connections = AtomicInteger()
 
-    /** What the helper reads to find this endpoint; owner-only. */
+    /** What the helper reads to find this endpoint. Created owner-only in one step; where that cannot be guaranteed this throws, so the turn is refused. */
     fun write(file: File) {
-        file.writeText("$port\n$token\n")
-        runCatching { file.setReadable(false, false); file.setReadable(true, true); file.setWritable(false, false); file.setWritable(true, true) }
+        val path = file.toPath()
+        Files.deleteIfExists(path)
+        try {
+            Files.createFile(path, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
+        } catch (e: UnsupportedOperationException) {
+            throw IOException("The hook endpoint file cannot be made owner-only here", e)
+        }
+        if (Files.getPosixFilePermissions(path) != PosixFilePermissions.fromString("rw-------")) throw IOException("The hook endpoint file is not owner-only")
+        Files.writeString(path, "$port\n$token\n")
     }
 
     fun close() {
@@ -85,9 +105,11 @@ internal class CodexHookEndpoint private constructor(
 
     private suspend fun serve(socket: Socket) {
         val input = socket.getInputStream()
+        var nonce = ""
         val request = try {
             socket.soTimeout = HEADER_TIMEOUT_MILLIS
             val received = input.readHeader(MAX_HEADER_BYTES) ?: return
+            nonce = input.readHeader(MAX_NONCE_BYTES) ?: return
             val length = input.readHeader(MAX_HEADER_BYTES)?.toIntOrNull()?.takeIf { it in 1..MAX_HOOK_BYTES } ?: return
             val payload = input.readNBytes(length)
             if (payload.size != length || !MessageDigest.isEqual(received.toByteArray(), token.toByteArray())) return
@@ -112,9 +134,10 @@ internal class CodexHookEndpoint private constructor(
             watching.cancel()
         }
         val body = result.body.toByteArray(Charsets.UTF_8)
+        val status = if (result.allowed) "allow" else "block"
         try {
             socket.getOutputStream().apply {
-                write("${if (result.allowed) "allow" else "block"}\n${body.size}\n".toByteArray())
+                write("${answerProof(token, nonce, status, body)}\n$status\n${body.size}\n".toByteArray())
                 write(body)
                 flush()
             }

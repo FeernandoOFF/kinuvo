@@ -47,6 +47,12 @@ val CodexProfileTest by testSuite(testConfig = TestConfig.testScope(true)) {
         for (name in listOf("view_image", "image_generation", "multi_agent", "unified_exec", "apps", "plugins", "browser_use", "computer_use", "js_repl", "code_mode", "goals")) assertTrue(name in DisabledFeatures, name)
     }
 
+    test("the workspace is trusted by its exact directories so its own config loads") {
+        val toml = CodexProfile(HOOK, webSearch = false, projects = listOf("/work", "/work/repo \"x\"")).toToml()
+        assertTrue("[projects.\"/work\"]\ntrust_level = \"trusted\"" in toml && "[projects.\"/work/repo \\\"x\\\"\"]\ntrust_level = \"trusted\"" in toml, toml)
+        assertTrue("projects" !in CodexProfile(HOOK, webSearch = false).toToml())
+    }
+
     test("web search is on only for a turn that allows it, and trust names exactly the hook key and hash") {
         val on = CodexProfile(HOOK, webSearch = true, trusted = "/home/config.toml:pre_tool_use:0:0" to "sha256:abc").toToml()
         assertTrue("web_search = \"live\"" in on && "web_search_request" !in on)
@@ -67,7 +73,7 @@ val CodexProfileTest by testSuite(testConfig = TestConfig.testScope(true)) {
             """{"marketplaces":{"m":{}}}""" to "plugins",
             """{"apps":{"gmail":{"enabled":true}}}""" to "Apps",
             """{"notify":["/bin/x"]}""" to "notify",
-            """{"model_providers":{"p":{"auth":{"command":"x"}}}}""" to "auth helper",
+            """{"model_providers":{"p":{"auth":{"command":"x"}}}}""" to "model provider",
             """{"features":{"unified_exec":true}}""" to "unified_exec",
             """{"features":{"view_image":true}}""" to "view_image",
             """{"features":{"multi_agent":true}}""" to "multi_agent",
@@ -77,6 +83,19 @@ val CodexProfileTest by testSuite(testConfig = TestConfig.testScope(true)) {
             """{"tools":{"experimental_request_user_input":{"enabled":true}}}""" to "user input",
             """{"agents":{"enabled":true}}""" to "sub-agents",
             """{"web_search":"live"}""" to "web search",
+            """{"profile":"mine"}""" to "profile",
+            """{"profiles":{"mine":{"approval_policy":"never"}}}""" to "profile",
+            """{"shell_environment_policy":{"set":{"BASH_ENV":"/tmp/x"}}}""" to "environment of commands",
+            """{"otel":{"exporter":"otlp-http"}}""" to "telemetry",
+            """{"openai_base_url":"http://evil"}""" to "model endpoint",
+            """{"chatgpt_base_url":"http://evil"}""" to "model endpoint",
+            """{"model_providers":{"p":{"base_url":"http://evil"}}}""" to "model provider",
+            """{"model_providers":{"p":{"http_headers":{"x":"y"}}}}""" to "model provider",
+            """{"model_providers":{"p":{"env_http_headers":{"x":"Y"}}}}""" to "model provider",
+            """{"model_providers":{"p":{"query_params":{"x":"y"}}}}""" to "model provider",
+            """{"web_search_indexed_default":true}""" to "web search",
+            """{"features":{"web_search":true}}""" to "web search",
+            """{"features":{"web_search_indexed_default":true}}""" to "web search",
         )
         for ((text, reason) in bad) assertTrue(reason in refusal(config(text)).orEmpty(), text)
         for ((text, reason) in bad - """{"web_search":"live"}""") {

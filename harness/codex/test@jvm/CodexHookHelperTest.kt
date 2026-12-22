@@ -17,6 +17,7 @@ import java.io.File
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.nio.file.Files
+import java.nio.file.attribute.PosixFilePermissions
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 import kotlin.test.assertEquals
@@ -52,14 +53,24 @@ private class HelperRig {
         return HelperRun(process.exitValue(), stdout.toString(), stderr.toString())
     }
 
-    /** A server that answers with raw [reply] bytes, or nothing, to whoever connects. */
-    fun raw(reply: ByteArray?) {
+    /**
+     * A server that answers whoever connects with [reply], or nothing. With [proved] the reply `status\nlength\nbody` is prefixed by the proof an endpoint
+     * holding [token] would give for that status and body, so only the reply's shape is under test.
+     */
+    fun raw(reply: ByteArray?, proved: Boolean = false, token: String = "token") {
         val server = ServerSocket(0, 1, InetAddress.getLoopbackAddress())
-        endpointFile.writeText("${server.localPort}\ntoken\n")
+        endpointFile.writeText("${server.localPort}\n$token\n")
         thread {
             server.accept().use { socket ->
-                socket.getInputStream().readNBytes(1)
-                reply?.let { socket.getOutputStream().apply { write(it); flush() } }
+                val input = socket.getInputStream()
+                input.readHeader(128)
+                val nonce = input.readHeader(128).orEmpty()
+                val answer = reply?.let { bytes ->
+                    val text = bytes.decodeToString()
+                    val parts = text.split("\n", limit = 3)
+                    if (proved && parts.size == 3) "${answerProof(token, nonce, parts[0], parts[2].toByteArray())}\n".toByteArray() + bytes else bytes
+                }
+                answer?.let { socket.getOutputStream().apply { write(it); flush() } }
             }
             server.close()
         }
@@ -118,12 +129,34 @@ val CodexHookHelperTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
     test("a truncated, malformed, unknown or disconnected answer is a block, never an allow") {
         helper { rig ->
-            for (reply in listOf("allow\n100\nabc", "allow\n", "allow\nx\n{}", "allow\n-1\n", "allow\n3000000\n", "maybe\n2\n{}", "", "allow", null)) {
-                rig.raw(reply?.toByteArray())
+            for (reply in listOf("allow\n100\nabc", "allow\n", "allow\nx\n{}", "allow\n-1\n", "allow\n3000000\n", "maybe\n2\n{}", "allow\n0\n", "", "allow", null)) {
+                rig.raw(reply?.toByteArray(), proved = true)
                 rig.run().blocked()
             }
-            rig.raw("block\n0\n".toByteArray())
+            rig.raw("block\n0\n".toByteArray(), proved = true)
             assertTrue("could not decide" in rig.run().err)
+            rig.raw("allow\n2\n{}".toByteArray(), proved = true)
+            assertEquals(0, rig.run().exit)
+        }
+    }
+
+    test("an answer without the proof of the endpoint that holds the token is a block, even when it is well formed") {
+        helper { rig ->
+            rig.raw("allow\n2\n{}".toByteArray())
+            rig.run().blocked()
+            rig.raw("allow\n2\n{}".toByteArray(), proved = true, token = "another token")
+            rig.endpointFile.writeText(rig.endpointFile.readText().replace("another token", "token"))
+            rig.run().blocked()
+        }
+    }
+
+    test("the endpoint file is created owner-only, replacing any file that was readable by others") {
+        helper { rig ->
+            Files.writeString(rig.endpointFile.toPath(), "old")
+            Files.setPosixFilePermissions(rig.endpointFile.toPath(), PosixFilePermissions.fromString("rw-r--r--"))
+            rig.serve { CodexHookResult(true, "{}") }
+            assertEquals(PosixFilePermissions.fromString("rw-------"), Files.getPosixFilePermissions(rig.endpointFile.toPath()))
+            assertEquals(2, rig.endpointFile.readLines().size)
         }
     }
 

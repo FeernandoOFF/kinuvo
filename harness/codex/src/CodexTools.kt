@@ -49,32 +49,37 @@ private val PatchHeaders = listOf("*** Add File: ", "*** Delete File: ", "*** Up
 private const val MOVE = "*** Move to: "
 
 /**
- * Every path a patch adds, deletes, updates or moves to, in order. Refuses a patch without the begin and end markers, one touching no file,
- * a blank or control-character path, an unknown `***` line, an oversized patch or one with too many files.
+ * Every path a patch adds, deletes, updates or moves to, in order. Headers are read as Codex reads them, ignoring leading whitespace, and any
+ * line that starts with `***` and is not a known header in a valid place refuses the whole patch, as does a missing begin or end marker, no
+ * file, a blank, padded or control-character path, a path named twice, an oversized patch or too many files.
  */
 internal fun patchPaths(patch: String): List<String> {
     if (patch.length > MAX_PATCH_CHARS) throw CodexToolRefused("The patch is too large")
-    val lines = patch.trimEnd('\n', '\r', ' ').split('\n').map { it.trimEnd('\r') }
+    val lines = patch.trim().split('\n').map { it.trim() }
     if (lines.firstOrNull() != "*** Begin Patch" || lines.last() != "*** End Patch") throw CodexToolRefused("The patch is malformed")
     val paths = mutableListOf<String>()
-    var open = false
+    var movable = false
     for (line in lines.subList(1, lines.size - 1)) {
-        if (!line.startsWith("***")) continue
+        if (!line.startsWith("***")) {
+            movable = false
+            continue
+        }
         val header = PatchHeaders.firstOrNull { line.startsWith(it) }
         when {
-            header != null -> { paths += path(line.removePrefix(header)); open = header != PatchHeaders[1] }
-            line.startsWith(MOVE) && open -> { paths += path(line.removePrefix(MOVE)); open = false }
+            header != null -> { paths += path(line.removePrefix(header)); movable = header == PatchHeaders[2] }
+            line.startsWith(MOVE) && movable -> { paths += path(line.removePrefix(MOVE)); movable = false }
             line == "*** End of File" -> Unit
             else -> throw CodexToolRefused("The patch is malformed")
         }
     }
     if (paths.isEmpty()) throw CodexToolRefused("The patch touches no file")
     if (paths.size > MAX_PATCH_PATHS) throw CodexToolRefused("The patch touches too many files")
+    if (paths.toSet().size != paths.size) throw CodexToolRefused("The patch names a path twice")
     return paths
 }
 
 private fun path(value: String): String {
-    if (value.isBlank() || value.any { it.isISOControl() }) throw CodexToolRefused("The patch names an invalid path")
+    if (value.isBlank() || value != value.trim() || value.any { it.isISOControl() }) throw CodexToolRefused("The patch names an invalid path")
     return value
 }
 

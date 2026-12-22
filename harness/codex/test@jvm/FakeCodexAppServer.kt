@@ -1,5 +1,8 @@
+@file:RealTime
+
 package kinuvo.harness.codex
 
+import kinuvo.testing.RealTime
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonArray
@@ -127,10 +130,15 @@ private fun runHook(payload: String, onStarted: (Process) -> Unit): HookOutcome 
     val err = StringBuilder()
     val readers = listOf(startThread { out.append(process.inputStream.readBytes().decodeToString()) }, startThread { err.append(process.errorStream.readBytes().decodeToString()) })
     val timeout = System.getenv("FAKE_HOOK_TIMEOUT_MS")?.toLong() ?: 30_000
-    if (!process.waitFor(timeout, TimeUnit.MILLISECONDS)) {
-        process.destroyForcibly().waitFor()
-        readers.forEach { it.join() }
-        return HookOutcome(false, "hook timed out")
+    val expired = System.getenv("FAKE_HOOK_TIMEOUT_FILE")?.let(::File)
+    val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeout)
+    while (!process.waitFor(20, TimeUnit.MILLISECONDS)) {
+        if (expired?.exists() == true || (expired == null && System.nanoTime() >= deadline)) {
+            process.descendants().forEach { it.destroyForcibly() }
+            process.destroyForcibly().waitFor()
+            readers.forEach { it.join() }
+            return HookOutcome(false, "hook timed out")
+        }
     }
     readers.forEach { it.join() }
     return when (process.exitValue()) {
@@ -291,7 +299,10 @@ private fun session(input: java.io.BufferedReader) {
                 thread = (frame["params"] as JsonObject)["threadId"].toString().trim('"')
                 journal("resume $thread")
                 webJournal("${(((frame["params"] as JsonObject)["config"] as? JsonObject)?.get("web_search"))?.jsonPrimitive?.content}")
-                if (System.getenv("FAKE_HANG") == "resume") continue
+                if (System.getenv("FAKE_HANG") == "resume") {
+                    System.getenv("FAKE_SIGNAL_PORT")?.let { port -> java.net.Socket("127.0.0.1", port.toInt()).use { it.getOutputStream().write("resume".toByteArray()) } }
+                    continue
+                }
                 if (!journalLines().contains("start") ) emit("""{"id":${frame["id"]},"error":{"code":-32000,"message":"no rollout found"}}""") else answer(frame, """{"thread":{"id":"$thread"},$THREAD_FIELDS}""")
             }
             "turn/start" -> {
@@ -310,7 +321,13 @@ private fun session(input: java.io.BufferedReader) {
                     finish("interrupted")
                 }
             }
-            "config/read" -> answer(frame, """{"config":${System.getenv("FAKE_CONFIG") ?: "{}"},"origins":{},"layers":${System.getenv("FAKE_LAYERS") ?: "[]"}}""")
+            "config/read" -> {
+                if (System.getenv("FAKE_HANG") == "config") continue
+                val trusted = configText().lines().any { it.startsWith("[projects.") } && configText().contains("trust_level = \"trusted\"")
+                val workspace = System.getenv("FAKE_WORKSPACE_CONFIG")?.takeIf { trusted }?.let { """{"name":{"type":"project","dotCodexFolder":"/work/.codex"},"config":$it}""" }
+                val layers = (Json.parseToJsonElement(System.getenv("FAKE_LAYERS") ?: "[]") as JsonArray).map(Any::toString) + listOfNotNull(workspace)
+                answer(frame, """{"config":${System.getenv("FAKE_CONFIG") ?: "{}"},"origins":{},"layers":[${layers.joinToString(",")}]}""")
+            }
             "configRequirements/read" -> answer(frame, """{"requirements":${System.getenv("FAKE_REQUIREMENTS") ?: "null"}}""")
             "hooks/list" -> answer(frame, hooksList(((frame["params"] as JsonObject)["cwds"] as JsonArray).first().jsonPrimitive.content))
             "mcpServerStatus/list" -> answer(frame, """{"data":${System.getenv("FAKE_MCP") ?: "[]"}}""")

@@ -28,8 +28,16 @@ internal val DisabledFeatures = listOf(
 
 private val SearchFeatures = listOf("web_search_request", "web_search_cached", "standalone_web_search")
 
-/** The private home's generated `config.toml` for one turn. [hookCommand] is the trusted helper; [trusted] the hook key and hash Codex reported for it. */
-internal data class CodexProfile(val hookCommand: String, val webSearch: Boolean, val trusted: Pair<String, String>? = null) {
+/**
+ * The private home's generated `config.toml` for one turn. [hookCommand] is the trusted helper; [trusted] the hook key and hash Codex reported for it;
+ * [projects] the workspace directories whose own config Codex should load, which the preflight then checks like every other layer.
+ */
+internal data class CodexProfile(
+    val hookCommand: String,
+    val webSearch: Boolean,
+    val trusted: Pair<String, String>? = null,
+    val projects: List<String> = emptyList(),
+) {
     val webSearchMode get() = if (webSearch) "live" else "disabled"
 
     fun toToml(): String = buildString {
@@ -41,6 +49,7 @@ internal data class CodexProfile(val hookCommand: String, val webSearch: Boolean
         appendLine("[agents]\nenabled = false")
         appendLine("[tools.update_plan]\nenabled = false")
         appendLine("[tools.experimental_request_user_input]\nenabled = false")
+        projects.forEach { appendLine("[projects.${JsonPrimitive(it)}]\ntrust_level = \"trusted\"") }
         appendLine("[features]\nhooks = true")
         DisabledFeatures.forEach { appendLine("$it = false") }
         if (!webSearch) SearchFeatures.forEach { appendLine("$it = false") }
@@ -91,15 +100,26 @@ internal fun settingsRefusal(config: ConfigReadResponse, requirements: ConfigReq
     return null
 }
 
+private val ProviderKeys = listOf("auth", "command", "base_url", "http_headers", "env_http_headers", "query_params", "env_key", "env_key_instructions")
+
 private fun layerRefusal(layer: JsonObject, expectation: CodexExpectation): String? {
     (layer["mcp_servers"] as? JsonObject)?.keys?.firstOrNull { it !in expectation.allowedMcp }?.let { return "Codex settings add the MCP server '${it.take(40)}'" }
     if (layer["plugins"].present() || layer["marketplaces"].present()) return "Codex settings add plugins"
     if (layer["apps"].present()) return "Codex settings add Apps"
     if (layer["notify"].present()) return "Codex settings add a notify helper"
+    if (layer["profile"].present() || layer["profiles"].present()) return "Codex settings select a profile"
+    if (layer["shell_environment_policy"].present()) return "Codex settings change the environment of commands"
+    if (layer["otel"].present()) return "Codex settings add telemetry exporters"
+    if (layer["web_search_indexed_default"].present()) return "Codex settings change web search"
+    for (key in layer.keys) if (key.endsWith("_base_url")) return "Codex settings change the model endpoint"
     (layer["model_providers"] as? JsonObject)?.values?.forEach { provider ->
-        if ((provider as? JsonObject)?.let { "auth" in it || "command" in it } == true) return "Codex settings add an auth helper"
+        val entry = provider as? JsonObject ?: return@forEach
+        if (ProviderKeys.any { it in entry }) return "Codex settings change a model provider's endpoint, headers or auth"
     }
     if (layer["experimental_use_unified_exec_tool"].isTrue()) return "Codex settings enable the disabled feature 'unified_exec'"
+    (layer["features"] as? JsonObject)?.let { features ->
+        if (features["web_search"].present() || features["web_search_indexed_default"].present()) return "Codex settings change web search"
+    }
     (layer["features"] as? JsonObject)?.forEach { (name, value) ->
         if (name in DisabledFeatures && value.isTrue()) return "Codex settings enable the disabled feature '${name.take(40)}'"
     }

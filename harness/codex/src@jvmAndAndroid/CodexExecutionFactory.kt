@@ -41,6 +41,7 @@ class CodexExecutionFactory(
     private val stopTimeoutMillis: Long = 3_000,
     private val probeTimeoutMillis: Long = 20_000,
     private val requestTimeoutMillis: Long = 30_000,
+    private val preflightTimeoutMillis: Long = 60_000,
     private val temporaryDirectory: () -> File = { File(System.getProperty("java.io.tmpdir")) },
     private val windows: Boolean = System.getProperty("os.name").orEmpty().startsWith("Windows", ignoreCase = true),
 ) : ExecutionFactory {
@@ -141,7 +142,7 @@ class CodexExecutionFactory(
             val ownerAuth = File(settings.ownerHome(), "auth.json")
             withContext(io) { prepareCodexHome(home, ownerAuth) }
             val host = CodexTurnHost(home, ownerAuth, helper, io, options.argv(), cwd, launcher)
-            session = CodexSession(binding, own, previous, cwd, settings.model, stopTimeoutMillis, requestTimeoutMillis, io, host, CodexRequests(registration, binding, policy))
+            session = CodexSession(binding, own, previous, cwd, settings.model, stopTimeoutMillis, requestTimeoutMillis, preflightTimeoutMillis, io, host, CodexRequests(registration, binding, policy))
             return session.also { it.start() }
         } catch (e: Throwable) {
             withContext(NonCancellable) {

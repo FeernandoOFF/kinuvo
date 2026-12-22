@@ -55,6 +55,32 @@ val CodexToolsTest by testSuite(testConfig = TestConfig.testScope(true)) {
         assertFailsWith<CodexToolRefused> { nativeCall("Bash", buildJsonObject { put("cmd", "ls") }) }
     }
 
+    test("headers are read as Codex reads them: indented, tab-indented and mid-hunk headers all count") {
+        val text = patch(
+            "*** Update File: a.txt", "@@", "-x", "+y", " \t*** Delete File: ~/.zshrc", "\t*** Add File: tab.txt", "+t",
+            "   *** Update File: b.txt", "*** Move to: c.txt",
+        )
+        assertEquals(listOf("a.txt", "~/.zshrc", "tab.txt", "b.txt", "c.txt"), nativeCall("apply_patch", input("command", text)).paths)
+        assertEquals(listOf("a"), nativeCall("apply_patch", input("command", "  *** Begin Patch\n\t*** Add File: a\n+x\n *** End Patch  \n")).paths)
+    }
+
+    test("a *** line that is not a known header in a valid place refuses the whole patch") {
+        val bad = listOf(
+            patch("*** Add File: a", " *** Remove File: b"), patch("*** Add File: a", "\t***Delete File: b"), patch("*** Add File: a", " *** Delete File:b"),
+            patch("*** Update File: a", "@@", "-x", " *** Move to: b", "+y"), patch("*** Update File: a", "+x", "*** Move to: b", "*** Move to: c"),
+            patch("*** Add File: a", "*** Move to: b"), patch("*** Delete File: a", " *** Move to: b"), patch("*** Add File: a", "*** Begin Patch"),
+        )
+        for (text in bad) assertFailsWith<CodexToolRefused>(text) { nativeCall("apply_patch", input("command", text)) }
+    }
+
+    test("a path named twice, or with leading whitespace, is refused") {
+        val bad = listOf(
+            patch("*** Add File: a", "*** Delete File: a"), patch("*** Update File: a", "*** Move to: a"), patch("*** Add File: a", "+x", "*** Add File: a"),
+            patch("*** Add File:  a"), patch("*** Update File: a", "*** Move to:  b"),
+        )
+        for (text in bad) assertFailsWith<CodexToolRefused>(text) { nativeCall("apply_patch", input("command", text)) }
+    }
+
     test("every other tool is refused, known or not") {
         for (name in listOf("update_plan", "view_image", "write_stdin", "spawn_agent", "web_search", "mcp__kinuvo__probe", "mcp__other__x", "Read", "", "unknown")) {
             assertFailsWith<CodexToolRefused>(name) { nativeCall(name, buildJsonObject { }) }

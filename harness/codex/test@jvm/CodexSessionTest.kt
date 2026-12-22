@@ -30,6 +30,7 @@ import kinuvo.protocol.session.RunId
 import kinuvo.protocol.session.SessionEntry
 import kinuvo.protocol.session.SessionId
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
 import kinuvo.testing.RealTime
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -44,7 +45,10 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withTimeout
 import java.io.File
 import java.io.IOException
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.nio.file.Files
+import kotlin.concurrent.thread
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -58,6 +62,7 @@ private class SessionRig(
     private val env: Map<String, String> = emptyMap(),
     stopTimeoutMillis: Long = 3_000,
     requestTimeoutMillis: Long = 30_000,
+    preflightTimeoutMillis: Long = 30_000,
     seed: List<String> = emptyList(),
 ) {
     val dir: File = Files.createTempDirectory("codex-session").toFile()
@@ -72,6 +77,16 @@ private class SessionRig(
         verdict(call)
     }
     val events = MutableStateFlow<List<HarnessEvent>>(emptyList())
+    val signals = MutableStateFlow<Set<String>>(emptySet())
+    private val signalServer = ServerSocket(0, 50, InetAddress.getLoopbackAddress()).also { server ->
+        thread(isDaemon = true) {
+            while (!server.isClosed) {
+                val socket = try { server.accept() } catch (e: IOException) { break }
+                socket.use { signals.update { known -> known + it.getInputStream().readBytes().decodeToString().trim() } }
+            }
+        }
+    }
+    val hookExpired = File(dir, "hook-expired")
     val launches = mutableListOf<List<String>>()
     val environments = mutableListOf<Map<String, String>>()
     @Volatile var launchGate: CompletableDeferred<Unit>? = null
@@ -86,15 +101,20 @@ private class SessionRig(
         val java = File(System.getProperty("java.home"), "bin/java").path
         processLauncher(Dispatchers.IO).start(
             listOf(java, "-cp", System.getProperty("java.class.path"), "kinuvo.harness.codex.FakeCodexAppServerKt", "session"),
-            cwd, environment + env + mapOf("FAKE_JOURNAL" to journal.path),
+            cwd, environment + env + mapOf("FAKE_JOURNAL" to journal.path, "FAKE_HOOK_TIMEOUT_FILE" to hookExpired.path, "FAKE_SIGNAL_PORT" to "${signalServer.localPort}"),
         )
     }
     private val factory = CodexExecutionFactory(
         Dispatchers.IO, policy, homes, CodexSettings(ownerHome = { owner }), launcher,
-        stopTimeoutMillis = stopTimeoutMillis, requestTimeoutMillis = requestTimeoutMillis,
+        stopTimeoutMillis = stopTimeoutMillis, requestTimeoutMillis = requestTimeoutMillis, preflightTimeoutMillis = preflightTimeoutMillis,
     )
+    private val requested = MutableStateFlow<List<PendingInteraction>>(emptyList())
+    private var taken = 0
+    private var answered = 0
     private val sink = object : ExecutionSink {
-        override suspend fun publish(event: AgentEvent) {}
+        override suspend fun publish(event: AgentEvent) {
+            if (event is AgentEvent.InteractionRequested) requested.update { it + event.interaction }
+        }
         override suspend fun commit(entries: List<SessionEntry>) {}
     }
     val binding = SessionBinding.of(
@@ -123,7 +143,7 @@ private class SessionRig(
 
     suspend fun ended(count: Int = 1) = until { it.count { event -> event is HarnessEvent.TurnTerminal } >= count }
 
-    suspend fun journalHas(line: String) = withTimeout(DEADLINE_MILLIS) { while (!journalLines().any { it.startsWith(line) }) delay(10) }
+    suspend fun signalled(name: String) = withTimeout(DEADLINE_MILLIS) { signals.first { name in it } }
 
     fun journalLines() = if (journal.exists()) journal.readLines() else emptyList()
 
@@ -131,10 +151,11 @@ private class SessionRig(
 
     suspend fun pending() = binding.state.snapshot().pending
 
-    suspend fun untilPending(): PendingInteraction = withTimeout(DEADLINE_MILLIS) { while (pending().isEmpty()) delay(10); pending().single() }
+    suspend fun untilPending(): PendingInteraction = withTimeout(DEADLINE_MILLIS) { requested.first { it.size > taken }[taken++] }
 
     suspend fun answer(session: ExecutionSession, option: String) {
-        session.answer(untilPending().id, InteractionAnswer.Harness(Json.parseToJsonElement("""{"optionId":"$option"}""")))
+        val request = withTimeout(DEADLINE_MILLIS) { requested.first { it.size > answered }[answered++] }
+        session.answer(request.id, InteractionAnswer.Harness(Json.parseToJsonElement("""{"optionId":"$option"}""")))
     }
 
     fun terminals() = events.value.filterIsInstance<HarnessEvent.TurnTerminal>()
@@ -144,6 +165,7 @@ private class SessionRig(
 
     suspend fun finish(session: ExecutionSession?) {
         session?.close()
+        signalServer.close()
         scope.cancel()
         dir.deleteRecursively()
     }
@@ -327,10 +349,11 @@ val CodexSessionTest by testSuite(testConfig = TestConfig.testScope(false)) {
     }
 
     test("a hook that times out settles the call, and the ask it left behind is cancelled") {
-        withSession(SessionRig(env = mapOf("FAKE_HOOK_TIMEOUT_MS" to "1500"))) { rig, session ->
+        withSession { rig, session ->
             rig.verdict = { HarnessVerdict.Ask }
             rig.send(session, "command", "r1")
             rig.untilPending()
+            rig.hookExpired.writeText("expired")
             rig.ended()
             assertTrue(rig.pending().isEmpty())
             assertTrue(rig.journalLines().any { it.startsWith("hook block Bash hook timed out") })
@@ -389,10 +412,35 @@ val CodexSessionTest by testSuite(testConfig = TestConfig.testScope(false)) {
         }
     }
 
+    test("a preflight that Codex never answers is refused on its own deadline, and no turn starts") {
+        withSession(SessionRig(env = mapOf("FAKE_HANG" to "config"), preflightTimeoutMillis = 300)) { rig, session ->
+            val refused = assertFailsWith<ExecutionRejected> { rig.send(session, "hello", "r1") }
+            assertTrue("in time" in refused.message.orEmpty(), refused.message)
+            assertTrue(rig.journalLines().none { it == "start" || it.startsWith("prompt ") })
+        }
+    }
+
+    test("the workspace is trusted, so an allowed workspace setting loads and a bypassing one is refused") {
+        val workspace = """{"model":"y","developer_instructions":"z","project_doc_max_bytes":1}"""
+        withSession(SessionRig(env = mapOf("FAKE_WORKSPACE_CONFIG" to workspace))) { rig, session ->
+            rig.send(session, "hello", "r1")
+            rig.ended()
+            assertEquals(RunEndOutcome.Completed, rig.terminals().single().outcome)
+            val config = rig.home.resolve("config.toml").readText()
+            assertTrue("[projects.${JsonPrimitive(File(rig.dir.path).canonicalPath)}]\ntrust_level = \"trusted\"" in config, config)
+        }
+        val bypass = listOf("""{"shell_environment_policy":{"set":{"BASH_ENV":"/tmp/x"}}}""" to "environment", """{"mcp_servers":{"x":{"command":"y"}}}""" to "MCP server")
+        for ((text, reason) in bypass) withSession(SessionRig(env = mapOf("FAKE_WORKSPACE_CONFIG" to text))) { rig, session ->
+            val refused = assertFailsWith<ExecutionRejected> { rig.send(session, "hello", "r1") }
+            assertTrue(reason in refused.message.orEmpty(), refused.message)
+            assertTrue(rig.journalLines().none { it == "start" || it.startsWith("prompt ") })
+        }
+    }
+
     test("a Stop before turn/start kills the process instead of waiting out the hung step") {
         withSession(SessionRig(previous = "thread-1", seed = listOf("start"), env = mapOf("FAKE_HANG" to "resume"), requestTimeoutMillis = 60_000)) { rig, session ->
             val submitted = async(Dispatchers.Default) { rig.send(session, "hello", "r1") }
-            rig.journalHas("resume")
+            rig.signalled("resume")
             session.cancel()
             withTimeout(10_000) { submitted.await() }
             assertEquals(RunEndOutcome.Cancelled, rig.ended().filterIsInstance<HarnessEvent.TurnTerminal>().single().outcome)
@@ -479,7 +527,7 @@ val CodexSessionTest by testSuite(testConfig = TestConfig.testScope(false)) {
     }
 
     test("an ambiguous turn/start is never resent: the connection is lost and the Session refuses more work") {
-        withSession(SessionRig(requestTimeoutMillis = 1500)) { rig, session ->
+        withSession(SessionRig(requestTimeoutMillis = 500)) { rig, session ->
             val failure = assertFailsWith<IllegalStateException> { rig.send(session, "silent", "r1") }
             assertTrue(failure !is ExecutionRejected)
             rig.until { it.any { event -> event is HarnessEvent.Lost } }

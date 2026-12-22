@@ -29,6 +29,7 @@ import kotlinx.coroutines.plus
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -63,6 +64,7 @@ internal class CodexSession(
     private val model: String?,
     private val stopTimeoutMillis: Long,
     private val requestTimeoutMillis: Long,
+    private val preflightTimeoutMillis: Long,
     private val io: CoroutineDispatcher,
     private val host: CodexTurnHost,
     private val requests: CodexRequests,
@@ -182,7 +184,10 @@ internal class CodexSession(
     }
 
     /** Refuses the turn when this Codex's settings, hooks or MCP servers would let a tool run outside the Policy; [enroll] trusts Kinuvo's own hook once. */
-    private suspend fun preflight(connection: CodexConnection, expectation: CodexExpectation, enroll: Boolean): CodexExpectation {
+    private suspend fun preflight(connection: CodexConnection, expectation: CodexExpectation, enroll: Boolean): CodexExpectation =
+        withTimeoutOrNull(preflightTimeoutMillis) { check(connection, expectation, enroll) } ?: throw CodexRefused("Codex did not report its settings in time")
+
+    private suspend fun check(connection: CodexConnection, expectation: CodexExpectation, enroll: Boolean): CodexExpectation {
         settingsRefusal(connection.readConfig(cwd), connection.readConfigRequirements(), expectation)?.let { throw CodexRefused(it) }
         mcpRefusal(connection.listMcpServers(), expectation)?.let { throw CodexRefused(it) }
         val (check, refusal) = hookCheck(connection.listHooks(listOf(cwd)), cwd, expectation)
@@ -256,10 +261,11 @@ internal class CodexSession(
     private suspend fun discard(turn: Turn) {
         turn.closed = true
         withContext(NonCancellable) {
-            turn.endpoint?.close()
             try { turn.connection?.close() } finally {
-                turn.process?.close()
-                turn.scope.cancel()
+                try { turn.process?.close() } finally {
+                    turn.endpoint?.close()
+                    turn.scope.cancel()
+                }
             }
         }
     }

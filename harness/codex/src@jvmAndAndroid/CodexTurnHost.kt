@@ -5,7 +5,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.withContext
 import java.io.File
 
-/** The helper's argv: this JVM running [CodexHookHelper] on the Server's own classpath, with flags that favour start-up time. */
+/**
+ * The helper's argv: this JVM running [CodexHookHelper] on the Server's own classpath, with flags that favour start-up time. That form only works
+ * from a development classpath; a packaged Server supplies its own command to the factory (PR 6), and until it does the hook fails closed.
+ */
 fun defaultHelperCommand(): List<String> = listOf(
     File(System.getProperty("java.home"), "bin/java").path, "-Xshare:auto", "-XX:TieredStopAtLevel=1", "-XX:+UseSerialGC",
     "-cp", System.getProperty("java.class.path"), CodexHookHelper::class.java.name,
@@ -32,8 +35,14 @@ internal class CodexTurnHost(
     private var profile: CodexProfile? = null
 
     fun expectation(webSearch: Boolean) = CodexExpectation(
-        CodexProfile(hookCommand, webSearch), configFile.path, canonical = { path -> runCatching { File(path).canonicalPath }.getOrDefault(path) },
+        CodexProfile(hookCommand, webSearch, projects = workspaces()), configFile.path, canonical = { path -> runCatching { File(path).canonicalPath }.getOrDefault(path) },
     )
+
+    private fun workspaces(): List<String> {
+        val workspace = runCatching { File(cwd).canonicalFile }.getOrNull() ?: return emptyList()
+        val root = generateSequence(workspace) { it.parentFile }.firstOrNull { File(it, ".git").exists() }
+        return listOfNotNull(workspace, root).map { it.path }.distinct()
+    }
 
     suspend fun start(scope: CoroutineScope, expectation: CodexExpectation, endpoint: CodexHookEndpoint): CodexProcess {
         withContext(io) {
