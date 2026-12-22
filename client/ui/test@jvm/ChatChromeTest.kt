@@ -245,22 +245,20 @@ val ChatChromeTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         }).use { scene ->
                             // Applies writes made outside a snapshot, the test's and the strip's effects', before each render.
                             fun frame() { repeat(5) { Snapshot.sendApplyNotifications(); testScheduler.runCurrent(); scene.render(testScheduler.currentTime * 1_000_000); testScheduler.advanceTimeBy(100) } }
-                            // Up to 2.5 s more, inside the next threshold: CI sometimes needs extra frames, cause unknown.
-                            fun shown(text: String) = (0..5).firstNotNullOfOrNull { if (it > 0) frame(); scene.node(text) }
                             frame()
                             connection.value = ConnectionState.Disconnected("Connection lost")
                             frame()
                             assertNull(scene.node("Reconnecting…"))
                             testScheduler.advanceTimeBy(3_000); frame()
-                            assertNotNull(shown("Reconnecting…"))
+                            assertNotNull(scene.node("Reconnecting…"))
                             testScheduler.advanceTimeBy(5_000); frame()
-                            assertNotNull(shown("Offline · Connection lost. Retrying…"))
+                            assertNotNull(scene.node("Offline · Connection lost. Retrying…"))
                             // Above the screen, not by the input.
                             assertTrue(scene.node("Offline · Connection lost. Retrying…")!!.boundsInRoot.bottom < scene.node("Hello")!!.boundsInRoot.top)
                             scene.screenshot("chat-offline-snackbar", testScheduler.currentTime * 1_000_000)
                             connection.value = ConnectionState.Connected("Test")
                             frame()
-                            assertNotNull(shown("Connected"))
+                            assertNotNull(scene.node("Connected"))
                             testScheduler.advanceTimeBy(2_000); repeat(4) { frame() }
                             assertNull(scene.node("Connected"))
                         }
