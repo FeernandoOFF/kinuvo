@@ -32,6 +32,8 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 private const val DENIED = "Tool calls are not available in this session"
+private const val MCP_REFUSED = "MCP tools are not available"
+private const val MCP_PREFIX = "mcp__"
 private const val ALLOW_ONCE = "allow-once"
 private const val DENY = "deny"
 private const val MAX_USED_IDS = 10_000
@@ -39,6 +41,8 @@ private const val MAX_REASON = 200
 
 /** The run whose tool calls are decided; compared by identity, so a call decided for an earlier run never applies to a later one. */
 internal class CodexRun(val runId: RunId, val kind: RunKind) {
+    /** The tools of the Kinuvo MCP server Codex was verified to run for this turn; its calls are delegated only once this is set, and only for these. */
+    @Volatile var mcpTools: Set<String>? = null
     private val thread = CompletableDeferred<String>()
     private val turn = CompletableDeferred<String>()
 
@@ -73,14 +77,17 @@ internal class CodexRequests(
     }
 
     private val lock = Mutex()
-    private var active: CodexRun? = null
-    private var closed = false
+    @Volatile private var active: CodexRun? = null
+    @Volatile private var closed = false
     private val calls = mutableMapOf<String, Call>()
     private val used = mutableSetOf<String>()
     private val asking = mutableSetOf<Job>()
 
     /** Told of a refused call, to show the owner; set by the session that owns the lane. */
     var notify: suspend (RunId, id: String, reason: String) -> Unit = { _, _, _ -> }
+
+    /** Told, before the hook is answered, of a call verified as delegated to the run's Kinuvo MCP server. */
+    var onDelegated: suspend (String) -> Unit = {}
 
     /** Told when the tool use ids ran out, so the generation is lost rather than denying every call. */
     var onExhausted: () -> Unit = {}
@@ -112,6 +119,9 @@ internal class CodexRequests(
         run?.revoke()
         jobs.forEach { it.cancel() }
     }
+
+    /** Whether [run] is the run whose tool calls are decided, for the credential proxy's check on every request. */
+    fun isActive(run: CodexRun) = active === run && !closed
 
     /** Hosted web search has no per-call gate, so it runs only in a turn whose Policy allows Network without asking. */
     suspend fun webSearchAllowed(kind: RunKind): Boolean = try {
@@ -153,6 +163,7 @@ internal class CodexRequests(
             false
         }
         if (!bound) return block(DENIED)
+        if (name.startsWith(MCP_PREFIX)) return delegateKinuvoMcp(run, id, name, arguments)
         val call = try {
             nativeCall(name, arguments)
         } catch (e: CodexToolRefused) {
@@ -166,6 +177,13 @@ internal class CodexRequests(
             lock.withLock { record.stage = Stage.Done }
             throw e
         }
+    }
+
+    /** A Kinuvo MCP call is decided by the Server's own tool gate behind the proxy, so the hook only checks it is a call of this run's acknowledged server and tool; anything else under `mcp__` is refused. */
+    private suspend fun delegateKinuvoMcp(run: CodexRun, id: String, name: String, arguments: JsonObject): CodexHookResult {
+        val record = admit(run, id, name, arguments, null) ?: return refuse(run, id, DENIED, null)
+        if (run.mcpTools?.let { name.startsWith(KINUVO_PREFIX) && name.removePrefix(KINUVO_PREFIX) in it } != true) return refuse(run, id, MCP_REFUSED, record)
+        return allow(run, record).also { if (it.allowed) onDelegated(id) }
     }
 
     private suspend fun admit(run: CodexRun, id: String, name: String, arguments: JsonObject, call: CodexCall?): Call? = lock.withLock {

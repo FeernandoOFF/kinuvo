@@ -9,6 +9,15 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 
 internal const val HOOK_TIMEOUT_SECONDS = 600
+internal const val KINUVO_MCP = "kinuvo"
+internal const val KINUVO_PREFIX = "mcp__kinuvo__"
+internal const val MCP_CAPABILITY_VAR = "KINUVO_MCP_CAPABILITY"
+internal const val MCP_PATH = "/mcp"
+
+/** The Kinuvo MCP server as Codex is configured to reach it: its [url] is the turn's credential proxy and [tools] the exact `enabled_tools` allowlist. */
+internal data class CodexMcpConfig(val url: String, val tools: Set<String>)
+
+private val ShellEnvironmentPolicy = JsonObject(mapOf("exclude" to JsonArray(listOf(JsonPrimitive(MCP_CAPABILITY_VAR)))))
 
 /**
  * Every feature the adapter turns off, by the names `codex-cli` 0.178 accepts: images, plan and user-input tools, sub-agents, PTY and unified
@@ -37,6 +46,7 @@ internal data class CodexProfile(
     val webSearch: Boolean,
     val trusted: Pair<String, String>? = null,
     val projects: List<String> = emptyList(),
+    val mcp: CodexMcpConfig? = null,
 ) {
     val webSearchMode get() = if (webSearch) "live" else "disabled"
 
@@ -47,6 +57,15 @@ internal data class CodexProfile(
         appendLine("[analytics]\nenabled = false")
         appendLine("[feedback]\nenabled = false")
         appendLine("[agents]\nenabled = false")
+        appendLine("[shell_environment_policy]\nexclude = ${ShellEnvironmentPolicy["exclude"]}")
+        mcp?.let {
+            appendLine("[mcp_servers.$KINUVO_MCP]")
+            appendLine("url = ${JsonPrimitive(it.url)}")
+            appendLine("bearer_token_env_var = ${JsonPrimitive(MCP_CAPABILITY_VAR)}")
+            appendLine("required = true")
+            appendLine("default_tools_approval_mode = \"approve\"")
+            appendLine("enabled_tools = ${JsonArray(it.tools.sorted().map(::JsonPrimitive))}")
+        }
         appendLine("[tools.update_plan]\nenabled = false")
         appendLine("[tools.experimental_request_user_input]\nenabled = false")
         projects.forEach { appendLine("[projects.${JsonPrimitive(it)}]\ntrust_level = \"trusted\"") }
@@ -93,7 +112,9 @@ internal fun settingsRefusal(config: ConfigReadResponse, requirements: ConfigReq
         val reportedLayer = entry as? JsonObject ?: return "Codex reported a settings layer that cannot be read"
         if (reportedLayer["disabledReason"].let { it is JsonPrimitive && it.isString }) continue
         val layer = reportedLayer["config"] as? JsonObject ?: return "Codex reported a settings layer that cannot be read"
-        layerRefusal(layer, expectation)?.let { return it }
+        val source = reportedLayer["name"] as? JsonObject
+        val generated = source?.text("type") == "user" && source.text("file")?.let { expectation.canonical(it) == expectation.canonical(expectation.configPath) } == true
+        layerRefusal(layer, expectation, generated)?.let { return it }
     }
     val effective = config.config
     if (expectation.profile.webSearch.not() && effective.text("web_search").let { it != null && it != "disabled" }) return "Codex enables web search where Kinuvo's Policy does not allow it"
@@ -108,13 +129,14 @@ internal fun settingsRefusal(config: ConfigReadResponse, requirements: ConfigReq
 
 private val ProviderKeys = listOf("auth", "command", "base_url", "http_headers", "env_http_headers", "query_params", "env_key", "env_key_instructions")
 
-private fun layerRefusal(layer: JsonObject, expectation: CodexExpectation): String? {
-    (layer["mcp_servers"] as? JsonObject)?.keys?.firstOrNull { it !in expectation.allowedMcp }?.let { return "Codex settings add the MCP server '${it.take(40)}'" }
+/** Only the generated config may name an MCP server, so a workspace cannot redirect Kinuvo's. */
+private fun layerRefusal(layer: JsonObject, expectation: CodexExpectation, generated: Boolean): String? {
+    (layer["mcp_servers"] as? JsonObject)?.keys?.firstOrNull { !generated || it !in expectation.allowedMcp }?.let { return "Codex settings add the MCP server '${it.take(40)}'" }
     if (layer["plugins"].hasKeys() || layer["marketplaces"].hasKeys()) return "Codex settings add plugins"
     if (layer["apps"].present()) return "Codex settings add Apps"
     if (layer["notify"].present()) return "Codex settings add a notify helper"
     if (layer["profile"].present() || layer["profiles"].present()) return "Codex settings select a profile"
-    if (layer["shell_environment_policy"].present()) return "Codex settings change the environment of commands"
+    if (layer["shell_environment_policy"].let { it.present() && it != ShellEnvironmentPolicy }) return "Codex settings change the environment of commands"
     if (layer["otel"].present()) return "Codex settings add telemetry exporters"
     if (layer["web_search_indexed_default"].present()) return "Codex settings change web search"
     for ((key, value) in layer) if (key.endsWith("_base_url") && value.present()) return "Codex settings change the model endpoint"
@@ -176,8 +198,15 @@ internal fun hookCheck(response: HooksListResponse, cwd: String, expectation: Co
     }
 }
 
-internal fun mcpRefusal(servers: List<McpServerStatus>, expectation: CodexExpectation): String? =
-    servers.firstOrNull { it.name !in expectation.allowedMcp }?.let { "Codex has the MCP server '${it.name.take(40)}'" }
+/** Why [servers] are not what the turn allows; [exact] also requires Kinuvo's server, connected, at the proxy URL, with exactly the allowed tools. */
+internal fun mcpRefusal(servers: List<McpServerStatus>, expectation: CodexExpectation, exact: Boolean = false): String? {
+    servers.firstOrNull { it.name !in expectation.allowedMcp }?.let { return "Codex has the MCP server '${it.name.take(40)}'" }
+    if (!exact) return null
+    val mcp = expectation.profile.mcp ?: return null
+    val server = servers.singleOrNull() ?: return "Codex does not have exactly Kinuvo's MCP server"
+    val ready = server.runtimeStatus == "connected" && server.toolsError == null && server.httpUrl == mcp.url && server.tools.keys == mcp.tools
+    return if (ready) null else "Codex's Kinuvo MCP server is not as configured"
+}
 
 /** Whether managed or enterprise configuration could run code at startup, before any preflight can see it. */
 internal fun managedStartupHooks(config: ConfigReadResponse, requirements: ConfigRequirementsResponse): Boolean {

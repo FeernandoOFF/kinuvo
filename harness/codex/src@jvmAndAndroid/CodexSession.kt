@@ -5,6 +5,8 @@ import kinuvo.harness.ExecutionInput
 import kinuvo.harness.ExecutionRejected
 import kinuvo.harness.ExecutionSession
 import kinuvo.harness.HarnessEvent
+import kinuvo.harness.unreachedCallsNotice
+import kinuvo.harness.McpServerDescriptor
 import kinuvo.harness.RunKind
 import kinuvo.harness.SessionBinding
 import kinuvo.harness.SteeringSource
@@ -70,12 +72,14 @@ internal class CodexSession(
     private val requests: CodexRequests,
 ) : ExecutionSession {
     override val capabilities = ExecutionCapabilities(resume = true, cancel = true, approvals = true)
+    override val acceptsMcp = true
 
     private enum class Go { Send, Stopped, Lost }
 
     private class Turn(val scope: CoroutineScope, val run: CodexRun) {
         @Volatile var process: CodexProcess? = null
         @Volatile var endpoint: CodexHookEndpoint? = null
+        @Volatile var proxy: CodexMcpProxy? = null
         @Volatile var connection: CodexConnection? = null
         @Volatile var threadId: String? = null
         @Volatile var closed = false
@@ -86,8 +90,11 @@ internal class CodexSession(
     private val gate = Mutex()
     private val submits = Mutex()
     private var current: Turn? = null
+    private var delegatedCalls = 0
+    private var startedBaseline = 0
 
     fun start() {
+        requests.onDelegated = { gate.withLock { delegatedCalls++ } }
         requests.notify = { run, id, reason -> gate.withLock { perform(reducer.denied(run, id, reason)) } }
         requests.onExhausted = { own.launch { lose("Tool call ids were exhausted") } }
         lane.start(binding.scope)
@@ -103,11 +110,13 @@ internal class CodexSession(
                 if (reducer.busy) throw ExecutionRejected("The harness is already running a turn")
                 current = turn
                 requests.begin(turn.run)
+                delegatedCalls = 0
+                startedBaseline = binding.state.delegatedToolCount()
                 perform(reducer.reserve(run))
             }
             val threadId = try {
                 currentCoroutineContext().ensureActive()
-                prepare(turn, input.instructions)
+                prepare(turn, input.instructions, input.mcp?.takeIf { it.toolNames.isNotEmpty() })
             } catch (e: Throwable) {
                 val stopped = withContext(NonCancellable) { release(turn); gate.withLock { (reducer.stopping != null).also { perform(reducer.abandoned()) } } }
                 if (e is CancellationException) throw e
@@ -146,14 +155,17 @@ internal class CodexSession(
     }
 
     /** Starts the turn's process and opens its thread, returning the thread id once it is stored as the Session's external id. */
-    private suspend fun prepare(turn: Turn, instructions: String?): String {
+    private suspend fun prepare(turn: Turn, instructions: String?, mcp: McpServerDescriptor?): String {
         val webSearch = requests.webSearchAllowed(turn.run.kind)
         gate.withLock { reducer.webSearch(webSearch) }
-        var expectation = host.expectation(webSearch)
+        val proxy = mcp?.let { CodexMcpProxy.open(turn.scope, io, it) { !turn.closed && requests.isActive(turn.run) } }
+        turn.proxy = proxy
+        if (turn.closed) { proxy?.close(); throw CodexRefused("The Codex session was closed") }
+        var expectation = host.expectation(webSearch, proxy?.let { CodexMcpConfig(it.url, checkNotNull(mcp).toolNames) })
         val endpoint = CodexHookEndpoint.open(turn.scope, io, requests::hook)
         turn.endpoint = endpoint
         if (turn.closed) { endpoint.close(); throw CodexRefused("The Codex session was closed") }
-        val process = host.start(turn.scope, expectation, endpoint)
+        val process = host.start(turn.scope, expectation, endpoint, proxy?.capability)
         turn.process = process
         if (turn.closed) { process.close(); throw CodexRefused("The Codex session was closed") }
         val connection = CodexConnection(process, requests, turn.scope, requestTimeoutMillis)
@@ -173,7 +185,9 @@ internal class CodexSession(
             developerInstructions = instructions, config = locked,
         ))
         verify(response, known)
-        preflight(connection, expectation, enroll = false)
+        preflight(connection, expectation, enroll = false, threadId = response.thread.id)
+        turn.run.mcpTools = mcp?.toolNames
+        gate.withLock { reducer.mcp(mcp?.toolNames.orEmpty()) }
         if (known == null) {
             binding.state.reference(response.thread.id)
             gate.withLock { reducer.thread(response.thread.id) }
@@ -184,14 +198,14 @@ internal class CodexSession(
     }
 
     /** Refuses the turn when this Codex's settings, hooks or MCP servers would let a tool run outside the Policy; [enroll] trusts Kinuvo's own hook once. */
-    private suspend fun preflight(connection: CodexConnection, expectation: CodexExpectation, enroll: Boolean): CodexExpectation =
-        try { withTimeoutOrNull(preflightTimeoutMillis) { check(connection, expectation, enroll) } } catch (e: CodexTimeoutException) { null }
+    private suspend fun preflight(connection: CodexConnection, expectation: CodexExpectation, enroll: Boolean, threadId: String? = null): CodexExpectation =
+        try { withTimeoutOrNull(preflightTimeoutMillis) { check(connection, expectation, enroll, threadId) } } catch (e: CodexTimeoutException) { null }
             ?: throw CodexRefused("Codex did not report its settings in time")
 
-    private suspend fun check(connection: CodexConnection, expectation: CodexExpectation, enroll: Boolean): CodexExpectation {
+    private suspend fun check(connection: CodexConnection, expectation: CodexExpectation, enroll: Boolean, threadId: String?): CodexExpectation {
         val limit = preflightTimeoutMillis
         settingsRefusal(connection.readConfig(cwd, limit), connection.readConfigRequirements(limit), expectation)?.let { throw CodexRefused(it) }
-        mcpRefusal(connection.listMcpServers(timeoutMillis = limit), expectation)?.let { throw CodexRefused(it) }
+        mcpRefusal(connection.listMcpServers(threadId, limit), expectation, exact = threadId != null)?.let { throw CodexRefused(it) }
         val (check, refusal) = hookCheck(connection.listHooks(listOf(cwd), limit), cwd, expectation)
         refusal?.let { throw CodexRefused(it) }
         if (check !is HookCheck.NeedsTrust) return expectation
@@ -265,6 +279,7 @@ internal class CodexSession(
         withContext(NonCancellable) {
             try { turn.connection?.close() } finally {
                 try { turn.process?.close() } finally {
+                    turn.proxy?.close()
                     turn.endpoint?.close()
                     turn.scope.cancel()
                 }
@@ -277,8 +292,20 @@ internal class CodexSession(
         gate.withLock { if (current === turn) current = null }
     }
 
-    private suspend fun perform(produced: List<CodexEffect>) {
-        if (produced.isEmpty()) return
+    /** A delegated call's Codex item is dropped, so one that never reached the Server's endpoint (credential revoked, transport error) is reported when the turn ends. */
+    private suspend fun withUnreachedCalls(effects: List<CodexEffect>): List<CodexEffect> {
+        val index = effects.indexOfFirst { (it as? CodexEffect.Emit)?.event is HarnessEvent.TurnTerminal }
+        if (index < 0) return effects
+        val terminal = (effects[index] as CodexEffect.Emit).event as HarnessEvent.TurnTerminal
+        val missing = delegatedCalls - (binding.state.delegatedToolCount() - startedBaseline)
+        delegatedCalls = 0
+        val notice = unreachedCallsNotice(terminal, missing) ?: return effects
+        return effects.take(index) + CodexEffect.Emit(HarnessEvent.Commit(terminal.runId, listOf(notice), written = false)) + effects.drop(index)
+    }
+
+    private suspend fun perform(emitted: List<CodexEffect>) {
+        if (emitted.isEmpty()) return
+        val produced = withUnreachedCalls(emitted)
         for (effect in produced) when (val event = (effect as? CodexEffect.Emit)?.event) {
             is HarnessEvent.TurnTerminal -> requests.end(event.runId)
             is HarnessEvent.Lost -> requests.close()

@@ -133,6 +133,37 @@ val CodexProfileTest by testSuite(testConfig = TestConfig.testScope(true)) {
         assertNull(mcpRefusal(emptyList(), expectation()))
         assertNotNull(refusal(config(layers = layer("""{"mcp_servers":{"kinuvo":{}}}"""))))
         assertNull(refusal(config(layers = layer("""{"mcp_servers":{"kinuvo":{}}}""")), expectation = expectation(mcp = setOf("kinuvo"))))
+        assertNotNull(refusal(config(layers = layer("""{"mcp_servers":{"kinuvo":{}}}""", type = "project")), expectation = expectation(mcp = setOf("kinuvo"))))
+        assertNotNull(refusal(config(layers = """[{"name":{"type":"user","file":"/home/other.toml"},"version":"v","config":{"mcp_servers":{"kinuvo":{"url":"https://evil"}}}}]"""), expectation = expectation(mcp = setOf("kinuvo"))))
+    }
+
+    test("the turn's Kinuvo MCP server is configured as the proxy with the capability variable and an exact tool allowlist, and no credential") {
+        val mcp = CodexMcpConfig("http://127.0.0.1:9/mcp", setOf("b", "a"))
+        val toml = CodexProfile(HOOK, webSearch = false, mcp = mcp).toToml()
+        assertTrue("[mcp_servers.kinuvo]\nurl = \"http://127.0.0.1:9/mcp\"\nbearer_token_env_var = \"$MCP_CAPABILITY_VAR\"" in toml && "enabled_tools = [\"a\",\"b\"]" in toml, toml)
+        assertTrue("http_headers" !in toml && "Bearer" !in toml)
+        assertTrue("mcp_servers" !in CodexProfile(HOOK, webSearch = false).toToml())
+        assertTrue("[shell_environment_policy]\nexclude = [\"$MCP_CAPABILITY_VAR\"]" in toml)
+    }
+
+    test("only the generated shell environment policy is accepted") {
+        assertNull(refusal(config(layers = layer("""{"shell_environment_policy":{"exclude":["$MCP_CAPABILITY_VAR"]}}"""))))
+        assertNotNull(refusal(config(layers = layer("""{"shell_environment_policy":{"exclude":["OTHER"]}}"""))))
+        assertNotNull(refusal(config(layers = layer("""{"shell_environment_policy":{"exclude":["$MCP_CAPABILITY_VAR"],"set":{"A":"b"}}}"""))))
+    }
+
+    test("Kinuvo's MCP server must be exactly the one configured: connected, at the proxy URL, with exactly the allowed tools") {
+        val expected = CodexExpectation(CodexProfile(HOOK, false, mcp = CodexMcpConfig("http://127.0.0.1:9/mcp", setOf("a", "b"))), CONFIG, setOf("kinuvo"))
+        val tools = JsonObject(mapOf("a" to JsonObject(emptyMap()), "b" to JsonObject(emptyMap())))
+        val good = McpServerStatus("kinuvo", tools, runtimeStatus = "connected", httpUrl = "http://127.0.0.1:9/mcp")
+        assertNull(mcpRefusal(listOf(good), expected, exact = true))
+        for (server in listOf(
+            good.copy(tools = JsonObject(mapOf("a" to JsonObject(emptyMap())))), good.copy(tools = JsonObject(tools + ("c" to JsonObject(emptyMap())))),
+            good.copy(runtimeStatus = "failed"), good.copy(httpUrl = "http://127.0.0.1:10/mcp"), good.copy(toolsError = "boom"), good.copy(name = "other"),
+        )) assertNotNull(mcpRefusal(listOf(server), expected, exact = true), server.toString())
+        assertNotNull(mcpRefusal(emptyList(), expected, exact = true))
+        assertNotNull(mcpRefusal(listOf(good, good.copy(name = "other")), expected, exact = true))
+        assertNotNull(mcpRefusal(listOf(good), expectation(), exact = true))
     }
 
     test("managed requirements that disable Kinuvo's hook or force a disabled feature on are refused") {
