@@ -16,6 +16,9 @@ internal expect fun ipAddress(host: String): IpAddress
 
 internal expect fun portFree(host: String, port: Int): Boolean
 
+/** Whether [e] is the engine failing to bind its port. */
+internal expect fun isBindFailure(e: Throwable): Boolean
+
 /** An RFC 3986 URI's parts as `java.net.URI` reports them; [port] is -1 when absent. Throws on a malformed one. */
 internal class UriParts(val scheme: String?, val host: String?, val port: Int, val path: String?, val userInfo: String?, val query: String?, val fragment: String?, val rawAuthority: String?)
 

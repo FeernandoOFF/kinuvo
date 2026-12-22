@@ -10,6 +10,7 @@ import kinuvo.protocol.session.AgentEvent
 import kinuvo.protocol.session.RunEndOutcome
 import kinuvo.protocol.session.RunId
 import kinuvo.protocol.session.SessionEntry
+import kotlin.concurrent.Volatile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart

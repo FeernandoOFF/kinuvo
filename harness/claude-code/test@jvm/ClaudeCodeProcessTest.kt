@@ -8,13 +8,18 @@ import de.infix.testBalloon.framework.core.testScope
 import de.infix.testBalloon.framework.core.testSuite
 import kinuvo.testing.RealTime
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
@@ -122,6 +127,33 @@ val ClaudeCodeProcessTest by testSuite(testConfig = TestConfig.testScope(false))
             connection.close()
             withContext(Dispatchers.IO) { handle.onExit().get(10, TimeUnit.SECONDS) }
             assertTrue(!handle.isAlive)
+        }
+    }
+
+    test("a process whose start was overtaken by cancellation is killed, not dropped") {
+        val pidFile = File.createTempFile("kinuvo-leak", ".pid").apply { delete() }
+        lateinit var job: Job
+        val cancelling = object : AbstractMap<String, String>() {
+            override val entries: Set<Map.Entry<String, String>> get() { job.cancel(); return emptySet() }
+        }
+        job = CoroutineScope(Dispatchers.Default).launch(start = CoroutineStart.LAZY) {
+            processLauncher(Dispatchers.IO).start(listOf("sh", "-c", "echo $$ > '$pidFile'; sleep 600; :"), null, cancelling)
+        }
+        job.start()
+        withTimeout(DEADLINE_MILLIS) { job.join() }
+        assertTrue(job.isCancelled)
+        // A killed shell may never write its pid; a leaked one does within moments.
+        val pid = withTimeoutOrNull(2_000) {
+            var written = pidFile.takeIf { it.exists() }?.readText()?.trim().orEmpty()
+            while (written.isEmpty()) { delay(10); written = pidFile.takeIf { it.exists() }?.readText()?.trim().orEmpty() }
+            written.toLong()
+        }
+        val survivor = pid?.let { ProcessHandle.of(it).orElse(null) }
+        try {
+            if (survivor != null) withTimeout(DEADLINE_MILLIS) { while (survivor.isAlive) delay(10) }
+        } finally {
+            survivor?.destroyForcibly()
+            pidFile.delete()
         }
     }
 }

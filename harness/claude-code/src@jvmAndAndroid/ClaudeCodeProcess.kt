@@ -1,5 +1,6 @@
 package kinuvo.harness.claudecode
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -10,15 +11,22 @@ import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicReference
 
 fun interface ClaudeCodeLauncher {
     suspend fun start(command: List<String>, cwd: String?, environment: Map<String, String>): Process
 }
 
-/** Starts the argv as a local process, blocking on [io]. */
+/** Starts the argv as a local process, blocking on [io]; a caller cancelled meanwhile gets the started process killed, not dropped. */
 fun processLauncher(io: CoroutineDispatcher) = ClaudeCodeLauncher { command, cwd, environment ->
-    withContext(io) {
-        ProcessBuilder(command).directory(cwd?.let(::File)).apply { environment().putAll(environment) }.start()
+    val started = AtomicReference<Process?>()
+    try {
+        withContext(io) {
+            ProcessBuilder(command).directory(cwd?.let(::File)).apply { environment().putAll(environment) }.start().also(started::set)
+        }
+    } catch (e: CancellationException) {
+        started.get()?.let(::killTree)
+        throw e
     }
 }
 

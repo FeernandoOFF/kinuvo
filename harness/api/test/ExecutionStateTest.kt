@@ -37,6 +37,22 @@ val ExecutionStateTest by testSuite(testConfig = TestConfig.testScope(false)) {
         }
     }
 
+    test("delegated count includes only top-level starts through a delegated sink", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            val state = ExecutionState(SessionId("s"), generation = "g", sink = object : ExecutionSink {
+                override suspend fun publish(event: AgentEvent) {}
+                override suspend fun commit(entries: List<SessionEntry>) {}
+            })
+            val own = state.boundSink()
+            val endpoint = state.boundSink(delegated = true)
+            own.publish(AgentEvent.ToolCallStart(ToolCallId("own"), "Bash", "{}"))
+            endpoint.publish(AgentEvent.ToolCallStart(ToolCallId("script"), "script", "{}"))
+            endpoint.publish(AgentEvent.ToolCallStart(ToolCallId("nested"), "probe", "{}", rootToolCallId = ToolCallId("script")))
+            assertEquals(1, state.delegatedToolCount())
+            assertTrue(state.hasStartedTool())
+        }
+    }
+
     test("initial idle has no completion and same text is not identity", testConfig = TestConfig.testScope(true)) {
         with(testScope) {
             val events = mutableListOf<AgentEvent>()

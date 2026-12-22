@@ -34,11 +34,13 @@ import kinuvo.protocol.session.RunUsage
 import kinuvo.protocol.session.SessionEntry
 import kinuvo.protocol.session.SessionId
 import kinuvo.testing.RealTime
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -60,6 +62,7 @@ import kotlin.test.assertTrue
 private const val DEADLINE_MILLIS = 60_000L
 
 private val DenyAll = HarnessPolicy { _, _, _, _ -> HarnessVerdict.Deny("Not allowed") }
+private val AllowAll = HarnessPolicy { _, _, _, _ -> HarnessVerdict.Allow }
 
 private class SessionRig(
     previous: String? = null,
@@ -76,6 +79,7 @@ private class SessionRig(
     val environments = mutableListOf<Map<String, String>>()
     val decided = mutableListOf<HarnessToolCall>()
     private var referenced: String? = previous
+    @Volatile var hold: CompletableDeferred<Unit>? = null
 
     private val launcher = ClaudeCodeLauncher { command, cwd, environment ->
         launches += command
@@ -94,7 +98,9 @@ private class SessionRig(
     }
     val binding = SessionBinding.of(
         SessionId("s"), sink,
-        HarnessSink { event -> synchronized(timeline) { timeline += event::class.simpleName.orEmpty() }; events.update { it + event } },
+        HarnessSink { event ->
+            if (event is HarnessEvent.Output && event.event is AgentEvent.ToolCallStart) hold?.await()
+            synchronized(timeline) { timeline += event::class.simpleName.orEmpty() }; events.update { it + event } },
         { _, _ -> }, scope, initial = ExecutionSnapshot(SessionId("s"), externalSessionId = previous),
         changed = { snapshot -> if (snapshot.externalSessionId != referenced) { referenced = snapshot.externalSessionId; synchronized(timeline) { timeline += "reference:$referenced" } } },
     )
@@ -179,7 +185,7 @@ val ClaudeCodeMcpSessionTest by testSuite(testConfig = TestConfig.testScope(fals
 
     test("a Kinuvo MCP call reaches the endpoint with its credential and needs neither a policy decision nor an approval") {
         val rig = SessionRig(policy = DenyAll)
-        McpEndpointStub(record = { rig.binding.state.boundSink().publish(AgentEvent.ToolCallStart(ToolCallId("e1"), "probe", "{}")) }).use { stub ->
+        McpEndpointStub(record = { rig.binding.state.boundSink(delegated = true).publish(AgentEvent.ToolCallStart(ToolCallId("e1"), "probe", "{}")) }).use { stub ->
             withSession(rig) { rig, session ->
                 rig.send(session, "call mcp__kinuvo__probe t1 {\"a\":1}", "r1", mcp = stub.descriptor)
                 rig.until("terminal") { rig.terminals().isNotEmpty() }
@@ -204,6 +210,50 @@ val ClaudeCodeMcpSessionTest by testSuite(testConfig = TestConfig.testScope(fals
                 assertEquals(listOf("harness_call_failed"), notices.map { it.code })
                 val order = rig.events.value.mapNotNull { event -> if (event is HarnessEvent.TurnTerminal) "terminal" else if (event is HarnessEvent.Commit && event.entries.any { it is SessionEntry.Notice }) "notice" else null }
                 assertEquals(listOf("notice", "terminal"), order)
+            }
+        }
+    }
+
+    val bashThenProbe = "call Bash t1 {\"command\":\"ls\"}\ncall mcp__kinuvo__probe t2 {}"
+    fun SessionRig.endpoint() = McpEndpointStub(record = { binding.state.boundSink(delegated = true).publish(AgentEvent.ToolCallStart(ToolCallId("e1"), "probe", "{}")) })
+
+    test("a failed Kinuvo call is reported next to a native tool call in the same turn") {
+        McpEndpointStub(status = 401).use { stub ->
+            withSession(SessionRig(policy = AllowAll)) { rig, session ->
+                rig.send(session, bashThenProbe, "r1", mcp = stub.descriptor)
+                rig.until("terminal") { rig.terminals().isNotEmpty() }
+                assertEquals(listOf("executed:Bash:t1"), rig.executed())
+                assertEquals(listOf("harness_call_failed"), rig.commits().filterIsInstance<SessionEntry.Notice>().map { it.code })
+            }
+        }
+    }
+
+    test("a delivered Kinuvo call next to a native tool call is not reported") {
+        val rig = SessionRig(policy = AllowAll)
+        rig.endpoint().use { stub ->
+            withSession(rig) { rig, session ->
+                rig.send(session, bashThenProbe, "r1", mcp = stub.descriptor)
+                rig.until("terminal") { rig.terminals().isNotEmpty() }
+                assertEquals(listOf("executed:Bash:t1"), rig.executed())
+                assertTrue(rig.commits().none { it is SessionEntry.Notice })
+            }
+        }
+    }
+
+    test("a native tool start still queued when the turn ends does not report a delivered Kinuvo call") {
+        val rig = SessionRig(policy = AllowAll)
+        rig.endpoint().use { stub ->
+            withSession(rig) { rig, session ->
+                val hold = CompletableDeferred<Unit>().also { rig.hold = it }
+                coroutineScope {
+                    val sent = async { rig.send(session, bashThenProbe, "r1", mcp = stub.descriptor) }
+                    rig.journalHas("executed:Bash:t1")
+                    rig.journalHas("mcp:t2:ok")
+                    hold.complete(Unit)
+                    sent.await()
+                }
+                rig.until("terminal") { rig.terminals().isNotEmpty() }
+                assertTrue(rig.commits().none { it is SessionEntry.Notice })
             }
         }
     }
