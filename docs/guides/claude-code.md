@@ -7,6 +7,6 @@ Add **Claude Code** under Settings › Harnesses to run an Agent on the `claude`
 
 Sign in with Claude Code itself on that computer. Kinuvo never sees your Claude account.
 
-Kinuvo decides every tool call Claude Code makes, using the Session's Risk tolerance and your Trust rules. When they say to ask, you answer from any Device. Claude Code's own settings, hooks, plugins and Skills are not used, and Kinuvo's tools are offered to it as one MCP server.
+Kinuvo decides every tool call Claude Code makes, using the Session's Risk tolerance and your Trust rules. When they say to ask, you answer from any Device. Claude Code's own settings, hooks, plugins and Skills are not used. Claude Code can use Kinuvo's tools too.
 
 Each Agent has a working folder where Claude Code reads and edits files. Claude Code is only available on desktop and CLI Servers, not on a phone.
