@@ -1,10 +1,17 @@
 package kinuvo.harness.codex
 
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import java.io.File
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread as startThread
 import kotlin.system.exitProcess
 
 /** A scripted stand-in for `codex app-server`, launched as a real process by the tests; argument 0 picks the script. */
@@ -65,21 +72,84 @@ private fun journal(line: String) {
     System.getenv("FAKE_JOURNAL")?.let { File(it).appendText(line + "\n") }
 }
 
+private fun webJournal(line: String) {
+    System.getenv("FAKE_JOURNAL")?.let { File("$it.web").appendText(line + "\n") }
+}
+
 private fun journalLines(): List<String> = System.getenv("FAKE_JOURNAL")?.let(::File)?.takeIf { it.exists() }?.readLines().orEmpty()
 
-private const val THREAD_FIELDS = """"model":"gpt-fake","modelProvider":"openai","approvalPolicy":"untrusted","approvalsReviewer":"user","sandbox":{"type":"readOnly"},"instructionSources":[]"""
+private const val THREAD_FIELDS = """"model":"gpt-fake","modelProvider":"openai","approvalPolicy":"untrusted","approvalsReviewer":"user","sandbox":{"type":"dangerFullAccess"},"instructionSources":[]"""
 
 private fun item(thread: String, turn: String, event: String, body: String) = """{"method":"item/$event","params":{"threadId":"$thread","turnId":"$turn","item":$body}}"""
 
 private fun turnCompleted(thread: String, turn: String, status: String, error: String? = null) =
     """{"method":"turn/completed","params":{"threadId":"$thread","turn":{"id":"$turn","status":"$status"${error?.let { ""","error":{"message":"$it"}""" }.orEmpty()}}}}"""
 
+private class HookOutcome(val allowed: Boolean, val detail: String, val updated: String? = null)
+
+private fun codexHome() = File(System.getenv("CODEX_HOME"))
+
+private fun configText() = File(codexHome(), "config.toml").takeIf { it.exists() }?.readText().orEmpty()
+
+private fun tomlString(raw: String) = Json.parseToJsonElement(raw.trim()).jsonPrimitive.content
+
+private fun hookCommand(): String? = configText().lines().firstOrNull { it.startsWith("command = ") }?.let { tomlString(it.removePrefix("command = ")) }
+
+private fun hookHash(command: String) = "sha256:" + command.hashCode().toUInt().toString(16)
+
+private fun hookKey() = File(codexHome(), "config.toml").path + ":pre_tool_use:0:0"
+
+/** The trust Codex would read from the private home: trusted when the state names this hook's current hash, modified when it names another. */
+private fun trustStatus(command: String): String {
+    val lines = configText().lines()
+    val state = lines.indexOfFirst { it.startsWith("[hooks.state.") }
+    if (state < 0) return "untrusted"
+    val hash = lines.drop(state).firstOrNull { it.startsWith("trusted_hash = ") }?.let { tomlString(it.removePrefix("trusted_hash = ")) }
+    return if (hash == hookHash(command)) "trusted" else "modified"
+}
+
+private fun hooksList(cwd: String): String {
+    val command = hookCommand()
+    val ours = command?.takeIf { System.getenv("FAKE_NO_HOOK") == null }?.let {
+        """{"key":${JsonPrimitive(hookKey())},"eventName":"preToolUse","handlerType":"command","command":${JsonPrimitive(it)},"async":false,"matcher":"*","timeoutSec":${System.getenv("FAKE_HOOK_LISTED_TIMEOUT") ?: "600"},"source":"user","sourcePath":${JsonPrimitive(File(codexHome(), "config.toml").path)},"enabled":${System.getenv("FAKE_HOOK_DISABLED") == null},"isManaged":false,"currentHash":"${hookHash(it)}","trustStatus":"${trustStatus(it)}"}"""
+    }
+    val hooks = listOfNotNull(ours) + (System.getenv("FAKE_HOOKS_EXTRA")?.let { (Json.parseToJsonElement(it) as JsonArray).map(Any::toString) }.orEmpty())
+    return """{"data":[{"cwd":${JsonPrimitive(cwd)},"hooks":[${hooks.joinToString(",")}],"warnings":[],"errors":[]}]}"""
+}
+
+/** Runs the configured hook command as Codex would: stdin payload, exit 0 with a decision, 2 to block, anything else failed, which the generated config blocks. */
+private fun runHook(payload: String, onStarted: (Process) -> Unit): HookOutcome {
+    val command = hookCommand() ?: return HookOutcome(true, "no hook")
+    val process = ProcessBuilder("/bin/sh", "-c", command).start()
+    onStarted(process)
+    process.outputStream.use { it.write(payload.toByteArray()) }
+    val out = StringBuilder()
+    val err = StringBuilder()
+    val readers = listOf(startThread { out.append(process.inputStream.readBytes().decodeToString()) }, startThread { err.append(process.errorStream.readBytes().decodeToString()) })
+    val timeout = System.getenv("FAKE_HOOK_TIMEOUT_MS")?.toLong() ?: 30_000
+    if (!process.waitFor(timeout, TimeUnit.MILLISECONDS)) {
+        process.destroyForcibly().waitFor()
+        readers.forEach { it.join() }
+        return HookOutcome(false, "hook timed out")
+    }
+    readers.forEach { it.join() }
+    return when (process.exitValue()) {
+        0 -> {
+            if (out.isBlank()) return HookOutcome(true, "continue")
+            val output = (Json.parseToJsonElement(out.toString()) as JsonObject)["hookSpecificOutput"]!!.jsonObject
+            if (output["permissionDecision"]!!.jsonPrimitive.content == "allow") HookOutcome(true, "allow", output["updatedInput"]?.toString()) else HookOutcome(false, output["permissionDecisionReason"]?.jsonPrimitive?.contentOrNull.orEmpty())
+        }
+        2 -> HookOutcome(false, err.toString().trim())
+        else -> HookOutcome(false, "hook failed")
+    }
+}
+
 /**
  * A multi-turn `codex app-server` stand-in: initialize, account/read, thread/start or thread/resume, turn/start and turn/interrupt, journaled to
  * FAKE_JOURNAL. The prompt picks the turn: hello, command, patch, slow, stubborn, crash, silent, refuse, tool, replay, fail.
  */
 private fun session(input: java.io.BufferedReader) {
-    fun emit(line: String) {
+    fun emit(line: String) = synchronized(System.out) {
         System.out.println(line)
         System.out.flush()
     }
@@ -87,12 +157,59 @@ private fun session(input: java.io.BufferedReader) {
     var thread = ""
     var turn = ""
     var waiting: String? = null
+    var interrupted = false
+    var activeHook: Process? = null
+    var tools = 0
+    var hooks = 0
+    var finishAfter: (() -> String)? = null
     val signedIn = System.getenv("FAKE_SIGNED_OUT") == null
     val version = System.getenv("FAKE_VERSION") ?: "0.178.0"
 
     fun finish(status: String, error: String? = null) {
         emit(turnCompleted(thread, turn, status, error))
         waiting = null
+    }
+
+    fun toolItem(id: String, name: String, input: JsonObject, status: String): String =
+        if (name == "Bash") """{"type":"commandExecution","id":"$id","command":${JsonPrimitive(input["command"]!!.jsonPrimitive.content)},"cwd":"/work","status":"$status"}"""
+        else """{"type":"fileChange","id":"$id","status":"$status","changes":[{"path":"a.txt","diff":"+x","kind":{"type":"add"}}]}"""
+
+    fun tool(name: String, input: JsonObject) {
+        val id = "exec-$turn-${++tools}"
+        val forged = System.getenv("FAKE_HOOK_SESSION")
+        startThread {
+            var outcome: HookOutcome? = null
+            repeat(if (System.getenv("FAKE_HOOK_REPLAY") != null) 2 else 1) {
+                val payload = buildJsonObject {
+                    put("session_id", forged ?: thread); put("turn_id", turn); put("transcript_path", "/nonexistent/rollout.jsonl"); put("cwd", "/work")
+                    put("hook_event_name", "PreToolUse"); put("model", "gpt-fake"); put("permission_mode", "default")
+                    put("tool_name", name); put("tool_input", input); put("tool_use_id", id)
+                }.toString()
+                outcome = runHook(payload) { activeHook = it }
+                journal("hook ${if (outcome!!.allowed) "allow" else "block"} $name ${outcome!!.detail}")
+                outcome!!.updated?.let { journal("updated $it") }
+            }
+            activeHook = null
+            if (interrupted) return@startThread
+            if (!outcome!!.allowed) {
+                emit(item(thread, turn, "started", """{"type":"agentMessage","id":"m$id","text":""}"""))
+                emit(item(thread, turn, "completed", """{"type":"agentMessage","id":"m$id","text":"Blocked"}"""))
+                return@startThread finish("completed")
+            }
+            emit(item(thread, turn, "started", toolItem(id, name, input, "inProgress")))
+            if (System.getenv("FAKE_NO_APPROVAL") != null) {
+                emit(item(thread, turn, "completed", toolItem(id, name, input, "completed")))
+                return@startThread finish("completed")
+            }
+            finishAfter = { toolItem(id, name, input, "STATUS") }
+            val shown = System.getenv("FAKE_APPROVAL_COMMAND") ?: "/bin/zsh -c '${input["command"]!!.jsonPrimitive.content}'"
+            if (name == "Bash") {
+                emit("""{"id":"ap-1","method":"item/commandExecution/requestApproval","params":{"kind":"command","threadId":"$thread","turnId":"$turn","itemId":"$id","command":${JsonPrimitive(shown)},"cwd":"/work","availableDecisions":${System.getenv("FAKE_DECISIONS") ?: """["accept","decline","cancel"]"""}}}""")
+            } else {
+                emit("""{"id":"ap-2","method":"item/fileChange/requestApproval","params":{"threadId":"$thread","turnId":"$turn","itemId":"$id","reason":"write"}}""")
+            }
+            waiting = name
+        }
     }
 
     fun script(prompt: String, request: JsonObject) {
@@ -114,16 +231,13 @@ private fun session(input: java.io.BufferedReader) {
                 emit("""{"method":"thread/tokenUsage/updated","params":{"threadId":"$thread","turnId":"$turn","tokenUsage":{"last":{"inputTokens":10,"outputTokens":4},"total":{"inputTokens":10,"outputTokens":4}}}}""")
                 finish("completed")
             }
-            "command" in prompt -> {
-                emit(item(thread, turn, "started", """{"type":"commandExecution","id":"c1","command":"ls","cwd":"/work","status":"inProgress"}"""))
-                emit("""{"id":"ap-1","method":"item/commandExecution/requestApproval","params":{"kind":"command","threadId":"$thread","turnId":"$turn","itemId":"c1","command":"ls","cwd":"/work","availableDecisions":${System.getenv("FAKE_DECISIONS") ?: """["accept","decline","cancel"]"""}}}""")
-                waiting = "command"
+            "command" in prompt -> tool("Bash", buildJsonObject { put("command", System.getenv("FAKE_COMMAND") ?: "ls") })
+            "patch" in prompt -> tool("apply_patch", buildJsonObject { put("command", System.getenv("FAKE_PATCH") ?: "*** Begin Patch\n*** Add File: a.txt\n+x\n*** End Patch") })
+            "ghost" in prompt -> {
+                emit("""{"id":"ap-9","method":"item/commandExecution/requestApproval","params":{"kind":"command","threadId":"$thread","turnId":"$turn","itemId":"ghost","command":"ls","cwd":"/work"}}""")
+                waiting = "ghost"
             }
-            "patch" in prompt -> {
-                emit(item(thread, turn, "started", """{"type":"fileChange","id":"f1","status":"inProgress","changes":[{"path":"a.txt","diff":"+x","kind":{"type":"add"}}]}"""))
-                emit("""{"id":"ap-2","method":"item/fileChange/requestApproval","params":{"threadId":"$thread","turnId":"$turn","itemId":"f1","reason":"write"}}""")
-                waiting = "patch"
-            }
+            "webtool" in prompt -> emit(item(thread, turn, "started", """{"type":"webSearch","id":"w1","query":"x"}""")).also { finish("completed") }
             "tool" in prompt -> emit(item(thread, turn, "started", """{"type":"mcpToolCall","id":"x1","server":"other","tool":"t","status":"inProgress"}"""))
             "replay" in prompt -> {
                 val done = item(thread, turn, "completed", """{"type":"agentMessage","id":"m1","text":"Once"}""")
@@ -148,11 +262,15 @@ private fun session(input: java.io.BufferedReader) {
         val method = (frame["method"] as? kotlinx.serialization.json.JsonPrimitive)?.content
         if (method == null) {
             val decision = ((frame["result"] as? JsonObject)?.get("decision") as? kotlinx.serialization.json.JsonPrimitive)?.content
-            if (waiting == "command" || waiting == "patch") {
+            val pending = waiting
+            if (pending != null && pending != "slow" && pending != "stubborn") {
                 journal("decision:$decision")
-                val tool = if (waiting == "command") """{"type":"commandExecution","id":"c1","command":"ls","cwd":"/work","status":"declined"}""" else """{"type":"fileChange","id":"f1","status":"declined","changes":[{"path":"a.txt","diff":"+x","kind":{"type":"add"}}]}"""
-                emit(item(thread, turn, "completed", tool))
-                emit(item(thread, turn, "completed", """{"type":"agentMessage","id":"m2","text":"Not allowed"}"""))
+                waiting = null
+                if (pending != "ghost") {
+                    val status = if (decision == "accept") "completed" else "declined"
+                    emit(item(thread, turn, "completed", finishAfter!!().replace("STATUS", status)))
+                    emit(item(thread, turn, "completed", """{"type":"agentMessage","id":"m2","text":"Done"}"""))
+                }
                 finish("completed")
             }
             continue
@@ -164,6 +282,7 @@ private fun session(input: java.io.BufferedReader) {
             }
             "account/read" -> answer(frame, if (signedIn) """{"requiresOpenaiAuth":true,"account":{"type":"chatgpt"}}""" else """{"requiresOpenaiAuth":true,"account":null}""")
             "thread/start" -> {
+                webJournal("${(((frame["params"] as JsonObject)["config"] as? JsonObject)?.get("web_search"))?.jsonPrimitive?.content}")
                 thread = "thread-${journalLines().count { it == "start" } + 1}"
                 journal("start")
                 answer(frame, """{"thread":{"id":"$thread"},$THREAD_FIELDS}""")
@@ -171,21 +290,30 @@ private fun session(input: java.io.BufferedReader) {
             "thread/resume" -> {
                 thread = (frame["params"] as JsonObject)["threadId"].toString().trim('"')
                 journal("resume $thread")
+                webJournal("${(((frame["params"] as JsonObject)["config"] as? JsonObject)?.get("web_search"))?.jsonPrimitive?.content}")
+                if (System.getenv("FAKE_HANG") == "resume") continue
                 if (!journalLines().contains("start") ) emit("""{"id":${frame["id"]},"error":{"code":-32000,"message":"no rollout found"}}""") else answer(frame, """{"thread":{"id":"$thread"},$THREAD_FIELDS}""")
             }
             "turn/start" -> {
                 turn = "turn-${journalLines().count { it.startsWith("prompt ") } + 1}"
+                interrupted = false
                 val prompt = ((frame["params"] as JsonObject)["input"] as JsonArray).first().let { (it as JsonObject)["text"].toString().trim('"') }
                 journal("prompt $prompt")
                 script(prompt, frame)
             }
             "turn/interrupt" -> {
                 journal("interrupt")
+                interrupted = true
                 answer(frame)
-                if (waiting == "slow") {
+                activeHook?.destroyForcibly()
+                if (waiting == "slow" || activeHook != null) {
                     finish("interrupted")
                 }
             }
+            "config/read" -> answer(frame, """{"config":${System.getenv("FAKE_CONFIG") ?: "{}"},"origins":{},"layers":${System.getenv("FAKE_LAYERS") ?: "[]"}}""")
+            "configRequirements/read" -> answer(frame, """{"requirements":${System.getenv("FAKE_REQUIREMENTS") ?: "null"}}""")
+            "hooks/list" -> answer(frame, hooksList(((frame["params"] as JsonObject)["cwds"] as JsonArray).first().jsonPrimitive.content))
+            "mcpServerStatus/list" -> answer(frame, """{"data":${System.getenv("FAKE_MCP") ?: "[]"}}""")
             else -> emit("""{"id":${frame["id"]},"error":{"code":-32601,"message":"Method not found"}}""")
         }
     }

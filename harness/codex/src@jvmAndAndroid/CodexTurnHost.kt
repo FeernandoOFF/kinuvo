@@ -1,0 +1,54 @@
+package kinuvo.harness.codex
+
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.withContext
+import java.io.File
+
+/** The helper's argv: this JVM running [CodexHookHelper] on the Server's own classpath, with flags that favour start-up time. */
+fun defaultHelperCommand(): List<String> = listOf(
+    File(System.getProperty("java.home"), "bin/java").path, "-Xshare:auto", "-XX:TieredStopAtLevel=1", "-XX:+UseSerialGC",
+    "-cp", System.getProperty("java.class.path"), CodexHookHelper::class.java.name,
+)
+
+private fun shellQuote(value: String) = "'" + value.replace("'", "'\\''") + "'"
+
+/**
+ * One Session's private Codex home as each turn's process sees it: the generated profile, the endpoint file the hook helper reads, and the
+ * owner's linked sign-in. A turn's [start] rewrites the profile without trust; [trust] rewrites it with the hook key and hash Codex reported.
+ */
+internal class CodexTurnHost(
+    private val home: File,
+    private val ownerAuth: File,
+    private val helper: List<String>,
+    private val io: CoroutineDispatcher,
+    private val argv: List<String>,
+    private val cwd: String,
+    private val launcher: CodexLauncher,
+) {
+    val configFile = File(home, "config.toml")
+    private val endpointFile = File(home, "hook-endpoint")
+    private val hookCommand = (helper + endpointFile.path).joinToString(" ", transform = ::shellQuote)
+    private var profile: CodexProfile? = null
+
+    fun expectation(webSearch: Boolean) = CodexExpectation(
+        CodexProfile(hookCommand, webSearch), configFile.path, canonical = { path -> runCatching { File(path).canonicalPath }.getOrDefault(path) },
+    )
+
+    suspend fun start(scope: CoroutineScope, expectation: CodexExpectation, endpoint: CodexHookEndpoint): CodexProcess {
+        withContext(io) {
+            prepareCodexHome(home, ownerAuth, expectation.profile.toToml())
+            endpoint.write(endpointFile)
+        }
+        profile = expectation.profile
+        return CodexProcess.start(argv, scope, io, cwd, mapOf("CODEX_HOME" to home.path), launcher)
+    }
+
+    /** Enrolls exactly the [key] and [hash] Codex reported for the generated hook; nothing else is ever trusted. */
+    suspend fun trust(key: String, hash: String): CodexProfile {
+        val enrolled = checkNotNull(profile).copy(trusted = key to hash)
+        withContext(io) { configFile.writeText(enrolled.toToml()) }
+        profile = enrolled
+        return enrolled
+    }
+}

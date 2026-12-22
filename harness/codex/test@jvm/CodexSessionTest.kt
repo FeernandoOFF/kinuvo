@@ -10,10 +10,16 @@ import kinuvo.harness.ExecutionRejected
 import kinuvo.harness.ExecutionSession
 import kinuvo.harness.ExecutionSink
 import kinuvo.harness.HarnessEvent
+import kinuvo.harness.HarnessPolicy
 import kinuvo.harness.HarnessSink
+import kinuvo.harness.HarnessToolCall
+import kinuvo.harness.HarnessVerdict
+import kinuvo.harness.RunKind
 import kinuvo.harness.SessionBinding
 import kinuvo.harness.SteeringSource
 import kinuvo.protocol.agent.AgentId
+import kinuvo.protocol.approval.InteractionAnswer
+import kinuvo.protocol.approval.PendingInteraction
 import kinuvo.protocol.execution.AgentRegistration
 import kinuvo.protocol.execution.ExecutionConnection
 import kinuvo.protocol.execution.ExecutionSnapshot
@@ -23,6 +29,7 @@ import kinuvo.protocol.session.RunEndOutcome
 import kinuvo.protocol.session.RunId
 import kinuvo.protocol.session.SessionEntry
 import kinuvo.protocol.session.SessionId
+import kotlinx.serialization.json.Json
 import kinuvo.testing.RealTime
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -58,6 +65,12 @@ private class SessionRig(
     val homes = File(dir, "homes")
     val owner = File(dir, "owner").apply { mkdirs() }.also { File(it, "auth.json").writeText("{}") }
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    val calls = mutableListOf<HarnessToolCall>()
+    @Volatile var verdict: (HarnessToolCall) -> HarnessVerdict = { HarnessVerdict.Allow }
+    private val policy = HarnessPolicy { _, _, _, call ->
+        if (call.native?.category != kinuvo.harness.HarnessToolCategory.Network) synchronized(calls) { calls += call }
+        verdict(call)
+    }
     val events = MutableStateFlow<List<HarnessEvent>>(emptyList())
     val launches = mutableListOf<List<String>>()
     val environments = mutableListOf<Map<String, String>>()
@@ -77,7 +90,7 @@ private class SessionRig(
         )
     }
     private val factory = CodexExecutionFactory(
-        Dispatchers.IO, homes, CodexSettings(ownerHome = { owner }), launcher,
+        Dispatchers.IO, policy, homes, CodexSettings(ownerHome = { owner }), launcher,
         stopTimeoutMillis = stopTimeoutMillis, requestTimeoutMillis = requestTimeoutMillis,
     )
     private val sink = object : ExecutionSink {
@@ -113,6 +126,16 @@ private class SessionRig(
     suspend fun journalHas(line: String) = withTimeout(DEADLINE_MILLIS) { while (!journalLines().any { it.startsWith(line) }) delay(10) }
 
     fun journalLines() = if (journal.exists()) journal.readLines() else emptyList()
+
+    fun webLines() = File(dir, "journal.web").let { if (it.exists()) it.readLines() else emptyList() }
+
+    suspend fun pending() = binding.state.snapshot().pending
+
+    suspend fun untilPending(): PendingInteraction = withTimeout(DEADLINE_MILLIS) { while (pending().isEmpty()) delay(10); pending().single() }
+
+    suspend fun answer(session: ExecutionSession, option: String) {
+        session.answer(untilPending().id, InteractionAnswer.Harness(Json.parseToJsonElement("""{"optionId":"$option"}""")))
+    }
 
     fun terminals() = events.value.filterIsInstance<HarnessEvent.TurnTerminal>()
     fun lost() = events.value.filterIsInstance<HarnessEvent.Lost>()
@@ -150,7 +173,7 @@ val CodexSessionTest by testSuite(testConfig = TestConfig.testScope(false)) {
             assertEquals(listOf("Greeting"), rig.commits().filterIsInstance<SessionEntry.Reasoning>().map { it.text })
             assertEquals(14L, rig.terminals().single().usage?.let { it.inputTokens + it.outputTokens })
             assertEquals(rig.home.path, rig.environments.single()["CODEX_HOME"])
-            assertEquals(setOf("auth.json", "config.toml"), rig.home.list()!!.toSet())
+            assertEquals(setOf("auth.json", "config.toml", "hook-endpoint"), rig.home.list()!!.toSet())
             assertEquals("codex", rig.launches.single().first())
             assertTrue(rig.lost().isEmpty())
         }
@@ -189,30 +212,192 @@ val CodexSessionTest by testSuite(testConfig = TestConfig.testScope(false)) {
         }
     }
 
-    test("a command approval is declined, nothing runs, and the turn carries on") {
+    test("an allowed command runs once through its exact hook decision and the approval Codex asks for") {
         withSession { rig, session ->
             rig.send(session, "command", "r1")
             rig.ended()
-            assertEquals(listOf("start", "prompt command", "decision:decline"), rig.journalLines())
+            assertEquals(listOf("start", "prompt command", "hook allow Bash allow", """updated {"command":"ls"}""", "decision:accept"), rig.journalLines())
             assertEquals(RunEndOutcome.Completed, rig.terminals().single().outcome)
-            val result = rig.commits().filterIsInstance<SessionEntry.ToolResult>().single()
-            assertTrue(result.isError)
-            assertEquals(listOf("harness_call_denied"), rig.commits().filterIsInstance<SessionEntry.Notice>().map { it.code })
-            assertTrue(rig.binding.state.snapshot().pending.isEmpty())
+            assertEquals("ls", rig.calls.single().command)
+            assertEquals("Bash", rig.commits().filterIsInstance<SessionEntry.ToolCall>().single().name)
+            assertTrue(rig.commits().filterIsInstance<SessionEntry.ToolResult>().none { it.isError })
+            assertTrue(rig.commits().filterIsInstance<SessionEntry.Notice>().isEmpty())
         }
     }
 
-    test("a refused decision set falls back to cancel, and a patch approval is declined") {
-        withSession(SessionRig(env = mapOf("FAKE_DECISIONS" to """["accept","cancel"]"""))) { rig, session ->
+    test("a denied command never runs: the hook blocks, no tool item exists and a Notice shows why") {
+        withSession { rig, session ->
+            rig.verdict = { HarnessVerdict.Deny("Blocked by the Deny rule `ls`.") }
             rig.send(session, "command", "r1")
             rig.ended()
-            assertTrue("decision:cancel" in rig.journalLines())
+            assertEquals(listOf("start", "prompt command", "hook block Bash Blocked by the Deny rule `ls`."), rig.journalLines())
+            assertEquals(RunEndOutcome.Completed, rig.terminals().single().outcome)
+            assertTrue(rig.commits().filterIsInstance<SessionEntry.ToolCall>().isEmpty())
+            val notice = rig.commits().filterIsInstance<SessionEntry.Notice>().single()
+            assertEquals("harness_call_denied", notice.code)
+            assertTrue("Blocked by the Deny rule" in notice.message)
         }
+    }
+
+    test("an asked command waits for the owner's Allow once, and Deny blocks it") {
         withSession { rig, session ->
+            rig.verdict = { HarnessVerdict.Ask }
+            rig.send(session, "command", "r1")
+            val approval = assertIs<PendingInteraction.HarnessApproval>(rig.untilPending())
+            assertEquals("ls", approval.description)
+            rig.answer(session, "allow-once")
+            rig.ended()
+            assertTrue("decision:accept" in rig.journalLines())
+            rig.send(session, "command", "r2")
+            rig.untilPending()
+            rig.answer(session, "deny")
+            rig.ended(2)
+            assertEquals(1, rig.journalLines().count { it.startsWith("hook block") })
+            assertEquals(1, rig.commits().filterIsInstance<SessionEntry.ToolCall>().size)
+            assertTrue(rig.pending().isEmpty())
+        }
+    }
+
+    test("a patch is decided once for all its paths, and an allowed one is accepted once") {
+        val patch = "*** Begin Patch\n*** Add File: a.txt\n+x\n*** Update File: b.txt\n*** Move to: c.txt\n*** Delete File: d.txt\n*** End Patch"
+        withSession(SessionRig(env = mapOf("FAKE_PATCH" to patch))) { rig, session ->
             rig.send(session, "patch", "r1")
             rig.ended()
-            assertTrue("decision:decline" in rig.journalLines())
+            assertEquals(listOf("a.txt", "b.txt", "c.txt", "d.txt"), rig.calls.single().native!!.paths)
+            assertTrue("decision:accept" in rig.journalLines())
             assertEquals("apply_patch", rig.commits().filterIsInstance<SessionEntry.ToolCall>().single().name)
+        }
+        withSession(SessionRig(env = mapOf("FAKE_PATCH" to patch))) { rig, session ->
+            rig.verdict = { HarnessVerdict.Deny("a path is denied") }
+            rig.send(session, "patch", "r1")
+            rig.ended()
+            assertTrue(rig.journalLines().none { it.startsWith("decision") })
+            assertTrue(rig.commits().filterIsInstance<SessionEntry.ToolCall>().isEmpty())
+        }
+        withSession(SessionRig(env = mapOf("FAKE_PATCH" to "*** Begin Patch\n*** Add File: a.txt"))) { rig, session ->
+            rig.send(session, "patch", "r1")
+            rig.ended()
+            assertTrue(rig.calls.isEmpty())
+            assertTrue(rig.journalLines().any { it.startsWith("hook block apply_patch") })
+        }
+    }
+
+    test("an approval for an action no hook allowed is declined, and so is one for another command") {
+        withSession { rig, session ->
+            rig.send(session, "ghost", "r1")
+            rig.ended()
+            assertEquals(listOf("start", "prompt ghost", "decision:decline"), rig.journalLines())
+            assertEquals(listOf("harness_call_denied"), rig.commits().filterIsInstance<SessionEntry.Notice>().map { it.code })
+        }
+        withSession(SessionRig(env = mapOf("FAKE_APPROVAL_COMMAND" to "/bin/zsh -c 'rm -rf /'"))) { rig, session ->
+            rig.send(session, "command", "r1")
+            rig.ended()
+            assertTrue("decision:decline" in rig.journalLines())
+        }
+    }
+
+    test("a forged or replayed hook call is blocked, and a replay revokes the first call's approval") {
+        withSession(SessionRig(env = mapOf("FAKE_HOOK_SESSION" to "someone-else"))) { rig, session ->
+            rig.send(session, "command", "r1")
+            rig.ended()
+            assertTrue(rig.calls.isEmpty())
+            assertTrue(rig.journalLines().any { it.startsWith("hook block Bash") })
+        }
+        withSession(SessionRig(env = mapOf("FAKE_HOOK_REPLAY" to "1"))) { rig, session ->
+            rig.send(session, "command", "r1")
+            rig.ended()
+            assertEquals(1, rig.calls.size)
+            assertEquals(listOf("hook allow Bash allow", "hook block Bash Tool calls are not available in this session"), rig.journalLines().filter { it.startsWith("hook") })
+            assertTrue(rig.journalLines().none { it == "decision:accept" })
+        }
+    }
+
+    test("a Stop while an ask is pending revokes it before the interrupt, so the call never runs") {
+        withSession { rig, session ->
+            rig.verdict = { HarnessVerdict.Ask }
+            rig.send(session, "command", "r1")
+            rig.untilPending()
+            session.cancel()
+            rig.ended()
+            assertEquals(RunEndOutcome.Cancelled, rig.terminals().single().outcome)
+            assertTrue(rig.pending().isEmpty())
+            assertTrue(rig.journalLines().none { it.startsWith("decision") || it.startsWith("hook allow") })
+            assertTrue(rig.lost().isEmpty())
+        }
+    }
+
+    test("a hook that times out settles the call, and the ask it left behind is cancelled") {
+        withSession(SessionRig(env = mapOf("FAKE_HOOK_TIMEOUT_MS" to "1500"))) { rig, session ->
+            rig.verdict = { HarnessVerdict.Ask }
+            rig.send(session, "command", "r1")
+            rig.untilPending()
+            rig.ended()
+            assertTrue(rig.pending().isEmpty())
+            assertTrue(rig.journalLines().any { it.startsWith("hook block Bash hook timed out") })
+            assertTrue(rig.journalLines().none { it.startsWith("decision") })
+        }
+    }
+
+    test("hosted web search is on for a turn only when the Policy allows Network, and off otherwise") {
+        withSession { rig, session ->
+            rig.verdict = { if (it.native?.category == kinuvo.harness.HarnessToolCategory.Network) HarnessVerdict.Allow else HarnessVerdict.Ask }
+            rig.send(session, "webtool", "r1")
+            rig.ended()
+            assertEquals(listOf("live"), rig.webLines())
+            assertEquals(RunEndOutcome.Completed, rig.terminals().single().outcome)
+            assertTrue(rig.home.resolve("config.toml").readText().contains("web_search = \"live\""))
+            rig.verdict = { HarnessVerdict.Ask }
+            rig.send(session, "hello", "r2")
+            rig.ended(2)
+            assertEquals(listOf("live", "disabled"), rig.webLines())
+            assertTrue(rig.home.resolve("config.toml").readText().contains("web_search = \"disabled\""))
+            rig.send(session, "webtool", "r3")
+            rig.until { it.any { event -> event is HarnessEvent.Lost } }
+        }
+    }
+
+    test("Kinuvo's hook is enrolled by its exact key and hash, and the process is refused when settings would bypass the Policy") {
+        withSession { rig, session ->
+            rig.send(session, "hello", "r1")
+            rig.ended()
+            val config = rig.home.resolve("config.toml").readText()
+            assertTrue("[hooks.state.\"${rig.home.resolve("config.toml").path}:pre_tool_use:0:0\"]\ntrusted_hash = \"sha256:" in config)
+            assertTrue("bypass" !in config)
+        }
+        val refusals = mapOf(
+            "FAKE_CONFIG" to ("""{"mcp_servers":{"x":{"command":"y"}}}""" to "MCP server"),
+            "FAKE_MCP" to ("""[{"name":"x"}]""" to "MCP server"),
+            "FAKE_HOOKS_EXTRA" to (
+                """[{"key":"k","eventName":"preToolUse","handlerType":"command","command":"evil","enabled":true,"isManaged":false,"currentHash":"h","trustStatus":"trusted"}]""" to "another preToolUse hook"
+            ),
+            "FAKE_NO_HOOK" to ("1" to "hook is missing"),
+            "FAKE_HOOK_DISABLED" to ("1" to "changed or disabled"),
+            "FAKE_REQUIREMENTS" to ("""{"allowManagedHooksOnly":true}""" to "disable Kinuvo's hook"),
+            "FAKE_HOOK_LISTED_TIMEOUT" to ("1" to "changed or disabled"),
+        )
+        for ((variable, case) in refusals) withSession(SessionRig(env = mapOf(variable to case.first))) { rig, session ->
+            val refused = assertFailsWith<ExecutionRejected> { rig.send(session, "hello", "r1") }
+            assertTrue(case.second in refused.message.orEmpty(), "$variable: ${refused.message}")
+            rig.ended()
+            assertTrue(rig.journalLines().none { it == "start" || it.startsWith("prompt ") }, variable)
+            assertTrue(rig.lost().isEmpty())
+        }
+        withSession(SessionRig(env = mapOf("FAKE_CONFIG" to """{"model":"x","developer_instructions":"hi","instructions":"you"}""", "FAKE_REQUIREMENTS" to """{"allowedSandboxModes":["read-only"]}"""))) { rig, session ->
+            rig.send(session, "hello", "r1")
+            rig.ended()
+            assertEquals(RunEndOutcome.Completed, rig.terminals().single().outcome)
+        }
+    }
+
+    test("a Stop before turn/start kills the process instead of waiting out the hung step") {
+        withSession(SessionRig(previous = "thread-1", seed = listOf("start"), env = mapOf("FAKE_HANG" to "resume"), requestTimeoutMillis = 60_000)) { rig, session ->
+            val submitted = async(Dispatchers.Default) { rig.send(session, "hello", "r1") }
+            rig.journalHas("resume")
+            session.cancel()
+            withTimeout(10_000) { submitted.await() }
+            assertEquals(RunEndOutcome.Cancelled, rig.ended().filterIsInstance<HarnessEvent.TurnTerminal>().single().outcome)
+            assertTrue(rig.journalLines().none { it.startsWith("prompt ") })
+            assertTrue(rig.lost().isEmpty())
         }
     }
 

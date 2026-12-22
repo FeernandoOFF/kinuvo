@@ -1,17 +1,312 @@
 package kinuvo.harness.codex
 
+import kinuvo.harness.HarnessPolicy
+import kinuvo.harness.HarnessVerdict
+import kinuvo.harness.RunKind
+import kinuvo.harness.SessionBinding
+import kinuvo.harness.toHarnessJson
+import kinuvo.protocol.approval.InteractionAnswer
+import kinuvo.protocol.approval.InteractionId
+import kinuvo.protocol.approval.PendingInteraction
+import kinuvo.protocol.execution.AgentRegistration
+import kinuvo.protocol.execution.ExternalApprovalOption
+import kinuvo.protocol.session.RunId
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
-/** Until the Policy gate lands (ADR 0055 step 8), no tool is authorized: every approval Codex asks for is refused. */
-internal class CodexRequests(private val onDenied: suspend (itemId: String) -> Unit) : CodexRequestHandler {
+private const val DENIED = "Tool calls are not available in this session"
+private const val ALLOW_ONCE = "allow-once"
+private const val DENY = "deny"
+private const val MAX_USED_IDS = 10_000
+private const val MAX_REASON = 200
+
+/** The run whose tool calls are decided; compared by identity, so a call decided for an earlier run never applies to a later one. */
+internal class CodexRun(val runId: RunId, val kind: RunKind) {
+    private val thread = CompletableDeferred<String>()
+    private val turn = CompletableDeferred<String>()
+
+    fun bindThread(id: String) { thread.complete(id) }
+    fun bindTurn(id: String) { turn.complete(id) }
+    fun revoke() {
+        thread.cancel()
+        turn.cancel()
+    }
+
+    suspend fun thread() = thread.await()
+    suspend fun turn() = turn.await()
+}
+
+/** A hook's answer in the helper's wire form: [body] is the hook's stdout when [allowed], else the reason the call is blocked. */
+internal class CodexHookResult(val allowed: Boolean, val body: String)
+
+/**
+ * Decides one Session's Codex tool calls. The synchronous `PreToolUse` hook is the authority (policy verdict Allow, Deny or Ask); an exec or file
+ * approval request from Codex is accepted once only for the exact action an allowed hook call recorded. Everything fails closed: an unknown,
+ * foreign, malformed or replayed call, a policy failure, a cancelled or timed-out ask, a stopped or ended run and a closed generation all deny.
+ */
+internal class CodexRequests(
+    private val registration: AgentRegistration,
+    private val binding: SessionBinding,
+    private val policy: HarnessPolicy,
+) : CodexRequestHandler {
+    private enum class Stage { Deciding, Allowed, Done }
+
+    private class Call(val id: String, val name: String, val input: JsonObject, val command: String?, val paths: List<String>, var stage: Stage = Stage.Deciding) {
+        val approvals = mutableSetOf<String>()
+    }
+
+    private val lock = Mutex()
+    private var active: CodexRun? = null
+    private var closed = false
+    private val calls = mutableMapOf<String, Call>()
+    private val used = mutableSetOf<String>()
+    private val asking = mutableSetOf<Job>()
+
+    /** Told of a refused call, to show the owner; set by the session that owns the lane. */
+    var notify: suspend (RunId, id: String, reason: String) -> Unit = { _, _, _ -> }
+
+    /** Told when the tool use ids ran out, so the generation is lost rather than denying every call. */
+    var onExhausted: () -> Unit = {}
+
+    suspend fun begin(run: CodexRun) {
+        val (jobs, before) = lock.withLock {
+            if (closed) return
+            (revoke() to active).also { active = run }
+        }
+        before?.revoke()
+        jobs.forEach { it.cancel() }
+    }
+
+    /** Revokes the run's calls and cancels its asks. */
+    suspend fun end(runId: RunId) {
+        val (jobs, run) = lock.withLock { if (active?.runId == runId) revoke() to active.also { active = null } else emptyList<Job>() to null }
+        run?.revoke()
+        jobs.forEach { it.cancel() }
+    }
+
+    suspend fun cancel() {
+        val (jobs, run) = lock.withLock { revoke() to active.also { active = null } }
+        run?.revoke()
+        jobs.forEach { it.cancel() }
+    }
+
+    suspend fun close() {
+        val (jobs, run) = lock.withLock { closed = true; revoke() to active.also { active = null } }
+        run?.revoke()
+        jobs.forEach { it.cancel() }
+    }
+
+    /** Hosted web search has no per-call gate, so it runs only in a turn whose Policy allows Network without asking. */
+    suspend fun webSearchAllowed(kind: RunKind): Boolean = try {
+        policy.decide(registration, binding.state.sessionId, kind, webSearchCall()) == HarnessVerdict.Allow
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        false
+    }
+
+    suspend fun answer(id: InteractionId, answer: InteractionAnswer): Boolean = binding.broker.answer(id, answer.toHarnessJson())
+
+    private fun revoke(): List<Job> {
+        calls.values.forEach { it.stage = Stage.Done }
+        calls.clear()
+        return asking.toList().also { asking.clear() }
+    }
+
+    /** The hook's decision for [raw], the hook's stdin; never throws except to cancel. */
+    suspend fun hook(raw: String): CodexHookResult {
+        val input = try {
+            CodexJson.parseToJsonElement(raw) as? JsonObject
+        } catch (e: SerializationException) {
+            null
+        } ?: return block("The hook input is malformed")
+        val id = input.text("tool_use_id")
+        val name = input.text("tool_name")
+        val arguments = input["tool_input"] as? JsonObject
+        if (input.text("hook_event_name") != "PreToolUse" || id == null || name == null || arguments == null) return block("The hook input is malformed")
+        if (input["agent_id"].let { it != null && it != JsonNull }) return block(DENIED)
+        val run = lock.withLock { active?.takeIf { !closed } } ?: return block(DENIED)
+        val thread = input.text("session_id")
+        val turn = input.text("turn_id")
+        if (thread == null || turn == null) return block("The hook input is malformed")
+        val bound = try {
+            run.thread() == thread && run.turn() == turn
+        } catch (e: CancellationException) {
+            if (!currentCoroutineContext().isActive) throw e
+            false
+        }
+        if (!bound) return block(DENIED)
+        val call = try {
+            nativeCall(name, arguments)
+        } catch (e: CodexToolRefused) {
+            return refuse(run, id, e.message ?: DENIED, admit(run, id, name, arguments, null))
+        }
+        val record = admit(run, id, name, arguments, call)
+        if (record == null) return refuse(run, id, DENIED, null)
+        try {
+            return decide(run, record, call)
+        } catch (e: CancellationException) {
+            lock.withLock { record.stage = Stage.Done }
+            throw e
+        }
+    }
+
+    private suspend fun admit(run: CodexRun, id: String, name: String, arguments: JsonObject, call: CodexCall?): Call? = lock.withLock {
+        if (active !== run || closed) return@withLock null
+        if (used.size >= MAX_USED_IDS) {
+            onExhausted()
+            return@withLock null
+        }
+        if (!used.add(id)) {
+            calls.remove(id)?.stage = Stage.Done
+            return@withLock null
+        }
+        Call(id, name, arguments, call?.command, call?.paths.orEmpty()).also { calls[id] = it }
+    }
+
+    private suspend fun decide(run: CodexRun, record: Call, call: CodexCall): CodexHookResult {
+        val verdict = try {
+            policy.decide(registration, binding.state.sessionId, run.kind, call.call)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            HarnessVerdict.Deny("The policy could not decide")
+        }
+        val decided = lock.withLock { if (active === run && record.stage == Stage.Deciding) verdict else null }
+            ?: return refuse(run, record.id, DENIED, record)
+        return when (decided) {
+            HarnessVerdict.Allow -> allow(run, record)
+            HarnessVerdict.Ask -> if (ask(run, record, call)) allow(run, record) else refuse(run, record.id, "Not approved", record)
+            is HarnessVerdict.Deny -> refuse(run, record.id, decided.reason, record)
+        }
+    }
+
+    private suspend fun allow(run: CodexRun, record: Call): CodexHookResult {
+        val allowed = lock.withLock { (active === run && !closed && record.stage == Stage.Deciding).also { if (it) record.stage = Stage.Allowed } }
+        if (!allowed) return refuse(run, record.id, DENIED, record)
+        return CodexHookResult(true, buildJsonObject {
+            put("hookSpecificOutput", buildJsonObject {
+                put("hookEventName", "PreToolUse")
+                put("permissionDecision", "allow")
+                put("updatedInput", record.input)
+            })
+        }.toString())
+    }
+
+    private suspend fun ask(run: CodexRun, record: Call, call: CodexCall): Boolean {
+        val approval = PendingInteraction.HarnessApproval(
+            InteractionId(record.id), record.name, describe(call),
+            listOf(ExternalApprovalOption(ALLOW_ONCE, "Allow once", "allow_once"), ExternalApprovalOption(DENY, "Deny", "reject_once")),
+        )
+        val answer = coroutineScope {
+            val job = async(start = CoroutineStart.LAZY) { binding.broker.ask(approval, ::validate) }
+            val registered = lock.withLock { (active === run && record.stage == Stage.Deciding).also { if (it) asking += job } }
+            if (!registered) job.cancel() else job.start()
+            try {
+                job.await()
+            } catch (e: CancellationException) {
+                if (!currentCoroutineContext().isActive) throw e
+                null
+            } catch (e: IllegalStateException) {
+                null
+            } finally {
+                withContext(NonCancellable) { lock.withLock { asking -= job } }
+            }
+        }
+        return lock.withLock { answer.isAllowOnce() && !closed && active === run && record.stage == Stage.Deciding }
+    }
+
+    private suspend fun block(reason: String) = CodexHookResult(false, shown(reason, MAX_REASON))
+
+    /** A refusal the owner sees as a Notice; [record] null means the call was never recorded, which is also refused. */
+    private suspend fun refuse(run: CodexRun, id: String, reason: String, record: Call?): CodexHookResult {
+        val text = shown(reason, MAX_REASON)
+        val current = lock.withLock {
+            record?.stage = Stage.Done
+            active === run
+        }
+        if (current) notify(run.runId, id, text)
+        return CodexHookResult(false, text)
+    }
+
     override suspend fun commandApproval(request: CommandApprovalRequest): ApprovalDecision {
-        onDenied(request.itemId)
+        val matched = approved(request.threadId, request.turnId, request.itemId, request.approvalId.orEmpty()) { call ->
+            !call.isPatch() && request.kind in setOf(null, "command") && request.additionalPermissions.absent() && request.networkApprovalContext.absent() &&
+                (request.command == null || matches(call.command, request.command))
+        }
         val offered = request.availableDecisions?.mapNotNull { (it as? JsonPrimitive)?.takeIf { value -> value.isString }?.content }
+        if (matched && (offered == null || ApprovalDecision.Accept.wire in offered)) return ApprovalDecision.Accept
+        notifyUnmatched(request.itemId, "An unapproved command was refused")
         return if (offered == null || ApprovalDecision.Decline.wire in offered) ApprovalDecision.Decline else ApprovalDecision.Cancel
     }
 
     override suspend fun fileChangeApproval(request: FileChangeApprovalRequest): ApprovalDecision {
-        onDenied(request.itemId)
+        if (request.grantRoot == null && approved(request.threadId, request.turnId, request.itemId, "") { it.isPatch() }) return ApprovalDecision.Accept
+        notifyUnmatched(request.itemId, "An unapproved file change was refused")
         return ApprovalDecision.Decline
     }
+
+    private fun Call.isPatch() = name == PATCH_TOOL
+
+    private fun JsonElement?.absent() = this == null || this == JsonNull
+
+    private suspend fun approved(thread: String, turn: String, itemId: String, approval: String, matches: (Call) -> Boolean): Boolean {
+        val run = lock.withLock { active?.takeIf { !closed } } ?: return false
+        val bound = try {
+            run.thread() == thread && run.turn() == turn
+        } catch (e: CancellationException) {
+            if (!currentCoroutineContext().isActive) throw e
+            false
+        }
+        if (!bound) return false
+        return lock.withLock {
+            val call = calls[itemId]
+            active === run && call != null && call.stage == Stage.Allowed && matches(call) && call.approvals.add(approval)
+        }
+    }
+
+    private suspend fun notifyUnmatched(itemId: String, reason: String) {
+        val run = lock.withLock { active?.takeIf { !closed } } ?: return
+        notify(run.runId, itemId, reason)
+    }
+
+    private fun validate(answer: JsonElement) {
+        require(answer == JsonNull || (answer is JsonObject && answer.keys == setOf("optionId") && answer.text("optionId") in setOf(ALLOW_ONCE, DENY))) { "Unknown Approval option" }
+    }
+
+    private fun JsonElement?.isAllowOnce() = this is JsonObject && text("optionId") == ALLOW_ONCE
+
+    private fun JsonObject.text(key: String): String? = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() }
+}
+
+private val ShellWrapper = Regex("""^(?:\S*/)?(?:ba|z|da|)sh\s+-l?c\s+(.+)$""", RegexOption.DOT_MATCHES_ALL)
+
+/** Whether Codex's [shown] command is the recorded [command], either as written or inside the `sh -c '…'` wrapper Codex adds. */
+internal fun matches(command: String?, shown: String): Boolean {
+    if (command == null) return false
+    if (shown == command) return true
+    val argument = ShellWrapper.matchEntire(shown.trim())?.groupValues?.get(1)?.trim() ?: return false
+    val unquoted = when {
+        argument.length >= 2 && argument.first() == '\'' && argument.last() == '\'' -> argument.substring(1, argument.length - 1).replace("'\\''", "'")
+        argument.length >= 2 && argument.first() == '"' && argument.last() == '"' -> argument.substring(1, argument.length - 1).replace("\\\"", "\"").replace("\\\\", "\\")
+        else -> argument
+    }
+    return unquoted == command
 }

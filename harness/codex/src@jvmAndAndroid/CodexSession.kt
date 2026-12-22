@@ -4,6 +4,7 @@ import kinuvo.harness.ExecutionAcceptance
 import kinuvo.harness.ExecutionInput
 import kinuvo.harness.ExecutionRejected
 import kinuvo.harness.ExecutionSession
+import kinuvo.harness.HarnessEvent
 import kinuvo.harness.RunKind
 import kinuvo.harness.SessionBinding
 import kinuvo.harness.SteeringSource
@@ -13,6 +14,7 @@ import kinuvo.protocol.approval.InteractionId
 import kinuvo.protocol.execution.ExecutionCapabilities
 import kinuvo.protocol.surface.modelText
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -38,12 +40,12 @@ import kotlin.concurrent.Volatile
 internal val CodexClient = CodexClientInfo("kinuvo", "0")
 
 /**
- * Every approval is refused (see [CodexRequests]) and the read-only sandbox blocks writes. Under `untrusted` Codex may still run known-safe
- * commands such as reads without asking; whether it does is unverified until the live matrix (PR 5).
+ * The Policy is the gate, not Codex's sandbox: an allowed command may run unsandboxed, as with ACP. Under `untrusted` Codex still asks before
+ * running anything it does not know is safe, and [CodexRequests] accepts that only for the exact action its hook allowed.
  */
 private const val APPROVAL_POLICY = "untrusted"
-private const val SANDBOX = "read-only"
-private const val SANDBOX_TYPE = "readOnly"
+private const val SANDBOX = "danger-full-access"
+private const val SANDBOX_TYPE = "dangerFullAccess"
 private const val MAX_REASON_CHARS = 200
 
 /** A compatibility check of the process or thread Codex reported failed; the turn is refused. */
@@ -61,14 +63,17 @@ internal class CodexSession(
     private val model: String?,
     private val stopTimeoutMillis: Long,
     private val requestTimeoutMillis: Long,
-    private val startProcess: suspend (CoroutineScope) -> CodexProcess,
+    private val io: CoroutineDispatcher,
+    private val host: CodexTurnHost,
+    private val requests: CodexRequests,
 ) : ExecutionSession {
-    override val capabilities = ExecutionCapabilities(resume = true, cancel = true)
+    override val capabilities = ExecutionCapabilities(resume = true, cancel = true, approvals = true)
 
     private enum class Go { Send, Stopped, Lost }
 
-    private class Turn(val scope: CoroutineScope) {
+    private class Turn(val scope: CoroutineScope, val run: CodexRun) {
         @Volatile var process: CodexProcess? = null
+        @Volatile var endpoint: CodexHookEndpoint? = null
         @Volatile var connection: CodexConnection? = null
         @Volatile var threadId: String? = null
         @Volatile var closed = false
@@ -76,12 +81,13 @@ internal class CodexSession(
 
     private val reducer = CodexReducer(binding.state.generation).also { reducer -> previous?.let(reducer::thread) }
     private val lane = CodexLane(binding, onFailure = { e -> own.launch { lose("Event delivery failed: ${e.message}") } })
-    private val requests = CodexRequests(::denied)
     private val gate = Mutex()
     private val submits = Mutex()
     private var current: Turn? = null
 
     fun start() {
+        requests.notify = { run, id, reason -> gate.withLock { perform(reducer.denied(run, id, reason)) } }
+        requests.onExhausted = { own.launch { lose("Tool call ids were exhausted") } }
         lane.start(binding.scope)
     }
 
@@ -89,19 +95,21 @@ internal class CodexSession(
         val run = input.runId ?: throw ExecutionRejected("A run id is required")
         val text = prompt(input)
         return submits.withLock {
-            val turn = Turn(own + SupervisorJob(own.coroutineContext[Job]))
+            val turn = Turn(own + SupervisorJob(own.coroutineContext[Job]), CodexRun(run, input.kind))
             gate.withLock {
                 if (reducer.isLost) throw ExecutionRejected("The Codex connection was lost")
                 if (reducer.busy) throw ExecutionRejected("The harness is already running a turn")
                 current = turn
+                requests.begin(turn.run)
                 perform(reducer.reserve(run))
             }
             val threadId = try {
                 currentCoroutineContext().ensureActive()
                 prepare(turn, input.instructions)
             } catch (e: Throwable) {
-                withContext(NonCancellable) { release(turn); gate.withLock { perform(reducer.abandoned()) } }
+                val stopped = withContext(NonCancellable) { release(turn); gate.withLock { (reducer.stopping != null).also { perform(reducer.abandoned()) } } }
                 if (e is CancellationException) throw e
+                if (stopped) return@withLock ExecutionAcceptance()
                 throw ExecutionRejected(refusal(e), e)
             }
             val go = gate.withLock {
@@ -127,6 +135,7 @@ internal class CodexSession(
                     lose("Starting the turn failed: ${redactSecrets(e.message.orEmpty()).take(MAX_REASON_CHARS)}")
                     throw IllegalStateException("The turn may have reached Codex; its connection was lost", e)
                 }
+                turn.run.bindTurn(response.turn.id)
                 gate.withLock { perform(reducer.accepted(response.turn.id)) }
                 own.launch { collect(turn) }
             }
@@ -136,30 +145,55 @@ internal class CodexSession(
 
     /** Starts the turn's process and opens its thread, returning the thread id once it is stored as the Session's external id. */
     private suspend fun prepare(turn: Turn, instructions: String?): String {
-        val process = startProcess(turn.scope)
+        val webSearch = requests.webSearchAllowed(turn.run.kind)
+        gate.withLock { reducer.webSearch(webSearch) }
+        var expectation = host.expectation(webSearch)
+        val endpoint = CodexHookEndpoint.open(turn.scope, io, requests::hook)
+        turn.endpoint = endpoint
+        if (turn.closed) { endpoint.close(); throw CodexRefused("The Codex session was closed") }
+        val process = host.start(turn.scope, expectation, endpoint)
         turn.process = process
-        if (turn.closed) { process.close(); throw CancellationException("The Codex session was closed") }
+        if (turn.closed) { process.close(); throw CodexRefused("The Codex session was closed") }
         val connection = CodexConnection(process, requests, turn.scope, requestTimeoutMillis)
         turn.connection = connection
-        if (turn.closed) { connection.close(); throw CancellationException("The Codex session was closed") }
+        if (turn.closed) { connection.close(); throw CodexRefused("The Codex session was closed") }
         val version = connection.initialize(CodexClient).version
         if (version?.supported != true) throw CodexRefused("Codex ${version ?: "(unknown version)"} is not a supported version")
         if (connection.readAccount().needsSignIn) throw CodexRefused("Codex is not signed in")
+        expectation = preflight(connection, expectation, enroll = true)
+        val locked = lockedConfig(webSearch)
         val known = gate.withLock { reducer.threadId }
         val response = if (known == null) connection.startThread(ThreadStartParams(
             model = model, cwd = cwd, approvalPolicy = JsonPrimitive(APPROVAL_POLICY), approvalsReviewer = "user", sandbox = SANDBOX,
-            developerInstructions = instructions, config = LockedConfig, ephemeral = false, allowProviderModelFallback = false,
+            developerInstructions = instructions, config = locked, ephemeral = false, allowProviderModelFallback = false,
         )) else connection.resumeThread(ThreadResumeParams(
             threadId = known, model = model, cwd = cwd, approvalPolicy = JsonPrimitive(APPROVAL_POLICY), approvalsReviewer = "user", sandbox = SANDBOX,
-            developerInstructions = instructions, config = LockedConfig,
+            developerInstructions = instructions, config = locked,
         ))
         verify(response, known)
+        preflight(connection, expectation, enroll = false)
         if (known == null) {
             binding.state.reference(response.thread.id)
             gate.withLock { reducer.thread(response.thread.id) }
         }
         turn.threadId = response.thread.id
+        turn.run.bindThread(response.thread.id)
         return response.thread.id
+    }
+
+    /** Refuses the turn when this Codex's settings, hooks or MCP servers would let a tool run outside the Policy; [enroll] trusts Kinuvo's own hook once. */
+    private suspend fun preflight(connection: CodexConnection, expectation: CodexExpectation, enroll: Boolean): CodexExpectation {
+        settingsRefusal(connection.readConfig(cwd), connection.readConfigRequirements(), expectation)?.let { throw CodexRefused(it) }
+        mcpRefusal(connection.listMcpServers(), expectation)?.let { throw CodexRefused(it) }
+        val (check, refusal) = hookCheck(connection.listHooks(listOf(cwd)), cwd, expectation)
+        refusal?.let { throw CodexRefused(it) }
+        if (check !is HookCheck.NeedsTrust) return expectation
+        if (!enroll) throw CodexRefused("Kinuvo's hook is not trusted")
+        val enrolled = expectation.copy(profile = host.trust(check.key, check.hash))
+        val (confirmed, refused) = hookCheck(connection.listHooks(listOf(cwd)), cwd, enrolled)
+        refused?.let { throw CodexRefused(it) }
+        if (confirmed != HookCheck.Trusted) throw CodexRefused("Codex did not trust Kinuvo's hook")
+        return enrolled
     }
 
     private fun verify(response: ThreadResponse, expected: String?) {
@@ -178,11 +212,13 @@ internal class CodexSession(
     }
 
     override suspend fun cancel() {
-        val watched = gate.withLock {
+        val (watched, preparing) = gate.withLock {
             val first = reducer.stopping == null
+            requests.cancel()
             perform(reducer.stop())
-            reducer.stopping.takeIf { first }
+            reducer.stopping.takeIf { first } to current.takeIf { reducer.preparing }
         }
+        preparing?.let { turn -> own.launch(start = CoroutineStart.ATOMIC) { discard(turn) } }
         watched?.let { run ->
             own.launch {
                 delay(stopTimeoutMillis)
@@ -194,16 +230,17 @@ internal class CodexSession(
     override suspend fun close() {
         withContext(NonCancellable) {
             val turn = gate.withLock { reducer.close(); current }
+            requests.close()
             own.cancel()
             lane.close()
             try { turn?.let { discard(it) } } finally { runCatching { binding.broker.lost() } }
         }
     }
 
-    override suspend fun respond(requestId: InteractionId, answer: InteractionAnswer): Boolean = false
+    override suspend fun respond(requestId: InteractionId, answer: InteractionAnswer): Boolean = requests.answer(requestId, answer)
 
     override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {
-        error("Request is no longer pending")
+        check(respond(requestId, answer)) { "Request is no longer pending" }
     }
 
     private fun prompt(input: ExecutionInput): String {
@@ -215,12 +252,11 @@ internal class CodexSession(
         return text
     }
 
-    private suspend fun denied(itemId: String) = gate.withLock { perform(reducer.denied(itemId)) }
-
     /** Closes the turn's process before anything reports the turn's end, so the next turn never meets it. */
     private suspend fun discard(turn: Turn) {
         turn.closed = true
         withContext(NonCancellable) {
+            turn.endpoint?.close()
             try { turn.connection?.close() } finally {
                 turn.process?.close()
                 turn.scope.cancel()
@@ -235,6 +271,11 @@ internal class CodexSession(
 
     private suspend fun perform(produced: List<CodexEffect>) {
         if (produced.isEmpty()) return
+        for (effect in produced) when (val event = (effect as? CodexEffect.Emit)?.event) {
+            is HarnessEvent.TurnTerminal -> requests.end(event.runId)
+            is HarnessEvent.Lost -> requests.close()
+            else -> Unit
+        }
         if (!lane.enqueue(produced)) return overflow()
         for (effect in produced) when (effect) {
             is CodexEffect.Interrupt -> current?.let { turn ->
@@ -250,6 +291,7 @@ internal class CodexSession(
     private fun overflow() {
         own.launch(start = CoroutineStart.ATOMIC) {
             val turn = gate.withLock { reducer.close(); current }
+            requests.close()
             turn?.let { discard(it) }
             lane.abort("The event buffer overflowed")
         }
@@ -280,7 +322,7 @@ internal class CodexSession(
     }
 }
 
-private val LockedConfig = buildJsonObject {
-    put("web_search", "disabled")
+private fun lockedConfig(webSearch: Boolean) = buildJsonObject {
+    put("web_search", if (webSearch) "live" else "disabled")
     put("agents.enabled", false)
 }

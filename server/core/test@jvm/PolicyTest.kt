@@ -180,6 +180,21 @@ val PolicyTest by testSuite {
             }
         }
 
+        val patch = ToolIdentity(PluginInstanceId("codex"), "apply_patch")
+        fun edit(paths: List<String>, path: String? = null, identity: ToolIdentity = patch) =
+            HarnessToolCall("apply_patch", native = HarnessNativeToolCall(identity, HarnessToolCategory.Edit, path = path, paths = paths))
+
+        test("a multi-path native call is decided as a whole and malformed paths are refused") {
+            with(it) {
+                assertEquals(Verdict.Run, policy(Tolerance.Full).decide(edit(listOf("a.txt", "b/c.txt"))))
+                assertIs<Verdict.Ask>(policy(Tolerance.Relaxed).decide(edit(listOf("a.txt", "b.txt"))))
+                assertIs<Verdict.Block>(policy(Tolerance.Full).decide(edit(listOf("a.txt", " "))))
+                assertIs<Verdict.Block>(policy(Tolerance.Full).decide(edit(listOf("a.txt"), path = "a.txt")))
+                trustRules.update(agent.id) { r -> r.copy(deny = DenyRules(tools = listOf("apply_patch"))) }
+                assertIs<Verdict.Block>(policy(Tolerance.Full).decide(edit(listOf("a.txt", "b.txt"))))
+            }
+        }
+
         test("a native call follows the Tool scope by identity") {
             with(it) {
                 assertEquals(Verdict.Run, policy(Tolerance.Full, ToolScope.only(read.key)).decide(read()))

@@ -121,7 +121,7 @@ val CodexReducerTest by testSuite(testConfig = TestConfig.testScope(true)) {
     }
 
     test("a tool that is not enabled loses the generation without a terminal") {
-        for (type in listOf("mcpToolCall", "dynamicToolCall", "functionCallOutput", "webSearch", "collabAgentToolCall")) {
+        for (type in listOf("mcpToolCall", "dynamicToolCall", "functionCallOutput", "collabAgentToolCall")) {
             val rig = Reduction().begin().feed(started(CodexItem(type, "x1")))
             assertEquals(1, rig.losses.size, type)
             assertTrue(rig.terminals.isEmpty())
@@ -217,16 +217,33 @@ val CodexReducerTest by testSuite(testConfig = TestConfig.testScope(true)) {
 
     test("a refused call is a notice ordered inside its turn, and dropped once the turn ended or the generation is lost") {
         val rig = Reduction().begin()
-        rig.effects += rig.reducer.denied("c1")
-        rig.effects += rig.reducer.denied("c1")
+        rig.effects += rig.reducer.denied(Run, "c1", "Not approved")
+        rig.effects += rig.reducer.denied(Run, "c1", "Not approved")
         assertEquals(listOf("harness_call_denied"), rig.commits.filterIsInstance<SessionEntry.Notice>().map { it.code })
         rig.feed(turnEnd("completed"))
         val before = rig.effects.size
-        rig.effects += rig.reducer.denied("c2")
+        rig.effects += rig.reducer.denied(Run, "c2", "Not approved")
         assertEquals(before, rig.effects.size)
+        val other = Reduction().begin()
+        assertEquals(emptyList(), other.reducer.denied(RunId("r2"), "c1", "Not approved"))
+        assertEquals("Refused a tool call: Not approved", (Reduction().begin().also { it.effects += it.reducer.denied(Run, "c1", "Not approved") }.commits.filterIsInstance<SessionEntry.Notice>().single()).message)
         val lost = Reduction().begin()
         lost.reducer.lost("gone")
-        assertEquals(emptyList(), lost.reducer.denied("c1"))
+        assertEquals(emptyList(), lost.reducer.denied(Run, "c1", "Not approved"))
+    }
+
+    test("hosted web search is expected only in a turn started with it enabled") {
+        val item = CodexItem("webSearch", "w1")
+        val off = Reduction().begin().feed(started(item))
+        assertEquals(1, off.losses.size)
+        val on = Reduction()
+        on.effects += on.reducer.reserve(Run)
+        on.reducer.webSearch(true)
+        on.reducer.requested()
+        on.effects += on.reducer.accepted(U)
+        on.feed(started(item), completed(item), turnEnd("completed"))
+        assertTrue(on.losses.isEmpty())
+        assertEquals(RunEndOutcome.Completed, on.terminals.single().outcome)
     }
 
     test("a plan item is Codex's own output and runs nothing") {

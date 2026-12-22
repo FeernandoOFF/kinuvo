@@ -20,9 +20,9 @@ private const val AUTH_FILE = "auth.json"
  * A private Codex home holds a Session's config, hooks and thread state, so the owner's `~/.codex` configuration, plugins and skills never load.
  * Its `auth.json` links to the owner's so a token refresh by either stays in sync; nothing else of the owner's home is read or copied.
  */
-internal fun prepareCodexHome(home: File, ownerAuth: File) {
+internal fun prepareCodexHome(home: File, ownerAuth: File, config: String = HOME_CONFIG) {
     if (!home.isDirectory && !home.mkdirs()) throw IOException("Could not create the Codex home")
-    File(home, "config.toml").writeText(HOME_CONFIG)
+    File(home, "config.toml").writeText(config)
     val link = File(home, AUTH_FILE).toPath()
     val target = ownerAuth.toPath()
     if (Files.isSymbolicLink(link)) {
