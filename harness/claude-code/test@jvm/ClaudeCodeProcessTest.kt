@@ -8,11 +8,15 @@ import de.infix.testBalloon.framework.core.testScope
 import de.infix.testBalloon.framework.core.testSuite
 import kinuvo.testing.RealTime
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonObject
@@ -24,6 +28,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import kotlin.uuid.Uuid
 
 private const val DEADLINE_MILLIS = 60_000L
 
@@ -122,6 +127,26 @@ val ClaudeCodeProcessTest by testSuite(testConfig = TestConfig.testScope(false))
             connection.close()
             withContext(Dispatchers.IO) { handle.onExit().get(10, TimeUnit.SECONDS) }
             assertTrue(!handle.isAlive)
+        }
+    }
+
+    test("a process whose start was overtaken by cancellation is killed, not dropped") {
+        val marker = "kinuvo-leak-${Uuid.random()}"
+        lateinit var job: Job
+        val cancelling = object : AbstractMap<String, String>() {
+            override val entries: Set<Map.Entry<String, String>> get() { job.cancel(); return emptySet() }
+        }
+        job = CoroutineScope(Dispatchers.Default).launch(start = CoroutineStart.LAZY) {
+            processLauncher(Dispatchers.IO).start(listOf("sh", "-c", "sleep 600", marker), null, cancelling)
+        }
+        job.start()
+        withTimeout(DEADLINE_MILLIS) { job.join() }
+        assertTrue(job.isCancelled)
+        val survivors = ProcessHandle.current().children().filter { child -> child.info().arguments().orElse(emptyArray()).contains(marker) }.toList()
+        try {
+            withTimeout(DEADLINE_MILLIS) { while (survivors.any { it.isAlive }) delay(10) }
+        } finally {
+            survivors.forEach { it.destroyForcibly() }
         }
     }
 }
