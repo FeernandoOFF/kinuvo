@@ -116,7 +116,8 @@ val CodexProfileTest by testSuite(testConfig = TestConfig.testScope(true)) {
         assertNull(refusal(real, expectation = expectation(webSearch = false)))
     }
 
-    test("a null or empty setting is absent, a missing layer list is refused, and an unreadable layer is refused") {
+    test("a null or empty setting is absent, a disabled layer is skipped, a missing layer list is refused, and an unreadable layer is refused") {
+        assertNull(refusal(config(layers = """[{"name":{"type":"project"},"version":"v","disabledReason":"untrusted","config":{"notify":["x"]}}]""")))
         assertNull(refusal(config(layers = layer("""{"shell_environment_policy":{"inherit":null,"set":null,"exclude":null},"otel":null,"profile":null,"profiles":{},"chatgpt_base_url":null}"""))))
         assertNotNull(refusal(ConfigReadResponse(parse("{}"), layers = null)))
         assertNotNull(refusal(config(layers = """[{"name":{"type":"user"},"version":"v"}]""")))

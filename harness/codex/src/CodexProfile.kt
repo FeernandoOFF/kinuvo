@@ -90,7 +90,9 @@ private val HookEvents = setOf("preToolUse", "permissionRequest")
 internal fun settingsRefusal(config: ConfigReadResponse, requirements: ConfigRequirementsResponse, expectation: CodexExpectation): String? {
     val reported = config.layers ?: return "Codex did not report its settings layers"
     for (entry in reported) {
-        val layer = (entry as? JsonObject)?.get("config") as? JsonObject ?: return "Codex reported a settings layer that cannot be read"
+        val reportedLayer = entry as? JsonObject ?: return "Codex reported a settings layer that cannot be read"
+        if (reportedLayer["disabledReason"].let { it is JsonPrimitive && it.isString }) continue
+        val layer = reportedLayer["config"] as? JsonObject ?: return "Codex reported a settings layer that cannot be read"
         layerRefusal(layer, expectation)?.let { return it }
     }
     val effective = config.config
