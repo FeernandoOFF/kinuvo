@@ -39,7 +39,7 @@ private const val DENY = "deny"
 private const val MAX_USED_IDS = 10_000
 private const val MAX_REASON = 200
 
-/** The name Codex 0.178 gives a tool to the model and its hook: anything but ASCII letters, digits and `_` becomes `_`. A name it must disambiguate or shorten is not recognised, so that call is refused. */
+/** The name Codex 0.178 gives a tool to the model and its hook: anything but ASCII letters, digits and `_` becomes `_`. A name it hashes or shortens is not recognised, so that call is refused; two allowed tools that map to the same name both match it, and the Server decides on the raw name. */
 internal fun callableName(tool: String) = tool.map { if (it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '_') it else '_' }.joinToString("").ifEmpty { "_" }
 
 /** The run whose tool calls are decided; compared by identity, so a call decided for an earlier run never applies to a later one. */
@@ -300,7 +300,8 @@ internal class CodexRequests(
         }
         if (!bound) return false
         return lock.withLock {
-            val candidates = listOfNotNull(calls[itemId]) + calls.values.filter { it.parent == itemId }
+            val parent = calls[itemId]
+            val candidates = listOfNotNull(parent) + if (parent?.stage == Stage.Allowed) calls.values.filter { it.parent == itemId } else emptyList()
             active === run && candidates.any { it.stage == Stage.Allowed && matches(it) && it.approvals.add(approval) }
         }
     }

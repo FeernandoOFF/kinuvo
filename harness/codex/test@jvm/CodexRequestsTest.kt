@@ -280,8 +280,11 @@ val CodexRequestsTest by testSuite(testConfig = TestConfig.testScope(true)) {
 
     test("a patch applied from inside a shell command is approved under the shell call's item id, once, and only if its own hook allowed it") { virtual {
         val rig = RequestsRig(this)
-        rig.policy.verdict = { if (it.native?.paths.orEmpty().contains("no.txt")) HarnessVerdict.Deny("no") else HarnessVerdict.Allow }
+        rig.policy.verdict = { if (it.native?.paths.orEmpty().contains("no.txt") || it.native?.arguments.toString().contains("blocked")) HarnessVerdict.Deny("no") else HarnessVerdict.Allow }
         rig.begin()
+        assertFalse(rig.requests.hook(hook("exec-0", "Bash", bash("blocked; apply_patch <<'EOF'"))).allowed)
+        assertTrue(rig.requests.hook(hook("p0", "apply_patch", patchInput("a.txt"), extra = ""","parent_tool_use_id":"exec-0"""")).allowed)
+        assertEquals(ApprovalDecision.Decline, rig.requests.fileChangeApproval(FileChangeApprovalRequest("th1", "tu1", "exec-0")), "a patch under a denied shell call")
         assertTrue(rig.requests.hook(hook("exec-1", "Bash", bash("apply_patch <<'EOF'"))).allowed)
         assertTrue(rig.requests.hook(hook("p1", "apply_patch", patchInput("a.txt"), extra = ""","parent_tool_use_id":"exec-1"""")).allowed)
         assertTrue(rig.requests.hook(hook("exec-2", "Bash", bash("apply_patch <<'EOF'"))).allowed)
