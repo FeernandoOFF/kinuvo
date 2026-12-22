@@ -80,7 +80,7 @@ class ClaudeCodeConnection(
     private val scope = scope + job
     private val outputs = Channel<OutputMessage>(maxBufferedOutputs)
     private val writeLock = Mutex()
-    private val stateLock = Mutex()
+    internal val stateLock = Mutex()
     private val pending = mutableMapOf<String, CompletableDeferred<JsonObject>>()
     private val handlers = mutableMapOf<String, Job>()
     private val lostSignal = CompletableDeferred<ClaudeCodeLost>()
@@ -92,7 +92,10 @@ class ClaudeCodeConnection(
     val lost: Deferred<ClaudeCodeLost> get() = lostSignal
 
     init {
-        this.scope.launch { readLoop() }
+        this.scope.launch(start = CoroutineStart.ATOMIC) { readLoop() }
+        this.scope.launch(start = CoroutineStart.ATOMIC) {
+            try { lostSignal.await() } finally { lose(ClaudeCodeLost.Reason.Closed, "Cancelled") }
+        }
     }
 
     suspend fun request(payload: ClaudeCodeRequest, timeoutMillis: Long = requestTimeoutMillis): JsonObject {
@@ -209,9 +212,8 @@ class ClaudeCodeConnection(
         throw ClaudeCodeInitializeRefused(reason)
     }
 
-    private suspend fun cancelRemote(id: String) {
-        if (stateLock.withLock { ending }) return
-        withContext(NonCancellable) { runCatching { send(encodeCancel(id)) } }
+    private suspend fun cancelRemote(id: String) = withContext(NonCancellable) {
+        if (!stateLock.withLock { ending }) runCatching { send(encodeCancel(id)) }
     }
 
     private suspend fun send(line: String) {
