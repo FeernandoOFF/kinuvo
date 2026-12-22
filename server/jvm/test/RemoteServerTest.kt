@@ -103,6 +103,7 @@ val RemoteServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val requests = dir.resolve("requests.jsonl")
                 script.writeText("""
                     import sys,json
+                    busy=False
                     def emit(v): print(json.dumps(v),flush=True)
                     for line in sys.stdin:
                         with open(sys.argv[1], 'a') as trace: trace.write(line)
@@ -110,12 +111,17 @@ val RemoteServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         if m=='initialize': emit({'jsonrpc':'2.0','id':r['id'],'result':{'protocolVersion':r['params']['protocolVersion'],'info':{'name':'mock','version':'1'},'capabilities':{}}})
                         elif m=='session/new': emit({'jsonrpc':'2.0','id':r['id'],'result':{'sessionId':'external'}})
                         elif m=='session/prompt':
+                            busy=True
                             emit({'jsonrpc':'2.0','id':r['id'],'result':{}})
                             text=r['params']['prompt'][0]['text']
                             if text=='permission': emit({'jsonrpc':'2.0','id':'p','method':'session/request_permission','params':{'sessionId':'external','title':'Run?','options':[{'optionId':'yes','name':'Allow','kind':'allow_once'}]}})
                             if text=='question': emit({'jsonrpc':'2.0','id':'q','method':'elicitation/create','params':{'sessionId':'external','message':'Name?','mode':'form','requestedSchema':{'type':'object','properties':{}}}})
-                        elif r.get('id') in ['p','q']: emit({'jsonrpc':'2.0','method':'session/update','params':{'sessionId':'external','update':{'sessionUpdate':'state_update','state':'idle','stopReason':'end_turn'}}})
-                        elif m=='session/cancel': emit({'jsonrpc':'2.0','method':'session/update','params':{'sessionId':'external','update':{'sessionUpdate':'state_update','state':'idle','stopReason':'cancelled'}}})
+                        elif r.get('id') in ['p','q']:
+                            busy=False
+                            emit({'jsonrpc':'2.0','method':'session/update','params':{'sessionId':'external','update':{'sessionUpdate':'state_update','state':'idle','stopReason':'end_turn'}}})
+                        elif m=='session/cancel' and busy:
+                            busy=False
+                            emit({'jsonrpc':'2.0','method':'session/update','params':{'sessionId':'external','update':{'sessionUpdate':'state_update','state':'idle','stopReason':'cancelled'}}})
                 """.trimIndent())
                 val serving = RemoteTailcatLinkTestFixture.Serving()
                 val forwarder = RemoteTailcatLinkTestFixture.Forwarder(serving)
