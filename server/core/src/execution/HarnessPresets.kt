@@ -15,7 +15,6 @@ internal class PresetSpec(val id: String, val name: String, val pkg: String, val
 }
 
 internal val HarnessPresetSpecs = listOf(
-    PresetSpec("claude-code", "Claude Code", "@agentclientprotocol/claude-agent-acp", "claude-agent-acp", "Run `claude` and sign in"),
     PresetSpec("codex", "Codex", "@agentclientprotocol/codex-acp", "codex-acp", "Run `codex login`"),
 )
 

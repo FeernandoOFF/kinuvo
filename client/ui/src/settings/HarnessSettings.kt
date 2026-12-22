@@ -97,7 +97,7 @@ private fun HarnessList(p: Pane) {
             if (claude) GroupRow("Add Claude Code", { p.go(p.ui.route.copy(item = ClaudeCodeItem, editing = true)) }, icon = Lucide.Plus,
                 subtitle = "Run the claude CLI on $server; Kinuvo's Policy decides each tool call")
             GroupRow("Add ACP command", { p.go(p.ui.route.copy(item = null, editing = true)) }, icon = Lucide.Plus, enabled = acp,
-                subtitle = if (acp) "Run Claude Code, Codex or another ACP agent on $server" else "Needs a computer Server; $server can't run them")
+                subtitle = if (acp) "Run Codex or another ACP agent on $server" else "Needs a computer Server; $server can't run them")
             GroupRow("Link a Kinuvo Server", { p.go(p.ui.route.copy(item = LinkItem, editing = true)) }, icon = Lucide.Link, enabled = remote,
                 subtitle = if (remote) "Use Agents another Server shares" else "Not available on $server")
             GroupRow("Share Agents", { p.go(p.ui.route.copy(item = ShareItem, editing = true)) }, icon = Lucide.Share2, enabled = remote,
@@ -172,15 +172,15 @@ private fun AcpFormPane(form: AcpForm, p: Pane) {
     DetailPane(p.back, if (form.id == null) "Add ACP command" else "Edit ${form.name}", error = p.ui.error,
         trailing = { FormActions("Save", form.saveable(connections) && !form.checking, p.ui.state.saved, onSave = p.actions.onSaveAcp, onCancel = p.cancel, dirty = formChanged(listOf(form.name, form.command, form.args, form.environment), p.ui.state.saved)) }) {
         RowGroup {
-            FieldRow("Name") { Input(draftField(AgentId(key), "name", form.name) { v -> p.actions.onEditAcp { it.copy(name = v) } }, "Claude Code", capitalize = true) }
+            FieldRow("Name") { Input(draftField(AgentId(key), "name", form.name) { v -> p.actions.onEditAcp { it.copy(name = v) } }, "Codex", capitalize = true) }
             FieldRow("Command", "A command on $host's PATH, or an absolute path. Kinuvo runs it as is, never through a shell.") {
-                Input(draftField(AgentId(key), "command", form.command) { v -> p.actions.onEditAcp { it.copy(command = v) } }, "claude-code-acp", capitalize = false)
+                Input(draftField(AgentId(key), "command", form.command) { v -> p.actions.onEditAcp { it.copy(command = v) } }, "codex-acp", capitalize = false)
             }
             FieldRow("Arguments", "One per row, passed exactly as written.") {
                 TextArea(draftField(AgentId(key), "args", form.args.joinToString("\n")) { v -> p.actions.onEditAcp { it.copy(args = v.split("\n")) } }, "Optional", lines = 2, mono = true)
             }
         }
-        Text("Runs on $host. Use an ACP adapter already installed there, e.g. claude-code-acp.", Modifier.padding(horizontal = Spacing.space6), style = TextStyles.caption, color = color(mutedColor))
+        Text("Runs on $host. Use an ACP adapter already installed there, e.g. codex-acp.", Modifier.padding(horizontal = Spacing.space6), style = TextStyles.caption, color = color(mutedColor))
         RowGroup("Environment") {
             form.environment.forEachIndexed { index, row ->
                 GroupBox {
