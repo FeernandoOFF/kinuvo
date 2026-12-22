@@ -5,6 +5,7 @@ import kinuvo.harness.ExecutionInput
 import kinuvo.harness.ExecutionRejected
 import kinuvo.harness.ExecutionSession
 import kinuvo.harness.HarnessEvent
+import kinuvo.harness.unreachedCallsNotice
 import kinuvo.harness.McpServerDescriptor
 import kinuvo.harness.RunKind
 import kinuvo.harness.SessionBinding
@@ -13,8 +14,6 @@ import kinuvo.harness.messageText
 import kinuvo.protocol.approval.InteractionAnswer
 import kinuvo.protocol.approval.InteractionId
 import kinuvo.protocol.execution.ExecutionCapabilities
-import kinuvo.protocol.session.RunEndOutcome
-import kinuvo.protocol.session.SessionEntry
 import kinuvo.protocol.surface.modelText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -300,8 +299,7 @@ internal class CodexSession(
         val terminal = (effects[index] as CodexEffect.Emit).event as HarnessEvent.TurnTerminal
         val missing = delegatedCalls - (binding.state.delegatedToolCount() - startedBaseline)
         delegatedCalls = 0
-        if (missing <= 0 || terminal.outcome == RunEndOutcome.Cancelled) return effects
-        val notice = SessionEntry.Notice("${terminal.runId.value}:mcp-calls-unreached", "harness_call_failed", "$missing Kinuvo tool ${if (missing == 1) "call" else "calls"} did not reach Kinuvo and left no result.")
+        val notice = unreachedCallsNotice(terminal, missing) ?: return effects
         return effects.take(index) + CodexEffect.Emit(HarnessEvent.Commit(terminal.runId, listOf(notice), written = false)) + effects.drop(index)
     }
 

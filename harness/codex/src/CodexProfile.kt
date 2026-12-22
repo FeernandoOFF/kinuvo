@@ -112,7 +112,9 @@ internal fun settingsRefusal(config: ConfigReadResponse, requirements: ConfigReq
         val reportedLayer = entry as? JsonObject ?: return "Codex reported a settings layer that cannot be read"
         if (reportedLayer["disabledReason"].let { it is JsonPrimitive && it.isString }) continue
         val layer = reportedLayer["config"] as? JsonObject ?: return "Codex reported a settings layer that cannot be read"
-        layerRefusal(layer, expectation)?.let { return it }
+        val source = reportedLayer["name"] as? JsonObject
+        val generated = source?.text("type") == "user" && source.text("file")?.let { expectation.canonical(it) == expectation.canonical(expectation.configPath) } == true
+        layerRefusal(layer, expectation, generated)?.let { return it }
     }
     val effective = config.config
     if (expectation.profile.webSearch.not() && effective.text("web_search").let { it != null && it != "disabled" }) return "Codex enables web search where Kinuvo's Policy does not allow it"
@@ -127,8 +129,9 @@ internal fun settingsRefusal(config: ConfigReadResponse, requirements: ConfigReq
 
 private val ProviderKeys = listOf("auth", "command", "base_url", "http_headers", "env_http_headers", "query_params", "env_key", "env_key_instructions")
 
-private fun layerRefusal(layer: JsonObject, expectation: CodexExpectation): String? {
-    (layer["mcp_servers"] as? JsonObject)?.keys?.firstOrNull { it !in expectation.allowedMcp }?.let { return "Codex settings add the MCP server '${it.take(40)}'" }
+/** Only the generated config may name an MCP server, so a workspace cannot redirect Kinuvo's. */
+private fun layerRefusal(layer: JsonObject, expectation: CodexExpectation, generated: Boolean): String? {
+    (layer["mcp_servers"] as? JsonObject)?.keys?.firstOrNull { !generated || it !in expectation.allowedMcp }?.let { return "Codex settings add the MCP server '${it.take(40)}'" }
     if (layer["plugins"].hasKeys() || layer["marketplaces"].hasKeys()) return "Codex settings add plugins"
     if (layer["apps"].present()) return "Codex settings add Apps"
     if (layer["notify"].present()) return "Codex settings add a notify helper"

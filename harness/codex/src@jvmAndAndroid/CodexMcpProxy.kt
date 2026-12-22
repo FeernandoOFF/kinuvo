@@ -15,6 +15,7 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.net.HttpURLConnection
 import java.net.InetAddress
+import java.net.Proxy
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URI
@@ -137,7 +138,7 @@ internal class CodexMcpProxy private constructor(
     private fun JsonObject.text(key: String) = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
 
     private fun forward(request: ProxyRequest, out: OutputStream) {
-        val connection = upstream.openConnection() as HttpURLConnection
+        val connection = upstream.openConnection(Proxy.NO_PROXY) as HttpURLConnection
         synchronized(this) { upstreams += connection }
         try {
             connection.instanceFollowRedirects = false

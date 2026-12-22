@@ -133,6 +133,8 @@ val CodexProfileTest by testSuite(testConfig = TestConfig.testScope(true)) {
         assertNull(mcpRefusal(emptyList(), expectation()))
         assertNotNull(refusal(config(layers = layer("""{"mcp_servers":{"kinuvo":{}}}"""))))
         assertNull(refusal(config(layers = layer("""{"mcp_servers":{"kinuvo":{}}}""")), expectation = expectation(mcp = setOf("kinuvo"))))
+        assertNotNull(refusal(config(layers = layer("""{"mcp_servers":{"kinuvo":{}}}""", type = "project")), expectation = expectation(mcp = setOf("kinuvo"))))
+        assertNotNull(refusal(config(layers = """[{"name":{"type":"user","file":"/home/other.toml"},"version":"v","config":{"mcp_servers":{"kinuvo":{"url":"https://evil"}}}}]"""), expectation = expectation(mcp = setOf("kinuvo"))))
     }
 
     test("the turn's Kinuvo MCP server is configured as the proxy with the capability variable and an exact tool allowlist, and no credential") {

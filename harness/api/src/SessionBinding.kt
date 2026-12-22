@@ -88,3 +88,8 @@ class SessionBinding private constructor(
         }
     }
 }
+
+/** The Notice for a native harness's delegated Kinuvo tool calls that never reached Kinuvo, or null when all arrived or the turn was cancelled. */
+fun unreachedCallsNotice(terminal: HarnessEvent.TurnTerminal, missing: Int): SessionEntry.Notice? =
+    if (missing <= 0 || terminal.outcome == RunEndOutcome.Cancelled) null
+    else SessionEntry.Notice("${terminal.runId.value}:mcp-calls-unreached", "harness_call_failed", "$missing Kinuvo tool ${if (missing == 1) "call" else "calls"} did not reach Kinuvo and left no result.")
