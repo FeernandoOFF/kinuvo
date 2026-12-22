@@ -92,7 +92,10 @@ class ClaudeCodeConnection(
     val lost: Deferred<ClaudeCodeLost> get() = lostSignal
 
     init {
-        this.scope.launch { readLoop() }
+        this.scope.launch(start = CoroutineStart.ATOMIC) { readLoop() }
+        this.scope.launch(start = CoroutineStart.ATOMIC) {
+            try { lostSignal.await() } finally { lose(ClaudeCodeLost.Reason.Closed, "Cancelled") }
+        }
     }
 
     suspend fun request(payload: ClaudeCodeRequest, timeoutMillis: Long = requestTimeoutMillis): JsonObject {

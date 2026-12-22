@@ -8,6 +8,10 @@ import kinuvo.harness.McpServerDescriptor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlin.coroutines.coroutineContext
@@ -58,6 +62,16 @@ private class PipeChannel(var stderr: String = "") : ClaudeCodeChannel {
         incoming.close()
         if (failCleanup) throw java.io.IOException("kill failed")
     }
+}
+
+private class BlockedReadChannel : ClaudeCodeChannel {
+    private val unblocked = CompletableDeferred<Unit>()
+    var closes = 0
+
+    override suspend fun readLine(): String? = withContext(NonCancellable) { unblocked.await(); null }
+    override suspend fun writeLine(line: String) {}
+    override suspend fun stderrTail() = ""
+    override fun close() { closes++; unblocked.complete(Unit) }
 }
 
 private class ScriptedHandler : ClaudeCodeRequestHandler {
@@ -480,5 +494,30 @@ val ClaudeCodeConnectionTest by testSuite(testConfig = TestConfig.testScope(true
         assertEquals("Too many concurrent requests", lost.detail)
         cancelled.await()
         assertEquals(2, handler.hooks.size)
+    } }
+
+    test("cancelling the owning scope ends a connection stuck in a blocking read") { virtual {
+        val owner = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        val channel = BlockedReadChannel()
+        val connection = ClaudeCodeConnection(channel, ScriptedHandler(), owner)
+        val caller = async { runCatching { connection.request(ClaudeCodeRequest.Interrupt) } }
+        runCurrent()
+        owner.cancel()
+        runCurrent()
+        assertEquals(1, channel.closes)
+        assertTrue(connection.lost.isCompleted)
+        assertEquals(ClaudeCodeLost.Reason.Closed, connection.lost.await().reason)
+        assertIs<ClaudeCodeLostException>(caller.await().exceptionOrNull())
+    } }
+
+    test("a scope cancelled before the read loop starts still closes the channel and completes lost") { virtual {
+        val owner = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        val channel = BlockedReadChannel()
+        val connection = ClaudeCodeConnection(channel, ScriptedHandler(), owner)
+        owner.cancel()
+        runCurrent()
+        assertEquals(1, channel.closes)
+        assertTrue(connection.lost.isCompleted)
+        assertEquals(ClaudeCodeLost.Reason.Closed, connection.lost.await().reason)
     } }
 }
