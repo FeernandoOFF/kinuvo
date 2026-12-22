@@ -81,7 +81,7 @@ class McpExecutionFactory(
                 // External Agents have Server tool defaults; their private tool configuration stays in the harness.
                 val agent = registration.serverToolAgent()
                 val composed = harness.composer.compose(agent, state.sessionId, routine = (input.kind as? RunKind.Routine)?.turn, requireModel = false)
-                val sink = state.boundSink()
+                val sink = state.boundSink(delegated = true)
                 val calls = mutableMapOf<ToolCallId, SessionEntry.ToolCall>()
                 val owned = ConcurrentHashMap.newKeySet<InteractionId>()
                 val turn = ToolTurn(emit = { event ->
