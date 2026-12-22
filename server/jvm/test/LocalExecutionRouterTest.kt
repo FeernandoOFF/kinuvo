@@ -1,5 +1,7 @@
 package kinuvo.server.jvm
 
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
 import de.infix.testBalloon.framework.core.testSuite
 import kinuvo.harness.ExecutionFactory
 import kinuvo.harness.ExecutionSession
@@ -31,7 +33,7 @@ private class NamedFactory(val name: String) : ExecutionFactory {
     override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession = throw IllegalStateException(name)
 }
 
-val LocalExecutionRouterTest by testSuite {
+val LocalExecutionRouterTest by testSuite(testConfig = TestConfig.testScope(false)) {
     test("each connection type reaches its own adapter for gates, probe, discover and open") {
         val router = LocalExecutionRouter(NamedFactory("acp"), NamedFactory("claude-code"))
         val claude = HarnessConnection("c", "Claude Code", ExecutionConnection.ClaudeCode())
