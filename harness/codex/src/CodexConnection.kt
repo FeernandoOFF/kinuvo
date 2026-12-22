@@ -84,7 +84,10 @@ class CodexConnection(
     val lost: Deferred<CodexLost> get() = lostSignal
 
     init {
-        this.scope.launch { readLoop() }
+        this.scope.launch(start = CoroutineStart.ATOMIC) { readLoop() }
+        this.scope.launch(start = CoroutineStart.ATOMIC) {
+            try { lostSignal.await() } finally { lose(CodexLost.Reason.Closed, "Cancelled") }
+        }
     }
 
     /** Sends a request and awaits its result; Codex has no request cancellation, so a timed-out request is only forgotten. */

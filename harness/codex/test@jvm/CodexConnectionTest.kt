@@ -6,6 +6,10 @@ import de.infix.testBalloon.framework.core.testScope
 import de.infix.testBalloon.framework.core.testSuite
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancel
@@ -67,6 +71,16 @@ private class PipeChannel(var stderr: String = "") : CodexChannel {
         stuckWrite?.completeExceptionally(java.io.IOException("broken pipe"))
         if (failCleanup) throw java.io.IOException("kill failed")
     }
+}
+
+private class BlockedReadChannel : CodexChannel {
+    private val unblocked = CompletableDeferred<Unit>()
+    var closes = 0
+
+    override suspend fun readLine(): String? = withContext(NonCancellable) { unblocked.await(); null }
+    override suspend fun writeLine(line: String) {}
+    override suspend fun stderrTail() = ""
+    override fun close() { closes++; unblocked.complete(Unit) }
 }
 
 private class ScriptedHandler : CodexRequestHandler {
@@ -373,5 +387,30 @@ val CodexConnectionTest by testSuite(testConfig = TestConfig.testScope(true)) {
         rig.pipe.emit("""{"id":1,"result":{"thread":"nope"}}""")
         assertIs<CodexProtocolException>(account.await().exceptionOrNull())
         assertTrue(!rig.connection.lost.isCompleted)
+    } }
+
+    test("cancelling the owning scope ends a connection stuck in a blocking read") { virtual {
+        val owner = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        val channel = BlockedReadChannel()
+        val connection = CodexConnection(channel, ScriptedHandler(), owner)
+        val caller = async { runCatching { connection.request("a") } }
+        runCurrent()
+        owner.cancel()
+        runCurrent()
+        assertEquals(1, channel.closes)
+        assertTrue(connection.lost.isCompleted)
+        assertEquals(CodexLost.Reason.Closed, connection.lost.await().reason)
+        assertIs<CodexLostException>(caller.await().exceptionOrNull())
+    } }
+
+    test("a scope cancelled before the read loop starts still closes the channel and completes lost") { virtual {
+        val owner = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        val channel = BlockedReadChannel()
+        val connection = CodexConnection(channel, ScriptedHandler(), owner)
+        owner.cancel()
+        runCurrent()
+        assertEquals(1, channel.closes)
+        assertTrue(connection.lost.isCompleted)
+        assertEquals(CodexLost.Reason.Closed, connection.lost.await().reason)
     } }
 }
