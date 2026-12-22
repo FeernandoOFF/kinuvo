@@ -74,7 +74,7 @@ data class AgentDraft(
         else if (agents.any { it.id != agentId && it.name.trim().equals(trimmed, ignoreCase = true) }) add("Another Agent is called $trimmed")
         when (kind) {
             ExecutionKind.Native -> if (model.isBlank()) add("Pick a model")
-            ExecutionKind.Acp, ExecutionKind.ClaudeCode -> cwdProblem(cwd)?.let(::add)
+            ExecutionKind.Acp, ExecutionKind.ClaudeCode, ExecutionKind.Codex -> cwdProblem(cwd)?.let(::add)
             ExecutionKind.Remote -> Unit
         }
     }

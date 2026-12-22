@@ -29,6 +29,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 
 private const val CLAUDE_CODE = "claude-code"
+private const val CODEX = "codex"
 
 /** Harness connections, external Agents, remote links and the Agent list that merges them with native Agents. */
 class ExecutionService internal constructor(
@@ -218,6 +219,7 @@ class ExecutionService internal constructor(
         val saved = management.withLock {
             if (external.inUse(config.id)) raise(ExecutionError.ConnectionInUse)
             if (config.connection is ExecutionConnection.ClaudeCode && !capabilities().offers(Integration.Harness, CLAUDE_CODE)) raise(ExecutionError.Invalid("Claude Code isn't available on this Server"))
+            if (config.connection is ExecutionConnection.Codex && !capabilities().offers(Integration.Harness, CODEX)) raise(ExecutionError.Invalid("Codex isn't available on this Server"))
             guarded { registry.save(config) }.also { catalogChanged() }
         }
         if (config.connection !is ExecutionConnection.Remote) return saved
@@ -290,7 +292,7 @@ class ExecutionService internal constructor(
         val c = registry.catalog().connections.firstOrNull { it.config.id == a.connectionId }
         if (registry.registration(a.id) == null) return AgentInfo(a.id, a.name, "external", a.avatar, ExecutionKind.Acp, a.connectionId, readiness = ExecutionReadiness(true, false, "Agent registration archived", "archived"))
         requireNotNull(c)
-        return AgentInfo(a.id, a.name, "external", a.avatar, when (c.config.connection) { is ExecutionConnection.Acp -> ExecutionKind.Acp; is ExecutionConnection.ClaudeCode -> ExecutionKind.ClaudeCode; is ExecutionConnection.Remote -> ExecutionKind.Remote; ExecutionConnection.BuiltIn -> ExecutionKind.Native }, a.connectionId, c.config.host ?: serverName, c.readiness)
+        return AgentInfo(a.id, a.name, "external", a.avatar, when (c.config.connection) { is ExecutionConnection.Acp -> ExecutionKind.Acp; is ExecutionConnection.ClaudeCode -> ExecutionKind.ClaudeCode; is ExecutionConnection.Codex -> ExecutionKind.Codex; is ExecutionConnection.Remote -> ExecutionKind.Remote; ExecutionConnection.BuiltIn -> ExecutionKind.Native }, a.connectionId, c.config.host ?: serverName, c.readiness)
     }
 }
 

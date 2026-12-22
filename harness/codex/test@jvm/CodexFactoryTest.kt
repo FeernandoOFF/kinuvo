@@ -21,7 +21,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-private val Connection = HarnessConnection("c", "Codex", ExecutionConnection.BuiltIn)
+private val Connection = HarnessConnection("c", "Codex", ExecutionConnection.Codex())
 
 private class ProbeRig(
     private val version: String = "codex-cli 0.178.0",
@@ -144,9 +144,12 @@ val CodexFactoryTest by testSuite(testConfig = TestConfig.testScope(false)) {
         }
     }
 
-    test("a connection on another host is unsupported and discovery offers nothing") {
+    test("a connection on another host or of another type is unsupported and discovery offers nothing") {
         val rig = ProbeRig()
         try {
+            val other = Connection.copy(connection = ExecutionConnection.Acp(listOf("codex")))
+            assertEquals("unsupported", rig.factory.probe(other).readiness.reasonCode)
+            assertNull(rig.factory.discover(other, "/work"))
             val remote = rig.factory.probe(Connection.copy(host = "other"))
             assertEquals("unsupported", remote.readiness.reasonCode)
             assertEquals(emptyList(), rig.factory.discover(Connection, "/work"))

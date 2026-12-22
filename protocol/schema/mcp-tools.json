@@ -183,7 +183,8 @@
               "Native",
               "Acp",
               "Remote",
-              "ClaudeCode"
+              "ClaudeCode",
+              "Codex"
             ]
           },
           "kinuvo.protocol.execution.ExecutionReadiness": {
@@ -622,7 +623,8 @@
               "Native",
               "Acp",
               "Remote",
-              "ClaudeCode"
+              "ClaudeCode",
+              "Codex"
             ]
           },
           "kinuvo.protocol.execution.ExecutionReadiness": {
@@ -1409,7 +1411,8 @@
               "Native",
               "Acp",
               "Remote",
-              "ClaudeCode"
+              "ClaudeCode",
+              "Codex"
             ]
           },
           "kinuvo.protocol.execution.ExecutionReadiness": {
@@ -5396,6 +5399,24 @@
               }
             }
           },
+          "codex": {
+            "type": "object",
+            "properties": {
+              "executable": {
+                "type": "string"
+              },
+              "model": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          },
           "kinuvo.protocol.ExecutionConnection.Acp": {
             "type": "object",
             "properties": {
@@ -5567,6 +5588,17 @@
                 "properties": {
                   "type": {
                     "const": "claude-code"
+                  }
+                },
+                "required": [
+                  "type"
+                ]
+              },
+              {
+                "$ref": "#/$defs/codex",
+                "properties": {
+                  "type": {
+                    "const": "codex"
                   }
                 },
                 "required": [
@@ -5871,6 +5903,24 @@
               }
             }
           },
+          "codex": {
+            "type": "object",
+            "properties": {
+              "executable": {
+                "type": "string"
+              },
+              "model": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          },
           "kinuvo.protocol.ExecutionConnection.Acp": {
             "type": "object",
             "properties": {
@@ -5931,6 +5981,17 @@
                 "properties": {
                   "type": {
                     "const": "claude-code"
+                  }
+                },
+                "required": [
+                  "type"
+                ]
+              },
+              {
+                "$ref": "#/$defs/codex",
+                "properties": {
+                  "type": {
+                    "const": "codex"
                   }
                 },
                 "required": [
@@ -6224,6 +6285,24 @@
               }
             }
           },
+          "codex": {
+            "type": "object",
+            "properties": {
+              "executable": {
+                "type": "string"
+              },
+              "model": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          },
           "kinuvo.protocol.ExecutionConnection.Acp": {
             "type": "object",
             "properties": {
@@ -6284,6 +6363,17 @@
                 "properties": {
                   "type": {
                     "const": "claude-code"
+                  }
+                },
+                "required": [
+                  "type"
+                ]
+              },
+              {
+                "$ref": "#/$defs/codex",
+                "properties": {
+                  "type": {
+                    "const": "codex"
                   }
                 },
                 "required": [
@@ -6356,6 +6446,24 @@
             "type": "object"
           },
           "claude-code": {
+            "type": "object",
+            "properties": {
+              "executable": {
+                "type": "string"
+              },
+              "model": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          },
+          "codex": {
             "type": "object",
             "properties": {
               "executable": {
@@ -6471,6 +6579,17 @@
                 "properties": {
                   "type": {
                     "const": "claude-code"
+                  }
+                },
+                "required": [
+                  "type"
+                ]
+              },
+              {
+                "$ref": "#/$defs/codex",
+                "properties": {
+                  "type": {
+                    "const": "codex"
                   }
                 },
                 "required": [
@@ -7763,7 +7882,8 @@
               "Native",
               "Acp",
               "Remote",
-              "ClaudeCode"
+              "ClaudeCode",
+              "Codex"
             ]
           },
           "kinuvo.protocol.execution.ExecutionMessage": {

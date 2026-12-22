@@ -339,7 +339,7 @@ internal fun NewAgentScreen(app: AppViewModel, onboarding: OnboardingViewModel, 
     }
     Box(Modifier.fillMaxSize()) {
         OnboardingContent(s, onEdit = onboarding::edit, onChoice = onboarding::choose, action = action, onClose = onClose,
-            harness = { HarnessChoices(s, a.capabilities.offers(Integration.Harness, "acp"), a.capabilities.offers(Integration.Harness, "remote"), a.agents, onboarding::edit, a.capabilities.offers(Integration.Harness, "claude-code")) { link -> adding = link; open = true } },
+            harness = { HarnessChoices(s, a.capabilities.offers(Integration.Harness, "acp"), a.capabilities.offers(Integration.Harness, "remote"), a.agents, onboarding::edit, a.capabilities.offers(Integration.Harness, "claude-code"), a.capabilities.offers(Integration.Harness, "codex")) { link -> adding = link; open = true } },
             pick = { PickAgents(s, onboarding::edit) })
         val agentId = s.details?.info?.id
         if (open && agentId != null) ConnectSetup(app, agentId, kinuvo.app.navigation.SettingsSection.Harnesses, editing = true, item = adding) { open = false }
@@ -348,8 +348,8 @@ internal fun NewAgentScreen(app: AppViewModel, onboarding: OnboardingViewModel, 
 
 /** Where a new Agent runs, each harness named with the machine it runs on and its readiness. */
 @Composable
-internal fun HarnessChoices(s: OnboardingState, acp: Boolean, remote: Boolean, agents: List<AgentInfo>, onEdit: ((OnboardingState) -> OnboardingState) -> Unit, claudeCode: Boolean = false,
-    /** Opens the Harnesses form: a new ACP command (null), [ClaudeCodeItem] or [LinkItem]. */
+internal fun HarnessChoices(s: OnboardingState, acp: Boolean, remote: Boolean, agents: List<AgentInfo>, onEdit: ((OnboardingState) -> OnboardingState) -> Unit, claudeCode: Boolean = false, codex: Boolean = false,
+    /** Opens the Harnesses form: a new ACP command (null), [ClaudeCodeItem], [CodexItem] or [LinkItem]. */
     onAdd: (String?) -> Unit) {
     val pick = { choice: HarnessChoice -> onEdit { it.choose(choice) } }
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.space16)) {
@@ -369,14 +369,16 @@ internal fun HarnessChoices(s: OnboardingState, acp: Boolean, remote: Boolean, a
                 GroupRow("Add an ACP command", { onAdd(null) }, "Codex, Gemini CLI or another ACP agent on ${s.server}.", Lucide.Plus)
             }
         }
-        if (claudeCode || s.connections.orEmpty().any { it.kind == ExecutionKind.ClaudeCode }) RowGroup("Claude Code on ${s.server}") {
-            s.connections.orEmpty().filter { it.kind == ExecutionKind.ClaudeCode }.forEach { c ->
-                val used = agents.count { it.connectionId == c.config.id }
-                val subtitle = listOfNotNull((c.config.connection as? ExecutionConnection.ClaudeCode)?.executable, "used by $used Agent${if (used == 1) "" else "s"}".takeIf { used > 0 }).joinToString(" · ")
-                ChoiceRow(Lucide.SquareTerminal, c.config.name, subtitle, s.harness == HarnessChoice.Acp(c.config.id), enabled = selectable(c),
-                    trailing = { ReadinessPill(readiness(c, s.server)) }) { pick(HarnessChoice.Acp(c.config.id)) }
+        listOf(Triple(ExecutionKind.ClaudeCode, claudeCode, ClaudeCodeItem), Triple(ExecutionKind.Codex, codex, CodexItem)).forEach { (kind, offered, item) ->
+            if (offered || s.connections.orEmpty().any { it.kind == kind }) RowGroup("${kind.cliName} on ${s.server}") {
+                s.connections.orEmpty().filter { it.kind == kind }.forEach { c ->
+                    val used = agents.count { it.connectionId == c.config.id }
+                    val subtitle = listOfNotNull(NativeForm.of(c).executable, "used by $used Agent${if (used == 1) "" else "s"}".takeIf { used > 0 }).joinToString(" · ")
+                    ChoiceRow(Lucide.SquareTerminal, c.config.name, subtitle, s.harness == HarnessChoice.Acp(c.config.id), enabled = selectable(c),
+                        trailing = { ReadinessPill(readiness(c, s.server)) }) { pick(HarnessChoice.Acp(c.config.id)) }
+                }
+                if (offered) GroupRow("Add ${kind.cliName}", { onAdd(item) }, "Runs the ${kind.cliCommand} CLI on ${s.server}. Kinuvo's Policy decides each tool call it makes.", Lucide.Plus)
             }
-            if (claudeCode) GroupRow("Add Claude Code", { onAdd(ClaudeCodeItem) }, "Runs the claude CLI on ${s.server}. Kinuvo's Policy decides each tool call it makes.", Lucide.Plus)
         }
         RowGroup("Agents from another Kinuvo Server") {
             if (!remote) ChoiceRow(Lucide.ArrowLeftRight, "Another Kinuvo Server", "Linking Kinuvo Servers isn't available on ${s.server}.", false, enabled = false) {}

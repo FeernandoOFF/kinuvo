@@ -46,4 +46,16 @@ val CodexTurnHostTest by testSuite(testConfig = TestConfig.testScope(true)) {
             base.deleteRecursively()
         }
     }
+
+    test("the helper runs on the class path, or through an executable jar's loader limited to the nested jars it needs") {
+        val flat = defaultHelperCommand("/app/a.jar:/app/b.jar", listOf("file:/app/a.jar", "file:/app/b.jar"))
+        assertEquals(listOf("-cp", "/app/a.jar:/app/b.jar", "kinuvo.harness.codex.CodexHookHelper"), flat.takeLast(3))
+        val boot = defaultHelperCommand("/opt/kinuvo/lib/kinuvo.jar", listOf("jar:nested:/opt/kinuvo/lib/kinuvo.jar/!BOOT-INF/lib/codex-jvm.jar!/", "jar:nested:/opt/kinuvo/lib/kinuvo.jar/!BOOT-INF/lib/kotlin-stdlib-2.jar!/"))
+        assertEquals(
+            listOf("-Dloader.path=BOOT-INF/lib/codex-jvm.jar,BOOT-INF/lib/kotlin-stdlib-2.jar", "-Dloader.main=kinuvo.harness.codex.CodexHookHelper", "-cp", "/opt/kinuvo/lib/kinuvo.jar", "org.springframework.boot.loader.launch.PropertiesLauncher"),
+            boot.takeLast(5),
+        )
+        val elsewhere = defaultHelperCommand("/other.jar", listOf("jar:nested:/opt/kinuvo/lib/kinuvo.jar/!BOOT-INF/lib/codex-jvm.jar!/", "jar:nested:/opt/kinuvo/lib/kinuvo.jar/!BOOT-INF/lib/kotlin-stdlib-2.jar!/"))
+        assertEquals("-cp", elsewhere.takeLast(3).first())
+    }
 }

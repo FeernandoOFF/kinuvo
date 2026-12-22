@@ -64,7 +64,7 @@ private val MODEL = System.getenv("KINUVO_LIVE_CODEX_MODEL") ?: "gpt-6-luna"
 /** The Gradle temp directory is inside the checkout, whose own `.codex` config the workspace would pick up. */
 private fun outsideCheckout() = File(System.getenv("TMPDIR") ?: "/tmp").toPath()
 
-private val Connection = HarnessConnection("c", "Codex", ExecutionConnection.BuiltIn)
+private val Connection = HarnessConnection("c", "Codex", ExecutionConnection.Codex(model = MODEL))
 
 /** Passes the app-server's stdout through and appends a copy to [frames]. */
 private class SpyProcess(private val inner: Process, private val frames: File) : Process() {
@@ -118,7 +118,7 @@ private class LiveRig(
     }
     private val teeHelper = listOf("/bin/sh", "-c", "tee -a \"\$0\" | \"\$@\"; s=\$?; echo >> \"\$0\"; exit \$s", hooks.path) + defaultHelperCommand()
     private val factory = CodexExecutionFactory(
-        Dispatchers.IO, policy, homes, CodexSettings(model = MODEL), launcher, helper ?: teeHelper, stopTimeoutMillis = 10_000,
+        Dispatchers.IO, policy, homes, CodexSettings(), launcher, helper ?: teeHelper, stopTimeoutMillis = 10_000,
         requestTimeoutMillis = 60_000, preflightTimeoutMillis = 120_000,
     )
     private val sink = object : ExecutionSink {

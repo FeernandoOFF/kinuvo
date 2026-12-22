@@ -5,14 +5,28 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.withContext
 import java.io.File
 
+private val HELPER_FLAGS = listOf("-Xshare:auto", "-XX:TieredStopAtLevel=1", "-XX:+UseSerialGC")
+private const val BOOT_LAUNCHER = "org.springframework.boot.loader.launch.PropertiesLauncher"
+private val NESTED_JAR = Regex("^jar:nested:(.+)/!(.+\\.jar)!/?$")
+
+private fun location(type: Class<*>) = runCatching { type.protectionDomain?.codeSource?.location?.toString() }.getOrNull()
+
 /**
- * The helper's argv: this JVM running [CodexHookHelper] on the Server's own classpath, with flags that favour start-up time. That form only works
- * from a development classpath; a packaged Server supplies its own command to the factory (PR 6), and until it does the hook fails closed.
+ * The helper's argv: this JVM running [CodexHookHelper], with flags that favour start-up time. From a flat class path (a development run, the
+ * desktop app's bundled runtime) that is the Server's own class path. From the CLI Server's executable jar, whose dependencies are nested jars a
+ * plain class path cannot load, it is the jar's own loader restricted to the nested jars the helper needs: its own and the Kotlin standard library
+ * ([locations] are where those two classes were loaded from).
  */
-fun defaultHelperCommand(): List<String> = listOf(
-    File(System.getProperty("java.home"), "bin/java").path, "-Xshare:auto", "-XX:TieredStopAtLevel=1", "-XX:+UseSerialGC",
-    "-cp", System.getProperty("java.class.path"), CodexHookHelper::class.java.name,
-)
+fun defaultHelperCommand(
+    classPath: String = System.getProperty("java.class.path"),
+    locations: List<String?> = listOf(CodexHookHelper::class.java, Unit::class.java).map(::location),
+): List<String> {
+    val java = listOf(File(System.getProperty("java.home"), "bin/java").path) + HELPER_FLAGS
+    val nested = locations.map { it?.let(NESTED_JAR::matchEntire)?.destructured?.let { (outer, entry) -> outer to entry } }
+    val outer = nested.firstOrNull()?.first
+    if (outer == null || nested.any { it?.first != outer } || File(classPath).canonicalPath != File(outer).canonicalPath) return java + listOf("-cp", classPath, CodexHookHelper::class.java.name)
+    return java + listOf("-Dloader.path=${nested.joinToString(",") { it!!.second }}", "-Dloader.main=${CodexHookHelper::class.java.name}", "-cp", classPath, BOOT_LAUNCHER)
+}
 
 /**
  * The directories whose own Codex config the turn loads: the [cwd] and the git root above it. A directory that is, or contains, one of the

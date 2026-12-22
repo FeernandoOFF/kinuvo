@@ -22,12 +22,14 @@ import kotlinx.coroutines.sync.withLock
 import kinuvo.harness.HarnessPolicy
 import kinuvo.harness.acp.AcpExecutionFactory
 import kinuvo.harness.claudecode.ClaudeCodeExecutionFactory
+import kinuvo.harness.codex.CodexExecutionFactory
 import kinuvo.server.remote.SdkRemote
 import kinuvo.harness.remote.RemoteExecutionFactory
 import kinuvo.harness.RemoteHarness
 import kinuvo.harness.ExecutionFactory
 import kinuvo.harness.ExecutionState
 import kinuvo.protocol.session.AttachmentData
+import java.io.File
 import java.net.InetAddress
 import kinuvo.server.ConnectionSecurity
 import kinuvo.server.DeviceAuth
@@ -51,9 +53,10 @@ class JvmServerHost(val harness: JvmAgentRuntime, val auth: DeviceAuth = DeviceA
     private val links = remoteLinks(harness.files.home) { harness.sources.clock.now().toEpochMilliseconds() }
     val runtime: ServerRuntime = ServerRuntime(harness, auth, serverRoutes(), name,
         remoteLinks = links, remoteHarness = { remoteHarness(RemoteExecutionFactory(SdkRemote(links::link, harness.serverId, forwarder, links::tunnel), it)) }, security = security, prepareAttachment = ::prepareAttachment, keepAwake = activity::hold,
-        executionRegistry = executionStorage.registry, localHarnesses = setOf("acp", "claude-code"), executionFactory = externalHarness(McpExecutionFactory(LocalExecutionRouter(
+        executionRegistry = executionStorage.registry, localHarnesses = setOf("acp", "claude-code", "codex"), executionFactory = externalHarness(McpExecutionFactory(LocalExecutionRouter(
             AcpExecutionFactory(harness.sources, persistAttachment = ::persistExecutionAttachment, policy = harnessPolicy),
             ClaudeCodeExecutionFactory(harness.sources.dispatchers.io, harnessPolicy),
+            CodexExecutionFactory(harness.sources.dispatchers.io, harnessPolicy, File(harness.files.home.toString(), "codex-homes")),
         ), harness, mcpAccess, { mcpListener.url })), executionStorage = executionRecovery, inboxJournal = RoomInboxJournal(database))
     private suspend fun persistExecutionAttachment(state: ExecutionState, data: AttachmentData) = runtime.persistExecutionAttachment(state, data)
     private val gatewayScope = CoroutineScope(SupervisorJob() + harness.sources.dispatchers.default)

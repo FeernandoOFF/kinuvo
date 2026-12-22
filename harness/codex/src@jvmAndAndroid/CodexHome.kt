@@ -8,8 +8,8 @@ import java.nio.file.LinkOption
 /** The Codex CLI's own home, the owner's login included: `$CODEX_HOME`, else `~/.codex`. */
 fun ownerCodexHome(): File = System.getenv("CODEX_HOME")?.takeIf { it.isNotBlank() }?.let(::File) ?: File(System.getProperty("user.home"), ".codex")
 
-/** What the adapter chooses about a Codex launch; the connection's typed form comes with the catalog entry. */
-data class CodexSettings(val executable: String = "codex", val model: String? = null, val ownerHome: () -> File = ::ownerCodexHome)
+/** Where the owner's Codex login lives; the executable and model come from the connection. */
+data class CodexSettings(val ownerHome: () -> File = ::ownerCodexHome)
 
 /** Credentials only: file storage, so the login the owner's CLI keeps in `auth.json` is the one a private home can share. */
 private const val HOME_CONFIG = "cli_auth_credentials_store = \"file\"\n"

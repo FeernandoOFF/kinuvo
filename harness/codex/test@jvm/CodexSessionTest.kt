@@ -141,7 +141,7 @@ private class SessionRig(
     val home get() = File(homes, "s")
 
     suspend fun open(): ExecutionSession = factory.open(
-        HarnessConnection("c", "Codex", ExecutionConnection.BuiltIn),
+        HarnessConnection("c", "Codex", ExecutionConnection.Codex()),
         AgentRegistration(AgentId("a"), "Agent", "c", cwd = workspace.absolutePath),
         binding,
     )

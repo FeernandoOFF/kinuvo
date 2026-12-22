@@ -8203,6 +8203,28 @@
         }
       ]
     },
+    "codex": {
+      "type": "object",
+      "fields": [
+        {
+          "name": "executable",
+          "shape": {
+            "type": "string"
+          },
+          "optional": true
+        },
+        {
+          "name": "model",
+          "shape": {
+            "type": "nullable",
+            "of": {
+              "type": "string"
+            }
+          },
+          "optional": true
+        }
+      ]
+    },
     "compaction": {
       "type": "object",
       "fields": [
@@ -13628,6 +13650,13 @@
           }
         },
         {
+          "tag": "codex",
+          "shape": {
+            "type": "ref",
+            "name": "codex"
+          }
+        },
+        {
           "tag": "kinuvo.protocol.ExecutionConnection.Remote",
           "shape": {
             "type": "ref",
@@ -13643,7 +13672,8 @@
         "Native",
         "Acp",
         "Remote",
-        "ClaudeCode"
+        "ClaudeCode",
+        "Codex"
       ]
     },
     "kinuvo.protocol.execution.ExecutionMessage": {
@@ -24420,5 +24450,5 @@
       "definitions": {}
     }
   },
-  "catalogMajor": 6
+  "catalogMajor": 7
 }

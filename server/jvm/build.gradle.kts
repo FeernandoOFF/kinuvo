@@ -13,6 +13,7 @@ dependencies {
     implementation(projects.gateways.http)
     implementation(projects.harness.acp)
     implementation(projects.harness.claudeCode)
+    implementation(projects.harness.codex)
     implementation(projects.harness.remote)
     implementation(projects.server.remote)
     implementation(projects.plugins.browser)
