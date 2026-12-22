@@ -520,4 +520,17 @@ val ClaudeCodeConnectionTest by testSuite(testConfig = TestConfig.testScope(true
         assertTrue(connection.lost.isCompleted)
         assertEquals(ClaudeCodeLost.Reason.Closed, connection.lost.await().reason)
     } }
+
+    test("a request cancelled while the state lock is held still sends control_cancel_request") { virtual {
+        val rig = Rig(this)
+        val request = launch { rig.connection.request(ClaudeCodeRequest.Interrupt) }
+        runCurrent()
+        rig.pipe.nextWritten()
+        rig.connection.stateLock.lock()
+        request.cancel()
+        runCurrent()
+        rig.connection.stateLock.unlock()
+        runCurrent()
+        assertEquals(json("""{"type":"control_cancel_request","request_id":"r1"}"""), rig.pipe.written.tryReceive().getOrNull()?.let(::json))
+    } }
 }
