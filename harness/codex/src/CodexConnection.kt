@@ -1,6 +1,11 @@
 package kinuvo.harness.codex
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -72,6 +77,7 @@ class CodexConnection(
     private val pending = mutableMapOf<Long, CompletableDeferred<JsonElement>>()
     private val handlers = mutableMapOf<RpcId, Job>()
     private val lostSignal = CompletableDeferred<CodexLost>()
+    private var ending = false
     private var lastId = 0L
 
     val notifications: Flow<CodexNotification> = notificationChannel.receiveAsFlow()
@@ -86,15 +92,12 @@ class CodexConnection(
     /** Sends a request and awaits its result; Codex has no request cancellation, so a timed-out request is only forgotten. */
     suspend fun request(method: String, params: JsonElement? = null, timeoutMillis: Long = requestTimeoutMillis): JsonElement {
         val response = CompletableDeferred<JsonElement>()
-        val id = stateLock.withLock {
-            if (lostSignal.isCompleted) throw CodexLostException(lostSignal.getCompleted())
-            (++lastId).also { pending[it] = response }
-        }
+        val id = stateLock.withLock { if (ending) null else (++lastId).also { pending[it] = response } }
+            ?: throw CodexLostException(lostSignal.await())
         try {
-            return withTimeoutOrNull(timeoutMillis) {
-                send(encodeRequest(id, method, params))
-                response.await()
-            } ?: throw CodexTimeoutException("No response to $method within ${timeoutMillis}ms")
+            send(encodeRequest(id, method, params), timeoutMillis)
+            return withTimeoutOrNull(timeoutMillis) { response.await() }
+                ?: throw CodexTimeoutException("No response to $method within ${timeoutMillis}ms")
         } finally {
             withContext(NonCancellable) { stateLock.withLock { pending.remove(id) } }
         }
@@ -112,7 +115,7 @@ class CodexConnection(
     /** The `initialize` request, then the `initialized` notification. */
     suspend fun initialize(clientInfo: CodexClientInfo, capabilities: CodexCapabilities = CodexCapabilities(experimentalApi = true, requestAttestation = false)): InitializeResponse {
         val response = call("initialize", InitializeParams(clientInfo, capabilities), InitializeParams.serializer(), InitializeResponse.serializer())
-        send(encodeNotification("initialized", JsonObject(emptyMap())))
+        send(encodeNotification("initialized", JsonObject(emptyMap())), requestTimeoutMillis)
         return response
     }
 
@@ -150,14 +153,21 @@ class CodexConnection(
 
     suspend fun close() {
         lose(CodexLost.Reason.Closed, "Closed")
+        lostSignal.await()
         job.cancel()
     }
 
-    private suspend fun send(line: String) {
+    /** The write runs on the connection's scope so a stalled pipe cannot hold the caller; one stalled past [timeoutMillis] loses the connection, which kills the process and ends the write. */
+    private suspend fun send(line: String, timeoutMillis: Long) {
+        val write = scope.async { writeLock.withLock { channel.writeLine(line) } }
         try {
-            writeLock.withLock { channel.writeLine(line) }
+            withTimeout(timeoutMillis) { write.await() }
+        } catch (e: TimeoutCancellationException) {
+            lose(CodexLost.Reason.ProtocolFailure, "Write stalled for ${timeoutMillis}ms")
+            throw CodexLostException(lostSignal.await())
         } catch (e: CancellationException) {
-            throw e
+            currentCoroutineContext().ensureActive()
+            throw CodexLostException(lostSignal.await())
         } catch (e: Exception) {
             lose(CodexLost.Reason.ProtocolFailure, "Write failed: ${e.message}")
             throw CodexLostException(lostSignal.await())
@@ -228,7 +238,8 @@ class CodexConnection(
         val line = try {
             val decision = when (request) {
                 is CodexServerRequest.CommandApproval -> handler.commandApproval(request.value)
-                is CodexServerRequest.FileChangeApproval -> handler.fileChangeApproval(request.value)
+                is CodexServerRequest.FileChangeApproval ->
+                    if (request.value.grantRoot != null) ApprovalDecision.Decline else handler.fileChangeApproval(request.value)
                 is CodexServerRequest.Unsupported -> throw CodexRpcError(METHOD_NOT_FOUND, "Unsupported request '${request.method}'")
             }
             encodeResult(id, buildJsonObject { put("decision", decision.wire) })
@@ -239,21 +250,24 @@ class CodexConnection(
         } catch (e: Exception) {
             encodeError(id, INTERNAL_ERROR, e.message ?: "Handler failed")
         }
-        runCatching { send(line) }
+        runCatching { send(line, requestTimeoutMillis) }
     }
 
+    /** The first caller claims the reason before the channel is closed, so the end of output a close causes is never taken for a loss. */
     private suspend fun lose(reason: CodexLost.Reason, detail: String) {
-        if (lostSignal.isCompleted) return
-        channel.close()
-        val signal = CodexLost(reason, detail, channel.stderrTail())
-        val (waiting, running) = stateLock.withLock {
-            if (!lostSignal.complete(signal)) return
-            pending.values.toList().also { pending.clear() } to handlers.values.toList()
+        if (!stateLock.withLock { (!ending).also { ending = true } }) return
+        withContext(NonCancellable) {
+            channel.close()
+            val signal = CodexLost(reason, detail, channel.stderrTail())
+            val (waiting, running) = stateLock.withLock {
+                lostSignal.complete(signal)
+                pending.values.toList().also { pending.clear() } to handlers.values.toList()
+            }
+            val failure = CodexLostException(signal)
+            waiting.forEach { it.completeExceptionally(failure) }
+            running.forEach { it.cancel() }
+            notificationChannel.close()
+            job.complete()
         }
-        val failure = CodexLostException(signal)
-        waiting.forEach { it.completeExceptionally(failure) }
-        running.forEach { it.cancel() }
-        notificationChannel.close()
-        job.complete()
     }
 }

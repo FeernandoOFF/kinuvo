@@ -94,6 +94,7 @@ val CodexCodecTest by testSuite {
         assertEquals(2, command.availableDecisions?.size)
         val patch = assertIs<CodexServerRequest.FileChangeApproval>(decodeServerRequest("item/fileChange/requestApproval", json(FILE_APPROVAL).getValue("params"))).value
         assertEquals("i2", patch.itemId)
+        assertEquals("/work", assertIs<CodexServerRequest.FileChangeApproval>(decodeServerRequest("item/fileChange/requestApproval", json(FILE_APPROVAL_WITH_ROOT).getValue("params"))).value.grantRoot)
         for (method in listOf("execCommandApproval", "applyPatchApproval", "item/permissions/requestApproval", "item/tool/requestUserInput", "mcpServer/elicitation/request", "item/tool/call", "account/chatgptAuthTokens/refresh", "attestation/generate", "who/knows")) {
             assertEquals(CodexServerRequest.Unsupported(method), decodeServerRequest(method, null))
         }
@@ -128,5 +129,29 @@ val CodexCodecTest by testSuite {
             assertTrue(secret !in redacted, "$secret in $redacted")
         }
         assertTrue("ordinary line" in redacted && "~/project" in redacted)
+    }
+
+    test("account/read needs a sign-in only without an account while OpenAI auth is required") {
+        fun read(text: String) = CodexJson.decodeFromString(AccountReadResponse.serializer(), text)
+        assertTrue(read("""{"account":null,"requiresOpenaiAuth":true}""").needsSignIn)
+        assertTrue(!read("""{"account":{"type":"apiKey"},"requiresOpenaiAuth":true}""").needsSignIn)
+        assertTrue(!read("""{"account":null,"requiresOpenaiAuth":false}""").needsSignIn)
+    }
+
+    test("header-style and hyphenated names are redacted whatever their case") {
+        val text = """chatgpt-account-id: acct-123
+            |X-API-Key: k-111
+            |api-key=k-222
+            |Cookie: sid=c-333; theme=dark
+            |SET-COOKIE: sid=c-444; Path=/; HttpOnly
+            |Authorization: Basic dXNlcjpwYXNz
+            |proxy-authorization: Bearer p-555
+            |{"x-api-key":"k-666","Chatgpt-Account-Id":"acct-777"}
+            |content-type: application/json""".trimMargin()
+        val redacted = redactSecrets(text)
+        for (secret in listOf("acct-123", "k-111", "k-222", "c-333", "theme=dark", "c-444", "HttpOnly", "dXNlcjpwYXNz", "p-555", "k-666", "acct-777")) {
+            assertTrue(secret !in redacted, "$secret in $redacted")
+        }
+        assertTrue("content-type: application/json" in redacted)
     }
 }

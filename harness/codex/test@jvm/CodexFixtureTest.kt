@@ -44,7 +44,9 @@ val CodexFixtureTest by testSuite {
     test("the preflight recording decodes: version, sign-in, config, requirements") {
         val replay = Replay("preflight")
         assertEquals(CodexVersion(0, 178, 0), replay.result("initialize", InitializeResponse.serializer()).version)
-        assertTrue(!replay.result("account/read", AccountReadResponse.serializer()).needsSignIn)
+        val account = replay.result("account/read", AccountReadResponse.serializer())
+        assertEquals("chatgpt", account.account?.type)
+        assertTrue(!account.needsSignIn)
         val config = replay.result("config/read", ConfigReadResponse.serializer())
         assertEquals("disabled", config.config["web_search"]?.jsonPrimitive?.content)
         assertTrue(config.config.getValue("mcp_servers").jsonObject.isEmpty())

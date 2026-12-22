@@ -19,4 +19,6 @@ fun fixture(name: String): List<Recorded> {
 
 const val COMMAND_APPROVAL = """{"id":0,"method":"item/commandExecution/requestApproval","params":{"kind":"command","threadId":"t1","turnId":"u1","itemId":"i1","startedAtMs":1,"environmentId":"local","command":"/bin/zsh -c 'cat a.txt'","cwd":"/work","availableDecisions":["accept","cancel"]}}"""
 
-const val FILE_APPROVAL = """{"id":"p-7","method":"item/fileChange/requestApproval","params":{"threadId":"t1","turnId":"u1","itemId":"i2","startedAtMs":1,"reason":"write","grantRoot":"/work"}}"""
+const val FILE_APPROVAL = """{"id":"p-7","method":"item/fileChange/requestApproval","params":{"threadId":"t1","turnId":"u1","itemId":"i2","startedAtMs":1,"reason":"write"}}"""
+
+const val FILE_APPROVAL_WITH_ROOT = """{"id":"p-9","method":"item/fileChange/requestApproval","params":{"threadId":"t1","turnId":"u1","itemId":"i3","startedAtMs":1,"reason":"write","grantRoot":"/work"}}"""

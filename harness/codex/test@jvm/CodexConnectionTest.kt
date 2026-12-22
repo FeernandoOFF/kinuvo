@@ -24,6 +24,9 @@ private class PipeChannel(var stderr: String = "") : CodexChannel {
     val written = Channel<String>(Channel.UNLIMITED)
     var closes = 0
     var failWrites = false
+    var firstTailGate: CompletableDeferred<Unit>? = null
+    var stuckWrite: CompletableDeferred<Unit>? = null
+    private var tailCalls = 0
 
     fun emit(line: String) { incoming.trySend(line) }
     fun eof() { incoming.close() }
@@ -39,14 +42,19 @@ private class PipeChannel(var stderr: String = "") : CodexChannel {
 
     override suspend fun writeLine(line: String) {
         if (failWrites) throw java.io.IOException("broken pipe")
+        stuckWrite?.await()
         written.send(line)
     }
 
-    override suspend fun stderrTail() = stderr
+    override suspend fun stderrTail(): String {
+        if (tailCalls++ == 0) firstTailGate?.await()
+        return stderr
+    }
 
     override fun close() {
         closes++
         incoming.close()
+        stuckWrite?.completeExceptionally(java.io.IOException("broken pipe"))
     }
 }
 
@@ -220,6 +228,46 @@ val CodexConnectionTest by testSuite(testConfig = TestConfig.testScope(true)) {
         assertEquals(emptyList(), streamed.await())
         assertEquals(CodexLost.Reason.Closed, rig.connection.lost.await().reason)
         assertEquals(1, rig.pipe.closes)
+    } }
+
+    test("a close whose stderr wait outlasts the end of output is still Closed, never Eof") { virtual {
+        val rig = Rig(this)
+        val gate = CompletableDeferred<Unit>()
+        rig.pipe.firstTailGate = gate
+        val closing = launch { rig.connection.close() }
+        runCurrent()
+        assertTrue(!rig.connection.lost.isCompleted)
+        gate.complete(Unit)
+        closing.join()
+        assertEquals(CodexLost.Reason.Closed, rig.connection.lost.await().reason)
+        assertEquals(1, rig.pipe.closes)
+    } }
+
+    test("a write stalled past the timeout loses the connection instead of hanging, and queued writes fail with it") { virtual {
+        val rig = Rig(this, timeoutMillis = 1_000)
+        rig.pipe.stuckWrite = CompletableDeferred()
+        val stalled = async { runCatching { rig.connection.request("a") } }
+        val queued = async { runCatching { rig.connection.request("b") } }
+        runCurrent()
+        advanceTimeBy(1_001)
+        val lost = rig.connection.lost.await()
+        assertEquals(CodexLost.Reason.ProtocolFailure, lost.reason)
+        assertTrue("stalled" in lost.detail)
+        assertEquals(lost, assertIs<CodexLostException>(stalled.await().exceptionOrNull()).lost)
+        assertEquals(lost, assertIs<CodexLostException>(queued.await().exceptionOrNull()).lost)
+        assertEquals(1, rig.pipe.closes)
+    } }
+
+    test("a file change approval that asks for a root is declined without asking, and one without is the handler's call") { virtual {
+        val asked = mutableListOf<FileChangeApprovalRequest>()
+        val rig = Rig(this, ScriptedHandler().apply { onFileChange = { asked += it; ApprovalDecision.Accept } })
+        rig.pipe.emit(FILE_APPROVAL_WITH_ROOT)
+        runCurrent()
+        assertEquals("""{"id":"p-9","result":{"decision":"decline"}}""", rig.pipe.written.receive())
+        rig.pipe.emit(FILE_APPROVAL)
+        runCurrent()
+        assertEquals("""{"id":"p-7","result":{"decision":"accept"}}""", rig.pipe.written.receive())
+        assertEquals(listOf("i2"), asked.map { it.itemId })
     } }
 
     test("MCP status is read through every page, and a repeating cursor is refused") { virtual {

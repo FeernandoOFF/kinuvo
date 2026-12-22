@@ -30,8 +30,8 @@ data class InitializeResponse(
 
 /** The signed-in account's kind only; the account, email and workspace are never decoded. */
 @Serializable
-data class AccountReadResponse(val authenticated: Boolean? = null, val requiresOpenaiAuth: Boolean = true, val account: AccountKind? = null) {
-    val needsSignIn get() = requiresOpenaiAuth && authenticated != true && account == null
+data class AccountReadResponse(val requiresOpenaiAuth: Boolean = true, val account: AccountKind? = null) {
+    val needsSignIn get() = requiresOpenaiAuth && account == null
 }
 
 @Serializable
@@ -271,7 +271,10 @@ data class CommandApprovalRequest(
     val networkApprovalContext: JsonElement? = null,
 )
 
-/** The request carries no patch; it is matched to the pending one by [itemId]. */
+/**
+ * The request carries no patch; it is matched to the pending one by [itemId]. A [grantRoot] asks for writes under that root for the rest of the session and
+ * the response cannot accept the change without it, so the connection declines such a request without asking the handler.
+ */
 @Serializable
 data class FileChangeApprovalRequest(val threadId: String, val turnId: String, val itemId: String, val reason: String? = null, val grantRoot: String? = null)
 

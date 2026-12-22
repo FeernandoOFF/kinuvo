@@ -3,7 +3,8 @@ package kinuvo.harness.codex
 private const val REDACTED = "[redacted]"
 
 private val Rules: List<Pair<Regex, (MatchResult) -> String>> = listOf(
-    Regex("""(?i)("?(?:authorization|access_token|refresh_token|id_token|api_key|apikey|openai_api_key|secret|password|token|account_id)"?\s*[:=]\s*)("[^"]*"|(?:bearer\s+)?[^\s,;"']+)""") to { it.groupValues[1] + REDACTED },
+    Regex("""(?i)("?(?:proxy[-_]authorization|authorization|(?:x[-_])?api[-_]?key|openai[-_]api[-_]key|chatgpt[-_]account[-_]id|account[-_]id|access[-_]token|refresh[-_]token|id[-_]token|secret|password|token)"?\s*[:=]\s*)("[^"]*"|(?:(?:bearer|basic)\s+)?[^\s,;"']+)""") to { it.groupValues[1] + REDACTED },
+    Regex("""(?i)\b((?:set[-_])?cookie\s*[:=]\s*)[^\r\n]*""") to { it.groupValues[1] + REDACTED },
     Regex("""(?i)\bbearer\s+[A-Za-z0-9._~+/=-]+""") to { "Bearer $REDACTED" },
     Regex("""\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*""") to { REDACTED },
     Regex("""\bsk-[A-Za-z0-9_-]{8,}""") to { REDACTED },
