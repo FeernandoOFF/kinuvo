@@ -100,6 +100,19 @@ val RemoteReducerTest by testSuite {
         assertFalse(f.cursor.lost); assertEquals(0, f.cursor.position)
         assertEquals(1, f.events.filterIsInstance<HarnessEvent.Output>().size)
     }
+    test("a late abandoned run seen mid-way while the next submission awaits its receipt does not lose the binding") {
+        val f = ReducerFixture()
+        f.admit("wait", "local-wait")
+        f.apply(RemoteReducer(f.cursor).abandoned("wait"))
+        f.admit("permission", "local-permission")
+        f.event(1, AgUiEvent.TextMessageContent("late", "late"), "late")
+        assertFalse(f.cursor.lost)
+        f.apply(RemoteReducer(f.cursor).receipt("permission", RemoteReceipt("permission", false)))
+        f.event(0, AgUiEvent.RunStarted(f.source.value, "permission"), "permission")
+        f.event(2, AgUiEvent.TextMessageContent("late", "later"), "late")
+        assertFalse(f.cursor.lost)
+        assertTrue(f.events.filterIsInstance<HarnessEvent.Lost>().isEmpty())
+    }
     test("a run event gap loses the binding once") {
         val f = ReducerFixture(); f.admit(); f.receipt(); f.start()
         f.event(9, AgUiEvent.TextMessageContent("answer", "lost"))

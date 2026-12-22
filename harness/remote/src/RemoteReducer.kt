@@ -115,7 +115,11 @@ internal class RemoteReducer(private val cursor: RemoteCursor) {
         if (expected.size == cursor.submissions.values.count { !it.terminal } && expected.none { change.runId == it || change.runId.startsWith("$it~") }) return RemoteTransition(cursor)
         val run = cursor.runs[change.runId] ?: RemoteRun()
         if (change.index <= run.index) return RemoteTransition(cursor)
-        if (change.index != run.index + 1) return lost("Remote run event gap")
+        if (change.index != run.index + 1) {
+            // A run first seen mid-way that no receipt awaits is another submission's, e.g. an abandoned send that landed late.
+            val awaited = expected.any { change.runId == it || change.runId.startsWith("$it~") }
+            return if (run.index == -1 && !awaited) RemoteTransition(cursor) else lost("Remote run event gap")
+        }
         val event = change.event
         if (event is AgUiEvent.RunStarted && (event.threadId != cursor.sessionId.value || event.runId != change.runId) ||
             event is AgUiEvent.RunFinished && (event.threadId != cursor.sessionId.value || event.runId != change.runId))
