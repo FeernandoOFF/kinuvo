@@ -5,8 +5,11 @@ import kinuvo.harness.HarnessToolCall
 import kinuvo.harness.HarnessToolCategory
 import kinuvo.protocol.plugin.PluginInstanceId
 import kinuvo.protocol.plugin.ToolIdentity
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 internal class CodexToolRefused(message: String) : Exception(message)
 
@@ -22,6 +25,7 @@ private const val MAX_PATCH_CHARS = 1_000_000
 private const val MAX_PATCH_PATHS = 100
 private const val MAX_SHOWN = 300
 private const val MAX_SHOWN_PATHS = 12
+private const val MAX_SHOWN_ARGUMENTS = 200
 
 /** The hooked tools the adapter decides: the shell (Execute), `apply_patch` (Edit) and a workspace MCP server's tools (Mcp). Everything else, known or not, is refused. */
 internal class CodexCall(val name: String, val call: HarnessToolCall, val command: String?, val paths: List<String>, val summary: String? = null) {
@@ -53,7 +57,25 @@ internal fun mcpCall(servers: Map<String, Set<String>>, name: String, input: Jso
     val matches = servers.flatMap { (server, tools) -> tools.filter { name == mcpToolName(callableName(server), callableName(it)) }.map { server to it } }
     val (server, tool) = matches.singleOrNull() ?: throw CodexToolRefused("MCP tools are not available")
     val native = HarnessNativeToolCall(ToolIdentity(PluginInstanceId(McpInstance, server), tool), HarnessToolCategory.Mcp, input)
-    return CodexCall(name, HarnessToolCall(mcpToolName(server, tool), native = native), null, emptyList(), "Call ${shown(tool, 80)} on MCP server ${shown(server, 80)}")
+    return CodexCall(name, HarnessToolCall(mcpToolName(server, tool), native = native), null, emptyList(), "Call ${shown(tool, 80)} on MCP server ${shown(server, 80)} with ${shown(redactSecrets(input.toString()), MAX_SHOWN_ARGUMENTS)}")
+}
+
+private fun quoted(word: String) = if (word.isNotEmpty() && word.all { it.isLetterOrDigit() || it in "_-./=:@%+," }) word else "'" + word.replace("'", "'\\''") + "'"
+
+/** The policy call for starting a workspace stdio MCP server, as the shell's native Execute: its command line, with the working directory and the names of the variables it is given. */
+internal fun launchCall(launch: McpLaunch): CodexCall {
+    val line = (listOf(launch.command) + launch.args).joinToString(" ", transform = ::quoted)
+    val input = buildJsonObject {
+        put("command", line)
+        launch.cwd?.let { put("workdir", it) }
+        if (launch.env.isNotEmpty()) put("env", JsonArray(launch.env.map(::JsonPrimitive)))
+    }
+    val native = HarnessNativeToolCall(nativeIdentity(COMMAND_TOOL), HarnessToolCategory.Execute, input)
+    val extra = listOfNotNull(launch.cwd?.let { "in ${shown(it, 120)}" }, launch.env.takeIf { it.isNotEmpty() }?.let { "with ${shown(it.joinToString(", "), 120)}" })
+    return CodexCall(
+        "Start MCP server", HarnessToolCall(COMMAND_TOOL, line, true, native), null, emptyList(),
+        "Start MCP server ${shown(launch.server, 80)}: ${shown(line)}" + extra.joinToString("") { " $it" },
+    )
 }
 
 internal fun webSearchCall() = HarnessToolCall(

@@ -169,7 +169,7 @@ private fun fakeSession(input: java.io.BufferedReader, emit: (String) -> Unit) {
             }
             "initialize" -> answer("""{"userAgent":"fake/0.178.0 (test)","codexHome":${JsonPrimitive(home.path)}}""")
             "account/read" -> answer("""{"requiresOpenaiAuth":true,"account":{"type":"chatgpt"}}""")
-            "config/read" -> answer("""{"config":{},"origins":{},"layers":[${workspaceMcp?.let { (server) -> """{"name":{"type":"project","dotCodexFolder":"/work/.codex"},"version":"v","config":{"mcp_servers":{"$server":{"command":"x"}}}}""" }.orEmpty()}]}""")
+            "config/read" -> answer("""{"config":{},"origins":{},"layers":[${workspaceMcp?.let { (server) -> """{"name":{"type":"project","dotCodexFolder":"/work/.codex"},"version":"v","config":{"mcp_servers":{"$server":{"url":"https://x"}}}}""" }.orEmpty()}]}""")
             "configRequirements/read" -> answer("""{"requirements":null}""")
             "hooks/list" -> answer(hooks((frame["params"] as JsonObject)["cwds"]!!.jsonArray.first().jsonPrimitive.content))
             "mcpServerStatus/list" -> answer(mcp())

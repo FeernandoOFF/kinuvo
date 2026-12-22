@@ -341,10 +341,12 @@ val CodexRequestsTest by testSuite(testConfig = TestConfig.testScope(true)) {
         rig.begin()
         rig.run.workspaceMcp = mapOf("ws" to setOf("t"))
         for ((i, case) in listOf("allow-once" to true, "deny" to false, null to false).withIndex()) {
-            val reply = async { rig.requests.hook(hook("w$i", "mcp__ws__t", "{}")) }
+            val reply = async { rig.requests.hook(hook("w$i", "mcp__ws__t", """{"repo":"a/b","token":"sk-abcdefghijkl","n":"${"x".repeat(500)}"}""")) }
             runCurrent()
             val approval = assertIs<PendingInteraction.HarnessApproval>(rig.pending().single())
-            assertEquals("Call t on MCP server ws", approval.description)
+            val description = approval.description.orEmpty()
+            assertTrue(description.startsWith("""Call t on MCP server ws with {"repo":"a/b","token":[redacted],"""), description)
+            assertTrue("sk-abcdefghijkl" !in description && description.length < 330, description)
             rig.answer(case.first)
             runCurrent()
             assertEquals(case.second, reply.await().allowed, case.first)

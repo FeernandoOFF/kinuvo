@@ -174,6 +174,7 @@ internal class CodexSession(
         val version = connection.initialize(CodexClient).version
         if (version?.supported != true) throw CodexRefused("Codex ${version ?: "(unknown version)"} is not a supported version")
         if (connection.readAccount().needsSignIn) throw CodexRefused("Codex is not signed in")
+        admitWorkspaceLaunches(turn.run, connection, expectation)
         expectation = preflight(connection, expectation, enroll = true)
         val locked = lockedConfig(webSearch)
         val known = gate.withLock { reducer.threadId }
@@ -196,6 +197,21 @@ internal class CodexSession(
         turn.threadId = response.thread.id
         turn.run.bindThread(response.thread.id)
         return response.thread.id
+    }
+
+    /**
+     * Codex starts every stdio MCP server a workspace config defines at `thread/start`, so each launch is decided by the Policy first, as a native Execute,
+     * and a refusal ends the turn before any thread exists. The wait for an Ask is outside the preflight's deadline.
+     */
+    private suspend fun admitWorkspaceLaunches(run: CodexRun, connection: CodexConnection, expectation: CodexExpectation) {
+        val launches = try {
+            withTimeoutOrNull(preflightTimeoutMillis) {
+                val config = connection.readConfig(cwd, preflightTimeoutMillis)
+                settingsRefusal(config, connection.readConfigRequirements(preflightTimeoutMillis), expectation)?.let { throw CodexRefused(it) }
+                workspaceMcpLaunches(config, expectation)
+            }
+        } catch (e: CodexTimeoutException) { null } ?: throw CodexRefused("Codex did not report its settings in time")
+        launches.forEachIndexed { index, launch -> requests.mcpLaunch(run, index, launch)?.let { throw CodexRefused(it) } }
     }
 
     /** Refuses the turn when this Codex's settings, hooks or MCP servers would let a tool run outside the Policy, and returns what it verified, workspace MCP servers included; [enroll] trusts Kinuvo's own hook once. */

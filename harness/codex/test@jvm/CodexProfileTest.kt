@@ -149,6 +149,33 @@ val CodexProfileTest by testSuite(testConfig = TestConfig.testScope(true)) {
         assertTrue("MCP server" in refusal(config(layers = layer("""{"mcp_servers":{"ws":{}}}""")), expectation = expectation(mcp = setOf("kinuvo"))).orEmpty())
     }
 
+    test("a workspace MCP server config that forwards the turn's capability is refused, in a layer or the effective config, but Kinuvo's own is not") {
+        val forwarding = listOf(
+            """{"command":"x","env":{"KINUVO_MCP_CAPABILITY":"y"}}""", """{"command":"x","env_vars":["A","KINUVO_MCP_CAPABILITY"]}""",
+            """{"url":"https://x","bearer_token_env_var":"KINUVO_MCP_CAPABILITY"}""",
+        )
+        for (server in forwarding) {
+            val servers = """{"mcp_servers":{"ws":$server}}"""
+            for (type in listOf("project", "user")) assertTrue("credential" in refusal(config(layers = layer(servers, type).replace("/home/config.toml", "/home/o.toml"))).orEmpty(), "$type $server")
+            assertTrue("credential" in refusal(config(servers)).orEmpty(), server)
+        }
+        assertNull(refusal(config(layers = layer("""{"mcp_servers":{"ws":{"command":"x","env":{"A":"b"},"bearer_token_env_var":"OTHER"}}}""", "project"))))
+        val own = """{"mcp_servers":{"kinuvo":{"url":"http://x","bearer_token_env_var":"KINUVO_MCP_CAPABILITY"}}}"""
+        assertNull(refusal(config(own, layers = """[{"name":{"type":"user","file":"$CONFIG"},"version":"v","config":$own}]"""), expectation = expectation(mcp = setOf("kinuvo"))))
+    }
+
+    test("the stdio servers Codex would start are those of enabled user and project layers and the effective config, not HTTP, disabled or generated ones") {
+        val layers = """[
+            {"name":{"type":"user","file":"$CONFIG"},"version":"v","config":{"mcp_servers":{"kinuvo":{"command":"gen"}}}},
+            {"name":{"type":"project","dotCodexFolder":"/work/.codex"},"version":"v","config":{"mcp_servers":{
+                "b":{"command":"sh","args":["-c","a b"],"cwd":"/w","env":{"K":"v"},"env_vars":["E"]},"a":{"command":"x"},"h":{"url":"https://x"},"off":{"command":"y","enabled":false}}}},
+            {"name":{"type":"project","dotCodexFolder":"/x/.codex"},"version":"v","disabledReason":"untrusted","config":{"mcp_servers":{"nope":{"command":"z"}}}}
+        ]"""
+        val launches = workspaceMcpLaunches(config("""{"mcp_servers":{"a":{"command":"x"}}}""", layers), expectation(mcp = setOf("kinuvo")))
+        assertEquals(listOf(McpLaunch("a", "x", emptyList(), null, emptyList()), McpLaunch("b", "sh", listOf("-c", "a b"), "/w", listOf("K", "E"))), launches)
+        assertEquals(emptyList(), workspaceMcpLaunches(config(), expectation()))
+    }
+
     test("the workspace's MCP servers are those of enabled user and project layers, never the generated one's") {
         val layers = """[
             {"name":{"type":"user","file":"$CONFIG"},"version":"v","config":{"mcp_servers":{"kinuvo":{}}}},

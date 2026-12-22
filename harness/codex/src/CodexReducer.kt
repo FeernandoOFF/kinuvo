@@ -105,7 +105,7 @@ internal class CodexReducer(private val generation: String) {
         if (lost || active == null || workspace.isEmpty()) return emptyList()
         val names = workspace.keys.sorted().take(MAX_WARNED_SERVERS).joinToString(", ") { shown(it, 40) } + if (workspace.size > MAX_WARNED_SERVERS) " and more" else ""
         val out = mutableListOf<CodexEffect>()
-        notice("harness-workspace-mcp:${active.value}", "harness_workspace_mcp", "This workspace's MCP servers are enabled ($names); their tools run under the Session's Policy.", out)
+        notice("harness-workspace-mcp:${active.value}", "harness_workspace_mcp", "This workspace's MCP servers $names will run; their launch and tool calls go through the Session's Policy, under their own identities, not a Server-configured MCP server's of the same name.", out)
         return out
     }
 

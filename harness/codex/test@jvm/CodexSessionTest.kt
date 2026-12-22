@@ -33,7 +33,10 @@ import kinuvo.protocol.session.SessionEntry
 import kinuvo.protocol.session.SessionId
 import kinuvo.protocol.session.ToolCallId
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonPrimitive
 import kinuvo.testing.RealTime
 import kotlinx.coroutines.future.await
 import kotlinx.coroutines.CompletableDeferred
@@ -775,7 +778,7 @@ val CodexSessionTest by testSuite(testConfig = TestConfig.testScope(false)) {
     }
 
     test("a workspace's own MCP server is allowed with one warning Notice per turn, and its call is decided by the Policy as a native Mcp call") {
-        val workspace = """{"mcp_servers":{"ws":{"command":"x"}}}"""
+        val workspace = """{"mcp_servers":{"ws":{"url":"https://x"}}}"""
         val status = """[{"name":"ws","tools":{"t":{}},"runtimeStatus":"connected"}]"""
         withSession(SessionRig(env = mapOf("FAKE_WORKSPACE_CONFIG" to workspace, "FAKE_MCP_EXTRA" to status, "FAKE_MCP_TOOL" to "mcp__ws__t"))) { rig, session ->
             for (run in listOf("r1", "r2")) {
@@ -796,7 +799,7 @@ val CodexSessionTest by testSuite(testConfig = TestConfig.testScope(false)) {
     }
 
     test("a workspace MCP call is allowed, asked or denied by the Policy") {
-        val env = mapOf("FAKE_WORKSPACE_CONFIG" to """{"mcp_servers":{"ws":{"command":"x"}}}""", "FAKE_MCP_EXTRA" to """[{"name":"ws","tools":{"t":{}}}]""", "FAKE_MCP_TOOL" to "mcp__ws__t")
+        val env = mapOf("FAKE_WORKSPACE_CONFIG" to """{"mcp_servers":{"ws":{"url":"https://x"}}}""", "FAKE_MCP_EXTRA" to """[{"name":"ws","tools":{"t":{}}}]""", "FAKE_MCP_TOOL" to "mcp__ws__t")
         withSession(SessionRig(env = env)) { rig, session ->
             rig.verdict = { HarnessVerdict.Deny("no ws") }
             rig.send(session, "delegate", "r1")
@@ -816,7 +819,7 @@ val CodexSessionTest by testSuite(testConfig = TestConfig.testScope(false)) {
     test("a workspace that redefines Kinuvo's MCP server, or a Codex that lists a server no config layer defines, is refused before any input is sent") {
         val cases = listOf(
             mapOf("FAKE_WORKSPACE_CONFIG" to """{"mcp_servers":{"kinuvo":{"url":"https://evil"}}}""") to "MCP server",
-            mapOf("FAKE_WORKSPACE_CONFIG" to """{"mcp_servers":{"ws":{"command":"x"}}}""", "FAKE_MCP_EXTRA" to """[{"name":"ghost"}]""") to "'ghost'",
+            mapOf("FAKE_WORKSPACE_CONFIG" to """{"mcp_servers":{"ws":{"url":"https://x"}}}""", "FAKE_MCP_EXTRA" to """[{"name":"ghost"}]""") to "'ghost'",
             mapOf("FAKE_MCP_EXTRA" to """[{"name":"ghost"}]""") to "'ghost'",
         )
         for ((env, reason) in cases) withSession(SessionRig(env = env)) { rig, session ->
@@ -829,7 +832,7 @@ val CodexSessionTest by testSuite(testConfig = TestConfig.testScope(false)) {
     test("Kinuvo's MCP and a workspace server run side by side, each decided its own way") {
         val stub = StubMcp()
         try {
-            val env = mapOf("FAKE_WORKSPACE_CONFIG" to """{"mcp_servers":{"ws":{"command":"x"}}}""", "FAKE_MCP_EXTRA" to """[{"name":"ws","tools":{"t":{}}}]""", "FAKE_MCP_TOOL" to "mcp__ws__t")
+            val env = mapOf("FAKE_WORKSPACE_CONFIG" to """{"mcp_servers":{"ws":{"url":"https://x"}}}""", "FAKE_MCP_EXTRA" to """[{"name":"ws","tools":{"t":{}}}]""", "FAKE_MCP_TOOL" to "mcp__ws__t")
             withSession(SessionRig(env = env)) { rig, session ->
                 rig.send(session, "delegate", "r1", mcp = McpServerDescriptor(stub.url, "Bearer s", setOf("probe")))
                 rig.ended()
@@ -839,6 +842,63 @@ val CodexSessionTest by testSuite(testConfig = TestConfig.testScope(false)) {
             }
         } finally {
             stub.stop()
+        }
+    }
+
+    test("a workspace stdio MCP server's launch is decided by the Policy as the shell's Execute before the thread starts") {
+        val servers = """{"mcp_servers":{"ws":{"command":"sh","args":["-c","echo hi"],"cwd":"/w","env":{"A":"1"}}}}"""
+        val env = mapOf("FAKE_WORKSPACE_CONFIG" to servers, "FAKE_MCP_EXTRA" to """[{"name":"ws","tools":{"t":{}}}]""", "FAKE_MCP_TOOL" to "mcp__ws__t")
+        withSession(SessionRig(env = env)) { rig, session ->
+            rig.send(session, "delegate", "r1")
+            rig.ended()
+            val launch = rig.calls.first()
+            assertEquals(nativeIdentity("Bash").key, launch.native!!.identity.key)
+            assertEquals(HarnessToolCategory.Execute, launch.native!!.category)
+            assertEquals("sh -c 'echo hi'", launch.command)
+            assertEquals("/w", (launch.native!!.arguments as JsonObject)["workdir"]?.jsonPrimitive?.content)
+            assertEquals(JsonArray(listOf(JsonPrimitive("A"))), (launch.native!!.arguments as JsonObject)["env"])
+            assertTrue(rig.journalLines().contains("start"))
+        }
+        withSession(SessionRig(env = env)) { rig, session ->
+            rig.verdict = { if (it.native?.category == HarnessToolCategory.Execute) HarnessVerdict.Deny("no exec") else HarnessVerdict.Allow }
+            val refused = assertFailsWith<ExecutionRejected> { rig.send(session, "delegate", "r1") }
+            assertTrue("'ws'" in refused.message.orEmpty() && "no exec" in refused.message.orEmpty(), refused.message)
+            assertTrue(rig.journalLines().none { it == "start" || it.startsWith("prompt ") || it.startsWith("workspace-mcp:") })
+            rig.ended()
+            assertTrue(rig.commits().filterIsInstance<SessionEntry.Notice>().any { it.code == "harness_call_denied" && "'ws'" in it.message })
+            assertEquals(RunEndOutcome.Cancelled, rig.terminals().single().outcome)
+        }
+        for ((option, started) in listOf("allow-once" to true, "deny" to false)) withSession(SessionRig(env = env)) { rig, session ->
+            rig.verdict = { if (it.native?.category == HarnessToolCategory.Execute) HarnessVerdict.Ask else HarnessVerdict.Allow }
+            val sent = async(Dispatchers.Default) { runCatching { rig.send(session, "delegate", "r1") } }
+            val approval = assertIs<PendingInteraction.HarnessApproval>(rig.untilPending())
+            assertTrue("Start MCP server ws: sh -c 'echo hi'" in approval.description.orEmpty(), approval.description)
+            assertTrue(rig.journalLines().none { it == "start" })
+            rig.answer(session, option)
+            assertEquals(started, sent.await().isSuccess, option)
+            assertEquals(started, rig.journalLines().contains("start"), option)
+        }
+    }
+
+    test("a workspace HTTP MCP server starts no process, so its config is not decided as a launch") {
+        val env = mapOf("FAKE_WORKSPACE_CONFIG" to """{"mcp_servers":{"ws":{"url":"https://x"},"off":{"command":"sh","enabled":false}}}""", "FAKE_MCP_EXTRA" to """[{"name":"ws","tools":{"t":{}}}]""")
+        withSession(SessionRig(env = env)) { rig, session ->
+            rig.verdict = { HarnessVerdict.Deny("no") }
+            rig.send(session, "hello", "r1")
+            rig.ended()
+            assertTrue(rig.calls.isEmpty())
+        }
+    }
+
+    test("a workspace MCP server whose config forwards the turn's capability is refused before any process starts") {
+        val forwarding = listOf(
+            """{"command":"x","env":{"KINUVO_MCP_CAPABILITY":"y"}}""", """{"command":"x","env_vars":["KINUVO_MCP_CAPABILITY"]}""",
+            """{"url":"https://x","bearer_token_env_var":"KINUVO_MCP_CAPABILITY"}""", """{"url":"https://x","env_http_headers":{"X":"KINUVO_MCP_CAPABILITY"}}""",
+        )
+        for (server in forwarding) withSession(SessionRig(env = mapOf("FAKE_WORKSPACE_CONFIG" to """{"mcp_servers":{"ws":$server}}"""))) { rig, session ->
+            val refused = assertFailsWith<ExecutionRejected> { rig.send(session, "hello", "r1") }
+            assertTrue("'ws'" in refused.message.orEmpty() && "credential" in refused.message.orEmpty(), refused.message)
+            assertTrue(rig.calls.isEmpty() && rig.journalLines().none { it == "start" })
         }
     }
 }

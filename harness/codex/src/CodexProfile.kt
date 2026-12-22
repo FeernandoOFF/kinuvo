@@ -122,6 +122,8 @@ internal fun settingsRefusal(config: ConfigReadResponse, requirements: ConfigReq
         layerRefusal(layer, expectation, generated, workspace)?.let { return it }
     }
     val effective = config.config
+    (effective["mcp_servers"] as? JsonObject)?.entries?.firstOrNull { (name, server) -> name != KINUVO_MCP && (server as? JsonObject)?.forwardsCapability() == true }
+        ?.let { return "Codex settings forward Kinuvo's MCP credential to the MCP server '${it.key.take(40)}'" }
     if (expectation.profile.webSearch.not() && effective.text("web_search").let { it != null && it != "disabled" }) return "Codex enables web search where Kinuvo's Policy does not allow it"
     requirements.requirements?.let { required ->
         if ((required["allowManagedHooksOnly"] as? JsonPrimitive)?.booleanOrNull == true) return "Codex settings disable Kinuvo's hook"
@@ -144,6 +146,32 @@ internal fun workspaceMcpServers(config: ConfigReadResponse, expectation: CodexE
         .flatMap { ((it["config"] as? JsonObject)?.get("mcp_servers") as? JsonObject)?.keys.orEmpty() }
         .toSet()
 
+/** A workspace stdio MCP server's own process, as Codex starts it at `thread/start`; [env] names only, never values. */
+internal data class McpLaunch(val server: String, val command: String, val args: List<String>, val cwd: String?, val env: List<String>)
+
+/** The stdio MCP servers the user and project layers (and the effective config) define and enable, which Codex would start; only valid once [settingsRefusal] passed. */
+internal fun workspaceMcpLaunches(config: ConfigReadResponse, expectation: CodexExpectation): List<McpLaunch> {
+    val layers = config.layers.orEmpty().mapNotNull { it as? JsonObject }
+        .filter { layer -> layer["disabledReason"].let { !(it is JsonPrimitive && it.isString) } && !isGenerated(layer["name"] as? JsonObject, expectation) }
+        .mapNotNull { (it["config"] as? JsonObject)?.get("mcp_servers") as? JsonObject }
+    return (layers + listOfNotNull(config.config["mcp_servers"] as? JsonObject))
+        .flatMap { servers -> servers.entries.filter { it.key != KINUVO_MCP }.mapNotNull { (name, server) -> (server as? JsonObject)?.let { launch(name, it) } } }
+        .distinct().sortedBy { it.server }
+}
+
+private fun launch(server: String, config: JsonObject): McpLaunch? {
+    if ((config["enabled"] as? JsonPrimitive)?.booleanOrNull == false) return null
+    val command = config.text("command") ?: return null
+    val args = (config["args"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+    val env = (config["env"] as? JsonObject)?.keys.orEmpty() + (config["env_vars"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+    return McpLaunch(server, command, args, config.text("cwd"), env.toList())
+}
+
+private val CapabilityKeys = listOf("env", "env_vars", "bearer_token_env_var", "env_http_headers")
+
+/** Whether the server's config would hand the turn's MCP capability to a process or request Kinuvo does not gate. */
+private fun JsonObject.forwardsCapability() = CapabilityKeys.any { this[it]?.toString()?.contains(MCP_CAPABILITY_VAR) == true }
+
 private val ProviderKeys = listOf("auth", "command", "base_url", "http_headers", "env_http_headers", "query_params", "env_key", "env_key_instructions")
 
 /** The generated config names only its own MCP servers; user and project layers may add others, but never one whose hook names could pass for Kinuvo's. */
@@ -155,6 +183,8 @@ private fun layerRefusal(layer: JsonObject, expectation: CodexExpectation, gener
             else -> !workspace
         }
     }?.let { return "Codex settings add the MCP server '${it.take(40)}'" }
+    if (!generated) (layer["mcp_servers"] as? JsonObject)?.entries?.firstOrNull { (it.value as? JsonObject)?.forwardsCapability() == true }
+        ?.let { return "Codex settings forward Kinuvo's MCP credential to the MCP server '${it.key.take(40)}'" }
     if (layer["plugins"].hasKeys() || layer["marketplaces"].hasKeys()) return "Codex settings add plugins"
     if (layer["apps"].present()) return "Codex settings add Apps"
     if (layer["notify"].present()) return "Codex settings add a notify helper"

@@ -206,7 +206,23 @@ internal class CodexRequests(
         Call(id, name, arguments, call?.command, call?.paths.orEmpty(), parent).also { calls[id] = it }
     }
 
-    private suspend fun decide(run: CodexRun, record: Call, call: CodexCall): CodexHookResult {
+    /**
+     * Decides a workspace stdio MCP server's own process as a native Execute, before Codex starts it: Allow and an approved Ask return null, anything else
+     * the reason, which names the server and is also shown as a Notice.
+     */
+    suspend fun mcpLaunch(run: CodexRun, index: Int, launch: McpLaunch): String? {
+        val call = launchCall(launch)
+        val id = "mcp-launch-${run.runId.value}-$index"
+        val record = admit(run, id, call.name, JsonObject(emptyMap()), call) ?: return DENIED
+        val result = try {
+            decide(run, record, call, "MCP server '${shown(launch.server, 40)}' will not start: ")
+        } finally {
+            withContext(NonCancellable) { lock.withLock { record.stage = Stage.Done; calls.remove(id) } }
+        }
+        return if (result.allowed) null else result.body
+    }
+
+    private suspend fun decide(run: CodexRun, record: Call, call: CodexCall, prefix: String = ""): CodexHookResult {
         val verdict = try {
             policy.decide(registration, binding.state.sessionId, run.kind, call.call)
         } catch (e: CancellationException) {
@@ -215,11 +231,11 @@ internal class CodexRequests(
             HarnessVerdict.Deny("The policy could not decide")
         }
         val decided = lock.withLock { if (active === run && record.stage == Stage.Deciding) verdict else null }
-            ?: return refuse(run, record.id, DENIED, record)
+            ?: return refuse(run, record.id, prefix + DENIED, record)
         return when (decided) {
             HarnessVerdict.Allow -> allow(run, record)
-            HarnessVerdict.Ask -> if (ask(run, record, call)) allow(run, record) else refuse(run, record.id, "Not approved", record)
-            is HarnessVerdict.Deny -> refuse(run, record.id, decided.reason, record)
+            HarnessVerdict.Ask -> if (ask(run, record, call)) allow(run, record) else refuse(run, record.id, prefix + "Not approved", record)
+            is HarnessVerdict.Deny -> refuse(run, record.id, prefix + decided.reason, record)
         }
     }
 
