@@ -231,7 +231,7 @@ val ChatChromeTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 javax.swing.SwingUtilities.invokeAndWait {
                     runTest {
                         val connection = mutableStateOf<ConnectionState>(ConnectionState.Connected("Test"))
-                        ImageComposeScene(390, 844, Density(1f), coroutineContext = UnconfinedTestDispatcher(testScheduler), content = {
+                        ImageComposeScene(390, 844, Density(1f), coroutineContext = StandardTestDispatcher(testScheduler), content = {
                             KinuvoTheme(dark = false) {
                                 val strips = remember { kinuvo.ui.design.Strips() }
                                 CompositionLocalProvider(kinuvo.ui.design.LocalStrips provides strips) {
@@ -244,7 +244,7 @@ val ChatChromeTest by testSuite(testConfig = TestConfig.testScope(false)) {
                             }
                         }).use { scene ->
                             // Applies writes made outside a snapshot, the test's and the strip's effects', before each render.
-                            fun frame() { repeat(5) { Snapshot.sendApplyNotifications(); scene.render(testScheduler.currentTime * 1_000_000); testScheduler.advanceTimeBy(100) } }
+                            fun frame() { repeat(5) { Snapshot.sendApplyNotifications(); testScheduler.runCurrent(); scene.render(testScheduler.currentTime * 1_000_000); testScheduler.advanceTimeBy(100) } }
                             // Up to 2.5 s more, inside the next threshold: CI sometimes needs extra frames, cause unknown.
                             fun shown(text: String) = (0..5).firstNotNullOfOrNull { if (it > 0) frame(); scene.node(text) }
                             frame()
@@ -274,7 +274,7 @@ val ChatChromeTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 javax.swing.SwingUtilities.invokeAndWait {
                     runTest {
                         val reason = "This Server is too old for this app. Update the Server."
-                        ImageComposeScene(390, 844, Density(1f), coroutineContext = UnconfinedTestDispatcher(testScheduler), content = {
+                        ImageComposeScene(390, 844, Density(1f), coroutineContext = StandardTestDispatcher(testScheduler), content = {
                             KinuvoTheme(dark = false) {
                                 val strips = remember { kinuvo.ui.design.Strips() }
                                 CompositionLocalProvider(kinuvo.ui.design.LocalStrips provides strips) {
@@ -287,7 +287,7 @@ val ChatChromeTest by testSuite(testConfig = TestConfig.testScope(false)) {
                                 }
                             }
                         }).use { scene ->
-                            repeat(5) { scene.render(testScheduler.currentTime * 1_000_000); testScheduler.advanceTimeBy(100) }
+                            repeat(5) { testScheduler.runCurrent(); scene.render(testScheduler.currentTime * 1_000_000); testScheduler.advanceTimeBy(100) }
                             assertNotNull(scene.node("$reason Retrying…"))
                             scene.screenshot("chat-incompatible-snackbar", testScheduler.currentTime * 1_000_000)
                         }
