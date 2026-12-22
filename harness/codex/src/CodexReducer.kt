@@ -22,14 +22,15 @@ internal sealed interface CodexEffect {
 
 private const val MAX_OUTPUT_CHARS = 100_000
 private const val MAX_SUMMARY_CHARS = 500
-internal const val COMMAND_TOOL = "Bash"
-internal const val PATCH_TOOL = "apply_patch"
 
 /**
  * Item types that execute something Kinuvo has not enabled; seeing one is a compatibility violation. A `plan` item is Codex's own output, not a
  * callable tool, so it and every other type not listed here is ignored.
  */
-private val UnsupportedTools = setOf("mcpToolCall", "dynamicToolCall", "functionCallOutput", "collabAgentToolCall", "subAgentActivity", "webSearch", "imageView", "imageGeneration", "sleep")
+private val UnsupportedTools = setOf("mcpToolCall", "dynamicToolCall", "functionCallOutput", "collabAgentToolCall", "subAgentActivity", "imageView", "imageGeneration", "sleep")
+
+/** Hosted web search has no per-call gate; its items are expected only in a turn that was started with it enabled. */
+private const val WEB_SEARCH_ITEM = "webSearch"
 
 /**
  * One generation's turns as Codex reports them. Synchronous and free of I/O: every call returns the effects the session performs, in order.
@@ -57,11 +58,14 @@ internal class CodexReducer(private val generation: String) {
     var stopping: RunId? = null
         private set
     val busy: Boolean get() = run != null
+    /** A run is reserved but its turn was never requested, so a stop can still abandon it. */
+    val preparing: Boolean get() = run != null && !requested
     val isLost: Boolean get() = lost
 
     private var run: RunId? = null
     private var turnId: String? = null
     private var requested = false
+    private var webSearch = false
     private var lost = false
     private var failure: String? = null
     private var usage: RunUsage? = null
@@ -74,6 +78,11 @@ internal class CodexReducer(private val generation: String) {
         check(run == null) { "The harness is already running a turn" }
         run = runId
         return listOf(CodexEffect.Emit(HarnessEvent.TurnStarted(runId)), CodexEffect.Phase(ExecutionPhase.Running))
+    }
+
+    /** Whether the reserved run's turn is started with hosted web search, which only then may report web search items. */
+    fun webSearch(enabled: Boolean) {
+        webSearch = enabled
     }
 
     fun thread(id: String) {
@@ -110,12 +119,12 @@ internal class CodexReducer(private val generation: String) {
     fun stopExpired(stopped: RunId): List<CodexEffect> =
         if (!lost && requested && stopping == stopped && run == stopped) lost("Codex did not end the stopped turn in time") else emptyList()
 
-    /** A refused tool call of the active turn, ordered with the rest of the turn's output; dropped once the turn has ended. */
-    fun denied(itemId: String): List<CodexEffect> {
+    /** A refused tool call of [runId], ordered with the rest of the turn's output; dropped once the turn has ended. */
+    fun denied(runId: RunId, callId: String, reason: String): List<CodexEffect> {
         val active = run
-        if (lost || active == null) return emptyList()
+        if (lost || active == null || active != runId) return emptyList()
         val out = mutableListOf<CodexEffect>()
-        notice("harness-call-denied:${active.value}:$itemId", "harness_call_denied", "Refused a tool call: Codex tools are not available yet.", out)
+        notice("harness-call-denied:${active.value}:$callId", "harness_call_denied", "Refused a tool call: $reason", out)
         return out
     }
 
@@ -211,7 +220,7 @@ internal class CodexReducer(private val generation: String) {
 
     private fun started(item: CodexItem, out: MutableList<CodexEffect>) {
         items[item.id]?.let { if (it.type != item.type) throw CodexProtocolException("Item ${item.id} changed type") else return }
-        if (item.type in UnsupportedTools) throw CodexProtocolException("Codex ran a tool that is not enabled (${item.type.take(40)})")
+        if (item.type in UnsupportedTools || (item.type == WEB_SEARCH_ITEM && !webSearch)) throw CodexProtocolException("Codex ran a tool that is not enabled (${item.type.take(40)})")
         val id = entryId(item.id)
         val state = when (item.type) {
             "agentMessage" -> Item(Kind.Text, item.type, id).also { items[item.id] = it; item.text?.let { text -> append(it, text, out) } }
@@ -341,6 +350,7 @@ internal class CodexReducer(private val generation: String) {
         turnId = null
         stopping = null
         requested = false
+        webSearch = false
         failure = null
         usage = null
         items.clear()

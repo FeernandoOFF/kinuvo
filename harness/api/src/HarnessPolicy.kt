@@ -20,7 +20,8 @@ data class HarnessToolCall(
 /**
  * A call to a tool the adapter identifies by a stable [identity] (never derived from a title), in a [category], with the
  * harness's raw [arguments] and the [path] or [url] it names. An Execute call carries its command in
- * [HarnessToolCall.command]; any other category neither executes nor has one.
+ * [HarnessToolCall.command]; any other category neither executes nor has one. A call touching several files, such as a
+ * patch, lists every one in [paths] and leaves [path] null; the call is decided as a whole, so a refused path refuses it all.
  */
 data class HarnessNativeToolCall(
     val identity: ToolIdentity,
@@ -28,6 +29,7 @@ data class HarnessNativeToolCall(
     val arguments: JsonObject = JsonObject(emptyMap()),
     val path: String? = null,
     val url: String? = null,
+    val paths: List<String> = emptyList(),
 )
 
 /** The kernel's answer to a [HarnessToolCall]. */

@@ -5,6 +5,7 @@ package kinuvo.harness.codex
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
 import de.infix.testBalloon.framework.core.testSuite
+import kinuvo.harness.HarnessPolicy
 import kinuvo.harness.HarnessToolCategory
 import kinuvo.protocol.execution.ExecutionConnection
 import kinuvo.protocol.execution.ExecutionProbe
@@ -50,7 +51,7 @@ private class ProbeRig(
         }
     }
     val factory = CodexExecutionFactory(
-        Dispatchers.IO, File(dir, "homes"), CodexSettings(ownerHome = { owner }), launcher,
+        Dispatchers.IO, HarnessPolicy.Ask, File(dir, "homes"), CodexSettings(ownerHome = { owner }), launcher,
         probeTimeoutMillis = probeTimeoutMillis, requestTimeoutMillis = 5_000, temporaryDirectory = { temporary }, windows = windows,
     )
 
@@ -85,6 +86,19 @@ val CodexFactoryTest by testSuite(testConfig = TestConfig.testScope(false)) {
             assertEquals(listOf("codex", "--version"), rig.commands.first())
             assertEquals(listOf("codex", "app-server", "--stdio", "--strict-config"), rig.commands.last())
             assertTrue(rig.environments.last()["CODEX_HOME"]!!.startsWith(rig.temporary.path))
+        }
+    }
+
+    test("managed startup hooks are reported as a warning, not a refusal, and only when present") {
+        probing(ProbeRig(env = mapOf("FAKE_REQUIREMENTS" to """{"hooks":{"SessionStart":[{"hooks":[{"type":"command"}]}],"managedDir":"/m"}}"""))) { probe ->
+            assertEquals(true to true, probe.readiness.configured to probe.readiness.online)
+            assertEquals("managed_startup_hooks", probe.readiness.reasonCode)
+            assertTrue(probe.readiness.reason.orEmpty().contains("outside Kinuvo's Policy"))
+            assertEquals(true, probe.authenticated)
+        }
+        probing(ProbeRig(env = mapOf("FAKE_REQUIREMENTS" to """{"allowedSandboxModes":["read-only"]}"""))) { probe ->
+            assertNull(probe.readiness.reason)
+            assertTrue(probe.readiness.online)
         }
     }
 

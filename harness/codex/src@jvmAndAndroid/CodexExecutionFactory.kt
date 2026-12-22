@@ -3,6 +3,7 @@ package kinuvo.harness.codex
 import kinuvo.harness.ExecutionFactory
 import kinuvo.harness.ExecutionSession
 import kinuvo.harness.HarnessGates
+import kinuvo.harness.HarnessPolicy
 import kinuvo.harness.SessionBinding
 import kinuvo.protocol.execution.AgentRegistration
 import kinuvo.protocol.execution.ExecutionProbe
@@ -26,17 +27,21 @@ import java.io.IOException
 import java.nio.file.Files
 
 /**
- * Drives `codex app-server` on the Server's own host. Inactive: its gates are unproven, so nothing selects it, and no tool runs until the Policy gate
- * lands. Each Session keeps a private Codex home under [homesRoot]; [launcher] is the test seam for the process.
+ * Drives `codex app-server` on the Server's own host. Every tool call is decided by [policy] through a trusted `PreToolUse` hook, but the gates stay
+ * unproven until the conformance suite lands, so nothing selects it. Each Session keeps a private Codex home under [homesRoot]; [launcher] is the
+ * test seam for the process and [helper] the command that runs the hook helper.
  */
 class CodexExecutionFactory(
     private val io: CoroutineDispatcher,
+    private val policy: HarnessPolicy,
     private val homesRoot: File,
     private val settings: CodexSettings = CodexSettings(),
     private val launcher: CodexLauncher = processLauncher(io),
+    private val helper: List<String> = defaultHelperCommand(),
     private val stopTimeoutMillis: Long = 3_000,
     private val probeTimeoutMillis: Long = 20_000,
     private val requestTimeoutMillis: Long = 30_000,
+    private val preflightTimeoutMillis: Long = 60_000,
     private val temporaryDirectory: () -> File = { File(System.getProperty("java.io.tmpdir")) },
     private val windows: Boolean = System.getProperty("os.name").orEmpty().startsWith("Windows", ignoreCase = true),
 ) : ExecutionFactory {
@@ -82,7 +87,10 @@ class CodexExecutionFactory(
             connection = CodexConnection(process, ProbeHandler, scope, requestTimeoutMillis)
             val reportedByServer = connection.initialize(CodexClient).version
             if (reportedByServer?.supported != true) return unready("Codex ${reportedByServer ?: "(unknown version)"} is not a supported version", "incompatible", version.toString())
-            return if (connection.readAccount().needsSignIn) needsSignIn(version) else ExecutionProbe(ExecutionReadiness(true, true), "Codex", version.toString(), true)
+            if (connection.readAccount().needsSignIn) return needsSignIn(version)
+            val managed = managedStartupHooks(connection.readConfig(directory.path), connection.readConfigRequirements())
+            val readiness = if (managed) ExecutionReadiness(true, true, MANAGED_HOOKS_WARNING, "managed_startup_hooks") else ExecutionReadiness(true, true)
+            return ExecutionProbe(readiness, "Codex", version.toString(), true)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -133,11 +141,8 @@ class CodexExecutionFactory(
         try {
             val ownerAuth = File(settings.ownerHome(), "auth.json")
             withContext(io) { prepareCodexHome(home, ownerAuth) }
-            val launch: suspend (CoroutineScope) -> CodexProcess = { scope ->
-                withContext(io) { prepareCodexHome(home, ownerAuth) }
-                CodexProcess.start(options.argv(), scope, io, cwd, environment(home), launcher)
-            }
-            session = CodexSession(binding, own, previous, cwd, settings.model, stopTimeoutMillis, requestTimeoutMillis, launch)
+            val host = CodexTurnHost(home, ownerAuth, helper, io, options.argv(), cwd, launcher)
+            session = CodexSession(binding, own, previous, cwd, settings.model, stopTimeoutMillis, requestTimeoutMillis, preflightTimeoutMillis, io, host, CodexRequests(registration, binding, policy))
             return session.also { it.start() }
         } catch (e: Throwable) {
             withContext(NonCancellable) {
@@ -150,6 +155,7 @@ class CodexExecutionFactory(
 }
 
 private const val MAX_PROBE_OUTPUT = 64 * 1024
+private const val MANAGED_HOOKS_WARNING = "Managed Codex hooks may run outside Kinuvo's Policy"
 private const val WINDOWS_REASON = "Native Codex isn't supported on Windows yet"
 
 /** The probe never answers an approval: any Codex sends is an error reply. */

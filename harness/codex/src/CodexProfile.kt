@@ -1,0 +1,191 @@
+package kinuvo.harness.codex
+
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+
+internal const val HOOK_TIMEOUT_SECONDS = 600
+
+/**
+ * Every feature the adapter turns off, by the names `codex-cli` 0.178 accepts: images, plan and user-input tools, sub-agents, PTY and unified
+ * exec, Apps and connectors, plugins, browser and computer use, JS and Code Mode, goals and the tool-discovery routes.
+ */
+internal val DisabledFeatures = listOf(
+    "view_image", "image_generation", "imagegenext",
+    "request_permissions", "request_permissions_tool",
+    "multi_agent", "multi_agent_v2", "collab", "enable_fanout", "agent_message_board", "agent_message_board_mcp",
+    "unified_exec", "unified_exec_tty", "experimental_use_unified_exec_tool", "unified_exec_zsh_fork", "shell_zsh_fork",
+    "apps", "connectors", "enable_mcp_apps", "apps_early_resource_discovery",
+    "plugins", "plugin_hooks", "remote_plugin", "plugin_sharing",
+    "browser_use", "browser_use_external", "computer_use", "in_app_browser",
+    "js_repl", "js_repl_tools_only", "code_mode", "code_mode_only",
+    "goals", "sleep_tool", "tool_search", "search_tool", "memories", "memory_tool", "config_tools",
+)
+
+private val SearchFeatures = listOf("web_search_request", "web_search_cached", "standalone_web_search")
+
+/**
+ * The private home's generated `config.toml` for one turn. [hookCommand] is the trusted helper; [trusted] the hook key and hash Codex reported for it;
+ * [projects] the workspace directories whose own config Codex should load, which the preflight then checks like every other layer.
+ */
+internal data class CodexProfile(
+    val hookCommand: String,
+    val webSearch: Boolean,
+    val trusted: Pair<String, String>? = null,
+    val projects: List<String> = emptyList(),
+) {
+    val webSearchMode get() = if (webSearch) "live" else "disabled"
+
+    fun toToml(): String = buildString {
+        appendLine("""cli_auth_credentials_store = "file"""")
+        appendLine("""web_search = "$webSearchMode"""")
+        appendLine("allow_login_shell = false")
+        appendLine("[analytics]\nenabled = false")
+        appendLine("[feedback]\nenabled = false")
+        appendLine("[agents]\nenabled = false")
+        appendLine("[tools.update_plan]\nenabled = false")
+        appendLine("[tools.experimental_request_user_input]\nenabled = false")
+        projects.forEach { appendLine("[projects.${JsonPrimitive(it)}]\ntrust_level = \"trusted\"") }
+        appendLine("[features]\nhooks = true")
+        DisabledFeatures.forEach { appendLine("$it = false") }
+        if (!webSearch) SearchFeatures.forEach { appendLine("$it = false") }
+        appendLine("[[hooks.PreToolUse]]\nmatcher = \"*\"")
+        appendLine("[[hooks.PreToolUse.hooks]]")
+        appendLine("type = \"command\"")
+        appendLine("command = ${JsonPrimitive(hookCommand)}")
+        appendLine("timeout = $HOOK_TIMEOUT_SECONDS")
+        appendLine("onFailure = \"block\"")
+        trusted?.let { (key, hash) ->
+            appendLine("[hooks.state.${JsonPrimitive(key)}]")
+            appendLine("trusted_hash = ${JsonPrimitive(hash)}")
+        }
+    }
+}
+
+/** What a preflight expects of this turn's Codex. [allowedMcp] names the only MCP servers that may exist. */
+internal data class CodexExpectation(
+    val profile: CodexProfile,
+    val configPath: String,
+    val allowedMcp: Set<String> = emptySet(),
+    val canonical: (String) -> String = { it },
+)
+
+internal sealed interface HookCheck {
+    data object Trusted : HookCheck
+    data class NeedsTrust(val key: String, val hash: String) : HookCheck
+}
+
+private val HookEvents = setOf("preToolUse", "permissionRequest")
+
+/**
+ * Why this turn's Codex must be refused, or null. Only what would let a tool run outside the Policy, or loosen it, counts: other hooks,
+ * a disabled or modified Kinuvo hook, extra MCP servers, plugins, Apps, a re-enabled disabled tool, and notify, API or auth helpers.
+ * Instructions, the model and other keys are left alone. The settings are read from the layers Codex merged (user, project, managed), never from the
+ * effective config, which Codex fills with defaults; only the effective web search mode is compared.
+ */
+internal fun settingsRefusal(config: ConfigReadResponse, requirements: ConfigRequirementsResponse, expectation: CodexExpectation): String? {
+    val reported = config.layers ?: return "Codex did not report its settings layers"
+    for (entry in reported) {
+        val reportedLayer = entry as? JsonObject ?: return "Codex reported a settings layer that cannot be read"
+        if (reportedLayer["disabledReason"].let { it is JsonPrimitive && it.isString }) continue
+        val layer = reportedLayer["config"] as? JsonObject ?: return "Codex reported a settings layer that cannot be read"
+        layerRefusal(layer, expectation)?.let { return it }
+    }
+    val effective = config.config
+    if (expectation.profile.webSearch.not() && effective.text("web_search").let { it != null && it != "disabled" }) return "Codex enables web search where Kinuvo's Policy does not allow it"
+    requirements.requirements?.let { required ->
+        if ((required["allowManagedHooksOnly"] as? JsonPrimitive)?.booleanOrNull == true) return "Codex settings disable Kinuvo's hook"
+        (required["featureRequirements"] as? JsonObject)?.forEach { (name, value) ->
+            if (name in DisabledFeatures && (value as? JsonPrimitive)?.booleanOrNull == true) return "Codex settings enable the disabled feature '${name.take(40)}'"
+        }
+    }
+    return null
+}
+
+private val ProviderKeys = listOf("auth", "command", "base_url", "http_headers", "env_http_headers", "query_params", "env_key", "env_key_instructions")
+
+private fun layerRefusal(layer: JsonObject, expectation: CodexExpectation): String? {
+    (layer["mcp_servers"] as? JsonObject)?.keys?.firstOrNull { it !in expectation.allowedMcp }?.let { return "Codex settings add the MCP server '${it.take(40)}'" }
+    if (layer["plugins"].hasKeys() || layer["marketplaces"].hasKeys()) return "Codex settings add plugins"
+    if (layer["apps"].present()) return "Codex settings add Apps"
+    if (layer["notify"].present()) return "Codex settings add a notify helper"
+    if (layer["profile"].present() || layer["profiles"].present()) return "Codex settings select a profile"
+    if (layer["shell_environment_policy"].present()) return "Codex settings change the environment of commands"
+    if (layer["otel"].present()) return "Codex settings add telemetry exporters"
+    if (layer["web_search_indexed_default"].present()) return "Codex settings change web search"
+    for ((key, value) in layer) if (key.endsWith("_base_url") && value.present()) return "Codex settings change the model endpoint"
+    (layer["model_providers"] as? JsonObject)?.values?.forEach { provider ->
+        val entry = provider as? JsonObject ?: return@forEach
+        if (ProviderKeys.any { entry[it].present() }) return "Codex settings change a model provider's endpoint, headers or auth"
+    }
+    if (layer["experimental_use_unified_exec_tool"].isTrue()) return "Codex settings enable the disabled feature 'unified_exec'"
+    (layer["features"] as? JsonObject)?.let { features ->
+        if (features["web_search"].present() || features["web_search_indexed_default"].present()) return "Codex settings change web search"
+    }
+    (layer["features"] as? JsonObject)?.forEach { (name, value) ->
+        if (name in DisabledFeatures && value.isTrue()) return "Codex settings enable the disabled feature '${name.take(40)}'"
+    }
+    val tools = layer["tools"] as? JsonObject
+    if ((tools?.get("update_plan") as? JsonObject)?.get("enabled").isTrue()) return "Codex settings enable the plan tool"
+    if ((tools?.get("experimental_request_user_input") as? JsonObject)?.get("enabled").isTrue()) return "Codex settings enable the user input tool"
+    if (((layer["agents"] as? JsonObject)?.get("enabled")).isTrue()) return "Codex settings enable sub-agents"
+    return null
+}
+
+private fun JsonElement?.isTrue() = (this as? JsonPrimitive)?.booleanOrNull == true
+
+private fun JsonElement?.hasKeys() = (this as? JsonObject)?.isNotEmpty() == true || present()
+
+private fun JsonElement?.present(): Boolean = when (this) {
+    null, JsonNull -> false
+    is JsonObject -> values.any { it.present() }
+    is JsonArray -> isNotEmpty()
+    is JsonPrimitive -> contentOrNull?.isNotEmpty() == true
+}
+
+private fun JsonObject.text(key: String) = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
+
+/**
+ * Why the hooks Codex lists cannot be trusted, or the state of Kinuvo's own. Exactly one enabled, synchronous, unmanaged command hook must be ours
+ * (the generated command, config file and event); any other hook that would run on a tool call is refused, as is a modified or disabled one.
+ */
+internal fun hookCheck(response: HooksListResponse, cwd: String, expectation: CodexExpectation): Pair<HookCheck?, String?> {
+    val entries = response.data.filter { it.cwd == cwd || expectation.canonical(it.cwd) == expectation.canonical(cwd) }
+    if (entries.isEmpty()) return null to "Codex did not list the hooks"
+    if (entries.any { it.errors.isNotEmpty() }) return null to "Codex could not read its hooks"
+    val hooks = entries.flatMap { it.hooks }
+    val ours = hooks.filter { it.command == expectation.profile.hookCommand }
+    for (hook in hooks - ours.toSet()) {
+        val runs = hook.enabled && hook.trustStatus != "untrusted" && hook.trustStatus != "modified"
+        if (runs && (hook.eventName in HookEvents || !hook.isManaged)) return null to "Codex has another ${hook.eventName.take(40)} hook"
+    }
+    val hook = ours.singleOrNull() ?: return null to "Kinuvo's hook is missing from Codex"
+    val valid = hook.eventName == "preToolUse" && hook.handlerType == "command" && !hook.isAsync && !hook.isManaged && hook.enabled &&
+        hook.timeoutSec == HOOK_TIMEOUT_SECONDS && (hook.matcher == null || hook.matcher in setOf("", "*", ".*")) &&
+        hook.sourcePath != null && expectation.canonical(hook.sourcePath) == expectation.canonical(expectation.configPath)
+    if (!valid) return null to "Kinuvo's hook was changed or disabled"
+    val hash = hook.currentHash ?: return null to "Codex did not report the hook's hash"
+    return when (hook.trustStatus) {
+        "trusted" -> if (expectation.profile.trusted?.let { it == hook.key to hash } == true) HookCheck.Trusted to null else null to "Kinuvo's hook is not the trusted one"
+        "untrusted" -> if (expectation.profile.trusted == null) HookCheck.NeedsTrust(hook.key, hash) to null else null to "Kinuvo's hook is not trusted"
+        else -> null to "Kinuvo's hook was changed or disabled"
+    }
+}
+
+internal fun mcpRefusal(servers: List<McpServerStatus>, expectation: CodexExpectation): String? =
+    servers.firstOrNull { it.name !in expectation.allowedMcp }?.let { "Codex has the MCP server '${it.name.take(40)}'" }
+
+/** Whether managed or enterprise configuration could run code at startup, before any preflight can see it. */
+internal fun managedStartupHooks(config: ConfigReadResponse, requirements: ConfigRequirementsResponse): Boolean {
+    val hooks = requirements.requirements?.get("hooks") as? JsonObject
+    if (hooks != null && hooks.any { (key, value) -> key != "managedDir" && key != "windowsManagedDir" && value.present() }) return true
+    return config.layers.orEmpty().any { layer ->
+        val source = ((layer as? JsonObject)?.get("name") as? JsonObject)?.text("type")
+        val hooksConfig = ((layer as? JsonObject)?.get("config") as? JsonObject)?.get("hooks") as? JsonObject
+        source in setOf("mdm", "system", "enterpriseManaged", "legacyManagedConfigTomlFromFile", "legacyManagedConfigTomlFromMdm") && hooksConfig?.keys?.any { it != "state" } == true
+    }
+}

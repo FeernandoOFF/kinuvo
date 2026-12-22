@@ -1,23 +1,304 @@
 package kinuvo.harness.codex
 
+import de.infix.testBalloon.framework.core.Test
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
 import de.infix.testBalloon.framework.core.testSuite
-import kotlinx.serialization.json.JsonArray
+import kinuvo.harness.ExecutionSink
+import kinuvo.harness.HarnessPolicy
+import kinuvo.harness.HarnessSink
+import kinuvo.harness.HarnessToolCall
+import kinuvo.harness.HarnessToolCategory
+import kinuvo.harness.HarnessVerdict
+import kinuvo.harness.RunKind
+import kinuvo.harness.SessionBinding
+import kinuvo.protocol.agent.AgentId
+import kinuvo.protocol.approval.InteractionAnswer
+import kinuvo.protocol.approval.PendingInteraction
+import kinuvo.protocol.execution.AgentRegistration
+import kinuvo.protocol.session.AgentEvent
+import kinuvo.protocol.session.RunId
+import kinuvo.protocol.session.SessionEntry
+import kinuvo.protocol.session.SessionId
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
 
-private fun command(decisions: List<kotlinx.serialization.json.JsonElement>?) = CommandApprovalRequest("t", "u", "i1", availableDecisions = decisions)
+private class StubPolicy : HarnessPolicy {
+    val calls = mutableListOf<HarnessToolCall>()
+    var verdict: suspend (HarnessToolCall) -> HarnessVerdict = { HarnessVerdict.Ask }
+    override suspend fun decide(registration: AgentRegistration, session: SessionId, kind: RunKind, call: HarnessToolCall): HarnessVerdict {
+        calls += call
+        return verdict(call)
+    }
+}
+
+private fun parse(text: String) = Json.parseToJsonElement(text)
+
+private class RequestsRig(scope: TestScope) {
+    val policy = StubPolicy()
+    val notices = mutableListOf<Triple<RunId, String, String>>()
+    val binding = SessionBinding.of(
+        SessionId("s"),
+        object : ExecutionSink {
+            override suspend fun publish(event: AgentEvent) {}
+            override suspend fun commit(entries: List<SessionEntry>) {}
+        },
+        HarnessSink { }, { _, _ -> }, scope.backgroundScope,
+    )
+    val requests = CodexRequests(AgentRegistration(AgentId("a"), "Agent", "c", cwd = "/work"), binding, policy).also { it.notify = { run, id, reason -> notices += Triple(run, id, reason) } }
+    val run = CodexRun(RunId("r1"), RunKind.Chat()).also { it.bindThread("th1"); it.bindTurn("tu1") }
+
+    suspend fun begin(run: CodexRun = this.run) = requests.begin(run)
+    suspend fun pending() = binding.state.snapshot().pending
+
+    suspend fun answer(option: String?) {
+        val value: JsonElement = option?.let { parse("""{"optionId":"$it"}""") } ?: JsonNull
+        assertTrue(requests.answer(pending().single().id, InteractionAnswer.Harness(value)))
+    }
+}
+
+private fun hook(id: String, name: String, input: String, thread: String = "th1", turn: String = "tu1", extra: String = "") =
+    """{"hook_event_name":"PreToolUse","session_id":"$thread","turn_id":"$turn","transcript_path":"/x","cwd":"/work","model":"m","permission_mode":"default","tool_name":"$name","tool_input":$input,"tool_use_id":"$id"$extra}"""
+
+private fun bash(command: String) = """{"command":${JsonPrimitive(command)}}"""
+private fun patchInput(vararg paths: String) = """{"command":${JsonPrimitive("*** Begin Patch\n" + paths.joinToString("") { "*** Add File: $it\n+x\n" } + "*** End Patch")}}"""
+
+private val CodexHookResult.output get() = parse(body).jsonObject["hookSpecificOutput"]!!.jsonObject
+
+private suspend fun Test.ExecutionScope.virtual(block: suspend TestScope.() -> Unit) = with(testScope) { block() }
 
 val CodexRequestsTest by testSuite(testConfig = TestConfig.testScope(true)) {
-    test("every approval is refused and reported, using only a decision Codex offers") {
-        val denied = mutableListOf<String>()
-        val requests = CodexRequests { denied += it }
-        assertEquals(ApprovalDecision.Decline, requests.commandApproval(command(null)))
-        assertEquals(ApprovalDecision.Decline, requests.commandApproval(command(listOf(JsonPrimitive("accept"), JsonPrimitive("decline"), JsonPrimitive("cancel")))))
-        assertEquals(ApprovalDecision.Cancel, requests.commandApproval(command(listOf(JsonPrimitive("accept"), buildJsonObject { }, JsonPrimitive("cancel")))))
-        assertEquals(ApprovalDecision.Decline, requests.fileChangeApproval(FileChangeApprovalRequest("t", "u", "f1", grantRoot = "/work")))
-        assertEquals(listOf("i1", "i1", "i1", "f1"), denied)
+    test("an allowed call returns its exact original input; Ask and Deny follow the policy, one typed call per hook") { virtual {
+        val rig = RequestsRig(this)
+        rig.begin()
+        val inputs = mapOf("Bash" to bash("echo  hi 'a b'"), "apply_patch" to patchInput("a.txt", "b/c.txt"))
+        var n = 0
+        for ((name, input) in inputs) {
+            rig.policy.verdict = { HarnessVerdict.Allow }
+            val allowed = rig.requests.hook(hook("t${n++}", name, input))
+            assertTrue(allowed.allowed)
+            assertEquals("allow", allowed.output["permissionDecision"]!!.jsonPrimitive.content)
+            assertEquals(parse(input), allowed.output["updatedInput"])
+            rig.policy.verdict = { HarnessVerdict.Deny("no") }
+            val denied = rig.requests.hook(hook("t${n++}", name, input))
+            assertFalse(denied.allowed)
+            assertEquals("no", denied.body)
+        }
+        assertEquals(listOf("tool:codex/default/Bash", "tool:codex/default/Bash", "tool:codex/default/apply_patch", "tool:codex/default/apply_patch"), rig.policy.calls.map { it.native!!.identity.key })
+        assertEquals("echo  hi 'a b'", rig.policy.calls.first().command)
+        assertEquals(HarnessToolCategory.Edit, rig.policy.calls.last().native!!.category)
+        assertEquals(listOf("a.txt", "b/c.txt"), rig.policy.calls.last().native!!.paths)
+        assertEquals(listOf("t1", "t3"), rig.notices.map { it.second })
+    } }
+
+    test("a patch is decided as one call covering every path, and a malformed patch never reaches the policy") { virtual {
+        val rig = RequestsRig(this)
+        rig.begin()
+        rig.policy.verdict = { HarnessVerdict.Deny("path denied") }
+        assertFalse(rig.requests.hook(hook("t1", "apply_patch", patchInput("ok.txt", "secret.txt"))).allowed)
+        assertEquals(1, rig.policy.calls.size)
+        val refused = rig.requests.hook(hook("t2", "apply_patch", """{"command":"*** Begin Patch\n*** Add File: a\n"}"""))
+        assertFalse(refused.allowed)
+        assertEquals(1, rig.policy.calls.size)
+        assertEquals(2, rig.notices.size)
+    } }
+
+    test("a policy denial shows a bounded, sanitized reason and one notice") { virtual {
+        val rig = RequestsRig(this)
+        rig.begin()
+        rig.policy.verdict = { HarnessVerdict.Deny("blocked\u0000 by " + "x".repeat(500)) }
+        val reply = rig.requests.hook(hook("t1", "Bash", bash("ls")))
+        assertTrue(reply.body.length <= 200 && "\u0000" !in reply.body && reply.body.isNotBlank())
+        assertEquals(1, rig.notices.size)
+        assertEquals("t1", rig.notices.single().second)
+    } }
+
+    test("a policy failure, an unknown or disabled tool and an MCP tool are denied") { virtual {
+        val rig = RequestsRig(this)
+        rig.begin()
+        rig.policy.verdict = { error("boom") }
+        assertFalse(rig.requests.hook(hook("t1", "Bash", bash("ls"))).allowed)
+        rig.policy.verdict = { HarnessVerdict.Allow }
+        for ((i, name) in listOf("update_plan", "view_image", "write_stdin", "web_search", "mcp__kinuvo__probe", "Read", "spawn_agent").withIndex()) {
+            assertFalse(rig.requests.hook(hook("u$i", name, "{}")).allowed, name)
+        }
+        assertEquals(1, rig.policy.calls.size)
+        assertTrue(rig.pending().isEmpty())
+    } }
+
+    test("a forged, foreign, malformed or replayed call is denied and never reaches the policy") { virtual {
+        val rig = RequestsRig(this)
+        rig.policy.verdict = { HarnessVerdict.Allow }
+        assertFalse(rig.requests.hook(hook("t0", "Bash", bash("ls"))).allowed)
+        rig.begin()
+        val cases = listOf(
+            hook("t1", "Bash", bash("ls"), thread = "other"), hook("t2", "Bash", bash("ls"), turn = "other"), hook("t3", "Bash", bash("ls"), extra = ""","agent_id":"sub-1""""),
+            "not json", "[]", "{}", """{"hook_event_name":"PostToolUse","session_id":"th1","turn_id":"tu1","tool_name":"Bash","tool_input":{"command":"ls"},"tool_use_id":"t4"}""",
+            hook("", "Bash", bash("ls")), hook("t5", "", bash("ls")), hook("t6", "Bash", "\"ls\""), """{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"ls"},"tool_use_id":"t7"}""",
+        )
+        for (text in cases) assertFalse(rig.requests.hook(text).allowed, text.take(60))
+        assertTrue(rig.policy.calls.isEmpty())
+        assertTrue(rig.requests.hook(hook("ok", "Bash", bash("ls"))).allowed)
+        assertFalse(rig.requests.hook(hook("ok", "Bash", bash("ls"))).allowed)
+        assertEquals(1, rig.policy.calls.size)
+        assertEquals(ApprovalDecision.Decline, rig.requests.commandApproval(CommandApprovalRequest("th1", "tu1", "ok", command = "ls")))
+    } }
+
+    test("a call that arrives before its turn is bound waits for it, and a revoked run denies it") { virtual {
+        val rig = RequestsRig(this)
+        val unbound = CodexRun(RunId("r1"), RunKind.Chat()).also { it.bindThread("th1") }
+        rig.policy.verdict = { HarnessVerdict.Allow }
+        rig.begin(unbound)
+        val waiting = async { rig.requests.hook(hook("t1", "Bash", bash("ls"))) }
+        runCurrent()
+        assertFalse(waiting.isCompleted)
+        unbound.bindTurn("tu1")
+        runCurrent()
+        assertTrue(waiting.await().allowed)
+        val second = CodexRun(RunId("r2"), RunKind.Chat()).also { it.bindThread("th1") }
+        rig.begin(second)
+        val revoked = async { rig.requests.hook(hook("t2", "Bash", bash("ls"))) }
+        runCurrent()
+        rig.requests.cancel()
+        runCurrent()
+        assertFalse(revoked.await().allowed)
+    } }
+
+    test("an Ask offers only Allow once and Deny, and only an allowed once answer runs the call") { virtual {
+        val rig = RequestsRig(this)
+        rig.begin()
+        for ((i, case) in listOf("allow-once" to true, "deny" to false, null to false).withIndex()) {
+            val reply = async { rig.requests.hook(hook("t$i", "Bash", bash("ls -la"))) }
+            runCurrent()
+            val approval = assertIs<PendingInteraction.HarnessApproval>(rig.pending().single())
+            assertEquals("ls -la", approval.description)
+            assertEquals(listOf("allow-once", "deny"), approval.options.map { it.id })
+            rig.answer(case.first)
+            runCurrent()
+            assertEquals(case.second, reply.await().allowed, case.first)
+        }
+        assertEquals(2, rig.notices.size)
+        assertTrue(rig.pending().isEmpty())
+    } }
+
+    test("a patch Ask shows every touched path in one Approval") { virtual {
+        val rig = RequestsRig(this)
+        rig.begin()
+        val reply = async { rig.requests.hook(hook("t1", "apply_patch", patchInput("a.txt", "b.txt", "c.txt"))) }
+        runCurrent()
+        val approval = assertIs<PendingInteraction.HarnessApproval>(rig.pending().single())
+        assertEquals("Edit a.txt, b.txt, c.txt", approval.description)
+        rig.answer("allow-once")
+        runCurrent()
+        assertTrue(reply.await().allowed)
+    } }
+
+    test("a Stop, an end, a loss or a close revokes a pending ask and denies it") { virtual {
+        for (revoke in listOf<suspend (RequestsRig) -> Unit>({ it.requests.cancel() }, { it.requests.end(RunId("r1")) }, { it.requests.close() })) {
+            val rig = RequestsRig(this)
+            rig.begin()
+            val reply = async { rig.requests.hook(hook("t1", "Bash", bash("ls"))) }
+            runCurrent()
+            assertEquals(1, rig.pending().size)
+            revoke(rig)
+            runCurrent()
+            assertFalse(reply.await().allowed)
+            assertTrue(rig.pending().isEmpty())
+            assertFalse(rig.requests.hook(hook("t2", "Bash", bash("ls"))).allowed)
+        }
+    } }
+
+    test("a hook that is cancelled, as when the helper times out, settles its ask and its call") { virtual {
+        val rig = RequestsRig(this)
+        rig.begin()
+        val reply = async { rig.requests.hook(hook("t1", "Bash", bash("ls"))) }
+        runCurrent()
+        reply.cancel()
+        runCurrent()
+        assertTrue(rig.pending().isEmpty())
+        assertEquals(ApprovalDecision.Decline, rig.requests.commandApproval(CommandApprovalRequest("th1", "tu1", "t1", command = "ls")))
+    } }
+
+    test("a command approval is accepted once, only for the exact action an allowed hook call recorded") { virtual {
+        val rig = RequestsRig(this)
+        rig.policy.verdict = { HarnessVerdict.Allow }
+        rig.begin()
+        assertTrue(rig.requests.hook(hook("t1", "Bash", bash("cat a.txt"))).allowed)
+        fun request(item: String = "t1", command: String? = "/bin/zsh -c 'cat a.txt'", thread: String = "th1", turn: String = "tu1", approval: String? = null, kind: String? = "command", decisions: List<JsonElement>? = null, extra: JsonElement? = null, network: JsonElement? = null) =
+            CommandApprovalRequest(thread, turn, item, kind, approval, command = command, availableDecisions = decisions, additionalPermissions = extra, networkApprovalContext = network)
+        assertEquals(ApprovalDecision.Accept, rig.requests.commandApproval(request()))
+        assertEquals(ApprovalDecision.Decline, rig.requests.commandApproval(request()), "the same callback twice")
+        assertEquals(ApprovalDecision.Accept, rig.requests.commandApproval(request(approval = "second")), "another callback of the item")
+        val before = rig.notices.size
+        for (bad in listOf(
+            request(item = "ghost"), request(command = "/bin/zsh -c 'cat b.txt'", approval = "x1"), request(thread = "other", approval = "x2"), request(turn = "other", approval = "x3"),
+            request(kind = "humanCommand", approval = "x4"), request(kind = "writeStdin", approval = "x5"), request(extra = JsonObject(mapOf("network" to JsonPrimitive(true))), approval = "x6"),
+            request(network = JsonObject(mapOf("host" to JsonPrimitive("example.com"))), approval = "x7"),
+        )) assertEquals(ApprovalDecision.Decline, rig.requests.commandApproval(bad))
+        assertEquals(before + 8, rig.notices.size)
+        assertEquals(ApprovalDecision.Cancel, rig.requests.commandApproval(request(item = "ghost", decisions = listOf(JsonPrimitive("accept"), JsonPrimitive("cancel")))))
+        assertEquals(ApprovalDecision.Decline, rig.requests.commandApproval(request(approval = "y", decisions = listOf(JsonPrimitive("decline")))), "accept is not offered")
+        assertEquals(ApprovalDecision.Decline, rig.requests.fileChangeApproval(FileChangeApprovalRequest("th1", "tu1", "t1")), "a command is not a patch")
+    } }
+
+    test("a denied or asked-and-refused call is never accepted, and nothing is accepted once the run ended") { virtual {
+        val rig = RequestsRig(this)
+        rig.begin()
+        rig.policy.verdict = { HarnessVerdict.Deny("no") }
+        assertFalse(rig.requests.hook(hook("t1", "Bash", bash("ls"))).allowed)
+        rig.policy.verdict = { HarnessVerdict.Allow }
+        assertTrue(rig.requests.hook(hook("t2", "Bash", bash("ls"))).allowed)
+        assertEquals(ApprovalDecision.Decline, rig.requests.commandApproval(CommandApprovalRequest("th1", "tu1", "t1", command = "ls")))
+        rig.requests.end(RunId("r1"))
+        assertEquals(ApprovalDecision.Decline, rig.requests.commandApproval(CommandApprovalRequest("th1", "tu1", "t2", command = "ls")))
+    } }
+
+    test("a patch approval is accepted once for an allowed patch, never with a grantRoot or for a command") { virtual {
+        val rig = RequestsRig(this)
+        rig.policy.verdict = { HarnessVerdict.Allow }
+        rig.begin()
+        assertTrue(rig.requests.hook(hook("p1", "apply_patch", patchInput("a.txt"))).allowed)
+        assertTrue(rig.requests.hook(hook("c1", "Bash", bash("ls"))).allowed)
+        assertEquals(ApprovalDecision.Decline, rig.requests.fileChangeApproval(FileChangeApprovalRequest("th1", "tu1", "p1", grantRoot = "/work")))
+        assertEquals(ApprovalDecision.Decline, rig.requests.fileChangeApproval(FileChangeApprovalRequest("th1", "tu1", "c1")))
+        assertEquals(ApprovalDecision.Decline, rig.requests.fileChangeApproval(FileChangeApprovalRequest("th1", "tu1", "ghost")))
+        assertEquals(ApprovalDecision.Accept, rig.requests.fileChangeApproval(FileChangeApprovalRequest("th1", "tu1", "p1")))
+        assertEquals(ApprovalDecision.Decline, rig.requests.fileChangeApproval(FileChangeApprovalRequest("th1", "tu1", "p1")))
+    } }
+
+    test("hosted web search is allowed only on a plain Allow, as a Network call without a URL") { virtual {
+        val rig = RequestsRig(this)
+        for ((verdict, expected) in listOf(HarnessVerdict.Allow to true, HarnessVerdict.Ask to false, HarnessVerdict.Deny("no") to false)) {
+            rig.policy.verdict = { verdict }
+            assertEquals(expected, rig.requests.webSearchAllowed(RunKind.Chat()))
+        }
+        rig.policy.verdict = { error("boom") }
+        assertFalse(rig.requests.webSearchAllowed(RunKind.Chat()))
+        val call = rig.policy.calls.first().native!!
+        assertEquals(HarnessToolCategory.Network to "tool:codex/default/web_search", call.category to call.identity.key)
+        assertEquals(null, call.url)
+    } }
+
+    test("Codex's shell wrapper around a command is recognised, other commands are not") {
+        assertTrue(matches("cat a.txt", "cat a.txt"))
+        assertTrue(matches("cat a.txt", "/bin/zsh -c 'cat a.txt'"))
+        assertTrue(matches("echo 'x'", "/bin/bash -lc 'echo '\\''x'\\'''"))
+        assertTrue(matches("echo \"x\"", "sh -c \"echo \\\"x\\\"\""))
+        assertFalse(matches("cat a.txt", "/bin/zsh -c 'cat b.txt'"))
+        assertFalse(matches("cat a.txt", "/bin/zsh -c 'cat a.txt; rm -rf /'"))
+        assertFalse(matches("cat a.txt", "python -c 'cat a.txt'"))
+        assertFalse(matches(null, "x"))
     }
 }

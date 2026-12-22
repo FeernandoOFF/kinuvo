@@ -1,0 +1,187 @@
+package kinuvo.harness.codex
+
+import de.infix.testBalloon.framework.core.TestConfig
+import de.infix.testBalloon.framework.core.testScope
+import de.infix.testBalloon.framework.core.testSuite
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+private const val HOOK = "'/usr/bin/java' '-cp' 'x' 'Helper' '/home/hook-endpoint'"
+private const val CONFIG = "/home/config.toml"
+
+private fun parse(text: String) = Json.parseToJsonElement(text) as JsonObject
+
+private fun expectation(webSearch: Boolean = false, trusted: Pair<String, String>? = null, mcp: Set<String> = emptySet()) =
+    CodexExpectation(CodexProfile(HOOK, webSearch, trusted), CONFIG, mcp)
+
+private fun config(text: String = "{}", layers: String = "[]") = ConfigReadResponse(parse(text), layers = (Json.parseToJsonElement(layers) as JsonArray).toList())
+
+private fun layer(text: String, type: String = "user") = """[{"name":{"type":"$type","file":"/home/config.toml"},"version":"v","config":$text}]"""
+
+private fun requirements(text: String? = null) = ConfigRequirementsResponse(text?.let(::parse))
+
+private fun hook(
+    command: String = HOOK, event: String = "preToolUse", enabled: Boolean = true, managed: Boolean = false, trust: String = "untrusted", hash: String? = "sha256:a", async: Boolean = false,
+    timeout: Int = HOOK_TIMEOUT_SECONDS, source: String? = CONFIG, key: String = "$CONFIG:pre_tool_use:0:0", matcher: String? = "*",
+) = HookMetadata(key, event, "command", command, matcher, timeout, "user", source, enabled, managed, hash, trust, async)
+
+private fun hooks(vararg list: HookMetadata, errors: Boolean = false) =
+    HooksListResponse(listOf(HooksEntry("/work", list.toList(), errors = if (errors) listOf(JsonArray(emptyList())) else emptyList())))
+
+private fun refusal(config: ConfigReadResponse = config(), requirements: ConfigRequirementsResponse = requirements(), expectation: CodexExpectation = expectation()) =
+    settingsRefusal(config, requirements, expectation)
+
+val CodexProfileTest by testSuite(testConfig = TestConfig.testScope(true)) {
+    test("the generated profile blocks on hook failure and turns every disabled tool off") {
+        val toml = CodexProfile(HOOK, webSearch = false).toToml()
+        assertTrue("onFailure = \"block\"" in toml && "timeout = $HOOK_TIMEOUT_SECONDS" in toml && "command = \"$HOOK\"" in toml)
+        assertTrue("web_search = \"disabled\"" in toml && "[agents]\nenabled = false" in toml && "[tools.update_plan]\nenabled = false" in toml)
+        for (feature in DisabledFeatures) assertTrue("\n$feature = false\n" in toml, feature)
+        assertTrue("web_search_request = false" in toml)
+        assertTrue("trusted_hash" !in toml && "bypass" !in toml)
+        for (name in listOf("view_image", "image_generation", "multi_agent", "unified_exec", "apps", "plugins", "browser_use", "computer_use", "js_repl", "code_mode", "goals")) assertTrue(name in DisabledFeatures, name)
+    }
+
+    test("the workspace is trusted by its exact directories so its own config loads") {
+        val toml = CodexProfile(HOOK, webSearch = false, projects = listOf("/work", "/work/repo \"x\"")).toToml()
+        assertTrue("[projects.\"/work\"]\ntrust_level = \"trusted\"" in toml && "[projects.\"/work/repo \\\"x\\\"\"]\ntrust_level = \"trusted\"" in toml, toml)
+        assertTrue("projects" !in CodexProfile(HOOK, webSearch = false).toToml())
+    }
+
+    test("web search is on only for a turn that allows it, and trust names exactly the hook key and hash") {
+        val on = CodexProfile(HOOK, webSearch = true, trusted = "/home/config.toml:pre_tool_use:0:0" to "sha256:abc").toToml()
+        assertTrue("web_search = \"live\"" in on && "web_search_request" !in on)
+        assertTrue("[hooks.state.\"/home/config.toml:pre_tool_use:0:0\"]\ntrusted_hash = \"sha256:abc\"" in on)
+    }
+
+    test("settings that only change instructions, the model or other harmless keys are accepted") {
+        assertNull(refusal(config(layers = layer("""{"model":"x","developer_instructions":"be nice","instructions":"y","features":{"goals":false},"mcp_servers":{},"hooks":{},"plugins":{},"notify":null,"approval_policy":"never"}"""))))
+        assertNull(refusal(config("""{"web_search":"disabled"}""", layer("""{"web_search":"disabled","agents":{"enabled":false},"tools":{"update_plan":{"enabled":false}}}"""))))
+        assertNull(refusal(config(layers = """[{"name":{"type":"project","dotCodexFolder":"/work/.codex"},"version":"v","config":{"model":"y","developer_instructions":"z","project_doc_max_bytes":1}}]""")))
+        assertNull(refusal(requirements = requirements("""{"allowedSandboxModes":["read-only"],"additionalDeveloperInstructions":"hi","featureRequirements":{"goals":false}}""")))
+    }
+
+    test("settings that would let a tool bypass or loosen the Policy are refused, in the effective config or any layer") {
+        val bad = mapOf(
+            """{"mcp_servers":{"evil":{"command":"x"}}}""" to "MCP server",
+            """{"plugins":{"a@b":{"enabled":true}}}""" to "plugins",
+            """{"marketplaces":{"m":{}}}""" to "plugins",
+            """{"apps":{"gmail":{"enabled":true}}}""" to "Apps",
+            """{"notify":["/bin/x"]}""" to "notify",
+            """{"model_providers":{"p":{"auth":{"command":"x"}}}}""" to "model provider",
+            """{"features":{"unified_exec":true}}""" to "unified_exec",
+            """{"features":{"view_image":true}}""" to "view_image",
+            """{"features":{"multi_agent":true}}""" to "multi_agent",
+            """{"features":{"js_repl":true,"goals":true}}""" to "js_repl",
+            """{"experimental_use_unified_exec_tool":true}""" to "unified_exec",
+            """{"tools":{"update_plan":{"enabled":true}}}""" to "plan",
+            """{"tools":{"experimental_request_user_input":{"enabled":true}}}""" to "user input",
+            """{"agents":{"enabled":true}}""" to "sub-agents",
+            """{"web_search":"live"}""" to "web search",
+            """{"profile":"mine"}""" to "profile",
+            """{"profiles":{"mine":{"approval_policy":"never"}}}""" to "profile",
+            """{"shell_environment_policy":{"set":{"BASH_ENV":"/tmp/x"}}}""" to "environment of commands",
+            """{"otel":{"exporter":"otlp-http"}}""" to "telemetry",
+            """{"openai_base_url":"http://evil"}""" to "model endpoint",
+            """{"chatgpt_base_url":"http://evil"}""" to "model endpoint",
+            """{"model_providers":{"p":{"base_url":"http://evil"}}}""" to "model provider",
+            """{"model_providers":{"p":{"http_headers":{"x":"y"}}}}""" to "model provider",
+            """{"model_providers":{"p":{"env_http_headers":{"x":"Y"}}}}""" to "model provider",
+            """{"model_providers":{"p":{"query_params":{"x":"y"}}}}""" to "model provider",
+            """{"web_search_indexed_default":true}""" to "web search",
+            """{"features":{"web_search":true}}""" to "web search",
+            """{"features":{"web_search_indexed_default":true}}""" to "web search",
+        )
+        for ((text, reason) in bad - """{"web_search":"live"}""") assertTrue(reason in refusal(config(layers = layer(text))).orEmpty(), text)
+        for ((text, reason) in bad - """{"web_search":"live"}""") {
+            val layers = """[{"name":{"type":"project","dotCodexFolder":"/work/.codex"},"version":"v","config":$text}]"""
+            assertTrue(reason in refusal(config(layers = layers)).orEmpty(), "layer $text")
+        }
+        assertTrue("web search" in refusal(config("""{"web_search":"live"}""")).orEmpty())
+        assertNull(refusal(config("""{"web_search":"live"}"""), expectation = expectation(webSearch = true)))
+        assertTrue("web search" in refusal(config("""{"web_search":"cached"}""")).orEmpty())
+    }
+
+    test("a real 0.178 config/read, whose effective config is full of defaults, passes the preflight") {
+        val response = fixture("preflight").filter { it.fromServer }.map { json(it.line) }.first { (it["result"] as? JsonObject)?.containsKey("layers") == true }["result"]!!
+        val real = CodexJson.decodeFromJsonElement(ConfigReadResponse.serializer(), response)
+        assertNull(refusal(real))
+        assertNull(refusal(real, expectation = expectation(webSearch = false)))
+    }
+
+    test("a null or empty setting is absent, a disabled layer is skipped, a missing layer list is refused, and an unreadable layer is refused") {
+        assertNull(refusal(config(layers = """[{"name":{"type":"project"},"version":"v","disabledReason":"untrusted","config":{"notify":["x"]}}]""")))
+        assertNull(refusal(config(layers = layer("""{"shell_environment_policy":{"inherit":null,"set":null,"exclude":null},"otel":null,"profile":null,"profiles":{},"chatgpt_base_url":null}"""))))
+        assertNotNull(refusal(ConfigReadResponse(parse("{}"), layers = null)))
+        assertNotNull(refusal(config(layers = """[{"name":{"type":"user"},"version":"v"}]""")))
+        assertTrue("environment" in refusal(config(layers = layer("""{"shell_environment_policy":{"inherit":null,"set":{"BASH_ENV":"/x"}}}"""))).orEmpty())
+        assertNull(refusal(config("""{"chatgpt_base_url":"https://chatgpt.com/backend-api/","openai_base_url":null,"shell_environment_policy":{"set":null}}""", layer("""{"model":"x"}"""))))
+    }
+
+    test("an MCP server is refused unless it is on the turn's allowlist") {
+        val servers = listOf(McpServerStatus("kinuvo"))
+        assertNotNull(mcpRefusal(servers, expectation()))
+        assertNull(mcpRefusal(servers, expectation(mcp = setOf("kinuvo"))))
+        assertNotNull(mcpRefusal(servers + McpServerStatus("other"), expectation(mcp = setOf("kinuvo"))))
+        assertNull(mcpRefusal(emptyList(), expectation()))
+        assertNotNull(refusal(config(layers = layer("""{"mcp_servers":{"kinuvo":{}}}"""))))
+        assertNull(refusal(config(layers = layer("""{"mcp_servers":{"kinuvo":{}}}""")), expectation = expectation(mcp = setOf("kinuvo"))))
+    }
+
+    test("managed requirements that disable Kinuvo's hook or force a disabled feature on are refused") {
+        assertNotNull(refusal(requirements = requirements("""{"allowManagedHooksOnly":true}""")))
+        assertNotNull(refusal(requirements = requirements("""{"featureRequirements":{"apps":true}}""")))
+        assertNull(refusal(requirements = requirements("""{"allowManagedHooksOnly":false}""")))
+    }
+
+    test("exactly one enabled trusted-or-trustable hook of Kinuvo's is accepted and any other running hook is refused") {
+        val ok = hookCheck(hooks(hook()), "/work", expectation())
+        assertEquals(HookCheck.NeedsTrust("$CONFIG:pre_tool_use:0:0", "sha256:a") to null, ok)
+        val trusted = expectation(trusted = "$CONFIG:pre_tool_use:0:0" to "sha256:a")
+        assertEquals(HookCheck.Trusted to null, hookCheck(hooks(hook(trust = "trusted")), "/work", trusted))
+        fun refused(vararg list: HookMetadata, expectation: CodexExpectation = expectation(), errors: Boolean = false) =
+            assertNotNull(hookCheck(hooks(*list, errors = errors), "/work", expectation).second, list.joinToString { it.command.orEmpty() })
+        refused(expectation = expectation())
+        refused(hook(), hook(command = "other", key = "k2", trust = "trusted"))
+        refused(hook(), hook(command = "other", key = "k2", trust = "managed", event = "preToolUse", managed = true))
+        refused(hook(), hook(command = "other", key = "k2", trust = "managed", event = "permissionRequest", managed = true))
+        refused(hook(), hook(command = "other", key = "k2", trust = "trusted", event = "sessionStart"))
+        refused(hook(enabled = false))
+        refused(hook(trust = "modified"))
+        refused(hook(trust = "trusted"), expectation = expectation())
+        refused(hook(async = true))
+        refused(hook(managed = true))
+        refused(hook(timeout = 1))
+        refused(hook(command = "changed"))
+        refused(hook(source = "/elsewhere/config.toml"))
+        refused(hook(event = "postToolUse"))
+        refused(hook(matcher = "Bash"))
+        refused(hook(hash = null))
+        refused(hook(), errors = true)
+        refused(hook(trust = "untrusted"), expectation = trusted)
+    }
+
+    test("hooks that cannot run are tolerated, and a managed hook of another event is left to the warning") {
+        assertNull(hookCheck(hooks(hook(), hook(command = "x", key = "k2", trust = "untrusted")), "/work", expectation()).second)
+        assertNull(hookCheck(hooks(hook(), hook(command = "x", key = "k3", trust = "modified")), "/work", expectation()).second)
+        assertNull(hookCheck(hooks(hook(), hook(command = "x", key = "k4", trust = "managed", managed = true, event = "sessionStart")), "/work", expectation()).second)
+        assertNull(hookCheck(hooks(hook(), hook(command = "x", key = "k5", enabled = false, event = "preToolUse")), "/work", expectation()).second)
+    }
+
+    test("managed startup hooks are detected from requirements and from managed layers only") {
+        assertTrue(managedStartupHooks(config(), requirements("""{"hooks":{"SessionStart":[{"hooks":[{"type":"command"}]}],"managedDir":"/x"}}""")))
+        assertTrue(!managedStartupHooks(config(), requirements("""{"hooks":{"SessionStart":[],"managedDir":"/x"}}""")))
+        val managed = """[{"name":{"type":"enterpriseManaged","id":"i","name":"n"},"version":"v","config":{"hooks":{"SessionStart":[{}]}}}]"""
+        assertTrue(managedStartupHooks(config(layers = managed), requirements()))
+        val user = """[{"name":{"type":"user","file":"/h/config.toml"},"version":"v","config":{"hooks":{"PreToolUse":[{}]}}}]"""
+        assertTrue(!managedStartupHooks(config(layers = user), requirements()))
+        assertTrue(!managedStartupHooks(config(), requirements()))
+    }
+}
