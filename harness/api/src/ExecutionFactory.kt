@@ -1,6 +1,7 @@
 package kinuvo.harness
 
 import kinuvo.protocol.execution.*
+import kinuvo.protocol.session.SessionId
 
 /** [output] is the tail of the install command's output. */
 data class HarnessInstallResult(val ok: Boolean, val output: String)
@@ -15,6 +16,8 @@ interface ExecutionFactory {
     suspend fun install(argv: List<String>, timeoutMillis: Long): HarnessInstallResult = HarnessInstallResult(false, "Installing isn't supported here")
     /** The options [config]'s harness offers a new session started in [cwd], read without a prompt; null when it can't tell. */
     suspend fun discover(config: HarnessConnection, cwd: String): List<HarnessConfigOption>? = null
+    /** [sessionId] was deleted and its session is closed: drops whatever this factory keeps for it. */
+    suspend fun sessionDeleted(sessionId: SessionId) {}
     /** A session for [binding]. */
     suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession
 }

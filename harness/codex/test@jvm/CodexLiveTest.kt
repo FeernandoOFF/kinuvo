@@ -116,7 +116,7 @@ private class LiveRig(
     private val launcher = CodexLauncher { command, cwd, environment ->
         SpyProcess(processLauncher(Dispatchers.IO).start(command, cwd, environment), frames).also { if ("app-server" in command) process = it }
     }
-    private val teeHelper = listOf("/bin/sh", "-c", "tee -a \"\$0\" | \"\$@\"; s=\$?; echo >> \"\$0\"; exit \$s", hooks.path) + defaultHelperCommand()
+    private val teeHelper = listOf("/bin/sh", "-c", "tee -a \"\$0\" | \"\$@\"; s=\$?; echo >> \"\$0\"; exit \$s", hooks.path) + defaultHelperCommand(File(dir.parentFile, dir.name + "-helper"))
     private val factory = CodexExecutionFactory(
         Dispatchers.IO, policy, homes, CodexSettings(), launcher, helper ?: teeHelper, stopTimeoutMillis = 10_000,
         requestTimeoutMillis = 60_000, preflightTimeoutMillis = 120_000,

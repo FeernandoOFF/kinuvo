@@ -622,6 +622,30 @@ val ExecutionCoordinatorTest by testSuite(testConfig = TestConfig.testScope(fals
             }
         }
 
+        test("deleting a Session tells the factory once its execution is closed", testConfig = TestConfig.testScope(true)) {
+            with(it) {
+                with(it.testScope) {
+                    val agent = AgentId("a")
+                    val events = mutableListOf<String>()
+                    val factory = object : PortedFactory() {
+                        override fun gates(config: HarnessConnection, mode: String?) = HarnessGates(HarnessToolCategory.entries.associateWith { HarnessGate.Disabled })
+                        override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession =
+                            object : PortedSession() {
+                                override suspend fun submit(input: ExecutionInput, steering: SteeringSource) = ExecutionAcceptance()
+                                override suspend fun close() { events += "closed" }
+                            }
+                        override suspend fun sessionDeleted(sessionId: SessionId) { events += "deleted ${sessionId.value}" }
+                    }
+                    val coordinator = ExternalFixture(registry(), factory, backgroundScope, SessionLog(TestHome(fixedSources()).store, clock = testClock), newRecovery())
+                    val id = coordinator.create(agent).id
+                    runCurrent()
+                    coordinator.delete(agent, id)
+                    assertEquals(listOf("closed", "deleted ${id.value}"), events)
+                    assertFalse(coordinator.owns(id))
+                }
+            }
+        }
+
         test("a Stop cancels the harness's run, and delete settles an unconfirmed turn", testConfig = TestConfig.testScope(true)) {
             with(it) {
                 with(it.testScope) {

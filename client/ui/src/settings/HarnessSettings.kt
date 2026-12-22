@@ -100,7 +100,7 @@ private fun HarnessList(p: Pane) {
             if (codex) GroupRow("Add Codex", { p.go(p.ui.route.copy(item = CodexItem, editing = true)) }, icon = Lucide.Plus,
                 subtitle = "Run the codex CLI on $server; Kinuvo's Policy decides each tool call")
             GroupRow("Add ACP command", { p.go(p.ui.route.copy(item = null, editing = true)) }, icon = Lucide.Plus, enabled = acp,
-                subtitle = if (acp) "Run Codex or another ACP agent on $server" else "Needs a computer Server; $server can't run them")
+                subtitle = if (acp) "Run Gemini CLI or another ACP agent on $server" else "Needs a computer Server; $server can't run them")
             GroupRow("Link a Kinuvo Server", { p.go(p.ui.route.copy(item = LinkItem, editing = true)) }, icon = Lucide.Link, enabled = remote,
                 subtitle = if (remote) "Use Agents another Server shares" else "Not available on $server")
             GroupRow("Share Agents", { p.go(p.ui.route.copy(item = ShareItem, editing = true)) }, icon = Lucide.Share2, enabled = remote,
@@ -139,7 +139,7 @@ private fun HarnessDetail(c: HarnessConnectionStatus, p: Pane) {
             }
             DetailRow("Agents") { Text(agents.joinToString { it.name }.ifEmpty { "None yet" }) }
         }
-        Text(if (c.kind.cli) "${c.config.name} runs on ${c.config.host ?: server}, in each Agent's working folder. Kinuvo's Risk tolerance and Trust rules decide each tool call it makes; its own settings, hooks and plugins aren't used, and its sign-in stays on ${c.config.host ?: server}."
+        Text(if (c.kind.cli) "${c.config.name} runs on ${c.config.host ?: server}, in each Agent's working folder. Kinuvo's Risk tolerance and Trust rules decide each tool call it makes; its own settings, hooks and plugins aren't used${if (c.kind == ExecutionKind.Codex) " (a project's .codex settings are)" else ""}, and its sign-in stays on ${c.config.host ?: server}."
             else if (c.kind == ExecutionKind.Acp) "${c.config.name} keeps its own instructions, Memory, Skills, tools and sign-in on ${c.config.host ?: server}. Kinuvo starts it there, in each Agent's working folder."
             else "Its Agents run on ${c.config.name}, with that Server's settings. Add them from New Agent.", style = TextStyles.secondary, color = color(mutedColor))
         RowGroup {
@@ -235,7 +235,7 @@ private fun NativeFormPane(form: NativeForm, p: Pane) {
                 Input(draftField(AgentId(key), "model", form.model) { v -> p.actions.onEditNative { it.copy(model = v) } }, "Default", capitalize = false)
             }
         }
-        Text("Runs on $host, in each Agent's working folder. Kinuvo's Risk tolerance and Trust rules decide every tool call ${form.kind.cliName} makes; its own settings, hooks, plugins and Skills aren't used. Sign in with ${form.kind.cliName} itself on $host.",
+        Text("Runs on $host, in each Agent's working folder. Kinuvo's Risk tolerance and Trust rules decide every tool call ${form.kind.cliName} makes; its own settings, hooks, plugins and Skills aren't used${if (form.kind == ExecutionKind.Codex) " (a project's .codex settings are)" else ""}. Sign in with ${form.kind.cliName} itself on $host.",
             Modifier.padding(horizontal = Spacing.space6), style = TextStyles.caption, color = color(mutedColor))
         problems.forEach { Text(it, Modifier.padding(horizontal = Spacing.space6), style = TextStyles.caption, color = color(destructiveColor)) }
         val probe = form.probe?.takeIf { form.checked }

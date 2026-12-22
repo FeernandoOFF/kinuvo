@@ -264,7 +264,7 @@ private fun ExternalAgentPage(state: InspectorState, draft: AgentDraft, details:
             Modifier.padding(Spacing.space4), style = TextStyles.secondary)
     }
     Group("Managed by $harness") {
-        Text(if (agent.executionKind.cli) "$harness also gets its Personality, Soul and Kinuvo's tools. Its own settings, hooks, plugins and Skills aren't used; its sign-in and Memory stay in $harness on $machine."
+        Text(if (agent.executionKind.cli) "$harness also gets its Personality, Soul and Kinuvo's tools. Its own settings, hooks, plugins and Skills aren't used${if (agent.executionKind == ExecutionKind.Codex) " (a project's .codex settings are)" else ""}; its sign-in and Memory stay in $harness on $machine."
             else if (agent.executionKind == ExecutionKind.Acp) "$harness also gets its Personality, Soul and Kinuvo's tools. Memory, Skills and its own tools are set in $harness on $machine."
             else "Instructions, Memory, Skills and tools are set in $harness on $machine.", Modifier.padding(Spacing.space4), style = TextStyles.secondary, color = color(mutedColor))
     }

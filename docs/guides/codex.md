@@ -9,6 +9,6 @@ Sign in with the Codex CLI on that computer (`codex login`). Kinuvo reuses that 
 
 Kinuvo decides every shell command and file edit Codex makes, using the Session's Risk tolerance and your Trust rules. When they say to ask, you answer from any Device. Codex's own approval settings are not used. Codex can use Kinuvo's tools too, and can search the web only while the Session's rules allow network access without asking.
 
-A project's own `.codex` settings are read, except ones that would add tools or hooks Kinuvo doesn't control; Codex then refuses to start in that folder and says why.
+A project's own `.codex` settings are read, except ones that would add tools or hooks Kinuvo doesn't control; Codex then refuses to start in that folder and says why. Outside Full risk tolerance, each turn asks again before starting a project's local MCP servers, because every turn is a fresh Codex process.
 
 Each Agent has a working folder where Codex reads and edits files. Codex is only available on desktop and CLI Servers, not on Windows or a phone yet.

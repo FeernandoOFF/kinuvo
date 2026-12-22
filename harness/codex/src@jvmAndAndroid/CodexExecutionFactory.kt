@@ -15,6 +15,7 @@ import kinuvo.protocol.execution.ExecutionProbe
 import kinuvo.protocol.execution.ExecutionReadiness
 import kinuvo.protocol.execution.HarnessConfigOption
 import kinuvo.protocol.execution.HarnessConnection
+import kinuvo.protocol.session.SessionId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -34,7 +35,8 @@ import java.nio.file.Files
 /**
  * Serves [ExecutionConnection.Codex] connections only, driving `codex app-server` on the Server's own host; the typed connection is read on every call.
  * Every tool call is decided by [policy] through a trusted `PreToolUse` hook. Each Session keeps a private Codex home under [homesRoot]; [launcher]
- * is the test seam for the process and [helper] the command that runs the hook helper.
+ * is the test seam for the process and [helper] the command that runs the hook helper; by default that is [javaExecutable] on a class path of its own,
+ * prepared once under [helperRoot], and a Codex that could not run it is reported unavailable.
  */
 class CodexExecutionFactory(
     private val io: CoroutineDispatcher,
@@ -42,7 +44,9 @@ class CodexExecutionFactory(
     private val homesRoot: File,
     private val settings: CodexSettings = CodexSettings(),
     private val launcher: CodexLauncher = processLauncher(io),
-    private val helper: List<String> = defaultHelperCommand(),
+    private val helper: List<String>? = null,
+    private val javaExecutable: File = File(System.getProperty("java.home"), "bin/java"),
+    private val helperRoot: File = File(homesRoot.absoluteFile.parentFile, "codex-helper"),
     private val stopTimeoutMillis: Long = 3_000,
     private val probeTimeoutMillis: Long = 20_000,
     private val requestTimeoutMillis: Long = 30_000,
@@ -50,10 +54,25 @@ class CodexExecutionFactory(
     private val temporaryDirectory: () -> File = { File(System.getProperty("java.io.tmpdir")) },
     private val windows: Boolean = currentPlatform == Platform.Windows,
 ) : ExecutionFactory {
-    /** Shell, `apply_patch` and Kinuvo MCP are decided per call; hosted web search per turn (on only when the Policy allows Network without asking); images, plans and the rest are off. */
     private fun codex(config: HarnessConnection): ExecutionConnection.Codex? =
         (config.connection as? ExecutionConnection.Codex)?.takeIf { config.host == null }
 
+    private val helperCommand by lazy { helper ?: defaultHelperCommand(helperRoot, javaExecutable) }
+
+    /** Why the hook helper can't run, null when it can: without it every tool call would be blocked. */
+    private suspend fun helperProblem(): String? {
+        if (helper == null && !javaExecutable.canExecute()) return NO_JAVA_REASON
+        return try {
+            withContext(io) { helperCommand }
+            null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            HELPER_REASON
+        }
+    }
+
+    /** Shell, `apply_patch` and Kinuvo MCP are decided per call; hosted web search per turn (on only when the Policy allows Network without asking); images, plans and the rest are off. */
     override fun gates(config: HarnessConnection, mode: String?): HarnessGates {
         if (codex(config) == null || mode != null) return HarnessGates.Unproven
         val enabled = setOf(HarnessToolCategory.Execute, HarnessToolCategory.Edit, HarnessToolCategory.Mcp, HarnessToolCategory.Network)
@@ -68,6 +87,7 @@ class CodexExecutionFactory(
     override suspend fun probe(config: HarnessConnection): ExecutionProbe {
         val connection = codex(config) ?: return unready("Not a Codex connection on this host", "unsupported")
         if (windows) return unready(WINDOWS_REASON, "unavailable")
+        helperProblem()?.let { return unready(it, "unavailable") }
         val launch = try { CodexLaunchOptions(connection.executable) } catch (e: IllegalArgumentException) { return unready("The Codex connection is invalid", "incompatible") }
         val directory = withContext(io) { Files.createTempDirectory(temporaryDirectory().toPath(), "kinuvo-codex-probe").toFile() }
         return try {
@@ -140,10 +160,15 @@ class CodexExecutionFactory(
 
     private fun unready(reason: String, code: String, version: String? = null) = ExecutionProbe(ExecutionReadiness(true, false, reason, code), version = version, authenticated = null)
 
+    override suspend fun sessionDeleted(sessionId: SessionId) {
+        withContext(NonCancellable + io) { deleteCodexHome(File(homesRoot, homeName(sessionId.value))) }
+    }
+
     override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession {
         require(registration.connectionId == config.id) { "Agent ${registration.id.value} is not bound to connection ${config.id}" }
         val typed = codex(config) ?: throw IllegalArgumentException("Not a Codex connection on this host")
         require(!windows) { WINDOWS_REASON }
+        helperProblem()?.let { throw IllegalStateException(it) }
         val cwd = requireNotNull(registration.cwd) { "Codex needs a working directory" }
         require(File(cwd).isAbsolute) { "The working directory must be absolute: $cwd" }
         val options = CodexLaunchOptions(typed.executable)
@@ -154,7 +179,7 @@ class CodexExecutionFactory(
         try {
             val ownerAuth = File(settings.ownerHome(), "auth.json")
             withContext(io) { prepareCodexHome(home, ownerAuth) }
-            val host = CodexTurnHost(home, ownerAuth, helper, io, options.argv(), cwd, launcher)
+            val host = CodexTurnHost(home, ownerAuth, helperCommand, io, options.argv(), cwd, launcher)
             session = CodexSession(binding, own, previous, cwd, typed.model, stopTimeoutMillis, requestTimeoutMillis, preflightTimeoutMillis, io, host, CodexRequests(registration, binding, policy))
             return session.also { it.start() }
         } catch (e: Throwable) {
@@ -170,6 +195,8 @@ class CodexExecutionFactory(
 private const val MAX_PROBE_OUTPUT = 64 * 1024
 private const val MANAGED_HOOKS_WARNING = "Managed Codex hooks may run outside Kinuvo's Policy"
 private const val WINDOWS_REASON = "Native Codex isn't supported on Windows yet"
+private const val NO_JAVA_REASON = "This Kinuvo install has no Java launcher for Codex's hook helper"
+private const val HELPER_REASON = "Kinuvo could not prepare Codex's hook helper"
 
 /** The probe never answers an approval: any Codex sends is an error reply. */
 private object ProbeHandler : CodexRequestHandler {

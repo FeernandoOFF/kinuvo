@@ -26,7 +26,8 @@ import kotlinx.coroutines.cancel
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 
-private class NamedFactory(val name: String) : ExecutionFactory {
+private class NamedFactory(val name: String, val deleted: MutableList<String> = mutableListOf()) : ExecutionFactory {
+    override suspend fun sessionDeleted(sessionId: SessionId) { deleted += "$name:${sessionId.value}" }
     override fun gates(config: HarnessConnection, mode: String?) = HarnessGates(toolIdentity = name != "acp")
     override suspend fun probe(config: HarnessConnection) = ExecutionProbe(ExecutionReadiness(true, true), title = name)
     override suspend fun discover(config: HarnessConnection, cwd: String): List<HarnessConfigOption>? = emptyList<HarnessConfigOption>().takeIf { name != "acp" }
@@ -34,6 +35,12 @@ private class NamedFactory(val name: String) : ExecutionFactory {
 }
 
 val LocalExecutionRouterTest by testSuite(testConfig = TestConfig.testScope(false)) {
+    test("a deleted Session is announced to every adapter, whichever connection it used") {
+        val deleted = mutableListOf<String>()
+        LocalExecutionRouter(NamedFactory("acp", deleted), NamedFactory("claude-code", deleted), NamedFactory("codex", deleted)).sessionDeleted(SessionId("s"))
+        assertEquals(listOf("acp:s", "claude-code:s", "codex:s"), deleted)
+    }
+
     test("each connection type reaches its own adapter for gates, probe, discover and open") {
         val router = LocalExecutionRouter(NamedFactory("acp"), NamedFactory("claude-code"), NamedFactory("codex"))
         val claude = HarnessConnection("c", "Claude Code", ExecutionConnection.ClaudeCode())

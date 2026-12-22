@@ -366,7 +366,7 @@ internal fun HarnessChoices(s: OnboardingState, acp: Boolean, remote: Boolean, a
                     ChoiceRow(Lucide.SquareTerminal, c.config.name, subtitle, s.harness == HarnessChoice.Acp(c.config.id), enabled = selectable(c),
                         trailing = { ReadinessPill(readiness(c, s.server)) }) { pick(HarnessChoice.Acp(c.config.id)) }
                 }
-                GroupRow("Add an ACP command", { onAdd(null) }, "Codex, Gemini CLI or another ACP agent on ${s.server}.", Lucide.Plus)
+                GroupRow("Add an ACP command", { onAdd(null) }, "Gemini CLI or another ACP agent on ${s.server}.", Lucide.Plus)
             }
         }
         listOf(Triple(ExecutionKind.ClaudeCode, claudeCode, ClaudeCodeItem), Triple(ExecutionKind.Codex, codex, CodexItem)).forEach { (kind, offered, item) ->
