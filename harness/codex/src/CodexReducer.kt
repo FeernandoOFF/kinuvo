@@ -8,7 +8,12 @@ import kinuvo.protocol.session.RunId
 import kinuvo.protocol.session.RunUsage
 import kinuvo.protocol.session.SessionEntry
 import kinuvo.protocol.session.ToolCallId
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -22,6 +27,7 @@ internal sealed interface CodexEffect {
 
 private const val MAX_OUTPUT_CHARS = 100_000
 private const val MAX_SUMMARY_CHARS = 500
+private const val MAX_WARNED_SERVERS = 10
 
 /**
  * Item types that execute something Kinuvo has not enabled; seeing one is a compatibility violation. A `plan` item is Codex's own output, not a
@@ -37,7 +43,7 @@ private const val WEB_SEARCH_ITEM = "webSearch"
  * A turn is TurnStarted, its output and commits, then exactly one TurnTerminal; a lost generation reports Lost once and nothing after it.
  */
 internal class CodexReducer(private val generation: String) {
-    private enum class Kind { Text, Thinking, Command, Patch, Ignored }
+    private enum class Kind { Text, Thinking, Command, Patch, Mcp, Ignored }
 
     private class Item(val kind: Kind, val type: String, val entryId: String) {
         val text = StringBuilder()
@@ -67,6 +73,7 @@ internal class CodexReducer(private val generation: String) {
     private var requested = false
     private var webSearch = false
     private var mcpTools = emptySet<String>()
+    private var workspaceMcp = emptyMap<String, Set<String>>()
     private var lost = false
     private var failure: String? = null
     private var usage: RunUsage? = null
@@ -86,9 +93,20 @@ internal class CodexReducer(private val generation: String) {
         webSearch = enabled
     }
 
-    /** The tools of the Kinuvo MCP server this run's Codex was verified to run. The Server authors those calls, so Codex's own items for them are dropped; any other MCP call is a violation. */
-    fun mcp(tools: Set<String>) {
+    /**
+     * The tools of the Kinuvo MCP server this run's Codex was verified to run, and the [workspace] MCP servers with their listed tools. The Server authors
+     * Kinuvo's calls, so Codex's own items for them are dropped; a workspace server's calls are recorded as native tool calls; any other MCP call is a
+     * violation. The turn gets one warning Notice naming the workspace servers.
+     */
+    fun mcp(tools: Set<String>, workspace: Map<String, Set<String>> = emptyMap()): List<CodexEffect> {
         mcpTools = tools
+        workspaceMcp = workspace
+        val active = run
+        if (lost || active == null || workspace.isEmpty()) return emptyList()
+        val names = workspace.keys.sorted().take(MAX_WARNED_SERVERS).joinToString(", ") { shown(it, 40) } + if (workspace.size > MAX_WARNED_SERVERS) " and more" else ""
+        val out = mutableListOf<CodexEffect>()
+        notice("harness-workspace-mcp:${active.value}", "harness_workspace_mcp", "This workspace's MCP servers are enabled ($names); their tools run under the Session's Policy.", out)
+        return out
     }
 
     fun thread(id: String) {
@@ -228,13 +246,15 @@ internal class CodexReducer(private val generation: String) {
     private fun started(item: CodexItem, out: MutableList<CodexEffect>) {
         items[item.id]?.let { if (it.type != item.type) throw CodexProtocolException("Item ${item.id} changed type") else return }
         if (item.type in UnsupportedTools || (item.type == WEB_SEARCH_ITEM && !webSearch)) throw CodexProtocolException("Codex ran a tool that is not enabled (${item.type.take(40)})")
-        if (item.type == "mcpToolCall" && (item.server != KINUVO_MCP || item.tool !in mcpTools)) throw CodexProtocolException("Codex ran a tool that is not enabled (mcpToolCall)")
+        val workspace = item.type == "mcpToolCall" && item.server != null && item.server != KINUVO_MCP && item.tool in workspaceMcp[item.server].orEmpty()
+        if (item.type == "mcpToolCall" && !workspace && (item.server != KINUVO_MCP || item.tool !in mcpTools)) throw CodexProtocolException("Codex ran a tool that is not enabled (mcpToolCall)")
         val id = entryId(item.id)
         val state = when (item.type) {
             "agentMessage" -> Item(Kind.Text, item.type, id).also { items[item.id] = it; item.text?.let { text -> append(it, text, out) } }
             "reasoning" -> Item(Kind.Thinking, item.type, id).also { items[item.id] = it }
             "commandExecution" -> Item(Kind.Command, item.type, id).also { items[item.id] = it; call(item, COMMAND_TOOL, commandArguments(item), out) }
             "fileChange" -> Item(Kind.Patch, item.type, id).also { items[item.id] = it; call(item, PATCH_TOOL, patchArguments(item), out) }
+            "mcpToolCall" -> if (workspace) Item(Kind.Mcp, item.type, id).also { items[item.id] = it; call(item, mcpName(item), item.arguments?.toString() ?: "{}", out) } else Item(Kind.Ignored, item.type, id).also { items[item.id] = it }
             else -> Item(Kind.Ignored, item.type, id).also { items[item.id] = it }
         }
         if (state.type == "contextCompaction") notice("compacted:$generation:${item.id}", "harness_compacted", "The harness compacted its context.", out)
@@ -264,9 +284,21 @@ internal class CodexReducer(private val generation: String) {
             Kind.Thinking -> thinking(state, item.summary.filter { it.isNotEmpty() }.joinToString("\n\n"), out)
             Kind.Command -> result(item, state, COMMAND_TOOL, item.aggregatedOutput ?: state.output.toString(), failed(item) || (item.exitCode ?: 0) != 0, out)
             Kind.Patch -> result(item, state, PATCH_TOOL, patchSummary(item, state), failed(item), out)
+            Kind.Mcp -> result(item, state, mcpName(item), mcpOutput(item), failed(item) || item.error.isPresent(), out)
             Kind.Ignored -> Unit
         }
         state.done = true
+    }
+
+    private fun mcpName(item: CodexItem) = mcpToolName(item.server.orEmpty(), item.tool.orEmpty())
+
+    private fun JsonElement?.isPresent() = this != null && this != JsonNull
+
+    private fun mcpOutput(item: CodexItem): String {
+        val error = ((item.error as? JsonObject)?.get("message") as? JsonPrimitive)?.contentOrNull
+        if (error != null) return error
+        val content = (item.result as? JsonObject)?.get("content") as? JsonArray
+        return content.orEmpty().mapNotNull { ((it as? JsonObject)?.get("text") as? JsonPrimitive)?.contentOrNull }.joinToString("\n")
     }
 
     private fun failed(item: CodexItem) = item.status == "failed" || item.status == "declined"
@@ -360,6 +392,7 @@ internal class CodexReducer(private val generation: String) {
         requested = false
         webSearch = false
         mcpTools = emptySet()
+        workspaceMcp = emptyMap()
         failure = null
         usage = null
         items.clear()

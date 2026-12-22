@@ -308,6 +308,62 @@ val CodexRequestsTest by testSuite(testConfig = TestConfig.testScope(true)) {
         assertFalse(rig.requests.hook(hook("m5", "mcp__other__plain", "{}")).allowed)
     } }
 
+    test("a workspace MCP call is decided by the Policy as a native Mcp call identified by server and tool, and only for the run's listed tools") { virtual {
+        val rig = RequestsRig(this)
+        rig.begin()
+        rig.run.workspaceMcp = mapOf("my-ws" to setOf("do.it", "plain"), "kinuvo-tools" to setOf("x"))
+        val input = """{"q":"v"}"""
+        rig.policy.verdict = { HarnessVerdict.Allow }
+        val allowed = rig.requests.hook(hook("w1", "mcp__my_ws__do_it", input))
+        assertTrue(allowed.allowed)
+        assertEquals(parse(input), allowed.output["updatedInput"])
+        val call = rig.policy.calls.single()
+        assertEquals("tool:codex.mcp/my-ws/do.it", call.native!!.identity.key)
+        assertEquals(HarnessToolCategory.Mcp, call.native!!.category)
+        assertEquals(parse(input), call.native!!.arguments)
+        assertEquals(null, call.command)
+        rig.policy.verdict = { HarnessVerdict.Deny("no ws") }
+        val denied = rig.requests.hook(hook("w2", "mcp__my_ws__plain", "{}"))
+        assertFalse(denied.allowed)
+        assertEquals("no ws", denied.body)
+        assertEquals(listOf("w2"), rig.notices.map { it.second })
+        rig.policy.verdict = { HarnessVerdict.Allow }
+        for ((i, name) in listOf("mcp__my_ws__other", "mcp__other__plain", "mcp__my-ws__plain", "mcp__my_ws__do.it", "mcp__kinuvo__x", "mcp__my_ws").withIndex()) {
+            assertFalse(rig.requests.hook(hook("u$i", name, "{}")).allowed, name)
+        }
+        assertTrue(rig.requests.hook(hook("w3", "mcp__kinuvo_tools__x", "{}")).allowed)
+        assertEquals(3, rig.policy.calls.size)
+        assertTrue(rig.pending().isEmpty())
+    } }
+
+    test("a workspace MCP call that is Asked waits for Allow once, and its Approval names the server and tool") { virtual {
+        val rig = RequestsRig(this)
+        rig.begin()
+        rig.run.workspaceMcp = mapOf("ws" to setOf("t"))
+        for ((i, case) in listOf("allow-once" to true, "deny" to false, null to false).withIndex()) {
+            val reply = async { rig.requests.hook(hook("w$i", "mcp__ws__t", "{}")) }
+            runCurrent()
+            val approval = assertIs<PendingInteraction.HarnessApproval>(rig.pending().single())
+            assertEquals("Call t on MCP server ws", approval.description)
+            rig.answer(case.first)
+            runCurrent()
+            assertEquals(case.second, reply.await().allowed, case.first)
+        }
+        assertTrue(rig.pending().isEmpty())
+    } }
+
+    test("a workspace call is refused when the run lists no workspace servers, and a Kinuvo-prefixed one never reaches the Policy") { virtual {
+        val rig = RequestsRig(this)
+        rig.begin()
+        rig.policy.verdict = { HarnessVerdict.Allow }
+        assertFalse(rig.requests.hook(hook("w1", "mcp__ws__t", "{}")).allowed)
+        rig.run.workspaceMcp = mapOf("a-b" to setOf("t"), "a_b" to setOf("t"), "ws" to setOf("t"))
+        assertFalse(rig.requests.hook(hook("w2", "mcp__a_b__t", "{}")).allowed, "two servers that sanitize alike are ambiguous")
+        assertFalse(rig.requests.hook(hook("w3", "mcp__kinuvo__t", "{}")).allowed)
+        assertTrue(rig.policy.calls.isEmpty())
+        assertEquals(3, rig.notices.size)
+    } }
+
     test("hosted web search is allowed only on a plain Allow, as a Network call without a URL") { virtual {
         val rig = RequestsRig(this)
         for ((verdict, expected) in listOf(HarnessVerdict.Allow to true, HarnessVerdict.Ask to false, HarnessVerdict.Deny("no") to false)) {

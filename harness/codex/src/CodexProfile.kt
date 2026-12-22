@@ -85,12 +85,16 @@ internal data class CodexProfile(
     }
 }
 
-/** What a preflight expects of this turn's Codex. [allowedMcp] names the only MCP servers that may exist. */
+/**
+ * What a preflight expects of this turn's Codex. [allowedMcp] names the generated config's MCP servers; [workspaceMcp] the servers the user and project
+ * layers define, each with the tools Codex lists for it.
+ */
 internal data class CodexExpectation(
     val profile: CodexProfile,
     val configPath: String,
     val allowedMcp: Set<String> = emptySet(),
     val canonical: (String) -> String = { it },
+    val workspaceMcp: Map<String, Set<String>> = emptyMap(),
 )
 
 internal sealed interface HookCheck {
@@ -113,8 +117,9 @@ internal fun settingsRefusal(config: ConfigReadResponse, requirements: ConfigReq
         if (reportedLayer["disabledReason"].let { it is JsonPrimitive && it.isString }) continue
         val layer = reportedLayer["config"] as? JsonObject ?: return "Codex reported a settings layer that cannot be read"
         val source = reportedLayer["name"] as? JsonObject
-        val generated = source?.text("type") == "user" && source.text("file")?.let { expectation.canonical(it) == expectation.canonical(expectation.configPath) } == true
-        layerRefusal(layer, expectation, generated)?.let { return it }
+        val generated = isGenerated(source, expectation)
+        val workspace = !generated && source?.text("type") in WorkspaceLayers
+        layerRefusal(layer, expectation, generated, workspace)?.let { return it }
     }
     val effective = config.config
     if (expectation.profile.webSearch.not() && effective.text("web_search").let { it != null && it != "disabled" }) return "Codex enables web search where Kinuvo's Policy does not allow it"
@@ -127,11 +132,29 @@ internal fun settingsRefusal(config: ConfigReadResponse, requirements: ConfigReq
     return null
 }
 
+private val WorkspaceLayers = setOf("user", "project")
+
+private fun isGenerated(source: JsonObject?, expectation: CodexExpectation) =
+    source?.text("type") == "user" && source.text("file")?.let { expectation.canonical(it) == expectation.canonical(expectation.configPath) } == true
+
+/** The MCP servers the user and project layers define, which the owner allows with a warning; only valid once [settingsRefusal] passed. */
+internal fun workspaceMcpServers(config: ConfigReadResponse, expectation: CodexExpectation): Set<String> =
+    config.layers.orEmpty().mapNotNull { it as? JsonObject }
+        .filter { layer -> layer["disabledReason"].let { !(it is JsonPrimitive && it.isString) } && !isGenerated(layer["name"] as? JsonObject, expectation) }
+        .flatMap { ((it["config"] as? JsonObject)?.get("mcp_servers") as? JsonObject)?.keys.orEmpty() }
+        .toSet()
+
 private val ProviderKeys = listOf("auth", "command", "base_url", "http_headers", "env_http_headers", "query_params", "env_key", "env_key_instructions")
 
-/** Only the generated config may name an MCP server, so a workspace cannot redirect Kinuvo's. */
-private fun layerRefusal(layer: JsonObject, expectation: CodexExpectation, generated: Boolean): String? {
-    (layer["mcp_servers"] as? JsonObject)?.keys?.firstOrNull { !generated || it !in expectation.allowedMcp }?.let { return "Codex settings add the MCP server '${it.take(40)}'" }
+/** The generated config names only its own MCP servers; user and project layers may add others, but never one whose hook names could pass for Kinuvo's. */
+private fun layerRefusal(layer: JsonObject, expectation: CodexExpectation, generated: Boolean, workspace: Boolean): String? {
+    (layer["mcp_servers"] as? JsonObject)?.keys?.firstOrNull { name ->
+        when {
+            generated -> name !in expectation.allowedMcp
+            "${callableName(name)}__".startsWith("${KINUVO_MCP}__") -> true
+            else -> !workspace
+        }
+    }?.let { return "Codex settings add the MCP server '${it.take(40)}'" }
     if (layer["plugins"].hasKeys() || layer["marketplaces"].hasKeys()) return "Codex settings add plugins"
     if (layer["apps"].present()) return "Codex settings add Apps"
     if (layer["notify"].present()) return "Codex settings add a notify helper"
@@ -198,12 +221,16 @@ internal fun hookCheck(response: HooksListResponse, cwd: String, expectation: Co
     }
 }
 
-/** Why [servers] are not what the turn allows; [exact] also requires Kinuvo's server, connected, at the proxy URL, with exactly the allowed tools. */
+/**
+ * Why [servers] are not what the turn allows: any server that no config layer defines. [exact] also requires Kinuvo's server, connected, at the proxy
+ * URL, with exactly the allowed tools, when the turn has one.
+ */
 internal fun mcpRefusal(servers: List<McpServerStatus>, expectation: CodexExpectation, exact: Boolean = false): String? {
-    servers.firstOrNull { it.name !in expectation.allowedMcp }?.let { return "Codex has the MCP server '${it.name.take(40)}'" }
+    val allowed = expectation.allowedMcp + (expectation.workspaceMcp.keys - KINUVO_MCP)
+    servers.firstOrNull { it.name !in allowed }?.let { return "Codex has the MCP server '${it.name.take(40)}'" }
     if (!exact) return null
     val mcp = expectation.profile.mcp ?: return null
-    val server = servers.singleOrNull() ?: return "Codex does not have exactly Kinuvo's MCP server"
+    val server = servers.singleOrNull { it.name == KINUVO_MCP } ?: return "Codex does not have exactly Kinuvo's MCP server"
     val ready = server.runtimeStatus == "connected" && server.toolsError == null && server.httpUrl == mcp.url && server.tools.keys == mcp.tools
     return if (ready) null else "Codex's Kinuvo MCP server is not as configured"
 }

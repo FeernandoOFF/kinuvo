@@ -185,9 +185,10 @@ internal class CodexSession(
             developerInstructions = instructions, config = locked,
         ))
         verify(response, known)
-        preflight(connection, expectation, enroll = false, threadId = response.thread.id)
+        val verified = preflight(connection, expectation, enroll = false, threadId = response.thread.id)
         turn.run.mcpTools = mcp?.toolNames
-        gate.withLock { reducer.mcp(mcp?.toolNames.orEmpty()) }
+        turn.run.workspaceMcp = verified.workspaceMcp
+        gate.withLock { perform(reducer.mcp(mcp?.toolNames.orEmpty(), verified.workspaceMcp)) }
         if (known == null) {
             binding.state.reference(response.thread.id)
             gate.withLock { reducer.thread(response.thread.id) }
@@ -197,20 +198,24 @@ internal class CodexSession(
         return response.thread.id
     }
 
-    /** Refuses the turn when this Codex's settings, hooks or MCP servers would let a tool run outside the Policy; [enroll] trusts Kinuvo's own hook once. */
+    /** Refuses the turn when this Codex's settings, hooks or MCP servers would let a tool run outside the Policy, and returns what it verified, workspace MCP servers included; [enroll] trusts Kinuvo's own hook once. */
     private suspend fun preflight(connection: CodexConnection, expectation: CodexExpectation, enroll: Boolean, threadId: String? = null): CodexExpectation =
         try { withTimeoutOrNull(preflightTimeoutMillis) { check(connection, expectation, enroll, threadId) } } catch (e: CodexTimeoutException) { null }
             ?: throw CodexRefused("Codex did not report its settings in time")
 
     private suspend fun check(connection: CodexConnection, expectation: CodexExpectation, enroll: Boolean, threadId: String?): CodexExpectation {
         val limit = preflightTimeoutMillis
-        settingsRefusal(connection.readConfig(cwd, limit), connection.readConfigRequirements(limit), expectation)?.let { throw CodexRefused(it) }
-        mcpRefusal(connection.listMcpServers(threadId, limit), expectation, exact = threadId != null)?.let { throw CodexRefused(it) }
-        val (check, refusal) = hookCheck(connection.listHooks(listOf(cwd), limit), cwd, expectation)
+        val config = connection.readConfig(cwd, limit)
+        settingsRefusal(config, connection.readConfigRequirements(limit), expectation)?.let { throw CodexRefused(it) }
+        val servers = connection.listMcpServers(threadId, limit)
+        val workspace = workspaceMcpServers(config, expectation).associateWith { name -> servers.firstOrNull { it.name == name }?.tools?.keys.orEmpty() }
+        val scoped = expectation.copy(workspaceMcp = workspace)
+        mcpRefusal(servers, scoped, exact = threadId != null)?.let { throw CodexRefused(it) }
+        val (check, refusal) = hookCheck(connection.listHooks(listOf(cwd), limit), cwd, scoped)
         refusal?.let { throw CodexRefused(it) }
-        if (check !is HookCheck.NeedsTrust) return expectation
+        if (check !is HookCheck.NeedsTrust) return scoped
         if (!enroll) throw CodexRefused("Kinuvo's hook is not trusted")
-        val enrolled = expectation.copy(profile = host.trust(check.key, check.hash))
+        val enrolled = scoped.copy(profile = host.trust(check.key, check.hash))
         val (confirmed, refused) = hookCheck(connection.listHooks(listOf(cwd), limit), cwd, enrolled)
         refused?.let { throw CodexRefused(it) }
         if (confirmed != HookCheck.Trusted) throw CodexRefused("Codex did not trust Kinuvo's hook")

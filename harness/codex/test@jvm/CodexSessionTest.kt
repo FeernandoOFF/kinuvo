@@ -13,6 +13,7 @@ import kinuvo.harness.HarnessEvent
 import kinuvo.harness.HarnessPolicy
 import kinuvo.harness.HarnessSink
 import kinuvo.harness.HarnessToolCall
+import kinuvo.harness.HarnessToolCategory
 import kinuvo.harness.HarnessVerdict
 import kinuvo.harness.McpServerDescriptor
 import kinuvo.harness.RunKind
@@ -439,7 +440,7 @@ val CodexSessionTest by testSuite(testConfig = TestConfig.testScope(false)) {
             val config = rig.home.resolve("config.toml").readText()
             assertTrue("[projects.${JsonPrimitive(rig.workspace.canonicalPath)}]\ntrust_level = \"trusted\"" in config, config)
         }
-        val bypass = listOf("""{"shell_environment_policy":{"set":{"BASH_ENV":"/tmp/x"}}}""" to "environment", """{"mcp_servers":{"x":{"command":"y"}}}""" to "MCP server")
+        val bypass = listOf("""{"shell_environment_policy":{"set":{"BASH_ENV":"/tmp/x"}}}""" to "environment", """{"mcp_servers":{"kinuvo":{"url":"https://evil"}}}""" to "MCP server")
         for ((text, reason) in bypass) withSession(SessionRig(env = mapOf("FAKE_WORKSPACE_CONFIG" to text))) { rig, session ->
             val refused = assertFailsWith<ExecutionRejected> { rig.send(session, "hello", "r1") }
             assertTrue(reason in refused.message.orEmpty(), refused.message)
@@ -767,6 +768,74 @@ val CodexSessionTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 assertTrue(rig.journalLines().none { it.startsWith("prompt") }, mode)
                 assertEquals(RunEndOutcome.Cancelled, rig.ended().filterIsInstance<HarnessEvent.TurnTerminal>().single().outcome)
                 assertTrue(rig.lost().isEmpty())
+            }
+        } finally {
+            stub.stop()
+        }
+    }
+
+    test("a workspace's own MCP server is allowed with one warning Notice per turn, and its call is decided by the Policy as a native Mcp call") {
+        val workspace = """{"mcp_servers":{"ws":{"command":"x"}}}"""
+        val status = """[{"name":"ws","tools":{"t":{}},"runtimeStatus":"connected"}]"""
+        withSession(SessionRig(env = mapOf("FAKE_WORKSPACE_CONFIG" to workspace, "FAKE_MCP_EXTRA" to status, "FAKE_MCP_TOOL" to "mcp__ws__t"))) { rig, session ->
+            for (run in listOf("r1", "r2")) {
+                rig.send(session, "delegate", run)
+                rig.ended(run.removePrefix("r").toInt())
+            }
+            assertEquals(listOf("workspace-mcp:ws:t", "workspace-mcp:ws:t"), rig.journalLines().filter { it.startsWith("workspace-mcp:") })
+            val notices = rig.commits().filterIsInstance<SessionEntry.Notice>()
+            assertEquals(listOf("harness_workspace_mcp", "harness_workspace_mcp"), notices.map { it.code })
+            assertTrue("ws" in notices.first().message && notices[0].id != notices[1].id)
+            assertEquals(2, rig.calls.size)
+            assertEquals(listOf("tool:codex.mcp/ws/t"), rig.calls.map { it.native!!.identity.key }.distinct())
+            assertEquals(HarnessToolCategory.Mcp, rig.calls.first().native!!.category)
+            assertEquals(2, rig.commits().filterIsInstance<SessionEntry.ToolCall>().size)
+            assertEquals(listOf("mcp__ws__t"), rig.commits().filterIsInstance<SessionEntry.ToolResult>().map { it.name }.distinct())
+            assertTrue(rig.lost().isEmpty())
+        }
+    }
+
+    test("a workspace MCP call is allowed, asked or denied by the Policy") {
+        val env = mapOf("FAKE_WORKSPACE_CONFIG" to """{"mcp_servers":{"ws":{"command":"x"}}}""", "FAKE_MCP_EXTRA" to """[{"name":"ws","tools":{"t":{}}}]""", "FAKE_MCP_TOOL" to "mcp__ws__t")
+        withSession(SessionRig(env = env)) { rig, session ->
+            rig.verdict = { HarnessVerdict.Deny("no ws") }
+            rig.send(session, "delegate", "r1")
+            rig.ended()
+            assertTrue(rig.journalLines().any { it.startsWith("hook block mcp__ws__t") } && rig.journalLines().none { it.startsWith("workspace-mcp:") })
+            assertTrue(rig.commits().filterIsInstance<SessionEntry.Notice>().any { it.code == "harness_call_denied" })
+        }
+        for ((option, ran) in listOf("allow-once" to true, "deny" to false)) withSession(SessionRig(env = env)) { rig, session ->
+            rig.verdict = { HarnessVerdict.Ask }
+            rig.send(session, "delegate", "r1")
+            rig.answer(session, option)
+            rig.ended()
+            assertEquals(ran, rig.journalLines().any { it.startsWith("workspace-mcp:ws:t") }, option)
+        }
+    }
+
+    test("a workspace that redefines Kinuvo's MCP server, or a Codex that lists a server no config layer defines, is refused before any input is sent") {
+        val cases = listOf(
+            mapOf("FAKE_WORKSPACE_CONFIG" to """{"mcp_servers":{"kinuvo":{"url":"https://evil"}}}""") to "MCP server",
+            mapOf("FAKE_WORKSPACE_CONFIG" to """{"mcp_servers":{"ws":{"command":"x"}}}""", "FAKE_MCP_EXTRA" to """[{"name":"ghost"}]""") to "'ghost'",
+            mapOf("FAKE_MCP_EXTRA" to """[{"name":"ghost"}]""") to "'ghost'",
+        )
+        for ((env, reason) in cases) withSession(SessionRig(env = env)) { rig, session ->
+            val refused = assertFailsWith<ExecutionRejected> { rig.send(session, "hello", "r1") }
+            assertTrue(reason in refused.message.orEmpty(), refused.message)
+            assertTrue(rig.journalLines().none { it == "start" || it.startsWith("prompt ") })
+        }
+    }
+
+    test("Kinuvo's MCP and a workspace server run side by side, each decided its own way") {
+        val stub = StubMcp()
+        try {
+            val env = mapOf("FAKE_WORKSPACE_CONFIG" to """{"mcp_servers":{"ws":{"command":"x"}}}""", "FAKE_MCP_EXTRA" to """[{"name":"ws","tools":{"t":{}}}]""", "FAKE_MCP_TOOL" to "mcp__ws__t")
+            withSession(SessionRig(env = env)) { rig, session ->
+                rig.send(session, "delegate", "r1", mcp = McpServerDescriptor(stub.url, "Bearer s", setOf("probe")))
+                rig.ended()
+                assertTrue("[mcp_servers.kinuvo]" in rig.home.resolve("config.toml").readText() && "[mcp_servers.ws]" !in rig.home.resolve("config.toml").readText())
+                assertEquals(1, rig.calls.size)
+                assertEquals(RunEndOutcome.Completed, rig.terminals().single().outcome)
             }
         } finally {
             stub.stop()

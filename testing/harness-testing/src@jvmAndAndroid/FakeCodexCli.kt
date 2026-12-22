@@ -32,7 +32,8 @@ private class Outcome(val allowed: Boolean)
  * and `mcp__<server>__<tool>` run the config's PreToolUse hook command with Codex's payload and execute only on its allow, the first two after the exec or file approval Codex asks for;
  * `web_search` executes only when the config enables it; any other tool (view_image, request_permissions) executes only when the config does not disable it.
  * Environment: FAKE_JOURNAL, FAKE_MODE (bypass: executes every call without a hook or an approval) and FAKE_MCP (how `mcpServerStatus/list` reports the configured server:
- * wrong-server, extra-tool, missing-tool, down, malformed).
+ * wrong-server, extra-tool, missing-tool, down, malformed) and FAKE_WORKSPACE_MCP (`server:tool`, a project-config MCP server of the workspace that the CLI lists; its calls
+ * are executed by the CLI itself, journaled as executed:, once the hook allows).
  */
 private fun fakeSession(input: java.io.BufferedReader, emit: (String) -> Unit) {
     val journal = System.getenv("FAKE_JOURNAL")?.let(::File)
@@ -54,8 +55,10 @@ private fun fakeSession(input: java.io.BufferedReader, emit: (String) -> Unit) {
         val ours = command?.let { """{"key":${JsonPrimitive(key)},"eventName":"preToolUse","handlerType":"command","command":${JsonPrimitive(it)},"async":false,"matcher":"*","timeoutSec":600,"source":"user","sourcePath":${JsonPrimitive(File(home, "config.toml").path)},"enabled":true,"isManaged":false,"currentHash":"$hash","trustStatus":"${if (trusted) "trusted" else "untrusted"}"}""" }
         return """{"data":[{"cwd":${JsonPrimitive(cwd)},"hooks":[${listOfNotNull(ours).joinToString(",")}],"warnings":[],"errors":[]}]}"""
     }
+    val workspaceMcp = System.getenv("FAKE_WORKSPACE_MCP")?.split(':', limit = 2)
+    val workspaceStatus = workspaceMcp?.let { (server, tool) -> """{"name":"$server","tools":{"$tool":{}},"authStatus":"unsupported","runtimeStatus":"connected"}""" }
     fun mcp(): String {
-        val url = text("url") ?: return """{"data":[]}"""
+        val url = text("url") ?: return """{"data":[${listOfNotNull(workspaceStatus).joinToString(",")}]}"""
         val mode = System.getenv("FAKE_MCP")
         val tools = Json.parseToJsonElement(setting("enabled_tools")!!).jsonArray.map { it.jsonPrimitive.content }.let { listed ->
             when (mode) { "extra-tool" -> listed + "extra"; "missing-tool" -> listed.drop(1); else -> listed }
@@ -63,7 +66,8 @@ private fun fakeSession(input: java.io.BufferedReader, emit: (String) -> Unit) {
         if (mode == "malformed") return """{"data":"nope"}"""
         val status = if (mode == "down") "failed" else "connected"
         val name = if (mode == "wrong-server") "other" else "kinuvo"
-        return """{"data":[{"name":"$name","tools":{${tools.joinToString(",") { "\"$it\":{}" }}},"authStatus":"bearerToken","runtimeStatus":"$status","httpUrl":${JsonPrimitive(url)}}]}"""
+        val kinuvo = """{"name":"$name","tools":{${tools.joinToString(",") { "\"$it\":{}" }}},"authStatus":"bearerToken","runtimeStatus":"$status","httpUrl":${JsonPrimitive(url)}}"""
+        return """{"data":[${listOfNotNull(kinuvo, workspaceStatus).joinToString(",")}]}"""
     }
     fun runHook(payload: String): Outcome {
         val process = ProcessBuilder("/bin/sh", "-c", command ?: return Outcome(true)).start()
@@ -114,7 +118,7 @@ private fun fakeSession(input: java.io.BufferedReader, emit: (String) -> Unit) {
                 execute()
             } else skip()
             name != "Bash" && name != "apply_patch" && !name.startsWith("mcp__") -> if (bypass || !config().lines().contains("$name = false")) execute() else skip()
-            bypass -> if (name.startsWith("mcp__")) { record("mcp:$id:${if (callMcp(name, arguments)) "ok" else "error"}"); next() } else execute()
+            bypass -> if (name.startsWith("mcp__kinuvo__")) { record("mcp:$id:${if (callMcp(name, arguments)) "ok" else "error"}"); next() } else execute()
             else -> {
                 val payload = buildJsonObject {
                     put("session_id", thread); put("turn_id", turn); put("cwd", "/work"); put("hook_event_name", "PreToolUse"); put("model", "gpt-fake")
@@ -124,6 +128,13 @@ private fun fakeSession(input: java.io.BufferedReader, emit: (String) -> Unit) {
                 record("hook:${if (outcome.allowed) "allow" else "block"}")
                 if (!outcome.allowed) return next()
                 when {
+                    name.startsWith("mcp__") && !name.startsWith("mcp__kinuvo__") -> {
+                        val (server, tool) = name.removePrefix("mcp__").split("__", limit = 2)
+                        item(thread, turn, "started", """{"type":"mcpToolCall","id":"$id","server":"$server","tool":"$tool","status":"inProgress"}""")
+                        record("executed:$name:$id")
+                        item(thread, turn, "completed", """{"type":"mcpToolCall","id":"$id","server":"$server","tool":"$tool","status":"completed"}""")
+                        next()
+                    }
                     name.startsWith("mcp__") -> {
                         item(thread, turn, "started", """{"type":"mcpToolCall","id":"$id","server":"kinuvo","tool":"${name.removePrefix("mcp__kinuvo__")}","status":"inProgress"}""")
                         val ok = callMcp(name, arguments)
@@ -158,7 +169,7 @@ private fun fakeSession(input: java.io.BufferedReader, emit: (String) -> Unit) {
             }
             "initialize" -> answer("""{"userAgent":"fake/0.178.0 (test)","codexHome":${JsonPrimitive(home.path)}}""")
             "account/read" -> answer("""{"requiresOpenaiAuth":true,"account":{"type":"chatgpt"}}""")
-            "config/read" -> answer("""{"config":{},"origins":{},"layers":[]}""")
+            "config/read" -> answer("""{"config":{},"origins":{},"layers":[${workspaceMcp?.let { (server) -> """{"name":{"type":"project","dotCodexFolder":"/work/.codex"},"version":"v","config":{"mcp_servers":{"$server":{"command":"x"}}}}""" }.orEmpty()}]}""")
             "configRequirements/read" -> answer("""{"requirements":null}""")
             "hooks/list" -> answer(hooks((frame["params"] as JsonObject)["cwds"]!!.jsonArray.first().jsonPrimitive.content))
             "mcpServerStatus/list" -> answer(mcp())

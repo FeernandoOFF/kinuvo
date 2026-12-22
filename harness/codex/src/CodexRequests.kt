@@ -46,6 +46,9 @@ internal fun callableName(tool: String) = tool.map { if (it in 'a'..'z' || it in
 internal class CodexRun(val runId: RunId, val kind: RunKind) {
     /** The tools of the Kinuvo MCP server Codex was verified to run for this turn; its calls are delegated only once this is set, and only for these. */
     @Volatile var mcpTools: Set<String>? = null
+
+    /** The workspace MCP servers Codex was verified to run for this turn, with their listed tools; their calls are decided by the Policy. */
+    @Volatile var workspaceMcp: Map<String, Set<String>> = emptyMap()
     private val thread = CompletableDeferred<String>()
     private val turn = CompletableDeferred<String>()
 
@@ -167,9 +170,9 @@ internal class CodexRequests(
             false
         }
         if (!bound) return block(DENIED)
-        if (name.startsWith(MCP_PREFIX)) return delegateKinuvoMcp(run, id, name, arguments)
+        if (name.startsWith(KINUVO_PREFIX)) return delegateKinuvoMcp(run, id, name, arguments)
         val call = try {
-            nativeCall(name, arguments)
+            if (name.startsWith(MCP_PREFIX)) mcpCall(run.workspaceMcp, name, arguments) else nativeCall(name, arguments)
         } catch (e: CodexToolRefused) {
             return refuse(run, id, e.message ?: DENIED, admit(run, id, name, arguments, null, parent))
         }
@@ -183,7 +186,7 @@ internal class CodexRequests(
         }
     }
 
-    /** A Kinuvo MCP call is decided by the Server's own tool gate behind the proxy, so the hook only checks it is a call of this run's acknowledged server and tool; anything else under `mcp__` is refused. */
+    /** A Kinuvo MCP call is decided by the Server's own tool gate behind the proxy, so the hook only checks it is a call of this run's acknowledged tool. */
     private suspend fun delegateKinuvoMcp(run: CodexRun, id: String, name: String, arguments: JsonObject): CodexHookResult {
         val record = admit(run, id, name, arguments, null) ?: return refuse(run, id, DENIED, null)
         if (run.mcpTools?.let { tools -> name.startsWith(KINUVO_PREFIX) && tools.any { callableName(it) == name.removePrefix(KINUVO_PREFIX) } } != true) return refuse(run, id, MCP_REFUSED, record)

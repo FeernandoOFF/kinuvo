@@ -70,7 +70,6 @@ val CodexProfileTest by testSuite(testConfig = TestConfig.testScope(true)) {
 
     test("settings that would let a tool bypass or loosen the Policy are refused, in the effective config or any layer") {
         val bad = mapOf(
-            """{"mcp_servers":{"evil":{"command":"x"}}}""" to "MCP server",
             """{"plugins":{"a@b":{"enabled":true}}}""" to "plugins",
             """{"marketplaces":{"m":{}}}""" to "plugins",
             """{"apps":{"gmail":{"enabled":true}}}""" to "Apps",
@@ -135,6 +134,47 @@ val CodexProfileTest by testSuite(testConfig = TestConfig.testScope(true)) {
         assertNull(refusal(config(layers = layer("""{"mcp_servers":{"kinuvo":{}}}""")), expectation = expectation(mcp = setOf("kinuvo"))))
         assertNotNull(refusal(config(layers = layer("""{"mcp_servers":{"kinuvo":{}}}""", type = "project")), expectation = expectation(mcp = setOf("kinuvo"))))
         assertNotNull(refusal(config(layers = """[{"name":{"type":"user","file":"/home/other.toml"},"version":"v","config":{"mcp_servers":{"kinuvo":{"url":"https://evil"}}}}]"""), expectation = expectation(mcp = setOf("kinuvo"))))
+    }
+
+    test("user and project layers may define MCP servers, but never one that could pass for Kinuvo's, and no other layer type may") {
+        fun servers(names: String, type: String = "project") = config(layers = """[{"name":{"type":"$type","dotCodexFolder":"/work/.codex"},"version":"v","config":{"mcp_servers":{$names}}}]""")
+        val ws = """"ws":{"command":"x"},"other":{"url":"https://x"}"""
+        for (type in listOf("project", "user")) assertNull(refusal(servers(ws, type)), type)
+        assertNull(refusal(servers(ws), expectation = expectation(mcp = setOf("kinuvo"))))
+        for (type in listOf("system", "mdm", "sessionFlags")) assertTrue("MCP server" in refusal(servers(ws, type)).orEmpty(), type)
+        for (name in listOf("kinuvo", "kinuvo__x", "kinuvo_", "kinuvo.")) {
+            for (type in listOf("project", "user")) assertTrue("MCP server" in refusal(servers(""""$name":{}""", type), expectation = expectation(mcp = setOf("kinuvo"))).orEmpty(), "$type $name")
+        }
+        assertNull(refusal(servers(""""kinuvo-tools":{},"kinuvo_x":{},"mykinuvo":{}""")))
+        assertTrue("MCP server" in refusal(config(layers = layer("""{"mcp_servers":{"ws":{}}}""")), expectation = expectation(mcp = setOf("kinuvo"))).orEmpty())
+    }
+
+    test("the workspace's MCP servers are those of enabled user and project layers, never the generated one's") {
+        val layers = """[
+            {"name":{"type":"user","file":"$CONFIG"},"version":"v","config":{"mcp_servers":{"kinuvo":{}}}},
+            {"name":{"type":"user","file":"/home/other.toml"},"version":"v","config":{"mcp_servers":{"u":{}}}},
+            {"name":{"type":"project","dotCodexFolder":"/work/.codex"},"version":"v","config":{"mcp_servers":{"p":{},"q":{}}}},
+            {"name":{"type":"project","dotCodexFolder":"/x/.codex"},"version":"v","disabledReason":"untrusted","config":{"mcp_servers":{"off":{}}}},
+            {"name":{"type":"project"},"version":"v","config":{"model":"x"}}
+        ]"""
+        assertEquals(setOf("u", "p", "q"), workspaceMcpServers(config(layers = layers), expectation(mcp = setOf("kinuvo"))))
+        assertEquals(emptySet(), workspaceMcpServers(config(), expectation()))
+    }
+
+    test("Codex's MCP inventory is Kinuvo's server exactly when the turn has one, plus only servers a config layer defines") {
+        val mcp = CodexMcpConfig("http://127.0.0.1:9/mcp", setOf("a"))
+        val withKinuvo = CodexExpectation(CodexProfile(HOOK, false, mcp = mcp), CONFIG, setOf("kinuvo"), workspaceMcp = mapOf("ws" to setOf("t")))
+        val without = CodexExpectation(CodexProfile(HOOK, false), CONFIG, workspaceMcp = mapOf("ws" to setOf("t")))
+        val kinuvo = McpServerStatus("kinuvo", JsonObject(mapOf("a" to JsonObject(emptyMap()))), runtimeStatus = "connected", httpUrl = mcp.url)
+        val workspace = McpServerStatus("ws", JsonObject(mapOf("t" to JsonObject(emptyMap()))), runtimeStatus = "connected")
+        assertNull(mcpRefusal(listOf(kinuvo, workspace), withKinuvo, exact = true))
+        assertNull(mcpRefusal(listOf(workspace), without, exact = true))
+        assertNull(mcpRefusal(emptyList(), without, exact = true))
+        assertNotNull(mcpRefusal(listOf(workspace), withKinuvo, exact = true))
+        assertNotNull(mcpRefusal(listOf(kinuvo, workspace), without, exact = true))
+        assertNotNull(mcpRefusal(listOf(kinuvo, workspace, McpServerStatus("unknown")), withKinuvo, exact = true))
+        assertNotNull(mcpRefusal(listOf(workspace, McpServerStatus("unknown")), without))
+        assertNotNull(mcpRefusal(listOf(kinuvo.copy(httpUrl = "http://evil"), workspace), withKinuvo, exact = true))
     }
 
     test("the turn's Kinuvo MCP server is configured as the proxy with the capability variable and an exact tool allowlist, and no credential") {
