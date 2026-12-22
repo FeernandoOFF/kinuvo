@@ -38,6 +38,7 @@ class CodexExecutionFactory(
     private val probeTimeoutMillis: Long = 20_000,
     private val requestTimeoutMillis: Long = 30_000,
     private val temporaryDirectory: () -> File = { File(System.getProperty("java.io.tmpdir")) },
+    private val windows: Boolean = System.getProperty("os.name").orEmpty().startsWith("Windows", ignoreCase = true),
 ) : ExecutionFactory {
     override fun gates(config: HarnessConnection, mode: String?): HarnessGates = HarnessGates.Unproven
 
@@ -48,6 +49,7 @@ class CodexExecutionFactory(
     /** Checks the executable, version and sign-in without a model request, in a throwaway working directory and Codex home. */
     override suspend fun probe(config: HarnessConnection): ExecutionProbe {
         if (config.host != null) return unready("Codex runs on the Server's own host", "unsupported")
+        if (windows) return unready(WINDOWS_REASON, "unavailable")
         val launch = try { CodexLaunchOptions(settings.executable) } catch (e: IllegalArgumentException) { return unready("The Codex connection is invalid", "incompatible") }
         val directory = withContext(io) { Files.createTempDirectory(temporaryDirectory().toPath(), "kinuvo-codex-probe").toFile() }
         return try {
@@ -120,6 +122,7 @@ class CodexExecutionFactory(
     override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession {
         require(registration.connectionId == config.id) { "Agent ${registration.id.value} is not bound to connection ${config.id}" }
         require(config.host == null) { "Codex runs on the Server's own host" }
+        require(!windows) { WINDOWS_REASON }
         val cwd = requireNotNull(registration.cwd) { "Codex needs a working directory" }
         require(File(cwd).isAbsolute) { "The working directory must be absolute: $cwd" }
         val options = CodexLaunchOptions(settings.executable)
@@ -147,6 +150,7 @@ class CodexExecutionFactory(
 }
 
 private const val MAX_PROBE_OUTPUT = 64 * 1024
+private const val WINDOWS_REASON = "Native Codex isn't supported on Windows yet"
 
 /** The probe never answers an approval: any Codex sends is an error reply. */
 private object ProbeHandler : CodexRequestHandler {

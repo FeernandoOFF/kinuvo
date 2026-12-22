@@ -4,7 +4,6 @@ import kinuvo.harness.ExecutionAcceptance
 import kinuvo.harness.ExecutionInput
 import kinuvo.harness.ExecutionRejected
 import kinuvo.harness.ExecutionSession
-import kinuvo.harness.HarnessEvent
 import kinuvo.harness.RunKind
 import kinuvo.harness.SessionBinding
 import kinuvo.harness.SteeringSource
@@ -12,8 +11,6 @@ import kinuvo.harness.messageText
 import kinuvo.protocol.approval.InteractionAnswer
 import kinuvo.protocol.approval.InteractionId
 import kinuvo.protocol.execution.ExecutionCapabilities
-import kinuvo.protocol.session.RunId
-import kinuvo.protocol.session.SessionEntry
 import kinuvo.protocol.surface.modelText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -40,7 +37,10 @@ import kotlin.concurrent.Volatile
 
 internal val CodexClient = CodexClientInfo("kinuvo", "0")
 
-/** Never asks for a tool without Kinuvo's say: every approval is refused (see [CodexRequests]) and reads outside the read-only sandbox cannot run. */
+/**
+ * Every approval is refused (see [CodexRequests]) and the read-only sandbox blocks writes. Under `untrusted` Codex may still run known-safe
+ * commands such as reads without asking; whether it does is unverified until the live matrix (PR 5).
+ */
 private const val APPROVAL_POLICY = "untrusted"
 private const val SANDBOX = "read-only"
 private const val SANDBOX_TYPE = "readOnly"
@@ -65,6 +65,8 @@ internal class CodexSession(
 ) : ExecutionSession {
     override val capabilities = ExecutionCapabilities(resume = true, cancel = true)
 
+    private enum class Go { Send, Stopped, Lost }
+
     private class Turn(val scope: CoroutineScope) {
         @Volatile var process: CodexProcess? = null
         @Volatile var connection: CodexConnection? = null
@@ -77,7 +79,6 @@ internal class CodexSession(
     private val requests = CodexRequests(::denied)
     private val gate = Mutex()
     private val submits = Mutex()
-    @Volatile private var activeRun: RunId? = null
     private var current: Turn? = null
 
     fun start() {
@@ -92,7 +93,6 @@ internal class CodexSession(
             gate.withLock {
                 if (reducer.isLost) throw ExecutionRejected("The Codex connection was lost")
                 if (reducer.busy) throw ExecutionRejected("The harness is already running a turn")
-                activeRun = run
                 current = turn
                 perform(reducer.reserve(run))
             }
@@ -104,9 +104,16 @@ internal class CodexSession(
                 if (e is CancellationException) throw e
                 throw ExecutionRejected(refusal(e), e)
             }
-            val go = gate.withLock { (reducer.stopping == null).also { if (it) reducer.requested() } }
-            if (!go) {
+            val go = gate.withLock {
+                when {
+                    reducer.isLost -> Go.Lost
+                    reducer.stopping != null -> Go.Stopped
+                    else -> Go.Send.also { reducer.requested() }
+                }
+            }
+            if (go != Go.Send) {
                 withContext(NonCancellable) { release(turn); gate.withLock { perform(reducer.abandoned()) } }
+                if (go == Go.Lost) throw ExecutionRejected("The Codex connection was lost")
                 return@withLock ExecutionAcceptance()
             }
             withContext(NonCancellable) {
@@ -208,11 +215,7 @@ internal class CodexSession(
         return text
     }
 
-    private fun denied(itemId: String) {
-        val run = activeRun ?: return
-        val notice = SessionEntry.Notice("harness-call-denied:${run.value}:$itemId", "harness_call_denied", "Refused a tool call: Codex tools are not available yet.")
-        if (!lane.enqueue(listOf(CodexEffect.Emit(HarnessEvent.Commit(run, listOf(notice), written = false))))) overflow()
-    }
+    private suspend fun denied(itemId: String) = gate.withLock { perform(reducer.denied(itemId)) }
 
     /** Closes the turn's process before anything reports the turn's end, so the next turn never meets it. */
     private suspend fun discard(turn: Turn) {

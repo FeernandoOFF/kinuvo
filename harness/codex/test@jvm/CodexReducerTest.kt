@@ -121,7 +121,7 @@ val CodexReducerTest by testSuite(testConfig = TestConfig.testScope(true)) {
     }
 
     test("a tool that is not enabled loses the generation without a terminal") {
-        for (type in listOf("mcpToolCall", "dynamicToolCall", "webSearch", "collabAgentToolCall")) {
+        for (type in listOf("mcpToolCall", "dynamicToolCall", "functionCallOutput", "webSearch", "collabAgentToolCall")) {
             val rig = Reduction().begin().feed(started(CodexItem(type, "x1")))
             assertEquals(1, rig.losses.size, type)
             assertTrue(rig.terminals.isEmpty())
@@ -202,6 +202,38 @@ val CodexReducerTest by testSuite(testConfig = TestConfig.testScope(true)) {
         assertEquals(emptyList(), rig.reducer.receive(turnEnd("completed")))
         assertTrue(rig.reducer.isLost)
         assertTrue(rig.terminals.isEmpty())
+    }
+
+    test("a stop deadline does nothing until the turn is requested, so preparing may outlast it and the run is abandoned as cancelled") {
+        val rig = Reduction()
+        rig.effects += rig.reducer.reserve(Run)
+        rig.reducer.stop()
+        assertEquals(emptyList(), rig.reducer.stopExpired(Run))
+        assertTrue(!rig.reducer.isLost)
+        rig.effects += rig.reducer.abandoned()
+        assertEquals(RunEndOutcome.Cancelled, rig.terminals.single().outcome)
+        assertTrue(rig.losses.isEmpty())
+    }
+
+    test("a refused call is a notice ordered inside its turn, and dropped once the turn ended or the generation is lost") {
+        val rig = Reduction().begin()
+        rig.effects += rig.reducer.denied("c1")
+        rig.effects += rig.reducer.denied("c1")
+        assertEquals(listOf("harness_call_denied"), rig.commits.filterIsInstance<SessionEntry.Notice>().map { it.code })
+        rig.feed(turnEnd("completed"))
+        val before = rig.effects.size
+        rig.effects += rig.reducer.denied("c2")
+        assertEquals(before, rig.effects.size)
+        val lost = Reduction().begin()
+        lost.reducer.lost("gone")
+        assertEquals(emptyList(), lost.reducer.denied("c1"))
+    }
+
+    test("a plan item is Codex's own output and runs nothing") {
+        val rig = Reduction().begin().feed(started(CodexItem("plan", "p1", text = "1. Look")), completed(CodexItem("plan", "p1", text = "1. Look")), turnEnd("completed"))
+        assertTrue(rig.losses.isEmpty())
+        assertTrue(rig.commits.isEmpty())
+        assertEquals(RunEndOutcome.Completed, rig.terminals.single().outcome)
     }
 
     test("a reservation is refused while a turn runs or the generation is lost") {

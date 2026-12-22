@@ -265,6 +265,34 @@ val CodexSessionTest by testSuite(testConfig = TestConfig.testScope(false)) {
         }
     }
 
+    test("a stop during a preparation that outlasts the stop deadline still cancels the turn, and turn/start is never sent") {
+        withSession(SessionRig(stopTimeoutMillis = 200)) { rig, session ->
+            val gate = CompletableDeferred<Unit>().also { rig.launchGate = it }
+            val submitted = async(Dispatchers.Default) { rig.send(session, "hello", "r1") }
+            withTimeout(DEADLINE_MILLIS) { while (synchronized(rig.launches) { rig.launches.isEmpty() }) delay(10) }
+            session.cancel()
+            delay(1_000)
+            assertTrue(rig.lost().isEmpty())
+            gate.complete(Unit)
+            submitted.await()
+            assertEquals(RunEndOutcome.Cancelled, rig.ended().filterIsInstance<HarnessEvent.TurnTerminal>().single().outcome)
+            assertTrue(rig.journalLines().none { it.startsWith("prompt ") })
+            assertTrue(rig.lost().isEmpty())
+        }
+    }
+
+    test("a Session closed while a turn is prepared refuses it and never sends turn/start") {
+        withSession { rig, session ->
+            val gate = CompletableDeferred<Unit>().also { rig.launchGate = it }
+            val submitted = async(Dispatchers.Default) { runCatching { rig.send(session, "hello", "r1") } }
+            withTimeout(DEADLINE_MILLIS) { while (synchronized(rig.launches) { rig.launches.isEmpty() }) delay(10) }
+            session.close()
+            gate.complete(Unit)
+            assertTrue(submitted.await().isFailure)
+            assertTrue(rig.journalLines().none { it.startsWith("prompt ") })
+        }
+    }
+
     test("an ambiguous turn/start is never resent: the connection is lost and the Session refuses more work") {
         withSession(SessionRig(requestTimeoutMillis = 500)) { rig, session ->
             val failure = assertFailsWith<IllegalStateException> { rig.send(session, "silent", "r1") }

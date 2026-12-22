@@ -25,8 +25,11 @@ private const val MAX_SUMMARY_CHARS = 500
 internal const val COMMAND_TOOL = "Bash"
 internal const val PATCH_TOOL = "apply_patch"
 
-/** Item types that execute something Kinuvo has not enabled; seeing one is a compatibility violation. */
-private val UnsupportedTools = setOf("mcpToolCall", "dynamicToolCall", "collabAgentToolCall", "subAgentActivity", "webSearch", "imageView", "imageGeneration", "sleep")
+/**
+ * Item types that execute something Kinuvo has not enabled; seeing one is a compatibility violation. A `plan` item is Codex's own output, not a
+ * callable tool, so it and every other type not listed here is ignored.
+ */
+private val UnsupportedTools = setOf("mcpToolCall", "dynamicToolCall", "functionCallOutput", "collabAgentToolCall", "subAgentActivity", "webSearch", "imageView", "imageGeneration", "sleep")
 
 /**
  * One generation's turns as Codex reports them. Synchronous and free of I/O: every call returns the effects the session performs, in order.
@@ -103,9 +106,18 @@ internal class CodexReducer(private val generation: String) {
         return turnId?.let { listOf(CodexEffect.Interrupt(it)) } ?: emptyList()
     }
 
-    /** Codex never ended the run [stopped] was recorded for. */
+    /** Codex never ended the run [stopped] was recorded for; until its turn is requested the session cancels it instead, however long preparing takes. */
     fun stopExpired(stopped: RunId): List<CodexEffect> =
-        if (!lost && stopping == stopped && run == stopped) lost("Codex did not end the stopped turn in time") else emptyList()
+        if (!lost && requested && stopping == stopped && run == stopped) lost("Codex did not end the stopped turn in time") else emptyList()
+
+    /** A refused tool call of the active turn, ordered with the rest of the turn's output; dropped once the turn has ended. */
+    fun denied(itemId: String): List<CodexEffect> {
+        val active = run
+        if (lost || active == null) return emptyList()
+        val out = mutableListOf<CodexEffect>()
+        notice("harness-call-denied:${active.value}:$itemId", "harness_call_denied", "Refused a tool call: Codex tools are not available yet.", out)
+        return out
+    }
 
     fun lost(reason: String): List<CodexEffect> {
         if (lost) return emptyList()

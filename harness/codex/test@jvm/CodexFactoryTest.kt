@@ -29,6 +29,7 @@ private class ProbeRig(
     private val hang: Boolean = false,
     private val versionExit: Int = 0,
     probeTimeoutMillis: Long = 20_000,
+    windows: Boolean = false,
 ) {
     val dir: File = Files.createTempDirectory("codex-probe").toFile()
     val temporary = File(dir, "tmp").apply { mkdirs() }
@@ -50,7 +51,7 @@ private class ProbeRig(
     }
     val factory = CodexExecutionFactory(
         Dispatchers.IO, File(dir, "homes"), CodexSettings(ownerHome = { owner }), launcher,
-        probeTimeoutMillis = probeTimeoutMillis, requestTimeoutMillis = 5_000, temporaryDirectory = { temporary },
+        probeTimeoutMillis = probeTimeoutMillis, requestTimeoutMillis = 5_000, temporaryDirectory = { temporary }, windows = windows,
     )
 
     suspend fun probe(connection: HarnessConnection = Connection): ExecutionProbe = try { factory.probe(connection) } finally { }
@@ -114,6 +115,15 @@ val CodexFactoryTest by testSuite(testConfig = TestConfig.testScope(false)) {
         probing(ProbeRig(env = mapOf("FAKE_VERSION" to "0.179.1"))) { assertEquals("incompatible", it.readiness.reasonCode) }
         probing(ProbeRig(env = mapOf("FAKE_DIE_EARLY" to "1"))) { assertEquals("unavailable", it.readiness.reasonCode) }
         probing(ProbeRig(hang = true, probeTimeoutMillis = 500)) { assertEquals("unavailable", it.readiness.reasonCode) }
+    }
+
+    test("on Windows the probe says native Codex is unsupported, not that the CLI is missing") {
+        val rig = ProbeRig(windows = true)
+        probing(rig) { probe ->
+            assertEquals("unavailable", probe.readiness.reasonCode)
+            assertEquals("Native Codex isn't supported on Windows yet", probe.readiness.reason)
+            assertTrue(rig.commands.isEmpty())
+        }
     }
 
     test("a connection on another host is unsupported and discovery offers nothing") {
