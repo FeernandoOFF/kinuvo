@@ -12,7 +12,9 @@ import kinuvo.harness.messageText
 import kinuvo.protocol.approval.InteractionAnswer
 import kinuvo.protocol.approval.InteractionId
 import kinuvo.protocol.execution.ExecutionCapabilities
+import kinuvo.protocol.session.RunEndOutcome
 import kinuvo.protocol.session.RunId
+import kinuvo.protocol.session.SessionEntry
 import kinuvo.protocol.surface.modelText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -47,12 +49,14 @@ internal class ClaudeCodeSession(
     private val submits = Mutex()
     @Volatile private var waiting: Pair<RunId, CompletableDeferred<Unit>>? = null
     private var firstPrompt = previous == null
+    private var delegatedCalls = 0
+    private var startedBaseline = 0
 
     fun start() {
         requests.notify = { run, notice ->
             if (!lane.enqueue(listOf(ClaudeCodeEffect.Emit(HarnessEvent.Commit(run, listOf(notice), written = false))))) overflow()
         }
-        requests.onDelegated = { id -> gate.withLock { perform(reducer.delegated(id)) } }
+        requests.onDelegated = { id -> gate.withLock { delegatedCalls++; perform(reducer.delegated(id)) } }
         requests.onExhausted = { own.launch { lose("Tool call ids were exhausted") } }
         lane.start(binding.scope)
         own.launch { collect() }
@@ -78,6 +82,8 @@ internal class ClaudeCodeSession(
                 if (reducer.busy) throw ExecutionRejected("The harness is already running a turn")
                 waiting = run to accepted
                 requests.begin(claudeRun)
+                delegatedCalls = 0
+                startedBaseline = binding.state.startedToolCount()
                 perform(reducer.reserve(run))
             }
             try {
@@ -172,8 +178,21 @@ internal class ClaudeCodeSession(
 
     private fun lostApplied() { waiting?.second?.completeExceptionally(IllegalStateException("The Claude Code connection was lost")) }
 
-    private suspend fun perform(effects: List<ClaudeCodeEffect>) {
-        if (effects.isEmpty()) return
+    /** A delegated call's CLI transcript is suppressed, so one that never reached the endpoint (lease ended, 401, transport error) is reported at the end of the turn. */
+    private suspend fun withUnreachedCalls(effects: List<ClaudeCodeEffect>): List<ClaudeCodeEffect> {
+        val index = effects.indexOfFirst { (it as? ClaudeCodeEffect.Emit)?.event is HarnessEvent.TurnTerminal }
+        if (index < 0) return effects
+        val terminal = (effects[index] as ClaudeCodeEffect.Emit).event as HarnessEvent.TurnTerminal
+        val missing = delegatedCalls - (binding.state.startedToolCount() - startedBaseline)
+        delegatedCalls = 0
+        if (missing <= 0 || terminal.outcome == RunEndOutcome.Cancelled) return effects
+        val notice = SessionEntry.Notice("${terminal.runId.value}:mcp-calls-unreached", "harness_call_failed", "$missing Kinuvo tool ${if (missing == 1) "call" else "calls"} did not reach Kinuvo and left no result.")
+        return effects.take(index) + ClaudeCodeEffect.Emit(HarnessEvent.Commit(terminal.runId, listOf(notice), written = false)) + effects.drop(index)
+    }
+
+    private suspend fun perform(produced: List<ClaudeCodeEffect>) {
+        if (produced.isEmpty()) return
+        val effects = withUnreachedCalls(produced)
         for (effect in effects) when (val event = (effect as? ClaudeCodeEffect.Emit)?.event) {
             is HarnessEvent.TurnTerminal -> requests.end(event.runId)
             is HarnessEvent.Lost -> requests.close()

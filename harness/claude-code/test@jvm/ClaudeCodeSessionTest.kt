@@ -28,6 +28,7 @@ import kinuvo.protocol.execution.ExecutionSnapshot
 import kinuvo.protocol.execution.HarnessConnection
 import kinuvo.protocol.session.AgentEvent
 import kinuvo.protocol.session.RunEndOutcome
+import kinuvo.protocol.session.ToolCallId
 import kinuvo.protocol.session.RunId
 import kinuvo.protocol.session.RunUsage
 import kinuvo.protocol.session.SessionEntry
@@ -35,6 +36,7 @@ import kinuvo.protocol.session.SessionId
 import kinuvo.testing.RealTime
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
@@ -143,14 +145,15 @@ private suspend fun withSession(rig: SessionRig = SessionRig(), block: suspend (
     }
 }
 
-private class McpEndpointStub : AutoCloseable {
+private class McpEndpointStub(private val record: suspend () -> Unit = {}, private val status: Int = 200) : AutoCloseable {
     val authorizations = mutableListOf<String?>()
     private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
         createContext("/mcp") { exchange ->
             synchronized(authorizations) { authorizations += exchange.requestHeaders.getFirst("Authorization") }
             exchange.requestBody.readBytes()
+            if (status == 200) runBlocking { record() }
             val body = """{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"done"}],"isError":false}}""".toByteArray()
-            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.sendResponseHeaders(status, body.size.toLong())
             exchange.responseBody.use { it.write(body) }
         }
         start()
@@ -175,16 +178,32 @@ val ClaudeCodeMcpSessionTest by testSuite(testConfig = TestConfig.testScope(fals
     }
 
     test("a Kinuvo MCP call reaches the endpoint with its credential and needs neither a policy decision nor an approval") {
-        McpEndpointStub().use { stub ->
-            withSession(SessionRig(policy = DenyAll)) { rig, session ->
+        val rig = SessionRig(policy = DenyAll)
+        McpEndpointStub(record = { rig.binding.state.boundSink().publish(AgentEvent.ToolCallStart(ToolCallId("e1"), "probe", "{}")) }).use { stub ->
+            withSession(rig) { rig, session ->
                 rig.send(session, "call mcp__kinuvo__probe t1 {\"a\":1}", "r1", mcp = stub.descriptor)
                 rig.until("terminal") { rig.terminals().isNotEmpty() }
                 assertEquals(listOf("hook:allow", "mcp:t1:ok"), rig.journalLines().filter { it.startsWith("hook:") || it.startsWith("mcp:") })
                 assertEquals<List<String?>>(listOf("Bearer secret-token"), stub.authorizations)
                 assertTrue(rig.decided.isEmpty() && rig.binding.state.snapshot().pending.isEmpty())
                 assertTrue(rig.journalLines().none { "secret-token" in it })
-                assertTrue(rig.commits().none { it is SessionEntry.ToolCall || it is SessionEntry.ToolResult })
+                assertTrue(rig.commits().none { it is SessionEntry.ToolCall || it is SessionEntry.ToolResult || it is SessionEntry.Notice })
                 assertTrue(rig.events.value.filterIsInstance<HarnessEvent.Output>().none { it.event is AgentEvent.ToolCallStart || it.event is AgentEvent.ToolCallResult })
+            }
+        }
+    }
+
+    test("a delegated call whose request never reaches the endpoint is reported before the turn ends") {
+        McpEndpointStub(status = 401).use { stub ->
+            withSession(SessionRig(policy = DenyAll)) { rig, session ->
+                rig.send(session, "call mcp__kinuvo__probe t1 {}", "r1", mcp = stub.descriptor)
+                rig.until("terminal") { rig.terminals().isNotEmpty() }
+                assertEquals(listOf("hook:allow", "mcp:t1:error"), rig.journalLines().filter { it.startsWith("hook:") || it.startsWith("mcp:") })
+                assertTrue(rig.commits().none { it is SessionEntry.ToolCall || it is SessionEntry.ToolResult })
+                val notices = rig.commits().filterIsInstance<SessionEntry.Notice>()
+                assertEquals(listOf("harness_call_failed"), notices.map { it.code })
+                val order = rig.events.value.mapNotNull { event -> if (event is HarnessEvent.TurnTerminal) "terminal" else if (event is HarnessEvent.Commit && event.entries.any { it is SessionEntry.Notice }) "notice" else null }
+                assertEquals(listOf("notice", "terminal"), order)
             }
         }
     }

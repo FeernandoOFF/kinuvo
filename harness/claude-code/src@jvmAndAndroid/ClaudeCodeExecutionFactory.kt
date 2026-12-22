@@ -86,23 +86,24 @@ class ClaudeCodeExecutionFactory(
         val version = reported.output.trim().substringBefore(' ').takeIf { it.isNotEmpty() }
         if (version == null || !isSupportedClaudeCodeVersion(version)) return unready("Claude Code ${version?.take(40) ?: "(unknown version)"} is not a supported version", "incompatible", version)
         val scope = CoroutineScope(SupervisorJob() + io)
-        var connection: ClaudeCodeConnection? = null
+        var process: ClaudeCodeProcess? = null
         try {
-            val process = ClaudeCodeProcess.start(launch.argv(), scope, io, cwd, ClaudeCodeEnvironment, launcher)
-            connection = ClaudeCodeConnection(process, ProbeHandler, scope).also {
-                it.initialize(PolicyHooks)
-                it.verifyHooks()
-                it.verifySettings()
-            }
+            process = ClaudeCodeProcess.start(launch.argv(), scope, io, cwd, ClaudeCodeEnvironment, launcher)
+            val connection = ClaudeCodeConnection(process, ProbeHandler, scope)
+            connection.initialize(PolicyHooks)
+            connection.verifyHooks()
+            connection.verifySettings()
         } catch (e: CancellationException) {
             throw e
-        } catch (e: IOException) {
-            throw e
         } catch (e: Exception) {
-            return unready("Claude Code does not match the supported profile", "incompatible", version)
+            if (process == null) throw e
+            return when (e) {
+                is IOException, is ClaudeCodeLostException, is ClaudeCodeTimeoutException -> unready("Claude Code stopped answering while it was checked", "unavailable", version)
+                else -> unready("Claude Code does not match the supported profile", "incompatible", version)
+            }
         } finally {
             withContext(NonCancellable) {
-                connection?.close()
+                process?.close()
                 scope.cancel()
             }
         }
@@ -123,7 +124,7 @@ class ClaudeCodeExecutionFactory(
         val process = launcher.start(argv, cwd, ClaudeCodeEnvironment)
         try {
             runCatching { process.outputStream.close() }
-            val reader = async(io) { process.inputStream.readBytes().decodeToString().take(MAX_PROBE_OUTPUT) to process.waitFor() }
+            val reader = async(io) { try { process.inputStream.readBytes().decodeToString().take(MAX_PROBE_OUTPUT) to process.waitFor() } catch (e: IOException) { "" to -1 } }
             val result = withTimeoutOrNull(probeTimeoutMillis) { reader.await() }
             if (result == null) killTree(process)
             result?.let { CommandResult(it.second, it.first) } ?: CommandResult(-1, "")
@@ -143,19 +144,20 @@ class ClaudeCodeExecutionFactory(
         val previous = binding.state.snapshot().externalSessionId
         val own = binding.scope + SupervisorJob(binding.scope.coroutineContext[Job])
         val requests = ClaudeCodeRequests(registration, binding, policy)
+        var process: ClaudeCodeProcess? = null
         var connection: ClaudeCodeConnection? = null
         try {
-            val process = ClaudeCodeProcess.start(options(typed, previous).argv(), own, io, cwd, ClaudeCodeEnvironment, launcher)
-            connection = ClaudeCodeConnection(process, requests, own).also {
-                it.initialize(PolicyHooks)
-                it.verifyHooks()
-                it.verifySettings()
-            }
+            process = ClaudeCodeProcess.start(options(typed, previous).argv(), own, io, cwd, ClaudeCodeEnvironment, launcher)
+            connection = ClaudeCodeConnection(process, requests, own)
+            connection.initialize(PolicyHooks)
+            connection.verifyHooks()
+            connection.verifySettings()
             return ClaudeCodeSession(connection, binding, own, previous, stopTimeoutMillis, requests).also { it.start() }
         } catch (e: Throwable) {
             withContext(NonCancellable) {
                 requests.close()
                 connection?.close()
+                process?.close()
                 own.cancel()
             }
             throw e

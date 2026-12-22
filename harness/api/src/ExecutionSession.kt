@@ -38,11 +38,15 @@ class ExecutionState(
     private var state = initial
     private var live = LiveState()
     private var toolStarted = false
+    private var toolsStarted = 0
     private val resolved = mutableSetOf<InteractionId>()
 
     suspend fun snapshot(): ExecutionSnapshot = lock.withLock { state }
 
     suspend fun hasStartedTool(): Boolean = lock.withLock { toolStarted }
+
+    /** Every tool call started through [boundSink] in this generation; unlike [hasStartedTool] a new run does not reset it. */
+    suspend fun startedToolCount(): Int = lock.withLock { toolsStarted }
 
     /** Prompt acceptance has no completion semantics. */
     suspend fun reference(id: String?) = lock.withLock { requireActive(); state = state.copy(externalSessionId = id); changed(state) }
@@ -107,7 +111,7 @@ class ExecutionState(
                 val target = checkNotNull(sink) { "Execution sink is not attached" }
                 if (event is AgentEvent.RunFinished || event is AgentEvent.RunError)
                     check(live.entries.isEmpty()) { "Commit output before publishing completion" }
-                if (event is AgentEvent.ToolCallStart) toolStarted = true
+                if (event is AgentEvent.ToolCallStart) { toolStarted = true; toolsStarted++ }
                 val next = live.on(event)
                 target.publish(event)
                 live = next
