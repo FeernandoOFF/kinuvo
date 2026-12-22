@@ -67,7 +67,10 @@ internal class AcpReducer(private val state: ExecutionState,
     /** A dispatch stopped before its prompt was written: the harness has no turn to end, so it ends here. */
     suspend fun abandoned(requested: RunId) = queue.withLock {
         val ours = active && !harnessRunning
-        if (ours) active = false
+        if (ours) {
+            active = false
+            if (!lost) state.update(ExecutionPhase.Idle, "cancelled")
+        }
         lane?.abandoned(requested, ours)
     }
 
