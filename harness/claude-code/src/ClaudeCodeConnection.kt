@@ -84,6 +84,7 @@ class ClaudeCodeConnection(
     private val pending = mutableMapOf<String, CompletableDeferred<JsonObject>>()
     private val handlers = mutableMapOf<String, Job>()
     private val lostSignal = CompletableDeferred<ClaudeCodeLost>()
+    private var ending = false
 
     val messages: Flow<OutputMessage> = outputs.receiveAsFlow()
 
@@ -97,10 +98,8 @@ class ClaudeCodeConnection(
     suspend fun request(payload: ClaudeCodeRequest, timeoutMillis: Long = requestTimeoutMillis): JsonObject {
         val id = newId()
         val response = CompletableDeferred<JsonObject>()
-        stateLock.withLock {
-            if (lostSignal.isCompleted) throw ClaudeCodeLostException(lostSignal.getCompleted())
-            pending[id] = response
-        }
+        val accepted = stateLock.withLock { if (ending) false else { pending[id] = response; true } }
+        if (!accepted) throw ClaudeCodeLostException(lostSignal.await())
         try {
             return withTimeoutOrNull(timeoutMillis) {
                 send(encodeRequest(id, payload))
@@ -201,6 +200,7 @@ class ClaudeCodeConnection(
 
     suspend fun close() {
         lose(ClaudeCodeLost.Reason.Closed, "Closed")
+        lostSignal.await()
         job.cancel()
     }
 
@@ -210,7 +210,7 @@ class ClaudeCodeConnection(
     }
 
     private suspend fun cancelRemote(id: String) {
-        if (lostSignal.isCompleted) return
+        if (stateLock.withLock { ending }) return
         withContext(NonCancellable) { runCatching { send(encodeCancel(id)) } }
     }
 
@@ -232,6 +232,7 @@ class ClaudeCodeConnection(
                 if (line.isNotBlank()) dispatch(decodeFrame(line))
             }
         } catch (e: CancellationException) {
+            lose(ClaudeCodeLost.Reason.Closed, "Cancelled")
             throw e
         } catch (e: ClaudeCodeProtocolException) {
             lose(ClaudeCodeLost.Reason.ProtocolFailure, e.message ?: "Protocol failure")
@@ -286,12 +287,13 @@ class ClaudeCodeConnection(
         runCatching { send(reply) }
     }
 
-    private suspend fun lose(reason: ClaudeCodeLost.Reason, detail: String) {
-        if (lostSignal.isCompleted) return
-        channel.close()
-        val signal = ClaudeCodeLost(reason, detail, channel.stderrTail())
+    /** The first caller claims the reason before the channel is closed, so the end of output a close causes is never taken for a loss. */
+    private suspend fun lose(reason: ClaudeCodeLost.Reason, detail: String) = withContext(NonCancellable) {
+        if (!stateLock.withLock { (!ending).also { ending = true } }) return@withContext
+        runCatching { channel.close() }
+        val signal = ClaudeCodeLost(reason, detail, runCatching { channel.stderrTail() }.getOrDefault(""))
         val (waiting, running) = stateLock.withLock {
-            if (!lostSignal.complete(signal)) return
+            lostSignal.complete(signal)
             pending.values.toList().also { pending.clear() } to handlers.values.toList()
         }
         val failure = ClaudeCodeLostException(signal)
