@@ -479,7 +479,7 @@ val CodexSessionTest by testSuite(testConfig = TestConfig.testScope(false)) {
     }
 
     test("an ambiguous turn/start is never resent: the connection is lost and the Session refuses more work") {
-        withSession(SessionRig(requestTimeoutMillis = 500)) { rig, session ->
+        withSession(SessionRig(requestTimeoutMillis = 1500)) { rig, session ->
             val failure = assertFailsWith<IllegalStateException> { rig.send(session, "silent", "r1") }
             assertTrue(failure !is ExecutionRejected)
             rig.until { it.any { event -> event is HarnessEvent.Lost } }
