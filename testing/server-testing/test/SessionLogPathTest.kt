@@ -183,20 +183,20 @@ val SessionLogPathTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
     test("bypass never qualifies while a proven mode preserves Strict", testConfig = TestConfig.testScope(true)) {
         val modes = listOf(HarnessConfigOption("mode", "Mode", HarnessOptionCategory.MODE, listOf("default", "acceptEdits", "plan", "bypassPermissions").map { HarnessOptionValue(it, it) }))
-        val harness = FakeHarness("claude", capabilities = ExecutionCapabilities(cancel = true, questions = true, approvals = true, options = modes), command = listOf("claude-agent-acp"))
+        val harness = FakeHarness("fake", capabilities = ExecutionCapabilities(cancel = true, questions = true, approvals = true, options = modes))
         val server = TestServer.start(harnesses = listOf(harness), scenario = { externalAgent(harness, "ext", "External") })
         server.use {
             withContext(Dispatchers.Default) {
                 val agent = AgentId("ext")
                 val session = server.startSession(agent)
                 val client = server.client().also { it.connect() }
-                fun option(value: String) = SetHarnessOptionParams(agent, session.id, "claude", "mode", value)
+                fun option(value: String) = SetHarnessOptionParams(agent, session.id, "fake", "mode", value)
                 client.call(SessionOperations.SetHarnessOption, option("plan"))
                 assertFailsWith<Exception> { client.call(SessionOperations.SetHarnessOption, option("bypassPermissions")) }
                 client.call(SessionOperations.Configure, ConfigureSessionParams(agent, session.id, SessionSettings(approvals = "full")))
                 assertFailsWith<Exception> { client.call(SessionOperations.SetHarnessOption, option("bypassPermissions")) }
                 val lowered = client.call(SessionOperations.Configure, ConfigureSessionParams(agent, session.id, SessionSettings(approvals = "default")))
-                assertEquals("plan", lowered.settings.harnessOptions["claude"]?.get("mode"))
+                assertEquals("plan", lowered.settings.harnessOptions["fake"]?.get("mode"))
                 assertEquals("mode" to "plan", harness.sessions.single().options.last())
                 client.call(ChatOperations.Send, SendParams(agent, session.id, "Go"))
                 awaitCondition("the prompt", 5.seconds) { harness.sessions.single().prompts.isNotEmpty() }
@@ -206,7 +206,7 @@ val SessionLogPathTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 client.call(SessionOperations.SetHarnessOption, option("acceptEdits"))
                 assertEquals("mode" to "acceptEdits", harness.sessions.single().options.last())
                 val strict = client.call(SessionOperations.Configure, ConfigureSessionParams(agent, session.id, SessionSettings(approvals = "strict")))
-                assertEquals("acceptEdits", strict.settings.harnessOptions["claude"]?.get("mode"))
+                assertEquals("acceptEdits", strict.settings.harnessOptions["fake"]?.get("mode"))
                 assertEquals("mode" to "acceptEdits", harness.sessions.single().options.last())
             }
         }

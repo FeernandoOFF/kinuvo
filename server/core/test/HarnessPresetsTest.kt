@@ -32,10 +32,9 @@ val HarnessPresetsTest by testSuite {
     test("presets are found by binary or npx package") {
         fun found(vararg command: String) = presetFor(HarnessConnection("x", "X", ExecutionConnection.Acp(command.toList())))?.id
         assertEquals("codex", found("C:\\npm\\codex-acp.exe"))
-        assertEquals("claude-code", found("claude-agent-acp.cmd"))
         assertEquals("codex", found("npx", "-y", "@agentclientprotocol/codex-acp@2.11.0"))
-        assertEquals("claude-code", found("/usr/bin/npx", "@agentclientprotocol/claude-agent-acp"))
+        assertNull(found("claude-agent-acp.cmd"))
+        assertNull(found("/usr/bin/npx", "@agentclientprotocol/claude-agent-acp"))
         assertNull(found("npx", "-y", "@agentclientprotocol/codex-acpx"))
     }
-
 }

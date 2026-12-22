@@ -35,8 +35,8 @@ import java.io.File
 private class HarnessScreenshotTestFixture {
     val out = File("build/screens").apply { mkdirs() }
     val server = "Mac mini"
-    val capabilities = ServerCapabilities("mac", integrations = mapOf("Harness" to setOf("acp", "remote"), "Exec" to setOf("host"), "Mcp" to setOf("stdio", "http")))
-    val claude = HarnessConnectionStatus(HarnessConnection("claude", "Claude Code", ExecutionConnection.Acp(listOf("claude-code-acp"))), ExecutionReadiness(true, true))
+    val capabilities = ServerCapabilities("mac", integrations = mapOf("Harness" to setOf("acp", "claude-code", "remote"), "Exec" to setOf("host"), "Mcp" to setOf("stdio", "http")))
+    val claude = HarnessConnectionStatus(HarnessConnection("claude", "Claude Code", ExecutionConnection.ClaudeCode()), ExecutionReadiness(true, true))
     val codex = HarnessConnectionStatus(HarnessConnection("codex", "Codex", ExecutionConnection.Acp(listOf("codex-acp", "--profile", "work"))),
         ExecutionReadiness(true, false, "Not signed in", "needs_sign_in"))
     val gemini = HarnessConnectionStatus(HarnessConnection("gemini", "Gemini CLI", ExecutionConnection.Acp(listOf("gemini", "--experimental-acp"))),
@@ -45,7 +45,7 @@ private class HarnessScreenshotTestFixture {
         ExecutionReadiness(true, false, "Remote Server unavailable", "host_offline"))
     val kinuvo = AgentInfo(AgentId("main"), "Kinuvo", "host")
     val reviewer = AgentInfo(AgentId("reviewer"), "Reviewer", "external", "Coral Bloom", ExecutionKind.Acp, "codex", server, codex.readiness)
-    val builder = AgentInfo(AgentId("builder"), "Builder", "external", "Sky Peak", ExecutionKind.Acp, "claude", server, claude.readiness)
+    val builder = AgentInfo(AgentId("builder"), "Builder", "external", "Sky Peak", ExecutionKind.ClaudeCode, "claude", server, claude.readiness)
     val agents = listOf(kinuvo, builder, reviewer)
     val catalog = ExecutionCatalog(listOf(claude, codex, gemini, studio), listOf(
         AgentRegistration(AgentId("milo"), "Milo", "studio", remoteAgentId = "milo"),

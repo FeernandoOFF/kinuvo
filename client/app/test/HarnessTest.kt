@@ -20,8 +20,8 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 private class HarnessTestFixture {
-    val claude = HarnessConnectionStatus(HarnessConnection("claude", "Claude Code", ExecutionConnection.Acp(listOf("claude-code-acp"))), ExecutionReadiness(true, true))
-    val acpAgent = AgentInfo(AgentId("reviewer"), "Reviewer", "external", executionKind = ExecutionKind.Acp, connectionId = "claude", host = "Mac mini")
+    val gemini = HarnessConnectionStatus(HarnessConnection("gemini", "Gemini CLI", ExecutionConnection.Acp(listOf("gemini", "--experimental-acp"))), ExecutionReadiness(true, true))
+    val acpAgent = AgentInfo(AgentId("reviewer"), "Reviewer", "external", executionKind = ExecutionKind.Acp, connectionId = "gemini", host = "Mac mini")
 }
 
 val HarnessTest by testSuite(testConfig = TestConfig.testScope(false)) {
@@ -43,7 +43,7 @@ val HarnessTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val s = OnboardingState(step = HarnessStep, steps = agentSteps(HarnessChoice.Kinuvo))
                 assertEquals(listOf(HarnessStep, 4, 5), s.steps)
                 assertEquals(4, s.moved(1).step)
-                val acp = s.choose(HarnessChoice.Acp("claude"))
+                val acp = s.choose(HarnessChoice.Acp("gemini"))
                 assertEquals(listOf(HarnessStep, 4), acp.steps)
                 assertEquals(4, acp.moved(1).moved(1).step)
                 assertEquals(listOf(HarnessStep, PickStep), s.choose(HarnessChoice.Remote("studio")).steps)
@@ -57,7 +57,7 @@ val HarnessTest by testSuite(testConfig = TestConfig.testScope(false)) {
             with(it) {
                 val form = AcpForm(name = "Codex", command = "codex-acp", args = listOf("--profile", "my work", ""))
                 assertEquals(listOf("codex-acp", "--profile", "my work"), form.argv)
-                assertEquals(ExecutionConnection.Acp(listOf("codex-acp", "--profile", "my work")), form.connection(listOf(claude)).connection)
+                assertEquals(ExecutionConnection.Acp(listOf("codex-acp", "--profile", "my work")), form.connection(listOf(gemini)).connection)
                 assertEquals(listOf("Put each argument on its own row under Arguments"), form.copy(command = "codex --acp").problems(emptyList()))
                 assertEquals(listOf("Use a command on the Server's PATH or an absolute path"), form.copy(command = "./bin/acp").problems(emptyList()))
                 assertTrue(form.copy(command = "/opt/homebrew/bin/codex-acp").problems(emptyList()).isEmpty())
@@ -66,18 +66,18 @@ val HarnessTest by testSuite(testConfig = TestConfig.testScope(false)) {
 
         test("acp form needs unique name and a usable check of what is typed") {
             with(it) {
-                val form = AcpForm(name = "claude code", command = "claude-code-acp")
-                assertEquals(listOf("Another harness is called claude code"), form.problems(listOf(claude)))
-                assertTrue(AcpForm.of(claude).problems(listOf(claude)).isEmpty())
+                val form = AcpForm(name = "gemini cli", command = "gemini")
+                assertEquals(listOf("Another harness is called gemini cli"), form.problems(listOf(gemini)))
+                assertTrue(AcpForm.of(gemini).problems(listOf(gemini)).isEmpty())
                 val ok = AcpForm(name = "Codex", command = "codex-acp")
-                assertFalse(ok.saveable(listOf(claude)))
+                assertFalse(ok.saveable(listOf(gemini)))
                 val signIn = ok.copy(probe = ExecutionProbe(ExecutionReadiness(true, false, "Sign in", "needs_sign_in")), probed = ok.acp)
-                assertTrue(signIn.saveable(listOf(claude)))
-                assertFalse(signIn.copy(args = listOf("--x")).saveable(listOf(claude)))
-                assertFalse(signIn.copy(probe = ExecutionProbe(ExecutionReadiness(true, false, "No such file", "not_found"))).saveable(listOf(claude)))
-                assertFalse(signIn.copy(probe = ExecutionProbe(ExecutionReadiness(true, false, "v1", "incompatible"))).saveable(listOf(claude)))
-                assertEquals("codex", ok.connection(listOf(claude)).id)
-                assertEquals("claude-2", AcpForm(name = "Claude").connection(listOf(claude)).id)
+                assertTrue(signIn.saveable(listOf(gemini)))
+                assertFalse(signIn.copy(args = listOf("--x")).saveable(listOf(gemini)))
+                assertFalse(signIn.copy(probe = ExecutionProbe(ExecutionReadiness(true, false, "No such file", "not_found"))).saveable(listOf(gemini)))
+                assertFalse(signIn.copy(probe = ExecutionProbe(ExecutionReadiness(true, false, "v1", "incompatible"))).saveable(listOf(gemini)))
+                assertEquals("codex", ok.connection(listOf(gemini)).id)
+                assertEquals("gemini-2", AcpForm(name = "Gemini").connection(listOf(gemini)).id)
             }
         }
 
@@ -155,8 +155,8 @@ val HarnessTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 val native = AgentInfo(AgentId("main"), "Kinuvo", "none")
                 assertEquals("Kinuvo on Mac mini", runsOn(native, null, "Mac mini"))
                 assertNull(railSubtitle(native, null, "Mac mini"))
-                assertEquals("Claude Code on Mac mini", runsOn(acpAgent, listOf(claude), "Phone"))
-                assertEquals("Claude Code · Mac mini", railSubtitle(acpAgent, listOf(claude), "Phone"))
+                assertEquals("Gemini CLI on Mac mini", runsOn(acpAgent, listOf(gemini), "Phone"))
+                assertEquals("Gemini CLI · Mac mini", railSubtitle(acpAgent, listOf(gemini), "Phone"))
                 assertEquals("ACP agent on Mac mini", runsOn(acpAgent, null, "Phone"))
                 assertEquals("Researcher (Studio)", remoteName("Researcher", "Studio", listOf(AgentInfo(AgentId("r"), "researcher", "none"))))
                 assertEquals("Ada", remoteName("Ada", "Studio", listOf(AgentInfo(AgentId("r"), "researcher", "none"))))
@@ -172,7 +172,7 @@ val HarnessTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 assertNull(draft.registration(details))
                 val moved = draft.copy(cwd = "/Users/me/other", name = "Critic")
                 assertEquals(UpdateAgentParams(AgentId("reviewer")), moved.changes(details))
-                assertEquals(AgentRegistration(AgentId("reviewer"), "Critic", "claude", cwd = "/Users/me/other"), moved.registration(details))
+                assertEquals(AgentRegistration(AgentId("reviewer"), "Critic", "gemini", cwd = "/Users/me/other"), moved.registration(details))
                 assertEquals(listOf("Use an absolute path, e.g. /Users/you/project"), draft.copy(cwd = "app").problems(AgentId("reviewer"), listOf(acpAgent)))
                 val native = AgentDetails(AgentInfo(AgentId("main"), "Kinuvo", "none"), AgentSettings("m", "medium", "default", "none"), "", "")
                 assertNull(AgentDraft.of(native).copy(name = "Other").registration(native))
@@ -184,7 +184,7 @@ val HarnessTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 assertEquals(listOf("Name is required", "Address is required", "Link code is required"), LinkForm().problems(emptyList()))
                 val form = LinkForm("Studio", "studio.example.com", "code")
                 assertEquals("https://studio.example.com:443", form.address)
-                assertTrue(form.problems(listOf(claude)).isEmpty())
+                assertTrue(form.problems(listOf(gemini)).isEmpty())
                 assertFalse(form.cleartext)
                 val plain = form.copy(url = "http://studio.example.com:8787")
                 assertEquals("http://studio.example.com:8787", plain.address)
@@ -192,7 +192,7 @@ val HarnessTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 assertTrue(plain.cleartext)
                 assertFalse(form.copy(url = "http://192.168.1.20:8787").cleartext)
                 assertEquals(listOf("Use the other Server's http(s) address"), form.copy(url = "ftp://studio.example.com").problems(emptyList()))
-                val connection = form.connection(listOf(claude))
+                val connection = form.connection(listOf(gemini))
                 assertEquals(HarnessConnection("studio", "Studio", ExecutionConnection.Remote("studio"), "Studio"), connection)
             }
         }
