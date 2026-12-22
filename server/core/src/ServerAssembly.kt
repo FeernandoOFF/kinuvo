@@ -66,7 +66,7 @@ internal class ServerAssembly(
         override suspend fun probe(config: HarnessConnection) = if (config.connection is ExecutionConnection.Remote) remoteFactory?.probe(config) ?: ExecutionProbe(ExecutionReadiness(true, false, "Remote Servers unavailable", "unsupported")) else executionFactory?.probe(config) ?: ExecutionProbe(ExecutionReadiness(true, false, "ACP unavailable", "unsupported"))
         override fun locate(binary: String) = executionFactory?.locate(binary)
         override suspend fun install(argv: List<String>, timeoutMillis: Long) = executionFactory?.install(argv, timeoutMillis) ?: HarnessInstallResult(false, "ACP unavailable")
-        override suspend fun discover(config: HarnessConnection, cwd: String) = if (config.connection is ExecutionConnection.Acp) executionFactory?.discover(config, cwd) else null
+        override suspend fun discover(config: HarnessConnection, cwd: String) = if (config.connection.localExternal) executionFactory?.discover(config, cwd) else null
         override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding) =
             if (config.connection is ExecutionConnection.Remote) (remoteFactory ?: throw ServerException(ExecutionError.NoRemoteServers)).open(config, registration, binding) else requireNotNull(executionFactory).open(config, registration, binding)
     }

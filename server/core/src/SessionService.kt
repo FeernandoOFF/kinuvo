@@ -7,6 +7,7 @@ import arrow.core.raise.context.raise
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.execution.ExecutionConnection
 import kinuvo.server.execution.ExecutionBindings
+import kinuvo.server.execution.localExternal
 import kinuvo.server.execution.serverToolAgent
 import kinuvo.protocol.session.*
 import kinuvo.protocol.execution.HarnessOptionCategory
@@ -23,8 +24,8 @@ class SessionService internal constructor(private val harness: AgentRuntime, pri
         if (external.isBound(p.sessionId)) {
             external.session(p.agentId, p.sessionId)
             val saved = external.record(p.sessionId)
-            require(saved.connection.connection is ExecutionConnection.Acp) { "Session settings belong to the remote Server" }
-            require(p.settings == SessionSettings(approvals = p.settings.approvals)) { "Only Risk tolerance is configured for ACP Sessions" }
+            require(saved.connection.connection.localExternal) { "Session settings belong to the remote Server" }
+            require(p.settings == SessionSettings(approvals = p.settings.approvals)) { "Only Risk tolerance is configured for external Sessions" }
             return harness.updateSettings(saved.registration.serverToolAgent(), p.sessionId) { keepConnection(p, it) }
         }
         val agent = admin.agent(p.agentId)

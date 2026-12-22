@@ -6,6 +6,11 @@ import kinuvo.protocol.agent.AgentId
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
+/** Connections that start a harness on this Server's machine, in the registered working folder. */
+val ExecutionConnection.localExternal get() = this is ExecutionConnection.Acp || this is ExecutionConnection.ClaudeCode
+
+private fun String.argumentLike() = isBlank() || startsWith("-") || '\u0000' in this
+
 /** Configuration is distinct from live capability negotiation. No executable is launched by CRUD. */
 class ExecutionRegistry(initial: ExecutionCatalog = ExecutionCatalog(emptyList(), emptyList()), private val persist: (ExecutionCatalog) -> Unit = {}) {
     private val lock = Mutex()
@@ -26,6 +31,7 @@ class ExecutionRegistry(initial: ExecutionCatalog = ExecutionCatalog(emptyList()
         require(config.id.isNotBlank() && config.name.isNotBlank())
         when (val c = config.connection) {
             is ExecutionConnection.Acp -> require(c.command.isNotEmpty() && c.command.all { it.isNotBlank() })
+            is ExecutionConnection.ClaudeCode -> require(!c.executable.argumentLike() && c.model?.argumentLike() != true) { "Invalid Claude Code executable or model" }
             is ExecutionConnection.Remote -> require(c.serverId.isNotBlank())
             ExecutionConnection.BuiltIn -> error("The built-in harness is not configurable")
         }
@@ -36,7 +42,7 @@ class ExecutionRegistry(initial: ExecutionCatalog = ExecutionCatalog(emptyList()
         require(Regex("[a-z0-9][a-z0-9-]{0,31}").matches(agent.id.value) && agent.name.isNotBlank())
         require(agent.connectionId in connections) { "Unknown execution connection" }
         when (connections.getValue(agent.connectionId).config.connection) {
-            is ExecutionConnection.Acp -> require(agent.cwd?.let { absoluteExecutionPath(it) } == true) { "Working folder must be absolute" }
+            is ExecutionConnection.Acp, is ExecutionConnection.ClaudeCode -> require(agent.cwd?.let { absoluteExecutionPath(it) } == true) { "Working folder must be absolute" }
             is ExecutionConnection.Remote -> require(!agent.remoteAgentId.isNullOrBlank()) { "Select a remote Agent" }
             ExecutionConnection.BuiltIn -> error("The built-in harness runs Kinuvo Agents")
         }

@@ -444,7 +444,7 @@ fun ChatContent(
                     }
                     val settings: @Composable RowScope.() -> Unit = {
                         if (state.external) {
-                            val acp = state.agent?.executionKind == ExecutionKind.Acp
+                            val acp = state.agent?.executionKind?.local == true
                             ComposerSettings(state.settings, AgentSettings("", "", if (acp) "default" else "", ""), state.models, if (acp) actions.onConfigure else ({}), actions.onAttach,
                                 !state.running && state.chatBlocked == null, photos = state.photos, files = state.files, nativeSettings = false, offeredTolerances = state.policyTolerances, approvalSettings = acp)
                         }

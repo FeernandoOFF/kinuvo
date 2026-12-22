@@ -10,7 +10,7 @@ import kotlinx.serialization.Serializable
 
 /** The catalog major shared by HTTP and direct clients. */
 object CatalogVersion {
-    const val Current = 5
+    const val Current = 6
     const val Header = "Kinuvo-Catalog"
 }
 

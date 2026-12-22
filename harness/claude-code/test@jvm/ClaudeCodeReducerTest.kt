@@ -250,4 +250,58 @@ val ClaudeCodeReducerTest by testSuite {
     test("a non-default permission mode loses the generation") {
         TurnRig().also { it.feed(SYSTEM_INIT.replace("\"permissionMode\":\"default\"", "\"permissionMode\":\"acceptEdits\"")) }.let { assertEquals(1, it.losts.size) }
     }
+
+    test("a call verified as delegated to the Kinuvo MCP server leaves no CLI transcript, streamed or full") {
+        val rig = TurnRig()
+        rig.feed(start("m1"), blockStart(0, """{"type":"tool_use","id":"tk1","name":"mcp__kinuvo__echo","input":{}}"""), stop(0))
+        assertTrue(rig.outputs.none { it is AgentEvent.ToolCallStart })
+        rig.effects += rig.reducer.delegated("tk1")
+        rig.feed(full("m1", """{"type":"tool_use","id":"tk1","name":"mcp__kinuvo__echo","input":{}}"""), toolResult("tk1"), result(text = "done"))
+        assertTrue(rig.outputs.none { it is AgentEvent.ToolCallStart || it is AgentEvent.ToolCallResult })
+        assertTrue(rig.commits.none { it is SessionEntry.ToolCall || it is SessionEntry.ToolResult })
+        assertEquals(1, rig.terminals.size)
+    }
+
+    test("ownership that arrives before the call's blocks still suppresses it") {
+        val rig = TurnRig()
+        rig.effects += rig.reducer.delegated("tk1")
+        rig.feed(full("m1", """{"type":"tool_use","id":"tk1","name":"mcp__kinuvo__echo","input":{}}"""), toolResult("tk1"), result())
+        assertTrue(rig.outputs.none { it is AgentEvent.ToolCallStart || it is AgentEvent.ToolCallResult })
+        assertTrue(rig.commits.none { it is SessionEntry.ToolCall || it is SessionEntry.ToolResult })
+    }
+
+    test("a Kinuvo-prefixed call the hook never took is held, then shown with its result") {
+        val rig = TurnRig()
+        rig.feed(full("m1", """{"type":"tool_use","id":"tk1","name":"mcp__kinuvo__echo","input":{}}"""))
+        assertTrue(rig.outputs.none { it is AgentEvent.ToolCallStart })
+        rig.feed(toolResult("tk1", isError = true), result())
+        assertEquals(1, rig.outputs.count { it is AgentEvent.ToolCallStart })
+        assertEquals(listOf(SessionEntry.ToolCall::class, SessionEntry.ToolResult::class), rig.commits.filter { it is SessionEntry.ToolCall || it is SessionEntry.ToolResult }.map { it::class })
+    }
+
+    test("a held call with no result is shown when the turn ends") {
+        val rig = TurnRig()
+        rig.feed(full("m1", """{"type":"tool_use","id":"tk1","name":"mcp__kinuvo__echo","input":{}}"""), result(subtype = "error_during_execution", isError = true))
+        assertEquals(1, rig.commits.count { it is SessionEntry.ToolCall })
+    }
+
+    test("native and unowned mcp calls next to a delegated one keep their transcript, and other text is kept") {
+        val rig = TurnRig()
+        rig.effects += rig.reducer.delegated("tk1")
+        rig.feed(full("m1", """{"type":"text","text":"before"},{"type":"tool_use","id":"tk1","name":"mcp__kinuvo__echo","input":{}},{"type":"tool_use","id":"tb1","name":"Bash","input":{"command":"ls"}},{"type":"tool_use","id":"tx1","name":"mcp__other__x","input":{}}"""))
+        rig.feed(toolResult("tk1"), toolResult("tb1"), toolResult("tx1"), result())
+        val calls = rig.commits.filterIsInstance<SessionEntry.ToolCall>().map { it.name }
+        assertEquals(listOf("Bash", "mcp__other__x"), calls)
+        assertTrue(rig.commits.any { it is SessionEntry.AssistantMessage })
+        assertEquals(2, rig.commits.count { it is SessionEntry.ToolResult })
+    }
+
+    test("ownership claimed for an unknown id or after the turn is ignored") {
+        val rig = TurnRig()
+        rig.feed(full("m1", TEXT_BLOCK), result(text = "Hi there"))
+        assertTrue(rig.reducer.delegated("late").isEmpty())
+        rig.effects += rig.reducer.reserve(RunId("run-2"))
+        rig.feed(full("m2", """{"type":"tool_use","id":"late","name":"mcp__kinuvo__echo","input":{}}"""), toolResult("late"), result(uuid = "r2"))
+        assertEquals(1, rig.commits.count { it is SessionEntry.ToolCall })
+    }
 }

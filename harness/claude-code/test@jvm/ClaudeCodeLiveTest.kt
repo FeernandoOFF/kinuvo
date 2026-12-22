@@ -13,6 +13,7 @@ import kinuvo.harness.HarnessPolicy
 import kinuvo.harness.HarnessSink
 import kinuvo.harness.HarnessToolCategory
 import kinuvo.harness.HarnessVerdict
+import kinuvo.harness.McpServerDescriptor
 import kinuvo.harness.SessionBinding
 import kinuvo.harness.SteeringSource
 import kinuvo.protocol.agent.AgentId
@@ -38,7 +39,14 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
+import com.sun.net.httpserver.HttpServer
 import java.io.File
+import java.net.InetSocketAddress
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import java.nio.file.Files
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertEquals
@@ -61,7 +69,7 @@ private class LiveRig(private val previous: String? = null, val dir: File = File
             else -> HarnessVerdict.Deny("Not part of the live check")
         }
     }
-    private val factory = ClaudeCodeExecutionFactory(Dispatchers.IO, policy, ClaudeCodeLaunchOptions(model = "haiku"))
+    private val factory = ClaudeCodeExecutionFactory(Dispatchers.IO, policy)
     private val sink = object : ExecutionSink {
         override suspend fun publish(event: AgentEvent) {}
         override suspend fun commit(entries: List<SessionEntry>) {}
@@ -74,12 +82,11 @@ private class LiveRig(private val previous: String? = null, val dir: File = File
     init { dir.mkdirs(); File(dir, "a.txt").writeText(MARKER) }
 
     suspend fun open(): ExecutionSession = withTimeout(DEADLINE_MILLIS) {
-        // The factory ignores the connection record until Claude Code has its own variant.
-        factory.open(HarnessConnection("c", "Claude", ExecutionConnection.Acp(emptyList())), AgentRegistration(AgentId("a"), "Agent", "c", cwd = dir.canonicalPath), binding)
+        factory.open(HarnessConnection("c", "Claude", ExecutionConnection.ClaudeCode(model = "haiku")), AgentRegistration(AgentId("a"), "Agent", "c", cwd = dir.canonicalPath), binding)
     }
 
-    suspend fun send(session: ExecutionSession, prompt: String, run: String) {
-        session.submit(ExecutionInput(prompt, runId = RunId(run)), SteeringSource.None)
+    suspend fun send(session: ExecutionSession, prompt: String, run: String, mcp: McpServerDescriptor? = null) {
+        session.submit(ExecutionInput(prompt, runId = RunId(run), mcp = mcp), SteeringSource.None)
     }
 
     suspend fun terminal(count: Int = 1): List<HarnessEvent.TurnTerminal> = withTimeout(DEADLINE_MILLIS) {
@@ -117,6 +124,60 @@ private suspend fun live(rig: LiveRig = LiveRig(), block: suspend (LiveRig, Exec
     } finally {
         rig.finish(session)
     }
+}
+
+private const val MCP_TOKEN = "Bearer live-mcp-token"
+private const val MCP_MARKER = "MCP-LIVE-9921"
+
+/** A real HTTP MCP server that refuses any request without the bearer credential and records which tools were called. */
+private class LiveMcpServer : AutoCloseable {
+    val unauthorized = AtomicInteger()
+    val calls = java.util.Collections.synchronizedList(mutableListOf<String>())
+    private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+        createContext("/mcp") { exchange ->
+            val body = exchange.requestBody.readBytes().decodeToString()
+            fun reply(status: Int, text: String = "") {
+                val bytes = text.toByteArray()
+                exchange.responseHeaders.add("Content-Type", "application/json")
+                exchange.sendResponseHeaders(status, if (bytes.isEmpty()) -1 else bytes.size.toLong())
+                if (bytes.isNotEmpty()) exchange.responseBody.use { it.write(bytes) }
+                exchange.close()
+            }
+            if (exchange.requestHeaders.getFirst("Authorization") != MCP_TOKEN) { unauthorized.incrementAndGet(); return@createContext reply(401) }
+            if (exchange.requestMethod != "POST") return@createContext reply(405)
+            val request = Json.parseToJsonElement(body).jsonObject
+            val id = request["id"]
+            val method = request["method"]?.jsonPrimitive?.content
+            val result = when (method) {
+                "initialize" -> buildJsonObject {
+                    put("protocolVersion", (request["params"]?.jsonObject?.get("protocolVersion")?.jsonPrimitive?.content) ?: "2025-06-18")
+                    put("capabilities", buildJsonObject { put("tools", buildJsonObject { put("listChanged", false) }) })
+                    put("serverInfo", buildJsonObject { put("name", "live"); put("version", "1") })
+                }
+                "tools/list" -> buildJsonObject {
+                    put("tools", buildJsonArray {
+                        add(buildJsonObject {
+                            put("name", "marker"); put("description", "Returns the live marker text.")
+                            put("inputSchema", buildJsonObject { put("type", "object"); put("properties", buildJsonObject {}) })
+                        })
+                    })
+                }
+                "tools/call" -> {
+                    calls += request["params"]?.jsonObject?.get("name")?.jsonPrimitive?.content.orEmpty()
+                    buildJsonObject {
+                        put("content", buildJsonArray { add(buildJsonObject { put("type", "text"); put("text", MCP_MARKER) }) })
+                        put("isError", false)
+                    }
+                }
+                else -> null
+            }
+            if (id == null) return@createContext reply(202)
+            reply(200, buildJsonObject { put("jsonrpc", "2.0"); put("id", id); if (result != null) put("result", result) else put("error", buildJsonObject { put("code", -32601); put("message", "Method not found") }) }.toString())
+        }
+        start()
+    }
+    val descriptor = McpServerDescriptor("http://127.0.0.1:${server.address.port}/mcp", MCP_TOKEN, setOf("marker"))
+    override fun close() = server.stop(0)
 }
 
 private const val READ_PROMPT = "Use the Read tool on a.txt in the current directory and reply with its exact contents only."
@@ -183,6 +244,19 @@ val ClaudeCodeLiveTest by testSuite(testConfig = TestConfig.testScope(false).onl
             }
         } finally {
             dir.deleteRecursively()
+        }
+    }
+
+    test("a Kinuvo MCP tool reaches an authenticated HTTP server and leaves no CLI transcript") {
+        LiveMcpServer().use { mcp ->
+            live { rig, session ->
+                rig.send(session, "Call the mcp__kinuvo__marker tool once and reply with exactly the text it returns.", "r1", mcp.descriptor)
+                assertEquals(RunEndOutcome.Completed, rig.terminal().single().outcome)
+                assertEquals(listOf("marker"), mcp.calls.toList())
+                assertEquals(0, mcp.unauthorized.get())
+                assertTrue(MCP_MARKER in rig.text())
+                assertTrue(rig.events.value.filterIsInstance<HarnessEvent.Commit>().flatMap { it.entries }.none { it is SessionEntry.ToolCall || it is SessionEntry.ToolResult })
+            }
         }
     }
 }

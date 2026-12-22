@@ -235,15 +235,16 @@ private fun ExternalAgentPage(state: InspectorState, draft: AgentDraft, details:
         problems.filter { it.contains("Name", true) || it.contains("called") }.forEach { Text(it, style = TextStyles.caption, color = color(destructiveColor)) }
     }
     Group("Runs on") {
-        NavRow(if (agent.executionKind == ExecutionKind.Acp) Lucide.SquareTerminal else Lucide.ArrowLeftRight, runsOn(agent, connections, host.server), null) {
+        NavRow(if (agent.executionKind.local) Lucide.SquareTerminal else Lucide.ArrowLeftRight, runsOn(agent, connections, host.server), null) {
             host.onSection(agentId, SettingsSection.Harnesses)
         }
         val r = readiness(agent.readiness.state(), harness, machine, agent.name,
-            (state.connection?.config?.connection as? ExecutionConnection.Acp)?.command?.firstOrNull())
+            when (val c = state.connection?.config?.connection) { is ExecutionConnection.Acp -> c.command.firstOrNull(); is ExecutionConnection.ClaudeCode -> c.executable; else -> null },
+            native = agent.executionKind == ExecutionKind.ClaudeCode)
         Box(Modifier.padding(horizontal = Spacing.space10, vertical = Spacing.space4)) {
             ReadinessNote(r, state.checking, { a -> if (a == ReadinessAction.CheckAgain) actions.onCheck() else host.onSection(agentId, SettingsSection.Harnesses) })
         }
-        if (agent.executionKind == ExecutionKind.Acp) {
+        if (agent.executionKind.local) {
             Label("Working folder")
             Input(draftField(agentId, "cwd", draft.cwd) { v -> actions.onEdit { it.copy(cwd = v) } }, "/Users/you/project")
             cwdProblem(draft.cwd)?.let { Text(it, style = TextStyles.caption, color = color(destructiveColor)) }
@@ -251,18 +252,20 @@ private fun ExternalAgentPage(state: InspectorState, draft: AgentDraft, details:
         }
         details.remoteAgentId?.let { Text("Remote Agent: $it", Modifier.padding(horizontal = Spacing.space10), style = TextStyles.secondary) }
     }
-    if (agent.executionKind == ExecutionKind.Acp) Group("Instructions") {
+    if (agent.executionKind.local) Group("Instructions") {
         NavRow(Lucide.ScrollText, "Personality and Soul", draft.identity.lineSequence().map { it.trim().trimStart('#', ' ') }.firstOrNull { it.isNotEmpty() }) {
             actions.onPush(InspectorPage.Instructions)
         }
     }
     Group("Approvals") {
-        Text(if (agent.executionKind == ExecutionKind.Acp) "Kinuvo's tools follow its Risk tolerance and Trust rules. $harness decides when to ask before its own actions, unless a Session's Risk tolerance is Full; answer from any Device with access."
+        Text(if (agent.executionKind == ExecutionKind.ClaudeCode) "Kinuvo's Risk tolerance and Trust rules decide each tool call $harness makes, and ask you when they say to; answer from any Device with access. $harness's own permission settings aren't used."
+            else if (agent.executionKind == ExecutionKind.Acp) "Kinuvo's tools follow its Risk tolerance and Trust rules. $harness decides when to ask before its own actions, unless a Session's Risk tolerance is Full; answer from any Device with access."
             else "Kinuvo's Risk tolerance and Trust rules don't apply. $harness decides when to ask before acting; answer from any Device with access.",
             Modifier.padding(Spacing.space4), style = TextStyles.secondary)
     }
     Group("Managed by $harness") {
-        Text(if (agent.executionKind == ExecutionKind.Acp) "$harness also gets its Personality, Soul and Kinuvo's tools. Memory, Skills and its own tools are set in $harness on $machine."
+        Text(if (agent.executionKind == ExecutionKind.ClaudeCode) "$harness also gets its Personality, Soul and Kinuvo's tools. Its own settings, hooks, plugins and Skills aren't used; its sign-in and Memory stay in $harness on $machine."
+            else if (agent.executionKind == ExecutionKind.Acp) "$harness also gets its Personality, Soul and Kinuvo's tools. Memory, Skills and its own tools are set in $harness on $machine."
             else "Instructions, Memory, Skills and tools are set in $harness on $machine.", Modifier.padding(Spacing.space4), style = TextStyles.secondary, color = color(mutedColor))
     }
     Text("Changes apply to ${agent.name}'s new Sessions.", style = TextStyles.caption, color = color(mutedColor))

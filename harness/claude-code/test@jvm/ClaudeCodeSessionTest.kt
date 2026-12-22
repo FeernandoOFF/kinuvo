@@ -98,7 +98,7 @@ private class SessionRig(
     )
 
     suspend fun open(): ExecutionSession = factory.open(
-        HarnessConnection("c", "Claude", ExecutionConnection.Acp(emptyList())),
+        HarnessConnection("c", "Claude", ExecutionConnection.ClaudeCode()),
         AgentRegistration(AgentId("a"), "Agent", "c", cwd = dir.absolutePath),
         binding,
     )
@@ -183,6 +183,8 @@ val ClaudeCodeMcpSessionTest by testSuite(testConfig = TestConfig.testScope(fals
                 assertEquals<List<String?>>(listOf("Bearer secret-token"), stub.authorizations)
                 assertTrue(rig.decided.isEmpty() && rig.binding.state.snapshot().pending.isEmpty())
                 assertTrue(rig.journalLines().none { "secret-token" in it })
+                assertTrue(rig.commits().none { it is SessionEntry.ToolCall || it is SessionEntry.ToolResult })
+                assertTrue(rig.events.value.filterIsInstance<HarnessEvent.Output>().none { it.event is AgentEvent.ToolCallStart || it.event is AgentEvent.ToolCallResult })
             }
         }
     }
@@ -200,6 +202,7 @@ val ClaudeCodeMcpSessionTest by testSuite(testConfig = TestConfig.testScope(fals
                 rig.until("terminal") { rig.terminals().isNotEmpty() }
                 assertEquals(listOf("hook:deny"), rig.journalLines().filter { it.startsWith("hook:") })
                 assertTrue(stub.authorizations.isEmpty() && rig.journalLines().none { it.startsWith("mcp:") })
+                assertEquals(1, rig.commits().count { it is SessionEntry.ToolCall })
             }
         }
     }
@@ -429,7 +432,7 @@ val ClaudeCodeSessionTest by testSuite(testConfig = TestConfig.testScope(false))
 
     test("the factory declares its proven gates and the capabilities it can honor") {
         val factory = ClaudeCodeExecutionFactory(Dispatchers.IO, DenyAll)
-        val gates = factory.gates(HarnessConnection("c", "C", ExecutionConnection.Acp(emptyList())))
+        val gates = factory.gates(HarnessConnection("c", "C", ExecutionConnection.ClaudeCode()))
         assertTrue(gates.toolIdentity && gates.unproven.isEmpty())
         assertEquals(HarnessGate.Disabled, gates.categories[HarnessToolCategory.Other])
         withSession { _, session ->

@@ -52,6 +52,7 @@ internal class ClaudeCodeSession(
         requests.notify = { run, notice ->
             if (!lane.enqueue(listOf(ClaudeCodeEffect.Emit(HarnessEvent.Commit(run, listOf(notice), written = false))))) overflow()
         }
+        requests.onDelegated = { id -> gate.withLock { perform(reducer.delegated(id)) } }
         requests.onExhausted = { own.launch { lose("Tool call ids were exhausted") } }
         lane.start(binding.scope)
         own.launch { collect() }

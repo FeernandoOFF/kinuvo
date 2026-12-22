@@ -45,7 +45,7 @@ private const val ALLOW_ONCE = "allow-once"
 private const val DENY = "deny"
 private const val MAX_USED_IDS = 50_000
 private const val MCP_PREFIX = "mcp__"
-private const val KINUVO_PREFIX = "mcp__kinuvo__"
+internal const val KINUVO_PREFIX = "mcp__kinuvo__"
 
 /** The run whose tool calls are decided; compared by identity, so a call decided for an earlier run never applies to a later one. */
 internal class ClaudeCodeRun(val runId: RunId, val kind: RunKind, val mcp: McpServerDescriptor? = null) {
@@ -77,6 +77,9 @@ internal class ClaudeCodeRequests(
 
     /** Told of a refused call, to show the owner; set by the session that owns the lane. */
     var notify: (RunId, SessionEntry.Notice) -> Unit = { _, _ -> }
+
+    /** Told, before the hook is answered, of a call verified as delegated to the run's Kinuvo MCP server. */
+    var onDelegated: suspend (String) -> Unit = {}
 
     /** Told when the generation's tool use ids ran out, so it is lost rather than denying every call. */
     var onExhausted: () -> Unit = {}
@@ -168,6 +171,7 @@ internal class ClaudeCodeRequests(
             val record = calls[id]
             (active === run && record != null && record.stage == Stage.Deciding).also { if (it) record!!.stage = Stage.Allowed }
         }
+        if (allowed) onDelegated(id)
         return hookReply("PreToolUse", if (allowed) "allow" else "deny", if (allowed) null else DENIED)
     }
 

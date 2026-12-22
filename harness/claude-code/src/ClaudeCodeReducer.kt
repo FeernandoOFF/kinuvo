@@ -49,7 +49,12 @@ internal class ClaudeCodeReducer(previousSessionId: String?, private val generat
         var cursor = 0
     }
 
-    private class Tool(val name: String, val args: String)
+    /** [held] waits for the policy hook to say whether the Kinuvo endpoint owns the call; [suppressed] calls are published by the endpoint's own decorator, not from the CLI's transcript. */
+    private class Tool(val name: String, val args: String) {
+        var held = false
+        var suppressed = false
+        val visible get() = !held && !suppressed
+    }
 
     var sessionId: String? = previousSessionId
         private set
@@ -70,6 +75,7 @@ internal class ClaudeCodeReducer(previousSessionId: String?, private val generat
     private val messages = linkedMapOf<String, Message>()
     private val frames = mutableSetOf<String>()
     private val tools = mutableMapOf<String, Tool>()
+    private val delegated = mutableSetOf<String>()
     private val results = mutableMapOf<String, SessionEntry.ToolResult>()
     private val notices = mutableSetOf<String>()
 
@@ -79,6 +85,14 @@ internal class ClaudeCodeReducer(previousSessionId: String?, private val generat
         check(run == null) { "The harness is already running a turn" }
         run = runId
         return listOf(ClaudeCodeEffect.Emit(HarnessEvent.TurnStarted(runId)), ClaudeCodeEffect.Phase(ExecutionPhase.Running))
+    }
+
+    /** The hook verified call [toolId] as delegated to the active Kinuvo MCP server, so its CLI transcript is suppressed; it may arrive before or after the call's blocks. */
+    fun delegated(toolId: String): List<ClaudeCodeEffect> {
+        if (lost || run == null) return emptyList()
+        delegated += toolId
+        tools[toolId]?.let { if (it.held) { it.held = false; it.suppressed = true } }
+        return emptyList()
     }
 
     /** The input reached the CLI; a Stop that came first interrupts now. */
@@ -239,8 +253,12 @@ internal class ClaudeCodeReducer(previousSessionId: String?, private val generat
     private fun startTool(id: String, name: String, args: String, out: MutableList<ClaudeCodeEffect>) {
         val known = tools[id]
         if (known == null) {
-            tools[id] = Tool(name, args)
-            out += output(AgentEvent.ToolCallStart(ToolCallId(id), name, args, knownIdentity(name)))
+            val tool = Tool(name, args).also { tools[id] = it }
+            when {
+                id in delegated -> tool.suppressed = true
+                name.startsWith(KINUVO_PREFIX) -> tool.held = true
+                else -> out += output(AgentEvent.ToolCallStart(ToolCallId(id), name, args, knownIdentity(name)))
+            }
         } else if (known.name != name || known.args != args) throw ClaudeCodeProtocolException("Tool call $id changed")
     }
 
@@ -291,7 +309,7 @@ internal class ClaudeCodeReducer(previousSessionId: String?, private val generat
     private fun entry(block: Block): SessionEntry? = when (block.kind) {
         Kind.Text -> block.text.takeIf { it.isNotEmpty() }?.let { SessionEntry.AssistantMessage(it.toString(), block.entryId) }
         Kind.Thinking -> block.text.takeIf { it.isNotEmpty() }?.let { SessionEntry.Reasoning(it.toString(), messageId = block.entryId) }
-        Kind.Tool -> tools[block.toolId]?.let { SessionEntry.ToolCall(ToolCallId(block.toolId!!), it.name, it.args, knownIdentity(it.name)) }
+        Kind.Tool -> tools[block.toolId]?.takeIf { it.visible }?.let { SessionEntry.ToolCall(ToolCallId(block.toolId!!), it.name, it.args, knownIdentity(it.name)) }
         Kind.Ignored -> null
     }
 
@@ -309,15 +327,24 @@ internal class ClaudeCodeReducer(previousSessionId: String?, private val generat
         for (block in frame.message.blocks) {
             if (block !is ContentBlock.ToolResult) continue
             val tool = tools[block.toolUseId] ?: throw ClaudeCodeProtocolException("Tool result without a call (${block.toolUseId})")
+            release(block.toolUseId, tool, out)
             commitBlocks(messages.values.flatMap { it.blocks.values }.filter { it.toolId == block.toolUseId }, out)
             val output = render(block.content)
             val entry = SessionEntry.ToolResult(ToolCallId(block.toolUseId), tool.name, output, block.isError, identity = knownIdentity(tool.name))
             val before = results.put(block.toolUseId, entry)
             if (before == entry) continue
             if (before != null) throw ClaudeCodeProtocolException("Conflicting result for ${block.toolUseId}")
+            if (tool.suppressed) continue
             out += output(AgentEvent.ToolCallResult(ToolCallId(block.toolUseId), output, block.isError, knownIdentity(tool.name)))
             commit(listOf(entry), out)
         }
+    }
+
+    /** A candidate the hook never took ownership of is the CLI's own call, so it is shown. */
+    private fun release(id: String, tool: Tool, out: MutableList<ClaudeCodeEffect>) {
+        if (!tool.held) return
+        tool.held = false
+        out += output(AgentEvent.ToolCallStart(ToolCallId(id), tool.name, tool.args, knownIdentity(tool.name)))
     }
 
     private fun render(content: JsonElement?): String {
@@ -339,6 +366,7 @@ internal class ClaudeCodeReducer(previousSessionId: String?, private val generat
 
     private fun result(result: OutputMessage.Result, out: MutableList<ClaudeCodeEffect>) {
         val run = checkNotNull(run)
+        tools.forEach { (id, tool) -> release(id, tool, out) }
         val stopped = stopping == run
         val success = result.subtype == "success" && !result.isError
         val remaining = messages.values.flatMap { it.blocks.entries.sortedBy { block -> block.key }.map { block -> block.value } }
@@ -381,6 +409,7 @@ internal class ClaudeCodeReducer(previousSessionId: String?, private val generat
         messages.clear()
         frames.clear()
         tools.clear()
+        delegated.clear()
         results.clear()
     }
 }

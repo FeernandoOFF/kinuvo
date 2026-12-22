@@ -83,6 +83,8 @@ data class SettingsState(
     val harnesses: HarnessesState = HarnessesState(),
     /** The open ACP command form, the form linking another Server, and the one sharing Agents with another Server. */
     val acp: AcpForm? = null,
+    /** The open native Claude Code form. */
+    val claude: ClaudeCodeForm? = null,
     val link: LinkForm = LinkForm(),
     val share: ShareForm = ShareForm(),
     /** The link codes this Server has made, without the codes; null until loaded. */
@@ -98,6 +100,7 @@ data class SettingsState(
 /** The Harnesses section's [Route.Settings.item]s for linking another Server and sharing Agents with one. */
 const val LinkItem = "+link"
 const val ShareItem = "+share"
+const val ClaudeCodeItem = "+claude-code"
 
 /** A Skill's or MCP server's [Route.Settings.item]; the same name can be the Agent's and shared. */
 fun itemKey(scope: ConfigScope, name: String) = "${scope.name}/$name"
@@ -150,9 +153,14 @@ class SettingsViewModel(
         viewModelScope.launch {
             config.connection.harnesses.state.collect { h ->
                 state.update { s ->
-                    val opening = s.acp == null && route.editing && route.section == SettingsSection.Harnesses
+                    val opening = s.acp == null && s.claude == null && route.editing && route.section == SettingsSection.Harnesses
                     val existing = h.connections?.firstOrNull { it.config.id == route.item }
-                    s.copy(harnesses = h, acp = if (opening && (route.item == null || existing != null)) existing?.let(AcpForm::of) ?: AcpForm() else s.acp)
+                    val claude = existing?.config?.connection is ExecutionConnection.ClaudeCode || route.item == ClaudeCodeItem
+                    when {
+                        opening && claude -> s.copy(harnesses = h, claude = existing?.let(ClaudeCodeForm::of) ?: ClaudeCodeForm())
+                        opening && (route.item == null || existing != null) -> s.copy(harnesses = h, acp = existing?.let(AcpForm::of) ?: AcpForm())
+                        else -> s.copy(harnesses = h)
+                    }
                 }
             }
         }
@@ -377,6 +385,30 @@ class SettingsViewModel(
         harnesses.save(connection)
         catching { harnesses.probe(connection) }
         state.update { it.copy(saved = true, acp = null) }
+        onSaved(connection.id)
+    }
+
+    fun editClaude(change: (ClaudeCodeForm) -> ClaudeCodeForm) = state.update { s -> s.copy(claude = s.claude?.let(change), saved = false) }
+
+    /** Checks the Claude Code CLI as typed, on the Server's machine, without a prompt. */
+    fun checkClaude() = attempt {
+        val form = state.value.claude ?: return@attempt
+        editClaude { it.copy(checking = true) }
+        try {
+            val probe = config.connection.harnesses.probe(form.connection(state.value.harnesses.connections.orEmpty()))
+            editClaude { it.copy(probe = probe, probed = form.claude) }
+        } finally {
+            if (config.connection.isCurrent()) editClaude { it.copy(checking = false) }
+        }
+    }
+
+    fun saveClaude(onSaved: (String) -> Unit) = attempt {
+        val form = state.value.claude ?: return@attempt
+        val connection = form.connection(state.value.harnesses.connections.orEmpty())
+        val harnesses = config.connection.harnesses
+        harnesses.save(connection)
+        catching { harnesses.probe(connection) }
+        state.update { it.copy(saved = true, claude = null) }
         onSaved(connection.id)
     }
 

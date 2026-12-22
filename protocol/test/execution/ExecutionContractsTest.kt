@@ -25,6 +25,8 @@ val ExecutionContractsTest by testSuite {
         assertEquals("""{"type":"builtin"}""", ProtocolJson.encodeToString(ExecutionConnection.serializer(), ExecutionConnection.BuiltIn))
         assertEquals(ExecutionConnection.Acp(listOf("agent")), ProtocolJson.decodeFromString(ExecutionConnection.serializer(), """{"type":"kinuvo.protocol.ExecutionConnection.Acp","command":["agent"]}"""))
         assertEquals(ExecutionConnection.Remote("source"), ProtocolJson.decodeFromString(ExecutionConnection.serializer(), """{"type":"kinuvo.protocol.ExecutionConnection.Remote","serverId":"source"}"""))
+        assertEquals(ExecutionConnection.ClaudeCode("claude", "haiku"), ProtocolJson.decodeFromString(ExecutionConnection.serializer(), """{"type":"claude-code","executable":"claude","model":"haiku"}"""))
+        assertEquals(ExecutionConnection.ClaudeCode(), ProtocolJson.decodeFromString(ExecutionConnection.serializer(), """{"type":"claude-code"}"""))
     }
 
     test("context handoffs and harness options are additive") {
