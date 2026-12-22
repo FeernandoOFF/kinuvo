@@ -1,11 +1,9 @@
 package kinuvo.harness.codex
 
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -160,16 +158,17 @@ class CodexConnection(
     /** The write runs on the connection's scope so a stalled pipe cannot hold the caller; one stalled past [timeoutMillis] loses the connection, which kills the process and ends the write. */
     private suspend fun send(line: String, timeoutMillis: Long) {
         val write = scope.async { writeLock.withLock { channel.writeLine(line) } }
-        try {
-            withTimeout(timeoutMillis) { write.await() }
-        } catch (e: TimeoutCancellationException) {
-            lose(CodexLost.Reason.ProtocolFailure, "Write stalled for ${timeoutMillis}ms")
-            throw CodexLostException(lostSignal.await())
+        val written = try {
+            withTimeoutOrNull(timeoutMillis) { write.await(); true }
         } catch (e: CancellationException) {
             currentCoroutineContext().ensureActive()
             throw CodexLostException(lostSignal.await())
         } catch (e: Exception) {
             lose(CodexLost.Reason.ProtocolFailure, "Write failed: ${e.message}")
+            throw CodexLostException(lostSignal.await())
+        }
+        if (written == null) {
+            lose(CodexLost.Reason.ProtocolFailure, "Write stalled for ${timeoutMillis}ms")
             throw CodexLostException(lostSignal.await())
         }
     }
@@ -181,6 +180,7 @@ class CodexConnection(
                 if (line.isNotBlank()) dispatch(decodeFrame(line))
             }
         } catch (e: CancellationException) {
+            lose(CodexLost.Reason.Closed, "Cancelled")
             throw e
         } catch (e: CodexProtocolException) {
             lose(CodexLost.Reason.ProtocolFailure, e.message ?: "Protocol failure")
@@ -254,20 +254,18 @@ class CodexConnection(
     }
 
     /** The first caller claims the reason before the channel is closed, so the end of output a close causes is never taken for a loss. */
-    private suspend fun lose(reason: CodexLost.Reason, detail: String) {
-        if (!stateLock.withLock { (!ending).also { ending = true } }) return
-        withContext(NonCancellable) {
-            channel.close()
-            val signal = CodexLost(reason, detail, channel.stderrTail())
-            val (waiting, running) = stateLock.withLock {
-                lostSignal.complete(signal)
-                pending.values.toList().also { pending.clear() } to handlers.values.toList()
-            }
-            val failure = CodexLostException(signal)
-            waiting.forEach { it.completeExceptionally(failure) }
-            running.forEach { it.cancel() }
-            notificationChannel.close()
-            job.complete()
+    private suspend fun lose(reason: CodexLost.Reason, detail: String) = withContext(NonCancellable) {
+        if (!stateLock.withLock { (!ending).also { ending = true } }) return@withContext
+        runCatching { channel.close() }
+        val signal = CodexLost(reason, detail, runCatching { channel.stderrTail() }.getOrDefault(""))
+        val (waiting, running) = stateLock.withLock {
+            lostSignal.complete(signal)
+            pending.values.toList().also { pending.clear() } to handlers.values.toList()
         }
+        val failure = CodexLostException(signal)
+        waiting.forEach { it.completeExceptionally(failure) }
+        running.forEach { it.cancel() }
+        notificationChannel.close()
+        job.complete()
     }
 }

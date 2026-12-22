@@ -5,6 +5,14 @@ import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
 import de.infix.testBalloon.framework.core.testSuite
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.coroutineContext
+import kotlin.test.assertNull
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
@@ -26,6 +34,7 @@ private class PipeChannel(var stderr: String = "") : CodexChannel {
     var failWrites = false
     var firstTailGate: CompletableDeferred<Unit>? = null
     var stuckWrite: CompletableDeferred<Unit>? = null
+    var failCleanup = false
     private var tailCalls = 0
 
     fun emit(line: String) { incoming.trySend(line) }
@@ -48,6 +57,7 @@ private class PipeChannel(var stderr: String = "") : CodexChannel {
 
     override suspend fun stderrTail(): String {
         if (tailCalls++ == 0) firstTailGate?.await()
+        if (failCleanup) throw java.io.IOException("tail unreadable")
         return stderr
     }
 
@@ -55,6 +65,7 @@ private class PipeChannel(var stderr: String = "") : CodexChannel {
         closes++
         incoming.close()
         stuckWrite?.completeExceptionally(java.io.IOException("broken pipe"))
+        if (failCleanup) throw java.io.IOException("kill failed")
     }
 }
 
@@ -256,6 +267,49 @@ val CodexConnectionTest by testSuite(testConfig = TestConfig.testScope(true)) {
         assertEquals(lost, assertIs<CodexLostException>(stalled.await().exceptionOrNull()).lost)
         assertEquals(lost, assertIs<CodexLostException>(queued.await().exceptionOrNull()).lost)
         assertEquals(1, rig.pipe.closes)
+    } }
+
+    test("a caller's own timeout during a slow write passes through and leaves the connection alive") { virtual {
+        val rig = Rig(this, timeoutMillis = 10_000)
+        val stuck = CompletableDeferred<Unit>()
+        rig.pipe.stuckWrite = stuck
+        val bounded = async { withTimeoutOrNull(500) { rig.connection.request("a") } }
+        val strict = async { runCatching { withTimeout(600) { rig.connection.request("b") } } }
+        runCurrent()
+        advanceTimeBy(601)
+        assertNull(bounded.await())
+        assertIs<TimeoutCancellationException>(strict.await().exceptionOrNull())
+        assertTrue(!rig.connection.lost.isCompleted)
+        stuck.complete(Unit)
+        runCurrent()
+        rig.pipe.written.receive()
+        rig.pipe.written.receive()
+        val next = async { rig.connection.request("c") }
+        runCurrent()
+        assertEquals(3L, rig.pipe.nextWritten()["id"].toString().toLong())
+        rig.pipe.emit("""{"id":3,"result":{"ok":true}}""")
+        assertEquals("""{"ok":true}""", next.await().toString())
+    } }
+
+    test("a channel whose close or stderr tail throws still ends the connection") { virtual {
+        val rig = Rig(this)
+        rig.pipe.failCleanup = true
+        rig.connection.close()
+        assertEquals(CodexLost.Reason.Closed, rig.connection.lost.await().reason)
+        assertFailsWith<CodexLostException> { rig.connection.request("late") }
+    } }
+
+    test("cancelling the connection's scope loses it, so pending requests and waiters do not hang") { virtual {
+        val outer = CoroutineScope(coroutineContext + Job())
+        val pipe = PipeChannel()
+        val connection = CodexConnection(pipe, ScriptedHandler(), outer)
+        val request = async { runCatching { connection.request("a") } }
+        runCurrent()
+        outer.cancel()
+        runCurrent()
+        assertEquals(CodexLost.Reason.Closed, connection.lost.await().reason)
+        assertIs<CodexLostException>(request.await().exceptionOrNull())
+        assertEquals(1, pipe.closes)
     } }
 
     test("a file change approval that asks for a root is declined without asking, and one without is the handler's call") { virtual {
