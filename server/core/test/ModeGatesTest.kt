@@ -12,12 +12,7 @@ private val CodexModes = arrayOf("read-only", "workspace-write", "agent", "agent
 
 private fun modes(vararg ids: String) = listOf(HarnessConfigOption("mode", "Mode", HarnessOptionCategory.MODE, ids.map { HarnessOptionValue(it, it) }))
 
-val HarnessPresetsTest by testSuite {
-    test("presets have unique ids and binaries") {
-        assertEquals(HarnessPresetSpecs.size, HarnessPresetSpecs.map { it.id }.toSet().size)
-        assertEquals(HarnessPresetSpecs.size, HarnessPresetSpecs.map { it.binary }.toSet().size)
-    }
-
+val ModeGatesTest by testSuite {
     test("bypass and unproven modes never qualify even under Full") {
         assertFalse(modeAllowed("bypassPermissions", HarnessGates.BuiltIn))
         assertFalse(modeAllowed("agent-full-access", HarnessGates.BuiltIn))
@@ -27,14 +22,5 @@ val HarnessPresetsTest by testSuite {
     test("only modes preserving every gate are offered") {
         assertTrue(modeAllowed("gated", HarnessGates.BuiltIn))
         assertEquals(mapOf("effort" to "high"), clampModes(modes(*ClaudeModes), mapOf("mode" to "acceptEdits", "effort" to "high")) { HarnessGates.Unproven })
-    }
-
-    test("presets are found by binary or npx package") {
-        fun found(vararg command: String) = presetFor(HarnessConnection("x", "X", ExecutionConnection.Acp(command.toList())))?.id
-        assertEquals("codex", found("C:\\npm\\codex-acp.exe"))
-        assertEquals("codex", found("npx", "-y", "@agentclientprotocol/codex-acp@2.11.0"))
-        assertNull(found("claude-agent-acp.cmd"))
-        assertNull(found("/usr/bin/npx", "@agentclientprotocol/claude-agent-acp"))
-        assertNull(found("npx", "-y", "@agentclientprotocol/codex-acpx"))
     }
 }

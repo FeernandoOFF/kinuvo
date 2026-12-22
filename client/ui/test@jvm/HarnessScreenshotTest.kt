@@ -37,14 +37,14 @@ private class HarnessScreenshotTestFixture {
     val server = "Mac mini"
     val capabilities = ServerCapabilities("mac", integrations = mapOf("Harness" to setOf("acp", "claude-code", "codex", "remote"), "Exec" to setOf("host"), "Mcp" to setOf("stdio", "http")))
     val claude = HarnessConnectionStatus(HarnessConnection("claude", "Claude Code", ExecutionConnection.ClaudeCode()), ExecutionReadiness(true, true))
-    val codex = HarnessConnectionStatus(HarnessConnection("codex", "Codex", ExecutionConnection.Acp(listOf("codex-acp", "--profile", "work"))),
+    val codex = HarnessConnectionStatus(HarnessConnection("codex", "Codex", ExecutionConnection.Codex()),
         ExecutionReadiness(true, false, "Not signed in", "needs_sign_in"))
     val gemini = HarnessConnectionStatus(HarnessConnection("gemini", "Gemini CLI", ExecutionConnection.Acp(listOf("gemini", "--experimental-acp"))),
         ExecutionReadiness(true, false, "No such file", "not_found"))
     val studio = HarnessConnectionStatus(HarnessConnection("studio", "Studio", ExecutionConnection.Remote("studio"), "Studio"),
         ExecutionReadiness(true, false, "Remote Server unavailable", "host_offline"))
     val kinuvo = AgentInfo(AgentId("main"), "Kinuvo", "host")
-    val reviewer = AgentInfo(AgentId("reviewer"), "Reviewer", "external", "Coral Bloom", ExecutionKind.Acp, "codex", server, codex.readiness)
+    val reviewer = AgentInfo(AgentId("reviewer"), "Reviewer", "external", "Coral Bloom", ExecutionKind.Codex, "codex", server, codex.readiness)
     val builder = AgentInfo(AgentId("builder"), "Builder", "external", "Sky Peak", ExecutionKind.ClaudeCode, "claude", server, claude.readiness)
     val agents = listOf(kinuvo, builder, reviewer)
     val catalog = ExecutionCatalog(listOf(claude, codex, gemini, studio), listOf(
@@ -80,8 +80,8 @@ val HarnessScreenshotGallery by testSuite(testConfig = TestConfig.testScope(fals
                 render("harness-settings-detail-phone", 390, 844) {
                     theme { SettingsContent(settings(Route.Settings(AgentId("main"), SettingsSection.Harnesses, "codex")), SettingsActions(), sidebar = false) }
                 }
-                val form = AcpForm(name = "Codex", command = "codex-acp", args = listOf("--profile", "work"), environment = listOf("CODEX_HOME" to "/Users/test/.codex-work"))
-                val probed = form.copy(probe = ExecutionProbe(ExecutionReadiness(true, false, "Not signed in", "needs_sign_in"), "Codex", "0.9.2", authenticated = false,
+                val form = AcpForm(name = "Gemini CLI", command = "gemini", args = listOf("--experimental-acp"), environment = listOf("GOOGLE_CLOUD_PROJECT" to "work"))
+                val probed = form.copy(probe = ExecutionProbe(ExecutionReadiness(true, false, "Not signed in", "needs_sign_in"), "Gemini CLI", "0.9.2", authenticated = false,
                     Json.parseToJsonElement("""[{"id":"chatgpt","name":"ChatGPT account"},{"id":"api","name":"API key"}]""")), probed = form.acp)
                 render("harness-settings-acp-form-phone", 390, 844) {
                     theme { SettingsContent(settings(Route.Settings(AgentId("main"), SettingsSection.Harnesses, editing = true), probed), SettingsActions(), sidebar = false) }

@@ -175,15 +175,15 @@ private fun AcpFormPane(form: AcpForm, p: Pane) {
     DetailPane(p.back, if (form.id == null) "Add ACP command" else "Edit ${form.name}", error = p.ui.error,
         trailing = { FormActions("Save", form.saveable(connections) && !form.checking, p.ui.state.saved, onSave = p.actions.onSaveAcp, onCancel = p.cancel, dirty = formChanged(listOf(form.name, form.command, form.args, form.environment), p.ui.state.saved)) }) {
         RowGroup {
-            FieldRow("Name") { Input(draftField(AgentId(key), "name", form.name) { v -> p.actions.onEditAcp { it.copy(name = v) } }, "Codex", capitalize = true) }
+            FieldRow("Name") { Input(draftField(AgentId(key), "name", form.name) { v -> p.actions.onEditAcp { it.copy(name = v) } }, "Gemini CLI", capitalize = true) }
             FieldRow("Command", "A command on $host's PATH, or an absolute path. Kinuvo runs it as is, never through a shell.") {
-                Input(draftField(AgentId(key), "command", form.command) { v -> p.actions.onEditAcp { it.copy(command = v) } }, "codex-acp", capitalize = false)
+                Input(draftField(AgentId(key), "command", form.command) { v -> p.actions.onEditAcp { it.copy(command = v) } }, "gemini", capitalize = false)
             }
             FieldRow("Arguments", "One per row, passed exactly as written.") {
                 TextArea(draftField(AgentId(key), "args", form.args.joinToString("\n")) { v -> p.actions.onEditAcp { it.copy(args = v.split("\n")) } }, "Optional", lines = 2, mono = true)
             }
         }
-        Text("Runs on $host. Use an ACP adapter already installed there, e.g. codex-acp.", Modifier.padding(horizontal = Spacing.space6), style = TextStyles.caption, color = color(mutedColor))
+        Text("Runs on $host. Use an ACP adapter already installed there, e.g. gemini --experimental-acp.", Modifier.padding(horizontal = Spacing.space6), style = TextStyles.caption, color = color(mutedColor))
         RowGroup("Environment") {
             form.environment.forEachIndexed { index, row ->
                 GroupBox {
