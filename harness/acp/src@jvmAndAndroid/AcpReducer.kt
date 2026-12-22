@@ -69,6 +69,7 @@ internal class AcpReducer(private val state: ExecutionState,
         val ours = active && !harnessRunning
         if (ours) active = false
         lane?.abandoned(requested, ours)
+        if (ours && !lost && state.snapshot().phase != ExecutionPhase.Lost) state.update(ExecutionPhase.Idle, "cancelled")
     }
 
     /** A ported prompt's refusal is settled from what the lane has sent: ended if its start escaped, else adopted if the harness started it, else dropped. */
