@@ -292,6 +292,9 @@ val EmbeddedServerHostTest by testSuite(testConfig = TestConfig.testScope(false)
                         assertFalse(offered.offers(Integration.Harness, "claude-code"))
                         val refused = assertFailsWith<Exception> { client.call(ExecutionOperations.SaveConnection, HarnessConnection("claude", "Claude Code", ExecutionConnection.ClaudeCode())) }
                         assertTrue("Claude Code isn't available on this Server" in refused.message.orEmpty(), refused.message)
+                        assertFalse(offered.offers(Integration.Harness, "codex"))
+                        val refusedCodex = assertFailsWith<Exception> { client.call(ExecutionOperations.SaveConnection, HarnessConnection("codex", "Codex", ExecutionConnection.Codex())) }
+                        assertTrue("Codex isn't available on this Server" in refusedCodex.message.orEmpty(), refusedCodex.message)
                         val capabilities = client.call(SessionOperations.Capabilities, CapabilitiesParams(AgentId("default")))
                         assertTrue(capabilities.chat.actionable)
                         assertFalse(capabilities.input("image").actionable)

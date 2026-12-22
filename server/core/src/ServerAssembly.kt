@@ -67,6 +67,7 @@ internal class ServerAssembly(
         override fun locate(binary: String) = executionFactory?.locate(binary)
         override suspend fun install(argv: List<String>, timeoutMillis: Long) = executionFactory?.install(argv, timeoutMillis) ?: HarnessInstallResult(false, "ACP unavailable")
         override suspend fun discover(config: HarnessConnection, cwd: String) = if (config.connection.localExternal) executionFactory?.discover(config, cwd) else null
+        override suspend fun sessionDeleted(sessionId: SessionId) { executionFactory?.sessionDeleted(sessionId) }
         override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding) =
             if (config.connection is ExecutionConnection.Remote) (remoteFactory ?: throw ServerException(ExecutionError.NoRemoteServers)).open(config, registration, binding) else requireNotNull(executionFactory).open(config, registration, binding)
     }

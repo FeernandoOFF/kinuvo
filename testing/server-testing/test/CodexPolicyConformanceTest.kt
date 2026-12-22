@@ -57,7 +57,7 @@ import kotlin.test.assertTrue
 private const val FAKE = "kinuvo.testing.codex.FakeCodexCliKt"
 private const val CALL = "t1"
 /** Codex has no connection kind of its own until it is selectable; the factory under test serves whichever one the Server resolves. */
-private val Connection = HarnessConnection("codex", "Codex", ExecutionConnection.Acp(listOf("codex")))
+private val Connection = HarnessConnection("codex", "Codex", ExecutionConnection.Codex())
 
 /** Read and Other are the disabled categories: the fake attempts a tool of each (images, permission requests) and must find it off in the generated config. */
 private val Probes = mapOf(

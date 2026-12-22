@@ -4,15 +4,61 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
+import java.util.zip.ZipFile
+
+private val HELPER_FLAGS = listOf("-Xshare:auto", "-XX:TieredStopAtLevel=1", "-XX:+UseSerialGC", "-XX:-UsePerfData")
+private val INJECTION_VARIABLES = listOf("JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS", "CLASSPATH")
+private val NESTED_JAR = Regex("^jar:nested:(.+)/!(.+\\.jar)!/?$")
+
+private fun location(type: Class<*>) = runCatching { type.protectionDomain?.codeSource?.location?.toString() }.getOrNull()
 
 /**
- * The helper's argv: this JVM running [CodexHookHelper] on the Server's own classpath, with flags that favour start-up time. That form only works
- * from a development classpath; a packaged Server supplies its own command to the factory (PR 6), and until it does the hook fails closed.
+ * The helper's argv: [java] running [CodexHookHelper] on an explicit, absolute class path and nothing else, with flags that favour start-up time
+ * and the variables that make a JVM load other code cleared. The hook runs in the Agent's working folder, so no path or lookup may depend on it.
+ * From a flat class path (a development run, the desktop app) that is the Server's own class path. From the CLI Server's executable jar, whose
+ * dependencies are nested jars a class path cannot load, the helper's jars (its own and the Kotlin standard library, found at [locations]) are
+ * extracted once into a directory named by their content under [root].
  */
-fun defaultHelperCommand(): List<String> = listOf(
-    File(System.getProperty("java.home"), "bin/java").path, "-Xshare:auto", "-XX:TieredStopAtLevel=1", "-XX:+UseSerialGC",
-    "-cp", System.getProperty("java.class.path"), CodexHookHelper::class.java.name,
-)
+fun defaultHelperCommand(
+    root: File,
+    java: File = File(System.getProperty("java.home"), "bin/java"),
+    classPath: String = System.getProperty("java.class.path"),
+    locations: List<String?> = listOf(CodexHookHelper::class.java, Unit::class.java).map(::location),
+): List<String> {
+    val nested = locations.map { it?.let(NESTED_JAR::matchEntire)?.destructured?.let { (outer, entry) -> outer to entry } }
+    val outer = nested.firstOrNull()?.first
+    val entries =
+        if (outer == null || nested.any { it?.first != outer } || File(classPath).canonicalPath != File(outer).canonicalPath) {
+            classPath.split(File.pathSeparator).filter { it.isNotBlank() }.map { File(it).absolutePath }
+        } else {
+            extractHelperJars(File(outer), nested.map { it!!.second }, root)
+        }
+    val clean = INJECTION_VARIABLES.flatMap { listOf("-u", it) }
+    return listOf("/usr/bin/env") + clean + java.absolutePath + HELPER_FLAGS + listOf("-cp", entries.joinToString(File.pathSeparator), CodexHookHelper::class.java.name)
+}
+
+/** Copies the nested [entries] of [outer] into `root/<hash of their contents>` unless they are already there unchanged, drops older directories, and returns their absolute paths. */
+internal fun extractHelperJars(outer: File, entries: List<String>, root: File): List<String> = ZipFile(outer).use { zip ->
+    val jars = entries.map { entry -> File(entry).name to zip.getInputStream(zip.getEntry(entry) ?: throw IOException("No $entry in ${outer.name}")).use { it.readBytes() } }
+    val digest = MessageDigest.getInstance("SHA-256").apply { jars.forEach { (name, bytes) -> update(name.toByteArray()); update(bytes) } }
+    val directory = File(root.absoluteFile, digest.digest().joinToString("") { "%02x".format(it) }.take(16))
+    Files.createDirectories(directory.toPath())
+    val paths = jars.map { (name, bytes) ->
+        val target = File(directory, name)
+        if (!target.isFile || !target.readBytes().contentEquals(bytes)) {
+            val staged = Files.createTempFile(directory.toPath(), name, ".tmp")
+            Files.write(staged, bytes)
+            Files.move(staged, target.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        }
+        target.path
+    }
+    root.listFiles()?.filter { it != directory }?.forEach { runCatching { deleteWithoutFollowingLinks(it) } }
+    paths
+}
 
 /**
  * The directories whose own Codex config the turn loads: the [cwd] and the git root above it. A directory that is, or contains, one of the

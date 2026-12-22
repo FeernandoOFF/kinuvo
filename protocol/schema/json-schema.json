@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:kinuvo:catalog:6",
-  "title": "Kinuvo catalog 6",
+  "$id": "urn:kinuvo:catalog:7",
+  "title": "Kinuvo catalog 7",
   "operations": {
     "agent.create": {
       "kind": "Command",
@@ -5458,6 +5458,24 @@
         }
       }
     },
+    "codex": {
+      "type": "object",
+      "properties": {
+        "executable": {
+          "type": "string"
+        },
+        "model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
     "compaction": {
       "type": "object",
       "properties": {
@@ -9887,6 +9905,17 @@
           ]
         },
         {
+          "$ref": "#/$defs/codex",
+          "properties": {
+            "type": {
+              "const": "codex"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
           "$ref": "#/$defs/kinuvo.protocol.ExecutionConnection.Remote",
           "properties": {
             "type": {
@@ -9905,7 +9934,8 @@
         "Native",
         "Acp",
         "Remote",
-        "ClaudeCode"
+        "ClaudeCode",
+        "Codex"
       ]
     },
     "kinuvo.protocol.execution.ExecutionMessage": {

@@ -2,7 +2,7 @@
   "openapi": "3.1.1",
   "info": {
     "title": "Kinuvo Server",
-    "version": "6",
+    "version": "7",
     "description": "Generated from the operation catalog. Views and Device calls share GET /events; Session runs use the AG-UI route."
   },
   "jsonSchemaDialect": "https://json-schema.org/draft/2020-12/schema",
@@ -14359,7 +14359,7 @@
             "required": true,
             "schema": {
               "type": "integer",
-              "const": 6
+              "const": 7
             }
           }
         ],
@@ -15656,6 +15656,24 @@
         "type": "object"
       },
       "claude-code": {
+        "type": "object",
+        "properties": {
+          "executable": {
+            "type": "string"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "codex": {
         "type": "object",
         "properties": {
           "executable": {
@@ -20102,6 +20120,17 @@
             ]
           },
           {
+            "$ref": "#/components/schemas/codex",
+            "properties": {
+              "type": {
+                "const": "codex"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          {
             "$ref": "#/components/schemas/kinuvo.protocol.ExecutionConnection.Remote",
             "properties": {
               "type": {
@@ -20120,7 +20149,8 @@
           "Native",
           "Acp",
           "Remote",
-          "ClaudeCode"
+          "ClaudeCode",
+          "Codex"
         ]
       },
       "kinuvo.protocol.execution.ExecutionMessage": {

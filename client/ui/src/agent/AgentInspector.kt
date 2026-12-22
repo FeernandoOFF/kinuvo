@@ -239,8 +239,8 @@ private fun ExternalAgentPage(state: InspectorState, draft: AgentDraft, details:
             host.onSection(agentId, SettingsSection.Harnesses)
         }
         val r = readiness(agent.readiness.state(), harness, machine, agent.name,
-            when (val c = state.connection?.config?.connection) { is ExecutionConnection.Acp -> c.command.firstOrNull(); is ExecutionConnection.ClaudeCode -> c.executable; else -> null },
-            native = agent.executionKind == ExecutionKind.ClaudeCode)
+            when (val c = state.connection?.config?.connection) { is ExecutionConnection.Acp -> c.command.firstOrNull(); is ExecutionConnection.ClaudeCode -> c.executable; is ExecutionConnection.Codex -> c.executable; else -> null },
+            native = agent.executionKind.cli)
         Box(Modifier.padding(horizontal = Spacing.space10, vertical = Spacing.space4)) {
             ReadinessNote(r, state.checking, { a -> if (a == ReadinessAction.CheckAgain) actions.onCheck() else host.onSection(agentId, SettingsSection.Harnesses) })
         }
@@ -258,13 +258,13 @@ private fun ExternalAgentPage(state: InspectorState, draft: AgentDraft, details:
         }
     }
     Group("Approvals") {
-        Text(if (agent.executionKind == ExecutionKind.ClaudeCode) "Kinuvo's Risk tolerance and Trust rules decide each tool call $harness makes, and ask you when they say to; answer from any Device with access. $harness's own permission settings aren't used."
+        Text(if (agent.executionKind.cli) "Kinuvo's Risk tolerance and Trust rules decide each tool call $harness makes, and ask you when they say to; answer from any Device with access. $harness's own permission settings aren't used."
             else if (agent.executionKind == ExecutionKind.Acp) "Kinuvo's tools follow its Risk tolerance and Trust rules. $harness decides when to ask before its own actions, unless a Session's Risk tolerance is Full; answer from any Device with access."
             else "Kinuvo's Risk tolerance and Trust rules don't apply. $harness decides when to ask before acting; answer from any Device with access.",
             Modifier.padding(Spacing.space4), style = TextStyles.secondary)
     }
     Group("Managed by $harness") {
-        Text(if (agent.executionKind == ExecutionKind.ClaudeCode) "$harness also gets its Personality, Soul and Kinuvo's tools. Its own settings, hooks, plugins and Skills aren't used; its sign-in and Memory stay in $harness on $machine."
+        Text(if (agent.executionKind.cli) "$harness also gets its Personality, Soul and Kinuvo's tools. Its own settings, hooks, plugins and Skills aren't used${if (agent.executionKind == ExecutionKind.Codex) " (a project's .codex settings are)" else ""}; its sign-in and Memory stay in $harness on $machine."
             else if (agent.executionKind == ExecutionKind.Acp) "$harness also gets its Personality, Soul and Kinuvo's tools. Memory, Skills and its own tools are set in $harness on $machine."
             else "Instructions, Memory, Skills and tools are set in $harness on $machine.", Modifier.padding(Spacing.space4), style = TextStyles.secondary, color = color(mutedColor))
     }

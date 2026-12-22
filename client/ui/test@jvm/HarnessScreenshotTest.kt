@@ -35,7 +35,7 @@ import java.io.File
 private class HarnessScreenshotTestFixture {
     val out = File("build/screens").apply { mkdirs() }
     val server = "Mac mini"
-    val capabilities = ServerCapabilities("mac", integrations = mapOf("Harness" to setOf("acp", "claude-code", "remote"), "Exec" to setOf("host"), "Mcp" to setOf("stdio", "http")))
+    val capabilities = ServerCapabilities("mac", integrations = mapOf("Harness" to setOf("acp", "claude-code", "codex", "remote"), "Exec" to setOf("host"), "Mcp" to setOf("stdio", "http")))
     val claude = HarnessConnectionStatus(HarnessConnection("claude", "Claude Code", ExecutionConnection.ClaudeCode()), ExecutionReadiness(true, true))
     val codex = HarnessConnectionStatus(HarnessConnection("codex", "Codex", ExecutionConnection.Acp(listOf("codex-acp", "--profile", "work"))),
         ExecutionReadiness(true, false, "Not signed in", "needs_sign_in"))

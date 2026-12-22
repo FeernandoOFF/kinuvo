@@ -13,12 +13,20 @@ val AgentInfo.external get() = executionKind != ExecutionKind.Native
 fun sessionBrowserAvailable(agent: AgentInfo?, server: ServerCapabilities?) =
     agent != null && agent.executionKind != ExecutionKind.Remote && server.supports(ServerFeature.Browser)
 
-/** Harnesses that run on the Server's own machine, in each Agent's working folder: an ACP command or the Claude Code CLI. */
-val ExecutionKind.local get() = this == ExecutionKind.Acp || this == ExecutionKind.ClaudeCode
+/** Harnesses Kinuvo drives natively through their CLI, each tool call decided by its Policy. */
+val ExecutionKind.cli get() = this == ExecutionKind.ClaudeCode || this == ExecutionKind.Codex
+
+/** Harnesses that run on the Server's own machine, in each Agent's working folder: an ACP command or a native CLI. */
+val ExecutionKind.local get() = this == ExecutionKind.Acp || cli
+
+/** The CLI harness's name and command; the same for any other kind. */
+val ExecutionKind.cliName get() = if (this == ExecutionKind.Codex) "Codex" else "Claude Code"
+val ExecutionKind.cliCommand get() = if (this == ExecutionKind.Codex) "codex" else "claude"
 
 val HarnessConnectionStatus.kind get() = when (config.connection) {
     is ExecutionConnection.Acp -> ExecutionKind.Acp
     is ExecutionConnection.ClaudeCode -> ExecutionKind.ClaudeCode
+    is ExecutionConnection.Codex -> ExecutionKind.Codex
     is ExecutionConnection.Remote -> ExecutionKind.Remote
     ExecutionConnection.BuiltIn -> ExecutionKind.Native
 }
@@ -33,7 +41,7 @@ val ServerCapabilities?.runsHarnesses get() = this?.integrations?.get(Integratio
 /** The name of the harness that runs [agent]: Kinuvo, its ACP command's name, or the remote Server. */
 fun harnessName(agent: AgentInfo, connections: List<HarnessConnectionStatus>?): String = when (agent.executionKind) {
     ExecutionKind.Native -> "Kinuvo"
-    else -> connections?.firstOrNull { it.config.id == agent.connectionId }?.config?.name ?: when (agent.executionKind) { ExecutionKind.Acp -> "ACP agent"; ExecutionKind.ClaudeCode -> "Claude Code"; else -> "Kinuvo" }
+    else -> connections?.firstOrNull { it.config.id == agent.connectionId }?.config?.name ?: when (agent.executionKind) { ExecutionKind.Acp -> "ACP agent"; ExecutionKind.ClaudeCode, ExecutionKind.Codex -> agent.executionKind.cliName; else -> "Kinuvo" }
 }
 
 /**
@@ -46,7 +54,7 @@ fun runsOn(agent: AgentInfo, connections: List<HarnessConnectionStatus>?, server
 /** The rail's second line for an external Agent, e.g. "Claude Code · Mac mini"; none for Kinuvo's own. */
 fun railSubtitle(agent: AgentInfo, connections: List<HarnessConnectionStatus>?, server: String): String? = when (agent.executionKind) {
     ExecutionKind.Native -> null
-    ExecutionKind.Acp, ExecutionKind.ClaudeCode -> "${harnessName(agent, connections)} · ${agent.host ?: server}"
+    ExecutionKind.Acp, ExecutionKind.ClaudeCode, ExecutionKind.Codex -> "${harnessName(agent, connections)} · ${agent.host ?: server}"
     ExecutionKind.Remote -> agent.host ?: server
 }
 
@@ -97,8 +105,8 @@ fun readiness(state: CapabilityState, harness: String, host: String, agent: Stri
 }
 
 fun readiness(status: HarnessConnectionStatus, host: String) = readiness(status.readiness.state(), status.config.name, status.config.host ?: host,
-    command = when (val c = status.config.connection) { is ExecutionConnection.Acp -> c.command.firstOrNull(); is ExecutionConnection.ClaudeCode -> c.executable; else -> null },
-    native = status.config.connection is ExecutionConnection.ClaudeCode)
+    command = when (val c = status.config.connection) { is ExecutionConnection.Acp -> c.command.firstOrNull(); is ExecutionConnection.ClaudeCode -> c.executable; is ExecutionConnection.Codex -> c.executable; else -> null },
+    native = status.kind.cli)
 
 /** Probes that leave nothing to run: a missing command, an ACP version Kinuvo can't use, or a Server that can't run commands. */
 private val Unusable = setOf("not_found", "incompatible", "unsupported")
@@ -163,20 +171,21 @@ data class AcpForm(
 }
 
 /**
- * The native Claude Code connection being added or edited: [executable] is the `claude` command on the Server's PATH or an absolute path,
- * [model] an optional model name. Kinuvo's own Policy decides each tool call. [probe] is the last check, of [probed].
+ * The native CLI connection (Claude Code or Codex, per [kind]) being added or edited: [executable] is its command on the Server's PATH or an
+ * absolute path, [model] an optional model name. Kinuvo's own Policy decides each tool call. [probe] is the last check, of [probed].
  */
-data class ClaudeCodeForm(
+data class NativeForm(
+    val kind: ExecutionKind = ExecutionKind.ClaudeCode,
     val id: String? = null,
-    val name: String = "Claude Code",
-    val executable: String = "claude",
+    val name: String = kind.cliName,
+    val executable: String = kind.cliCommand,
     val model: String = "",
     val probe: ExecutionProbe? = null,
-    val probed: ExecutionConnection.ClaudeCode? = null,
+    val probed: ExecutionConnection? = null,
     val checking: Boolean = false,
 ) {
-    val claude get() = ExecutionConnection.ClaudeCode(executable.trim(), model.trim().ifEmpty { null })
-    val checked get() = probe != null && probed == claude
+    val typed: ExecutionConnection get() = executable.trim().let { command -> model.trim().ifEmpty { null }.let { if (kind == ExecutionKind.Codex) ExecutionConnection.Codex(command, it) else ExecutionConnection.ClaudeCode(command, it) } }
+    val checked get() = probe != null && probed == typed
 
     fun problems(connections: List<HarnessConnectionStatus>): List<String> = buildList {
         val trimmed = name.trim()
@@ -185,7 +194,7 @@ data class ClaudeCodeForm(
         else if (connections.any { it.config.id != id && it.config.name.trim().equals(trimmed, ignoreCase = true) }) add("Another harness is called $trimmed")
         val cmd = executable.trim()
         if (cmd.isEmpty()) add("Command is required")
-        else if (cmd.startsWith("-") || cmd.any(Char::isWhitespace) && !isAbsolute(cmd)) add("Use the claude command on the Server's PATH or an absolute path")
+        else if (cmd.startsWith("-") || cmd.any(Char::isWhitespace) && !isAbsolute(cmd)) add("Use the ${kind.cliCommand} command on the Server's PATH or an absolute path")
         else if ('/' in cmd && !isAbsolute(cmd)) add("Use a command on the Server's PATH or an absolute path")
         if (model.isNotBlank() && model.trim().startsWith("-")) add("Model can't start with -")
     }
@@ -193,14 +202,14 @@ data class ClaudeCodeForm(
     fun saveable(connections: List<HarnessConnectionStatus>) = problems(connections).isEmpty() && checked && probe?.readiness?.reasonCode !in Unusable
 
     fun connection(connections: List<HarnessConnectionStatus>) = HarnessConnection(
-        id ?: uniqueId(name, connections.map { it.config.id }, "harness"), name.trim(), claude,
+        id ?: uniqueId(name, connections.map { it.config.id }, "harness"), name.trim(), typed,
         connections.firstOrNull { it.config.id == id }?.config?.host,
     )
 
     companion object {
-        fun of(status: HarnessConnectionStatus): ClaudeCodeForm {
-            val claude = status.config.connection as? ExecutionConnection.ClaudeCode
-            return ClaudeCodeForm(status.config.id, status.config.name, claude?.executable ?: "claude", claude?.model.orEmpty())
+        fun of(status: HarnessConnectionStatus): NativeForm {
+            val (executable, model) = when (val c = status.config.connection) { is ExecutionConnection.Codex -> c.executable to c.model; is ExecutionConnection.ClaudeCode -> c.executable to c.model; else -> null to null }
+            return NativeForm(status.kind, status.config.id, status.config.name, executable ?: status.kind.cliCommand, model.orEmpty())
         }
     }
 }

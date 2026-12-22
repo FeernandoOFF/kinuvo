@@ -433,6 +433,9 @@ class ExecutionBindings(
             discard(id)
             runs.join(id)
             recovery.delete(agentId, id)
+            try { factory?.sessionDeleted(id) }
+            catch (e: CancellationException) { throw e }
+            catch (e: Exception) { logger.warn(e) { "Could not drop the harness's data for deleted Session ${id.value}" } }
             lock.withLock { records.remove(id); trackBound(); handoffSent.remove(id); admissions.remove(id) }
         }
     }

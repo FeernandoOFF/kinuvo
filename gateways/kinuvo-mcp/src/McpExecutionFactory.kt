@@ -61,6 +61,7 @@ class McpExecutionFactory(
     override fun locate(binary: String) = delegate.locate(binary)
     override suspend fun install(argv: List<String>, timeoutMillis: Long) = delegate.install(argv, timeoutMillis)
     override suspend fun discover(config: HarnessConnection, cwd: String) = delegate.discover(config, cwd)
+    override suspend fun sessionDeleted(sessionId: SessionId) = delegate.sessionDeleted(sessionId)
 
     override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession =
         decorated(registration, binding.state, binding.scope) { delegate.open(config, registration, binding) }

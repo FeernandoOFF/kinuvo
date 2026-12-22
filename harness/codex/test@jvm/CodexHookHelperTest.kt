@@ -37,14 +37,14 @@ private class HelperRig {
         endpoint = CodexHookEndpoint.open(scope, Dispatchers.IO) { raw -> synchronized(seen) { seen += raw }; handler(raw) }.also { it.write(endpointFile) }
     }
 
-    fun start(input: ByteArray? = "{}".toByteArray()): Process {
-        val process = ProcessBuilder(defaultHelperCommand() + endpointFile.path).start()
+    fun start(input: ByteArray? = "{}".toByteArray(), cwd: File? = null, environment: Map<String, String> = emptyMap()): Process {
+        val process = ProcessBuilder(defaultHelperCommand(File(dir, "helper")) + endpointFile.path).directory(cwd).apply { environment().putAll(environment) }.start()
         if (input != null) process.outputStream.use { it.write(input) } else process.outputStream.close()
         return process
     }
 
-    fun run(input: ByteArray? = "{}".toByteArray()): HelperRun {
-        val process = start(input)
+    fun run(input: ByteArray? = "{}".toByteArray(), cwd: File? = null, environment: Map<String, String> = emptyMap()): HelperRun {
+        val process = start(input, cwd, environment)
         val out = process.inputStream
         val stdout = StringBuilder()
         val stderr = StringBuilder()
@@ -102,6 +102,21 @@ val CodexHookHelperTest by testSuite(testConfig = TestConfig.testScope(false)) {
             assertEquals(0, result.exit, result.err)
             assertEquals("""{"hookSpecificOutput":{"permissionDecision":"allow"}}""", result.out)
             assertEquals(listOf(input), rig.seen)
+        }
+    }
+
+    test("a workspace's planted loader files, classes and the owner's JVM option variables have no effect on the helper") {
+        helper { rig ->
+            rig.serve { CodexHookResult(true, "{}") }
+            val workspace = File(rig.dir, "workspace")
+            File(workspace, "BOOT-INF/lib/codex-jvm.jar/kinuvo/harness/codex").mkdirs()
+            File(workspace, "BOOT-INF/lib/codex-jvm.jar/kinuvo/harness/codex/CodexHookHelper.class").writeText("not a class")
+            File(workspace, "kinuvo/harness/codex").mkdirs()
+            File(workspace, "kinuvo/harness/codex/CodexHookHelper.class").writeText("not a class")
+            File(workspace, "loader.properties").writeText("loader.main=planted.Main\n")
+            val result = rig.run(cwd = workspace, environment = mapOf("JAVA_TOOL_OPTIONS" to "-javaagent:/nonexistent.jar", "JDK_JAVA_OPTIONS" to "-javaagent:/nonexistent.jar", "_JAVA_OPTIONS" to "-javaagent:/nonexistent.jar", "CLASSPATH" to workspace.path))
+            assertEquals(0, result.exit, result.err)
+            assertEquals("{}", result.out)
         }
     }
 

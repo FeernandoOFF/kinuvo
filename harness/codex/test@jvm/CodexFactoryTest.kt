@@ -11,6 +11,7 @@ import kinuvo.harness.HarnessToolCategory
 import kinuvo.protocol.execution.ExecutionConnection
 import kinuvo.protocol.execution.ExecutionProbe
 import kinuvo.protocol.execution.HarnessConnection
+import kinuvo.protocol.session.SessionId
 import kinuvo.testing.RealTime
 import kotlinx.coroutines.Dispatchers
 import java.io.File
@@ -21,7 +22,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-private val Connection = HarnessConnection("c", "Codex", ExecutionConnection.BuiltIn)
+private val Connection = HarnessConnection("c", "Codex", ExecutionConnection.Codex())
 
 private class ProbeRig(
     private val version: String = "codex-cli 0.178.0",
@@ -32,10 +33,11 @@ private class ProbeRig(
     private val versionExit: Int = 0,
     probeTimeoutMillis: Long = 20_000,
     windows: Boolean = false,
+    javaExecutable: File = File(System.getProperty("java.home"), "bin/java"),
 ) {
     val dir: File = Files.createTempDirectory("codex-probe").toFile()
     val temporary = File(dir, "tmp").apply { mkdirs() }
-    private val owner = File(dir, "owner").apply { mkdirs() }.also { if (signedInOnDisk) File(it, "auth.json").writeText("{}") }
+    val owner = File(dir, "owner").apply { mkdirs() }.also { if (signedInOnDisk) File(it, "auth.json").writeText("{}") }
     val commands = mutableListOf<List<String>>()
     val environments = mutableListOf<Map<String, String>>()
 
@@ -51,9 +53,10 @@ private class ProbeRig(
             )
         }
     }
+    val homes = File(dir, "homes")
     val factory = CodexExecutionFactory(
-        Dispatchers.IO, HarnessPolicy.Ask, File(dir, "homes"), CodexSettings(ownerHome = { owner }), launcher,
-        probeTimeoutMillis = probeTimeoutMillis, requestTimeoutMillis = 5_000, temporaryDirectory = { temporary }, windows = windows,
+        Dispatchers.IO, HarnessPolicy.Ask, homes, CodexSettings(ownerHome = { owner }), launcher,
+        probeTimeoutMillis = probeTimeoutMillis, requestTimeoutMillis = 5_000, temporaryDirectory = { temporary }, windows = windows, javaExecutable = javaExecutable,
     )
 
     suspend fun probe(connection: HarnessConnection = Connection): ExecutionProbe = try { factory.probe(connection) } finally { }
@@ -144,9 +147,51 @@ val CodexFactoryTest by testSuite(testConfig = TestConfig.testScope(false)) {
         }
     }
 
-    test("a connection on another host is unsupported and discovery offers nothing") {
+    test("without a Java launcher to run its hook helper, Codex is unavailable, since every tool call would be blocked") {
+        val rig = ProbeRig(javaExecutable = File("/nonexistent/runtime/bin/java"))
+        probing(rig) { probe ->
+            assertFalse(probe.readiness.online)
+            assertEquals("unavailable", probe.readiness.reasonCode)
+            assertEquals("This Kinuvo install has no Java launcher for Codex's hook helper", probe.readiness.reason)
+            assertTrue(rig.commands.isEmpty())
+        }
+    }
+
+    test("a Java launcher that runs but is not a working hook helper leaves Codex unavailable") {
+        val rig = ProbeRig(javaExecutable = File("/usr/bin/true"))
+        probing(rig) { probe ->
+            assertFalse(probe.readiness.online)
+            assertEquals("Kinuvo could not prepare Codex's hook helper", probe.readiness.reason)
+            assertTrue(rig.commands.isEmpty())
+        }
+    }
+
+    test("deleting a Session removes its Codex home and its login link, and leaves the owner's login and other homes alone") {
         val rig = ProbeRig()
         try {
+            val ownerAuth = File(rig.owner, "auth.json")
+            val deleted = File(rig.homes, "s")
+            val kept = File(rig.homes, "other")
+            for (home in listOf(deleted, kept)) {
+                prepareCodexHome(home, ownerAuth)
+                File(home, "sessions/rollout.jsonl").apply { parentFile.mkdirs() }.writeText("transcript")
+            }
+            rig.factory.sessionDeleted(SessionId("s"))
+            assertFalse(deleted.exists())
+            assertEquals("{}", ownerAuth.readText())
+            assertTrue(File(kept, "sessions/rollout.jsonl").isFile)
+            rig.factory.sessionDeleted(SessionId("s"))
+        } finally {
+            rig.cleanup()
+        }
+    }
+
+    test("a connection on another host or of another type is unsupported and discovery offers nothing") {
+        val rig = ProbeRig()
+        try {
+            val other = Connection.copy(connection = ExecutionConnection.Acp(listOf("codex")))
+            assertEquals("unsupported", rig.factory.probe(other).readiness.reasonCode)
+            assertNull(rig.factory.discover(other, "/work"))
             val remote = rig.factory.probe(Connection.copy(host = "other"))
             assertEquals("unsupported", remote.readiness.reasonCode)
             assertEquals(emptyList(), rig.factory.discover(Connection, "/work"))

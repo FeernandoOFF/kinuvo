@@ -53,7 +53,7 @@ val ExternalServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
             }
         }
 
-        test("a JVM Server advertises Claude Code and accepts its connection") {
+        test("a JVM Server advertises Claude Code and Codex and accepts their connections") {
             with(it) {
                 val dir = temporaryDirectories.create("kinuvo-claude-code-advertised").toFile()
                 val server = JvmServerHost(JvmAgentRuntime(home = Path(dir.path)))
@@ -65,9 +65,11 @@ val ExternalServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     connected.connect()
                     val offered = connected.lastConnect?.capabilities
                     assertTrue(offered.offers(Integration.Harness, "claude-code"))
+                    assertTrue(offered.offers(Integration.Harness, "codex"))
                     assertTrue(offered.offers(Integration.Harness, "acp"))
                     connected.call(ExecutionOperations.SaveConnection, HarnessConnection("claude", "Claude Code", ExecutionConnection.ClaudeCode()))
-                    assertEquals(listOf("claude"), connected.call(ExecutionOperations.Catalog, Unit).connections.map { it.config.id })
+                    connected.call(ExecutionOperations.SaveConnection, HarnessConnection("codex", "Codex", ExecutionConnection.Codex()))
+                    assertEquals(listOf("claude", "codex"), connected.call(ExecutionOperations.Catalog, Unit).connections.map { it.config.id })
                 } finally { client?.close(); server.stop() }
             }
         }
