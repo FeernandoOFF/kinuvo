@@ -68,6 +68,7 @@ private class SessionRig(
     val dir: File = Files.createTempDirectory("codex-session").toFile()
     val journal = File(dir, "journal").apply { if (seed.isNotEmpty()) writeText(seed.joinToString("\n", postfix = "\n")) }
     val homes = File(dir, "homes")
+    val workspace = File(dir, "work").apply { mkdirs() }
     val owner = File(dir, "owner").apply { mkdirs() }.also { File(it, "auth.json").writeText("{}") }
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val calls = mutableListOf<HarnessToolCall>()
@@ -132,7 +133,7 @@ private class SessionRig(
 
     suspend fun open(): ExecutionSession = factory.open(
         HarnessConnection("c", "Codex", ExecutionConnection.BuiltIn),
-        AgentRegistration(AgentId("a"), "Agent", "c", cwd = dir.absolutePath),
+        AgentRegistration(AgentId("a"), "Agent", "c", cwd = workspace.absolutePath),
         binding,
     )
 
@@ -281,7 +282,7 @@ val CodexSessionTest by testSuite(testConfig = TestConfig.testScope(false)) {
     }
 
     test("a patch is decided once for all its paths, and an allowed one is accepted once") {
-        val patch = "*** Begin Patch\n*** Add File: a.txt\n+x\n*** Update File: b.txt\n*** Move to: c.txt\n*** Delete File: d.txt\n*** End Patch"
+        val patch = "*** Begin Patch\n*** Add File: a.txt\n+x\n*** Update File: b.txt\n*** Move to: c.txt\n@@\n-x\n+y\n*** Delete File: d.txt\n*** End Patch"
         withSession(SessionRig(env = mapOf("FAKE_PATCH" to patch))) { rig, session ->
             rig.send(session, "patch", "r1")
             rig.ended()
@@ -427,7 +428,7 @@ val CodexSessionTest by testSuite(testConfig = TestConfig.testScope(false)) {
             rig.ended()
             assertEquals(RunEndOutcome.Completed, rig.terminals().single().outcome)
             val config = rig.home.resolve("config.toml").readText()
-            assertTrue("[projects.${JsonPrimitive(File(rig.dir.path).canonicalPath)}]\ntrust_level = \"trusted\"" in config, config)
+            assertTrue("[projects.${JsonPrimitive(rig.workspace.canonicalPath)}]\ntrust_level = \"trusted\"" in config, config)
         }
         val bypass = listOf("""{"shell_environment_policy":{"set":{"BASH_ENV":"/tmp/x"}}}""" to "environment", """{"mcp_servers":{"x":{"command":"y"}}}""" to "MCP server")
         for ((text, reason) in bypass) withSession(SessionRig(env = mapOf("FAKE_WORKSPACE_CONFIG" to text))) { rig, session ->
@@ -527,7 +528,7 @@ val CodexSessionTest by testSuite(testConfig = TestConfig.testScope(false)) {
     }
 
     test("an ambiguous turn/start is never resent: the connection is lost and the Session refuses more work") {
-        withSession(SessionRig(requestTimeoutMillis = 500)) { rig, session ->
+        withSession(SessionRig(requestTimeoutMillis = 3_000, preflightTimeoutMillis = 60_000)) { rig, session ->
             val failure = assertFailsWith<IllegalStateException> { rig.send(session, "silent", "r1") }
             assertTrue(failure !is ExecutionRejected)
             rig.until { it.any { event -> event is HarnessEvent.Lost } }

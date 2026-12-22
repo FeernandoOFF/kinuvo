@@ -45,42 +45,160 @@ internal fun webSearchCall() = HarnessToolCall(
     "Web search", native = HarnessNativeToolCall(nativeIdentity(WEB_SEARCH_TOOL), HarnessToolCategory.Network),
 )
 
-private val PatchHeaders = listOf("*** Add File: ", "*** Delete File: ", "*** Update File: ")
-private const val MOVE = "*** Move to: "
+private const val BEGIN_PATCH = "*** Begin Patch"
+private const val END_PATCH = "*** End Patch"
+private const val ADD_FILE = "*** Add File: "
+private const val DELETE_FILE = "*** Delete File: "
+private const val UPDATE_FILE = "*** Update File: "
+private const val MOVE_TO = "*** Move to: "
+private const val END_OF_FILE = "*** End of File"
+private const val ENVIRONMENT_ID = "*** Environment ID:"
+private const val CONTEXT = "@@ "
+private const val EMPTY_CONTEXT = "@@"
+
+/** Rust's `char::is_whitespace`, which Codex's parser trims with; Kotlin's own `trim` differs (it keeps U+0085, for one). */
+private fun Char.isRustWhitespace() = this in '\u0009'..'\u000D' || this == ' ' || this == '\u0085' || this == '\u00A0' || this == '\u1680' ||
+    this in '\u2000'..'\u200A' || this == '\u2028' || this == '\u2029' || this == '\u202F' || this == '\u205F' || this == '\u3000'
+
+private fun String.rustTrim() = trim { it.isRustWhitespace() }
+
+private fun String.rustTrimEnd() = trimEnd { it.isRustWhitespace() }
+
+private fun String.withoutCarriageReturn() = removeSuffix("\r")
+
+private class PatchRefused : Exception()
 
 /**
- * Every path a patch adds, deletes, updates or moves to, in order. Headers are read as Codex reads them, ignoring leading whitespace, and any
- * line that starts with `***` and is not a known header in a valid place refuses the whole patch, as does a missing begin or end marker, no
- * file, a blank, padded or control-character path, a path named twice, an oversized patch or too many files.
+ * A port of the grammar of Codex 0.178's `apply_patch` parser (`parser.rs` and `streaming_parser.rs`, lenient mode), keeping only the paths: the
+ * same lines are headers, the same lines belong to a hunk's body, and anything Codex would reject is refused here too, so every file Codex
+ * could touch is a path we return. Added to that, a patch with a control character other than tab, CR or LF, an oversized one, one without a
+ * file, with a blank or space-led path, or touching too many files is refused. A path may repeat (separate hunks); it is listed once.
  */
 internal fun patchPaths(patch: String): List<String> {
     if (patch.length > MAX_PATCH_CHARS) throw CodexToolRefused("The patch is too large")
-    val lines = patch.trim().split('\n').map { it.trim() }
-    if (lines.firstOrNull() != "*** Begin Patch" || lines.last() != "*** End Patch") throw CodexToolRefused("The patch is malformed")
-    val paths = mutableListOf<String>()
-    var movable = false
-    for (line in lines.subList(1, lines.size - 1)) {
-        if (!line.startsWith("***")) {
-            movable = false
-            continue
-        }
-        val header = PatchHeaders.firstOrNull { line.startsWith(it) }
-        when {
-            header != null -> { paths += path(line.removePrefix(header)); movable = header == PatchHeaders[2] }
-            line.startsWith(MOVE) && movable -> { paths += path(line.removePrefix(MOVE)); movable = false }
-            line == "*** End of File" -> Unit
-            else -> throw CodexToolRefused("The patch is malformed")
-        }
-    }
+    if (patch.any { it.isISOControl() && it != '\t' && it != '\r' && it != '\n' }) throw CodexToolRefused("The patch contains control characters")
+    val paths = try { PatchParser().parse(patch) } catch (e: PatchRefused) { throw CodexToolRefused("The patch is malformed") }
     if (paths.isEmpty()) throw CodexToolRefused("The patch touches no file")
-    if (paths.size > MAX_PATCH_PATHS) throw CodexToolRefused("The patch touches too many files")
-    if (paths.toSet().size != paths.size) throw CodexToolRefused("The patch names a path twice")
-    return paths
+    val distinct = paths.distinct()
+    if (distinct.size > MAX_PATCH_PATHS) throw CodexToolRefused("The patch touches too many files")
+    if (distinct.any { it.isBlank() || it.first().isRustWhitespace() }) throw CodexToolRefused("The patch names an invalid path")
+    return distinct
 }
 
-private fun path(value: String): String {
-    if (value.isBlank() || value != value.trim() || value.any { it.isISOControl() }) throw CodexToolRefused("The patch names an invalid path")
-    return value
+private class PatchParser {
+    private enum class Mode { NotStarted, Started, Add, Delete, Update, Ended }
+
+    private class Chunk(var lines: Int = 0, var endOfFile: Boolean = false)
+
+    private class Hunk(val chunks: MutableList<Chunk> = mutableListOf(), var moved: Boolean = false)
+
+    private var mode = Mode.NotStarted
+    private var hunk: Hunk? = null
+    private var environment = false
+    private val paths = mutableListOf<String>()
+
+    fun parse(patch: String): List<String> {
+        val trimmed = patch.rustTrim()
+        if (trimmed.isEmpty()) throw PatchRefused()
+        val lines = boundaries(trimmed.split('\n').map { it.withoutCarriageReturn() }).map { it.withoutCarriageReturn() }
+        lines.dropLast(1).forEach(::process)
+        val last = lines.last()
+        if (last.rustTrim() == END_PATCH) {
+            ensureUpdateIsNotEmpty()
+            mode = Mode.Ended
+        } else {
+            process(last)
+        }
+        if (mode != Mode.Ended) throw PatchRefused()
+        return paths
+    }
+
+    private fun boundaries(lines: List<String>): List<String> {
+        if (strictBoundaries(lines)) return lines
+        val first = lines.first()
+        if ((first == "<<EOF" || first == "<<'EOF'" || first == "<<\"EOF\"") && lines.last().endsWith("EOF") && lines.size >= 4) {
+            val inner = lines.subList(1, lines.size - 1)
+            if (strictBoundaries(inner)) return inner
+        }
+        throw PatchRefused()
+    }
+
+    private fun strictBoundaries(lines: List<String>) = lines.isNotEmpty() && lines.first().rustTrim() == BEGIN_PATCH && lines.last().rustTrim() == END_PATCH
+
+    private fun ensureUpdateIsNotEmpty() {
+        val update = hunk ?: return
+        if (update.chunks.isEmpty() && mode == Mode.Update) throw PatchRefused()
+        if (update.chunks.lastOrNull()?.lines == 0) throw PatchRefused()
+    }
+
+    private fun headers(text: String): Boolean {
+        if (mode == Mode.Started && text.startsWith(ENVIRONMENT_ID)) {
+            if (environment || text.removePrefix(ENVIRONMENT_ID).rustTrim().isEmpty()) throw PatchRefused()
+            environment = true
+            return true
+        }
+        if (text == END_PATCH) {
+            ensureUpdateIsNotEmpty()
+            mode = Mode.Ended
+            return true
+        }
+        val (next, prefix) = when {
+            text.startsWith(ADD_FILE) -> Mode.Add to ADD_FILE
+            text.startsWith(DELETE_FILE) -> Mode.Delete to DELETE_FILE
+            text.startsWith(UPDATE_FILE) -> Mode.Update to UPDATE_FILE
+            else -> return false
+        }
+        ensureUpdateIsNotEmpty()
+        paths += text.removePrefix(prefix)
+        hunk = if (next == Mode.Update) Hunk() else null
+        mode = next
+        return true
+    }
+
+    private fun process(line: String) {
+        val trimmed = line.rustTrim()
+        when (mode) {
+            Mode.NotStarted -> if (trimmed == BEGIN_PATCH) mode = Mode.Started else throw PatchRefused()
+            Mode.Started, Mode.Delete -> if (!headers(trimmed)) throw PatchRefused()
+            Mode.Add -> if (!headers(trimmed) && !line.startsWith("+")) throw PatchRefused()
+            Mode.Update -> update(line)
+            Mode.Ended -> if (trimmed.isNotEmpty()) throw PatchRefused()
+        }
+    }
+
+    private fun update(line: String) {
+        val text = line.rustTrimEnd()
+        if (headers(text)) return
+        val hunk = hunk ?: throw PatchRefused()
+        val chunks = hunk.chunks
+        val isContext = text == EMPTY_CONTEXT || text.startsWith(CONTEXT)
+        if (chunks.lastOrNull()?.endOfFile == true) {
+            if (text.isEmpty()) return
+            if (!isContext) throw PatchRefused()
+        }
+        if (chunks.isEmpty() && !hunk.moved && text.startsWith(MOVE_TO)) {
+            hunk.moved = true
+            paths += text.removePrefix(MOVE_TO)
+            return
+        }
+        val lastEmpty = chunks.lastOrNull()?.lines == 0
+        if (isContext) {
+            if (lastEmpty) throw PatchRefused()
+            chunks += Chunk()
+            return
+        }
+        if (text == END_OF_FILE) {
+            if (lastEmpty) throw PatchRefused()
+            chunks.lastOrNull()?.endOfFile = true
+            return
+        }
+        if (line.isEmpty() || line.startsWith(" ") || line.startsWith("+") || line.startsWith("-")) {
+            if (chunks.isEmpty()) chunks += Chunk()
+            chunks.last().lines++
+            return
+        }
+        throw PatchRefused()
+    }
 }
 
 private fun JsonObject.text(key: String): String {

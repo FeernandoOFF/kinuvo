@@ -84,11 +84,15 @@ private val HookEvents = setOf("preToolUse", "permissionRequest")
 /**
  * Why this turn's Codex must be refused, or null. Only what would let a tool run outside the Policy, or loosen it, counts: other hooks,
  * a disabled or modified Kinuvo hook, extra MCP servers, plugins, Apps, a re-enabled disabled tool, and notify, API or auth helpers.
- * Instructions, the model and other keys are left alone.
+ * Instructions, the model and other keys are left alone. The settings are read from the layers Codex merged (user, project, managed), never from the
+ * effective config, which Codex fills with defaults; only the effective web search mode is compared.
  */
 internal fun settingsRefusal(config: ConfigReadResponse, requirements: ConfigRequirementsResponse, expectation: CodexExpectation): String? {
-    val layers = listOf(config.config) + config.layers.orEmpty().mapNotNull { (it as? JsonObject)?.get("config") as? JsonObject }
-    for (layer in layers) layerRefusal(layer, expectation)?.let { return it }
+    val reported = config.layers ?: return "Codex did not report its settings layers"
+    for (entry in reported) {
+        val layer = (entry as? JsonObject)?.get("config") as? JsonObject ?: return "Codex reported a settings layer that cannot be read"
+        layerRefusal(layer, expectation)?.let { return it }
+    }
     val effective = config.config
     if (expectation.profile.webSearch.not() && effective.text("web_search").let { it != null && it != "disabled" }) return "Codex enables web search where Kinuvo's Policy does not allow it"
     requirements.requirements?.let { required ->
@@ -104,17 +108,17 @@ private val ProviderKeys = listOf("auth", "command", "base_url", "http_headers",
 
 private fun layerRefusal(layer: JsonObject, expectation: CodexExpectation): String? {
     (layer["mcp_servers"] as? JsonObject)?.keys?.firstOrNull { it !in expectation.allowedMcp }?.let { return "Codex settings add the MCP server '${it.take(40)}'" }
-    if (layer["plugins"].present() || layer["marketplaces"].present()) return "Codex settings add plugins"
+    if (layer["plugins"].hasKeys() || layer["marketplaces"].hasKeys()) return "Codex settings add plugins"
     if (layer["apps"].present()) return "Codex settings add Apps"
     if (layer["notify"].present()) return "Codex settings add a notify helper"
     if (layer["profile"].present() || layer["profiles"].present()) return "Codex settings select a profile"
     if (layer["shell_environment_policy"].present()) return "Codex settings change the environment of commands"
     if (layer["otel"].present()) return "Codex settings add telemetry exporters"
     if (layer["web_search_indexed_default"].present()) return "Codex settings change web search"
-    for (key in layer.keys) if (key.endsWith("_base_url")) return "Codex settings change the model endpoint"
+    for ((key, value) in layer) if (key.endsWith("_base_url") && value.present()) return "Codex settings change the model endpoint"
     (layer["model_providers"] as? JsonObject)?.values?.forEach { provider ->
         val entry = provider as? JsonObject ?: return@forEach
-        if (ProviderKeys.any { it in entry }) return "Codex settings change a model provider's endpoint, headers or auth"
+        if (ProviderKeys.any { entry[it].present() }) return "Codex settings change a model provider's endpoint, headers or auth"
     }
     if (layer["experimental_use_unified_exec_tool"].isTrue()) return "Codex settings enable the disabled feature 'unified_exec'"
     (layer["features"] as? JsonObject)?.let { features ->
@@ -132,9 +136,11 @@ private fun layerRefusal(layer: JsonObject, expectation: CodexExpectation): Stri
 
 private fun JsonElement?.isTrue() = (this as? JsonPrimitive)?.booleanOrNull == true
 
-private fun JsonElement?.present() = when (this) {
+private fun JsonElement?.hasKeys() = (this as? JsonObject)?.isNotEmpty() == true || present()
+
+private fun JsonElement?.present(): Boolean = when (this) {
     null, JsonNull -> false
-    is JsonObject -> isNotEmpty()
+    is JsonObject -> values.any { it.present() }
     is JsonArray -> isNotEmpty()
     is JsonPrimitive -> contentOrNull?.isNotEmpty() == true
 }

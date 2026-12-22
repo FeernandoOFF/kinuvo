@@ -30,6 +30,7 @@ private class HelperRig {
     val endpointFile = File(dir, "hook-endpoint")
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val seen = mutableListOf<String>()
+    val heard = StringBuilder()
     var endpoint: CodexHookEndpoint? = null
 
     fun serve(handler: suspend (String) -> CodexHookResult) {
@@ -63,8 +64,10 @@ private class HelperRig {
         thread {
             server.accept().use { socket ->
                 val input = socket.getInputStream()
-                input.readHeader(128)
                 val nonce = input.readHeader(128).orEmpty()
+                val proof = input.readHeader(128).orEmpty()
+                val length = input.readHeader(128)?.toIntOrNull() ?: 0
+                synchronized(heard) { heard.append("$nonce\n$proof\n$length\n").append(input.readNBytes(length).decodeToString()) }
                 val answer = reply?.let { bytes ->
                     val text = bytes.decodeToString()
                     val parts = text.split("\n", limit = 3)
@@ -147,6 +150,17 @@ val CodexHookHelperTest by testSuite(testConfig = TestConfig.testScope(false)) {
             rig.raw("allow\n2\n{}".toByteArray(), proved = true, token = "another token")
             rig.endpointFile.writeText(rig.endpointFile.readText().replace("another token", "token"))
             rig.run().blocked()
+        }
+    }
+
+    test("a stand-in on the endpoint's port never learns the token, only a MAC of the request") {
+        helper { rig ->
+            val token = "s3cr3t-token-value"
+            rig.raw("allow\n2\n{}".toByteArray(), token = token)
+            rig.run("""{"tool_name":"Bash"}""".toByteArray()).blocked()
+            val request = synchronized(rig.heard) { rig.heard.toString() }
+            assertTrue(request.isNotEmpty() && token !in request, request)
+            assertTrue(request.lines()[1] == requestProof(token, request.lines()[0], """{"tool_name":"Bash"}""".toByteArray()))
         }
     }
 

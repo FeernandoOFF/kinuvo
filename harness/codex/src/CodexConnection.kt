@@ -101,8 +101,8 @@ class CodexConnection(
         }
     }
 
-    private suspend fun <P, R> call(method: String, params: P, paramsSerializer: KSerializer<P>, result: KSerializer<R>): R {
-        val body = request(method, CodexJson.encodeToJsonElement(paramsSerializer, params))
+    private suspend fun <P, R> call(method: String, params: P, paramsSerializer: KSerializer<P>, result: KSerializer<R>, timeoutMillis: Long = requestTimeoutMillis): R {
+        val body = request(method, CodexJson.encodeToJsonElement(paramsSerializer, params), timeoutMillis)
         return try {
             CodexJson.decodeFromJsonElement(result, body)
         } catch (e: SerializationException) {
@@ -119,20 +119,23 @@ class CodexConnection(
 
     suspend fun readAccount() = call("account/read", AccountReadParams(refreshToken = false), AccountReadParams.serializer(), AccountReadResponse.serializer())
 
-    suspend fun readConfig(cwd: String?) = call("config/read", ConfigReadParams(includeLayers = true, cwd = cwd), ConfigReadParams.serializer(), ConfigReadResponse.serializer())
+    suspend fun readConfig(cwd: String?, timeoutMillis: Long = requestTimeoutMillis) =
+        call("config/read", ConfigReadParams(includeLayers = true, cwd = cwd), ConfigReadParams.serializer(), ConfigReadResponse.serializer(), timeoutMillis)
 
-    suspend fun readConfigRequirements() = call("configRequirements/read", JsonObject(emptyMap()), JsonObject.serializer(), ConfigRequirementsResponse.serializer())
+    suspend fun readConfigRequirements(timeoutMillis: Long = requestTimeoutMillis) =
+        call("configRequirements/read", JsonObject(emptyMap()), JsonObject.serializer(), ConfigRequirementsResponse.serializer(), timeoutMillis)
 
-    suspend fun listHooks(cwds: List<String>) = call("hooks/list", HooksListParams(cwds), HooksListParams.serializer(), HooksListResponse.serializer())
+    suspend fun listHooks(cwds: List<String>, timeoutMillis: Long = requestTimeoutMillis) =
+        call("hooks/list", HooksListParams(cwds), HooksListParams.serializer(), HooksListResponse.serializer(), timeoutMillis)
 
     /** Every page of the MCP servers, for [threadId] when given. */
-    suspend fun listMcpServers(threadId: String? = null): List<McpServerStatus> {
+    suspend fun listMcpServers(threadId: String? = null, timeoutMillis: Long = requestTimeoutMillis): List<McpServerStatus> {
         val servers = mutableListOf<McpServerStatus>()
         val seen = mutableSetOf<String?>()
         var cursor: String? = null
         while (true) {
             if (!seen.add(cursor) || seen.size > MAX_STATUS_PAGES) throw CodexProtocolException("MCP status paging does not end")
-            val page = call("mcpServerStatus/list", McpStatusParams(threadId, cursor), McpStatusParams.serializer(), McpStatusPage.serializer())
+            val page = call("mcpServerStatus/list", McpStatusParams(threadId, cursor), McpStatusParams.serializer(), McpStatusPage.serializer(), timeoutMillis)
             servers += page.data
             cursor = page.nextCursor ?: return servers
         }

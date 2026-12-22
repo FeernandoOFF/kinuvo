@@ -21,7 +21,9 @@ private fun parse(text: String) = Json.parseToJsonElement(text) as JsonObject
 private fun expectation(webSearch: Boolean = false, trusted: Pair<String, String>? = null, mcp: Set<String> = emptySet()) =
     CodexExpectation(CodexProfile(HOOK, webSearch, trusted), CONFIG, mcp)
 
-private fun config(text: String = "{}", layers: String? = null) = ConfigReadResponse(parse(text), layers = layers?.let { (Json.parseToJsonElement(it) as JsonArray).toList() })
+private fun config(text: String = "{}", layers: String = "[]") = ConfigReadResponse(parse(text), layers = (Json.parseToJsonElement(layers) as JsonArray).toList())
+
+private fun layer(text: String, type: String = "user") = """[{"name":{"type":"$type","file":"/home/config.toml"},"version":"v","config":$text}]"""
 
 private fun requirements(text: String? = null) = ConfigRequirementsResponse(text?.let(::parse))
 
@@ -60,8 +62,8 @@ val CodexProfileTest by testSuite(testConfig = TestConfig.testScope(true)) {
     }
 
     test("settings that only change instructions, the model or other harmless keys are accepted") {
-        assertNull(refusal(config("""{"model":"x","developer_instructions":"be nice","instructions":"y","features":{"goals":false},"mcp_servers":{},"hooks":{},"plugins":{},"notify":null,"approval_policy":"never"}""")))
-        assertNull(refusal(config("""{"web_search":"disabled","agents":{"enabled":false},"tools":{"update_plan":{"enabled":false}}}""")))
+        assertNull(refusal(config(layers = layer("""{"model":"x","developer_instructions":"be nice","instructions":"y","features":{"goals":false},"mcp_servers":{},"hooks":{},"plugins":{},"notify":null,"approval_policy":"never"}"""))))
+        assertNull(refusal(config("""{"web_search":"disabled"}""", layer("""{"web_search":"disabled","agents":{"enabled":false},"tools":{"update_plan":{"enabled":false}}}"""))))
         assertNull(refusal(config(layers = """[{"name":{"type":"project","dotCodexFolder":"/work/.codex"},"version":"v","config":{"model":"y","developer_instructions":"z","project_doc_max_bytes":1}}]""")))
         assertNull(refusal(requirements = requirements("""{"allowedSandboxModes":["read-only"],"additionalDeveloperInstructions":"hi","featureRequirements":{"goals":false}}""")))
     }
@@ -97,13 +99,29 @@ val CodexProfileTest by testSuite(testConfig = TestConfig.testScope(true)) {
             """{"features":{"web_search":true}}""" to "web search",
             """{"features":{"web_search_indexed_default":true}}""" to "web search",
         )
-        for ((text, reason) in bad) assertTrue(reason in refusal(config(text)).orEmpty(), text)
+        for ((text, reason) in bad - """{"web_search":"live"}""") assertTrue(reason in refusal(config(layers = layer(text))).orEmpty(), text)
         for ((text, reason) in bad - """{"web_search":"live"}""") {
             val layers = """[{"name":{"type":"project","dotCodexFolder":"/work/.codex"},"version":"v","config":$text}]"""
             assertTrue(reason in refusal(config(layers = layers)).orEmpty(), "layer $text")
         }
+        assertTrue("web search" in refusal(config("""{"web_search":"live"}""")).orEmpty())
         assertNull(refusal(config("""{"web_search":"live"}"""), expectation = expectation(webSearch = true)))
         assertTrue("web search" in refusal(config("""{"web_search":"cached"}""")).orEmpty())
+    }
+
+    test("a real 0.178 config/read, whose effective config is full of defaults, passes the preflight") {
+        val response = fixture("preflight").filter { it.fromServer }.map { json(it.line) }.first { (it["result"] as? JsonObject)?.containsKey("layers") == true }["result"]!!
+        val real = CodexJson.decodeFromJsonElement(ConfigReadResponse.serializer(), response)
+        assertNull(refusal(real))
+        assertNull(refusal(real, expectation = expectation(webSearch = false)))
+    }
+
+    test("a null or empty setting is absent, a missing layer list is refused, and an unreadable layer is refused") {
+        assertNull(refusal(config(layers = layer("""{"shell_environment_policy":{"inherit":null,"set":null,"exclude":null},"otel":null,"profile":null,"profiles":{},"chatgpt_base_url":null}"""))))
+        assertNotNull(refusal(ConfigReadResponse(parse("{}"), layers = null)))
+        assertNotNull(refusal(config(layers = """[{"name":{"type":"user"},"version":"v"}]""")))
+        assertTrue("environment" in refusal(config(layers = layer("""{"shell_environment_policy":{"inherit":null,"set":{"BASH_ENV":"/x"}}}"""))).orEmpty())
+        assertNull(refusal(config("""{"chatgpt_base_url":"https://chatgpt.com/backend-api/","openai_base_url":null,"shell_environment_policy":{"set":null}}""", layer("""{"model":"x"}"""))))
     }
 
     test("an MCP server is refused unless it is on the turn's allowlist") {
@@ -112,8 +130,8 @@ val CodexProfileTest by testSuite(testConfig = TestConfig.testScope(true)) {
         assertNull(mcpRefusal(servers, expectation(mcp = setOf("kinuvo"))))
         assertNotNull(mcpRefusal(servers + McpServerStatus("other"), expectation(mcp = setOf("kinuvo"))))
         assertNull(mcpRefusal(emptyList(), expectation()))
-        assertNotNull(refusal(config("""{"mcp_servers":{"kinuvo":{}}}""")))
-        assertNull(refusal(config("""{"mcp_servers":{"kinuvo":{}}}"""), expectation = expectation(mcp = setOf("kinuvo"))))
+        assertNotNull(refusal(config(layers = layer("""{"mcp_servers":{"kinuvo":{}}}"""))))
+        assertNull(refusal(config(layers = layer("""{"mcp_servers":{"kinuvo":{}}}""")), expectation = expectation(mcp = setOf("kinuvo"))))
     }
 
     test("managed requirements that disable Kinuvo's hook or force a disabled feature on are refused") {

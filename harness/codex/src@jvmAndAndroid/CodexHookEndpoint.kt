@@ -30,12 +30,17 @@ private const val MAX_CONNECTIONS = 16
 internal const val MAX_NONCE_BYTES = 64
 internal const val MAX_PROOF_BYTES = 80
 
-/** What an endpoint that knows [token] answers with, so the helper can tell it reached the real endpoint and not a stand-in on a reused port. */
-internal fun answerProof(token: String, nonce: String, status: String, body: ByteArray): String {
+private fun hmac(token: String, vararg parts: ByteArray): String {
     val mac = Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(token.toByteArray(), "HmacSHA256")) }
-    mac.update("$nonce\n$status\n".toByteArray())
-    return mac.doFinal(body).joinToString("") { "%02x".format(it) }
+    parts.forEach(mac::update)
+    return mac.doFinal().joinToString("") { "%02x".format(it) }
 }
+
+/** What the helper sends instead of the token: a MAC of the request under it, so a stand-in on a reused port never learns the token. */
+internal fun requestProof(token: String, nonce: String, body: ByteArray): String = hmac(token, "request\n$nonce\n".toByteArray(), body)
+
+/** What an endpoint that knows [token] answers with, so the helper can tell it reached the real endpoint and not a stand-in on a reused port. */
+internal fun answerProof(token: String, nonce: String, status: String, body: ByteArray): String = hmac(token, "answer\n$nonce\n$status\n".toByteArray(), body)
 
 /** Reads one `\n`-terminated header line of at most [max] bytes; null at end of input or when the line is longer. */
 internal fun InputStream.readHeader(max: Int): String? {
@@ -49,7 +54,7 @@ internal fun InputStream.readHeader(max: Int): String? {
 }
 
 /**
- * The private, per-process loopback endpoint the hook helper talks to. A request is `token\n nonce\n length\n bytes`, the answer `proof\n allow|block\n length\n bytes`, where the proof is a MAC of the answer under the token.
+ * The private, per-process loopback endpoint the hook helper talks to. A request is `nonce\n proof\n length\n bytes`, the answer `proof\n allow|block\n length\n bytes`; each proof is a MAC under the token, which is never sent.
  * A request with the wrong token, a malformed header, or one that exceeds the limits gets no answer, which the helper turns into a block. The handler
  * is cancelled when the helper disconnects, so a call whose hook timed out or crashed settles instead of waiting on an owner who can no longer be heard.
  */
@@ -108,11 +113,11 @@ internal class CodexHookEndpoint private constructor(
         var nonce = ""
         val request = try {
             socket.soTimeout = HEADER_TIMEOUT_MILLIS
-            val received = input.readHeader(MAX_HEADER_BYTES) ?: return
             nonce = input.readHeader(MAX_NONCE_BYTES) ?: return
+            val received = input.readHeader(MAX_PROOF_BYTES) ?: return
             val length = input.readHeader(MAX_HEADER_BYTES)?.toIntOrNull()?.takeIf { it in 1..MAX_HOOK_BYTES } ?: return
             val payload = input.readNBytes(length)
-            if (payload.size != length || !MessageDigest.isEqual(received.toByteArray(), token.toByteArray())) return
+            if (payload.size != length || !MessageDigest.isEqual(received.toByteArray(), requestProof(token, nonce, payload).toByteArray())) return
             socket.soTimeout = 0
             payload.decodeToString()
         } catch (e: IOException) {

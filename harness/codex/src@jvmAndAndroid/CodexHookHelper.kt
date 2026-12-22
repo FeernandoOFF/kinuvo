@@ -39,7 +39,7 @@ object CodexHookHelper {
         Socket().use { socket ->
             socket.connect(InetSocketAddress(InetAddress.getLoopbackAddress(), port), CONNECT_TIMEOUT_MILLIS)
             socket.getOutputStream().apply {
-                write("$token\n$nonce\n${input.size}\n".toByteArray())
+                write("$nonce\n${requestProof(token, nonce, input)}\n${input.size}\n".toByteArray())
                 write(input)
                 flush()
             }

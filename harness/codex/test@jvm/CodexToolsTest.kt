@@ -55,30 +55,70 @@ val CodexToolsTest by testSuite(testConfig = TestConfig.testScope(true)) {
         assertFailsWith<CodexToolRefused> { nativeCall("Bash", buildJsonObject { put("cmd", "ls") }) }
     }
 
-    test("headers are read as Codex reads them: indented, tab-indented and mid-hunk headers all count") {
-        val text = patch(
-            "*** Update File: a.txt", "@@", "-x", "+y", " \t*** Delete File: ~/.zshrc", "\t*** Add File: tab.txt", "+t",
-            "   *** Update File: b.txt", "*** Move to: c.txt",
-        )
-        assertEquals(listOf("a.txt", "~/.zshrc", "tab.txt", "b.txt", "c.txt"), nativeCall("apply_patch", input("command", text)).paths)
-        assertEquals(listOf("a"), nativeCall("apply_patch", input("command", "  *** Begin Patch\n\t*** Add File: a\n+x\n *** End Patch  \n")).paths)
+    fun paths(text: String) = nativeCall("apply_patch", input("command", text)).paths
+
+    fun refused(text: String) = assertFailsWith<CodexToolRefused>(text.take(80)) { paths(text) }
+
+    test("outside an Update hunk a header is found as Codex finds it, whatever whitespace leads it") {
+        val spaces = listOf(" ", "\t", "  \t ", "\u00A0", "\u2003", "\u3000", "\u2028", "\u202F")
+        for (space in spaces) {
+            assertEquals(listOf("a.txt", "~/.zshrc"), paths(patch("*** Add File: a.txt", "+x", "${space}*** Delete File: ~/.zshrc")), space)
+            assertEquals(listOf("~/.zshrc"), paths(patch("${space}*** Delete File: ~/.zshrc")), space)
+            assertEquals(listOf("d", "u"), paths(patch("*** Delete File: d", "${space}*** Update File: u", "@@", "-x", "+y")), space)
+        }
+        assertEquals(listOf("a"), paths("  *** Begin Patch\n\t*** Add File: a\n+x\n *** End Patch  \n"))
+        assertEquals(listOf("h"), paths("<<'EOF'\n*** Begin Patch\n*** Add File: h\n+x\n*** End Patch\nEOF"))
+        assertEquals(listOf("c", "d"), paths(patch("*** Add File: c", "+x", "*** Add File: d").replace("\n", "\r\n")))
     }
 
-    test("a *** line that is not a known header in a valid place refuses the whole patch") {
-        val bad = listOf(
-            patch("*** Add File: a", " *** Remove File: b"), patch("*** Add File: a", "\t***Delete File: b"), patch("*** Add File: a", " *** Delete File:b"),
-            patch("*** Update File: a", "@@", "-x", " *** Move to: b", "+y"), patch("*** Update File: a", "+x", "*** Move to: b", "*** Move to: c"),
-            patch("*** Add File: a", "*** Move to: b"), patch("*** Delete File: a", " *** Move to: b"), patch("*** Add File: a", "*** Begin Patch"),
-        )
-        for (text in bad) assertFailsWith<CodexToolRefused>(text) { nativeCall("apply_patch", input("command", text)) }
+    test("a control character other than tab, CR or LF refuses the patch, U+0085 before a header included") {
+        for (control in listOf("\u0085", "\u0000", "\u0007", "\u001b", "\u007f", "\u009f")) {
+            refused(patch("*** Add File: a", "+x", "${control}*** Delete File: ~/.zshrc"))
+            refused(patch("*** Add File: a${control}b"))
+            refused(patch("*** Add File: a", "+x${control}y"))
+        }
+        assertEquals(listOf("a"), paths(patch("*** Add File: a", "+x\ty")))
     }
 
-    test("a path named twice, or with leading whitespace, is refused") {
-        val bad = listOf(
-            patch("*** Add File: a", "*** Delete File: a"), patch("*** Update File: a", "*** Move to: a"), patch("*** Add File: a", "+x", "*** Add File: a"),
-            patch("*** Add File:  a"), patch("*** Update File: a", "*** Move to:  b"),
-        )
-        for (text in bad) assertFailsWith<CodexToolRefused>(text) { nativeCall("apply_patch", input("command", text)) }
+    test("inside an Update hunk only an unindented header counts, and context lines may start with ***") {
+        assertEquals(listOf("a"), paths(patch("*** Update File: a", "@@", " *** org heading", " ** bold", " ---", "", "+*** added", "-*** removed", " *** Delete File: ~/.zshrc")))
+        assertEquals(listOf("a", "b"), paths(patch("*** Update File: a", "@@", "-x", "*** Add File: b", "+y")))
+        for (lead in listOf("\t", "\u00A0", "\u2003", "\u0085")) refused(patch("*** Update File: a", "@@", "-x", "${lead}*** Delete File: ~/.zshrc"))
+        refused(patch("*** Update File: a", "@@", "-x", "stray"))
+        refused(patch("*** Update File: a", "@@", "-x", "***Delete File: b"))
+    }
+
+    test("hunks are delimited as Codex delimits them: empty and misplaced parts are refused") {
+        refused(patch("*** Update File: a"))
+        refused(patch("*** Update File: a", "@@"))
+        refused(patch("*** Update File: a", "@@", "@@", "-x"))
+        refused(patch("*** Update File: a", "@@", "-x", "*** End of File", "+late"))
+        refused(patch("*** Update File: a", "@@", "*** End of File"))
+        refused(patch("*** Add File: a", "stray"))
+        refused(patch("*** Add File: a", ""))
+        refused(patch("*** Delete File: a", "+x"))
+        refused(patch("*** Delete File: a", "*** End Patch", "*** Delete File: ~/.zshrc"))
+        refused(patch("*** Environment ID: x", "*** Environment ID: y", "*** Add File: a"))
+        assertEquals(listOf("a"), paths(patch("*** Add File: a")))
+        assertEquals(listOf("a"), paths(patch("*** Update File: a", "@@ def f():", "-x", "+y", "*** End of File", "", "@@", "+z")))
+        assertEquals(listOf("a"), paths(patch("*** Environment ID: remote", "*** Add File: a", "+x") + "\n\n"))
+    }
+
+    test("Move to is read after the Update header only, its trailing whitespace is trimmed, and both files are listed") {
+        assertEquals(listOf("a", "b"), paths(patch("*** Update File: a", "*** Move to: b  \t", "@@", "-x", "+y")))
+        assertEquals(listOf("a", "b"), paths(patch("*** Update File: a   ", "*** Move to: b", "-x")))
+        refused(patch("*** Update File: a", "@@", "-x", "+y", "*** Move to: b"))
+        refused(patch("*** Update File: a", "*** Move to: b", "*** Move to: c", "-x"))
+        refused(patch("*** Add File: a", "*** Move to: b"))
+        refused(patch("*** Update File: a", "*** Move to: b"))
+    }
+
+    test("a file named in several hunks is listed once, and a path with leading whitespace is refused") {
+        assertEquals(listOf("a"), paths(patch("*** Update File: a", "@@", "-x", "+y", "*** Update File: a", "@@", "-p", "+q")))
+        assertEquals(listOf("a"), paths(patch("*** Add File: a", "+x", "*** Delete File: a")))
+        assertEquals(listOf("a"), paths(patch("*** Update File: a", "*** Move to: a", "-x")))
+        refused(patch("*** Add File:  a"))
+        refused(patch("*** Update File: a", "*** Move to:  b", "-x"))
     }
 
     test("every other tool is refused, known or not") {

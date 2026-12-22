@@ -185,17 +185,19 @@ internal class CodexSession(
 
     /** Refuses the turn when this Codex's settings, hooks or MCP servers would let a tool run outside the Policy; [enroll] trusts Kinuvo's own hook once. */
     private suspend fun preflight(connection: CodexConnection, expectation: CodexExpectation, enroll: Boolean): CodexExpectation =
-        withTimeoutOrNull(preflightTimeoutMillis) { check(connection, expectation, enroll) } ?: throw CodexRefused("Codex did not report its settings in time")
+        try { withTimeoutOrNull(preflightTimeoutMillis) { check(connection, expectation, enroll) } } catch (e: CodexTimeoutException) { null }
+            ?: throw CodexRefused("Codex did not report its settings in time")
 
     private suspend fun check(connection: CodexConnection, expectation: CodexExpectation, enroll: Boolean): CodexExpectation {
-        settingsRefusal(connection.readConfig(cwd), connection.readConfigRequirements(), expectation)?.let { throw CodexRefused(it) }
-        mcpRefusal(connection.listMcpServers(), expectation)?.let { throw CodexRefused(it) }
-        val (check, refusal) = hookCheck(connection.listHooks(listOf(cwd)), cwd, expectation)
+        val limit = preflightTimeoutMillis
+        settingsRefusal(connection.readConfig(cwd, limit), connection.readConfigRequirements(limit), expectation)?.let { throw CodexRefused(it) }
+        mcpRefusal(connection.listMcpServers(timeoutMillis = limit), expectation)?.let { throw CodexRefused(it) }
+        val (check, refusal) = hookCheck(connection.listHooks(listOf(cwd), limit), cwd, expectation)
         refusal?.let { throw CodexRefused(it) }
         if (check !is HookCheck.NeedsTrust) return expectation
         if (!enroll) throw CodexRefused("Kinuvo's hook is not trusted")
         val enrolled = expectation.copy(profile = host.trust(check.key, check.hash))
-        val (confirmed, refused) = hookCheck(connection.listHooks(listOf(cwd)), cwd, enrolled)
+        val (confirmed, refused) = hookCheck(connection.listHooks(listOf(cwd), limit), cwd, enrolled)
         refused?.let { throw CodexRefused(it) }
         if (confirmed != HookCheck.Trusted) throw CodexRefused("Codex did not trust Kinuvo's hook")
         return enrolled

@@ -14,6 +14,17 @@ fun defaultHelperCommand(): List<String> = listOf(
     "-cp", System.getProperty("java.class.path"), CodexHookHelper::class.java.name,
 )
 
+/**
+ * The directories whose own Codex config the turn loads: the [cwd] and the git root above it. A directory that is, or contains, one of the
+ * [shielded] ones (the owner's home and the parent of their Codex home) is never trusted, since its `.codex` folder could be the owner's own config.
+ */
+internal fun trustedWorkspaces(cwd: String, shielded: List<File>): List<String> {
+    val workspace = runCatching { File(cwd).canonicalFile }.getOrNull() ?: return emptyList()
+    val root = generateSequence(workspace) { it.parentFile }.firstOrNull { File(it, ".git").exists() }
+    val protectedDirs = shielded.mapNotNull { dir -> runCatching { dir.canonicalFile }.getOrNull() }
+    return listOfNotNull(workspace, root).distinct().filter { dir -> protectedDirs.none { it == dir || it.startsWith(dir) } }.map { it.path }
+}
+
 private fun shellQuote(value: String) = "'" + value.replace("'", "'\\''") + "'"
 
 /**
@@ -38,11 +49,7 @@ internal class CodexTurnHost(
         CodexProfile(hookCommand, webSearch, projects = workspaces()), configFile.path, canonical = { path -> runCatching { File(path).canonicalPath }.getOrDefault(path) },
     )
 
-    private fun workspaces(): List<String> {
-        val workspace = runCatching { File(cwd).canonicalFile }.getOrNull() ?: return emptyList()
-        val root = generateSequence(workspace) { it.parentFile }.firstOrNull { File(it, ".git").exists() }
-        return listOfNotNull(workspace, root).map { it.path }.distinct()
-    }
+    private fun workspaces() = trustedWorkspaces(cwd, listOfNotNull(System.getProperty("user.home")?.let(::File), ownerAuth.parentFile?.parentFile))
 
     suspend fun start(scope: CoroutineScope, expectation: CodexExpectation, endpoint: CodexHookEndpoint): CodexProcess {
         withContext(io) {
