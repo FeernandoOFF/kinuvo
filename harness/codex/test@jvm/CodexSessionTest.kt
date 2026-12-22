@@ -24,6 +24,7 @@ import kinuvo.protocol.session.RunId
 import kinuvo.protocol.session.SessionEntry
 import kinuvo.protocol.session.SessionId
 import kinuvo.testing.RealTime
+import kotlinx.coroutines.future.await
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -303,7 +304,7 @@ val CodexSessionTest by testSuite(testConfig = TestConfig.testScope(false)) {
             var closing: Job? = null
             rig.afterReference = {
                 closing = rig.scope.launch { session.close() }
-                withTimeout(DEADLINE_MILLIS) { while (rig.process?.isAlive != false) delay(10) }
+                rig.process?.onExit()?.let { exited -> withTimeout(DEADLINE_MILLIS) { exited.await() } }
             }
             val refused = assertFailsWith<ExecutionRejected> { rig.send(session, "hello", "r1") }
             closing?.join()
