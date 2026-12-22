@@ -1,6 +1,9 @@
 package kinuvo.harness.codex
 
 import de.infix.testBalloon.framework.core.testSuite
+import kinuvo.harness.HarnessEvent
+import kinuvo.protocol.session.RunEndOutcome
+import kinuvo.protocol.session.RunId
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -94,5 +97,41 @@ val CodexFixtureTest by testSuite {
         assertEquals(emptyList(), thread.instructionSources)
         assertTrue(replay.unknown.containsAll(listOf("hook/started", "hook/completed", "thread/settings/updated")))
         assertEquals("completed", replay.notifications.filterIsInstance<CodexNotification.TurnCompleted>().single().value.turn.status)
+    }
+
+    test("the nested patch recording: Codex approves a patch applied from a shell command under the shell call's id, which the patch's own hook names as its parent") {
+        val replay = Replay("live-nested-patch")
+        val hooks = replay.frames.filter { !it.fromServer }.map { json(it.line) }
+        val shell = hooks.first { it["tool_name"]?.jsonPrimitive?.content == "Bash" }
+        val patch = hooks.first { it["tool_name"]?.jsonPrimitive?.content == "apply_patch" }
+        val shellId = shell["tool_use_id"]!!.jsonPrimitive.content
+        assertEquals(shellId, patch["parent_tool_use_id"]!!.jsonPrimitive.content)
+        assertTrue(patch["tool_use_id"]!!.jsonPrimitive.content != shellId)
+        val approval = assertIs<CodexServerRequest.FileChangeApproval>(decodeServerRequest(replay.serverRequests.single().method, replay.serverRequests.single().params)).value
+        assertEquals(shellId, approval.itemId)
+        assertEquals(shellId, replay.notifications.filterIsInstance<CodexNotification.ItemStarted>().map { it.value.item }.single { it.type == "fileChange" }.id)
+    }
+
+    test("the MCP recording: the hook names the tool as Codex sanitized it, and its id is the mcpToolCall item's id") {
+        val replay = Replay("live-mcp")
+        val hooks = replay.frames.filter { !it.fromServer }.map { json(it.line) }
+        assertEquals(listOf("mcp__kinuvo__marker", "mcp__kinuvo__odd_name_v2", "mcp__kinuvo__odd_name_v2"), hooks.map { it["tool_name"]!!.jsonPrimitive.content })
+        val calls = replay.notifications.filterIsInstance<CodexNotification.ItemStarted>().map { it.value.item }.filter { it.type == "mcpToolCall" }
+        assertEquals(hooks.map { it["tool_use_id"]!!.jsonPrimitive.content }, calls.map { it.id })
+        assertEquals(listOf("marker", "odd.name v2", "odd.name v2"), calls.map { it.tool })
+        assertTrue(calls.all { it.server == KINUVO_MCP })
+        assertEquals(hooks.map { it["tool_name"]!!.jsonPrimitive.content.removePrefix(KINUVO_PREFIX) }, calls.map { callableName(it.tool.orEmpty()) })
+    }
+
+    test("the resume recording: the stale usage Codex reports for the previous turn before a resumed one starts does not lose the run") {
+        val replay = Replay("live-resume")
+        val resumed = replay.notifications.dropWhile { it !is CodexNotification.TurnCompleted }.drop(1)
+        val turn = resumed.filterIsInstance<CodexNotification.TurnStarted>().single().value
+        val reducer = CodexReducer("g1").also { it.thread(turn.threadId) }
+        val effects = reducer.reserve(RunId("r1")) + run { reducer.requested(); reducer.accepted(turn.turn.id) } + resumed.flatMap { reducer.receive(it) }
+        val events = effects.filterIsInstance<CodexEffect.Emit>().map { it.event }
+        assertTrue(events.none { it is HarnessEvent.Lost })
+        assertEquals(RunEndOutcome.Completed, events.filterIsInstance<HarnessEvent.TurnTerminal>().single().outcome)
+        assertTrue(resumed.first() is CodexNotification.TokenUsageUpdated)
     }
 }
