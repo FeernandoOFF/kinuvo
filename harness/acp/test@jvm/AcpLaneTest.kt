@@ -191,6 +191,18 @@ val AcpLaneTest by testSuite(testConfig = TestConfig.testScope(false)) {
         }
     }
 
+    test("a turn stopped before its prompt was written after the runner lost the harness still ends its run", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            val rig = rig()
+            rig.reducer.submitted(RunId("requested"))
+            rig.state.lost()
+            rig.reducer.abandoned(RunId("requested"))
+            runCurrent()
+            assertEquals(listOf(RunEndOutcome.Cancelled), rig.terminals.map { it.outcome })
+            assertEquals(ExecutionPhase.Lost, rig.state.snapshot().phase)
+        }
+    }
+
     test("a lost connection is reported once and ends no run", testConfig = TestConfig.testScope(true)) {
         with(testScope) {
             val rig = rig()
