@@ -3,6 +3,7 @@ package kinuvo.server
 import io.ktor.http.ContentType
 import io.ktor.server.http.content.staticResources
 import io.ktor.server.routing.Route
+import java.net.BindException
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -40,3 +41,5 @@ internal actual fun Route.webApp() {
         } }
     }
 }
+
+internal actual fun isBindFailure(e: Throwable): Boolean = e is BindException

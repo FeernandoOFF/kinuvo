@@ -83,7 +83,7 @@ internal class ClaudeCodeSession(
                 waiting = run to accepted
                 requests.begin(claudeRun)
                 delegatedCalls = 0
-                startedBaseline = binding.state.startedToolCount()
+                startedBaseline = binding.state.delegatedToolCount()
                 perform(reducer.reserve(run))
             }
             try {
@@ -183,7 +183,7 @@ internal class ClaudeCodeSession(
         val index = effects.indexOfFirst { (it as? ClaudeCodeEffect.Emit)?.event is HarnessEvent.TurnTerminal }
         if (index < 0) return effects
         val terminal = (effects[index] as ClaudeCodeEffect.Emit).event as HarnessEvent.TurnTerminal
-        val missing = delegatedCalls - (binding.state.startedToolCount() - startedBaseline)
+        val missing = delegatedCalls - (binding.state.delegatedToolCount() - startedBaseline)
         delegatedCalls = 0
         if (missing <= 0 || terminal.outcome == RunEndOutcome.Cancelled) return effects
         val notice = SessionEntry.Notice("${terminal.runId.value}:mcp-calls-unreached", "harness_call_failed", "$missing Kinuvo tool ${if (missing == 1) "call" else "calls"} did not reach Kinuvo and left no result.")
