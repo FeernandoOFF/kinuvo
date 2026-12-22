@@ -5,6 +5,7 @@ package kinuvo.harness.codex
 import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
 import de.infix.testBalloon.framework.core.testSuite
+import kinuvo.harness.HarnessGate
 import kinuvo.harness.HarnessPolicy
 import kinuvo.harness.HarnessToolCategory
 import kinuvo.protocol.execution.ExecutionConnection
@@ -71,11 +72,14 @@ private suspend fun probing(rig: ProbeRig, block: suspend (ExecutionProbe) -> Un
 }
 
 val CodexFactoryTest by testSuite(testConfig = TestConfig.testScope(false)) {
-    test("its gates are unproven for every category, so nothing can select it") {
-        val gates = ProbeRig().also { it.cleanup() }.factory.gates(Connection)
-        assertEquals(HarnessToolCategory.entries.toSet(), gates.unproven)
-        assertFalse(gates.toolIdentity)
-        assertFalse(gates.hasTools)
+    test("its gates are Policy for shell, patch, MCP and web search with tool identity, and off for the rest") {
+        val rig = ProbeRig().also { it.cleanup() }
+        val gates = rig.factory.gates(Connection)
+        val enabled = setOf(HarnessToolCategory.Execute, HarnessToolCategory.Edit, HarnessToolCategory.Mcp, HarnessToolCategory.Network)
+        assertEquals(enabled, gates.categories.filterValues { it == HarnessGate.Policy }.keys)
+        assertEquals(HarnessToolCategory.entries.toSet() - enabled, gates.categories.filterValues { it == HarnessGate.Disabled }.keys)
+        assertTrue(gates.unproven.isEmpty() && gates.toolIdentity)
+        assertEquals(HarnessToolCategory.entries.toSet(), rig.factory.gates(Connection, mode = "plan").unproven)
     }
 
     test("a supported version that is signed in is ready, checked without a model request in a private home") {

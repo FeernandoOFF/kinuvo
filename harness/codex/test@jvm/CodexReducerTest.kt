@@ -129,6 +129,16 @@ val CodexReducerTest by testSuite(testConfig = TestConfig.testScope(true)) {
         }
     }
 
+    test("Codex's own item for a Kinuvo MCP call is dropped, each replay included, and any other MCP call loses the generation") {
+        fun mcp(server: String, tool: String) = CodexItem("mcpToolCall", "x1", server = server, tool = tool)
+        val rig = Reduction().begin().apply { reducer.mcp(setOf("probe")) }.feed(started(mcp("kinuvo", "probe")), started(mcp("kinuvo", "probe")), completed(mcp("kinuvo", "probe")), turnEnd("completed"))
+        assertTrue(rig.outputs.isEmpty() && rig.commits.isEmpty() && rig.losses.isEmpty())
+        assertEquals(RunEndOutcome.Completed, rig.terminals.single().outcome)
+        for ((server, tool) in listOf("other" to "probe", "kinuvo" to "other")) {
+            assertEquals(1, Reduction().begin().apply { reducer.mcp(setOf("probe")) }.feed(started(mcp(server, tool))).losses.size, "$server/$tool")
+        }
+    }
+
     test("items that run nothing are ignored, and a compaction is a notice") {
         val rig = Reduction().begin().feed(started(CodexItem("userMessage", "u1")), completed(CodexItem("plan", "p1")), started(CodexItem("contextCompaction", "k1")), completed(CodexItem("contextCompaction", "k1")), turnEnd("completed"))
         assertTrue(rig.losses.isEmpty())

@@ -2,8 +2,10 @@ package kinuvo.harness.codex
 
 import kinuvo.harness.ExecutionFactory
 import kinuvo.harness.ExecutionSession
+import kinuvo.harness.HarnessGate
 import kinuvo.harness.HarnessGates
 import kinuvo.harness.HarnessPolicy
+import kinuvo.harness.HarnessToolCategory
 import kinuvo.harness.SessionBinding
 import kinuvo.protocol.execution.AgentRegistration
 import kinuvo.protocol.execution.ExecutionProbe
@@ -45,7 +47,12 @@ class CodexExecutionFactory(
     private val temporaryDirectory: () -> File = { File(System.getProperty("java.io.tmpdir")) },
     private val windows: Boolean = System.getProperty("os.name").orEmpty().startsWith("Windows", ignoreCase = true),
 ) : ExecutionFactory {
-    override fun gates(config: HarnessConnection, mode: String?): HarnessGates = HarnessGates.Unproven
+    /** Shell, `apply_patch` and Kinuvo MCP are decided per call; hosted web search per turn (on only when the Policy allows Network without asking); images, plans and the rest are off. */
+    override fun gates(config: HarnessConnection, mode: String?): HarnessGates {
+        if (config.host != null || mode != null) return HarnessGates.Unproven
+        val enabled = setOf(HarnessToolCategory.Execute, HarnessToolCategory.Edit, HarnessToolCategory.Mcp, HarnessToolCategory.Network)
+        return HarnessGates(HarnessToolCategory.entries.associateWith { if (it in enabled) HarnessGate.Policy else HarnessGate.Disabled }, toolIdentity = true)
+    }
 
     override suspend fun discover(config: HarnessConnection, cwd: String): List<HarnessConfigOption>? = if (config.host == null) emptyList() else null
 

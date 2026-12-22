@@ -111,6 +111,37 @@ private fun trustStatus(command: String): String {
     return if (hash == hookHash(command)) "trusted" else "modified"
 }
 
+private fun setting(key: String) = configText().lines().firstOrNull { it.startsWith("$key = ") }?.removePrefix("$key = ")
+
+/** The configured Kinuvo MCP server as Codex lists it, or what FAKE_MCP says: a JSON array, or wrong-server, extra-tool, missing-tool, down, malformed. */
+private fun mcpStatus(): String {
+    val mode = System.getenv("FAKE_MCP")
+    if (mode?.startsWith("[") == true) return """{"data":$mode}"""
+    val url = setting("url")?.let(::tomlString) ?: return """{"data":[]}"""
+    if (mode == "malformed") return """{"data":"nope"}"""
+    val listed = (Json.parseToJsonElement(setting("enabled_tools")!!) as JsonArray).map { it.jsonPrimitive.content }
+    val tools = when (mode) { "extra-tool" -> listed + "extra"; "missing-tool" -> listed.drop(1); else -> listed }
+    return """{"data":[{"name":"${if (mode == "wrong-server") "other" else "kinuvo"}","tools":{${tools.joinToString(",") { "\"$it\":{}" }}},"authStatus":"bearerToken","runtimeStatus":"${if (mode == "down") "failed" else "connected"}","httpUrl":${JsonPrimitive(url)}}]}"""
+}
+
+/** Calls the configured MCP server as Codex would, with the capability from the environment variable the config names (FAKE_MCP_CAPABILITY replaces it); journals mcp:<status>. */
+private fun postMcp(tool: String) {
+    val connection = java.net.URI(tomlString(setting("url")!!)).toURL().openConnection() as java.net.HttpURLConnection
+    try {
+        connection.requestMethod = "POST"
+        connection.doOutput = true
+        connection.setRequestProperty("Content-Type", "application/json")
+        connection.setRequestProperty("X-Codex-Header", "chosen")
+        connection.setRequestProperty("Authorization", "Bearer ${System.getenv("FAKE_MCP_CAPABILITY") ?: System.getenv(tomlString(setting("bearer_token_env_var")!!))}")
+        connection.outputStream.use { it.write("""{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"${tool.removePrefix("mcp__kinuvo__")}","arguments":{}}}""".toByteArray()) }
+        journal("mcp:${connection.responseCode}")
+    } catch (e: java.io.IOException) {
+        journal("mcp:unreachable")
+    } finally {
+        connection.disconnect()
+    }
+}
+
 private fun hooksList(cwd: String): String {
     val command = hookCommand()
     val ours = command?.takeIf { System.getenv("FAKE_NO_HOOK") == null }?.let {
@@ -199,6 +230,13 @@ private fun session(input: java.io.BufferedReader) {
             }
             activeHook = null
             if (interrupted) return@startThread
+            if (outcome!!.allowed && name.startsWith("mcp__")) {
+                val body = """{"type":"mcpToolCall","id":"$id","server":"kinuvo","tool":"${name.removePrefix("mcp__kinuvo__")}","status":"STATUS"}"""
+                emit(item(thread, turn, "started", body.replace("STATUS", "inProgress")))
+                postMcp(name)
+                emit(item(thread, turn, "completed", body.replace("STATUS", "completed")))
+                return@startThread finish("completed")
+            }
             if (!outcome!!.allowed) {
                 emit(item(thread, turn, "started", """{"type":"agentMessage","id":"m$id","text":""}"""))
                 emit(item(thread, turn, "completed", """{"type":"agentMessage","id":"m$id","text":"Blocked"}"""))
@@ -241,6 +279,7 @@ private fun session(input: java.io.BufferedReader) {
             }
             "command" in prompt -> tool("Bash", buildJsonObject { put("command", System.getenv("FAKE_COMMAND") ?: "ls") })
             "patch" in prompt -> tool("apply_patch", buildJsonObject { put("command", System.getenv("FAKE_PATCH") ?: "*** Begin Patch\n*** Add File: a.txt\n+x\n*** End Patch") })
+            "delegate" in prompt -> tool(System.getenv("FAKE_MCP_TOOL") ?: "mcp__kinuvo__probe", buildJsonObject {})
             "ghost" in prompt -> {
                 emit("""{"id":"ap-9","method":"item/commandExecution/requestApproval","params":{"kind":"command","threadId":"$thread","turnId":"$turn","itemId":"ghost","command":"ls","cwd":"/work"}}""")
                 waiting = "ghost"
@@ -331,7 +370,7 @@ private fun session(input: java.io.BufferedReader) {
             }
             "configRequirements/read" -> answer(frame, """{"requirements":${System.getenv("FAKE_REQUIREMENTS") ?: "null"}}""")
             "hooks/list" -> answer(frame, hooksList(((frame["params"] as JsonObject)["cwds"] as JsonArray).first().jsonPrimitive.content))
-            "mcpServerStatus/list" -> answer(frame, """{"data":${System.getenv("FAKE_MCP") ?: "[]"}}""")
+            "mcpServerStatus/list" -> answer(frame, mcpStatus())
             else -> emit("""{"id":${frame["id"]},"error":{"code":-32601,"message":"Method not found"}}""")
         }
     }

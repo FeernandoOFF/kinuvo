@@ -14,6 +14,7 @@ import kinuvo.harness.HarnessPolicy
 import kinuvo.harness.HarnessSink
 import kinuvo.harness.HarnessToolCall
 import kinuvo.harness.HarnessVerdict
+import kinuvo.harness.McpServerDescriptor
 import kinuvo.harness.RunKind
 import kinuvo.harness.SessionBinding
 import kinuvo.harness.SteeringSource
@@ -29,6 +30,7 @@ import kinuvo.protocol.session.RunEndOutcome
 import kinuvo.protocol.session.RunId
 import kinuvo.protocol.session.SessionEntry
 import kinuvo.protocol.session.SessionId
+import kinuvo.protocol.session.ToolCallId
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import kinuvo.testing.RealTime
@@ -45,6 +47,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import java.io.File
 import java.io.IOException
@@ -143,8 +146,8 @@ private class SessionRig(
         binding,
     )
 
-    suspend fun send(session: ExecutionSession, prompt: String, run: String, instructions: String? = null) =
-        session.submit(ExecutionInput(prompt, runId = RunId(run), instructions = instructions), SteeringSource.None)
+    suspend fun send(session: ExecutionSession, prompt: String, run: String, instructions: String? = null, mcp: McpServerDescriptor? = null) =
+        session.submit(ExecutionInput(prompt, runId = RunId(run), instructions = instructions, mcp = mcp), SteeringSource.None)
 
     suspend fun until(condition: (List<HarnessEvent>) -> Boolean): List<HarnessEvent> = withTimeout(DEADLINE_MILLIS) { events.first(condition) }
 
@@ -659,6 +662,114 @@ val CodexSessionTest by testSuite(testConfig = TestConfig.testScope(false)) {
             assertTrue(rig.terminals().isEmpty())
             assertFailsWith<ExecutionRejected> { rig.send(session, "hello", "r2") }
             assertFalse(rig.lost().size > 1)
+        }
+    }
+
+    test("a turn's Kinuvo MCP is the only server, reached through the proxy: delegated without a native decision, Codex's own item dropped, the credential only in the proxy") {
+        lateinit var rig: SessionRig
+        val stub = StubMcp { runBlocking { rig.binding.state.boundSink(delegated = true).publish(AgentEvent.ToolCallStart(ToolCallId("x"), "probe", "{}")) } }
+        try {
+            rig = SessionRig()
+            withSession(rig) { _, session ->
+                rig.send(session, "delegate", "r1", mcp = McpServerDescriptor(stub.url, "Bearer server-secret", setOf("probe")))
+                rig.ended()
+                val config = rig.home.resolve("config.toml").readText()
+                assertTrue("[mcp_servers.kinuvo]" in config && "enabled_tools = [\"probe\"]" in config && "url = \"http://127.0.0.1:" in config && stub.url !in config, config)
+                assertTrue("server-secret" !in config + rig.launches.joinToString() + rig.environments.joinToString() + rig.journalLines().joinToString())
+                assertTrue(rig.environments.single().getValue(MCP_CAPABILITY_VAR).length >= 32)
+                assertEquals(listOf("start", "prompt delegate", "hook allow mcp__kinuvo__probe allow", "updated {}", "mcp:200"), rig.journalLines())
+                assertEquals(listOf("Bearer server-secret" to null), stub.seen.map { it.authorization to it.chosen })
+                assertTrue(rig.calls.isEmpty())
+                assertTrue(rig.commits().filterIsInstance<SessionEntry.ToolCall>().isEmpty() && rig.commits().filterIsInstance<SessionEntry.Notice>().isEmpty())
+                assertEquals(RunEndOutcome.Completed, rig.terminals().single().outcome)
+            }
+        } finally {
+            stub.stop()
+        }
+    }
+
+    test("a delegated call that never reached the Server is reported once, as a Notice and never as a result") {
+        val stub = StubMcp()
+        try {
+            withSession(SessionRig(env = mapOf("FAKE_MCP_CAPABILITY" to "stale"))) { rig, session ->
+                rig.send(session, "delegate", "r1", mcp = McpServerDescriptor(stub.url, "Bearer server-secret", setOf("probe")))
+                rig.ended()
+                assertTrue("mcp:401" in rig.journalLines() && stub.seen.isEmpty())
+                val notice = rig.commits().filterIsInstance<SessionEntry.Notice>().single()
+                assertEquals("harness_call_failed", notice.code)
+                assertTrue("1 Kinuvo tool call did not reach Kinuvo" in notice.message)
+                assertTrue(rig.commits().filterIsInstance<SessionEntry.ToolResult>().isEmpty())
+                assertEquals(RunEndOutcome.Completed, rig.terminals().single().outcome)
+            }
+        } finally {
+            stub.stop()
+        }
+    }
+
+    test("an impostor of Kinuvo's server, a tool outside its inventory, or any MCP call in a turn without MCP is blocked with a Notice and never forwarded") {
+        val stub = StubMcp()
+        try {
+            for ((tool, mcp) in listOf(
+                "mcp__kinuvo__other" to McpServerDescriptor(stub.url, "Bearer s", setOf("probe")), "mcp__other__probe" to McpServerDescriptor(stub.url, "Bearer s", setOf("probe")),
+                "mcp__kinuvo__probe" to null, "mcp__kinuvo__probe" to McpServerDescriptor(stub.url, "Bearer s", emptySet()),
+            )) withSession(SessionRig(env = mapOf("FAKE_MCP_TOOL" to tool))) { rig, session ->
+                rig.send(session, "delegate", "r1", mcp = mcp)
+                rig.ended()
+                assertTrue(rig.journalLines().any { it.startsWith("hook block $tool") } && rig.journalLines().none { it.startsWith("mcp:") }, "$tool: ${rig.journalLines()}")
+                assertEquals("harness_call_denied", rig.commits().filterIsInstance<SessionEntry.Notice>().single().code)
+                assertEquals(mcp?.toolNames.isNullOrEmpty(), "mcp_servers" !in rig.home.resolve("config.toml").readText(), tool)
+            }
+            assertTrue(stub.seen.isEmpty())
+        } finally {
+            stub.stop()
+        }
+    }
+
+    test("consecutive turns each get their own server config, credential and proxy; the earlier ones stop working") {
+        val first = StubMcp()
+        val second = StubMcp()
+        fun status(url: String, capability: String): Int = try {
+            (java.net.URI(url).toURL().openConnection() as java.net.HttpURLConnection).run {
+                requestMethod = "POST"
+                doOutput = true
+                setRequestProperty("Authorization", "Bearer $capability")
+                outputStream.use { it.write("""{"jsonrpc":"2.0","id":1,"method":"tools/list"}""".toByteArray()) }
+                responseCode.also { disconnect() }
+            }
+        } catch (e: IOException) { -1 }
+        try {
+            withSession { rig, session ->
+                rig.send(session, "delegate", "r1", mcp = McpServerDescriptor(first.url, "Bearer one", setOf("probe")))
+                rig.ended()
+                val oldUrl = Regex("""url = "([^"]+)"""").find(rig.home.resolve("config.toml").readText())!!.groupValues[1]
+                val oldCapability = rig.environments[0].getValue(MCP_CAPABILITY_VAR)
+                rig.send(session, "delegate", "r2", mcp = McpServerDescriptor(second.url, "Bearer two", setOf("probe", "other")))
+                rig.ended(2)
+                assertTrue("enabled_tools = [\"other\",\"probe\"]" in rig.home.resolve("config.toml").readText())
+                assertEquals("Bearer one", first.seen.single().authorization)
+                assertEquals("Bearer two", second.seen.single().authorization)
+                assertTrue(oldCapability != rig.environments[1].getValue(MCP_CAPABILITY_VAR))
+                assertTrue(status(oldUrl, oldCapability) != 200)
+                assertEquals(1, first.seen.size)
+                assertTrue(rig.lost().isEmpty())
+            }
+        } finally {
+            first.stop()
+            second.stop()
+        }
+    }
+
+    test("a Codex whose MCP status is not exactly the turn's server is refused before any input is sent") {
+        val stub = StubMcp()
+        try {
+            for (mode in listOf("wrong-server", "extra-tool", "missing-tool", "down", "malformed")) withSession(SessionRig(env = mapOf("FAKE_MCP" to mode))) { rig, session ->
+                assertFailsWith<ExecutionRejected>(mode) { rig.send(session, "delegate", "r1", mcp = McpServerDescriptor(stub.url, "Bearer s", setOf("probe", "other"))) }
+                assertTrue(rig.journalLines().none { it.startsWith("prompt") }, mode)
+                assertEquals(RunEndOutcome.Cancelled, rig.ended().filterIsInstance<HarnessEvent.TurnTerminal>().single().outcome)
+                assertTrue(rig.lost().isEmpty())
+            }
+        } finally {
+            stub.stop()
         }
     }
 }

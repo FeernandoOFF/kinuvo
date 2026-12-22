@@ -45,19 +45,21 @@ internal class CodexTurnHost(
     private val hookCommand = (helper + endpointFile.path).joinToString(" ", transform = ::shellQuote)
     private var profile: CodexProfile? = null
 
-    fun expectation(webSearch: Boolean) = CodexExpectation(
-        CodexProfile(hookCommand, webSearch, projects = workspaces()), configFile.path, canonical = { path -> runCatching { File(path).canonicalPath }.getOrDefault(path) },
+    fun expectation(webSearch: Boolean, mcp: CodexMcpConfig? = null) = CodexExpectation(
+        CodexProfile(hookCommand, webSearch, projects = workspaces(), mcp = mcp), configFile.path, setOfNotNull(mcp?.let { KINUVO_MCP }),
+        canonical = { path -> runCatching { File(path).canonicalPath }.getOrDefault(path) },
     )
 
     private fun workspaces() = trustedWorkspaces(cwd, listOfNotNull(System.getProperty("user.home")?.let(::File), ownerAuth.parentFile?.parentFile))
 
-    suspend fun start(scope: CoroutineScope, expectation: CodexExpectation, endpoint: CodexHookEndpoint): CodexProcess {
+    /** Starts the turn's process; its [capability], when it has Kinuvo MCP, is the only credential it is given, as an environment variable. */
+    suspend fun start(scope: CoroutineScope, expectation: CodexExpectation, endpoint: CodexHookEndpoint, capability: String? = null): CodexProcess {
         withContext(io) {
             prepareCodexHome(home, ownerAuth, expectation.profile.toToml())
             endpoint.write(endpointFile)
         }
         profile = expectation.profile
-        return CodexProcess.start(argv, scope, io, cwd, mapOf("CODEX_HOME" to home.path), launcher)
+        return CodexProcess.start(argv, scope, io, cwd, mapOf("CODEX_HOME" to home.path) + listOfNotNull(capability?.let { MCP_CAPABILITY_VAR to it }), launcher)
     }
 
     /** Enrolls exactly the [key] and [hash] Codex reported for the generated hook; nothing else is ever trusted. */

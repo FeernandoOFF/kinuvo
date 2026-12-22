@@ -27,7 +27,7 @@ private const val MAX_SUMMARY_CHARS = 500
  * Item types that execute something Kinuvo has not enabled; seeing one is a compatibility violation. A `plan` item is Codex's own output, not a
  * callable tool, so it and every other type not listed here is ignored.
  */
-private val UnsupportedTools = setOf("mcpToolCall", "dynamicToolCall", "functionCallOutput", "collabAgentToolCall", "subAgentActivity", "imageView", "imageGeneration", "sleep")
+private val UnsupportedTools = setOf("dynamicToolCall", "functionCallOutput", "collabAgentToolCall", "subAgentActivity", "imageView", "imageGeneration", "sleep")
 
 /** Hosted web search has no per-call gate; its items are expected only in a turn that was started with it enabled. */
 private const val WEB_SEARCH_ITEM = "webSearch"
@@ -66,6 +66,7 @@ internal class CodexReducer(private val generation: String) {
     private var turnId: String? = null
     private var requested = false
     private var webSearch = false
+    private var mcpTools = emptySet<String>()
     private var lost = false
     private var failure: String? = null
     private var usage: RunUsage? = null
@@ -83,6 +84,11 @@ internal class CodexReducer(private val generation: String) {
     /** Whether the reserved run's turn is started with hosted web search, which only then may report web search items. */
     fun webSearch(enabled: Boolean) {
         webSearch = enabled
+    }
+
+    /** The tools of the Kinuvo MCP server this run's Codex was verified to run. The Server authors those calls, so Codex's own items for them are dropped; any other MCP call is a violation. */
+    fun mcp(tools: Set<String>) {
+        mcpTools = tools
     }
 
     fun thread(id: String) {
@@ -221,6 +227,7 @@ internal class CodexReducer(private val generation: String) {
     private fun started(item: CodexItem, out: MutableList<CodexEffect>) {
         items[item.id]?.let { if (it.type != item.type) throw CodexProtocolException("Item ${item.id} changed type") else return }
         if (item.type in UnsupportedTools || (item.type == WEB_SEARCH_ITEM && !webSearch)) throw CodexProtocolException("Codex ran a tool that is not enabled (${item.type.take(40)})")
+        if (item.type == "mcpToolCall" && (item.server != KINUVO_MCP || item.tool !in mcpTools)) throw CodexProtocolException("Codex ran a tool that is not enabled (mcpToolCall)")
         val id = entryId(item.id)
         val state = when (item.type) {
             "agentMessage" -> Item(Kind.Text, item.type, id).also { items[item.id] = it; item.text?.let { text -> append(it, text, out) } }
@@ -351,6 +358,7 @@ internal class CodexReducer(private val generation: String) {
         stopping = null
         requested = false
         webSearch = false
+        mcpTools = emptySet()
         failure = null
         usage = null
         items.clear()

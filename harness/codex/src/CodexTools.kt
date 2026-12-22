@@ -38,7 +38,7 @@ internal fun nativeCall(name: String, input: JsonObject): CodexCall = when (name
         val paths = patchPaths(input.text("command"))
         CodexCall(name, HarnessToolCall(name, null, false, HarnessNativeToolCall(nativeIdentity(name), HarnessToolCategory.Edit, input, paths = paths)), null, paths)
     }
-    else -> throw CodexToolRefused(if (name.startsWith("mcp__")) "MCP tools are not available" else "$name is not available".take(MAX_SHOWN))
+    else -> throw CodexToolRefused("$name is not available".take(MAX_SHOWN))
 }
 
 internal fun webSearchCall() = HarnessToolCall(
