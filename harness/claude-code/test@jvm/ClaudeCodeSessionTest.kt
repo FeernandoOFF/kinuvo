@@ -239,7 +239,7 @@ val ClaudeCodeMcpSessionTest by testSuite(testConfig = TestConfig.testScope(fals
             withSession(SessionRig(env = mapOf("FAKE_MCP" to failure))) { rig, session ->
                 assertFailsWith<ExecutionRejected> { rig.send(session, "say-hello", "r1", mcp = stub.descriptor) }
                 assertTrue(rig.journalLines().none { it.startsWith("input:") })
-                if (failure != "set-error") rig.until("lost") { rig.lost().size == 1 }
+                if (failure != "set-error") rig.until("lost") { rig.lost().size == 1 } else rig.until("terminal") { rig.terminals().isNotEmpty() }
                 assertEquals(if (failure == "set-error") listOf(RunEndOutcome.Cancelled) else emptyList(), rig.terminals().map { it.outcome })
                 assertEquals(if (failure == "set-error") 0 else 1, rig.lost().size)
             }
