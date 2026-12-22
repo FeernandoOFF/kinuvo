@@ -29,7 +29,7 @@ private const val RUNNING = """{"sessionUpdate":"state_update","state":"running"
 private const val MESSAGE = """{"sessionUpdate":"agent_message_chunk","messageId":"m","content":{"type":"text","text":"hi"}}"""
 private const val IDLE = """{"sessionUpdate":"state_update","state":"idle","stopReason":"end_turn"}"""
 
-private class Rig(val sink: LaneRecording, val lane: AcpLane, val reducer: AcpReducer, val seen: MutableList<HarnessEvent>) {
+private class Rig(val sink: LaneRecording, val lane: AcpLane, val reducer: AcpReducer, val seen: MutableList<HarnessEvent>, val state: ExecutionState) {
     val terminals get() = seen.filterIsInstance<HarnessEvent.TurnTerminal>()
     val starts get() = seen.filterIsInstance<HarnessEvent.TurnStarted>().map { it.runId }
 }
@@ -38,7 +38,8 @@ private fun TestScope.rig(emit: suspend (HarnessEvent, MutableList<HarnessEvent>
     val seen = mutableListOf<HarnessEvent>()
     val sink = LaneRecording()
     val lane = AcpLane { emit(it, seen) }.also { it.start(backgroundScope) }
-    return Rig(sink, lane, AcpReducer(ExecutionState(SessionId("s"), generation = "g", sink = sink), lane), seen)
+    val state = ExecutionState(SessionId("s"), generation = "g", sink = sink)
+    return Rig(sink, lane, AcpReducer(state, lane), seen, state)
 }
 
 val AcpLaneTest by testSuite(testConfig = TestConfig.testScope(false)) {
@@ -173,6 +174,32 @@ val AcpLaneTest by testSuite(testConfig = TestConfig.testScope(false)) {
             rig.reducer.update(raw("""{"sessionUpdate":"state_update","state":"idle","stopReason":"refusal"}"""))
             runCurrent()
             assertEquals(listOf(RunEndOutcome.Completed, RunEndOutcome.Cancelled, RunEndOutcome.Failed("The harness stopped this turn (refusal).")), rig.terminals.map { it.outcome })
+        }
+    }
+
+    test("a turn stopped before its prompt was written leaves the harness idle, so the next prompt is not refused", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            val rig = rig()
+            rig.reducer.submitted(RunId("requested"))
+            assertEquals(ExecutionPhase.Running, rig.state.snapshot().phase)
+            rig.reducer.abandoned(RunId("requested"))
+            runCurrent()
+            assertEquals(listOf(RunEndOutcome.Cancelled), rig.terminals.map { it.outcome })
+            assertEquals(ExecutionPhase.Idle, rig.state.snapshot().phase)
+            rig.reducer.submitted(RunId("next"))
+            assertEquals(ExecutionPhase.Running, rig.state.snapshot().phase)
+        }
+    }
+
+    test("a turn stopped before its prompt was written after the runner lost the harness still ends its run", testConfig = TestConfig.testScope(true)) {
+        with(testScope) {
+            val rig = rig()
+            rig.reducer.submitted(RunId("requested"))
+            rig.state.lost()
+            rig.reducer.abandoned(RunId("requested"))
+            runCurrent()
+            assertEquals(listOf(RunEndOutcome.Cancelled), rig.terminals.map { it.outcome })
+            assertEquals(ExecutionPhase.Lost, rig.state.snapshot().phase)
         }
     }
 
