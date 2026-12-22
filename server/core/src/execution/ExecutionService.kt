@@ -28,6 +28,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 
+private const val CLAUDE_CODE = "claude-code"
+
 /** Harness connections, external Agents, remote links and the Agent list that merges them with native Agents. */
 class ExecutionService internal constructor(
     private val harness: AgentRuntime,
@@ -215,6 +217,7 @@ class ExecutionService internal constructor(
     suspend fun saveConnection(config: HarnessConnection): HarnessConnectionStatus {
         val saved = management.withLock {
             if (external.inUse(config.id)) raise(ExecutionError.ConnectionInUse)
+            if (config.connection is ExecutionConnection.ClaudeCode && !capabilities().offers(Integration.Harness, CLAUDE_CODE)) raise(ExecutionError.Invalid("Claude Code isn't available on this Server"))
             guarded { registry.save(config) }.also { catalogChanged() }
         }
         if (config.connection !is ExecutionConnection.Remote) return saved

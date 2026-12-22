@@ -31,6 +31,7 @@ import kinuvo.protocol.capability.*
 import kinuvo.protocol.computer.*
 import kinuvo.protocol.connection.*
 import kinuvo.protocol.device.*
+import kinuvo.protocol.execution.*
 import kinuvo.protocol.model.*
 import kinuvo.protocol.plugin.*
 import kinuvo.protocol.session.*
@@ -288,6 +289,9 @@ val EmbeddedServerHostTest by testSuite(testConfig = TestConfig.testScope(false)
                         assertFalse(offered.offers(Integration.Exec) || offered.offers(Integration.Secrets) || offered.offers(Integration.Mcp))
                         assertTrue(offered.offers(Integration.Tasks, "local") && offered.offers(Integration.Knowledge, "markdown"))
                         assertTrue(offered.offers(Integration.Tools, "memory") && !offered.offers(Integration.Tools, "run_code"))
+                        assertFalse(offered.offers(Integration.Harness, "claude-code"))
+                        val refused = assertFailsWith<Exception> { client.call(ExecutionOperations.SaveConnection, HarnessConnection("claude", "Claude Code", ExecutionConnection.ClaudeCode())) }
+                        assertTrue("Claude Code isn't available on this Server" in refused.message.orEmpty(), refused.message)
                         val capabilities = client.call(SessionOperations.Capabilities, CapabilitiesParams(AgentId("default")))
                         assertTrue(capabilities.chat.actionable)
                         assertFalse(capabilities.input("image").actionable)

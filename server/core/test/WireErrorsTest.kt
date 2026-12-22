@@ -448,6 +448,7 @@ val WireErrorsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertEquals(WireErrorCode.InvalidParams, ask(ExecutionOperations.Grant, ExposureGrant("code", emptySet())).error?.code)
                     assertEquals(WireErrorCode.InvalidParams, ask(ExecutionOperations.SaveConnection, HarnessConnection("harness", "Harness", ExecutionConnection.Acp(emptyList()))).error?.code)
                     assertEquals(WireError(WireErrorCode.Unavailable, "The built-in harness is not configurable"), ask(ExecutionOperations.SaveConnection, HarnessConnection("harness", "Harness", ExecutionConnection.BuiltIn)).error)
+                    assertEquals(WireError(WireErrorCode.InvalidParams, "Claude Code isn't available on this Server"), ask(ExecutionOperations.SaveConnection, HarnessConnection("claude", "Claude Code", ExecutionConnection.ClaudeCode())).error)
                     assertEquals(WireError(WireErrorCode.InvalidParams, "Unknown execution connection"), ask(ExecutionOperations.SaveAgent, AgentRegistration(AgentId("managed"), "Managed", "nope", cwd = "/work")).error)
                     assertEquals(WireErrorCode.InvalidParams, ask(ExecutionOperations.SaveRemote, SaveRemoteLink("source", "http://127.0.0.1", " ")).error?.code)
                     val noRemote = WireError(WireErrorCode.Unavailable, "Remote Servers unavailable")

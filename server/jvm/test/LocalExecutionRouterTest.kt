@@ -1,0 +1,59 @@
+package kinuvo.server.jvm
+
+import de.infix.testBalloon.framework.core.testSuite
+import kinuvo.harness.ExecutionFactory
+import kinuvo.harness.ExecutionSession
+import kinuvo.harness.ExecutionSink
+import kinuvo.harness.HarnessGates
+import kinuvo.harness.HarnessSink
+import kinuvo.harness.SessionBinding
+import kinuvo.protocol.agent.AgentId
+import kinuvo.protocol.execution.AgentRegistration
+import kinuvo.protocol.execution.ExecutionConnection
+import kinuvo.protocol.execution.ExecutionProbe
+import kinuvo.protocol.execution.ExecutionReadiness
+import kinuvo.protocol.execution.ExecutionSnapshot
+import kinuvo.protocol.execution.HarnessConfigOption
+import kinuvo.protocol.execution.HarnessConnection
+import kinuvo.protocol.session.AgentEvent
+import kinuvo.protocol.session.SessionEntry
+import kinuvo.protocol.session.SessionId
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+
+private class NamedFactory(val name: String) : ExecutionFactory {
+    override fun gates(config: HarnessConnection, mode: String?) = HarnessGates(toolIdentity = name == "claude-code")
+    override suspend fun probe(config: HarnessConnection) = ExecutionProbe(ExecutionReadiness(true, true), title = name)
+    override suspend fun discover(config: HarnessConnection, cwd: String): List<HarnessConfigOption>? = emptyList<HarnessConfigOption>().takeIf { name == "claude-code" }
+    override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession = throw IllegalStateException(name)
+}
+
+val LocalExecutionRouterTest by testSuite {
+    test("each connection type reaches its own adapter for gates, probe, discover and open") {
+        val router = LocalExecutionRouter(NamedFactory("acp"), NamedFactory("claude-code"))
+        val claude = HarnessConnection("c", "Claude Code", ExecutionConnection.ClaudeCode())
+        val acp = HarnessConnection("a", "ACP", ExecutionConnection.Acp(listOf("agent")))
+        assertEquals(true, router.gates(claude).toolIdentity)
+        assertEquals(false, router.gates(acp).toolIdentity)
+        assertEquals("claude-code", router.probe(claude).title)
+        assertEquals("acp", router.probe(acp).title)
+        assertEquals(emptyList(), router.discover(claude, "/work"))
+        assertEquals(null, router.discover(acp, "/work"))
+        val scope = CoroutineScope(SupervisorJob())
+        try {
+            val binding = SessionBinding.of(
+                SessionId("s"),
+                object : ExecutionSink {
+                    override suspend fun publish(event: AgentEvent) {}
+                    override suspend fun commit(entries: List<SessionEntry>) {}
+                },
+                HarnessSink { }, { _, _ -> }, scope, initial = ExecutionSnapshot(SessionId("s")),
+            )
+            assertEquals("claude-code", assertFailsWith<IllegalStateException> { router.open(claude, AgentRegistration(AgentId("a"), "A", "c", cwd = "/work"), binding) }.message)
+            assertEquals("acp", assertFailsWith<IllegalStateException> { router.open(acp, AgentRegistration(AgentId("a"), "A", "a", cwd = "/work"), binding) }.message)
+        } finally { scope.cancel() }
+    }
+}
