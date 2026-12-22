@@ -56,7 +56,7 @@ internal fun extractHelperJars(outer: File, entries: List<String>, root: File): 
         }
         target.path
     }
-    root.listFiles()?.filter { it != directory }?.forEach { runCatching { it.deleteRecursively() } }
+    root.listFiles()?.filter { it != directory }?.forEach { runCatching { deleteWithoutFollowingLinks(it) } }
     paths
 }
 

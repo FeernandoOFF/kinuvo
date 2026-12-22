@@ -157,6 +157,15 @@ val CodexFactoryTest by testSuite(testConfig = TestConfig.testScope(false)) {
         }
     }
 
+    test("a Java launcher that runs but is not a working hook helper leaves Codex unavailable") {
+        val rig = ProbeRig(javaExecutable = File("/usr/bin/true"))
+        probing(rig) { probe ->
+            assertFalse(probe.readiness.online)
+            assertEquals("Kinuvo could not prepare Codex's hook helper", probe.readiness.reason)
+            assertTrue(rig.commands.isEmpty())
+        }
+    }
+
     test("deleting a Session removes its Codex home and its login link, and leaves the owner's login and other homes alone") {
         val rig = ProbeRig()
         try {

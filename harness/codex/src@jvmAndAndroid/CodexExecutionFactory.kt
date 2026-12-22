@@ -31,6 +31,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
+import java.util.concurrent.TimeUnit
 
 /**
  * Serves [ExecutionConnection.Codex] connections only, driving `codex app-server` on the Server's own host; the typed connection is read on every call.
@@ -63,8 +64,8 @@ class CodexExecutionFactory(
     private suspend fun helperProblem(): String? {
         if (helper == null && !javaExecutable.canExecute()) return NO_JAVA_REASON
         return try {
-            withContext(io) { helperCommand }
-            null
+            val command = withContext(io) { helperCommand }
+            if (helper == null && !withContext(io) { helperRuns(command) }) HELPER_REASON else null
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -161,7 +162,7 @@ class CodexExecutionFactory(
     private fun unready(reason: String, code: String, version: String? = null) = ExecutionProbe(ExecutionReadiness(true, false, reason, code), version = version, authenticated = null)
 
     override suspend fun sessionDeleted(sessionId: SessionId) {
-        withContext(NonCancellable + io) { deleteCodexHome(File(homesRoot, homeName(sessionId.value))) }
+        withContext(NonCancellable + io) { deleteWithoutFollowingLinks(File(homesRoot, homeName(sessionId.value))) }
     }
 
     override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession {
@@ -197,6 +198,17 @@ private const val MANAGED_HOOKS_WARNING = "Managed Codex hooks may run outside K
 private const val WINDOWS_REASON = "Native Codex isn't supported on Windows yet"
 private const val NO_JAVA_REASON = "This Kinuvo install has no Java launcher for Codex's hook helper"
 private const val HELPER_REASON = "Kinuvo could not prepare Codex's hook helper"
+private const val HELPER_CHECK_SECONDS = 15L
+
+/** Runs the helper once with no endpoint: a working helper blocks, exiting 2 with its reason; a launcher the OS refuses (unsigned, missing entitlement) does not. */
+private fun helperRuns(command: List<String>): Boolean {
+    val process = ProcessBuilder(command).redirectInput(ProcessBuilder.Redirect.from(File("/dev/null"))).redirectErrorStream(true).start()
+    return try {
+        process.waitFor(HELPER_CHECK_SECONDS, TimeUnit.SECONDS) && process.exitValue() == 2 && "could not decide" in process.inputStream.bufferedReader().readText()
+    } finally {
+        process.destroyForcibly()
+    }
+}
 
 /** The probe never answers an approval: any Codex sends is an error reply. */
 private object ProbeHandler : CodexRequestHandler {

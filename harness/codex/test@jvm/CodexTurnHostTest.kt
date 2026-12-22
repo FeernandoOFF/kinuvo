@@ -85,9 +85,12 @@ val CodexTurnHostTest by testSuite(testConfig = TestConfig.testScope(true)) {
             assertTrue(first.none { it.startsWith("-Dloader") || "PropertiesLauncher" in it || "BOOT-INF" in it })
             assertEquals(first, command())
 
+            val outside = File(base, "outside/keep.txt").apply { parentFile.mkdirs(); writeText("keep") }
+            Files.createSymbolicLink(File(root, "linked").toPath(), outside.parentFile.toPath())
             pack("codex two")
             val second = classPath(command())
             assertEquals("codex two", File(second[0]).readText())
+            assertTrue(outside.isFile, "cleaning old directories never follows a link")
             assertEquals(listOf(File(second[0]).parentFile.name), root.list()!!.toList(), "a changed helper replaces the old directory")
         } finally {
             base.deleteRecursively()

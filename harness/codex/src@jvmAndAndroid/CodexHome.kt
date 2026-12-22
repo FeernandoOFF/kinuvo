@@ -38,9 +38,9 @@ internal fun prepareCodexHome(home: File, ownerAuth: File, config: String = HOME
 
 internal fun homeName(sessionId: String) = sessionId.replace(Regex("[^A-Za-z0-9._-]"), "_").replace(Regex("^\\.+"), "_").take(100).ifEmpty { "_" }
 
-/** Removes a Session's private home, never following a link out of it: the `auth.json` link goes, the owner's login stays. */
-internal fun deleteCodexHome(home: File) {
-    val root = home.toPath()
+/** Removes [file] and everything under it, never following a link out of it: a Session home's `auth.json` link goes, the owner's login stays. */
+internal fun deleteWithoutFollowingLinks(file: File) {
+    val root = file.toPath()
     if (!Files.exists(root, LinkOption.NOFOLLOW_LINKS)) return
     Files.walkFileTree(root, object : SimpleFileVisitor<Path>() {
         override fun visitFile(file: Path, attrs: BasicFileAttributes) = FileVisitResult.CONTINUE.also { Files.delete(file) }
