@@ -1,0 +1,348 @@
+package kinuvo.harness.codex
+
+import kinuvo.harness.HarnessEvent
+import kinuvo.protocol.execution.ExecutionPhase
+import kinuvo.protocol.session.AgentEvent
+import kinuvo.protocol.session.RunEndOutcome
+import kinuvo.protocol.session.RunId
+import kinuvo.protocol.session.RunUsage
+import kinuvo.protocol.session.SessionEntry
+import kinuvo.protocol.session.ToolCallId
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+
+internal sealed interface CodexEffect {
+    data class Emit(val event: HarnessEvent) : CodexEffect
+    data class Phase(val phase: ExecutionPhase) : CodexEffect
+    data class Interrupt(val turnId: String) : CodexEffect
+    data object Kill : CodexEffect
+}
+
+private const val MAX_OUTPUT_CHARS = 100_000
+private const val MAX_SUMMARY_CHARS = 500
+internal const val COMMAND_TOOL = "Bash"
+internal const val PATCH_TOOL = "apply_patch"
+
+/**
+ * Item types that execute something Kinuvo has not enabled; seeing one is a compatibility violation. A `plan` item is Codex's own output, not a
+ * callable tool, so it and every other type not listed here is ignored.
+ */
+private val UnsupportedTools = setOf("mcpToolCall", "dynamicToolCall", "functionCallOutput", "collabAgentToolCall", "subAgentActivity", "webSearch", "imageView", "imageGeneration", "sleep")
+
+/**
+ * One generation's turns as Codex reports them. Synchronous and free of I/O: every call returns the effects the session performs, in order.
+ * A turn is TurnStarted, its output and commits, then exactly one TurnTerminal; a lost generation reports Lost once and nothing after it.
+ */
+internal class CodexReducer(private val generation: String) {
+    private enum class Kind { Text, Thinking, Command, Patch, Ignored }
+
+    private class Item(val kind: Kind, val type: String, val entryId: String) {
+        val text = StringBuilder()
+        val output = StringBuilder()
+        var summaries = -1
+        var done = false
+        var committed = false
+        var result: SessionEntry.ToolResult? = null
+
+        fun collect(delta: String) {
+            if (output.length < MAX_OUTPUT_CHARS) output.append(delta)
+        }
+    }
+
+    var threadId: String? = null
+        private set
+    /** The run a Stop was recorded for. */
+    var stopping: RunId? = null
+        private set
+    val busy: Boolean get() = run != null
+    val isLost: Boolean get() = lost
+
+    private var run: RunId? = null
+    private var turnId: String? = null
+    private var requested = false
+    private var lost = false
+    private var failure: String? = null
+    private var usage: RunUsage? = null
+    private val items = linkedMapOf<String, Item>()
+    private val notices = mutableSetOf<String>()
+
+    /** Reserves [runId] before its turn is requested. */
+    fun reserve(runId: RunId): List<CodexEffect> {
+        check(!lost) { "The Codex connection was lost" }
+        check(run == null) { "The harness is already running a turn" }
+        run = runId
+        return listOf(CodexEffect.Emit(HarnessEvent.TurnStarted(runId)), CodexEffect.Phase(ExecutionPhase.Running))
+    }
+
+    fun thread(id: String) {
+        threadId = id
+    }
+
+    /** The `turn/start` request is about to be written; from here an unanswered request may have started the turn. */
+    fun requested() {
+        if (!lost && run != null) requested = true
+    }
+
+    /** Codex acknowledged the turn; a Stop that came first interrupts now. */
+    fun accepted(id: String): List<CodexEffect> {
+        if (lost || run == null) return emptyList()
+        turnId = id
+        return if (stopping != null) listOf(CodexEffect.Interrupt(id)) else emptyList()
+    }
+
+    /** A reserved run whose turn was never requested, or that Codex refused, ends as cancelled here, since Codex has nothing to end. */
+    fun abandoned(refused: Boolean = false): List<CodexEffect> {
+        val abandoned = run
+        if (lost || abandoned == null || (requested && !refused)) return emptyList()
+        reset()
+        return terminal(abandoned, RunEndOutcome.Cancelled, null)
+    }
+
+    fun stop(): List<CodexEffect> {
+        if (lost || run == null || stopping != null) return emptyList()
+        stopping = run
+        return turnId?.let { listOf(CodexEffect.Interrupt(it)) } ?: emptyList()
+    }
+
+    /** Codex never ended the run [stopped] was recorded for; until its turn is requested the session cancels it instead, however long preparing takes. */
+    fun stopExpired(stopped: RunId): List<CodexEffect> =
+        if (!lost && requested && stopping == stopped && run == stopped) lost("Codex did not end the stopped turn in time") else emptyList()
+
+    /** A refused tool call of the active turn, ordered with the rest of the turn's output; dropped once the turn has ended. */
+    fun denied(itemId: String): List<CodexEffect> {
+        val active = run
+        if (lost || active == null) return emptyList()
+        val out = mutableListOf<CodexEffect>()
+        notice("harness-call-denied:${active.value}:$itemId", "harness_call_denied", "Refused a tool call: Codex tools are not available yet.", out)
+        return out
+    }
+
+    fun lost(reason: String): List<CodexEffect> {
+        if (lost) return emptyList()
+        lost = true
+        run = null
+        stopping = null
+        return listOf(CodexEffect.Emit(HarnessEvent.Lost(reason)), CodexEffect.Kill)
+    }
+
+    /** Revokes the generation without reporting anything. */
+    fun close() {
+        lost = true
+        run = null
+        stopping = null
+    }
+
+    /** A notification of the active turn; anything else, or anything after the turn's end, is ignored. */
+    fun receive(notification: CodexNotification): List<CodexEffect> {
+        if (lost || run == null || turnId == null) return emptyList()
+        val out = mutableListOf<CodexEffect>()
+        try {
+            handle(notification, out)
+        } catch (e: CodexProtocolException) {
+            out += lost(e.message ?: "Protocol failure")
+        }
+        return out
+    }
+
+    private fun verify(thread: String, turn: String) {
+        if (thread != threadId || turn != turnId) throw CodexProtocolException("Codex reported output for another turn")
+    }
+
+    private fun handle(notification: CodexNotification, out: MutableList<CodexEffect>) {
+        when (notification) {
+            is CodexNotification.TurnStarted -> verify(notification.value.threadId, notification.value.turn.id)
+            is CodexNotification.ItemStarted -> notification.value.let { verify(it.threadId, it.turnId); started(it.item, out) }
+            is CodexNotification.ItemCompleted -> notification.value.let { verify(it.threadId, it.turnId); completed(it.item, out) }
+            is CodexNotification.AgentMessageDelta -> delta(notification.value, Kind.Text) { append(it, notification.value.delta, out) }
+            is CodexNotification.ReasoningDelta -> if (notification.summary) delta(notification.value, Kind.Thinking) { reasoning(it, notification.value, out) }
+            is CodexNotification.CommandOutputDelta -> delta(notification.value, Kind.Command) { it.collect(notification.value.delta) }
+            is CodexNotification.FileChangeDelta -> delta(notification.value, Kind.Patch) { it.collect(notification.value.delta) }
+            is CodexNotification.TurnDiff -> verify(notification.value.threadId, notification.value.turnId)
+            is CodexNotification.TokenUsageUpdated -> tokens(notification.value)
+            is CodexNotification.Error -> notification.value.let {
+                verify(it.threadId, it.turnId)
+                if (!it.willRetry) failure = it.error.message
+            }
+            is CodexNotification.TurnCompleted -> completed(notification.value, out)
+        }
+    }
+
+    private fun entryId(id: String) = "${threadId}:$id"
+
+    private fun output(event: AgentEvent) = CodexEffect.Emit(HarnessEvent.Output(checkNotNull(run), event))
+
+    private fun commit(entries: List<SessionEntry>, out: MutableList<CodexEffect>) {
+        if (entries.isNotEmpty()) out += CodexEffect.Emit(HarnessEvent.Commit(run, entries, written = false))
+    }
+
+    private fun notice(id: String, code: String, text: String, out: MutableList<CodexEffect>) {
+        if (notices.add(id)) commit(listOf(SessionEntry.Notice(id, code, text)), out)
+    }
+
+    private fun delta(value: DeltaNotification, kind: Kind, apply: (Item) -> Unit) {
+        verify(value.threadId, value.turnId)
+        val item = items[value.itemId] ?: throw CodexProtocolException("Delta for an unknown item")
+        if (item.kind == Kind.Ignored || item.done) return
+        if (item.kind != kind) throw CodexProtocolException("Delta for a ${item.type} item")
+        apply(item)
+    }
+
+    private fun append(item: Item, delta: String, out: MutableList<CodexEffect>) {
+        if (delta.isEmpty()) return
+        item.text.append(delta)
+        out += output(if (item.kind == Kind.Text) AgentEvent.TextMessageContent(item.entryId, delta) else AgentEvent.ThinkingContent(item.entryId, delta))
+    }
+
+    private fun reasoning(item: Item, value: DeltaNotification, out: MutableList<CodexEffect>) {
+        val index = value.summaryIndex ?: 0
+        val separator = if (index > item.summaries && item.text.isNotEmpty()) "\n\n" else ""
+        item.summaries = maxOf(item.summaries, index)
+        append(item, separator + value.delta, out)
+    }
+
+    private fun tokens(value: TokenUsageNotification) {
+        verify(value.threadId, value.turnId)
+        val last = value.tokenUsage.last
+        val before = usage ?: RunUsage()
+        usage = RunUsage(before.inputTokens + last.inputTokens, before.outputTokens + last.outputTokens)
+    }
+
+    private fun started(item: CodexItem, out: MutableList<CodexEffect>) {
+        items[item.id]?.let { if (it.type != item.type) throw CodexProtocolException("Item ${item.id} changed type") else return }
+        if (item.type in UnsupportedTools) throw CodexProtocolException("Codex ran a tool that is not enabled (${item.type.take(40)})")
+        val id = entryId(item.id)
+        val state = when (item.type) {
+            "agentMessage" -> Item(Kind.Text, item.type, id).also { items[item.id] = it; item.text?.let { text -> append(it, text, out) } }
+            "reasoning" -> Item(Kind.Thinking, item.type, id).also { items[item.id] = it }
+            "commandExecution" -> Item(Kind.Command, item.type, id).also { items[item.id] = it; call(item, COMMAND_TOOL, commandArguments(item), out) }
+            "fileChange" -> Item(Kind.Patch, item.type, id).also { items[item.id] = it; call(item, PATCH_TOOL, patchArguments(item), out) }
+            else -> Item(Kind.Ignored, item.type, id).also { items[item.id] = it }
+        }
+        if (state.type == "contextCompaction") notice("compacted:$generation:${item.id}", "harness_compacted", "The harness compacted its context.", out)
+    }
+
+    private fun call(item: CodexItem, name: String, args: String, out: MutableList<CodexEffect>) {
+        out += output(AgentEvent.ToolCallStart(ToolCallId(item.id), name, args))
+        commit(listOf(SessionEntry.ToolCall(ToolCallId(item.id), name, args, files = item.changes.map { it.path })), out)
+    }
+
+    private fun commandArguments(item: CodexItem) = buildJsonObject {
+        put("command", item.command.orEmpty())
+        item.cwd?.let { put("cwd", it) }
+    }.toString()
+
+    private fun patchArguments(item: CodexItem) = buildJsonObject {
+        put("changes", buildJsonArray { item.changes.forEach { add(buildJsonObject { put("path", it.path); put("kind", changeKind(it)) }) } })
+    }.toString()
+
+    private fun changeKind(change: CodexFileChange) = (change.kind?.get("type") as? JsonPrimitive)?.content ?: "update"
+
+    private fun completed(item: CodexItem, out: MutableList<CodexEffect>) {
+        started(item, out)
+        val state = checkNotNull(items[item.id])
+        when (state.kind) {
+            Kind.Text -> text(state, item.text, out)
+            Kind.Thinking -> thinking(state, item.summary.filter { it.isNotEmpty() }.joinToString("\n\n"), out)
+            Kind.Command -> result(item, state, COMMAND_TOOL, item.aggregatedOutput ?: state.output.toString(), failed(item) || (item.exitCode ?: 0) != 0, out)
+            Kind.Patch -> result(item, state, PATCH_TOOL, patchSummary(item, state), failed(item), out)
+            Kind.Ignored -> Unit
+        }
+        state.done = true
+    }
+
+    private fun failed(item: CodexItem) = item.status == "failed" || item.status == "declined"
+
+    private fun text(state: Item, final: String?, out: MutableList<CodexEffect>) {
+        val full = final ?: state.text.toString()
+        val streamed = state.text.toString()
+        if (state.done) {
+            if (full != streamed) throw CodexProtocolException("Conflicting final content for ${state.entryId}")
+            return
+        }
+        if (full != streamed) {
+            if (full.startsWith(streamed)) append(state, full.substring(streamed.length), out)
+            else {
+                state.text.clear().append(full)
+                if (full.isNotEmpty()) out += output(AgentEvent.ExecutionEntryChanged(SessionEntry.AssistantMessage(full, state.entryId)))
+            }
+        }
+        if (full.isNotEmpty()) {
+            out += output(AgentEvent.TextMessageEnd(state.entryId, full))
+            state.committed = true
+            commit(listOf(SessionEntry.AssistantMessage(full, state.entryId)), out)
+        }
+    }
+
+    private fun thinking(state: Item, full: String, out: MutableList<CodexEffect>) {
+        if (state.done) return
+        val streamed = state.text.toString()
+        if (full.isNotEmpty() && full != streamed) {
+            if (full.startsWith(streamed)) append(state, full.substring(streamed.length), out) else state.text.clear().append(full)
+        }
+        val text = state.text.toString()
+        if (text.isNotEmpty()) {
+            state.committed = true
+            commit(listOf(SessionEntry.Reasoning(text, messageId = state.entryId)), out)
+        }
+    }
+
+    private fun patchSummary(item: CodexItem, state: Item): String {
+        val summary = item.changes.joinToString("\n") { "${changeKind(it)} ${it.path}" }
+        val diffs = item.changes.filter { it.diff.isNotBlank() }.joinToString("\n") { "--- ${it.path}\n${it.diff}" }
+        return listOf(summary, diffs, state.output.toString()).filter { it.isNotBlank() }.joinToString("\n")
+    }
+
+    private fun result(item: CodexItem, state: Item, name: String, raw: String, isError: Boolean, out: MutableList<CodexEffect>) {
+        val bounded = if (raw.length > MAX_OUTPUT_CHARS) raw.take(MAX_OUTPUT_CHARS) + "\n[truncated]" else raw
+        val text = if (bounded.isBlank() && item.status == "declined") "Kinuvo did not approve this call, so it did not run." else bounded
+        val entry = SessionEntry.ToolResult(ToolCallId(item.id), name, text, isError, exitCode = item.exitCode)
+        val before = state.result
+        if (before == entry) return
+        if (before != null) throw CodexProtocolException("Conflicting result for ${item.id}")
+        state.result = entry
+        out += output(AgentEvent.ToolCallResult(ToolCallId(item.id), text, isError))
+        commit(listOf(entry), out)
+    }
+
+    private fun completed(value: TurnNotification, out: MutableList<CodexEffect>) {
+        verify(value.threadId, value.turn.id)
+        val run = checkNotNull(run)
+        val stopped = stopping == run
+        val remaining = items.values.filter { !it.committed && it.text.isNotEmpty() && (it.kind == Kind.Text || it.kind == Kind.Thinking) }.map {
+            if (it.kind == Kind.Text) SessionEntry.AssistantMessage(it.text.toString(), it.entryId) else SessionEntry.Reasoning(it.text.toString(), messageId = it.entryId)
+        }
+        if (stopped) commit(listOf(SessionEntry.Notice("${run.value}:interrupted", "interrupted", "The harness stopped this turn.", remaining)), out) else commit(remaining, out)
+        val outcome = when {
+            stopped -> RunEndOutcome.Cancelled
+            value.turn.status == "completed" -> RunEndOutcome.Completed
+            value.turn.status == "failed" -> RunEndOutcome.Failed(failure(value.turn))
+            value.turn.status == "interrupted" -> RunEndOutcome.Failed("Codex interrupted the turn")
+            else -> throw CodexProtocolException("Codex ended the turn as ${value.turn.status.take(40)}")
+        }
+        val reported = usage
+        reset()
+        out += terminal(run, outcome, reported)
+    }
+
+    private fun failure(turn: CodexTurn): String {
+        val detail = redactSecrets(turn.error?.message ?: failure.orEmpty())
+        return "Codex failed the turn${if (detail.isBlank()) "" else ": $detail"}".take(MAX_SUMMARY_CHARS)
+    }
+
+    private fun terminal(run: RunId, outcome: RunEndOutcome, usage: RunUsage?) = listOf(
+        CodexEffect.Emit(HarnessEvent.TurnTerminal(run, outcome, usage)),
+        CodexEffect.Phase(ExecutionPhase.Idle),
+    )
+
+    private fun reset() {
+        run = null
+        turnId = null
+        stopping = null
+        requested = false
+        failure = null
+        usage = null
+        items.clear()
+    }
+}

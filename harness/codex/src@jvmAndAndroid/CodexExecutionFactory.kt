@@ -1,0 +1,159 @@
+package kinuvo.harness.codex
+
+import kinuvo.harness.ExecutionFactory
+import kinuvo.harness.ExecutionSession
+import kinuvo.harness.HarnessGates
+import kinuvo.harness.SessionBinding
+import kinuvo.protocol.execution.AgentRegistration
+import kinuvo.protocol.execution.ExecutionProbe
+import kinuvo.protocol.execution.ExecutionReadiness
+import kinuvo.protocol.execution.HarnessConfigOption
+import kinuvo.protocol.execution.HarnessConnection
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.plus
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
+import java.io.IOException
+import java.nio.file.Files
+
+/**
+ * Drives `codex app-server` on the Server's own host. Inactive: its gates are unproven, so nothing selects it, and no tool runs until the Policy gate
+ * lands. Each Session keeps a private Codex home under [homesRoot]; [launcher] is the test seam for the process.
+ */
+class CodexExecutionFactory(
+    private val io: CoroutineDispatcher,
+    private val homesRoot: File,
+    private val settings: CodexSettings = CodexSettings(),
+    private val launcher: CodexLauncher = processLauncher(io),
+    private val stopTimeoutMillis: Long = 3_000,
+    private val probeTimeoutMillis: Long = 20_000,
+    private val requestTimeoutMillis: Long = 30_000,
+    private val temporaryDirectory: () -> File = { File(System.getProperty("java.io.tmpdir")) },
+    private val windows: Boolean = System.getProperty("os.name").orEmpty().startsWith("Windows", ignoreCase = true),
+) : ExecutionFactory {
+    override fun gates(config: HarnessConnection, mode: String?): HarnessGates = HarnessGates.Unproven
+
+    override suspend fun discover(config: HarnessConnection, cwd: String): List<HarnessConfigOption>? = if (config.host == null) emptyList() else null
+
+    private fun environment(home: File) = mapOf("CODEX_HOME" to home.path)
+
+    /** Checks the executable, version and sign-in without a model request, in a throwaway working directory and Codex home. */
+    override suspend fun probe(config: HarnessConnection): ExecutionProbe {
+        if (config.host != null) return unready("Codex runs on the Server's own host", "unsupported")
+        if (windows) return unready(WINDOWS_REASON, "unavailable")
+        val launch = try { CodexLaunchOptions(settings.executable) } catch (e: IllegalArgumentException) { return unready("The Codex connection is invalid", "incompatible") }
+        val directory = withContext(io) { Files.createTempDirectory(temporaryDirectory().toPath(), "kinuvo-codex-probe").toFile() }
+        return try {
+            withTimeoutOrNull(probeTimeoutMillis) { check(launch, directory) } ?: unready("Codex did not answer in time", "unavailable")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IOException) {
+            unready("Codex could not be started", "not_found")
+        } catch (e: Exception) {
+            unready("Codex could not be checked", "unavailable")
+        } finally {
+            withContext(NonCancellable + io) { directory.deleteRecursively() }
+        }
+    }
+
+    private suspend fun check(launch: CodexLaunchOptions, directory: File): ExecutionProbe {
+        val reported = command(listOf(launch.executable, "--version"), directory.path)
+        if (reported.exit != 0) return unready("Codex did not report its version", "unavailable")
+        val version = CodexVersion.parse(reported.output)
+        if (version == null || !version.supported) return unready("Codex ${version ?: "(unknown version)"} is not a supported version", "incompatible", version?.toString())
+        val ownerAuth = File(settings.ownerHome(), "auth.json")
+        if (!ownerAuth.isFile) return needsSignIn(version)
+        val home = File(directory, "home")
+        withContext(io) { prepareCodexHome(home, ownerAuth) }
+        val scope = CoroutineScope(SupervisorJob() + io)
+        var process: CodexProcess? = null
+        var connection: CodexConnection? = null
+        try {
+            process = CodexProcess.start(launch.argv(), scope, io, directory.path, environment(home), launcher)
+            connection = CodexConnection(process, ProbeHandler, scope, requestTimeoutMillis)
+            val reportedByServer = connection.initialize(CodexClient).version
+            if (reportedByServer?.supported != true) return unready("Codex ${reportedByServer ?: "(unknown version)"} is not a supported version", "incompatible", version.toString())
+            return if (connection.readAccount().needsSignIn) needsSignIn(version) else ExecutionProbe(ExecutionReadiness(true, true), "Codex", version.toString(), true)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (process == null) throw e
+            return when (e) {
+                is IOException, is CodexLostException, is CodexTimeoutException -> unready("Codex stopped answering while it was checked", "unavailable", version.toString())
+                else -> unready("Codex does not match the supported profile", "incompatible", version.toString())
+            }
+        } finally {
+            withContext(NonCancellable) {
+                connection?.close()
+                process?.close()
+                scope.cancel()
+            }
+        }
+    }
+
+    private fun needsSignIn(version: CodexVersion) =
+        ExecutionProbe(ExecutionReadiness(true, false, "Sign in with the Codex CLI", "needs_sign_in"), "Codex", version.toString(), false)
+
+    private class CommandResult(val exit: Int, val output: String)
+
+    private suspend fun command(argv: List<String>, cwd: String): CommandResult = coroutineScope {
+        val process = launcher.start(argv, cwd, emptyMap())
+        try {
+            runCatching { process.outputStream.close() }
+            val reader = async(io) { try { process.inputStream.readBytes().decodeToString().take(MAX_PROBE_OUTPUT) to process.waitFor() } catch (e: IOException) { "" to -1 } }
+            val result = withTimeoutOrNull(probeTimeoutMillis) { reader.await() }
+            result?.let { CommandResult(it.second, it.first) } ?: CommandResult(-1, "")
+        } finally {
+            killTree(process)
+        }
+    }
+
+    private fun unready(reason: String, code: String, version: String? = null) = ExecutionProbe(ExecutionReadiness(true, false, reason, code), version = version, authenticated = null)
+
+    override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession {
+        require(registration.connectionId == config.id) { "Agent ${registration.id.value} is not bound to connection ${config.id}" }
+        require(config.host == null) { "Codex runs on the Server's own host" }
+        require(!windows) { WINDOWS_REASON }
+        val cwd = requireNotNull(registration.cwd) { "Codex needs a working directory" }
+        require(File(cwd).isAbsolute) { "The working directory must be absolute: $cwd" }
+        val options = CodexLaunchOptions(settings.executable)
+        val home = File(homesRoot, homeName(binding.state.sessionId.value))
+        val previous = binding.state.snapshot().externalSessionId
+        val own = binding.scope + SupervisorJob(binding.scope.coroutineContext[Job])
+        var session: CodexSession? = null
+        try {
+            val ownerAuth = File(settings.ownerHome(), "auth.json")
+            withContext(io) { prepareCodexHome(home, ownerAuth) }
+            val launch: suspend (CoroutineScope) -> CodexProcess = { scope ->
+                withContext(io) { prepareCodexHome(home, ownerAuth) }
+                CodexProcess.start(options.argv(), scope, io, cwd, environment(home), launcher)
+            }
+            session = CodexSession(binding, own, previous, cwd, settings.model, stopTimeoutMillis, requestTimeoutMillis, launch)
+            return session.also { it.start() }
+        } catch (e: Throwable) {
+            withContext(NonCancellable) {
+                session?.close()
+                own.cancel()
+            }
+            throw e
+        }
+    }
+}
+
+private const val MAX_PROBE_OUTPUT = 64 * 1024
+private const val WINDOWS_REASON = "Native Codex isn't supported on Windows yet"
+
+/** The probe never answers an approval: any Codex sends is an error reply. */
+private object ProbeHandler : CodexRequestHandler {
+    override suspend fun commandApproval(request: CommandApprovalRequest): ApprovalDecision = error("The probe runs no tools")
+    override suspend fun fileChangeApproval(request: FileChangeApprovalRequest): ApprovalDecision = error("The probe runs no tools")
+}
