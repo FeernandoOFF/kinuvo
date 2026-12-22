@@ -79,7 +79,8 @@ test report. `KINUVO_LIVE_NATIVE=1` enables the native JVM live-call peer tests.
 Server as plain ACP connections: option discovery, a one-word prompt, cancel and
 resume after a restart. Claude Code is a native connection in the apps; this
 suite only checks its ACP adapter. Each adapter must be on `PATH` and signed in
-(`claude`, `codex login`); a missing one is skipped. It uses your subscription, so run it by hand only, never in CI:
+(`claude`, `codex login`); a missing one is skipped. It uses your subscription, so
+run it by hand only, never in CI:
 
 ```sh
 KINUVO_LIVE_ACP=1 ./gradlew :testing:server-testing:test --tests 'kinuvo.testing.server.LiveAcpTest*' --rerun
