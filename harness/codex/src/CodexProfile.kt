@@ -146,8 +146,7 @@ internal fun workspaceMcpServers(config: ConfigReadResponse, expectation: CodexE
         .flatMap { ((it["config"] as? JsonObject)?.get("mcp_servers") as? JsonObject)?.keys.orEmpty() }
         .toSet()
 
-/** A workspace stdio MCP server's own process, as Codex starts it at `thread/start`; [env] names only, never values. */
-/** [env] holds `NAME=value` for the variables the config sets and `NAME` for those it passes through. */
+/** A workspace stdio MCP server's own process, as Codex starts it at `thread/start`; [env] holds `NAME=value` for the variables the config sets and `NAME` for those it passes through. */
 internal data class McpLaunch(val server: String, val command: String, val args: List<String>, val cwd: String?, val env: List<String>)
 
 /** The stdio MCP servers the user and project layers (and the effective config) define and enable, which Codex would start; only valid once [settingsRefusal] passed. */

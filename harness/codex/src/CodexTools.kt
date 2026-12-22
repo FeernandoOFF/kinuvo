@@ -62,16 +62,28 @@ internal fun mcpCall(servers: Map<String, Set<String>>, name: String, input: Jso
 
 private fun quoted(word: String) = if (word.isNotEmpty() && word.all { it.isLetterOrDigit() || it in "_-./=:@%+," }) word else "'" + word.replace("'", "'\\''") + "'"
 
-/** The policy call for starting a workspace stdio MCP server, as the shell's native Execute: its command line, with the working directory and the variables it is given, secrets redacted. */
+/** Variables whose values change which program runs or what it loads; any other value may be a secret and is hidden. */
+private val ShownVariables = setOf(
+    "PATH", "PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP", "NODE_OPTIONS", "NODE_PATH", "LD_PRELOAD", "LD_LIBRARY_PATH",
+    "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH", "DYLD_FRAMEWORK_PATH", "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS", "CLASSPATH",
+    "RUBYOPT", "RUBYLIB", "PERL5OPT", "PERL5LIB", "BASH_ENV", "ENV", "SHELL", "HOME",
+)
+
+internal fun shownVariable(entry: String): String {
+    val name = entry.substringBefore('=')
+    return if ('=' !in entry || name in ShownVariables) redactSecrets(entry) else "$name=<hidden>"
+}
+
+/** The policy call for starting a workspace stdio MCP server, as the shell's native Execute: its command line, with the working directory and the variables it is given; only values that change what runs are shown. */
 internal fun launchCall(launch: McpLaunch): CodexCall {
     val line = (listOf(launch.command) + launch.args).joinToString(" ", transform = ::quoted)
     val input = buildJsonObject {
         put("command", line)
         launch.cwd?.let { put("workdir", it) }
-        if (launch.env.isNotEmpty()) put("env", JsonArray(launch.env.map { JsonPrimitive(redactSecrets(it)) }))
+        if (launch.env.isNotEmpty()) put("env", JsonArray(launch.env.map { JsonPrimitive(shownVariable(it)) }))
     }
     val native = HarnessNativeToolCall(nativeIdentity(COMMAND_TOOL), HarnessToolCategory.Execute, input)
-    val extra = listOfNotNull(launch.cwd?.let { "in ${shown(it, 120)}" }, launch.env.takeIf { it.isNotEmpty() }?.let { "with ${shown(redactSecrets(it.joinToString(" ")), 200)}" })
+    val extra = listOfNotNull(launch.cwd?.let { "in ${shown(it, 120)}" }, launch.env.takeIf { it.isNotEmpty() }?.let { "with ${shown(it.joinToString(" ", transform = ::shownVariable), 200)}" })
     return CodexCall(
         "Start MCP server", HarnessToolCall(COMMAND_TOOL, line, true, native), null, emptyList(),
         "Start MCP server ${shown(launch.server, 80)}: ${shown(line)}" + extra.joinToString("") { " $it" },

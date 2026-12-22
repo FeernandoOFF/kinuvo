@@ -868,7 +868,7 @@ val CodexSessionTest by testSuite(testConfig = TestConfig.testScope(false)) {
             assertEquals(HarnessToolCategory.Execute, launch.native!!.category)
             assertEquals("sh -c 'echo hi'", launch.command)
             assertEquals("/w", (launch.native!!.arguments as JsonObject)["workdir"]?.jsonPrimitive?.content)
-            assertEquals(JsonArray(listOf(JsonPrimitive("A=1"))), (launch.native!!.arguments as JsonObject)["env"])
+            assertEquals(JsonArray(listOf(JsonPrimitive("A=<hidden>"))), (launch.native!!.arguments as JsonObject)["env"])
             assertTrue(rig.journalLines().contains("start"))
         }
         withSession(SessionRig(env = env)) { rig, session ->
