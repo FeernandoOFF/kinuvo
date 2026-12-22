@@ -80,8 +80,8 @@ val HarnessScreenshotGallery by testSuite(testConfig = TestConfig.testScope(fals
                 render("harness-settings-detail-phone", 390, 844) {
                     theme { SettingsContent(settings(Route.Settings(AgentId("main"), SettingsSection.Harnesses, "codex")), SettingsActions(), sidebar = false) }
                 }
-                val form = AcpForm(name = "Codex", command = "codex-acp", args = listOf("--profile", "work"), environment = listOf("CODEX_HOME" to "/Users/test/.codex-work"))
-                val probed = form.copy(probe = ExecutionProbe(ExecutionReadiness(true, false, "Not signed in", "needs_sign_in"), "Codex", "0.9.2", authenticated = false,
+                val form = AcpForm(name = "Gemini CLI", command = "gemini", args = listOf("--experimental-acp"), environment = listOf("GOOGLE_CLOUD_PROJECT" to "work"))
+                val probed = form.copy(probe = ExecutionProbe(ExecutionReadiness(true, false, "Not signed in", "needs_sign_in"), "Gemini CLI", "0.9.2", authenticated = false,
                     Json.parseToJsonElement("""[{"id":"chatgpt","name":"ChatGPT account"},{"id":"api","name":"API key"}]""")), probed = form.acp)
                 render("harness-settings-acp-form-phone", 390, 844) {
                     theme { SettingsContent(settings(Route.Settings(AgentId("main"), SettingsSection.Harnesses, editing = true), probed), SettingsActions(), sidebar = false) }
