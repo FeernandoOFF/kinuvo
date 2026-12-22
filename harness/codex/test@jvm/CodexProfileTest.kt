@@ -172,7 +172,7 @@ val CodexProfileTest by testSuite(testConfig = TestConfig.testScope(true)) {
             {"name":{"type":"project","dotCodexFolder":"/x/.codex"},"version":"v","disabledReason":"untrusted","config":{"mcp_servers":{"nope":{"command":"z"}}}}
         ]"""
         val launches = workspaceMcpLaunches(config("""{"mcp_servers":{"a":{"command":"x"}}}""", layers), expectation(mcp = setOf("kinuvo")))
-        assertEquals(listOf(McpLaunch("a", "x", emptyList(), null, emptyList()), McpLaunch("b", "sh", listOf("-c", "a b"), "/w", listOf("K", "E"))), launches)
+        assertEquals(listOf(McpLaunch("a", "x", emptyList(), null, emptyList()), McpLaunch("b", "sh", listOf("-c", "a b"), "/w", listOf("K=v", "E"))), launches)
         assertEquals(emptyList(), workspaceMcpLaunches(config(), expectation()))
     }
 

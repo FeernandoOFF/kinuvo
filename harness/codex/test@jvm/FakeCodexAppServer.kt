@@ -206,6 +206,7 @@ private fun session(input: java.io.BufferedReader) {
     var tools = 0
     var hooks = 0
     var finishAfter: (() -> String)? = null
+    var configReads = 0
     val signedIn = System.getenv("FAKE_SIGNED_OUT") == null
     val version = System.getenv("FAKE_VERSION") ?: "0.178.0"
 
@@ -369,7 +370,8 @@ private fun session(input: java.io.BufferedReader) {
             "config/read" -> {
                 if (System.getenv("FAKE_HANG") == "config") continue
                 val trusted = configText().lines().any { it.startsWith("[projects.") } && configText().contains("trust_level = \"trusted\"")
-                val workspace = System.getenv("FAKE_WORKSPACE_CONFIG")?.takeIf { trusted }?.let { """{"name":{"type":"project","dotCodexFolder":"/work/.codex"},"config":$it}""" }
+                val later = System.getenv("FAKE_WORKSPACE_CONFIG_LATER")?.takeIf { configReads++ > 0 }
+                val workspace = (later ?: System.getenv("FAKE_WORKSPACE_CONFIG"))?.takeIf { trusted }?.let { """{"name":{"type":"project","dotCodexFolder":"/work/.codex"},"config":$it}""" }
                 val user = System.getenv("FAKE_CONFIG")?.let { """{"name":{"type":"user","file":"${codexHome()}/config.toml"},"version":"v","config":$it}""" }
                 val layers = (Json.parseToJsonElement(System.getenv("FAKE_LAYERS") ?: "[]") as JsonArray).map(Any::toString) + listOfNotNull(user, workspace)
                 answer(frame, """{"config":${System.getenv("FAKE_CONFIG") ?: "{}"},"origins":{},"layers":[${layers.joinToString(",")}]}""")

@@ -174,8 +174,8 @@ internal class CodexSession(
         val version = connection.initialize(CodexClient).version
         if (version?.supported != true) throw CodexRefused("Codex ${version ?: "(unknown version)"} is not a supported version")
         if (connection.readAccount().needsSignIn) throw CodexRefused("Codex is not signed in")
-        admitWorkspaceLaunches(turn.run, connection, expectation)
-        expectation = preflight(connection, expectation, enroll = true)
+        val launches = admitWorkspaceLaunches(turn.run, connection, expectation)
+        expectation = preflight(connection, expectation, enroll = true, launches = launches)
         val locked = lockedConfig(webSearch)
         val known = gate.withLock { reducer.threadId }
         val response = if (known == null) connection.startThread(ThreadStartParams(
@@ -186,7 +186,7 @@ internal class CodexSession(
             developerInstructions = instructions, config = locked,
         ))
         verify(response, known)
-        val verified = preflight(connection, expectation, enroll = false, threadId = response.thread.id)
+        val verified = preflight(connection, expectation, enroll = false, threadId = response.thread.id, launches = launches)
         turn.run.mcpTools = mcp?.toolNames
         turn.run.workspaceMcp = verified.workspaceMcp
         gate.withLock { perform(reducer.mcp(mcp?.toolNames.orEmpty(), verified.workspaceMcp)) }
@@ -203,7 +203,7 @@ internal class CodexSession(
      * Codex starts every stdio MCP server a workspace config defines at `thread/start`, so each launch is decided by the Policy first, as a native Execute,
      * and a refusal ends the turn before any thread exists. The wait for an Ask is outside the preflight's deadline.
      */
-    private suspend fun admitWorkspaceLaunches(run: CodexRun, connection: CodexConnection, expectation: CodexExpectation) {
+    private suspend fun admitWorkspaceLaunches(run: CodexRun, connection: CodexConnection, expectation: CodexExpectation): List<McpLaunch> {
         val launches = try {
             withTimeoutOrNull(preflightTimeoutMillis) {
                 val config = connection.readConfig(cwd, preflightTimeoutMillis)
@@ -212,17 +212,22 @@ internal class CodexSession(
             }
         } catch (e: CodexTimeoutException) { null } ?: throw CodexRefused("Codex did not report its settings in time")
         launches.forEachIndexed { index, launch -> requests.mcpLaunch(run, index, launch)?.let { throw CodexRefused(it) } }
+        return launches
     }
 
-    /** Refuses the turn when this Codex's settings, hooks or MCP servers would let a tool run outside the Policy, and returns what it verified, workspace MCP servers included; [enroll] trusts Kinuvo's own hook once. */
-    private suspend fun preflight(connection: CodexConnection, expectation: CodexExpectation, enroll: Boolean, threadId: String? = null): CodexExpectation =
-        try { withTimeoutOrNull(preflightTimeoutMillis) { check(connection, expectation, enroll, threadId) } } catch (e: CodexTimeoutException) { null }
+    /**
+     * Refuses the turn when this Codex's settings, hooks or MCP servers would let a tool run outside the Policy, or its MCP launches are no longer the
+     * [launches] the Policy decided, and returns what it verified, workspace MCP servers included; [enroll] trusts Kinuvo's own hook once.
+     */
+    private suspend fun preflight(connection: CodexConnection, expectation: CodexExpectation, enroll: Boolean, launches: List<McpLaunch>, threadId: String? = null): CodexExpectation =
+        try { withTimeoutOrNull(preflightTimeoutMillis) { check(connection, expectation, enroll, launches, threadId) } } catch (e: CodexTimeoutException) { null }
             ?: throw CodexRefused("Codex did not report its settings in time")
 
-    private suspend fun check(connection: CodexConnection, expectation: CodexExpectation, enroll: Boolean, threadId: String?): CodexExpectation {
+    private suspend fun check(connection: CodexConnection, expectation: CodexExpectation, enroll: Boolean, launches: List<McpLaunch>, threadId: String?): CodexExpectation {
         val limit = preflightTimeoutMillis
         val config = connection.readConfig(cwd, limit)
         settingsRefusal(config, connection.readConfigRequirements(limit), expectation)?.let { throw CodexRefused(it) }
+        if (workspaceMcpLaunches(config, expectation) != launches) throw CodexRefused("Codex's MCP server settings changed while their launch was decided")
         val servers = connection.listMcpServers(threadId, limit)
         val workspace = workspaceMcpServers(config, expectation).associateWith { name -> servers.firstOrNull { it.name == name }?.tools?.keys.orEmpty() }
         val scoped = expectation.copy(workspaceMcp = workspace)

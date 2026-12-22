@@ -147,6 +147,7 @@ internal fun workspaceMcpServers(config: ConfigReadResponse, expectation: CodexE
         .toSet()
 
 /** A workspace stdio MCP server's own process, as Codex starts it at `thread/start`; [env] names only, never values. */
+/** [env] holds `NAME=value` for the variables the config sets and `NAME` for those it passes through. */
 internal data class McpLaunch(val server: String, val command: String, val args: List<String>, val cwd: String?, val env: List<String>)
 
 /** The stdio MCP servers the user and project layers (and the effective config) define and enable, which Codex would start; only valid once [settingsRefusal] passed. */
@@ -163,7 +164,8 @@ private fun launch(server: String, config: JsonObject): McpLaunch? {
     if ((config["enabled"] as? JsonPrimitive)?.booleanOrNull == false) return null
     val command = config.text("command") ?: return null
     val args = (config["args"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
-    val env = (config["env"] as? JsonObject)?.keys.orEmpty() + (config["env_vars"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+    val env = (config["env"] as? JsonObject).orEmpty().map { (name, value) -> "$name=${(value as? JsonPrimitive)?.contentOrNull ?: value}" } +
+        (config["env_vars"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
     return McpLaunch(server, command, args, config.text("cwd"), env.toList())
 }
 

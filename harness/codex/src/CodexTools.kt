@@ -62,16 +62,16 @@ internal fun mcpCall(servers: Map<String, Set<String>>, name: String, input: Jso
 
 private fun quoted(word: String) = if (word.isNotEmpty() && word.all { it.isLetterOrDigit() || it in "_-./=:@%+," }) word else "'" + word.replace("'", "'\\''") + "'"
 
-/** The policy call for starting a workspace stdio MCP server, as the shell's native Execute: its command line, with the working directory and the names of the variables it is given. */
+/** The policy call for starting a workspace stdio MCP server, as the shell's native Execute: its command line, with the working directory and the variables it is given, secrets redacted. */
 internal fun launchCall(launch: McpLaunch): CodexCall {
     val line = (listOf(launch.command) + launch.args).joinToString(" ", transform = ::quoted)
     val input = buildJsonObject {
         put("command", line)
         launch.cwd?.let { put("workdir", it) }
-        if (launch.env.isNotEmpty()) put("env", JsonArray(launch.env.map(::JsonPrimitive)))
+        if (launch.env.isNotEmpty()) put("env", JsonArray(launch.env.map { JsonPrimitive(redactSecrets(it)) }))
     }
     val native = HarnessNativeToolCall(nativeIdentity(COMMAND_TOOL), HarnessToolCategory.Execute, input)
-    val extra = listOfNotNull(launch.cwd?.let { "in ${shown(it, 120)}" }, launch.env.takeIf { it.isNotEmpty() }?.let { "with ${shown(it.joinToString(", "), 120)}" })
+    val extra = listOfNotNull(launch.cwd?.let { "in ${shown(it, 120)}" }, launch.env.takeIf { it.isNotEmpty() }?.let { "with ${shown(redactSecrets(it.joinToString(" ")), 200)}" })
     return CodexCall(
         "Start MCP server", HarnessToolCall(COMMAND_TOOL, line, true, native), null, emptyList(),
         "Start MCP server ${shown(launch.server, 80)}: ${shown(line)}" + extra.joinToString("") { " $it" },
