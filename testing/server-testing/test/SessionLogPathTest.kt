@@ -47,9 +47,13 @@ private suspend fun KinuvoClient.looseRun(agent: AgentId, session: SessionId, fi
     awaitValue("the earlier run to end", 5.seconds) { runCatching { call(ChatOperations.Send, SendParams(agent, session, first)) }.getOrNull() }
 }
 
-/** Runs [first] in a loose custom-harness mode to completion, then explicitly removes the mode to exercise session replacement. */
+/** Runs [first] in a loose custom-harness mode to completion, including a delivery queued behind an earlier run, then removes the mode to exercise session replacement. */
 private suspend fun KinuvoClient.looseRunThenLower(server: TestServer, agent: AgentId, session: SessionId, first: String = "First question") {
     looseRun(agent, session, first)
+    awaitCondition("the run to be delivered and end", 5.seconds) {
+        val entries = history(agent, session)
+        entries.any { it is SessionEntry.UserMessage && it.text == first } && entries.count { it is SessionEntry.RunStarted } == entries.count { it is SessionEntry.RunEnded }
+    }
     lower(server, agent, session)
 }
 
