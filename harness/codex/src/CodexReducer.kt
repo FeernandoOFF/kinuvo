@@ -217,8 +217,9 @@ internal class CodexReducer(private val generation: String) {
         append(item, separator + value.delta, out)
     }
 
+    /** A resumed thread reports the usage of its last turn before the new one starts; that is not this run's. */
     private fun tokens(value: TokenUsageNotification) {
-        verify(value.threadId, value.turnId)
+        if (value.threadId != threadId || value.turnId != turnId) return
         val last = value.tokenUsage.last
         val before = usage ?: RunUsage()
         usage = RunUsage(before.inputTokens + last.inputTokens, before.outputTokens + last.outputTokens)

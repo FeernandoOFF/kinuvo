@@ -278,6 +278,36 @@ val CodexRequestsTest by testSuite(testConfig = TestConfig.testScope(true)) {
         assertEquals(ApprovalDecision.Decline, rig.requests.fileChangeApproval(FileChangeApprovalRequest("th1", "tu1", "p1")))
     } }
 
+    test("a patch applied from inside a shell command is approved under the shell call's item id, once, and only if its own hook allowed it") { virtual {
+        val rig = RequestsRig(this)
+        rig.policy.verdict = { if (it.native?.paths.orEmpty().contains("no.txt") || it.native?.arguments.toString().contains("blocked")) HarnessVerdict.Deny("no") else HarnessVerdict.Allow }
+        rig.begin()
+        assertFalse(rig.requests.hook(hook("exec-0", "Bash", bash("blocked; apply_patch <<'EOF'"))).allowed)
+        assertTrue(rig.requests.hook(hook("p0", "apply_patch", patchInput("a.txt"), extra = ""","parent_tool_use_id":"exec-0"""")).allowed)
+        assertEquals(ApprovalDecision.Decline, rig.requests.fileChangeApproval(FileChangeApprovalRequest("th1", "tu1", "exec-0")), "a patch under a denied shell call")
+        assertTrue(rig.requests.hook(hook("exec-1", "Bash", bash("apply_patch <<'EOF'"))).allowed)
+        assertTrue(rig.requests.hook(hook("p1", "apply_patch", patchInput("a.txt"), extra = ""","parent_tool_use_id":"exec-1"""")).allowed)
+        assertTrue(rig.requests.hook(hook("exec-2", "Bash", bash("apply_patch <<'EOF'"))).allowed)
+        assertFalse(rig.requests.hook(hook("p2", "apply_patch", patchInput("no.txt"), extra = ""","parent_tool_use_id":"exec-2"""")).allowed)
+        assertEquals(ApprovalDecision.Decline, rig.requests.fileChangeApproval(FileChangeApprovalRequest("th1", "tu1", "exec-2")), "the denied patch")
+        assertEquals(ApprovalDecision.Decline, rig.requests.fileChangeApproval(FileChangeApprovalRequest("th1", "tu1", "exec-1", grantRoot = "/work")))
+        assertEquals(ApprovalDecision.Accept, rig.requests.fileChangeApproval(FileChangeApprovalRequest("th1", "tu1", "exec-1")))
+        assertEquals(ApprovalDecision.Decline, rig.requests.fileChangeApproval(FileChangeApprovalRequest("th1", "tu1", "exec-1")))
+    } }
+
+    test("a Kinuvo MCP call is recognised by Codex's sanitized tool name, and only for the run's tools") { virtual {
+        val rig = RequestsRig(this)
+        rig.begin()
+        rig.run.mcpTools = setOf("odd.name v2", "plain")
+        assertEquals("odd_name_v2", callableName("odd.name v2"))
+        assertEquals("a_b_", callableName("a-b."))
+        assertTrue(rig.requests.hook(hook("m1", "mcp__kinuvo__odd_name_v2", "{}")).allowed)
+        assertTrue(rig.requests.hook(hook("m2", "mcp__kinuvo__plain", "{}")).allowed)
+        assertFalse(rig.requests.hook(hook("m3", "mcp__kinuvo__odd.name v2", "{}")).allowed)
+        assertFalse(rig.requests.hook(hook("m4", "mcp__kinuvo__other", "{}")).allowed)
+        assertFalse(rig.requests.hook(hook("m5", "mcp__other__plain", "{}")).allowed)
+    } }
+
     test("hosted web search is allowed only on a plain Allow, as a Network call without a URL") { virtual {
         val rig = RequestsRig(this)
         for ((verdict, expected) in listOf(HarnessVerdict.Allow to true, HarnessVerdict.Ask to false, HarnessVerdict.Deny("no") to false)) {

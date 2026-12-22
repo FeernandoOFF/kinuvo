@@ -39,6 +39,9 @@ private const val DENY = "deny"
 private const val MAX_USED_IDS = 10_000
 private const val MAX_REASON = 200
 
+/** The name Codex 0.178 gives a tool to the model and its hook: anything but ASCII letters, digits and `_` becomes `_`. A name it hashes or shortens is not recognised, so that call is refused; two allowed tools that map to the same name both match it, and the Server decides on the raw name. */
+internal fun callableName(tool: String) = tool.map { if (it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '_') it else '_' }.joinToString("").ifEmpty { "_" }
+
 /** The run whose tool calls are decided; compared by identity, so a call decided for an earlier run never applies to a later one. */
 internal class CodexRun(val runId: RunId, val kind: RunKind) {
     /** The tools of the Kinuvo MCP server Codex was verified to run for this turn; its calls are delegated only once this is set, and only for these. */
@@ -72,7 +75,7 @@ internal class CodexRequests(
 ) : CodexRequestHandler {
     private enum class Stage { Deciding, Allowed, Done }
 
-    private class Call(val id: String, val name: String, val input: JsonObject, val command: String?, val paths: List<String>, var stage: Stage = Stage.Deciding) {
+    private class Call(val id: String, val name: String, val input: JsonObject, val command: String?, val paths: List<String>, val parent: String?, var stage: Stage = Stage.Deciding) {
         val approvals = mutableSetOf<String>()
     }
 
@@ -150,6 +153,7 @@ internal class CodexRequests(
         val id = input.text("tool_use_id")
         val name = input.text("tool_name")
         val arguments = input["tool_input"] as? JsonObject
+        val parent = input.text("parent_tool_use_id")
         if (input.text("hook_event_name") != "PreToolUse" || id == null || name == null || arguments == null) return block("The hook input is malformed")
         if (input["agent_id"].let { it != null && it != JsonNull }) return block(DENIED)
         val run = lock.withLock { active?.takeIf { !closed } } ?: return block(DENIED)
@@ -167,9 +171,9 @@ internal class CodexRequests(
         val call = try {
             nativeCall(name, arguments)
         } catch (e: CodexToolRefused) {
-            return refuse(run, id, e.message ?: DENIED, admit(run, id, name, arguments, null))
+            return refuse(run, id, e.message ?: DENIED, admit(run, id, name, arguments, null, parent))
         }
-        val record = admit(run, id, name, arguments, call)
+        val record = admit(run, id, name, arguments, call, parent)
         if (record == null) return refuse(run, id, DENIED, null)
         try {
             return decide(run, record, call)
@@ -182,11 +186,11 @@ internal class CodexRequests(
     /** A Kinuvo MCP call is decided by the Server's own tool gate behind the proxy, so the hook only checks it is a call of this run's acknowledged server and tool; anything else under `mcp__` is refused. */
     private suspend fun delegateKinuvoMcp(run: CodexRun, id: String, name: String, arguments: JsonObject): CodexHookResult {
         val record = admit(run, id, name, arguments, null) ?: return refuse(run, id, DENIED, null)
-        if (run.mcpTools?.let { name.startsWith(KINUVO_PREFIX) && name.removePrefix(KINUVO_PREFIX) in it } != true) return refuse(run, id, MCP_REFUSED, record)
+        if (run.mcpTools?.let { tools -> name.startsWith(KINUVO_PREFIX) && tools.any { callableName(it) == name.removePrefix(KINUVO_PREFIX) } } != true) return refuse(run, id, MCP_REFUSED, record)
         return allow(run, record).also { if (it.allowed) onDelegated(id) }
     }
 
-    private suspend fun admit(run: CodexRun, id: String, name: String, arguments: JsonObject, call: CodexCall?): Call? = lock.withLock {
+    private suspend fun admit(run: CodexRun, id: String, name: String, arguments: JsonObject, call: CodexCall?, parent: String? = null): Call? = lock.withLock {
         if (active !== run || closed) return@withLock null
         if (used.size >= MAX_USED_IDS) {
             onExhausted()
@@ -196,7 +200,7 @@ internal class CodexRequests(
             calls.remove(id)?.stage = Stage.Done
             return@withLock null
         }
-        Call(id, name, arguments, call?.command, call?.paths.orEmpty()).also { calls[id] = it }
+        Call(id, name, arguments, call?.command, call?.paths.orEmpty(), parent).also { calls[id] = it }
     }
 
     private suspend fun decide(run: CodexRun, record: Call, call: CodexCall): CodexHookResult {
@@ -285,6 +289,7 @@ internal class CodexRequests(
 
     private fun JsonElement?.absent() = this == null || this == JsonNull
 
+    /** A patch applied from inside a shell command is approved under the shell call's item id, which its own hook names as `parent_tool_use_id`. */
     private suspend fun approved(thread: String, turn: String, itemId: String, approval: String, matches: (Call) -> Boolean): Boolean {
         val run = lock.withLock { active?.takeIf { !closed } } ?: return false
         val bound = try {
@@ -295,8 +300,9 @@ internal class CodexRequests(
         }
         if (!bound) return false
         return lock.withLock {
-            val call = calls[itemId]
-            active === run && call != null && call.stage == Stage.Allowed && matches(call) && call.approvals.add(approval)
+            val parent = calls[itemId]
+            val candidates = listOfNotNull(parent) + if (parent?.stage == Stage.Allowed) calls.values.filter { it.parent == itemId } else emptyList()
+            active === run && candidates.any { it.stage == Stage.Allowed && matches(it) && it.approvals.add(approval) }
         }
     }
 
