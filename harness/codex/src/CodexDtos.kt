@@ -184,6 +184,8 @@ data class CodexItem(
     val server: String? = null,
     val tool: String? = null,
     val arguments: JsonElement? = null,
+    val result: JsonElement? = null,
+    val error: JsonElement? = null,
     val summary: List<String> = emptyList(),
     val content: List<JsonElement> = emptyList(),
 )

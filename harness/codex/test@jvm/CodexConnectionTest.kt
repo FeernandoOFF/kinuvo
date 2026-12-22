@@ -172,6 +172,7 @@ val CodexConnectionTest by testSuite(testConfig = TestConfig.testScope(true)) {
         val rig = Rig(this)
         rig.pipe.emit("""{"id":5,"method":"execCommandApproval","params":{"callId":"c"}}""")
         rig.pipe.emit("""{"id":"x","method":"who/knows"}""")
+        rig.pipe.emit("""{"id":6,"method":"mcpServer/elicitation/request","params":{"serverName":"ws","threadId":"t","turnId":"u","mode":"form","message":"m","requestedSchema":{"type":"object","properties":{}}}}""")
         rig.pipe.emit("""{"method":"codex/event/task_started","params":{}}""")
         rig.pipe.emit(delta("kept"))
         runCurrent()

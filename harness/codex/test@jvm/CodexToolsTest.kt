@@ -133,4 +133,12 @@ val CodexToolsTest by testSuite(testConfig = TestConfig.testScope(true)) {
         val text = describe(many)
         assertTrue(text.startsWith("Edit f0, f1") && text.endsWith("and 8 more"), text)
     }
+
+    test("a workspace MCP launch shows only the values of variables that change what runs") {
+        assertEquals("PATH=/evil/bin", shownVariable("PATH=/evil/bin"))
+        assertEquals("LD_PRELOAD=/x.so", shownVariable("LD_PRELOAD=/x.so"))
+        assertEquals("AWS_SECRET_ACCESS_KEY=<hidden>", shownVariable("AWS_SECRET_ACCESS_KEY=abc123"))
+        assertEquals("DATABASE_URL=<hidden>", shownVariable("DATABASE_URL=postgres://u:pw@h/db"))
+        assertEquals("PASSED_THROUGH", shownVariable("PASSED_THROUGH"))
+    }
 }
