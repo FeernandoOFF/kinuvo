@@ -51,3 +51,5 @@ internal actual fun secureRandomBytes(count: Int): ByteArray = ByteArray(count).
 }
 
 internal actual fun Route.webApp() {}
+
+internal actual fun isBindFailure(e: Throwable): Boolean = false

@@ -85,7 +85,7 @@ private suspend fun KinuvoClient.catchUp(sessionId: SessionId, after: Int? = 0, 
         val changes = events(SessionOperations.Updates).filter { it.sessionId == sessionId }.map { it.change }.testIn(this, EVENT_TIMEOUT)
         call(SessionOperations.Subscribe, SubscribeParams(AgentId("default"), sessionId, after, limit))
         snapshot = (changes.awaitUntil { it is SessionChange.Snapshot }.last() as SessionChange.Snapshot).snapshot
-        changes.cancel()
+        changes.cancelAndIgnoreRemainingEvents()
     }
     return CaughtUp(snapshot.firstSeq, snapshot.entries, snapshot.state, snapshot.run.map { it.event })
 }
@@ -370,15 +370,16 @@ val ServerClientTest by testSuite(testConfig = TestConfig.testScope(false)) {
                             val approvalRequest = client.approvals().testIn(this, EVENT_TIMEOUT)
                             val result = client.call(ChatOperations.Send, SendParams(AgentId("default"), sessionId, "make a skill"))
                             val approval = approvalRequest.awaitItem()
-                            approvalRequest.cancel()
+                            approvalRequest.cancelAndIgnoreRemainingEvents()
                             assertEquals("c1", approval.toolCallId.value)
                             assertTrue(client.call(SessionOperations.Respond, RespondParams(sessionId, approval.id, InteractionAnswer.Approval(ApprovalDecision.AllowOnce))))
                             // The run's RunEnded entry is logged before its RunFinished event.
                             val streamedChanges = streamed.awaitUntil { ((it as? SessionChange.Run)?.event as? AgUiEvent.RunFinished)?.outcome == RunOutcome.Success() }
                             assertTrue(streamedChanges.any { (it as? SessionChange.Entry)?.entry is SessionEntry.RunEnded })
-                            streamed.cancel()
-                            statuses.awaitUntil { it == SessionStatus.Idle }
-                            statuses.cancel()
+                            streamed.cancelAndIgnoreRemainingEvents()
+                            val observed = buildList { do add(statuses.awaitItem()) while (SessionStatus.Running !in this || last() != SessionStatus.Idle) }
+                            assertEquals(listOf(SessionStatus.Running, SessionStatus.Waiting, SessionStatus.Running, SessionStatus.Idle), observed.dropWhile { it == SessionStatus.Idle })
+                            statuses.cancelAndIgnoreRemainingEvents()
                             sent = result
                             changes = streamedChanges
                         }
