@@ -60,8 +60,10 @@ internal class CodexMcpProxy private constructor(
     private val sockets = mutableSetOf<Socket>()
     private val upstreams = mutableSetOf<HttpURLConnection>()
     private val connections = AtomicInteger()
+    @Volatile private var closed = false
 
     fun close() {
+        closed = true
         runCatching { server.close() }
         synchronized(this) { (sockets.toList() to upstreams.toList()).also { sockets.clear(); upstreams.clear() } }.let { (open, forwarded) ->
             open.forEach { runCatching { it.close() } }
@@ -72,6 +74,10 @@ internal class CodexMcpProxy private constructor(
     private fun accept() {
         while (!server.isClosed) {
             val socket = try { server.accept() } catch (e: IOException) { return }
+            if (closed) {
+                runCatching { socket.close() }
+                return
+            }
             if (connections.incrementAndGet() > MAX_PROXY_CONNECTIONS) {
                 connections.decrementAndGet()
                 runCatching { socket.close() }
@@ -95,6 +101,7 @@ internal class CodexMcpProxy private constructor(
         try {
             socket.soTimeout = REQUEST_TIMEOUT_MILLIS
             val request = readRequest(socket.getInputStream())
+            if (closed) return
             val rejected = when {
                 request == null -> 400
                 request.target.substringBefore('?') != MCP_PATH -> 404
