@@ -210,7 +210,7 @@ class ClaudeCodeConnection(
     }
 
     private suspend fun cancelRemote(id: String) {
-        if (ending) return
+        if (stateLock.withLock { ending }) return
         withContext(NonCancellable) { runCatching { send(encodeCancel(id)) } }
     }
 
@@ -232,6 +232,7 @@ class ClaudeCodeConnection(
                 if (line.isNotBlank()) dispatch(decodeFrame(line))
             }
         } catch (e: CancellationException) {
+            lose(ClaudeCodeLost.Reason.Closed, "Cancelled")
             throw e
         } catch (e: ClaudeCodeProtocolException) {
             lose(ClaudeCodeLost.Reason.ProtocolFailure, e.message ?: "Protocol failure")
@@ -287,20 +288,18 @@ class ClaudeCodeConnection(
     }
 
     /** The first caller claims the reason before the channel is closed, so the end of output a close causes is never taken for a loss. */
-    private suspend fun lose(reason: ClaudeCodeLost.Reason, detail: String) {
-        if (!stateLock.withLock { (!ending).also { ending = true } }) return
-        withContext(NonCancellable) {
-            channel.close()
-            val signal = ClaudeCodeLost(reason, detail, channel.stderrTail())
-            val (waiting, running) = stateLock.withLock {
-                lostSignal.complete(signal)
-                pending.values.toList().also { pending.clear() } to handlers.values.toList()
-            }
-            val failure = ClaudeCodeLostException(signal)
-            waiting.forEach { it.completeExceptionally(failure) }
-            running.forEach { it.cancel() }
-            outputs.close()
-            job.complete()
+    private suspend fun lose(reason: ClaudeCodeLost.Reason, detail: String) = withContext(NonCancellable) {
+        if (!stateLock.withLock { (!ending).also { ending = true } }) return@withContext
+        runCatching { channel.close() }
+        val signal = ClaudeCodeLost(reason, detail, runCatching { channel.stderrTail() }.getOrDefault(""))
+        val (waiting, running) = stateLock.withLock {
+            lostSignal.complete(signal)
+            pending.values.toList().also { pending.clear() } to handlers.values.toList()
         }
+        val failure = ClaudeCodeLostException(signal)
+        waiting.forEach { it.completeExceptionally(failure) }
+        running.forEach { it.cancel() }
+        outputs.close()
+        job.complete()
     }
 }

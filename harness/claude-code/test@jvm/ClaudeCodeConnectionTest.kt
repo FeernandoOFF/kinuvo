@@ -8,6 +8,9 @@ import kinuvo.harness.McpServerDescriptor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
@@ -26,6 +29,7 @@ private class PipeChannel(var stderr: String = "") : ClaudeCodeChannel {
     private val incoming = Channel<String>(Channel.UNLIMITED)
     val written = Channel<String>(Channel.UNLIMITED)
     var closes = 0
+    var failCleanup = false
     var firstTailGate: CompletableDeferred<Unit>? = null
     private var tailCalls = 0
 
@@ -45,12 +49,14 @@ private class PipeChannel(var stderr: String = "") : ClaudeCodeChannel {
 
     override suspend fun stderrTail(): String {
         if (tailCalls++ == 0) firstTailGate?.await()
+        if (failCleanup) throw java.io.IOException("tail unreadable")
         return stderr
     }
 
     override fun close() {
         closes++
         incoming.close()
+        if (failCleanup) throw java.io.IOException("kill failed")
     }
 }
 
@@ -237,6 +243,27 @@ val ClaudeCodeConnectionTest by testSuite(testConfig = TestConfig.testScope(true
         closing.join()
         assertEquals(ClaudeCodeLost.Reason.Closed, rig.connection.lost.await().reason)
         assertEquals(1, rig.pipe.closes)
+    } }
+
+    test("a channel whose close or stderr tail throws still ends the connection") { virtual {
+        val rig = Rig(this)
+        rig.pipe.failCleanup = true
+        rig.connection.close()
+        assertEquals(ClaudeCodeLost.Reason.Closed, rig.connection.lost.await().reason)
+        assertFailsWith<ClaudeCodeLostException> { rig.connection.request(ClaudeCodeRequest.Interrupt) }
+    } }
+
+    test("cancelling the connection's scope loses it, so pending requests and waiters do not hang") { virtual {
+        val outer = CoroutineScope(coroutineContext + Job())
+        val pipe = PipeChannel()
+        val connection = ClaudeCodeConnection(pipe, ScriptedHandler(), outer)
+        val request = async { runCatching { connection.request(ClaudeCodeRequest.Interrupt) } }
+        runCurrent()
+        outer.cancel()
+        runCurrent()
+        assertEquals(ClaudeCodeLost.Reason.Closed, connection.lost.await().reason)
+        assertIs<ClaudeCodeLostException>(request.await().exceptionOrNull())
+        assertEquals(1, pipe.closes)
     } }
 
     test("a protocol failure from the transport is lost and closes the channel") { virtual {
