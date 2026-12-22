@@ -26,6 +26,8 @@ private class PipeChannel(var stderr: String = "") : ClaudeCodeChannel {
     private val incoming = Channel<String>(Channel.UNLIMITED)
     val written = Channel<String>(Channel.UNLIMITED)
     var closes = 0
+    var firstTailGate: CompletableDeferred<Unit>? = null
+    private var tailCalls = 0
 
     fun emit(line: String) { incoming.trySend(line) }
     fun eof() { incoming.close() }
@@ -41,7 +43,10 @@ private class PipeChannel(var stderr: String = "") : ClaudeCodeChannel {
 
     override suspend fun writeLine(line: String) { written.send(line) }
 
-    override suspend fun stderrTail() = stderr
+    override suspend fun stderrTail(): String {
+        if (tailCalls++ == 0) firstTailGate?.await()
+        return stderr
+    }
 
     override fun close() {
         closes++
@@ -219,6 +224,19 @@ val ClaudeCodeConnectionTest by testSuite(testConfig = TestConfig.testScope(true
         rig.connection.close()
         assertEquals(lost, rig.connection.lost.await())
         assertEquals(ClaudeCodeLost.Reason.Eof, rig.connection.lost.await().reason)
+    } }
+
+    test("a close whose stderr wait outlasts the end of output is still Closed, never Eof") { virtual {
+        val rig = Rig(this)
+        val gate = CompletableDeferred<Unit>()
+        rig.pipe.firstTailGate = gate
+        val closing = launch { rig.connection.close() }
+        runCurrent()
+        assertTrue(!rig.connection.lost.isCompleted)
+        gate.complete(Unit)
+        closing.join()
+        assertEquals(ClaudeCodeLost.Reason.Closed, rig.connection.lost.await().reason)
+        assertEquals(1, rig.pipe.closes)
     } }
 
     test("a protocol failure from the transport is lost and closes the channel") { virtual {
