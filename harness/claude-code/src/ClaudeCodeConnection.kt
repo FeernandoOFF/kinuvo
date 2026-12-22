@@ -62,6 +62,8 @@ internal const val KINUVO_MCP = "kinuvo"
 private const val DYNAMIC_SOURCE = "dynamic"
 
 private val SupportedVersions = setOf("2.1.341")
+
+internal fun isSupportedClaudeCodeVersion(version: String) = version in SupportedVersions
 private const val DEFAULT_MAX_BUFFERED_OUTPUTS = 10_000
 private const val DEFAULT_MAX_CONCURRENT_HANDLERS = 64
 

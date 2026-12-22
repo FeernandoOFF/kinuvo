@@ -8181,6 +8181,28 @@
       "type": "object",
       "fields": []
     },
+    "claude-code": {
+      "type": "object",
+      "fields": [
+        {
+          "name": "executable",
+          "shape": {
+            "type": "string"
+          },
+          "optional": true
+        },
+        {
+          "name": "model",
+          "shape": {
+            "type": "nullable",
+            "of": {
+              "type": "string"
+            }
+          },
+          "optional": true
+        }
+      ]
+    },
     "compaction": {
       "type": "object",
       "fields": [
@@ -13599,6 +13621,13 @@
           }
         },
         {
+          "tag": "claude-code",
+          "shape": {
+            "type": "ref",
+            "name": "claude-code"
+          }
+        },
+        {
           "tag": "kinuvo.protocol.ExecutionConnection.Remote",
           "shape": {
             "type": "ref",
@@ -13613,7 +13642,8 @@
       "values": [
         "Native",
         "Acp",
-        "Remote"
+        "Remote",
+        "ClaudeCode"
       ]
     },
     "kinuvo.protocol.execution.ExecutionMessage": {
@@ -24390,5 +24420,5 @@
       "definitions": {}
     }
   },
-  "catalogMajor": 5
+  "catalogMajor": 6
 }

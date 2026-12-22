@@ -81,6 +81,27 @@ val HarnessTest by testSuite(testConfig = TestConfig.testScope(false)) {
             }
         }
 
+        test("claude code form keeps its variant, validates and needs a usable check of what is typed") {
+            with(it) {
+                val form = ClaudeCodeForm()
+                assertTrue(form.problems(emptyList()).isEmpty())
+                assertEquals(ExecutionConnection.ClaudeCode("claude", null), form.claude)
+                assertEquals(ExecutionConnection.ClaudeCode("claude", "haiku"), form.copy(model = " haiku ").claude)
+                assertFalse(form.copy(executable = "--version").problems(emptyList()).isEmpty())
+                assertFalse(form.copy(executable = "bin/claude").problems(emptyList()).isEmpty())
+                assertFalse(form.copy(model = "-x").problems(emptyList()).isEmpty())
+                assertFalse(form.saveable(emptyList()))
+                val ok = form.copy(probe = ExecutionProbe(ExecutionReadiness(true, true)), probed = form.claude)
+                assertTrue(ok.saveable(emptyList()))
+                assertFalse(ok.copy(model = "opus").checked)
+                assertFalse(ok.copy(probe = ExecutionProbe(ExecutionReadiness(true, false, "x", "incompatible"))).saveable(emptyList()))
+                assertTrue(ok.copy(probe = ExecutionProbe(ExecutionReadiness(true, false, "x", "needs_sign_in"))).saveable(emptyList()))
+                val saved = HarnessConnectionStatus(ok.connection(emptyList()), ExecutionReadiness(true, true))
+                assertEquals(ExecutionKind.ClaudeCode, saved.kind)
+                assertEquals(form.claude, ClaudeCodeForm.of(saved).claude)
+            }
+        }
+
         test("environment is part of the checked command and survives editing") {
             with(it) {
                 val form = AcpForm(name = "Codex work", command = "/usr/bin/env", args = listOf("codex-acp"),

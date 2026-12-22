@@ -60,6 +60,7 @@ class ServerRuntime(
     private val security: ConnectionSecurity = ConnectionSecurity(),
     executionRegistry: ExecutionRegistry = ExecutionRegistry(),
     private val executionFactory: ExecutionFactory? = null,
+    private val localHarnesses: Set<String> = setOf("acp"),
     nativeFactory: ExecutionFactory = harness.native,
     private val executionStorage: ExecutionRecoveryStore,
     /** Where each Session's queued messages and pending wakes are journalled, to survive a restart. */
@@ -146,7 +147,7 @@ class ServerRuntime(
 
     val capabilities: ServerCapabilities get() = ServerCapabilities(harness.serverId, harness.features + setOf(ServerFeature.Screens, ServerFeature.SessionInbox) + (if (auth.pairable) setOf(ServerFeature.Pairing) else emptySet()) + (if (assembly.execution.tunnelInvites) setOf(ServerFeature.LinkInvite) else emptySet()) + (if (assembly.execution.tunnelJoin) setOf(ServerFeature.LinkJoin) else emptySet()) + (if (assembly.devicePush != null) setOf(ServerFeature.Push) else emptySet()),
         if (foregroundOnly) ExecutionLifetime.Foreground else ExecutionLifetime.Continuous,
-        if (scheduling) WakeSupport.Scheduled else WakeSupport.None, integrations = (harness.integrations + (if (executionFactory != null) mapOf(Integration.Harness to setOf("acp", "remote")) else mapOf(Integration.Harness to setOf("remote")))).mapKeys { it.key.name }, platform = harness.platform, voice = assembly.voice.providers.setup)
+        if (scheduling) WakeSupport.Scheduled else WakeSupport.None, integrations = (harness.integrations + (if (executionFactory != null) mapOf(Integration.Harness to localHarnesses + "remote") else mapOf(Integration.Harness to setOf("remote")))).mapKeys { it.key.name }, platform = harness.platform, voice = assembly.voice.providers.setup)
     /** Runs going and the events they've produced; a foreground-only host keeps them alive while it can. */
     val runActivity get() = runs.activity
 

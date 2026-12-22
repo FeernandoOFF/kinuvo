@@ -55,7 +55,7 @@ import kotlin.test.assertTrue
 
 private const val FAKE = "kinuvo.testing.claudecode.FakeClaudeCliKt"
 private const val CALL = "t1"
-private val Connection = HarnessConnection("claude-code", "Claude Code", ExecutionConnection.Acp(listOf("unused")))
+private val Connection = HarnessConnection("claude-code", "Claude Code", ExecutionConnection.ClaudeCode())
 
 private val Probes = mapOf(
     HarnessToolCategory.Read to ("Read" to """{"file_path":"/tmp/policy-probe.txt"}"""),

@@ -12,6 +12,7 @@ dependencies {
     implementation(projects.gateways.kinuvoMcp)
     implementation(projects.gateways.http)
     implementation(projects.harness.acp)
+    implementation(projects.harness.claudeCode)
     implementation(projects.harness.remote)
     implementation(projects.server.remote)
     implementation(projects.plugins.browser)

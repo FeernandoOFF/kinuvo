@@ -13,8 +13,12 @@ val AgentInfo.external get() = executionKind != ExecutionKind.Native
 fun sessionBrowserAvailable(agent: AgentInfo?, server: ServerCapabilities?) =
     agent != null && agent.executionKind != ExecutionKind.Remote && server.supports(ServerFeature.Browser)
 
+/** Harnesses that run on the Server's own machine, in each Agent's working folder: an ACP command or the Claude Code CLI. */
+val ExecutionKind.local get() = this == ExecutionKind.Acp || this == ExecutionKind.ClaudeCode
+
 val HarnessConnectionStatus.kind get() = when (config.connection) {
     is ExecutionConnection.Acp -> ExecutionKind.Acp
+    is ExecutionConnection.ClaudeCode -> ExecutionKind.ClaudeCode
     is ExecutionConnection.Remote -> ExecutionKind.Remote
     ExecutionConnection.BuiltIn -> ExecutionKind.Native
 }
@@ -29,7 +33,7 @@ val ServerCapabilities?.runsHarnesses get() = this?.integrations?.get(Integratio
 /** The name of the harness that runs [agent]: Kinuvo, its ACP command's name, or the remote Server. */
 fun harnessName(agent: AgentInfo, connections: List<HarnessConnectionStatus>?): String = when (agent.executionKind) {
     ExecutionKind.Native -> "Kinuvo"
-    else -> connections?.firstOrNull { it.config.id == agent.connectionId }?.config?.name ?: if (agent.executionKind == ExecutionKind.Acp) "ACP agent" else "Kinuvo"
+    else -> connections?.firstOrNull { it.config.id == agent.connectionId }?.config?.name ?: when (agent.executionKind) { ExecutionKind.Acp -> "ACP agent"; ExecutionKind.ClaudeCode -> "Claude Code"; else -> "Kinuvo" }
 }
 
 /**
@@ -42,7 +46,7 @@ fun runsOn(agent: AgentInfo, connections: List<HarnessConnectionStatus>?, server
 /** The rail's second line for an external Agent, e.g. "Claude Code · Mac mini"; none for Kinuvo's own. */
 fun railSubtitle(agent: AgentInfo, connections: List<HarnessConnectionStatus>?, server: String): String? = when (agent.executionKind) {
     ExecutionKind.Native -> null
-    ExecutionKind.Acp -> "${harnessName(agent, connections)} · ${agent.host ?: server}"
+    ExecutionKind.Acp, ExecutionKind.ClaudeCode -> "${harnessName(agent, connections)} · ${agent.host ?: server}"
     ExecutionKind.Remote -> agent.host ?: server
 }
 
@@ -66,7 +70,7 @@ data class Readiness(val pill: String, val tone: ReadinessTone, val message: Str
  * [harness] runs on [host]; [command] is an ACP command's executable and [agent] the Agent's name. Unknown reason
  * codes show the Server's reason as it is.
  */
-fun readiness(state: CapabilityState, harness: String, host: String, agent: String? = null, command: String? = null): Readiness {
+fun readiness(state: CapabilityState, harness: String, host: String, agent: String? = null, command: String? = null, native: Boolean = false): Readiness {
     if (state.actionable) return Readiness("Ready", ReadinessTone.Ready)
     val check = listOf(ReadinessAction.CheckAgain)
     return when (state.reasonCode) {
@@ -84,7 +88,8 @@ fun readiness(state: CapabilityState, harness: String, host: String, agent: Stri
             listOf(ReadinessAction.Edit))
         "agent_gone" -> Readiness("Removed", ReadinessTone.Danger, "$host no longer shares ${agent ?: "this Agent"}.", listOf(ReadinessAction.Remove))
         "incompatible" -> Readiness("Update needed", ReadinessTone.Warning,
-            "$harness on $host doesn't speak the ACP version Kinuvo needs. Update it there, then check again.", check)
+            if (native) "$harness on $host isn't a version or setup Kinuvo can enforce its Policy on. Update it there, then check again."
+            else "$harness on $host doesn't speak the ACP version Kinuvo needs. Update it there, then check again.", check)
         "unavailable" -> Readiness("Unavailable", ReadinessTone.Neutral, state.reason, check)
         "unsupported" -> Readiness("Not on this Server", ReadinessTone.Neutral, state.reason)
         else -> Readiness("Error", ReadinessTone.Danger, state.reason, check)
@@ -92,7 +97,8 @@ fun readiness(state: CapabilityState, harness: String, host: String, agent: Stri
 }
 
 fun readiness(status: HarnessConnectionStatus, host: String) = readiness(status.readiness.state(), status.config.name, status.config.host ?: host,
-    command = (status.config.connection as? ExecutionConnection.Acp)?.command?.firstOrNull())
+    command = when (val c = status.config.connection) { is ExecutionConnection.Acp -> c.command.firstOrNull(); is ExecutionConnection.ClaudeCode -> c.executable; else -> null },
+    native = status.config.connection is ExecutionConnection.ClaudeCode)
 
 /** Probes that leave nothing to run: a missing command, an ACP version Kinuvo can't use, or a Server that can't run commands. */
 private val Unusable = setOf("not_found", "incompatible", "unsupported")
@@ -152,6 +158,49 @@ data class AcpForm(
             val acp = status.config.connection as? ExecutionConnection.Acp
             val argv = acp?.command.orEmpty()
             return AcpForm(status.config.id, status.config.name, argv.firstOrNull().orEmpty(), argv.drop(1), acp?.environment.orEmpty().toList())
+        }
+    }
+}
+
+/**
+ * The native Claude Code connection being added or edited: [executable] is the `claude` command on the Server's PATH or an absolute path,
+ * [model] an optional model name. Kinuvo's own Policy decides each tool call. [probe] is the last check, of [probed].
+ */
+data class ClaudeCodeForm(
+    val id: String? = null,
+    val name: String = "Claude Code",
+    val executable: String = "claude",
+    val model: String = "",
+    val probe: ExecutionProbe? = null,
+    val probed: ExecutionConnection.ClaudeCode? = null,
+    val checking: Boolean = false,
+) {
+    val claude get() = ExecutionConnection.ClaudeCode(executable.trim(), model.trim().ifEmpty { null })
+    val checked get() = probe != null && probed == claude
+
+    fun problems(connections: List<HarnessConnectionStatus>): List<String> = buildList {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) add("Name is required")
+        else if (trimmed.length > AgentDraft.MaxName) add("Name is at most ${AgentDraft.MaxName} characters")
+        else if (connections.any { it.config.id != id && it.config.name.trim().equals(trimmed, ignoreCase = true) }) add("Another harness is called $trimmed")
+        val cmd = executable.trim()
+        if (cmd.isEmpty()) add("Command is required")
+        else if (cmd.startsWith("-") || cmd.any(Char::isWhitespace) && !isAbsolute(cmd)) add("Use the claude command on the Server's PATH or an absolute path")
+        else if ('/' in cmd && !isAbsolute(cmd)) add("Use a command on the Server's PATH or an absolute path")
+        if (model.isNotBlank() && model.trim().startsWith("-")) add("Model can't start with -")
+    }
+
+    fun saveable(connections: List<HarnessConnectionStatus>) = problems(connections).isEmpty() && checked && probe?.readiness?.reasonCode !in Unusable
+
+    fun connection(connections: List<HarnessConnectionStatus>) = HarnessConnection(
+        id ?: uniqueId(name, connections.map { it.config.id }, "harness"), name.trim(), claude,
+        connections.firstOrNull { it.config.id == id }?.config?.host,
+    )
+
+    companion object {
+        fun of(status: HarnessConnectionStatus): ClaudeCodeForm {
+            val claude = status.config.connection as? ExecutionConnection.ClaudeCode
+            return ClaudeCodeForm(status.config.id, status.config.name, claude?.executable ?: "claude", claude?.model.orEmpty())
         }
     }
 }
@@ -226,7 +275,7 @@ val ServerCapabilities?.canJoinLink get() = supports(ServerFeature.LinkJoin)
 /** Agents another Server may run from this one: Kinuvo's own and ACP agents, never ones this Server runs from elsewhere. */
 fun shareable(agents: List<AgentInfo>) = agents.filter { it.executionKind != ExecutionKind.Remote }
 
-/** Where a new Agent runs: Kinuvo itself, an ACP command on the selected Server's machine, or another Kinuvo Server. */
+/** Where a new Agent runs: Kinuvo itself, a local harness (an ACP command or Claude Code) on the selected Server's machine, or another Kinuvo Server. */
 sealed interface HarnessChoice {
     data object Kinuvo : HarnessChoice
     data class Acp(val connectionId: String) : HarnessChoice

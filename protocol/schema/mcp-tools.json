@@ -182,7 +182,8 @@
             "enum": [
               "Native",
               "Acp",
-              "Remote"
+              "Remote",
+              "ClaudeCode"
             ]
           },
           "kinuvo.protocol.execution.ExecutionReadiness": {
@@ -620,7 +621,8 @@
             "enum": [
               "Native",
               "Acp",
-              "Remote"
+              "Remote",
+              "ClaudeCode"
             ]
           },
           "kinuvo.protocol.execution.ExecutionReadiness": {
@@ -1406,7 +1408,8 @@
             "enum": [
               "Native",
               "Acp",
-              "Remote"
+              "Remote",
+              "ClaudeCode"
             ]
           },
           "kinuvo.protocol.execution.ExecutionReadiness": {
@@ -5375,6 +5378,24 @@
           "builtin": {
             "type": "object"
           },
+          "claude-code": {
+            "type": "object",
+            "properties": {
+              "executable": {
+                "type": "string"
+              },
+              "model": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          },
           "kinuvo.protocol.ExecutionConnection.Acp": {
             "type": "object",
             "properties": {
@@ -5535,6 +5556,17 @@
                 "properties": {
                   "type": {
                     "const": "builtin"
+                  }
+                },
+                "required": [
+                  "type"
+                ]
+              },
+              {
+                "$ref": "#/$defs/claude-code",
+                "properties": {
+                  "type": {
+                    "const": "claude-code"
                   }
                 },
                 "required": [
@@ -5821,6 +5853,24 @@
           "builtin": {
             "type": "object"
           },
+          "claude-code": {
+            "type": "object",
+            "properties": {
+              "executable": {
+                "type": "string"
+              },
+              "model": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          },
           "kinuvo.protocol.ExecutionConnection.Acp": {
             "type": "object",
             "properties": {
@@ -5870,6 +5920,17 @@
                 "properties": {
                   "type": {
                     "const": "builtin"
+                  }
+                },
+                "required": [
+                  "type"
+                ]
+              },
+              {
+                "$ref": "#/$defs/claude-code",
+                "properties": {
+                  "type": {
+                    "const": "claude-code"
                   }
                 },
                 "required": [
@@ -6145,6 +6206,24 @@
           "builtin": {
             "type": "object"
           },
+          "claude-code": {
+            "type": "object",
+            "properties": {
+              "executable": {
+                "type": "string"
+              },
+              "model": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          },
           "kinuvo.protocol.ExecutionConnection.Acp": {
             "type": "object",
             "properties": {
@@ -6194,6 +6273,17 @@
                 "properties": {
                   "type": {
                     "const": "builtin"
+                  }
+                },
+                "required": [
+                  "type"
+                ]
+              },
+              {
+                "$ref": "#/$defs/claude-code",
+                "properties": {
+                  "type": {
+                    "const": "claude-code"
                   }
                 },
                 "required": [
@@ -6264,6 +6354,24 @@
         "$defs": {
           "builtin": {
             "type": "object"
+          },
+          "claude-code": {
+            "type": "object",
+            "properties": {
+              "executable": {
+                "type": "string"
+              },
+              "model": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
           },
           "kinuvo.protocol.ExecutionConnection.Acp": {
             "type": "object",
@@ -6352,6 +6460,17 @@
                 "properties": {
                   "type": {
                     "const": "builtin"
+                  }
+                },
+                "required": [
+                  "type"
+                ]
+              },
+              {
+                "$ref": "#/$defs/claude-code",
+                "properties": {
+                  "type": {
+                    "const": "claude-code"
                   }
                 },
                 "required": [
@@ -7643,7 +7762,8 @@
             "enum": [
               "Native",
               "Acp",
-              "Remote"
+              "Remote",
+              "ClaudeCode"
             ]
           },
           "kinuvo.protocol.execution.ExecutionMessage": {

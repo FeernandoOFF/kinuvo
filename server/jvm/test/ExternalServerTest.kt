@@ -15,6 +15,7 @@ import kinuvo.protocol.*
 import kinuvo.protocol.agent.*
 import kinuvo.protocol.approval.*
 import kinuvo.protocol.browser.*
+import kinuvo.protocol.capability.*
 import kinuvo.protocol.execution.*
 import kinuvo.protocol.session.*
 import kotlinx.coroutines.*
@@ -48,6 +49,25 @@ val ExternalServerTest by testSuite(testConfig = TestConfig.testScope(false)) {
                         // Remote's gates hold once the remote Server confirms the ceiling, so a missing link fails at connect instead.
                         assertEquals(name == "acp", entries.filterIsInstance<SessionEntry.Notice>().any { notice -> notice.code == "policy_admission_refused" })
                     }
+                } finally { client?.close(); server.stop() }
+            }
+        }
+
+        test("a JVM Server advertises Claude Code and accepts its connection") {
+            with(it) {
+                val dir = temporaryDirectories.create("kinuvo-claude-code-advertised").toFile()
+                val server = JvmServerHost(JvmAgentRuntime(home = Path(dir.path)))
+                var client: KinuvoClient? = null
+                try {
+                    val port = server.start("127.0.0.1", 0, schedule = false)
+                    val connected = KinuvoClient("http://127.0.0.1:$port", "manager", token = server.auth.sessionToken())
+                    client = connected
+                    connected.connect()
+                    val offered = connected.lastConnect?.capabilities
+                    assertTrue(offered.offers(Integration.Harness, "claude-code"))
+                    assertTrue(offered.offers(Integration.Harness, "acp"))
+                    connected.call(ExecutionOperations.SaveConnection, HarnessConnection("claude", "Claude Code", ExecutionConnection.ClaudeCode()))
+                    assertEquals(listOf("claude"), connected.call(ExecutionOperations.Catalog, Unit).connections.map { it.config.id })
                 } finally { client?.close(); server.stop() }
             }
         }

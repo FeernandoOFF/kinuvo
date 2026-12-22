@@ -41,7 +41,7 @@ data class AgentDraft(
     fun changes(details: AgentDetails): UpdateAgentParams {
         val s = details.settings
         if (kind == ExecutionKind.Remote) return UpdateAgentParams(details.info.id)
-        if (kind == ExecutionKind.Acp) return UpdateAgentParams(details.info.id,
+        if (kind.local) return UpdateAgentParams(details.info.id,
             identity = identity.takeIf { it != details.identity }, soul = soul.takeIf { it != details.soul })
         return UpdateAgentParams(
             details.info.id,
@@ -60,7 +60,7 @@ data class AgentDraft(
     fun registration(details: AgentDetails): AgentRegistration? {
         val info = details.info
         val connectionId = info.connectionId?.takeIf { kind != ExecutionKind.Native } ?: return null
-        val folder = if (kind == ExecutionKind.Acp) cwd.trim() else details.cwd
+        val folder = if (kind.local) cwd.trim() else details.cwd
         val look = avatar.ifEmpty { info.avatarArtboard }
         if (name.trim() == info.name && folder == details.cwd && look == info.avatarArtboard) return null
         return AgentRegistration(info.id, name.trim(), connectionId, look.takeIf { it != info.avatarArtboard } ?: info.avatar, folder, details.remoteAgentId)
@@ -74,7 +74,7 @@ data class AgentDraft(
         else if (agents.any { it.id != agentId && it.name.trim().equals(trimmed, ignoreCase = true) }) add("Another Agent is called $trimmed")
         when (kind) {
             ExecutionKind.Native -> if (model.isBlank()) add("Pick a model")
-            ExecutionKind.Acp -> cwdProblem(cwd)?.let(::add)
+            ExecutionKind.Acp, ExecutionKind.ClaudeCode -> cwdProblem(cwd)?.let(::add)
             ExecutionKind.Remote -> Unit
         }
     }

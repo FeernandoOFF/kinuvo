@@ -14,7 +14,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 
 @Serializable
-enum class ExecutionKind { Native, Acp, Remote }
+enum class ExecutionKind { Native, Acp, Remote, ClaudeCode }
 
 @Serializable
 sealed interface ExecutionConnection {
@@ -24,6 +24,9 @@ sealed interface ExecutionConnection {
 
     @Serializable @SerialName("kinuvo.protocol.ExecutionConnection.Acp")
     data class Acp(val command: List<String>, val environment: Map<String, String> = emptyMap()) : ExecutionConnection
+    /** The `claude` CLI driven natively; Kinuvo's Policy decides every tool call. */
+    @Serializable @SerialName("claude-code")
+    data class ClaudeCode(val executable: String = "claude", val model: String? = null) : ExecutionConnection
     /** Credentials stay in the Server's paired connection machinery. */
     @Serializable @SerialName("kinuvo.protocol.ExecutionConnection.Remote")
     data class Remote(val serverId: String) : ExecutionConnection

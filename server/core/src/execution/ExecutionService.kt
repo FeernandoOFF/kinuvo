@@ -28,6 +28,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 
+private const val CLAUDE_CODE = "claude-code"
+
 /** Harness connections, external Agents, remote links and the Agent list that merges them with native Agents. */
 class ExecutionService internal constructor(
     private val harness: AgentRuntime,
@@ -215,6 +217,7 @@ class ExecutionService internal constructor(
     suspend fun saveConnection(config: HarnessConnection): HarnessConnectionStatus {
         val saved = management.withLock {
             if (external.inUse(config.id)) raise(ExecutionError.ConnectionInUse)
+            if (config.connection is ExecutionConnection.ClaudeCode && !capabilities().offers(Integration.Harness, CLAUDE_CODE)) raise(ExecutionError.Invalid("Claude Code isn't available on this Server"))
             guarded { registry.save(config) }.also { catalogChanged() }
         }
         if (config.connection !is ExecutionConnection.Remote) return saved
@@ -260,8 +263,8 @@ class ExecutionService internal constructor(
     suspend fun updateAgent(p: UpdateAgentParams): AgentDetails = management.withLock {
         if (external.registrationOrArchived(p.agentId) == null) return@withLock admin.update(p)
         if (registry.registration(p.agentId) == null) raise(AgentError.NotFound(p.agentId))
-        ensure(registry.configured(p.agentId).connection is ExecutionConnection.Acp) { AgentError.Invalid("Agent settings belong to the remote Server") }
-        ensure(p == UpdateAgentParams(p.agentId, identity = p.identity, soul = p.soul)) { AgentError.Invalid("Only Identity and Soul are editable for ACP Agents") }
+        ensure(registry.configured(p.agentId).connection.localExternal) { AgentError.Invalid("Agent settings belong to the remote Server") }
+        ensure(p == UpdateAgentParams(p.agentId, identity = p.identity, soul = p.soul)) { AgentError.Invalid("Only Identity and Soul are editable for external Agents") }
         p.identity?.let { harness.docs.write(p.agentId, AgentDoc.Identity, it) }
         p.soul?.let { harness.docs.write(p.agentId, AgentDoc.Soul, it) }
         agentDetails(p.agentId)
@@ -287,7 +290,7 @@ class ExecutionService internal constructor(
         val c = registry.catalog().connections.firstOrNull { it.config.id == a.connectionId }
         if (registry.registration(a.id) == null) return AgentInfo(a.id, a.name, "external", a.avatar, ExecutionKind.Acp, a.connectionId, readiness = ExecutionReadiness(true, false, "Agent registration archived", "archived"))
         requireNotNull(c)
-        return AgentInfo(a.id, a.name, "external", a.avatar, when (c.config.connection) { is ExecutionConnection.Acp -> ExecutionKind.Acp; is ExecutionConnection.Remote -> ExecutionKind.Remote; ExecutionConnection.BuiltIn -> ExecutionKind.Native }, a.connectionId, c.config.host ?: serverName, c.readiness)
+        return AgentInfo(a.id, a.name, "external", a.avatar, when (c.config.connection) { is ExecutionConnection.Acp -> ExecutionKind.Acp; is ExecutionConnection.ClaudeCode -> ExecutionKind.ClaudeCode; is ExecutionConnection.Remote -> ExecutionKind.Remote; ExecutionConnection.BuiltIn -> ExecutionKind.Native }, a.connectionId, c.config.host ?: serverName, c.readiness)
     }
 }
 
