@@ -27,6 +27,7 @@ import kinuvo.testing.RealTime
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
@@ -34,6 +35,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import java.io.File
 import java.io.IOException
@@ -64,6 +66,8 @@ private class SessionRig(
     @Volatile var launchGate: CompletableDeferred<Unit>? = null
     @Volatile var launchFailure: IOException? = null
     @Volatile var referencedBeforePrompt: Boolean? = null
+    @Volatile var process: Process? = null
+    @Volatile var afterReference: (suspend () -> Unit)? = null
     private var referenced: String? = previous
 
     private val launcher = CodexLauncher { command, cwd, environment ->
@@ -74,7 +78,7 @@ private class SessionRig(
         processLauncher(Dispatchers.IO).start(
             listOf(java, "-cp", System.getProperty("java.class.path"), "kinuvo.harness.codex.FakeCodexAppServerKt", "session"),
             cwd, environment + env + mapOf("FAKE_JOURNAL" to journal.path),
-        )
+        ).also { process = it }
     }
     private val factory = CodexExecutionFactory(
         Dispatchers.IO, homes, CodexSettings(ownerHome = { owner }), launcher,
@@ -91,6 +95,7 @@ private class SessionRig(
             if (snapshot.externalSessionId != referenced) {
                 referenced = snapshot.externalSessionId
                 referencedBeforePrompt = journalLines().none { it.startsWith("prompt ") }
+                afterReference?.invoke()
             }
         },
     )
@@ -281,7 +286,7 @@ val CodexSessionTest by testSuite(testConfig = TestConfig.testScope(false)) {
         }
     }
 
-    test("a Session closed while a turn is prepared refuses it and never sends turn/start") {
+    test("a Session closed while its process is launching refuses the turn and never sends turn/start") {
         withSession { rig, session ->
             val gate = CompletableDeferred<Unit>().also { rig.launchGate = it }
             val submitted = async(Dispatchers.Default) { runCatching { rig.send(session, "hello", "r1") } }
@@ -290,6 +295,20 @@ val CodexSessionTest by testSuite(testConfig = TestConfig.testScope(false)) {
             gate.complete(Unit)
             assertTrue(submitted.await().isFailure)
             assertTrue(rig.journalLines().none { it.startsWith("prompt ") })
+        }
+    }
+
+    test("a Session closed after its turn is prepared refuses it as lost and never sends turn/start") {
+        withSession { rig, session ->
+            var closing: Job? = null
+            rig.afterReference = {
+                closing = rig.scope.launch { session.close() }
+                withTimeout(DEADLINE_MILLIS) { while (rig.process?.isAlive != false) delay(10) }
+            }
+            val refused = assertFailsWith<ExecutionRejected> { rig.send(session, "hello", "r1") }
+            closing?.join()
+            assertEquals("The Codex connection was lost", refused.message)
+            assertEquals(listOf("start"), rig.journalLines())
         }
     }
 
