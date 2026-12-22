@@ -85,12 +85,16 @@ internal data class CodexProfile(
     }
 }
 
-/** What a preflight expects of this turn's Codex. [allowedMcp] names the only MCP servers that may exist. */
+/**
+ * What a preflight expects of this turn's Codex. [allowedMcp] names the generated config's MCP servers; [workspaceMcp] the servers the user and project
+ * layers define, each with the tools Codex lists for it.
+ */
 internal data class CodexExpectation(
     val profile: CodexProfile,
     val configPath: String,
     val allowedMcp: Set<String> = emptySet(),
     val canonical: (String) -> String = { it },
+    val workspaceMcp: Map<String, Set<String>> = emptyMap(),
 )
 
 internal sealed interface HookCheck {
@@ -113,10 +117,13 @@ internal fun settingsRefusal(config: ConfigReadResponse, requirements: ConfigReq
         if (reportedLayer["disabledReason"].let { it is JsonPrimitive && it.isString }) continue
         val layer = reportedLayer["config"] as? JsonObject ?: return "Codex reported a settings layer that cannot be read"
         val source = reportedLayer["name"] as? JsonObject
-        val generated = source?.text("type") == "user" && source.text("file")?.let { expectation.canonical(it) == expectation.canonical(expectation.configPath) } == true
-        layerRefusal(layer, expectation, generated)?.let { return it }
+        val generated = isGenerated(source, expectation)
+        val workspace = !generated && source?.text("type") in WorkspaceLayers
+        layerRefusal(layer, expectation, generated, workspace)?.let { return it }
     }
     val effective = config.config
+    (effective["mcp_servers"] as? JsonObject)?.entries?.firstOrNull { (name, server) -> name != KINUVO_MCP && (server as? JsonObject)?.forwardsCapability() == true }
+        ?.let { return "Codex settings forward Kinuvo's MCP credential to the MCP server '${it.key.take(40)}'" }
     if (expectation.profile.webSearch.not() && effective.text("web_search").let { it != null && it != "disabled" }) return "Codex enables web search where Kinuvo's Policy does not allow it"
     requirements.requirements?.let { required ->
         if ((required["allowManagedHooksOnly"] as? JsonPrimitive)?.booleanOrNull == true) return "Codex settings disable Kinuvo's hook"
@@ -127,11 +134,58 @@ internal fun settingsRefusal(config: ConfigReadResponse, requirements: ConfigReq
     return null
 }
 
+private val WorkspaceLayers = setOf("user", "project")
+
+private fun isGenerated(source: JsonObject?, expectation: CodexExpectation) =
+    source?.text("type") == "user" && source.text("file")?.let { expectation.canonical(it) == expectation.canonical(expectation.configPath) } == true
+
+/** The MCP servers the user and project layers define, which the owner allows with a warning; only valid once [settingsRefusal] passed. */
+internal fun workspaceMcpServers(config: ConfigReadResponse, expectation: CodexExpectation): Set<String> =
+    config.layers.orEmpty().mapNotNull { it as? JsonObject }
+        .filter { layer -> layer["disabledReason"].let { !(it is JsonPrimitive && it.isString) } && !isGenerated(layer["name"] as? JsonObject, expectation) }
+        .flatMap { ((it["config"] as? JsonObject)?.get("mcp_servers") as? JsonObject)?.keys.orEmpty() }
+        .toSet()
+
+/** A workspace stdio MCP server's own process, as Codex starts it at `thread/start`; [env] holds `NAME=value` for the variables the config sets and `NAME` for those it passes through. */
+internal data class McpLaunch(val server: String, val command: String, val args: List<String>, val cwd: String?, val env: List<String>)
+
+/** The stdio MCP servers the user and project layers (and the effective config) define and enable, which Codex would start; only valid once [settingsRefusal] passed. */
+internal fun workspaceMcpLaunches(config: ConfigReadResponse, expectation: CodexExpectation): List<McpLaunch> {
+    val layers = config.layers.orEmpty().mapNotNull { it as? JsonObject }
+        .filter { layer -> layer["disabledReason"].let { !(it is JsonPrimitive && it.isString) } && !isGenerated(layer["name"] as? JsonObject, expectation) }
+        .mapNotNull { (it["config"] as? JsonObject)?.get("mcp_servers") as? JsonObject }
+    return (layers + listOfNotNull(config.config["mcp_servers"] as? JsonObject))
+        .flatMap { servers -> servers.entries.filter { it.key != KINUVO_MCP }.mapNotNull { (name, server) -> (server as? JsonObject)?.let { launch(name, it) } } }
+        .distinct().sortedBy { it.server }
+}
+
+private fun launch(server: String, config: JsonObject): McpLaunch? {
+    if ((config["enabled"] as? JsonPrimitive)?.booleanOrNull == false) return null
+    val command = config.text("command") ?: return null
+    val args = (config["args"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+    val env = (config["env"] as? JsonObject).orEmpty().map { (name, value) -> "$name=${(value as? JsonPrimitive)?.contentOrNull ?: value}" } +
+        (config["env_vars"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+    return McpLaunch(server, command, args, config.text("cwd"), env.toList())
+}
+
+private val CapabilityKeys = listOf("env", "env_vars", "bearer_token_env_var", "env_http_headers")
+
+/** Whether the server's config would hand the turn's MCP capability to a process or request Kinuvo does not gate. */
+private fun JsonObject.forwardsCapability() = CapabilityKeys.any { this[it]?.toString()?.contains(MCP_CAPABILITY_VAR) == true }
+
 private val ProviderKeys = listOf("auth", "command", "base_url", "http_headers", "env_http_headers", "query_params", "env_key", "env_key_instructions")
 
-/** Only the generated config may name an MCP server, so a workspace cannot redirect Kinuvo's. */
-private fun layerRefusal(layer: JsonObject, expectation: CodexExpectation, generated: Boolean): String? {
-    (layer["mcp_servers"] as? JsonObject)?.keys?.firstOrNull { !generated || it !in expectation.allowedMcp }?.let { return "Codex settings add the MCP server '${it.take(40)}'" }
+/** The generated config names only its own MCP servers; user and project layers may add others, but never one whose hook names could pass for Kinuvo's. */
+private fun layerRefusal(layer: JsonObject, expectation: CodexExpectation, generated: Boolean, workspace: Boolean): String? {
+    (layer["mcp_servers"] as? JsonObject)?.keys?.firstOrNull { name ->
+        when {
+            generated -> name !in expectation.allowedMcp
+            "${callableName(name)}__".startsWith("${KINUVO_MCP}__") -> true
+            else -> !workspace
+        }
+    }?.let { return "Codex settings add the MCP server '${it.take(40)}'" }
+    if (!generated) (layer["mcp_servers"] as? JsonObject)?.entries?.firstOrNull { (it.value as? JsonObject)?.forwardsCapability() == true }
+        ?.let { return "Codex settings forward Kinuvo's MCP credential to the MCP server '${it.key.take(40)}'" }
     if (layer["plugins"].hasKeys() || layer["marketplaces"].hasKeys()) return "Codex settings add plugins"
     if (layer["apps"].present()) return "Codex settings add Apps"
     if (layer["notify"].present()) return "Codex settings add a notify helper"
@@ -198,12 +252,16 @@ internal fun hookCheck(response: HooksListResponse, cwd: String, expectation: Co
     }
 }
 
-/** Why [servers] are not what the turn allows; [exact] also requires Kinuvo's server, connected, at the proxy URL, with exactly the allowed tools. */
+/**
+ * Why [servers] are not what the turn allows: any server that no config layer defines. [exact] also requires Kinuvo's server, connected, at the proxy
+ * URL, with exactly the allowed tools, when the turn has one.
+ */
 internal fun mcpRefusal(servers: List<McpServerStatus>, expectation: CodexExpectation, exact: Boolean = false): String? {
-    servers.firstOrNull { it.name !in expectation.allowedMcp }?.let { return "Codex has the MCP server '${it.name.take(40)}'" }
+    val allowed = expectation.allowedMcp + (expectation.workspaceMcp.keys - KINUVO_MCP)
+    servers.firstOrNull { it.name !in allowed }?.let { return "Codex has the MCP server '${it.name.take(40)}'" }
     if (!exact) return null
     val mcp = expectation.profile.mcp ?: return null
-    val server = servers.singleOrNull() ?: return "Codex does not have exactly Kinuvo's MCP server"
+    val server = servers.singleOrNull { it.name == KINUVO_MCP } ?: return "Codex does not have exactly Kinuvo's MCP server"
     val ready = server.runtimeStatus == "connected" && server.toolsError == null && server.httpUrl == mcp.url && server.tools.keys == mcp.tools
     return if (ready) null else "Codex's Kinuvo MCP server is not as configured"
 }

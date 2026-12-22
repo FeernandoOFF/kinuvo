@@ -113,15 +113,20 @@ private fun trustStatus(command: String): String {
 
 private fun setting(key: String) = configText().lines().firstOrNull { it.startsWith("$key = ") }?.removePrefix("$key = ")
 
+/** The servers FAKE_MCP_EXTRA adds to the status list: a JSON array of server statuses, as for a workspace's own MCP servers. */
+private fun extraServers() = (Json.parseToJsonElement(System.getenv("FAKE_MCP_EXTRA") ?: "[]") as JsonArray).map(Any::toString)
+
 /** The configured Kinuvo MCP server as Codex lists it, or what FAKE_MCP says: a JSON array, or wrong-server, extra-tool, missing-tool, down, malformed. */
 private fun mcpStatus(): String {
     val mode = System.getenv("FAKE_MCP")
     if (mode?.startsWith("[") == true) return """{"data":$mode}"""
-    val url = setting("url")?.let(::tomlString) ?: return """{"data":[]}"""
+    val extra = extraServers()
+    val url = setting("url")?.let(::tomlString) ?: return """{"data":[${extra.joinToString(",")}]}"""
     if (mode == "malformed") return """{"data":"nope"}"""
     val listed = (Json.parseToJsonElement(setting("enabled_tools")!!) as JsonArray).map { it.jsonPrimitive.content }
     val tools = when (mode) { "extra-tool" -> listed + "extra"; "missing-tool" -> listed.drop(1); else -> listed }
-    return """{"data":[{"name":"${if (mode == "wrong-server") "other" else "kinuvo"}","tools":{${tools.joinToString(",") { "\"$it\":{}" }}},"authStatus":"bearerToken","runtimeStatus":"${if (mode == "down") "failed" else "connected"}","httpUrl":${JsonPrimitive(url)}}]}"""
+    val kinuvo = """{"name":"${if (mode == "wrong-server") "other" else "kinuvo"}","tools":{${tools.joinToString(",") { "\"$it\":{}" }}},"authStatus":"bearerToken","runtimeStatus":"${if (mode == "down") "failed" else "connected"}","httpUrl":${JsonPrimitive(url)}}"""
+    return """{"data":[${(listOf(kinuvo) + extra).joinToString(",")}]}"""
 }
 
 /** Calls the configured MCP server as Codex would, with the capability from the environment variable the config names (FAKE_MCP_CAPABILITY replaces it); journals mcp:<status>. */
@@ -201,6 +206,7 @@ private fun session(input: java.io.BufferedReader) {
     var tools = 0
     var hooks = 0
     var finishAfter: (() -> String)? = null
+    var configReads = 0
     val signedIn = System.getenv("FAKE_SIGNED_OUT") == null
     val version = System.getenv("FAKE_VERSION") ?: "0.178.0"
 
@@ -231,9 +237,10 @@ private fun session(input: java.io.BufferedReader) {
             activeHook = null
             if (interrupted) return@startThread
             if (outcome!!.allowed && name.startsWith("mcp__")) {
-                val body = """{"type":"mcpToolCall","id":"$id","server":"kinuvo","tool":"${name.removePrefix("mcp__kinuvo__")}","status":"STATUS"}"""
+                val (server, tool) = name.removePrefix("mcp__").split("__", limit = 2).let { it[0] to it[1] }
+                val body = """{"type":"mcpToolCall","id":"$id","server":"$server","tool":"$tool","arguments":{"q":1},"status":"STATUS","result":null,"error":null}"""
                 emit(item(thread, turn, "started", body.replace("STATUS", "inProgress")))
-                postMcp(name)
+                if (server == "kinuvo") postMcp(name) else journal("workspace-mcp:$server:$tool")
                 emit(item(thread, turn, "completed", body.replace("STATUS", "completed")))
                 return@startThread finish("completed")
             }
@@ -363,7 +370,8 @@ private fun session(input: java.io.BufferedReader) {
             "config/read" -> {
                 if (System.getenv("FAKE_HANG") == "config") continue
                 val trusted = configText().lines().any { it.startsWith("[projects.") } && configText().contains("trust_level = \"trusted\"")
-                val workspace = System.getenv("FAKE_WORKSPACE_CONFIG")?.takeIf { trusted }?.let { """{"name":{"type":"project","dotCodexFolder":"/work/.codex"},"config":$it}""" }
+                val later = System.getenv("FAKE_WORKSPACE_CONFIG_LATER")?.takeIf { configReads++ > 0 }
+                val workspace = (later ?: System.getenv("FAKE_WORKSPACE_CONFIG"))?.takeIf { trusted }?.let { """{"name":{"type":"project","dotCodexFolder":"/work/.codex"},"config":$it}""" }
                 val user = System.getenv("FAKE_CONFIG")?.let { """{"name":{"type":"user","file":"${codexHome()}/config.toml"},"version":"v","config":$it}""" }
                 val layers = (Json.parseToJsonElement(System.getenv("FAKE_LAYERS") ?: "[]") as JsonArray).map(Any::toString) + listOfNotNull(user, workspace)
                 answer(frame, """{"config":${System.getenv("FAKE_CONFIG") ?: "{}"},"origins":{},"layers":[${layers.joinToString(",")}]}""")

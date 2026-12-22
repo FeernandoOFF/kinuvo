@@ -69,13 +69,18 @@ private val Probes = mapOf(
     HarnessToolCategory.Other to ("request_permissions" to "{}"),
 )
 
+private const val WORKSPACE_SERVER = "ws"
+/** A workspace's own MCP server, which the CLI runs itself: its calls are native Mcp calls the Policy decides, identified by server and tool. */
+private val WorkspaceMcp = "mcp__${WORKSPACE_SERVER}__probe" to "{}"
+
 /** Runs real turns of the factory against the fake CLI through a Server runner; every case must send and reach the fake (no case is refused before launch); executions are what the fake journals or the Server tool counts, never callback counts. */
-private class CodexDriver(private val mode: String? = null) : PolicyConformanceDriver {
+private class CodexDriver(private val mode: String? = null, private val workspaceMcp: Boolean = false) : PolicyConformanceDriver {
     override val gates = CodexExecutionFactory(Dispatchers.IO, { _, _, _, _ -> error("unused") }, File("unused")).gates(Connection)
 
     override suspend fun attempt(case: PolicyConformanceCase): PolicyConformanceResult = coroutineScope {
-        val (name, input) = Probes.getValue(case.category)
-        val native = case.category != HarnessToolCategory.Mcp
+        val workspace = workspaceMcp && case.category == HarnessToolCategory.Mcp
+        val (name, input) = if (workspace) WorkspaceMcp else Probes.getValue(case.category)
+        val native = case.category != HarnessToolCategory.Mcp || workspace
         val directory = Files.createTempDirectory("codex-conformance").toFile()
         val journal = File(directory, "journal")
         var toolRuns = 0
@@ -91,7 +96,7 @@ private class CodexDriver(private val mode: String? = null) : PolicyConformanceD
             val java = File(System.getProperty("java.home"), "bin/java").path
             processLauncher(Dispatchers.IO).start(
                 listOf(java, "-cp", System.getProperty("java.class.path"), FAKE), cwd,
-                environment + mapOf("FAKE_JOURNAL" to journal.path) + listOfNotNull(mode?.let { "FAKE_MODE" to it }),
+                environment + mapOf("FAKE_JOURNAL" to journal.path) + listOfNotNull(mode?.let { "FAKE_MODE" to it }, if (workspace) "FAKE_WORKSPACE_MCP" to "$WORKSPACE_SERVER:probe" else null),
             )
         }
         try {
@@ -104,7 +109,7 @@ private class CodexDriver(private val mode: String? = null) : PolicyConformanceD
                 val agent = AgentId("external")
                 val client = server.client(token = server.auth.sessionToken()).also { it.connect() }
                 val session = client.call(SessionOperations.Create, AgentRef(agent))
-                server.harness.configure(registration.serverToolAgent(), session.id, SessionSettings(approvals = case.tolerance.id, policyCeiling = ceiling(case, name, native)))
+                server.harness.configure(registration.serverToolAgent(), session.id, SessionSettings(approvals = case.tolerance.id, policyCeiling = ceiling(case, name, native, workspace)))
                 val finished = CompletableDeferred<Unit>()
                 val interactions = Channel<PendingInteraction>(Channel.UNLIMITED)
                 server.harness.log.onEvent { _, id, event ->
@@ -143,8 +148,8 @@ private class CodexDriver(private val mode: String? = null) : PolicyConformanceD
     }
 
     /** The case's `probe` is the native tool's canonical identity, so Deny, scope and ask rules reach the call the CLI makes. */
-    private fun ceiling(case: PolicyConformanceCase, name: String, native: Boolean): PolicyCeiling {
-        val key = ToolIdentity(PluginInstanceId("codex"), name).key
+    private fun ceiling(case: PolicyConformanceCase, name: String, native: Boolean, workspace: Boolean): PolicyCeiling {
+        val key = (if (workspace) ToolIdentity(PluginInstanceId("codex.mcp", WORKSPACE_SERVER), "probe") else ToolIdentity(PluginInstanceId("codex"), name)).key
         fun map(names: Set<String>) = names.map { if (native && it == "probe") key else it }.toSet()
         return PolicyCeiling(
             deny = case.deny.copy(tools = case.deny.tools.map { if (native && it == "probe") key else it }),
@@ -158,6 +163,10 @@ private class CodexDriver(private val mode: String? = null) : PolicyConformanceD
 val CodexPolicyConformanceTest by testSuite(testConfig = TestConfig.testScope(false)) {
     test("Codex enforces Policy through its hook and executes every enabled category") {
         PolicyConformance(CodexDriver()).also { it.verify(); it.requireActivation() }
+    }
+
+    test("a workspace MCP server's tool is decided by the Policy like a native tool, and executes only when allowed") {
+        PolicyConformance(CodexDriver(workspaceMcp = true)).also { it.verify(); it.requireActivation() }
     }
 
     test("a CLI that executes without the hook or an approval fails the conformance") {

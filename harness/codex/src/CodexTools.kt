@@ -5,8 +5,11 @@ import kinuvo.harness.HarnessToolCall
 import kinuvo.harness.HarnessToolCategory
 import kinuvo.protocol.plugin.PluginInstanceId
 import kinuvo.protocol.plugin.ToolIdentity
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 internal class CodexToolRefused(message: String) : Exception(message)
 
@@ -22,9 +25,10 @@ private const val MAX_PATCH_CHARS = 1_000_000
 private const val MAX_PATCH_PATHS = 100
 private const val MAX_SHOWN = 300
 private const val MAX_SHOWN_PATHS = 12
+private const val MAX_SHOWN_ARGUMENTS = 200
 
-/** The hooked tools the adapter decides: the shell (Execute) and `apply_patch` (Edit). Everything else, known or not, is refused. */
-internal class CodexCall(val name: String, val call: HarnessToolCall, val command: String?, val paths: List<String>) {
+/** The hooked tools the adapter decides: the shell (Execute), `apply_patch` (Edit) and a workspace MCP server's tools (Mcp). Everything else, known or not, is refused. */
+internal class CodexCall(val name: String, val call: HarnessToolCall, val command: String?, val paths: List<String>, val summary: String? = null) {
     val isPatch get() = name == PATCH_TOOL
 }
 
@@ -39,6 +43,51 @@ internal fun nativeCall(name: String, input: JsonObject): CodexCall = when (name
         CodexCall(name, HarnessToolCall(name, null, false, HarnessNativeToolCall(nativeIdentity(name), HarnessToolCategory.Edit, input, paths = paths)), null, paths)
     }
     else -> throw CodexToolRefused("$name is not available".take(MAX_SHOWN))
+}
+
+internal fun mcpToolName(server: String, tool: String) = "mcp__${server}__$tool"
+
+private const val McpInstance = "codex.mcp"
+
+/**
+ * The policy call for the hook's [name], which Codex sanitized, when it is exactly one tool of one of the turn's workspace [servers] (server to
+ * listed tools); the identity is built from the server and tool as listed. Anything else, a Kinuvo-looking name included, is refused.
+ */
+internal fun mcpCall(servers: Map<String, Set<String>>, name: String, input: JsonObject): CodexCall {
+    val matches = servers.flatMap { (server, tools) -> tools.filter { name == mcpToolName(callableName(server), callableName(it)) }.map { server to it } }
+    val (server, tool) = matches.singleOrNull() ?: throw CodexToolRefused("MCP tools are not available")
+    val native = HarnessNativeToolCall(ToolIdentity(PluginInstanceId(McpInstance, server), tool), HarnessToolCategory.Mcp, input)
+    return CodexCall(name, HarnessToolCall(mcpToolName(server, tool), native = native), null, emptyList(), "Call ${shown(tool, 80)} on MCP server ${shown(server, 80)} with ${shown(redactSecrets(input.toString()), MAX_SHOWN_ARGUMENTS)}")
+}
+
+private fun quoted(word: String) = if (word.isNotEmpty() && word.all { it.isLetterOrDigit() || it in "_-./=:@%+," }) word else "'" + word.replace("'", "'\\''") + "'"
+
+/** Variables whose values change which program runs or what it loads; any other value may be a secret and is hidden. */
+private val ShownVariables = setOf(
+    "PATH", "PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP", "NODE_OPTIONS", "NODE_PATH", "LD_PRELOAD", "LD_LIBRARY_PATH",
+    "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH", "DYLD_FRAMEWORK_PATH", "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS", "CLASSPATH",
+    "RUBYOPT", "RUBYLIB", "PERL5OPT", "PERL5LIB", "BASH_ENV", "ENV", "SHELL", "HOME",
+)
+
+internal fun shownVariable(entry: String): String {
+    val name = entry.substringBefore('=')
+    return if ('=' !in entry || name in ShownVariables) redactSecrets(entry) else "$name=<hidden>"
+}
+
+/** The policy call for starting a workspace stdio MCP server, as the shell's native Execute: its command line, with the working directory and the variables it is given; only values that change what runs are shown. */
+internal fun launchCall(launch: McpLaunch): CodexCall {
+    val line = (listOf(launch.command) + launch.args).joinToString(" ", transform = ::quoted)
+    val input = buildJsonObject {
+        put("command", line)
+        launch.cwd?.let { put("workdir", it) }
+        if (launch.env.isNotEmpty()) put("env", JsonArray(launch.env.map { JsonPrimitive(shownVariable(it)) }))
+    }
+    val native = HarnessNativeToolCall(nativeIdentity(COMMAND_TOOL), HarnessToolCategory.Execute, input)
+    val extra = listOfNotNull(launch.cwd?.let { "in ${shown(it, 120)}" }, launch.env.takeIf { it.isNotEmpty() }?.let { "with ${shown(it.joinToString(" ", transform = ::shownVariable), 200)}" })
+    return CodexCall(
+        "Start MCP server", HarnessToolCall(COMMAND_TOOL, line, true, native), null, emptyList(),
+        "Start MCP server ${shown(launch.server, 80)}: ${shown(line)}" + extra.joinToString("") { " $it" },
+    )
 }
 
 internal fun webSearchCall() = HarnessToolCall(
@@ -210,8 +259,8 @@ private fun JsonObject.text(key: String): String {
 /** Text safe to show: control characters become spaces and the length is bounded. */
 internal fun shown(text: String, limit: Int = MAX_SHOWN): String = text.map { if (it.isISOControl()) ' ' else it }.joinToString("").take(limit)
 
-/** What an Approval shows: the exact command, or every file of a patch up to a bound. */
-internal fun describe(call: CodexCall): String = call.command?.let(::shown) ?: run {
+/** What an Approval shows: the exact command, the MCP tool called, or every file of a patch up to a bound. */
+internal fun describe(call: CodexCall): String = call.command?.let(::shown) ?: call.summary ?: run {
     val listed = call.paths.take(MAX_SHOWN_PATHS).joinToString(", ") { shown(it, 120) }
     val more = call.paths.size - MAX_SHOWN_PATHS
     "Edit $listed" + if (more > 0) " and $more more" else ""

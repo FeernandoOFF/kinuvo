@@ -10,6 +10,7 @@ import kinuvo.protocol.session.RunId
 import kinuvo.protocol.session.RunUsage
 import kinuvo.protocol.session.SessionEntry
 import kinuvo.protocol.session.ToolCallId
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -136,6 +137,31 @@ val CodexReducerTest by testSuite(testConfig = TestConfig.testScope(true)) {
         assertEquals(RunEndOutcome.Completed, rig.terminals.single().outcome)
         for ((server, tool) in listOf("other" to "probe", "kinuvo" to "other")) {
             assertEquals(1, Reduction().begin().apply { reducer.mcp(setOf("probe")) }.feed(started(mcp(server, tool))).losses.size, "$server/$tool")
+        }
+    }
+
+    test("a workspace server's MCP call is recorded as a native tool call with its result, and the turn warns once naming the servers") {
+        fun mcp(status: String, server: String = "ws", tool: String = "t") = CodexItem("mcpToolCall", "x1", server = server, tool = tool, status = status, arguments = buildJsonObject { put("q", 1) })
+        val rig = Reduction().begin().apply { effects += reducer.mcp(setOf("probe"), mapOf("ws" to setOf("t"), "other" to emptySet())) }
+        rig.apply { effects += reducer.mcp(setOf("probe"), mapOf("ws" to setOf("t"), "other" to emptySet())) }
+        val done = mcp("completed").copy(result = Json.parseToJsonElement("""{"content":[{"type":"text","text":"a"},{"type":"text","text":"b"}]}"""))
+        rig.feed(started(mcp("inProgress")), completed(done), turnEnd("completed"))
+        assertEquals(AgentEvent.ToolCallStart(ToolCallId("x1"), "mcp__ws__t", """{"q":1}"""), rig.outputs.first())
+        assertEquals(SessionEntry.ToolResult(ToolCallId("x1"), "mcp__ws__t", "a\nb", false), rig.commits.filterIsInstance<SessionEntry.ToolResult>().single())
+        val notice = rig.commits.filterIsInstance<SessionEntry.Notice>().single()
+        assertEquals("harness_workspace_mcp", notice.code)
+        assertTrue("other, ws" in notice.message, notice.message)
+        assertTrue(rig.losses.isEmpty())
+        assertEquals(RunEndOutcome.Completed, rig.terminals.single().outcome)
+    }
+
+    test("a workspace MCP call that errors is a failed result, and one from an unlisted server or tool loses the generation") {
+        val failed = CodexItem("mcpToolCall", "x1", server = "ws", tool = "t", status = "failed", error = Json.parseToJsonElement("""{"message":"boom"}"""))
+        val rig = Reduction().begin().apply { reducer.mcp(emptySet(), mapOf("ws" to setOf("t"))) }.feed(completed(failed), turnEnd("completed"))
+        assertEquals("boom" to true, rig.commits.filterIsInstance<SessionEntry.ToolResult>().single().let { it.output to it.isError })
+        for ((server, tool) in listOf("other" to "t", "ws" to "x", "kinuvo" to "t")) {
+            val lost = Reduction().begin().apply { reducer.mcp(emptySet(), mapOf("ws" to setOf("t"))) }.feed(started(CodexItem("mcpToolCall", "x1", server = server, tool = tool)))
+            assertEquals(1, lost.losses.size, "$server/$tool")
         }
     }
 
