@@ -40,7 +40,6 @@ internal fun EndpointContent(s: EndpointState, onEdit: (CustomEndpointParams) ->
                 Button(onClick = onDiscover, modifier = Modifier.fillMaxWidth(), enabled = !s.busy && p.baseUrl.isNotBlank(),
                     style = if (s.discovered) ButtonStyle.Outlined else ButtonStyle.Primary) {
                     if (s.busy) Spinner(Modifier.size(15.dp)) else Icon(Lucide.RefreshCw, Modifier.size(15.dp))
-                    Spacer(Modifier.width(Spacing.space6))
                     Text(when { s.busy -> "Connecting…"; s.discovered -> "Find models again"; else -> "Connect and find models" }, singleLine = true)
                 }
                 s.reason?.let { Text(it, style = TextStyles.secondary, color = color(warningColor)) }
@@ -55,7 +54,6 @@ internal fun EndpointContent(s: EndpointState, onEdit: (CustomEndpointParams) ->
                 s.error?.let { Text(it, style = TextStyles.secondary, color = color(destructiveColor)) }
                 Button(onClick = onSave, modifier = Modifier.fillMaxWidth(), enabled = s.saveable, style = ButtonStyle.Primary) {
                     Icon(Lucide.Plus, Modifier.size(15.dp))
-                    Spacer(Modifier.width(Spacing.space6))
                     Text("Add provider", singleLine = true)
                 }
             }

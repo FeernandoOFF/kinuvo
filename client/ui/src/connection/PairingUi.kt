@@ -121,7 +121,6 @@ private fun CopyAction(label: String, text: String, modifier: Modifier) {
 @Composable
 private fun ActionLabel(icon: ImageVector, label: String) {
     Icon(icon, Modifier.size(15.dp))
-    Spacer(Modifier.width(Spacing.space6))
     Text(label, singleLine = true)
 }
 

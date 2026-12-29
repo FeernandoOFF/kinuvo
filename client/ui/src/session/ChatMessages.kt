@@ -67,7 +67,11 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.builtins.ListSerializer
 import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.approval.Question
+import kotlinx.coroutines.delay
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -177,7 +181,7 @@ internal fun Messages(
                     if (thinking || writing) item(key = "thinking") {
                         Row(Modifier.widthIn(max = ContentWidth).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.space8)) {
                             Spinner(tint = color(accentColor))
-                            Text(if (writing) "Writing…" else "Working…", color = color(mutedColor), style = TextStyles.secondary)
+                            WorkingText(writing, last)
                         }
                     }
                     // Queued messages wait after the turn in progress, greyed until they start.
@@ -350,6 +354,23 @@ internal fun SurfaceActionLine(text: String) {
     }
 }
 
+/** What the Agent is doing, with how long nothing new came once that's worth knowing. */
+@Composable
+private fun WorkingText(writing: Boolean, last: ChatItem?) {
+    val quiet by produceState(0L, last?.id, writing) {
+        val since = TimeSource.Monotonic.markNow()
+        value = 0
+        while (true) { delay(1.seconds); value = since.elapsedNow().inWholeSeconds }
+    }
+    val time = "${quiet / 60}:${(quiet % 60).toString().padStart(2, '0')}"
+    Text(when {
+        writing -> "Writing…"
+        quiet >= 45 && last is ChatItem.User -> "Still waiting for a first reply · $time"
+        quiet >= 10 -> "Working… $time"
+        else -> "Working…"
+    }, color = color(mutedColor), style = TextStyles.secondary.copy(fontFeatureSettings = "tnum"))
+}
+
 @Composable
 private fun EmptyState(state: ChatState, modifier: Modifier) {
     Box(modifier.fillMaxWidth().padding(Spacing.space24), contentAlignment = Alignment.Center) {
@@ -409,6 +430,15 @@ private fun NoticeRow(message: String) = Row(Modifier.fillMaxWidth().border(1.dp
     Text(message, Modifier.weight(1f), style = TextStyles.secondary)
 }
 
+private val HarnessTools = setOf("claude-code", "codex")
+
+/** The command, file or page a Claude Code or Codex tool call is about; a file by its name, as its folders are often long. */
+private fun harnessTarget(args: String): String? {
+    val json = runCatching { ProtocolJson.parseToJsonElement(args).jsonObject }.getOrNull() ?: return null
+    fun text(key: String) = (json[key] as? JsonPrimitive)?.contentOrNull?.lineSequence()?.firstOrNull()?.take(80)
+    return text("command") ?: text("cmd") ?: (text("file_path") ?: text("path"))?.substringAfterLast('/') ?: text("url") ?: text("query") ?: text("pattern")
+}
+
 private class ToolLabel(val icon: ImageVector, val title: String, val subtitle: String?, val skill: Boolean = false)
 
 private fun subAgentTarget(args: String): String? {
@@ -428,6 +458,7 @@ private fun ChatItem.ToolCall.label(): ToolLabel {
         skill != null -> ToolLabel(Lucide.BookOpen, skill, "skill", skill = true)
         name in SUB_AGENT_TOOLS -> ToolLabel(when (name) { ToolNames.AGENTS_SEND -> Lucide.MessageSquareReply; ToolNames.AGENTS_CANCEL -> Lucide.CircleSlash; else -> Lucide.Split }, name, subAgentTarget(args))
         identity?.instance?.pluginId == "kinuvo.exec" && local == "shell" -> ToolLabel(Lucide.Terminal, local, commandOf(args)?.lineSequence()?.firstOrNull()?.take(80))
+        identity?.instance?.pluginId in HarnessTools -> ToolLabel(if (commandOf(args) != null) Lucide.Terminal else Lucide.Plug, local, harnessTarget(args))
         identity != null -> ToolLabel(Lucide.Plug, local, identity.instance.let { "${it.pluginId} · ${it.instanceId}" })
         else -> ToolLabel(Lucide.Wrench, name, null)
     }
@@ -464,14 +495,16 @@ internal fun StepsView(row: ChatRow.Steps, active: Boolean, initiallyExpanded: B
             ) {
                 val current = row.steps.last()
                 val running = (current as? ChatItem.ToolCall)?.takeIf { it.running }?.label()
+                val waiting = (current as? ChatItem.ToolCall)?.waiting == true
                 when {
+                    active && waiting -> Icon(Lucide.ShieldAlert, Modifier.size(15.dp), tint = color(warningColor))
                     active -> Spinner(size = 15.dp, tint = color(accentColor))
                     failed > 0 -> Icon(Lucide.CircleX, Modifier.size(15.dp), tint = color(destructiveColor))
                     else -> Icon(Lucide.ListChecks, Modifier.size(15.dp), tint = color(mutedColor))
                 }
                 Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.space8)) {
                     if (active && running != null) {
-                        Text("Running", style = TextStyles.secondary, fontWeight = FontWeight.Normal, singleLine = true)
+                        Text(if (waiting) "Waiting for you" else "Running", style = TextStyles.secondary, fontWeight = FontWeight.Normal, singleLine = true)
                         Text(running.title, style = if (running.skill) TextStyles.secondary else MonoStyle, singleLine = true, overflow = TextOverflow.Ellipsis)
                     } else Text(if (active && current is ChatItem.Reasoning) "Thinking…" else row.summary(),
                         style = TextStyles.secondary, fontWeight = FontWeight.Normal, singleLine = true, overflow = TextOverflow.Ellipsis)

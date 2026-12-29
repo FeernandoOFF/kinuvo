@@ -4,8 +4,16 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Kinuvo</title>
-    <style>html, body { margin: 0; height: 100%; overflow: hidden; }</style>
+    <meta name="color-scheme" content="light dark">
+    <style>
+        html, body { margin: 0; height: 100%; overflow: hidden; background: #FAF9F5; }
+        #loading { position: fixed; inset: 0; margin: auto; width: 28px; height: 28px; box-sizing: border-box; border-radius: 50%;
+            border: 3px solid #8883; border-top-color: #888; animation: spin 0.9s linear infinite; }
+        @keyframes spin { to { transform: rotate(1turn); } }
+        @media (prefers-color-scheme: dark) { html, body { background: #262624; } }
+        @media (prefers-reduced-motion: reduce) { #loading { animation-duration: 4s; } }
+    </style>
     <script type="application/javascript" src="web.js"></script>
 </head>
-<body></body>
+<body><div id="loading" role="status" aria-label="Loading Kinuvo"></div></body>
 </html>

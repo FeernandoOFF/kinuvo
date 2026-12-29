@@ -13,6 +13,7 @@ import kinuvo.protocol.execution.AgentRegistration
 import kinuvo.protocol.execution.ExternalApprovalOption
 import kinuvo.protocol.session.RunId
 import kinuvo.protocol.session.SessionEntry
+import kinuvo.protocol.session.ToolCallId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -221,7 +222,7 @@ internal class ClaudeCodeRequests(
         val call = nativeCall(record.name, record.input)
         val approval = PendingInteraction.HarnessApproval(
             InteractionId(id), record.name, describe(call), listOf(ExternalApprovalOption(ALLOW_ONCE, "Allow once", "allow_once"), ExternalApprovalOption(DENY, "Deny", "reject_once")),
-            call.native?.url?.let(::host),
+            call.native?.url?.let(::host), toolCallId = ToolCallId(id),
         )
         val answer = coroutineScope {
             val job = async(start = CoroutineStart.LAZY) { binding.broker.ask(approval, ::validate) }

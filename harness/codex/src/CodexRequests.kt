@@ -11,6 +11,7 @@ import kinuvo.protocol.approval.PendingInteraction
 import kinuvo.protocol.execution.AgentRegistration
 import kinuvo.protocol.execution.ExternalApprovalOption
 import kinuvo.protocol.session.RunId
+import kinuvo.protocol.session.ToolCallId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
@@ -255,6 +256,7 @@ internal class CodexRequests(
         val approval = PendingInteraction.HarnessApproval(
             InteractionId(record.id), record.name, describe(call),
             listOf(ExternalApprovalOption(ALLOW_ONCE, "Allow once", "allow_once"), ExternalApprovalOption(DENY, "Deny", "reject_once")),
+            toolCallId = ToolCallId(record.id),
         )
         val answer = coroutineScope {
             val job = async(start = CoroutineStart.LAZY) { binding.broker.ask(approval, ::validate) }

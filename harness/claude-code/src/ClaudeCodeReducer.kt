@@ -372,7 +372,7 @@ internal class ClaudeCodeReducer(previousSessionId: String?, private val generat
         val remaining = messages.values.flatMap { it.blocks.entries.sortedBy { block -> block.key }.map { block -> block.value } }
             .filter { it.committed == null && (it.kind != Kind.Tool || it.done) }
         val entries = remaining.mapNotNull(::entry)
-        if (stopped) commit(listOf(SessionEntry.Notice("${run.value}:interrupted", "interrupted", "The harness stopped this turn.", entries)), out)
+        if (stopped) commit(listOf(SessionEntry.Notice("${run.value}:interrupted", "interrupted", "Stopped before it finished.", entries)), out)
         else {
             val answer = result.result?.takeIf { success && !answered && it.isNotBlank() }
                 ?.let { SessionEntry.AssistantMessage(it, "${sessionId ?: generation}:result:${result.uuid ?: run.value}") }

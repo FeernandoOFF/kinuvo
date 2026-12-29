@@ -429,9 +429,9 @@ private fun FormatBar(state: TextFieldState, highlights: State<MarkdownHighlight
     Panel(shape = Theme[shapes][mediumShape], contentPadding = PaddingValues(Spacing.space4)) {
         val active = if (highlights != null && highlights.text.contentEquals(state.text)) highlights.activeTypes(state.selection.min, state.selection.max) else emptySet()
         Row(horizontalArrangement = Arrangement.spacedBy(Spacing.space2)) {
-            FormatToggle(Lucide.Bold, "Bold ${shortcut("B")}", MarkdownElementTypes.STRONG in active) { state.edit { asBuffer().toggle(MarkdownElementTypes.STRONG) } }
-            FormatToggle(Lucide.Italic, "Italic ${shortcut("I")}", MarkdownElementTypes.EMPH in active) { state.edit { asBuffer().toggle(MarkdownElementTypes.EMPH) } }
-            FormatToggle(Lucide.Code, "Code ${shortcut("E")}", MarkdownElementTypes.CODE_SPAN in active) { state.edit { asBuffer().toggle(MarkdownElementTypes.CODE_SPAN) } }
+            FormatToggle(Lucide.Bold, withShortcut("Bold", "B"), MarkdownElementTypes.STRONG in active) { state.edit { asBuffer().toggle(MarkdownElementTypes.STRONG) } }
+            FormatToggle(Lucide.Italic, withShortcut("Italic", "I"), MarkdownElementTypes.EMPH in active) { state.edit { asBuffer().toggle(MarkdownElementTypes.EMPH) } }
+            FormatToggle(Lucide.Code, withShortcut("Code", "E"), MarkdownElementTypes.CODE_SPAN in active) { state.edit { asBuffer().toggle(MarkdownElementTypes.CODE_SPAN) } }
             FormatToggle(Lucide.List, "Bulleted list", MarkdownElementTypes.UNORDERED_LIST in active) { state.edit { asBuffer().toggleList(false) } }
             FormatToggle(Lucide.ListOrdered, "Numbered list", MarkdownElementTypes.ORDERED_LIST in active) { state.edit { asBuffer().toggleList(true) } }
         }

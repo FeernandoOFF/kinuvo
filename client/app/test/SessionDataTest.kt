@@ -113,6 +113,14 @@ val SessionDataTest by testSuite(testConfig = TestConfig.testScope(false)) {
             }
         }
 
+        test("a harness's Approval marks its call as waiting") {
+            with(it) {
+                val asked = PendingInteraction.HarnessApproval(InteractionId("i1"), "Write", "note.txt", emptyList(), toolCallId = ToolCallId("c1"))
+                val data = SessionData(AgentId("main"), entries = listOf(SessionEntry.ToolCall(ToolCallId("c1"), "Write", "{}")), live = LiveState(running = true, pending = listOf(asked)))
+                assertEquals(true, (data.items.single() as ChatItem.ToolCall).waiting)
+            }
+        }
+
         test("reflection keeps its key and result when reopened") {
             with(it) {
                 val result = ReflectionResult(knowledge = 1, memory = 2, userNotes = 1, memoryChanges = listOf(

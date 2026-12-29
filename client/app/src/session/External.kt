@@ -32,7 +32,11 @@ data class SessionEnd(val closed: Boolean, val resume: Boolean?) {
         }
 
     /** What the composer says instead of sending. */
-    val blocked get() = if (resume == false) "Start a new Session to keep chatting." else "Resume this Session to keep chatting."
+    val blocked get() = when (resume) {
+        false -> "Start a new Session to keep chatting."
+        true -> "Resume this Session to keep chatting."
+        null -> "Opening this Session…"
+    }
 
     companion object {
         /** From the harness's [phase] or, where this Device can't see it, why chat is off; null while the Session runs. */
