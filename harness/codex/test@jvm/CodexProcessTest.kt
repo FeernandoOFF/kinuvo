@@ -40,6 +40,7 @@ private val fakeServer = CodexLauncher { _, cwd, environment ->
 private class Approvals : CodexRequestHandler {
     override suspend fun commandApproval(request: CommandApprovalRequest) = ApprovalDecision.Decline
     override suspend fun fileChangeApproval(request: FileChangeApprovalRequest) = ApprovalDecision.Accept
+    override suspend fun mcpElicitation(request: McpElicitationRequest) = false
 }
 
 private suspend fun withFakeServer(script: String, maxLineBytes: Int = DEFAULT_MAX_LINE_BYTES, block: suspend (CodexProcess, CodexConnection) -> Unit) {
