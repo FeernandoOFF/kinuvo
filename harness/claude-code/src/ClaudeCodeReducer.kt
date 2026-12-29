@@ -250,6 +250,13 @@ internal class ClaudeCodeReducer(previousSessionId: String?, private val generat
         throw ClaudeCodeProtocolException("Tool arguments are not valid JSON", e)
     }
 
+    /** The CLI fills in defaults, such as Edit's `replace_all`, in only one of a call's two frames. */
+    private fun sameArguments(one: String, other: String): Boolean {
+        val a = ClaudeCodeJson.parseToJsonElement(one) as JsonObject
+        val b = ClaudeCodeJson.parseToJsonElement(other) as JsonObject
+        return (a.keys intersect b.keys).all { a[it] == b[it] } && (a.keys.containsAll(b.keys) || b.keys.containsAll(a.keys))
+    }
+
     private fun startTool(id: String, name: String, args: String, out: MutableList<ClaudeCodeEffect>) {
         val known = tools[id]
         if (known == null) {
@@ -259,7 +266,7 @@ internal class ClaudeCodeReducer(previousSessionId: String?, private val generat
                 name.startsWith(KINUVO_PREFIX) -> tool.held = true
                 else -> out += output(AgentEvent.ToolCallStart(ToolCallId(id), name, args, knownIdentity(name)))
             }
-        } else if (known.name != name || known.args != args) throw ClaudeCodeProtocolException("Tool call $id changed")
+        } else if (known.name != name || !sameArguments(known.args, args)) throw ClaudeCodeProtocolException("Tool call $id changed")
     }
 
     private fun assistant(frame: OutputMessage.Assistant, out: MutableList<ClaudeCodeEffect>) {

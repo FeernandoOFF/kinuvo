@@ -140,6 +140,17 @@ val ClaudeCodeReducerTest by testSuite {
         TurnRig().also { it.feed(full("m1", TOOL_BLOCK), toolResult("tu1", "\"a\""), toolResult("tu1", "\"b\"")) }.let { assertEquals(1, it.losts.size) }
     }
 
+    test("a default the CLI adds to only one of a call's frames is the same call") {
+        val rig = TurnRig()
+        rig.feed(start("m1"), blockStart(0, """{"type":"tool_use","id":"tu1","name":"Edit","input":{}}"""),
+            stream("""{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"file_path\":\"a\",\"old_string\":\"x\",\"new_string\":\"y\"}"}}"""),
+            full("m1", """{"type":"tool_use","id":"tu1","name":"Edit","input":{"replace_all":false,"file_path":"a","old_string":"x","new_string":"y"}}"""), stop(0),
+            toolResult("tu1"), result(text = "done"))
+        assertTrue(rig.losts.isEmpty())
+        assertEquals(1, rig.commits.filterIsInstance<SessionEntry.ToolCall>().size)
+        assertEquals(RunEndOutcome.Completed, rig.terminals.single().outcome)
+    }
+
     test("result without assistant text commits it once under a stable id, and never twice") {
         val only = TurnRig()
         only.feed(result(text = "answer"))
