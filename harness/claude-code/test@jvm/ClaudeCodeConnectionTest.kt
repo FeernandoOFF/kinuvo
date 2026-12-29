@@ -384,7 +384,7 @@ val ClaudeCodeConnectionTest by testSuite(testConfig = TestConfig.testScope(true
         assertTrue(rig.pipe.closes > 0)
     } }
 
-    test("settings verification accepts the real managed policy and an empty one") { virtual {
+    test("settings verification accepts the real managed policy, an empty one and a personal plan") { virtual {
         val rig = Rig(this)
         val verified = async { rig.connection.verifySettings() }
         runCurrent()
@@ -396,6 +396,11 @@ val ClaudeCodeConnectionTest by testSuite(testConfig = TestConfig.testScope(true
         rig.pipe.nextWritten()
         rig.pipe.emit(successFrame("r2", settings()))
         empty.await()
+        val personal = async { rig.connection.verifySettings() }
+        runCurrent()
+        rig.pipe.nextWritten()
+        rig.pipe.emit(successFrame("r3", settings(state = "ineligible")))
+        personal.await()
         assertTrue(!rig.connection.lost.isCompleted)
     } }
 
@@ -403,7 +408,9 @@ val ClaudeCodeConnectionTest by testSuite(testConfig = TestConfig.testScope(true
     for ((name, body) in listOf(
         "a user source is present" to settings(sources = """[{"source":"userSettings","settings":{}}]"""),
         "a project source is present" to settings(sources = """[{"source":"policySettings","settings":{}},{"source":"projectSettings","settings":{}}]"""),
-        "the policy is inaccessible" to settings(state = "ineligible"),
+        "the policy is inaccessible" to settings(state = "error"),
+        "an ineligible login still serves a policy" to settings(sources = managed("{}"), state = "ineligible"),
+        "an ineligible login has a setting that is not allowed" to settings("""{"env":{"X":"1"}}""", state = "ineligible"),
         "hooks are set" to settings("""{"hooks":{"PreToolUse":[]}}""", managed("""{"hooks":{}}""")),
         "a managed source sets hooks" to settings("{}", managed("""{"hooks":{}}""")),
         "plugins are enabled" to settings("""{"enabledPlugins":{"x":true}}"""),
