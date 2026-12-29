@@ -289,12 +289,12 @@ internal fun ChatItemView(item: ChatItem, actions: ChatActions, spoken: Int? = n
         }
         is ChatItem.Reasoning -> StepView(item)
         is ChatItem.ToolCall -> when {
-            (item.identity?.instance?.pluginId == "kinuvo.computer" && item.identity?.localId in setOf("computer_capture", "computer_act")) && item.result == null -> Column(verticalArrangement = Arrangement.spacedBy(Spacing.space2)) {
+            (item.identity?.instance?.pluginId == "kinuvo.computer" && item.identity?.localId in setOf("computer_capture", "computer_act")) && item.running -> Column(verticalArrangement = Arrangement.spacedBy(Spacing.space2)) {
                 ToolCallView(item, actions = actions)
                 Button(onClick = actions.onWatch, style = ButtonStyle.Ghost, contentColor = color(mutedColor)) { Text("Watch live", fontSize = TextStyles.caption.fontSize) }
             }
             item.name == "ask_user" && item.result != null && !item.isError -> Column { AnsweredQuestions(item); ToolAttachments(item.attachments, actions) }
-            item.name == "generate_image" && item.result == null && !item.waiting -> GeneratingImage()
+            item.name == "generate_image" && item.running && !item.waiting -> GeneratingImage()
             item.name == "generate_image" && item.result != null && !item.isError -> Column(verticalArrangement = Arrangement.spacedBy(Spacing.space8)) {
                 item.attachments.forEach { a ->
                     LaunchedEffect(a.id) { actions.onLoadAttachment(a.id) }
@@ -311,6 +311,7 @@ internal fun ChatItemView(item: ChatItem, actions: ChatActions, spoken: Int? = n
         is ChatItem.Error -> RunErrorCard(remember(item.message) { runError(item.message) })
         is ChatItem.Notice -> if (item.code == WORKFLOW_NOTE) WorkflowMarker(item.message)
         else if (item.code == CONTEXT_BREAK) WorkflowMarker("New context · earlier messages aren't sent to the model", Lucide.RotateCcw)
+        else if (item.draft.isEmpty()) NoticeRow(item.message)
         else Expandable(Lucide.TriangleAlert, item.message, tint = color(warningColor)) {
             // What it had written before stopping, quieter than a finished reply.
             Column(Modifier.alpha(0.85f), verticalArrangement = Arrangement.spacedBy(Spacing.space8)) { item.draft.forEach { ChatItemView(it, actions) } }
@@ -401,6 +402,13 @@ internal fun Expandable(
     }
 }
 
+@Composable
+private fun NoticeRow(message: String) = Row(Modifier.fillMaxWidth().border(1.dp, color(borderColor), Theme[shapes][mediumShape]).padding(Spacing.space12),
+    horizontalArrangement = Arrangement.spacedBy(Spacing.space8)) {
+    Icon(Lucide.TriangleAlert, Modifier.padding(top = Spacing.space2).size(15.dp), tint = color(warningColor))
+    Text(message, Modifier.weight(1f), style = TextStyles.secondary)
+}
+
 private class ToolLabel(val icon: ImageVector, val title: String, val subtitle: String?, val skill: Boolean = false)
 
 private fun subAgentTarget(args: String): String? {
@@ -455,7 +463,7 @@ internal fun StepsView(row: ChatRow.Steps, active: Boolean, initiallyExpanded: B
                 modifier = Modifier.heightIn(min = 44.dp).semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" },
             ) {
                 val current = row.steps.last()
-                val running = (current as? ChatItem.ToolCall)?.takeIf { it.result == null }?.label()
+                val running = (current as? ChatItem.ToolCall)?.takeIf { it.running }?.label()
                 when {
                     active -> Spinner(size = 15.dp, tint = color(accentColor))
                     failed > 0 -> Icon(Lucide.CircleX, Modifier.size(15.dp), tint = color(destructiveColor))
@@ -541,7 +549,8 @@ private fun ToolCallView(item: ChatItem.ToolCall, border: Boolean = true, action
         subtitleStyle = if (label.skill) TextStyles.caption else MonoStyle.copy(fontSize = 12.sp), status = {
         when {
             item.waiting -> Pill("Needs you", tone = Tone.Warning)
-            item.result == null -> Spinner(Modifier.semantics { contentDescription = "Running" }, size = 13.dp)
+            item.running -> Spinner(Modifier.semantics { contentDescription = "Running" }, size = 13.dp)
+            item.result == null -> Pill("Stopped")
             item.denied -> Pill("Denied")
             item.isError -> Pill("Failed", tone = Tone.Danger)
             else -> Pill("Done", tone = Tone.Success)

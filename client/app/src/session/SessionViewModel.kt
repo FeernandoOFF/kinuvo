@@ -75,7 +75,10 @@ sealed interface ChatItem {
         /** The MCP App this call shows, with the tool's full result for it. */
         val app: McpAppRef? = null,
         val appResult: JsonObject? = null,
+        /** Its run ended before the tool answered. */
+        val stopped: Boolean = false,
     ) : ChatItem {
+        val running get() = result == null && !stopped
         val waiting get() = approval != null || questions != null || connect != null
         val trustHint get() = approval?.trustHint
         /** The user said no to it, which isn't a failure. The Server records only its output, so this reads that. */
