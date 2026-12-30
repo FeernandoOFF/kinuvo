@@ -61,9 +61,14 @@ class ClaudeCodeMcpRefused(message: String, val mayBeApplied: Boolean) : Excepti
 internal const val KINUVO_MCP = "kinuvo"
 private const val DYNAMIC_SOURCE = "dynamic"
 
-private val SupportedVersions = setOf("2.1.341")
+private const val SUPPORTED_LINE = "2.1."
+private const val FIRST_PATCH = 341
+internal const val SUPPORTED_CLAUDE_CODE = "$SUPPORTED_LINE$FIRST_PATCH or a later 2.1 version"
 
-internal fun isSupportedClaudeCodeVersion(version: String) = version in SupportedVersions
+/** The CLI updates itself often, so later patches are accepted; the handshake refuses one whose hooks, settings or MCP servers differ. */
+internal fun isSupportedClaudeCodeVersion(version: String) =
+    version.startsWith(SUPPORTED_LINE) && (version.removePrefix(SUPPORTED_LINE).toIntOrNull() ?: 0) >= FIRST_PATCH
+
 private const val DEFAULT_MAX_BUFFERED_OUTPUTS = 10_000
 private const val DEFAULT_MAX_CONCURRENT_HANDLERS = 64
 
@@ -129,7 +134,7 @@ class ClaudeCodeConnection(
         }
         if (response.hooksApplied != true) refuse("Claude Code did not confirm the hooks were applied")
         if (response.hookOnFailureSupported != true) refuse("Claude Code does not honor hook onFailure")
-        if (response.claudeCodeVersion !in SupportedVersions) refuse("Claude Code ${response.claudeCodeVersion} is not a supported version")
+        if (response.claudeCodeVersion?.let(::isSupportedClaudeCodeVersion) != true) refuse("Claude Code ${response.claudeCodeVersion} is not supported. Use $SUPPORTED_CLAUDE_CODE")
         if (response.currentPermissionMode != ClaudeCodePermissionMode.Default.wire) refuse("Claude Code is not in default permission mode")
         val work = response.workInFlight
         if (response.sessionState != "idle" || work == null || work.busy || work.backgroundTasks != 0 || work.sessionCrons != 0) refuse("Claude Code is not idle")

@@ -88,14 +88,18 @@ internal fun encodeResult(id: RpcId, result: JsonElement) = frame("id" to id.toJ
 internal fun encodeError(id: RpcId, code: Long, message: String) =
     frame("id" to id.toJson(), "error" to buildJsonObject { put("code", code); put("message", message) })
 
-/** The numeric `codex --version` or `userAgent` version; versions other than 0.178.x are unsupported. */
+/**
+ * The numeric `codex --version` or `userAgent` version. Supported minors are the ones the live suite passed on: a newer one may add
+ * tools Kinuvo's hook never sees.
+ */
 data class CodexVersion(val major: Int, val minor: Int, val patch: Int) {
-    val supported get() = major == 0 && minor == SUPPORTED_MINOR
+    val supported get() = major == 0 && minor in SUPPORTED_MINORS
 
     override fun toString() = "$major.$minor.$patch"
 
     companion object {
-        private const val SUPPORTED_MINOR = 178
+        private val SUPPORTED_MINORS = 178..180
+        val SupportedRange = "0.${SUPPORTED_MINORS.first} to 0.${SUPPORTED_MINORS.last}"
         private val Pattern = Regex("""(?<![\d.])(\d+)\.(\d+)\.(\d+)(?![\d.])""")
 
         fun parse(text: String): CodexVersion? = Pattern.find(text)?.let { match ->

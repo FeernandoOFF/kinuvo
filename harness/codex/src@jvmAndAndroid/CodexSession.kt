@@ -172,7 +172,7 @@ internal class CodexSession(
         turn.connection = connection
         if (turn.closed) { connection.close(); throw CodexRefused("The Codex session was closed") }
         val version = connection.initialize(CodexClient).version
-        if (version?.supported != true) throw CodexRefused("Codex ${version ?: "(unknown version)"} is not a supported version")
+        if (version?.supported != true) throw CodexRefused("Codex ${version ?: "(unknown version)"} is not supported. Use ${CodexVersion.SupportedRange}")
         if (connection.readAccount().needsSignIn) throw CodexRefused("Codex is not signed in")
         val launches = admitWorkspaceLaunches(turn.run, connection, expectation)
         expectation = preflight(connection, expectation, enroll = true, launches = launches)

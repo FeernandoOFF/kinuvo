@@ -108,7 +108,7 @@ class CodexExecutionFactory(
         val reported = command(listOf(launch.executable, "--version"), directory.path)
         if (reported.exit != 0) return unready("Codex did not report its version", "unavailable")
         val version = CodexVersion.parse(reported.output)
-        if (version == null || !version.supported) return unready("Codex ${version ?: "(unknown version)"} is not a supported version", "incompatible", version?.toString())
+        if (version == null || !version.supported) return unready("Codex ${version ?: "(unknown version)"} is not supported. Use ${CodexVersion.SupportedRange}", "incompatible", version?.toString())
         val ownerAuth = File(settings.ownerHome(), "auth.json")
         if (!ownerAuth.isFile) return needsSignIn(version)
         val home = File(directory, "home")
@@ -120,7 +120,7 @@ class CodexExecutionFactory(
             process = CodexProcess.start(launch.argv(), scope, io, directory.path, environment(home), launcher)
             connection = CodexConnection(process, ProbeHandler, scope, requestTimeoutMillis)
             val reportedByServer = connection.initialize(CodexClient).version
-            if (reportedByServer?.supported != true) return unready("Codex ${reportedByServer ?: "(unknown version)"} is not a supported version", "incompatible", version.toString())
+            if (reportedByServer?.supported != true) return unready("Codex ${reportedByServer ?: "(unknown version)"} is not supported. Use ${CodexVersion.SupportedRange}", "incompatible", version.toString())
             if (connection.readAccount().needsSignIn) return needsSignIn(version)
             val managed = managedStartupHooks(connection.readConfig(directory.path), connection.readConfigRequirements())
             val readiness = if (managed) ExecutionReadiness(true, true, MANAGED_HOOKS_WARNING, "managed_startup_hooks") else ExecutionReadiness(true, true)

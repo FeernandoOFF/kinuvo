@@ -105,11 +105,12 @@ val CodexCodecTest by testSuite {
         assertEquals(listOf("accept", "decline", "cancel"), ApprovalDecision.entries.map { it.wire })
     }
 
-    test("versions parse from the CLI and user agent, and only 0.178 is supported") {
+    test("versions parse from the CLI and user agent, and 0.178 to 0.180 are supported") {
         assertEquals(CodexVersion(0, 178, 0), CodexVersion.parse("codex-cli 0.178.0"))
         assertEquals(CodexVersion(0, 178, 3), CodexVersion.parse("fake/0.178.3 (Mac OS 27.0.1; arm64)"))
         assertTrue(CodexVersion(0, 178, 9).supported)
-        assertTrue(!CodexVersion(0, 179, 0).supported && !CodexVersion(1, 178, 0).supported)
+        assertTrue(CodexVersion(0, 180, 2).supported)
+        assertTrue(!CodexVersion(0, 177, 9).supported && !CodexVersion(0, 181, 0).supported && !CodexVersion(1, 178, 0).supported)
         assertNull(CodexVersion.parse("codex-cli dev"))
     }
 

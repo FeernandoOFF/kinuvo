@@ -87,7 +87,7 @@ KINUVO_LIVE_ACP=1 ./gradlew :testing:server-testing:test --tests 'kinuvo.testing
 ```
 
 `KINUVO_LIVE_CODEX=1` runs the native Codex adapter against the installed `codex`
-(0.178.x, signed in with `codex login`; the login's `auth.json` is linked into a
+(0.178 to 0.180, signed in with `codex login`; the login's `auth.json` is linked into a
 private home) in temporary directories: the probe, config canaries, shell and patch
 allow and deny, hook failures, stop and loss, Kinuvo MCP rotation and resume. It uses
 your subscription (about a dozen small turns on `gpt-6-luna`; override with
