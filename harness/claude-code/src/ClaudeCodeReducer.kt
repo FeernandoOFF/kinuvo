@@ -261,6 +261,13 @@ internal class ClaudeCodeReducer(previousSessionId: String?, private val generat
         throw ClaudeCodeProtocolException("Tool arguments are not valid JSON", e)
     }
 
+    /** The CLI fills in defaults, such as Edit's `replace_all`, in only one of a call's two frames. */
+    private fun sameArguments(one: String, other: String): Boolean {
+        val a = ClaudeCodeJson.parseToJsonElement(one) as JsonObject
+        val b = ClaudeCodeJson.parseToJsonElement(other) as JsonObject
+        return (a.keys intersect b.keys).all { a[it] == b[it] } && (a.keys.containsAll(b.keys) || b.keys.containsAll(a.keys))
+    }
+
     private fun startTool(id: String, name: String, args: String, out: MutableList<ClaudeCodeEffect>) {
         val known = tools[id]
         if (known == null) {
@@ -270,7 +277,7 @@ internal class ClaudeCodeReducer(previousSessionId: String?, private val generat
                 name.startsWith(KINUVO_PREFIX) -> tool.held = true
                 else -> out += output(AgentEvent.ToolCallStart(ToolCallId(id), name, args, knownIdentity(name)))
             }
-        } else if (known.name != name || known.args != args) throw ClaudeCodeProtocolException("Tool call $id changed")
+        } else if (known.name != name || !sameArguments(known.args, args)) throw ClaudeCodeProtocolException("Tool call $id changed")
     }
 
     private fun assistant(frame: OutputMessage.Assistant, out: MutableList<ClaudeCodeEffect>) {
@@ -383,7 +390,7 @@ internal class ClaudeCodeReducer(previousSessionId: String?, private val generat
         val remaining = messages.values.flatMap { it.blocks.entries.sortedBy { block -> block.key }.map { block -> block.value } }
             .filter { it.committed == null && (it.kind != Kind.Tool || it.done) }
         val entries = remaining.mapNotNull(::entry)
-        if (stopped) commit(listOf(SessionEntry.Notice("${run.value}:interrupted", "interrupted", "The harness stopped this turn.", entries)), out)
+        if (stopped) commit(listOf(SessionEntry.Notice("${run.value}:interrupted", "interrupted", "Stopped before it finished.", entries)), out)
         else {
             val answer = result.result?.takeIf { success && !answered && it.isNotBlank() }
                 ?.let { SessionEntry.AssistantMessage(it, "${sessionId ?: generation}:result:${result.uuid ?: run.value}") }

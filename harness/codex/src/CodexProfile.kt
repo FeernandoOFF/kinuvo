@@ -9,6 +9,8 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 
 internal const val HOOK_TIMEOUT_SECONDS = 600
+/** How long an Approval waits: just under the hook's own limit, so the call is refused with a reason instead of Codex giving up on the hook. */
+internal const val APPROVAL_WAIT_MILLIS = (HOOK_TIMEOUT_SECONDS - 10) * 1000L
 internal const val KINUVO_MCP = "kinuvo"
 internal const val KINUVO_PREFIX = "mcp__kinuvo__"
 internal const val MCP_CAPABILITY_VAR = "KINUVO_MCP_CAPABILITY"
@@ -35,6 +37,7 @@ internal val DisabledFeatures = listOf(
     "goals", "sleep_tool", "tool_search", "search_tool", "memories", "memory_tool", "config_tools",
 )
 
+private const val CODE_MODE = "code_mode"
 private val SearchFeatures = listOf("web_search_request", "web_search_cached", "standalone_web_search")
 
 /**
@@ -70,8 +73,10 @@ internal data class CodexProfile(
         appendLine("[tools.experimental_request_user_input]\nenabled = false")
         projects.forEach { appendLine("[projects.${JsonPrimitive(it)}]\ntrust_level = \"trusted\"") }
         appendLine("[features]\nhooks = true")
-        DisabledFeatures.forEach { appendLine("$it = false") }
+        (DisabledFeatures - CODE_MODE).forEach { appendLine("$it = false") }
         if (!webSearch) SearchFeatures.forEach { appendLine("$it = false") }
+        // Some models only have Code Mode, which wakes the model (a billed request) this often while a command or its Approval is pending.
+        appendLine("[features.$CODE_MODE]\nenabled = false\ndefault_exec_yield_time_ms = ${HOOK_TIMEOUT_SECONDS * 1000}")
         appendLine("[[hooks.PreToolUse]]\nmatcher = \"*\"")
         appendLine("[[hooks.PreToolUse.hooks]]")
         appendLine("type = \"command\"")
@@ -203,7 +208,7 @@ private fun layerRefusal(layer: JsonObject, expectation: CodexExpectation, gener
         if (features["web_search"].present() || features["web_search_indexed_default"].present()) return "Codex settings change web search"
     }
     (layer["features"] as? JsonObject)?.forEach { (name, value) ->
-        if (name in DisabledFeatures && value.isTrue()) return "Codex settings enable the disabled feature '${name.take(40)}'"
+        if (name in DisabledFeatures && (value.isTrue() || (value as? JsonObject)?.get("enabled").isTrue())) return "Codex settings enable the disabled feature '${name.take(40)}'"
     }
     val tools = layer["tools"] as? JsonObject
     if ((tools?.get("update_plan") as? JsonObject)?.get("enabled").isTrue()) return "Codex settings enable the plan tool"

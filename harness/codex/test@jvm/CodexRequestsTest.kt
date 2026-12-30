@@ -22,6 +22,7 @@ import kinuvo.protocol.session.SessionEntry
 import kinuvo.protocol.session.SessionId
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
@@ -200,6 +201,7 @@ val CodexRequestsTest by testSuite(testConfig = TestConfig.testScope(true)) {
         runCurrent()
         val approval = assertIs<PendingInteraction.HarnessApproval>(rig.pending().single())
         assertEquals("Edit a.txt, b.txt, c.txt", approval.description)
+        assertEquals("t1", approval.toolCallId?.value)
         rig.answer("allow-once")
         runCurrent()
         assertTrue(reply.await().allowed)
@@ -218,6 +220,22 @@ val CodexRequestsTest by testSuite(testConfig = TestConfig.testScope(true)) {
             assertTrue(rig.pending().isEmpty())
             assertFalse(rig.requests.hook(hook("t2", "Bash", bash("ls"))).allowed)
         }
+    } }
+
+    test("an Approval nobody answers is refused with a notice before the hook's own timeout") { virtual {
+        val rig = RequestsRig(this)
+        rig.begin()
+        val reply = async { rig.requests.hook(hook("t1", "Bash", bash("ls"))) }
+        advanceTimeBy(APPROVAL_WAIT_MILLIS - 1)
+        runCurrent()
+        assertEquals(1, rig.pending().size)
+        advanceTimeBy(1)
+        runCurrent()
+        assertTrue(APPROVAL_WAIT_MILLIS < HOOK_TIMEOUT_SECONDS * 1000)
+        val result = reply.await()
+        assertTrue(!result.allowed && "no answer" in result.body, result.body)
+        assertTrue(rig.pending().isEmpty())
+        assertTrue("no answer" in rig.notices.single().third)
     } }
 
     test("a hook that is cancelled, as when the helper times out, settles its ask and its call") { virtual {
@@ -352,6 +370,31 @@ val CodexRequestsTest by testSuite(testConfig = TestConfig.testScope(true)) {
             assertEquals(case.second, reply.await().allowed, case.first)
         }
         assertTrue(rig.pending().isEmpty())
+    } }
+
+    test("Codex's own question before a workspace MCP call is accepted once, only for a call the hook allowed") { virtual {
+        val rig = RequestsRig(this)
+        rig.begin()
+        rig.run.workspaceMcp = mapOf("my-ws" to setOf("do.it", "other"))
+        fun question(server: String = "my-ws", turn: String? = "tu1", schema: String = """{"type":"object","properties":{}}""", meta: String = """{"codex_approval_kind":"mcp_tool_call","tool_name":"do.it"}""") =
+            McpElicitationRequest("th1", turn, server, "form", parse(schema).jsonObject, parse(meta).jsonObject)
+        assertFalse(rig.requests.mcpElicitation(question()), "before any call")
+        rig.policy.verdict = { HarnessVerdict.Deny("no") }
+        rig.requests.hook(hook("w0", "mcp__my_ws__do_it", "{}"))
+        assertFalse(rig.requests.mcpElicitation(question()), "a denied call")
+        rig.policy.verdict = { HarnessVerdict.Allow }
+        rig.requests.hook(hook("w1", "mcp__my_ws__do_it", """{"a":1}"""))
+        for (bad in listOf(
+            question(server = "elsewhere"), question(turn = "tu2"), question(turn = null),
+            question(schema = """{"type":"object","properties":{"password":{"type":"string"}}}"""), question(meta = "{}"),
+            question(meta = """{"codex_approval_kind":"mcp_tool_call","tool_name":"other"}"""),
+            question(meta = """{"codex_approval_kind":"mcp_tool_call","tool_name":"do.it","tool_params":{"a":2}}"""),
+        )) assertFalse(rig.requests.mcpElicitation(bad), "$bad")
+        assertTrue(rig.requests.mcpElicitation(question(meta = """{"codex_approval_kind":"mcp_tool_call","tool_name":"do.it","tool_params":{"a":1}}""")))
+        assertFalse(rig.requests.mcpElicitation(question()), "the same call twice")
+        rig.requests.hook(hook("w2", "mcp__my_ws__do_it", "{}"))
+        rig.requests.end(rig.run.runId)
+        assertFalse(rig.requests.mcpElicitation(question()), "after the run ended")
     } }
 
     test("a workspace call is refused when the run lists no workspace servers, and a Kinuvo-prefixed one never reaches the Policy") { virtual {

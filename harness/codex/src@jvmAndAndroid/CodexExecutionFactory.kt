@@ -216,4 +216,5 @@ private fun helperRuns(command: List<String>): Boolean {
 private object ProbeHandler : CodexRequestHandler {
     override suspend fun commandApproval(request: CommandApprovalRequest): ApprovalDecision = error("The probe runs no tools")
     override suspend fun fileChangeApproval(request: FileChangeApprovalRequest): ApprovalDecision = error("The probe runs no tools")
+    override suspend fun mcpElicitation(request: McpElicitationRequest) = false
 }

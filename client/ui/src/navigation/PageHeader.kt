@@ -64,7 +64,7 @@ fun PageHeader(icon: ImageVector, title: String, subtitle: String? = null, scope
     } else {
         TitleBarRow {
             if (back != null) HeaderButton(Lucide.ArrowLeft, "Back", back)
-            else chrome?.let { if (it.wide) HeaderButton(Lucide.PanelLeft, "Toggle sidebar ${shortcut(".")}", it.onToggleShell) else HeaderButton(Lucide.Menu, "Home and agents", it.onToggleShell) }
+            else chrome?.let { if (it.wide) HeaderButton(Lucide.PanelLeft, withShortcut("Toggle sidebar", "."), it.onToggleShell) else HeaderButton(Lucide.Menu, "Home and agents", it.onToggleShell) }
             // The title side takes the room, so the actions always sit at the end, subtitle or not.
             Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                 Text(title, Modifier.padding(start = Spacing.space6), fontWeight = FontWeight.Normal, singleLine = true)

@@ -9,6 +9,9 @@ import androidx.compose.ui.input.key.isMetaPressed
 /** Whether shortcuts use ⌘ rather than Ctrl. */
 internal expect val usesCommandKey: Boolean
 
+/** [label] with its shortcut, e.g. "New Session ⌘N", or alone on touch devices. */
+internal fun withShortcut(label: String, key: String): String = if (hasTouchKeyboard) label else "$label ${shortcut(key)}"
+
 /** The platform's shortcut modifier (⌘ on Apple platforms, Ctrl elsewhere) is held. */
 val KeyEvent.isShortcutPressed get() = if (usesCommandKey) isMetaPressed else isCtrlPressed
 

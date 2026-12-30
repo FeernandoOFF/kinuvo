@@ -81,7 +81,7 @@ private fun HarnessList(p: Pane) {
     val codex = p.ui.capabilities.offers(Integration.Harness, "codex")
     val remote = p.ui.capabilities.offers(Integration.Harness, "remote")
     DetailPane(p.back, SettingsSection.Harnesses.title, error = p.ui.error,
-        info = "A harness runs Agents. Kinuvo runs its own; Claude Code and Codex run their CLIs natively and an ACP command runs another harness you already use, like Gemini CLI, on $server.") {
+        info = "A harness is what runs an Agent. Kinuvo has its own. You can also use Claude Code, Codex or another one you already have on $server, like Gemini CLI.") {
         val catalog = h.catalog ?: return@DetailPane Box(Modifier.fillMaxWidth().padding(Spacing.space24), contentAlignment = Alignment.Center) { Spinner() }
         RowGroup {
             GroupRow("Kinuvo", subtitle = "Built in · ${agentCount(p.ui.agents.count { !it.external })}", icon = Lucide.Sparkles)
@@ -96,9 +96,9 @@ private fun HarnessList(p: Pane) {
         }
         RowGroup {
             if (claude) GroupRow("Add Claude Code", { p.go(p.ui.route.copy(item = ClaudeCodeItem, editing = true)) }, icon = Lucide.Plus,
-                subtitle = "Run the claude CLI on $server; Kinuvo's Policy decides each tool call")
+                subtitle = "Runs the claude command on $server, under your Risk tolerance")
             if (codex) GroupRow("Add Codex", { p.go(p.ui.route.copy(item = CodexItem, editing = true)) }, icon = Lucide.Plus,
-                subtitle = "Run the codex CLI on $server; Kinuvo's Policy decides each tool call")
+                subtitle = "Runs the codex command on $server, under your Risk tolerance")
             GroupRow("Add ACP command", { p.go(p.ui.route.copy(item = null, editing = true)) }, icon = Lucide.Plus, enabled = acp,
                 subtitle = if (acp) "Run Gemini CLI or another ACP agent on $server" else "Needs a computer Server; $server can't run them")
             GroupRow("Link a Kinuvo Server", { p.go(p.ui.route.copy(item = LinkItem, editing = true)) }, icon = Lucide.Link, enabled = remote,
@@ -175,8 +175,8 @@ private fun AcpFormPane(form: AcpForm, p: Pane) {
     DetailPane(p.back, if (form.id == null) "Add ACP command" else "Edit ${form.name}", error = p.ui.error,
         trailing = { FormActions("Save", form.saveable(connections) && !form.checking, p.ui.state.saved, onSave = p.actions.onSaveAcp, onCancel = p.cancel, dirty = formChanged(listOf(form.name, form.command, form.args, form.environment), p.ui.state.saved)) }) {
         RowGroup {
-            FieldRow("Name") { Input(draftField(AgentId(key), "name", form.name) { v -> p.actions.onEditAcp { it.copy(name = v) } }, "Gemini CLI", capitalize = true) }
-            FieldRow("Command", "A command on $host's PATH, or an absolute path. Kinuvo runs it as is, never through a shell.") {
+            FieldRow("Name", error = form.nameProblem(connections).takeIf { form.name.isNotBlank() }) { Input(draftField(AgentId(key), "name", form.name) { v -> p.actions.onEditAcp { it.copy(name = v) } }, "Gemini CLI", capitalize = true) }
+            FieldRow("Command", "A command on $host's PATH, or an absolute path. Kinuvo runs it as is, never through a shell.", form.commandProblem().takeIf { form.command.isNotBlank() }) {
                 Input(draftField(AgentId(key), "command", form.command) { v -> p.actions.onEditAcp { it.copy(command = v) } }, "gemini", capitalize = false)
             }
             FieldRow("Arguments", "One per row, passed exactly as written.") {
@@ -199,7 +199,7 @@ private fun AcpFormPane(form: AcpForm, p: Pane) {
         }
         if (form.codex) Text("For a separate Codex account, set CODEX_HOME to an absolute folder on $host, e.g. /Users/you/.codex-work. Sign in with Codex using that folder on $host, then check again.",
             Modifier.padding(horizontal = Spacing.space6), style = TextStyles.caption, color = color(mutedColor))
-        problems.forEach { Text(it, Modifier.padding(horizontal = Spacing.space6), style = TextStyles.caption, color = color(destructiveColor)) }
+        form.environmentProblems().forEach { FieldError(it) }
         val probe = form.probe?.takeIf { form.checked }
         RowGroup("Check") {
             GroupBox {
@@ -212,7 +212,8 @@ private fun AcpFormPane(form: AcpForm, p: Pane) {
                     ReadinessNote(if (probe.authenticated == false) r.copy(message = null) else r, form.checking, {}, emptyList())
                 }
             }
-            ActionRow(if (form.checking) "Checking…" else if (probe == null) "Check" else "Check again", Lucide.PlugZap, p.actions.onCheckAcp, enabled = problems.isEmpty() && !form.checking)
+            ActionRow(if (form.checking) "Checking…" else if (probe == null) "Check" else "Check again", Lucide.PlugZap, p.actions.onCheckAcp, enabled = problems.isEmpty() && !form.checking,
+                subtitle = "Fix the fields above first".takeIf { problems.isNotEmpty() })
         }
         if (probe != null && !form.saveable(connections) && problems.isEmpty()) Text("Fix what the check found before saving.", Modifier.padding(horizontal = Spacing.space6), style = TextStyles.caption, color = color(mutedColor))
     }
@@ -227,17 +228,16 @@ private fun NativeFormPane(form: NativeForm, p: Pane) {
     DetailPane(p.back, if (form.id == null) "Add ${form.kind.cliName}" else "Edit ${form.name}", error = p.ui.error,
         trailing = { FormActions("Save", form.saveable(connections) && !form.checking, p.ui.state.saved, onSave = p.actions.onSaveNative, onCancel = p.cancel, dirty = formChanged(listOf(form.name, form.executable, form.model), p.ui.state.saved)) }) {
         RowGroup {
-            FieldRow("Name") { Input(draftField(AgentId(key), "name", form.name) { v -> p.actions.onEditNative { it.copy(name = v) } }, form.kind.cliName, capitalize = true) }
-            FieldRow("Command", "The ${form.kind.cliCommand} command on $host's PATH, or an absolute path. Kinuvo runs it as is, never through a shell.") {
+            FieldRow("Name", error = form.nameProblem(connections).takeIf { form.name.isNotBlank() }) { Input(draftField(AgentId(key), "name", form.name) { v -> p.actions.onEditNative { it.copy(name = v) } }, form.kind.cliName, capitalize = true) }
+            FieldRow("Command", "The ${form.kind.cliCommand} command on $host's PATH, or an absolute path. Kinuvo runs it as is, never through a shell.", form.commandProblem().takeIf { form.executable.isNotBlank() }) {
                 Input(draftField(AgentId(key), "executable", form.executable) { v -> p.actions.onEditNative { it.copy(executable = v) } }, form.kind.cliCommand, capitalize = false)
             }
-            FieldRow("Model", if (form.kind == ExecutionKind.Codex) "Optional. Blank uses Codex's default." else "Optional, e.g. sonnet. Blank uses Claude Code's default.") {
+            FieldRow("Model", if (form.kind == ExecutionKind.Codex) "Optional. Blank uses Codex's default." else "Optional, e.g. sonnet. Blank uses Claude Code's default.", form.modelProblem()) {
                 Input(draftField(AgentId(key), "model", form.model) { v -> p.actions.onEditNative { it.copy(model = v) } }, "Default", capitalize = false)
             }
         }
         Text("Runs on $host, in each Agent's working folder. Kinuvo's Risk tolerance and Trust rules decide every tool call ${form.kind.cliName} makes; its own settings, hooks, plugins and Skills aren't used${if (form.kind == ExecutionKind.Codex) " (a project's .codex settings are)" else ""}. Sign in with ${form.kind.cliName} itself on $host.",
             Modifier.padding(horizontal = Spacing.space6), style = TextStyles.caption, color = color(mutedColor))
-        problems.forEach { Text(it, Modifier.padding(horizontal = Spacing.space6), style = TextStyles.caption, color = color(destructiveColor)) }
         val probe = form.probe?.takeIf { form.checked }
         RowGroup("Check") {
             GroupBox {
@@ -250,7 +250,8 @@ private fun NativeFormPane(form: NativeForm, p: Pane) {
                     ReadinessNote(if (probe.authenticated == false) r.copy(message = null) else r, form.checking, {}, emptyList())
                 }
             }
-            ActionRow(if (form.checking) "Checking…" else if (probe == null) "Check" else "Check again", Lucide.PlugZap, p.actions.onCheckNative, enabled = problems.isEmpty() && !form.checking)
+            ActionRow(if (form.checking) "Checking…" else if (probe == null) "Check" else "Check again", Lucide.PlugZap, p.actions.onCheckNative, enabled = problems.isEmpty() && !form.checking,
+                subtitle = "Fix the fields above first".takeIf { problems.isNotEmpty() })
         }
         if (probe != null && !form.saveable(connections) && problems.isEmpty()) Text("Fix what the check found before saving.", Modifier.padding(horizontal = Spacing.space6), style = TextStyles.caption, color = color(mutedColor))
     }

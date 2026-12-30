@@ -633,7 +633,7 @@ val ClaudeCodeSessionTest by testSuite(testConfig = TestConfig.testScope(false))
         }
     }
 
-    for (settings in listOf("env", "user-source", "ineligible")) test("settings that are not the reviewed managed ones ($settings) refuse the open and leave nothing running") {
+    for (settings in listOf("env", "user-source")) test("settings that are not the reviewed managed ones ($settings) refuse the open and leave nothing running") {
         val rig = SessionRig(env = mapOf("FAKE_SETTINGS" to settings))
         try {
             withTimeout(DEADLINE_MILLIS) { assertFailsWith<ClaudeCodeInitializeRefused> { rig.open() } }

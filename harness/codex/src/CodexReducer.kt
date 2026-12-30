@@ -117,7 +117,7 @@ internal class CodexReducer(private val generation: String) {
         if (lost || active == null || workspace.isEmpty()) return emptyList()
         val names = workspace.keys.sorted().take(MAX_WARNED_SERVERS).joinToString(", ") { shown(it, 40) } + if (workspace.size > MAX_WARNED_SERVERS) " and more" else ""
         val out = mutableListOf<CodexEffect>()
-        notice("harness-workspace-mcp:${active.value}", "harness_workspace_mcp", "This workspace's MCP servers $names will run; their launch and tool calls go through the Session's Policy, under their own identities, not a Server-configured MCP server's of the same name.", out)
+        notice("harness-workspace-mcp:${active.value}", "harness_workspace_mcp", "This folder adds its own MCP servers: $names. Your Risk tolerance decides whether they start and which of their tools run.", out)
         return out
     }
 
@@ -374,7 +374,7 @@ internal class CodexReducer(private val generation: String) {
         val remaining = items.values.filter { !it.committed && it.text.isNotEmpty() && (it.kind == Kind.Text || it.kind == Kind.Thinking) }.map {
             if (it.kind == Kind.Text) SessionEntry.AssistantMessage(it.text.toString(), it.entryId) else SessionEntry.Reasoning(it.text.toString(), messageId = it.entryId)
         }
-        if (stopped) commit(listOf(SessionEntry.Notice("${run.value}:interrupted", "interrupted", "The harness stopped this turn.", remaining)), out) else commit(remaining, out)
+        if (stopped) commit(listOf(SessionEntry.Notice("${run.value}:interrupted", "interrupted", "Stopped before it finished.", remaining)), out) else commit(remaining, out)
         val outcome = when {
             stopped -> RunEndOutcome.Cancelled
             value.turn.status == "completed" -> RunEndOutcome.Completed

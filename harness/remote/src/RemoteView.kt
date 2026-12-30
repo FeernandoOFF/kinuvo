@@ -47,6 +47,8 @@ internal suspend fun openRemoteView(
         var cancelFor: String? = null
         // Submissions whose send was cancelled while the source had no receipt, with how often each was looked up; one that lands late is cancelled there.
         val abandoned = mutableMapOf<String, Int>()
+        // The submissions whose send has not returned; guarded by [lock].
+        val sending = mutableSetOf<String>()
 
         fun accepted(id: String, value: RemoteSubmission) = value.receipt != null || cursor.runs.values.any { it.submissionId == id }
 
@@ -109,6 +111,15 @@ internal suspend fun openRemoteView(
             else { abandoned[id] = 0; apply(RemoteReducer(cursor).abandoned(id)) }
         }
 
+        /** Settles earlier submissions whose send failed: one the source never got ends here, so it can't block the next. */
+        suspend fun settleUndelivered(next: String) {
+            for ((id, submission) in cursor.submissions) if (id != next && id !in sending && !submission.terminal && !accepted(id, submission)) {
+                val receipt = source.receipt(RemoteReceiptParams(agent, session, id))
+                if (receipt != null) apply(RemoteReducer(cursor).receipt(id, receipt))
+                else { abandoned[id] = 0; apply(RemoteReducer(cursor).undelivered(id)) }
+            }
+        }
+
         suspend fun receipts() {
             // A later submission the source accepted is past any abandoned one.
             if (cursor.submissions.values.any { !it.terminal && it.receipt != null }) abandoned.clear()
@@ -164,9 +175,14 @@ internal suspend fun openRemoteView(
                 require(input.attachments.isEmpty()) { "Remote attachments are unsupported" }
                 val id = requireNotNull(input.submissionId) { "Remote submission needs its local admission identity" }
                 val run = requireNotNull(input.runId) { "Remote submission needs its admitted run" }
+                lock.withLock { sending += id }
+                try { return deliver(id, run, input) } finally { withContext(NonCancellable) { lock.withLock { sending -= id } } }
+            }
+            private suspend fun deliver(id: String, run: RunId, input: ExecutionInput): ExecutionAcceptance {
                 val completed = try {
                     lock.withLock {
                         check(!cursor.lost && !lostReported) { "The source connection is lost" }
+                        settleUndelivered(id)
                         if (cursor.submissions.any { it.key != id && !it.value.terminal }) throw ExecutionRejected("The source is already running a turn")
                         val admitted = id in cursor.submissions
                         apply(RemoteReducer(cursor).admit(id, run))

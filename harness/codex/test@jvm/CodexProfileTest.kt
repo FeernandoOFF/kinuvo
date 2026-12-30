@@ -43,7 +43,8 @@ val CodexProfileTest by testSuite(testConfig = TestConfig.testScope(true)) {
         val toml = CodexProfile(HOOK, webSearch = false).toToml()
         assertTrue("onFailure = \"block\"" in toml && "timeout = $HOOK_TIMEOUT_SECONDS" in toml && "command = \"$HOOK\"" in toml)
         assertTrue("web_search = \"disabled\"" in toml && "[agents]\nenabled = false" in toml && "[tools.update_plan]\nenabled = false" in toml)
-        for (feature in DisabledFeatures) assertTrue("\n$feature = false\n" in toml, feature)
+        for (feature in DisabledFeatures - "code_mode") assertTrue("\n$feature = false\n" in toml, feature)
+        assertTrue("[features.code_mode]\nenabled = false\ndefault_exec_yield_time_ms = 600000\n" in toml, toml)
         assertTrue("web_search_request = false" in toml)
         assertTrue("trusted_hash" !in toml && "bypass" !in toml)
         for (name in listOf("view_image", "image_generation", "multi_agent", "unified_exec", "apps", "plugins", "browser_use", "computer_use", "js_repl", "code_mode", "goals")) assertTrue(name in DisabledFeatures, name)
@@ -77,6 +78,7 @@ val CodexProfileTest by testSuite(testConfig = TestConfig.testScope(true)) {
             """{"model_providers":{"p":{"auth":{"command":"x"}}}}""" to "model provider",
             """{"features":{"unified_exec":true}}""" to "unified_exec",
             """{"features":{"view_image":true}}""" to "view_image",
+            """{"features":{"code_mode":{"enabled":true}}}""" to "code_mode",
             """{"features":{"multi_agent":true}}""" to "multi_agent",
             """{"features":{"js_repl":true,"goals":true}}""" to "js_repl",
             """{"experimental_use_unified_exec_tool":true}""" to "unified_exec",

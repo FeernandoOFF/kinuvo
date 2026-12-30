@@ -698,6 +698,23 @@ val SessionRecoveryTest by testSuite(testConfig = TestConfig.testScope(true)) {
         }
     }
 
+    test("an unresolved Session retries on a resumed stream") {
+        recovery(testScope) {
+            start()
+            failAgents = true
+            val store = ViewModelStore()
+            val vm = SessionViewModel(repository, Route.Chat())
+            store.put("session", vm)
+            try {
+                testScope.runCurrent()
+                assertTrue(vm.state.value.resolving)
+                failAgents = false
+                reset(resumed = true)
+                assertFalse(vm.state.value.resolving)
+            } finally { store.clearAndJoin() }
+        }
+    }
+
     test("an unresolved Session retries on a replacement stream without a connection state change") {
         recovery(testScope) {
             views = true; start()

@@ -8905,6 +8905,16 @@
             }
           },
           "optional": true
+        },
+        {
+          "name": "toolCallId",
+          "shape": {
+            "type": "nullable",
+            "of": {
+              "type": "string"
+            }
+          },
+          "optional": true
         }
       ]
     },

@@ -7,7 +7,7 @@ import kinuvo.protocol.tool.ToolNames
 internal object Templates {
     val config = """
         provider: codex
-        model: gpt-5.6-sol
+        model: gpt-6.1-sol
         reasoning: medium
         reasoningSummary: auto
         tools: [${ToolNames.DEFAULT.joinToString()}]

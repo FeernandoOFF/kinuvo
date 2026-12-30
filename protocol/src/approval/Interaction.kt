@@ -50,12 +50,13 @@ sealed interface PendingInteraction {
 
     /**
      * A permission request, answered with one of the harness's own [options]. [site] is the host of a page it would open,
-     * never the full address, which may carry a sign-in token; [server] is the MCP server asking.
+     * never the full address, which may carry a sign-in token; [server] is the MCP server asking. [toolCallId] is the
+     * transcript's call it holds up, when the harness says.
      */
     @Serializable @SerialName("harness_approval")
     data class HarnessApproval(
         override val id: InteractionId, val title: String, val description: String?, val options: List<ExternalApprovalOption>,
-        val site: String? = null, val server: String? = null,
+        val site: String? = null, val server: String? = null, val toolCallId: ToolCallId? = null,
     ) : PendingInteraction {
         /** Where it leads and who asks, e.g. "Opens example.com · from slack". */
         val origin get() = listOfNotNull(site?.let { "Opens $it" }, server?.let { "from $it" }).joinToString(" · ").replaceFirstChar { it.uppercase() }.ifEmpty { null }

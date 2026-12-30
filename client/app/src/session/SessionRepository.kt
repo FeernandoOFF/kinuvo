@@ -837,6 +837,7 @@ private fun SessionData.chatItems(): List<ChatItem> {
     val revised = entries.filterIsInstance<SessionEntry.ReflectionReview>().filter { it.approved && it.note != null }.map { it.proposalId }.toSet()
     val saved = entries.mapNotNull { it.identity() }.toSet()
     val drafts = entries.filterIsInstance<SessionEntry.Notice>().flatMap { it.draft }.mapNotNull { it.identity() }.toSet()
+    val runStarts = mutableMapOf<String, Int>()
     val projected = entries + live.entries.filter { it.identity() !in saved && it.identity() !in drafts }
     projected.forEachIndexed { i, entry ->
         val seq = firstSeq + i
@@ -865,8 +866,15 @@ private fun SessionData.chatItems(): List<ChatItem> {
                 entry.code == "warning" -> items += ChatItem.Error(key("notice-${entry.id}", seq), "⚠ ${entry.message}")
                 entry.child == null -> items += ChatItem.Notice(key("notice-${entry.id}", seq), entry.code, entry.message, SessionData(agentId, entries = entry.draft).items)
             }
+            is SessionEntry.RunStarted -> runStarts[entry.runId] = items.size
+            is SessionEntry.RunEnded -> {
+                val run = items.subList(runStarts[entry.runId] ?: 0, items.size)
+                run.forEachIndexed { index, it -> if (it is ChatItem.ToolCall && it.result == null) run[index] = it.copy(stopped = true) }
+                if (entry.outcome == RunEndOutcome.Failed("interrupted") && run.none { it is ChatItem.Notice && it.code == "execution_interrupted" })
+                    items += ChatItem.Notice(key("interrupted-${entry.runId}", seq), "interrupted", "Interrupted before it finished. Send a message to continue.")
+            }
             is SessionEntry.Started, is SessionEntry.Settings, is SessionEntry.Details, is SessionEntry.Context, is SessionEntry.Outcome, is SessionEntry.ContextHandoff, is SessionEntry.Unknown,
-            is SessionEntry.RunStarted, is SessionEntry.RunEnded, is SessionEntry.InteractionResolved, is SessionEntry.Discarded -> Unit
+            is SessionEntry.InteractionResolved, is SessionEntry.Discarded -> Unit
         }
     }
     live.pending.forEach { request ->
@@ -885,6 +893,10 @@ private fun SessionData.chatItems(): List<ChatItem> {
             is PendingInteraction.Connect -> {
                 val call = items.indexOfLast { it is ChatItem.ToolCall && it.callId == request.toolCallId && it.result == null }
                 if (call >= 0) items[call] = (items[call] as ChatItem.ToolCall).copy(connect = request)
+            }
+            is PendingInteraction.HarnessApproval -> {
+                val call = items.indexOfLast { it is ChatItem.ToolCall && it.callId == request.toolCallId && it.result == null }
+                if (call >= 0) items[call] = (items[call] as ChatItem.ToolCall).copy(asked = true)
             }
             else -> Unit
         }
