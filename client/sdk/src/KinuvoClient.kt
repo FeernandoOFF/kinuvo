@@ -192,8 +192,12 @@ class KinuvoClient(
         val instance = transport.stream.value?.stream
         connected.await()
         suspend fun send(): R {
-            if (ready !== connected || transport.connectedStream.value == null ||
-                    instance != null && instance != transport.connectedStream.value) throw DisconnectedException()
+            // The stream reopens to register new views: that's no lost connection, so the request waits for it.
+            combine(transport.connectedStream, state, connectedGeneration) { stream, _, generation -> stream != null || ready !== connected || generation < 0 }.first { it }
+            val current = ready
+            if (transport.connectedStream.value == null || instance != null && instance != transport.connectedStream.value ||
+                current !== connected && instance == null) throw DisconnectedException()
+            current?.await()
             return exchange(method, params)
         }
         return if (method == VoiceOperations.Cancel) send() else slots.withPermit { send() }

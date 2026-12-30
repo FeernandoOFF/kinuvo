@@ -7593,6 +7593,16 @@
                     "type": "null"
                   }
                 ]
+              },
+              "toolCallId": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
@@ -12271,6 +12281,16 @@
                     "type": "null"
                   }
                 ]
+              },
+              "toolCallId": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
@@ -12990,6 +13010,16 @@
                 ]
               },
               "server": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "toolCallId": {
                 "anyOf": [
                   {
                     "type": "string"
@@ -32122,6 +32152,16 @@
                     "type": "null"
                   }
                 ]
+              },
+              "toolCallId": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
@@ -32904,6 +32944,16 @@
                 ]
               },
               "server": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "toolCallId": {
                 "anyOf": [
                   {
                     "type": "string"
@@ -34069,6 +34119,16 @@
                 ]
               },
               "server": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "toolCallId": {
                 "anyOf": [
                   {
                     "type": "string"

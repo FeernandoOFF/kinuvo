@@ -10,10 +10,10 @@ interface ServerBound {
     fun detach()
 }
 
-/** Load each observer once, then refresh only when subscriptions were lost. */
-internal suspend fun KinuvoClient.refreshes(refresh: suspend () -> Unit) {
+/** Load each observer once, then refresh only when subscriptions were lost, or while a drop left it [unfinished]. */
+internal suspend fun KinuvoClient.refreshes(unfinished: () -> Boolean = { false }, refresh: suspend () -> Unit) {
     var initial = true
-    streamOpenings.filter { it != null && (initial || !it.opened.resumed) }.collectLatest {
+    streamOpenings.filter { it != null && (initial || !it.opened.resumed || unfinished()) }.collectLatest {
         initial = false
         refresh()
     }

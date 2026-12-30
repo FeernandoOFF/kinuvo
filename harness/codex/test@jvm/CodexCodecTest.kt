@@ -95,7 +95,7 @@ val CodexCodecTest by testSuite {
         val patch = assertIs<CodexServerRequest.FileChangeApproval>(decodeServerRequest("item/fileChange/requestApproval", json(FILE_APPROVAL).getValue("params"))).value
         assertEquals("i2", patch.itemId)
         assertEquals("/work", assertIs<CodexServerRequest.FileChangeApproval>(decodeServerRequest("item/fileChange/requestApproval", json(FILE_APPROVAL_WITH_ROOT).getValue("params"))).value.grantRoot)
-        for (method in listOf("execCommandApproval", "applyPatchApproval", "item/permissions/requestApproval", "item/tool/requestUserInput", "mcpServer/elicitation/request", "item/tool/call", "account/chatgptAuthTokens/refresh", "attestation/generate", "who/knows")) {
+        for (method in listOf("execCommandApproval", "applyPatchApproval", "item/permissions/requestApproval", "item/tool/requestUserInput", "item/tool/call", "account/chatgptAuthTokens/refresh", "attestation/generate", "who/knows")) {
             assertEquals(CodexServerRequest.Unsupported(method), decodeServerRequest(method, null))
         }
         assertFailsWith<CodexProtocolException> { decodeServerRequest("item/fileChange/requestApproval", null) }

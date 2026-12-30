@@ -271,7 +271,7 @@ private fun ConnectBody(asked: PendingInteraction.Connect, state: ConnectState?,
             primary = {
                 when (state) {
                     null, is ConnectState.Failed -> Button(onClick = { actions.onConnect(asked) }, modifier = it, style = ButtonStyle.Primary) {
-                        Icon(Lucide.ExternalLink, Modifier.size(15.dp)); Spacer(Modifier.width(Spacing.space6)); Text(if (state == null) "Sign in" else "Try again")
+                        Icon(Lucide.ExternalLink, Modifier.size(15.dp)); Text(if (state == null) "Sign in" else "Try again")
                     }
                     is ConnectState.AwaitingPaste -> Button(onClick = { actions.onCompleteConnect(asked, paste.text.toString()) }, modifier = it,
                         enabled = paste.text.isNotBlank(), style = ButtonStyle.Primary) { Text("Finish sign-in") }
@@ -287,7 +287,7 @@ private fun ConnectBody(asked: PendingInteraction.Connect, state: ConnectState?,
 
 /** Primary action first and every button full width when stacked; one row aligned right with the primary last when [wide]. */
 @Composable
-private fun Actions(wide: Boolean, primary: @Composable (Modifier) -> Unit, others: @Composable (Modifier) -> Unit) {
+internal fun Actions(wide: Boolean, primary: @Composable (Modifier) -> Unit, others: @Composable (Modifier) -> Unit) {
     if (wide) FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.space8, Alignment.End), verticalArrangement = Arrangement.spacedBy(Spacing.space8)) {
         others(Modifier)
         primary(Modifier)
@@ -296,6 +296,10 @@ private fun Actions(wide: Boolean, primary: @Composable (Modifier) -> Unit, othe
         others(Modifier.fillMaxWidth())
     }
 }
+
+@Composable
+internal fun CommandBox(text: String, maxLines: Int) = Text(text, Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.menu)).background(color(codeColor)).padding(horizontal = Spacing.space12, vertical = 9.dp),
+    style = MonoStyle, color = color(onCodeColor), maxLines = maxLines, overflow = TextOverflow.Ellipsis)
 
 @Composable
 private fun ApprovalBody(event: PendingInteraction.Approval, input: RequestInput, wide: Boolean, onDecision: (ApprovalDecision) -> Unit) {
@@ -308,8 +312,7 @@ private fun ApprovalBody(event: PendingInteraction.Approval, input: RequestInput
         event.preview?.let { ChangePreviewView(it) }
         val command = if (event.isShell()) commandOf(event.args) else null
         if (command != null) {
-            Text("$ $command", Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.menu)).background(color(codeColor)).padding(horizontal = Spacing.space12, vertical = 9.dp),
-                style = MonoStyle, color = color(onCodeColor), maxLines = 3, overflow = TextOverflow.Ellipsis)
+            CommandBox("$ $command", maxLines = 3)
         }
         val json = prettyJson(event.args)
         // Without a command or preview to show, the arguments are what's being approved; otherwise they and the tool's ID are details.

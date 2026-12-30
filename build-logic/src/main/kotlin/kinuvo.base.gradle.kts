@@ -19,3 +19,7 @@ configurations.configureEach {
         if (requested.group == "org.jetbrains.kotlinx" && requested.name.startsWith("kotlinx-serialization-")) useVersion(serialization)
     }
 }
+
+// Modules share folder names (harness/codex, providers/codex), and packaged apps hold every jar in one folder.
+val modulePath = path.removePrefix(":").replace(':', '-')
+tasks.withType<Jar>().configureEach { archiveBaseName = modulePath }

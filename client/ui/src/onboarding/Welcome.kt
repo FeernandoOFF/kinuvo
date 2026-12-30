@@ -35,6 +35,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.animation.scaleIn
@@ -88,11 +89,13 @@ internal fun Welcome(options: WelcomeOptions, featured: Int, pokes: List<Int>, o
         } else {
             val height = maxHeight
             val top = insets.asPaddingValues().calculateTopPadding()
+            val sides = insets.only(WindowInsetsSides.Horizontal).asPaddingValues()
+            val direction = LocalLayoutDirection.current
             // The hero shrinks while the address form is open, leaving room for it and the keyboard.
             val hero by animateDpAsState(if (options.manual) top + 150.dp else height * 0.46f)
             Column(Modifier.fillMaxSize()) {
                 Hero(featured, pokes, onPoke, tint, RoundedCornerShape(bottomStart = Radius.heroBottom, bottomEnd = Radius.heroBottom), Modifier.fillMaxWidth().height(hero),
-                    PaddingValues(top = top + Spacing.space8, start = Spacing.space22, end = Spacing.space22, bottom = Spacing.space16), options.onCancel)
+                    PaddingValues(top = top + Spacing.space8, start = Spacing.space22 + sides.calculateStartPadding(direction), end = Spacing.space22 + sides.calculateEndPadding(direction), bottom = Spacing.space16), options.onCancel)
                 Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
                     .windowInsetsPadding(insets.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)).imePadding()
                     .padding(horizontal = Spacing.space22, vertical = Spacing.space24)) { Panel(options, featured, false) }
@@ -129,7 +132,7 @@ private fun Cast(featured: Int, pokes: List<Int>, onPoke: (Int) -> Unit, modifie
                 SpeechBubble(Introductions[featured], Modifier.widthIn(max = 300.dp), RoundedCornerShape(Radius.bubble, Radius.bubble, Radius.bubble, Radius.small))
                 AnimatedContent(featured, transitionSpec = { (fadeIn() + scaleIn(initialScale = 0.8f)) togetherWith (fadeOut() + scaleOut(targetScale = 0.8f)) }) { index ->
                     Floating(AvatarArtboards[index], size, Gaze.Forward, pokes[index], 0f,
-                        Modifier.then(if (index == featured) Modifier.sharedAgent() else Modifier).clip(CircleShape).clickable(role = Role.Button) { onPoke(index) })
+                        Modifier.then(if (index == featured) Modifier.sharedAgent() else Modifier).clip(CircleShape).clickable(role = Role.Button) { onPoke(index) }.semantics { contentDescription = AvatarArtboards[index] })
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(Spacing.space14), verticalAlignment = Alignment.CenterVertically) {
@@ -225,20 +228,14 @@ private fun ColumnScope.Manual(options: WelcomeOptions) {
                 Text("Get a new code on your Server: Settings › Servers & devices › Pair a device.", color = color(mutedColor), style = TextStyles.secondary)
             }
         }
-        FieldRow("Name on this device") { Input(options.name, "e.g. Home server") }
-    }
-    if (options.servers.isNotEmpty()) RowGroup("Your servers") {
-        options.servers.forEach { server -> GroupRow(server.label, { options.onServer(server) }, server.address, Lucide.Server, enabled = !options.busy) }
+        FieldRow("Name for this Server") { Input(options.name, "e.g. Home server") }
     }
     Spacer(Modifier.height(Spacing.space4))
     Cta(OnboardingAction(if (options.busy) "Connecting…" else "Connect", options.url.text.isNotBlank() && (options.code.text.isNotBlank() || Links.isTailcatInvite(options.url.text.toString().trim())), options.onPair),
         options.busy, Modifier.fillMaxWidth())
-}
-
-@Composable
-private fun FieldError(text: String) = Row(Modifier.semantics { error(text) }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.space6)) {
-    Icon(Lucide.CircleX, Modifier.size(14.dp), tint = color(destructiveColor))
-    Text(text, color = color(destructiveColor), style = TextStyles.secondary)
+    if (options.servers.isNotEmpty()) RowGroup("Or open a saved Server", Modifier.padding(top = Spacing.space8)) {
+        options.servers.forEach { server -> GroupRow(server.label, { options.onServer(server) }, server.address, Lucide.Server, enabled = !options.busy) }
+    }
 }
 
 /** A quieter companion to [Cta]. */

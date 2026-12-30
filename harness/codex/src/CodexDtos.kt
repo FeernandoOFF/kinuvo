@@ -280,13 +280,25 @@ data class CommandApprovalRequest(
 @Serializable
 data class FileChangeApprovalRequest(val threadId: String, val turnId: String, val itemId: String, val reason: String? = null, val grantRoot: String? = null)
 
+/** A form an MCP server, or Codex itself before an MCP call (its [meta] says which), asks the owner to fill in. */
+@Serializable
+data class McpElicitationRequest(
+    val threadId: String,
+    val turnId: String? = null,
+    val serverName: String,
+    val mode: String? = null,
+    val requestedSchema: JsonObject? = null,
+    @SerialName("_meta") val meta: JsonObject? = null,
+)
+
 /** The only decisions Kinuvo sends: one-time acceptance, or a refusal that continues (decline) or ends the turn (cancel). */
 enum class ApprovalDecision(val wire: String) { Accept("accept"), Decline("decline"), Cancel("cancel") }
 
-/** Requests from the server; the legacy `execCommandApproval` and `applyPatchApproval`, permissions, user input, elicitation, dynamic tools and token refresh are [Unsupported]. */
+/** Requests from the server; the legacy `execCommandApproval` and `applyPatchApproval`, permissions, user input, dynamic tools and token refresh are [Unsupported]. */
 internal sealed interface CodexServerRequest {
     data class CommandApproval(val value: CommandApprovalRequest) : CodexServerRequest
     data class FileChangeApproval(val value: FileChangeApprovalRequest) : CodexServerRequest
+    data class McpElicitation(val value: McpElicitationRequest) : CodexServerRequest
     data class Unsupported(val method: String) : CodexServerRequest
 }
 
@@ -295,6 +307,7 @@ internal fun decodeServerRequest(method: String, params: JsonElement?): CodexSer
     return when (method) {
         "item/commandExecution/requestApproval" -> CodexServerRequest.CommandApproval(read(CommandApprovalRequest.serializer()))
         "item/fileChange/requestApproval" -> CodexServerRequest.FileChangeApproval(read(FileChangeApprovalRequest.serializer()))
+        "mcpServer/elicitation/request" -> CodexServerRequest.McpElicitation(read(McpElicitationRequest.serializer()))
         else -> CodexServerRequest.Unsupported(method)
     }
 }
