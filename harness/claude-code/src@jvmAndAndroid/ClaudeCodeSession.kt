@@ -5,6 +5,7 @@ import kinuvo.harness.ExecutionInput
 import kinuvo.harness.ExecutionRejected
 import kinuvo.harness.ExecutionSession
 import kinuvo.harness.HarnessEvent
+import kinuvo.harness.StallWatch
 import kinuvo.harness.unreachedCallsNotice
 import kinuvo.harness.RunKind
 import kinuvo.harness.SessionBinding
@@ -38,6 +39,7 @@ internal class ClaudeCodeSession(
     previous: String?,
     private val stopTimeoutMillis: Long,
     private val requests: ClaudeCodeRequests,
+    stallMillis: Long,
 ) : ExecutionSession {
     override val capabilities = ExecutionCapabilities(resume = true, cancel = true, approvals = true)
     override val acceptsMcp = true
@@ -45,6 +47,7 @@ internal class ClaudeCodeSession(
     private val reducer = ClaudeCodeReducer(previous, binding.state.generation)
     private val lane = ClaudeCodeLane(binding, ::acceptance, ::lostApplied, onFailure = { e -> own.launch { lose("Event delivery failed: ${e.message}") } })
     private val gate = Mutex()
+    private val activity = StallWatch(stallMillis)
     private val submits = Mutex()
     @Volatile private var waiting: Pair<RunId, CompletableDeferred<Unit>>? = null
     private var firstPrompt = previous == null
@@ -59,6 +62,15 @@ internal class ClaudeCodeSession(
         requests.onExhausted = { own.launch { lose("Tool call ids were exhausted") } }
         lane.start(binding.scope)
         own.launch { collect() }
+        own.launch { activity.watch(::excused, ::stopStalled) }
+    }
+
+    private suspend fun excused() = gate.withLock { !reducer.busy || reducer.stopping != null || reducer.usingTool } || binding.state.snapshot().pending.isNotEmpty()
+
+    /** Ends a turn that went quiet, as a Stop would, after saying why. */
+    private suspend fun stopStalled() {
+        gate.withLock { perform(reducer.stalled("Claude Code showed nothing for ${activity.limit}, so the turn was stopped. Send a message to continue.")) }
+        cancel()
     }
 
     override suspend fun submit(input: ExecutionInput, steering: SteeringSource): ExecutionAcceptance {
@@ -102,6 +114,7 @@ internal class ClaudeCodeSession(
                     throw IllegalStateException("The turn may have reached Claude Code; its connection was lost", failure)
                 }
                 gate.withLock { perform(reducer.written()) }
+                activity.beat()
             }
             accepted.await()
             ExecutionAcceptance()
@@ -155,7 +168,7 @@ internal class ClaudeCodeSession(
         }
     }
 
-    override suspend fun respond(requestId: InteractionId, answer: InteractionAnswer): Boolean = requests.answer(requestId, answer)
+    override suspend fun respond(requestId: InteractionId, answer: InteractionAnswer): Boolean = requests.answer(requestId, answer).also { activity.beat() }
 
     override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {
         check(respond(requestId, answer)) { "Request is no longer pending" }
@@ -220,7 +233,7 @@ internal class ClaudeCodeSession(
     /** Drains what the transport already buffered, so a result that came before the end of output still wins, then reports the loss. */
     private suspend fun collect() {
         try {
-            connection.messages.collect { message -> gate.withLock { perform(reducer.receive(message)) } }
+            connection.messages.collect { message -> activity.beat(); gate.withLock { perform(reducer.receive(message)) } }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

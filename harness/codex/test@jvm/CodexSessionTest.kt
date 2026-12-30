@@ -9,6 +9,7 @@ import kinuvo.harness.ExecutionInput
 import kinuvo.harness.ExecutionRejected
 import kinuvo.harness.ExecutionSession
 import kinuvo.harness.ExecutionSink
+import kinuvo.harness.HARNESS_STALLED
 import kinuvo.harness.HarnessEvent
 import kinuvo.harness.HarnessPolicy
 import kinuvo.harness.HarnessSink
@@ -17,6 +18,7 @@ import kinuvo.harness.HarnessToolCategory
 import kinuvo.harness.HarnessVerdict
 import kinuvo.harness.McpServerDescriptor
 import kinuvo.harness.RunKind
+import kinuvo.harness.STALL_MILLIS
 import kinuvo.harness.SessionBinding
 import kinuvo.harness.SteeringSource
 import kinuvo.protocol.agent.AgentId
@@ -71,6 +73,7 @@ private class SessionRig(
     private val previous: String? = null,
     private val env: Map<String, String> = emptyMap(),
     stopTimeoutMillis: Long = 3_000,
+    stallMillis: Long = STALL_MILLIS,
     requestTimeoutMillis: Long = 30_000,
     preflightTimeoutMillis: Long = 30_000,
     seed: List<String> = emptyList(),
@@ -119,7 +122,7 @@ private class SessionRig(
     }
     private val factory = CodexExecutionFactory(
         Dispatchers.IO, policy, homes, CodexSettings(ownerHome = { owner }), launcher,
-        stopTimeoutMillis = stopTimeoutMillis, requestTimeoutMillis = requestTimeoutMillis, preflightTimeoutMillis = preflightTimeoutMillis,
+        stopTimeoutMillis = stopTimeoutMillis, requestTimeoutMillis = requestTimeoutMillis, preflightTimeoutMillis = preflightTimeoutMillis, stallMillis = stallMillis,
     )
     private val requested = MutableStateFlow<List<PendingInteraction>>(emptyList())
     private var taken = 0
@@ -359,6 +362,23 @@ val CodexSessionTest by testSuite(testConfig = TestConfig.testScope(false)) {
             assertTrue(rig.pending().isEmpty())
             assertTrue(rig.journalLines().none { it.startsWith("decision") || it.startsWith("hook allow") })
             assertTrue(rig.lost().isEmpty())
+        }
+    }
+
+    test("a turn that goes quiet is stopped with a notice, but one that waits for an Approval is not") {
+        withSession(SessionRig(stallMillis = 1_000)) { rig, session ->
+            rig.send(session, "slow", "r1")
+            rig.ended()
+            assertEquals(RunEndOutcome.Cancelled, rig.terminals().single().outcome)
+            assertEquals(1, rig.commits().filterIsInstance<SessionEntry.Notice>().count { it.code == HARNESS_STALLED })
+            rig.verdict = { HarnessVerdict.Ask }
+            rig.send(session, "command", "r2")
+            rig.untilPending()
+            delay(2_500)
+            assertEquals(1, rig.terminals().size)
+            rig.answer(session, "allow-once")
+            rig.ended(2)
+            assertEquals(RunEndOutcome.Completed, rig.terminals().last().outcome)
         }
     }
 

@@ -5,6 +5,7 @@ import kinuvo.harness.ExecutionInput
 import kinuvo.harness.ExecutionRejected
 import kinuvo.harness.ExecutionSession
 import kinuvo.harness.HarnessEvent
+import kinuvo.harness.StallWatch
 import kinuvo.harness.unreachedCallsNotice
 import kinuvo.harness.McpServerDescriptor
 import kinuvo.harness.RunKind
@@ -70,6 +71,7 @@ internal class CodexSession(
     private val io: CoroutineDispatcher,
     private val host: CodexTurnHost,
     private val requests: CodexRequests,
+    stallMillis: Long,
 ) : ExecutionSession {
     override val capabilities = ExecutionCapabilities(resume = true, cancel = true, approvals = true)
     override val acceptsMcp = true
@@ -88,6 +90,7 @@ internal class CodexSession(
     private val reducer = CodexReducer(binding.state.generation).also { reducer -> previous?.let(reducer::thread) }
     private val lane = CodexLane(binding, onFailure = { e -> own.launch { lose("Event delivery failed: ${e.message}") } })
     private val gate = Mutex()
+    private val activity = StallWatch(stallMillis)
     private val submits = Mutex()
     private var current: Turn? = null
     private var delegatedCalls = 0
@@ -98,6 +101,15 @@ internal class CodexSession(
         requests.notify = { run, id, reason -> gate.withLock { perform(reducer.denied(run, id, reason)) } }
         requests.onExhausted = { own.launch { lose("Tool call ids were exhausted") } }
         lane.start(binding.scope)
+        own.launch { activity.watch(::excused, ::stopStalled) }
+    }
+
+    private suspend fun excused() = gate.withLock { !reducer.busy || reducer.stopping != null || reducer.preparing || reducer.usingTool } || binding.state.snapshot().pending.isNotEmpty()
+
+    /** Ends a turn that went quiet, as a Stop would, after saying why. */
+    private suspend fun stopStalled() {
+        gate.withLock { perform(reducer.stalled("Codex showed nothing for ${activity.limit}, so the turn was stopped. Send a message to continue.")) }
+        cancel()
     }
 
     override suspend fun submit(input: ExecutionInput, steering: SteeringSource): ExecutionAcceptance {
@@ -148,6 +160,7 @@ internal class CodexSession(
                 }
                 turn.run.bindTurn(response.turn.id)
                 gate.withLock { perform(reducer.accepted(response.turn.id)) }
+                activity.beat()
                 own.launch { collect(turn) }
             }
             ExecutionAcceptance()
@@ -284,7 +297,7 @@ internal class CodexSession(
         }
     }
 
-    override suspend fun respond(requestId: InteractionId, answer: InteractionAnswer): Boolean = requests.answer(requestId, answer)
+    override suspend fun respond(requestId: InteractionId, answer: InteractionAnswer): Boolean = requests.answer(requestId, answer).also { activity.beat() }
 
     override suspend fun answer(requestId: InteractionId, answer: InteractionAnswer) {
         check(respond(requestId, answer)) { "Request is no longer pending" }
@@ -366,6 +379,7 @@ internal class CodexSession(
         var ended = false
         try {
             connection.notifications.collect { notification ->
+                activity.beat()
                 if (notification is CodexNotification.TurnCompleted) discard(turn)
                 gate.withLock {
                     perform(reducer.receive(notification))
