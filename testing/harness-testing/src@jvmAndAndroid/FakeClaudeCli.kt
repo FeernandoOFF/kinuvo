@@ -205,7 +205,7 @@ private fun fakeSession(input: BufferedReader, emit: (String) -> Unit) {
                         val managed = if (settingsMode == "env" || (settingsMode == "env-after-open" && settingsRequests > 1)) """{"env":{"CLAUDE_CODE_DISABLE_AUTO_MEMORY":"0"}}""" else "{}"
                         val source = if (settingsMode == "user-source") "userSettings" else "policySettings"
                         val sources = if (managed != "{}" || settingsMode == "user-source") """[{"source":"$source","settings":$managed}]""" else "[]"
-                        emit(successFrame(id, """{"effective":$managed,"sources":$sources,"served_settings_state":"${if (settingsMode == "ineligible") "ineligible" else "ok"}","applied":{}}"""))
+                        emit(successFrame(id, """{"effective":$managed,"sources":$sources,"served_settings_state":"ok","applied":{}}"""))
                     }
                 }
                 when (request["subtype"]?.jsonPrimitive?.content) {
