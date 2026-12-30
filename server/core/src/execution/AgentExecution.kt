@@ -243,6 +243,7 @@ internal fun PendingInteraction.resolution(answer: RespondParams) = SessionEntry
         is PendingInteraction.Approval -> toolCallId.value
         is PendingInteraction.Questions -> toolCallId.value
         is PendingInteraction.Connect -> toolCallId.value
+        is PendingInteraction.HarnessApproval -> toolCallId?.value
         else -> null
     },
     kind = kind(answer.answer),

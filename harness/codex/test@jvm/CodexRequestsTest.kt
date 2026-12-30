@@ -200,6 +200,7 @@ val CodexRequestsTest by testSuite(testConfig = TestConfig.testScope(true)) {
         runCurrent()
         val approval = assertIs<PendingInteraction.HarnessApproval>(rig.pending().single())
         assertEquals("Edit a.txt, b.txt, c.txt", approval.description)
+        assertEquals("t1", approval.toolCallId?.value)
         rig.answer("allow-once")
         runCurrent()
         assertTrue(reply.await().allowed)

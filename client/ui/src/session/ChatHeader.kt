@@ -55,8 +55,8 @@ import androidx.compose.ui.graphics.Color
 
 @Composable
 internal fun HeaderControls(wide: Boolean, onToggle: (() -> Unit)?, onNew: (() -> Unit)?) {
-    onToggle?.let { if (wide) HeaderButton(Lucide.PanelLeft, "Toggle sidebar ${shortcut(".")}", it) else HeaderButton(Lucide.Menu, "Agents and sessions", it) }
-    onNew?.let { HeaderButton(Lucide.SquarePen, "New Session ${shortcut("N")}", it) }
+    onToggle?.let { if (wide) HeaderButton(Lucide.PanelLeft, withShortcut("Toggle sidebar", "."), it) else HeaderButton(Lucide.Menu, "Agents and sessions", it) }
+    onNew?.let { HeaderButton(Lucide.SquarePen, withShortcut("New Session", "N"), it) }
 }
 
 internal val ComposerFade = 24.dp
@@ -134,7 +134,7 @@ internal fun TopBar(state: ChatState, usage: Usage?, actions: ChatActions, compa
             if (session != null || state.items.isNotEmpty()) ToolbarGroup {
                 // Narrow, only More stays out; Favorite moves into it.
                 if (session != null && !compact) {
-                    HeaderButton(Lucide.SquarePen, "New Session ${shortcut("N")}", actions.onNew)
+                    HeaderButton(Lucide.SquarePen, withShortcut("New Session", "N"), actions.onNew)
                     HeaderButton(if (session.favorite) Lucide.StarOff else Lucide.Star, if (session.favorite) "Remove from favorites" else "Add to favorites", { actions.onFavorite(!session.favorite) })
                 }
                 if (state.items.isNotEmpty()) SessionMenu(selected, actions, state, onStatistics = { statistics = true }, favorite = compact) { open -> HeaderButton(Lucide.Ellipsis, "More", open) }

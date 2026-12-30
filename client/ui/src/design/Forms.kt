@@ -5,11 +5,14 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.animation.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.error
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.composables.icons.lucide.*
@@ -27,14 +30,24 @@ internal fun FormField(label: String, hint: String? = null, content: @Composable
     }
 }
 
-/** A labelled control as a row of a [RowGroup]; its [hint] opens from a (?) by the label. */
+/** A labelled control as a row of a [RowGroup]; its [hint] opens from a (?) by the label, and [error] says below it what to fix. */
 @Composable
-internal fun FieldRow(label: String, hint: String? = null, content: @Composable () -> Unit) = GroupBox {
+internal fun FieldRow(label: String, hint: String? = null, error: String? = null, content: @Composable () -> Unit) = GroupBox {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.space2)) {
         Text(label, style = TextStyles.secondary, color = color(mutedColor))
-        hint?.let { InfoButton(it) }
+        // Its touch target reaches past the label's line without making the row taller.
+        hint?.let { Box(Modifier.height(20.dp).wrapContentHeight(unbounded = true)) { InfoButton(it) } }
     }
     content()
+    var shown by remember { mutableStateOf(error) }
+    error?.let { shown = it }
+    AnimatedVisibility(error != null, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) { shown?.let { FieldError(it) } }
+}
+
+@Composable
+internal fun FieldError(text: String) = Row(Modifier.semantics { error(text) }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.space6)) {
+    Icon(Lucide.CircleX, Modifier.size(14.dp), tint = color(destructiveColor))
+    Text(text, color = color(destructiveColor), style = TextStyles.secondary)
 }
 
 /** A row of a [RowGroup] showing the picked option, which opens a menu of [options]. */
@@ -150,7 +163,6 @@ internal fun <T> Picker(options: List<T>, current: T, label: (T) -> String, onSe
 internal fun ActionButton(icon: ImageVector, label: String, onClick: () -> Unit, destructive: Boolean = false, enabled: Boolean = true) {
     val content: @Composable RowScope.() -> Unit = {
         Icon(icon, Modifier.size(14.dp))
-        Spacer(Modifier.width(Spacing.space6))
         Text(label, singleLine = true)
     }
     if (destructive) Button(onClick = onClick, enabled = enabled, style = ButtonStyle.Ghost, buttonSize = ButtonSize.Small, contentColor = color(destructiveColor), content = content)

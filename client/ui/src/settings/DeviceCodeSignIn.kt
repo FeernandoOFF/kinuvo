@@ -38,13 +38,11 @@ internal fun DeviceCodeSignIn(code: DeviceCode, expiry: String? = null) {
             Text(code.code, Modifier.weight(1f), style = MonoStyle, fontSize = TextStyles.headline.fontSize, fontWeight = FontWeight.Bold, singleLine = true)
             Button(onClick = copy, style = ButtonStyle.Ghost, buttonSize = ButtonSize.Small) {
                 Icon(if (copied) Lucide.Check else Lucide.Copy, Modifier.size(15.dp))
-                Spacer(Modifier.width(Spacing.space6))
                 Text(if (copied) "Copied" else "Copy", singleLine = true)
             }
         }
         Button(onClick = { copy(); runCatching { uri.openUri(code.url) } }, modifier = Modifier.fillMaxWidth(), style = ButtonStyle.Primary) {
             Icon(Lucide.ExternalLink, Modifier.size(15.dp))
-            Spacer(Modifier.width(Spacing.space6))
             Text("Copy code and sign in", textAlign = TextAlign.Center)
         }
         expiry?.let { Text(it, style = TextStyles.caption, color = color(mutedColor)) }

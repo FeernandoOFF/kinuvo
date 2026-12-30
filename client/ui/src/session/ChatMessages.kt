@@ -67,7 +67,11 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.builtins.ListSerializer
 import kinuvo.protocol.ProtocolJson
 import kinuvo.protocol.approval.Question
+import kotlinx.coroutines.delay
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -177,7 +181,7 @@ internal fun Messages(
                     if (thinking || writing) item(key = "thinking") {
                         Row(Modifier.widthIn(max = ContentWidth).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.space8)) {
                             Spinner(tint = color(accentColor))
-                            Text(if (writing) "Writing…" else "Working…", color = color(mutedColor), style = TextStyles.secondary)
+                            WorkingText(writing, last)
                         }
                     }
                     // Queued messages wait after the turn in progress, greyed until they start.
@@ -289,12 +293,12 @@ internal fun ChatItemView(item: ChatItem, actions: ChatActions, spoken: Int? = n
         }
         is ChatItem.Reasoning -> StepView(item)
         is ChatItem.ToolCall -> when {
-            (item.identity?.instance?.pluginId == "kinuvo.computer" && item.identity?.localId in setOf("computer_capture", "computer_act")) && item.result == null -> Column(verticalArrangement = Arrangement.spacedBy(Spacing.space2)) {
+            (item.identity?.instance?.pluginId == "kinuvo.computer" && item.identity?.localId in setOf("computer_capture", "computer_act")) && item.running -> Column(verticalArrangement = Arrangement.spacedBy(Spacing.space2)) {
                 ToolCallView(item, actions = actions)
                 Button(onClick = actions.onWatch, style = ButtonStyle.Ghost, contentColor = color(mutedColor)) { Text("Watch live", fontSize = TextStyles.caption.fontSize) }
             }
             item.name == "ask_user" && item.result != null && !item.isError -> Column { AnsweredQuestions(item); ToolAttachments(item.attachments, actions) }
-            item.name == "generate_image" && item.result == null && !item.waiting -> GeneratingImage()
+            item.name == "generate_image" && item.running && !item.waiting -> GeneratingImage()
             item.name == "generate_image" && item.result != null && !item.isError -> Column(verticalArrangement = Arrangement.spacedBy(Spacing.space8)) {
                 item.attachments.forEach { a ->
                     LaunchedEffect(a.id) { actions.onLoadAttachment(a.id) }
@@ -311,6 +315,7 @@ internal fun ChatItemView(item: ChatItem, actions: ChatActions, spoken: Int? = n
         is ChatItem.Error -> RunErrorCard(remember(item.message) { runError(item.message) })
         is ChatItem.Notice -> if (item.code == WORKFLOW_NOTE) WorkflowMarker(item.message)
         else if (item.code == CONTEXT_BREAK) WorkflowMarker("New context · earlier messages aren't sent to the model", Lucide.RotateCcw)
+        else if (item.draft.isEmpty()) NoticeRow(item.message)
         else Expandable(Lucide.TriangleAlert, item.message, tint = color(warningColor)) {
             // What it had written before stopping, quieter than a finished reply.
             Column(Modifier.alpha(0.85f), verticalArrangement = Arrangement.spacedBy(Spacing.space8)) { item.draft.forEach { ChatItemView(it, actions) } }
@@ -347,6 +352,23 @@ internal fun SurfaceActionLine(text: String) {
             }
         }
     }
+}
+
+/** What the Agent is doing, with how long nothing new came once that's worth knowing. */
+@Composable
+private fun WorkingText(writing: Boolean, last: ChatItem?) {
+    val quiet by produceState(0L, last?.id, writing) {
+        val since = TimeSource.Monotonic.markNow()
+        value = 0
+        while (true) { delay(1.seconds); value = since.elapsedNow().inWholeSeconds }
+    }
+    val time = "${quiet / 60}:${(quiet % 60).toString().padStart(2, '0')}"
+    Text(when {
+        writing -> "Writing…"
+        quiet >= 45 && last is ChatItem.User -> "Still waiting for a first reply · $time"
+        quiet >= 10 -> "Working… $time"
+        else -> "Working…"
+    }, color = color(mutedColor), style = TextStyles.secondary.copy(fontFeatureSettings = "tnum"))
 }
 
 @Composable
@@ -401,6 +423,22 @@ internal fun Expandable(
     }
 }
 
+@Composable
+private fun NoticeRow(message: String) = Row(Modifier.fillMaxWidth().border(1.dp, color(borderColor), Theme[shapes][mediumShape]).padding(Spacing.space12),
+    horizontalArrangement = Arrangement.spacedBy(Spacing.space8)) {
+    Icon(Lucide.TriangleAlert, Modifier.padding(top = Spacing.space2).size(15.dp), tint = color(warningColor))
+    Text(message, Modifier.weight(1f), style = TextStyles.secondary)
+}
+
+private val HarnessTools = setOf("claude-code", "codex")
+
+/** The command, file or page a Claude Code or Codex tool call is about; a file by its name, as its folders are often long. */
+private fun harnessTarget(args: String): String? {
+    val json = runCatching { ProtocolJson.parseToJsonElement(args).jsonObject }.getOrNull() ?: return null
+    fun text(key: String) = (json[key] as? JsonPrimitive)?.contentOrNull?.lineSequence()?.firstOrNull()?.take(80)
+    return text("command") ?: text("cmd") ?: (text("file_path") ?: text("path"))?.substringAfterLast('/') ?: text("url") ?: text("query") ?: text("pattern")
+}
+
 private class ToolLabel(val icon: ImageVector, val title: String, val subtitle: String?, val skill: Boolean = false)
 
 private fun subAgentTarget(args: String): String? {
@@ -420,6 +458,7 @@ private fun ChatItem.ToolCall.label(): ToolLabel {
         skill != null -> ToolLabel(Lucide.BookOpen, skill, "skill", skill = true)
         name in SUB_AGENT_TOOLS -> ToolLabel(when (name) { ToolNames.AGENTS_SEND -> Lucide.MessageSquareReply; ToolNames.AGENTS_CANCEL -> Lucide.CircleSlash; else -> Lucide.Split }, name, subAgentTarget(args))
         identity?.instance?.pluginId == "kinuvo.exec" && local == "shell" -> ToolLabel(Lucide.Terminal, local, commandOf(args)?.lineSequence()?.firstOrNull()?.take(80))
+        identity?.instance?.pluginId in HarnessTools -> ToolLabel(if (commandOf(args) != null) Lucide.Terminal else Lucide.Plug, local, harnessTarget(args))
         identity != null -> ToolLabel(Lucide.Plug, local, identity.instance.let { "${it.pluginId} · ${it.instanceId}" })
         else -> ToolLabel(Lucide.Wrench, name, null)
     }
@@ -455,15 +494,17 @@ internal fun StepsView(row: ChatRow.Steps, active: Boolean, initiallyExpanded: B
                 modifier = Modifier.heightIn(min = 44.dp).semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" },
             ) {
                 val current = row.steps.last()
-                val running = (current as? ChatItem.ToolCall)?.takeIf { it.result == null }?.label()
+                val running = (current as? ChatItem.ToolCall)?.takeIf { it.running }?.label()
+                val waiting = (current as? ChatItem.ToolCall)?.waiting == true
                 when {
+                    active && waiting -> Icon(Lucide.ShieldAlert, Modifier.size(15.dp), tint = color(warningColor))
                     active -> Spinner(size = 15.dp, tint = color(accentColor))
                     failed > 0 -> Icon(Lucide.CircleX, Modifier.size(15.dp), tint = color(destructiveColor))
                     else -> Icon(Lucide.ListChecks, Modifier.size(15.dp), tint = color(mutedColor))
                 }
                 Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.space8)) {
                     if (active && running != null) {
-                        Text("Running", style = TextStyles.secondary, fontWeight = FontWeight.Normal, singleLine = true)
+                        Text(if (waiting) "Waiting for you" else "Running", style = TextStyles.secondary, fontWeight = FontWeight.Normal, singleLine = true)
                         Text(running.title, style = if (running.skill) TextStyles.secondary else MonoStyle, singleLine = true, overflow = TextOverflow.Ellipsis)
                     } else Text(if (active && current is ChatItem.Reasoning) "Thinking…" else row.summary(),
                         style = TextStyles.secondary, fontWeight = FontWeight.Normal, singleLine = true, overflow = TextOverflow.Ellipsis)
@@ -541,7 +582,8 @@ private fun ToolCallView(item: ChatItem.ToolCall, border: Boolean = true, action
         subtitleStyle = if (label.skill) TextStyles.caption else MonoStyle.copy(fontSize = 12.sp), status = {
         when {
             item.waiting -> Pill("Needs you", tone = Tone.Warning)
-            item.result == null -> Spinner(Modifier.semantics { contentDescription = "Running" }, size = 13.dp)
+            item.running -> Spinner(Modifier.semantics { contentDescription = "Running" }, size = 13.dp)
+            item.result == null -> Pill("Stopped")
             item.denied -> Pill("Denied")
             item.isError -> Pill("Failed", tone = Tone.Danger)
             else -> Pill("Done", tone = Tone.Success)

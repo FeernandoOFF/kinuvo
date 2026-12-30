@@ -142,16 +142,24 @@ data class AcpForm(
     val codex get() = argv.any { "codex" in it.substringAfterLast('/') }
 
     fun problems(connections: List<HarnessConnectionStatus>): List<String> = buildList {
-        val trimmed = name.trim()
-        if (trimmed.isEmpty()) add("Name is required")
-        else if (trimmed.length > AgentDraft.MaxName) add("Name is at most ${AgentDraft.MaxName} characters")
-        else if (connections.any { it.config.id != id && it.config.name.trim().equals(trimmed, ignoreCase = true) }) add("Another harness is called $trimmed")
-        val cmd = command.trim()
-        if (cmd.isEmpty()) add("Command is required")
-        else if (cmd.any(Char::isWhitespace)) add("Put each argument on its own row under Arguments")
-        else if ('/' in cmd && !isAbsolute(cmd)) add("Use a command on the Server's PATH or an absolute path")
-        addAll(envProblems(environment))
+        nameProblem(connections)?.let(::add)
+        commandProblem()?.let(::add)
+        addAll(environmentProblems())
     }
+
+    fun nameProblem(connections: List<HarnessConnectionStatus>) = nameProblem(name, id, connections)
+
+    fun commandProblem(): String? {
+        val cmd = command.trim()
+        return when {
+            cmd.isEmpty() -> "Command is required"
+            cmd.any(Char::isWhitespace) -> "Put each argument on its own row under Arguments"
+            '/' in cmd && !isAbsolute(cmd) -> "Use a command on the Server's PATH or an absolute path"
+            else -> null
+        }
+    }
+
+    fun environmentProblems() = envProblems(environment)
 
     /** Saving needs a check of this command that found something it can run; signing in can come later. */
     fun saveable(connections: List<HarnessConnectionStatus>) = problems(connections).isEmpty() && checked && probe?.readiness?.reasonCode !in Unusable
@@ -188,16 +196,24 @@ data class NativeForm(
     val checked get() = probe != null && probed == typed
 
     fun problems(connections: List<HarnessConnectionStatus>): List<String> = buildList {
-        val trimmed = name.trim()
-        if (trimmed.isEmpty()) add("Name is required")
-        else if (trimmed.length > AgentDraft.MaxName) add("Name is at most ${AgentDraft.MaxName} characters")
-        else if (connections.any { it.config.id != id && it.config.name.trim().equals(trimmed, ignoreCase = true) }) add("Another harness is called $trimmed")
-        val cmd = executable.trim()
-        if (cmd.isEmpty()) add("Command is required")
-        else if (cmd.startsWith("-") || cmd.any(Char::isWhitespace) && !isAbsolute(cmd)) add("Use the ${kind.cliCommand} command on the Server's PATH or an absolute path")
-        else if ('/' in cmd && !isAbsolute(cmd)) add("Use a command on the Server's PATH or an absolute path")
-        if (model.isNotBlank() && model.trim().startsWith("-")) add("Model can't start with -")
+        nameProblem(connections)?.let(::add)
+        commandProblem()?.let(::add)
+        modelProblem()?.let(::add)
     }
+
+    fun nameProblem(connections: List<HarnessConnectionStatus>) = nameProblem(name, id, connections)
+
+    fun commandProblem(): String? {
+        val cmd = executable.trim()
+        return when {
+            cmd.isEmpty() -> "Command is required"
+            cmd.startsWith("-") || cmd.any(Char::isWhitespace) && !isAbsolute(cmd) -> "Use the ${kind.cliCommand} command on the Server's PATH or an absolute path"
+            '/' in cmd && !isAbsolute(cmd) -> "Use a command on the Server's PATH or an absolute path"
+            else -> null
+        }
+    }
+
+    fun modelProblem() = "Model can't start with -".takeIf { model.trim().startsWith("-") }
 
     fun saveable(connections: List<HarnessConnectionStatus>) = problems(connections).isEmpty() && checked && probe?.readiness?.reasonCode !in Unusable
 
@@ -304,6 +320,26 @@ fun selectable(status: HarnessConnectionStatus) = status.readiness.reasonCode !i
 /** A remote Agent's name here: its own, or with [host] when an Agent here already has it. */
 fun remoteName(name: String, host: String, agents: List<AgentInfo>) =
     if (agents.any { it.name.trim().equals(name.trim(), ignoreCase = true) }) "$name ($host)" else name
+
+private fun nameProblem(name: String, id: String?, connections: List<HarnessConnectionStatus>): String? {
+    val trimmed = name.trim()
+    return when {
+        trimmed.isEmpty() -> "Name is required"
+        trimmed.length > AgentDraft.MaxName -> "Name is at most ${AgentDraft.MaxName} characters"
+        connections.any { it.config.id != id && it.config.name.trim().equals(trimmed, ignoreCase = true) } -> "Another harness is called $trimmed"
+        else -> null
+    }
+}
+
+/** What a harness's request asks in the user's words, for the tools Claude Code and Codex name; null for any other. */
+fun approvalQuestion(tool: String): String? = when (tool) {
+    "Bash", "shell", "exec_command", "shell_command" -> "Run this command?"
+    "Write", "Edit", "MultiEdit", "NotebookEdit", "apply_patch" -> "Change this file?"
+    "Read" -> "Read this file?"
+    "WebFetch" -> "Open this page?"
+    "WebSearch" -> "Search the web?"
+    else -> null
+}
 
 enum class ApprovalOptionStyle { Primary, Outlined, Destructive }
 

@@ -1,5 +1,6 @@
 package kinuvo.web
 
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.window.ComposeViewport
 import kinuvo.ui.KinuvoApp
@@ -17,5 +18,8 @@ fun main() {
     })
     startKinuvo()
     openBrowserPairingLink()
-    ComposeViewport { KinuvoApp() }
+    ComposeViewport {
+        KinuvoApp()
+        LaunchedEffect(Unit) { document.getElementById("loading")?.remove() }
+    }
 }
