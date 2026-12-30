@@ -1,5 +1,6 @@
 package kinuvo.harness.codex
 
+import kinuvo.harness.HARNESS_STALLED
 import kinuvo.harness.HarnessEvent
 import kinuvo.protocol.execution.ExecutionPhase
 import kinuvo.protocol.session.AgentEvent
@@ -37,6 +38,7 @@ private val UnsupportedTools = setOf("dynamicToolCall", "functionCallOutput", "c
 
 /** Hosted web search has no per-call gate; its items are expected only in a turn that was started with it enabled. */
 private const val WEB_SEARCH_ITEM = "webSearch"
+private val ToolItems = setOf("commandExecution", "fileChange", "mcpToolCall", WEB_SEARCH_ITEM)
 
 /**
  * One generation's turns as Codex reports them. Synchronous and free of I/O: every call returns the effects the session performs, in order.
@@ -67,6 +69,16 @@ internal class CodexReducer(private val generation: String) {
     /** A run is reserved but its turn was never requested, so a stop can still abandon it. */
     val preparing: Boolean get() = run != null && !requested
     val isLost: Boolean get() = lost
+
+    /** Whether the running turn waits on a tool, which may take as long as it needs. */
+    val usingTool: Boolean get() = items.values.any { !it.done && it.type in ToolItems }
+
+    /** Says why the turn is about to be stopped. */
+    fun stalled(reason: String): List<CodexEffect> {
+        val active = run
+        if (lost || active == null || stopping != null) return emptyList()
+        return mutableListOf<CodexEffect>().also { notice("harness-stalled:${active.value}", HARNESS_STALLED, reason, it) }
+    }
 
     private var run: RunId? = null
     private var turnId: String? = null

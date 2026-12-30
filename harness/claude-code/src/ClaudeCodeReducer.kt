@@ -1,5 +1,6 @@
 package kinuvo.harness.claudecode
 
+import kinuvo.harness.HARNESS_STALLED
 import kinuvo.harness.HarnessEvent
 import kinuvo.protocol.execution.ExecutionPhase
 import kinuvo.protocol.session.AgentEvent
@@ -63,6 +64,16 @@ internal class ClaudeCodeReducer(previousSessionId: String?, private val generat
         private set
     val busy: Boolean get() = run != null
     val isLost: Boolean get() = lost
+
+    /** Whether the running turn waits on a tool, which may take as long as it needs. */
+    val usingTool: Boolean get() = tools.keys.any { it !in results }
+
+    /** Says why the turn is about to be stopped. */
+    fun stalled(reason: String): List<ClaudeCodeEffect> {
+        val active = run
+        if (lost || active == null || stopping != null) return emptyList()
+        return mutableListOf<ClaudeCodeEffect>().also { notice("harness-stalled:${active.value}", HARNESS_STALLED, reason, it) }
+    }
 
     private var run: RunId? = null
     private var written = false

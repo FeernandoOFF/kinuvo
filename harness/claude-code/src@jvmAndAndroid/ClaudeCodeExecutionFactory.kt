@@ -6,6 +6,7 @@ import kinuvo.harness.HarnessGate
 import kinuvo.harness.HarnessGates
 import kinuvo.harness.HarnessPolicy
 import kinuvo.harness.HarnessToolCategory
+import kinuvo.harness.STALL_MILLIS
 import kinuvo.harness.SessionBinding
 import kinuvo.protocol.execution.AgentRegistration
 import kinuvo.protocol.execution.ExecutionConnection
@@ -42,6 +43,7 @@ class ClaudeCodeExecutionFactory(
     private val launcher: ClaudeCodeLauncher = processLauncher(io),
     private val stopTimeoutMillis: Long = 3_000,
     private val probeTimeoutMillis: Long = 20_000,
+    private val stallMillis: Long = STALL_MILLIS,
     private val temporaryDirectory: () -> File = { File(System.getProperty("java.io.tmpdir")) },
 ) : ExecutionFactory {
     private fun claudeCode(config: HarnessConnection): ExecutionConnection.ClaudeCode? =
@@ -152,7 +154,7 @@ class ClaudeCodeExecutionFactory(
             connection.initialize(PolicyHooks)
             connection.verifyHooks()
             connection.verifySettings()
-            return ClaudeCodeSession(connection, binding, own, previous, stopTimeoutMillis, requests).also { it.start() }
+            return ClaudeCodeSession(connection, binding, own, previous, stopTimeoutMillis, requests, stallMillis).also { it.start() }
         } catch (e: Throwable) {
             withContext(NonCancellable) {
                 requests.close()

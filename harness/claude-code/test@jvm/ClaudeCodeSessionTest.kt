@@ -9,6 +9,7 @@ import kinuvo.harness.ExecutionInput
 import kinuvo.harness.ExecutionRejected
 import kinuvo.harness.ExecutionSession
 import kinuvo.harness.ExecutionSink
+import kinuvo.harness.HARNESS_STALLED
 import kinuvo.harness.HarnessEvent
 import kinuvo.harness.HarnessGate
 import kinuvo.harness.HarnessToolCategory
@@ -17,6 +18,7 @@ import kinuvo.harness.HarnessVerdict
 import kinuvo.harness.HarnessSink
 import kinuvo.harness.HarnessToolCall
 import kinuvo.harness.McpServerDescriptor
+import kinuvo.harness.STALL_MILLIS
 import kinuvo.harness.SessionBinding
 import kinuvo.harness.SteeringSource
 import kinuvo.protocol.agent.AgentId
@@ -69,6 +71,7 @@ private class SessionRig(
     private val env: Map<String, String> = emptyMap(),
     stopTimeoutMillis: Long = 3_000,
     policy: HarnessPolicy = DenyAll,
+    stallMillis: Long = STALL_MILLIS,
 ) {
     val dir: File = Files.createTempDirectory("claude-session").toFile()
     val journal = File(dir, "journal")
@@ -91,7 +94,7 @@ private class SessionRig(
             cwd, environment + env + mapOf("FAKE_JOURNAL" to journal.path, "FAKE_RESUME" to resume),
         )
     }
-    private val factory = ClaudeCodeExecutionFactory(Dispatchers.IO, { registration, session, kind, call -> decided += call; policy.decide(registration, session, kind, call) }, launcher = launcher, stopTimeoutMillis = stopTimeoutMillis)
+    private val factory = ClaudeCodeExecutionFactory(Dispatchers.IO, { registration, session, kind, call -> decided += call; policy.decide(registration, session, kind, call) }, launcher = launcher, stopTimeoutMillis = stopTimeoutMillis, stallMillis = stallMillis)
     private val sink = object : ExecutionSink {
         override suspend fun publish(event: AgentEvent) {}
         override suspend fun commit(entries: List<SessionEntry>) {}
@@ -434,6 +437,19 @@ val ClaudeCodeSessionTest by testSuite(testConfig = TestConfig.testScope(false))
             submit.await()
             rig.until("terminal") { rig.terminals().isNotEmpty() }
             assertEquals(RunEndOutcome.Cancelled, rig.terminals().single().outcome)
+        }
+    }
+
+    test("a turn that shows nothing is stopped with a notice, and the next one runs") {
+        withSession(SessionRig(stallMillis = 1_000)) { rig, session ->
+            val submit = async { runCatching { rig.send(session, "stay-silent", "r1") } }
+            rig.until("terminal") { rig.terminals().isNotEmpty() }
+            submit.await()
+            assertEquals(RunEndOutcome.Cancelled, rig.terminals().single().outcome)
+            assertEquals(1, rig.events.value.filterIsInstance<HarnessEvent.Commit>().flatMap { it.entries }.count { it is SessionEntry.Notice && it.code == HARNESS_STALLED })
+            rig.send(session, "say-hello", "r2")
+            rig.until("second terminal") { rig.terminals().size == 2 }
+            assertEquals(RunEndOutcome.Completed, rig.terminals().last().outcome)
         }
     }
 

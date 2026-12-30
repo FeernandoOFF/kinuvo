@@ -6,6 +6,7 @@ import kinuvo.harness.HarnessGate
 import kinuvo.harness.HarnessGates
 import kinuvo.harness.HarnessPolicy
 import kinuvo.harness.HarnessToolCategory
+import kinuvo.harness.STALL_MILLIS
 import kinuvo.harness.SessionBinding
 import kinuvo.protocol.device.Platform
 import kinuvo.protocol.device.currentPlatform
@@ -52,6 +53,7 @@ class CodexExecutionFactory(
     private val probeTimeoutMillis: Long = 20_000,
     private val requestTimeoutMillis: Long = 30_000,
     private val preflightTimeoutMillis: Long = 60_000,
+    private val stallMillis: Long = STALL_MILLIS,
     private val temporaryDirectory: () -> File = { File(System.getProperty("java.io.tmpdir")) },
     private val windows: Boolean = currentPlatform == Platform.Windows,
 ) : ExecutionFactory {
@@ -181,7 +183,7 @@ class CodexExecutionFactory(
             val ownerAuth = File(settings.ownerHome(), "auth.json")
             withContext(io) { prepareCodexHome(home, ownerAuth) }
             val host = CodexTurnHost(home, ownerAuth, helperCommand, io, options.argv(), cwd, launcher)
-            session = CodexSession(binding, own, previous, cwd, typed.model, stopTimeoutMillis, requestTimeoutMillis, preflightTimeoutMillis, io, host, CodexRequests(registration, binding, policy))
+            session = CodexSession(binding, own, previous, cwd, typed.model, stopTimeoutMillis, requestTimeoutMillis, preflightTimeoutMillis, io, host, CodexRequests(registration, binding, policy), stallMillis)
             return session.also { it.start() }
         } catch (e: Throwable) {
             withContext(NonCancellable) {
