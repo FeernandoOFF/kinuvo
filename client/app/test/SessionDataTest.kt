@@ -12,6 +12,7 @@ import kinuvo.protocol.plugin.PluginInstanceId
 import kinuvo.protocol.session.AgentEvent
 import kinuvo.protocol.approval.PendingInteraction
 import kinuvo.protocol.session.LiveState
+import kinuvo.protocol.session.RunEndOutcome
 import kinuvo.protocol.session.SessionEntry
 import kinuvo.protocol.reflection.ReflectionResult
 import kinuvo.protocol.agent.AgentId
@@ -86,6 +87,37 @@ val SessionDataTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 assertEquals(identity, waiting.identity)
                 assertEquals("ok" to null, done.result to done.approval)
                 assertEquals("tool-c1" to approval, waiting.id to waiting.approval)
+            }
+        }
+
+        test("an interrupted run stops its open calls and says so, leaving a later run alone") {
+            with(it) {
+                val data = SessionData(AgentId("main"), entries = listOf(
+                    SessionEntry.RunStarted("r1", "claude-code", "c"), SessionEntry.ToolCall(ToolCallId("c1"), "Bash", "{}"),
+                    SessionEntry.RunEnded("r1", RunEndOutcome.Failed("interrupted")),
+                    SessionEntry.RunStarted("r2", "claude-code", "c"), SessionEntry.ToolCall(ToolCallId("c2"), "Bash", "{}"),
+                ))
+                val (cut, notice, open) = data.items
+                assertEquals(false, (cut as ChatItem.ToolCall).running)
+                assertEquals("interrupted", (notice as ChatItem.Notice).code)
+                assertEquals(true, (open as ChatItem.ToolCall).running)
+            }
+        }
+
+        test("a stopped run ends its open calls without a notice") {
+            with(it) {
+                val data = SessionData(AgentId("main"), entries = listOf(
+                    SessionEntry.RunStarted("r1", "codex", "c"), SessionEntry.ToolCall(ToolCallId("c1"), "shell", "{}"), SessionEntry.RunEnded("r1", RunEndOutcome.Cancelled),
+                ))
+                assertEquals(true, (data.items.single() as ChatItem.ToolCall).stopped)
+            }
+        }
+
+        test("a harness's Approval marks its call as waiting") {
+            with(it) {
+                val asked = PendingInteraction.HarnessApproval(InteractionId("i1"), "Write", "note.txt", emptyList(), toolCallId = ToolCallId("c1"))
+                val data = SessionData(AgentId("main"), entries = listOf(SessionEntry.ToolCall(ToolCallId("c1"), "Write", "{}")), live = LiveState(running = true, pending = listOf(asked)))
+                assertEquals(true, (data.items.single() as ChatItem.ToolCall).waiting)
             }
         }
 

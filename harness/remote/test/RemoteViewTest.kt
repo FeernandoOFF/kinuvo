@@ -437,6 +437,43 @@ val RemoteViewTest by testSuite(testConfig = TestConfig.testScope(true)) {
             } finally { session.close() }
         }
     }
+    test("a message the source never got does not block the next one, even after the binding is replaced") {
+        with(testScope) {
+            val source = ViewSource().apply { rejection = RemoteFailure(WireErrorCode.Unavailable, "Remote Server unavailable") }
+            val first = ViewReceiver(backgroundScope)
+            val session = first.open(source)
+            source.snapshot(); runCurrent()
+            assertFailsWith<RemoteFailure> { session.submit(first.input, SteeringSource.None) }
+            session.close()
+            val back = ViewSource()
+            val second = ViewReceiver(backgroundScope, first.store)
+            val resumed = second.open(back)
+            try {
+                back.snapshot(); runCurrent()
+                resumed.submit(second.input.copy(runId = RunId("next"), submissionId = "next"), SteeringSource.None)
+                assertEquals(listOf<String?>("next"), back.sent.map { it.submissionId })
+                val ended = second.store.entries.filterIsInstance<SessionEntry.RunEnded>().single()
+                assertEquals("local-run", ended.runId)
+                assertTrue(ended.outcome is RunEndOutcome.Failed)
+                assertTrue(second.events.none { it is HarnessEvent.TurnTerminal })
+            } finally { resumed.close() }
+        }
+    }
+    test("a message the source did get still holds the next one back") {
+        with(testScope) {
+            val source = ViewSource().apply { rejection = RemoteFailure(WireErrorCode.Unavailable, "Remote Server unavailable") }
+            val receiving = ViewReceiver(backgroundScope)
+            val session = receiving.open(source)
+            try {
+                source.snapshot(); runCurrent()
+                assertFailsWith<RemoteFailure> { session.submit(receiving.input, SteeringSource.None) }
+                source.rejection = null
+                source.receiptAvailable = true
+                assertFailsWith<ExecutionRejected> { session.submit(receiving.input.copy(runId = RunId("next"), submissionId = "next"), SteeringSource.None) }
+                assertEquals(1, source.sent.size)
+            } finally { session.close() }
+        }
+    }
     test("a definite rejection ends once and permits another submission") {
         with(testScope) {
             val source = ViewSource().apply { rejection = RemoteFailure(WireErrorCode.Conflict, "refused") }

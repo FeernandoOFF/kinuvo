@@ -211,8 +211,8 @@ private fun session(input: java.io.BufferedReader) {
     val version = System.getenv("FAKE_VERSION") ?: "0.178.0"
 
     fun finish(status: String, error: String? = null) {
-        emit(turnCompleted(thread, turn, status, error))
         waiting = null
+        emit(turnCompleted(thread, turn, status, error))
     }
 
     fun toolItem(id: String, name: String, input: JsonObject, status: String): String =
@@ -255,13 +255,14 @@ private fun session(input: java.io.BufferedReader) {
                 return@startThread finish("completed")
             }
             finishAfter = { toolItem(id, name, input, "STATUS") }
+            // Before asking: the answer can arrive as soon as the request is out.
+            waiting = name
             val shown = System.getenv("FAKE_APPROVAL_COMMAND") ?: "/bin/zsh -c '${input["command"]!!.jsonPrimitive.content}'"
             if (name == "Bash") {
                 emit("""{"id":"ap-1","method":"item/commandExecution/requestApproval","params":{"kind":"command","threadId":"$thread","turnId":"$turn","itemId":"$id","command":${JsonPrimitive(shown)},"cwd":"/work","availableDecisions":${System.getenv("FAKE_DECISIONS") ?: """["accept","decline","cancel"]"""}}}""")
             } else {
                 emit("""{"id":"ap-2","method":"item/fileChange/requestApproval","params":{"threadId":"$thread","turnId":"$turn","itemId":"$id","reason":"write"}}""")
             }
-            waiting = name
         }
     }
 
@@ -288,8 +289,8 @@ private fun session(input: java.io.BufferedReader) {
             "patch" in prompt -> tool("apply_patch", buildJsonObject { put("command", System.getenv("FAKE_PATCH") ?: "*** Begin Patch\n*** Add File: a.txt\n+x\n*** End Patch") })
             "delegate" in prompt -> tool(System.getenv("FAKE_MCP_TOOL") ?: "mcp__kinuvo__probe", buildJsonObject {})
             "ghost" in prompt -> {
-                emit("""{"id":"ap-9","method":"item/commandExecution/requestApproval","params":{"kind":"command","threadId":"$thread","turnId":"$turn","itemId":"ghost","command":"ls","cwd":"/work"}}""")
                 waiting = "ghost"
+                emit("""{"id":"ap-9","method":"item/commandExecution/requestApproval","params":{"kind":"command","threadId":"$thread","turnId":"$turn","itemId":"ghost","command":"ls","cwd":"/work"}}""")
             }
             "webtool" in prompt -> emit(item(thread, turn, "started", """{"type":"webSearch","id":"w1","query":"x"}""")).also { finish("completed") }
             "tool" in prompt -> emit(item(thread, turn, "started", """{"type":"mcpToolCall","id":"x1","server":"other","tool":"t","status":"inProgress"}"""))

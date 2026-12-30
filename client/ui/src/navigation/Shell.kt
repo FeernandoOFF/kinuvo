@@ -53,6 +53,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -397,13 +398,16 @@ private fun AgentColumn(state: ShellState, actions: ShellActions, chrome: ShellC
         else snapshotFlow { list.layoutInfo.visibleItemsInfo.lastOrNull()?.index == list.layoutInfo.totalItemsCount - 1 }
             .collect { atEnd -> if (atEnd && paging) actions.onLoadMore() }
     }
+    // A list at its top stays there, so a Session moving up into Needs you or Working is seen.
+    val atTop = Snapshot.withoutReadObservation { !list.canScrollBackward && !list.isScrollInProgress }
+    if (atTop) SideEffect { list.requestScrollToItem(0) }
     Column(Modifier.fillMaxSize()) {
         TitleBarRow(leading = false, trailing = false) {
             // A long name gets a second, tight line rather than losing its end.
             Text(state.agent?.name ?: "…", Modifier.weight(1f).padding(horizontal = Spacing.space8), fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 style = TextStyles.title.copy(lineHeight = 20.sp))
             HeaderButton(Lucide.Settings2, "Agent settings", actions.onAgentSettings, enabled = state.agent != null, plain = true)
-            HeaderButton(Lucide.SquarePen, "New Session ${shortcut("N")}", actions.onNew, enabled = state.agent != null, plain = true)
+            HeaderButton(Lucide.SquarePen, withShortcut("New Session", "N"), actions.onNew, enabled = state.agent != null, plain = true)
         }
         HorizontalSeparator()
         SessionSearch(chrome.query, state.agent?.name, Modifier.padding(start = Spacing.space8, top = Spacing.space8, end = Spacing.space8))

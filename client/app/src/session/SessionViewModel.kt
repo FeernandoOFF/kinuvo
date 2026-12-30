@@ -70,13 +70,18 @@ sealed interface ChatItem {
         val approval: PendingInteraction.Approval? = null,
         val questions: PendingInteraction.Questions? = null,
         val connect: PendingInteraction.Connect? = null,
+        /** Its harness asks about it, answered above the composer. */
+        val asked: Boolean = false,
         val identity: ToolIdentity? = null,
         val attachments: List<Attachment> = emptyList(),
         /** The MCP App this call shows, with the tool's full result for it. */
         val app: McpAppRef? = null,
         val appResult: JsonObject? = null,
+        /** Its run ended before the tool answered. */
+        val stopped: Boolean = false,
     ) : ChatItem {
-        val waiting get() = approval != null || questions != null || connect != null
+        val running get() = result == null && !stopped
+        val waiting get() = asked || approval != null || questions != null || connect != null
         val trustHint get() = approval?.trustHint
         /** The user said no to it, which isn't a failure. The Server records only its output, so this reads that. */
         val denied get() = isError && result?.let { it.startsWith("The user denied") || it.startsWith("Denied") } == true
@@ -351,7 +356,7 @@ class SessionViewModel(
                 .collect { defaults -> state.update { it.copy(defaults = defaults) } }
         }
         viewModelScope.launch {
-            client.refreshes { if (state.value.resolving) resolve() else refresh() }
+            client.refreshes({ state.value.resolving }) { if (state.value.resolving) resolve() else refresh() }
         }
         viewModelScope.launch {
             combine(pendingNewChat, state.map { it.resolving }) { request, resolving -> request?.takeIf { it.slot == route.slot && !resolving } }

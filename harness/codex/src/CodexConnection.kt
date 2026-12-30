@@ -41,6 +41,8 @@ interface CodexChannel {
 interface CodexRequestHandler {
     suspend fun commandApproval(request: CommandApprovalRequest): ApprovalDecision
     suspend fun fileChangeApproval(request: FileChangeApprovalRequest): ApprovalDecision
+    /** Whether to accept [request] with an empty form; anything else is declined. */
+    suspend fun mcpElicitation(request: McpElicitationRequest): Boolean
 }
 
 class CodexLost(val reason: Reason, val detail: String, val stderrTail: String) {
@@ -242,13 +244,19 @@ class CodexConnection(
 
     private suspend fun answer(id: RpcId, request: CodexServerRequest) {
         val line = try {
-            val decision = when (request) {
-                is CodexServerRequest.CommandApproval -> handler.commandApproval(request.value)
+            fun decided(decision: ApprovalDecision) = buildJsonObject { put("decision", decision.wire) }
+            val result = when (request) {
+                is CodexServerRequest.CommandApproval -> decided(handler.commandApproval(request.value))
                 is CodexServerRequest.FileChangeApproval ->
-                    if (request.value.grantRoot != null) ApprovalDecision.Decline else handler.fileChangeApproval(request.value)
+                    decided(if (request.value.grantRoot != null) ApprovalDecision.Decline else handler.fileChangeApproval(request.value))
+                is CodexServerRequest.McpElicitation -> buildJsonObject {
+                    val accepted = handler.mcpElicitation(request.value)
+                    put("action", if (accepted) "accept" else "decline")
+                    if (accepted) put("content", JsonObject(emptyMap()))
+                }
                 is CodexServerRequest.Unsupported -> throw CodexRpcError(METHOD_NOT_FOUND, "Unsupported request '${request.method}'")
             }
-            encodeResult(id, buildJsonObject { put("decision", decision.wire) })
+            encodeResult(id, result)
         } catch (e: CancellationException) {
             throw e
         } catch (e: CodexRpcError) {

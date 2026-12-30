@@ -274,7 +274,7 @@ class AgUiRunTranslator(private val sessionId: SessionId, private val parentRunI
             screen?.let { s -> kinuvo { put("screen", ProtocolJson.encodeToJsonElement(s)) } },
         )
         is PendingInteraction.HarnessApproval -> Interrupt(
-            id.value, "kinuvo:harness_approval", title, metadata = kinuvo {
+            id.value, "kinuvo:harness_approval", title, toolCallId?.value, metadata = kinuvo {
                 description?.let { put("description", it) }
                 site?.let { put("site", it) }
                 server?.let { put("server", it) }

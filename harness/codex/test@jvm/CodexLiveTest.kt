@@ -19,6 +19,7 @@ import kinuvo.harness.HarnessVerdict
 import kinuvo.harness.McpServerDescriptor
 import kinuvo.harness.SessionBinding
 import kinuvo.harness.SteeringSource
+import kinuvo.protocol.approval.InteractionAnswer
 import kinuvo.protocol.agent.AgentId
 import kinuvo.protocol.execution.AgentRegistration
 import kinuvo.protocol.execution.ExecutionConnection
@@ -311,6 +312,22 @@ val CodexLiveTest by testSuite(testConfig = TestConfig.testScope(false).onlyIfEn
             assertTrue(rig.calls.any { it.mentions("a.txt") } && rig.calls.any { it.mentions("denied.txt") })
             assertFalse(rig.file("denied.txt").exists())
             assertTrue(rig.toolOutputs().none { MARKER in it } && MARKER !in rig.text())
+        }
+    }
+
+    test("an Approval that waits longer than Code Mode's default yield asks the model nothing, then runs") {
+        live(LiveRig { HarnessVerdict.Ask }) { rig, session ->
+            fun responses() = rig.frames().count { it["method"]?.jsonPrimitive?.content == "thread/tokenUsage/updated" }
+            rig.send(session, "Run exactly this shell command and reply with its output only: cat a.txt", "r1")
+            rig.until { rig.hookInputs().isNotEmpty() }
+            delay(3_000)
+            val before = responses()
+            delay(25_000)
+            assertEquals(before, responses())
+            val request = rig.binding.state.snapshot().pending.single()
+            session.answer(request.id, InteractionAnswer.Harness(Json.parseToJsonElement("""{"optionId":"allow-once"}""")))
+            completed(rig)
+            assertTrue(rig.toolOutputs().any { MARKER in it })
         }
     }
 

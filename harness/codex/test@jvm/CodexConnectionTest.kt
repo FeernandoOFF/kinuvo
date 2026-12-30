@@ -89,6 +89,7 @@ private class ScriptedHandler : CodexRequestHandler {
     var onFileChange: suspend (FileChangeApprovalRequest) -> ApprovalDecision = { ApprovalDecision.Decline }
     override suspend fun commandApproval(request: CommandApprovalRequest): ApprovalDecision { commands += request; return onCommand(request) }
     override suspend fun fileChangeApproval(request: FileChangeApprovalRequest) = onFileChange(request)
+    override suspend fun mcpElicitation(request: McpElicitationRequest) = request.serverName == "accepted"
 }
 
 private class Rig(scope: TestScope, val handler: ScriptedHandler = ScriptedHandler(), timeoutMillis: Long = 30_000, maxHandlers: Int = 64, maxNotifications: Int = 10_000) {
@@ -181,6 +182,15 @@ val CodexConnectionTest by testSuite(testConfig = TestConfig.testScope(true)) {
         assertEquals(0, rig.handler.commands.size)
         rig.pipe.eof()
         assertEquals(listOf("kept"), rig.connection.notifications.toList().map { assertIs<CodexNotification.AgentMessageDelta>(it).value.delta })
+    } }
+
+    test("an MCP elicitation is accepted with an empty form or declined") { virtual {
+        val rig = Rig(this)
+        for ((i, server) in listOf("accepted", "other").withIndex())
+            rig.pipe.emit("""{"id":$i,"method":"mcpServer/elicitation/request","params":{"serverName":"$server","threadId":"t","turnId":"u","mode":"form","message":"m","requestedSchema":{"type":"object","properties":{}}}}""")
+        runCurrent()
+        assertEquals("""{"id":0,"result":{"action":"accept","content":{}}}""", rig.pipe.written.receive())
+        assertEquals("""{"id":1,"result":{"action":"decline"}}""", rig.pipe.written.receive())
     } }
 
     test("a handler that throws answers with an error, and serverRequest/resolved cancels a pending handler") { virtual {

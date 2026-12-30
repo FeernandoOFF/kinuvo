@@ -72,7 +72,7 @@ internal fun SubAgentCard(item: ChatItem.ToolCall, actions: ChatActions) {
     val subAgents = LocalSubAgents.current
     val rows = item.rows(subAgents.children)
     val needs = rows.count { it.id in subAgents.waiting }
-    val running = rows.count { it.state?.status == SubAgentStatus.Running || (it.state == null && item.result == null) }
+    val running = rows.count { it.state?.status == SubAgentStatus.Running || (it.state == null && item.running) }
     val shape = Theme[shapes][mediumShape]
     Column(Modifier.fillMaxWidth().clip(shape).border(1.dp, if (needs > 0) color(warningColor).copy(alpha = 0.6f) else color(borderColor), shape)) {
         Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(horizontal = Spacing.space10), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.space8)) {
@@ -91,6 +91,7 @@ internal fun SubAgentCard(item: ChatItem.ToolCall, actions: ChatActions) {
                 item.denied -> Pill("Denied")
                 item.name == ToolNames.AGENTS_CANCEL && item.result != null -> Pill("Cancelled")
                 item.waitTimedOut() && running > 0 -> Pill("Still running")
+                item.stopped && item.result == null && rows.all { it.state == null } -> Pill("Stopped")
                 running > 0 -> Pill(if (rows.size > 1) "$running working" else "Working", tone = Tone.Accent, loading = true)
                 else -> Pill("Done", tone = Tone.Success)
             }

@@ -15,7 +15,10 @@ import kinuvo.harness.builtin.*
 import kinuvo.server.*
 import kinuvo.protocol.session.Attachment
 import kinuvo.protocol.model.ModelInfo
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 
 fun openAIModel(config: AgentConfig, client: LLMClient, info: ModelInfo? = null,
     attachments: ((Attachment) -> ByteArray)? = null,
@@ -48,14 +51,21 @@ internal fun responsesFileTypes(model: ModelInfo?): Set<String> = buildSet {
     if ("image" in model?.input.orEmpty()) add("application/pdf")
 }
 
-private fun friendly(config: AgentConfig, e: Throwable): Throwable {
-    val status = generateSequence(e) { it.cause }.filterIsInstance<KoogHttpClientException>().firstOrNull()?.statusCode
-    return when (status) {
+internal fun friendly(config: AgentConfig, e: Throwable): Throwable {
+    val http = generateSequence(e) { it.cause }.filterIsInstance<KoogHttpClientException>().firstOrNull()
+    return when (val status = http?.statusCode) {
         401, 403 -> if (config.provider == "openai") IllegalStateException("OpenAI rejected the API key ($status). Check OPENAI_API_KEY on the Server.", e) else IllegalStateException("Codex rejected the login ($status). Run `kinuvo login` or `codex login` and try again.", e)
         429 -> if (config.provider == "openai") IllegalStateException("OpenAI rate or usage limit reached (429). Check your API account limits.", e) else IllegalStateException("Codex usage limit reached (429). Check the usage indicator for when it resets.", e)
         null -> e
-        else -> IllegalStateException("${if (config.provider == "openai") "OpenAI" else "Codex"} request failed ($status): ${e.message?.lineSequence()?.firstOrNull { it.startsWith("Message") } ?: ""}".trim(), e)
+        else -> IllegalStateException("${if (config.provider == "openai") "OpenAI" else "Codex"} request failed ($status): ${errorDetail(http?.errorBody) ?: e.message?.lineSequence()?.firstOrNull { it.startsWith("Message") }.orEmpty()}".trim(), e)
     }
+}
+
+/** The reason in an API error [body]: OpenAI sends `{"error":{"message"}}`, the ChatGPT backend `{"detail"}`. */
+private fun errorDetail(body: String?): String? {
+    val root = body?.let { runCatching { Json.parseToJsonElement(it) as? JsonObject }.getOrNull() } ?: return null
+    val message = (root["error"] as? JsonObject)?.get("message") ?: root["detail"]
+    return (message as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }?.take(300)
 }
 
 private fun summary(value: String) =

@@ -15,9 +15,11 @@ private val AllowedPermissionKeys = setOf("deny", "ask", "disableBypassPermissio
  * Only a reviewed allowlist of keys that cannot weaken the Policy gate or run code is accepted, in `effective` and in the one permitted source:
  * `cleanupPeriodDays`, `forceLoginOrgUUID`, `requiredMinimumVersion`, `model`, and `permissions` limited to `deny`, `ask` and `disableBypassPermissionsMode: "disable"`.
  * Anything else (hooks, enabledPlugins, env, apiKeyHelper, `permissions.allow`, a default mode, ...) is refused, as is any state but `ok`, which an inaccessible policy does not report.
+ * A personal plan has no organization to manage it and reports `ineligible`, which is accepted only while no source serves anything.
  */
 internal fun settingsRefusal(response: SettingsResponse): String? {
-    if (response.servedSettingsState != "ok") return "Claude Code settings are not fully served (${response.servedSettingsState.take(40)})"
+    val personal = response.servedSettingsState == "ineligible" && response.sources.isEmpty()
+    if (response.servedSettingsState != "ok" && !personal) return "Claude Code settings are not fully served (${response.servedSettingsState.take(40)})"
     response.sources.firstOrNull { it.source != POLICY_SOURCE }?.let { return "Settings come from an unexpected source" }
     val layers = listOf(response.effective) + response.sources.map { it.settings }
     for (settings in layers) {

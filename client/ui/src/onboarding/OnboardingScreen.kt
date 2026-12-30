@@ -357,7 +357,18 @@ internal fun HarnessChoices(s: OnboardingState, acp: Boolean, remote: Boolean, a
             ChoiceRow(Lucide.Sparkles, "Kinuvo on ${s.server}", "Kinuvo's own Agent. You set its Soul, Memory, Skills and tools.", s.harness == HarnessChoice.Kinuvo) { pick(HarnessChoice.Kinuvo) }
         }
         if (s.connections == null) return@Column Box(Modifier.fillMaxWidth().padding(Spacing.space24), contentAlignment = Alignment.Center) { Spinner() }
-        RowGroup("ACP agent on ${s.server}") {
+        listOf(Triple(ExecutionKind.ClaudeCode, claudeCode, ClaudeCodeItem), Triple(ExecutionKind.Codex, codex, CodexItem)).forEach { (kind, offered, item) ->
+            if (offered || s.connections.orEmpty().any { it.kind == kind }) RowGroup("${kind.cliName} on ${s.server}") {
+                s.connections.orEmpty().filter { it.kind == kind }.forEach { c ->
+                    val used = agents.count { it.connectionId == c.config.id }
+                    val subtitle = listOfNotNull(NativeForm.of(c).executable, "used by $used Agent${if (used == 1) "" else "s"}".takeIf { used > 0 }).joinToString(" · ")
+                    ChoiceRow(Lucide.SquareTerminal, c.config.name, subtitle, s.harness == HarnessChoice.Acp(c.config.id), enabled = selectable(c),
+                        trailing = { ReadinessPill(readiness(c, s.server)) }) { pick(HarnessChoice.Acp(c.config.id)) }
+                }
+                if (offered) GroupRow("Add ${kind.cliName}", { onAdd(item) }, "Runs the ${kind.cliCommand} command on ${s.server}, under your Risk tolerance.", Lucide.Plus)
+            }
+        }
+        RowGroup("Another harness on ${s.server}") {
             if (!acp) ChoiceRow(Lucide.SquareTerminal, "ACP agent", "ACP commands need a computer Server. ${s.server.replaceFirstChar { it.uppercase() }} can't run them.", false, enabled = false) {}
             else {
                 s.connections.orEmpty().filter { it.kind == ExecutionKind.Acp }.forEach { c ->
@@ -367,17 +378,6 @@ internal fun HarnessChoices(s: OnboardingState, acp: Boolean, remote: Boolean, a
                         trailing = { ReadinessPill(readiness(c, s.server)) }) { pick(HarnessChoice.Acp(c.config.id)) }
                 }
                 GroupRow("Add an ACP command", { onAdd(null) }, "Gemini CLI or another ACP agent on ${s.server}.", Lucide.Plus)
-            }
-        }
-        listOf(Triple(ExecutionKind.ClaudeCode, claudeCode, ClaudeCodeItem), Triple(ExecutionKind.Codex, codex, CodexItem)).forEach { (kind, offered, item) ->
-            if (offered || s.connections.orEmpty().any { it.kind == kind }) RowGroup("${kind.cliName} on ${s.server}") {
-                s.connections.orEmpty().filter { it.kind == kind }.forEach { c ->
-                    val used = agents.count { it.connectionId == c.config.id }
-                    val subtitle = listOfNotNull(NativeForm.of(c).executable, "used by $used Agent${if (used == 1) "" else "s"}".takeIf { used > 0 }).joinToString(" · ")
-                    ChoiceRow(Lucide.SquareTerminal, c.config.name, subtitle, s.harness == HarnessChoice.Acp(c.config.id), enabled = selectable(c),
-                        trailing = { ReadinessPill(readiness(c, s.server)) }) { pick(HarnessChoice.Acp(c.config.id)) }
-                }
-                if (offered) GroupRow("Add ${kind.cliName}", { onAdd(item) }, "Runs the ${kind.cliCommand} CLI on ${s.server}. Kinuvo's Policy decides each tool call it makes.", Lucide.Plus)
             }
         }
         RowGroup("Agents from another Kinuvo Server") {

@@ -6029,6 +6029,16 @@
               "type": "null"
             }
           ]
+        },
+        "toolCallId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [

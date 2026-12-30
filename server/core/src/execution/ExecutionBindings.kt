@@ -228,7 +228,7 @@ class ExecutionBindings(
         discard(id)
         if (old.pendingRemoteRuns.isEmpty()) sealInterrupted(id)
         open(record(id).copy(generation = Uuid.random().toString(), lost = false, failure = null), quiet = auto)
-        log.appendAll(old.agentId, id, listOf(SessionEntry.Notice("gap:${Uuid.random()}", "history_gap", "The harness may restore context, but output produced while disconnected is unavailable.")))
+        log.appendAll(old.agentId, id, listOf(SessionEntry.Notice("gap:${Uuid.random()}", "history_gap", "Reconnected. Anything written while disconnected may be missing here.")))
         snapshot(id)
     }
     /** Resumes lost Session [id] for input that waits on it; a Session that was resumed meanwhile, or can't be, is left as it is. */
