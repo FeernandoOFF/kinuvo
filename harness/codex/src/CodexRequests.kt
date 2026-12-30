@@ -304,24 +304,46 @@ internal class CodexRequests(
         return ApprovalDecision.Decline
     }
 
+    /**
+     * Codex asks again before a workspace MCP call the hook already decided. That question is accepted once, for an allowed call of the same server and
+     * tool (and arguments, when it names them); a server's own form is always declined.
+     */
+    override suspend fun mcpElicitation(request: McpElicitationRequest): Boolean {
+        val tool = request.meta?.text("tool_name")
+        val asksToRun = request.meta?.text("codex_approval_kind") == "mcp_tool_call" && request.mode == "form" &&
+            (request.requestedSchema?.get("properties") as? JsonObject).orEmpty().isEmpty()
+        val turn = request.turnId
+        if (!asksToRun || tool == null || turn == null) return false
+        val run = bound(request.threadId, turn) ?: return false
+        if (run.workspaceMcp[request.serverName]?.contains(tool) != true) return false
+        val name = mcpToolName(callableName(request.serverName), callableName(tool))
+        val arguments = request.meta["tool_params"].takeUnless { it.absent() }
+        return lock.withLock {
+            active === run && calls.values.any { it.stage == Stage.Allowed && it.name == name && (arguments == null || it.input == arguments) && it.approvals.add("") }
+        }
+    }
+
     private fun Call.isPatch() = name == PATCH_TOOL
 
     private fun JsonElement?.absent() = this == null || this == JsonNull
 
     /** A patch applied from inside a shell command is approved under the shell call's item id, which its own hook names as `parent_tool_use_id`. */
     private suspend fun approved(thread: String, turn: String, itemId: String, approval: String, matches: (Call) -> Boolean): Boolean {
-        val run = lock.withLock { active?.takeIf { !closed } } ?: return false
-        val bound = try {
-            run.thread() == thread && run.turn() == turn
-        } catch (e: CancellationException) {
-            if (!currentCoroutineContext().isActive) throw e
-            false
-        }
-        if (!bound) return false
+        val run = bound(thread, turn) ?: return false
         return lock.withLock {
             val parent = calls[itemId]
             val candidates = listOfNotNull(parent) + if (parent?.stage == Stage.Allowed) calls.values.filter { it.parent == itemId } else emptyList()
             active === run && candidates.any { it.stage == Stage.Allowed && matches(it) && it.approvals.add(approval) }
+        }
+    }
+
+    private suspend fun bound(thread: String, turn: String): CodexRun? {
+        val run = lock.withLock { active?.takeIf { !closed } } ?: return null
+        return try {
+            run.takeIf { it.thread() == thread && it.turn() == turn }
+        } catch (e: CancellationException) {
+            if (!currentCoroutineContext().isActive) throw e
+            null
         }
     }
 
