@@ -252,8 +252,8 @@ val HttpGatewayTest by testSuite(testConfig = TestConfig.testScope(false)) {
             val opened = transport.stream.value!!
             stream.cancelAndJoin()
             within { detached.await() }
-            val missed = List(3) { created(transport) }
-            buffered(transport, 4)
+            // One at a time: changes that arrive while the view reads coalesce into one event.
+            val missed = List(3) { index -> created(transport).also { buffered(transport, index + 2L) } }
             stream = stream(transport)
             within { transport.stream.first { it != opened } }
             val reopened = transport.stream.value!!
