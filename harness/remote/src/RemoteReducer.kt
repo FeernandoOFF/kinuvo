@@ -40,6 +40,9 @@ internal class RemoteReducer(private val cursor: RemoteCursor) {
     /** The submission's send was cancelled before the source had it. */
     fun abandoned(submission: String): RemoteTransition = ended(submission, RunEndOutcome.Cancelled)
 
+    /** The source never got the submission; its turn was already reported as failed, so only the log needs the end. */
+    fun undelivered(submission: String): RemoteTransition = ended(submission, RunEndOutcome.Failed("The message did not reach the other Server")).copy(events = emptyList())
+
     private fun ended(submission: String, outcome: RunEndOutcome): RemoteTransition {
         val prior = cursor.submissions[submission] ?: return RemoteTransition(cursor)
         if (cursor.lost || prior.terminal) return RemoteTransition(cursor)
