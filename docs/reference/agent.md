@@ -8,7 +8,7 @@ Each Agent has `agents/<id>/agent.yaml` under the Server home. These are the fil
 | Field | Type | Default | Example / meaning |
 | --- | --- | --- | --- |
 | `provider` | string | `codex` | `openai`, `apple` or `local` when offered by the Server, or `custom/<key>` for a configured endpoint |
-| `model` | string | `gpt-5.6-sol` | A model ID from the selected provider |
+| `model` | string | `gpt-6.1-sol` | A model ID from the selected provider |
 | `reasoning` | string | `medium` | A supported effort from the model picker |
 | `reasoningSummary` | string | `auto` | `auto`, `concise`, `detailed` or `none` |
 | `tier` | string or null | `null` | `NoTools`, `Micro`, `Small`, `Mid` or `Frontier`; overrides the model's tier. Unset follows the provider or an inference |
@@ -61,7 +61,7 @@ Saving other Agent settings preserves its saved rules. Copying an Agent starts w
 
 ```yaml
 provider: codex
-model: gpt-5.6-sol
+model: gpt-6.1-sol
 reasoning: medium
 approvals: default
 exec: container

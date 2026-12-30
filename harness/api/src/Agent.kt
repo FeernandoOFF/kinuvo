@@ -19,7 +19,7 @@ object ExecModes {
 @Serializable
 data class AgentConfig(
     val provider: String = "codex",
-    val model: String = "gpt-5.6-sol",
+    val model: String = "gpt-6.1-sol",
     val reasoning: String = "medium",
     /** auto | concise | detailed | none */
     val reasoningSummary: String = "auto",
