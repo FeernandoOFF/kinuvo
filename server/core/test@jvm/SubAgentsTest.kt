@@ -761,16 +761,22 @@ val SubAgentsTest by testSuite(testConfig = TestConfig.testScope(false)) {
         test("wait retires a queued wake retry") {
             with(it) {
                 lateinit var agent: Agent
-                lateinit var parentState: ExecutionState
-                val rejected = AtomicInteger()
-                val external = FakeHarness()
+                val rejecting = CompletableDeferred<Unit>()
+                val reject = CompletableDeferred<Unit>()
+                val releaseBlocker = CompletableDeferred<Unit>()
+                val external = FakeHarness { text ->
+                    if (text == "blocker work") releaseBlocker.await()
+                    reply("Done")
+                }
                 val rejectsFirstWake = object : ExecutionFactory by external {
                     override suspend fun open(config: HarnessConnection, registration: AgentRegistration, binding: SessionBinding): ExecutionSession {
-                        parentState = binding.state
                         val delegate = external.open(config, registration, binding)
                         return object : ExecutionSession by delegate {
                             override suspend fun submit(input: ExecutionInput, steering: SteeringSource): ExecutionAcceptance {
-                                if (rejected.compareAndSet(0, 1)) throw ExecutionRejected("Retry this wake")
+                                if (input.text != "blocker work" && rejecting.complete(Unit)) {
+                                    reject.await()
+                                    throw ExecutionRejected("Retry this wake")
+                                }
                                 return delegate.submit(input, steering)
                             }
                         }
@@ -782,13 +788,27 @@ val SubAgentsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 }).use { server ->
                     val parent = server.startSession(AgentId("external"))
                     val children = server.harness.subAgents!!
-                    val child = value { children.spawn(parent.agentId, parent.id, ToolCallId("child"), agent.id, "work") }
-                    untilReady { rejected.get() == 1 && parentState.snapshot().phase == ExecutionPhase.Idle }
-                    val waited = value { children.wait(parent.agentId, parent.id, listOf(child.sessionId), 1) }.single()
-                    assertEquals(SubAgentStatus.Completed, waited.status)
-                    val newer = value { children.spawn(parent.agentId, parent.id, ToolCallId("newer"), agent.id, "new work") }
-                    untilReady { external.sessions.single().prompts.any { newer.sessionId.value in it.text } }
-                    assertTrue(external.sessions.single().prompts.none { child.sessionId.value in it.text })
+                    suspend fun spawn(name: String, target: AgentId = agent.id) =
+                        value { children.spawn(parent.agentId, parent.id, ToolCallId(name), target, "$name work") }.sessionId
+                    fun prompted(child: SessionId) = external.sessions.any { session -> session.prompts.any { child.value in it.text } }
+
+                    val blocker = spawn("blocker", parent.agentId)
+                    val child = spawn("child")
+                    withTimeout(5_000) { rejecting.await() }
+                    // The blocker keeps the wait open, which holds the retry back.
+                    val waiting = async(start = CoroutineStart.UNDISPATCHED) {
+                        value { children.wait(parent.agentId, parent.id, listOf(child, blocker), 45) }
+                    }
+                    reject.complete(Unit)
+                    // Wakes run one at a time, so once this one arrives the rejected one is queued again.
+                    val newer = spawn("newer")
+                    untilReady { prompted(newer) }
+                    assertFalse(prompted(child))
+                    releaseBlocker.complete(Unit)
+                    assertEquals(SubAgentStatus.Completed, withTimeout(5_000) { waiting.await() }.single { it.sessionId == child }.status)
+                    val last = spawn("last")
+                    untilReady { prompted(last) }
+                    assertFalse(prompted(child))
                 }
             }
         }
