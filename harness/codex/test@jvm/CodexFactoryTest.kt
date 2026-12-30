@@ -110,7 +110,7 @@ val CodexFactoryTest by testSuite(testConfig = TestConfig.testScope(false)) {
     }
 
     test("an unsupported version is incompatible and starts no server") {
-        for (version in listOf("codex-cli 0.179.0", "codex-cli 1.178.0", "garbage")) {
+        for (version in listOf("codex-cli 0.177.0", "codex-cli 0.181.0", "codex-cli 1.178.0", "garbage")) {
             val rig = ProbeRig(version = version)
             probing(rig) { probe ->
                 assertEquals("incompatible", probe.readiness.reasonCode)
@@ -133,7 +133,7 @@ val CodexFactoryTest by testSuite(testConfig = TestConfig.testScope(false)) {
     test("a missing executable, a failing version, a server of another version and a hung CLI are not ready") {
         probing(ProbeRig(missing = true)) { assertEquals("not_found", it.readiness.reasonCode) }
         probing(ProbeRig(versionExit = 2)) { assertEquals("unavailable", it.readiness.reasonCode) }
-        probing(ProbeRig(env = mapOf("FAKE_VERSION" to "0.179.1"))) { assertEquals("incompatible", it.readiness.reasonCode) }
+        probing(ProbeRig(env = mapOf("FAKE_VERSION" to "0.181.1"))) { assertEquals("incompatible", it.readiness.reasonCode) }
         probing(ProbeRig(env = mapOf("FAKE_DIE_EARLY" to "1"))) { assertEquals("unavailable", it.readiness.reasonCode) }
         probing(ProbeRig(hang = true, probeTimeoutMillis = 500)) { assertEquals("unavailable", it.readiness.reasonCode) }
     }

@@ -113,7 +113,13 @@ val ClaudeCodeFactoryTest by testSuite(testConfig = TestConfig.testScope(false))
     }
 
     test("an unsupported version is incompatible") {
-        assertEquals("incompatible", ProbeRig(version = "9.9.9 (Claude Code)").factory.probe(connection()).readiness.reasonCode)
+        for (version in listOf("9.9.9", "2.1.340", "2.2.0", "2.1.x"))
+            assertEquals("incompatible", ProbeRig(version = "$version (Claude Code)").factory.probe(connection()).readiness.reasonCode)
+    }
+
+    test("a later patch of the supported line is ready") {
+        val probe = ProbeRig(version = "2.1.357 (Claude Code)").factory.probe(connection())
+        assertEquals("2.1.357" to null, probe.version to probe.readiness.reasonCode)
     }
 
     test("a CLI whose hooks or settings differ from the profile is incompatible") {

@@ -614,8 +614,8 @@ val CodexSessionTest by testSuite(testConfig = TestConfig.testScope(false)) {
     }
 
     test("a process that dies before the thread is open, an unsupported version and a missing sign-in refuse the turn without a thread") {
-        for ((variable, expected) in listOf("FAKE_DIE_EARLY" to "stopped answering", "FAKE_VERSION" to "not a supported version", "FAKE_SIGNED_OUT" to "not signed in")) {
-            withSession(SessionRig(env = mapOf(variable to "0.179.0"))) { rig, session ->
+        for ((variable, expected) in listOf("FAKE_DIE_EARLY" to "stopped answering", "FAKE_VERSION" to "is not supported", "FAKE_SIGNED_OUT" to "not signed in")) {
+            withSession(SessionRig(env = mapOf(variable to "0.181.0"))) { rig, session ->
                 val refused = assertFailsWith<ExecutionRejected> { rig.send(session, "hello", "r1") }
                 assertTrue(expected in refused.message.orEmpty(), refused.message)
                 rig.ended()

@@ -86,7 +86,7 @@ class ClaudeCodeExecutionFactory(
         val reported = command(listOf(launch.executable, "--version"), cwd)
         if (reported.exit != 0) return unready("Claude Code did not report its version", "unavailable")
         val version = reported.output.trim().substringBefore(' ').takeIf { it.isNotEmpty() }
-        if (version == null || !isSupportedClaudeCodeVersion(version)) return unready("Claude Code ${version?.take(40) ?: "(unknown version)"} is not a supported version", "incompatible", version)
+        if (version == null || !isSupportedClaudeCodeVersion(version)) return unready("Claude Code ${version?.take(40) ?: "(unknown version)"} is not supported. Use $SUPPORTED_CLAUDE_CODE", "incompatible", version)
         val scope = CoroutineScope(SupervisorJob() + io)
         var process: ClaudeCodeProcess? = null
         try {

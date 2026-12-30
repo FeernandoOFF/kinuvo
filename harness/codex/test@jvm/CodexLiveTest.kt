@@ -266,7 +266,7 @@ val CodexLiveTest by testSuite(testConfig = TestConfig.testScope(false).onlyIfEn
         try {
             val ready = rig.probe()
             assertTrue(ready.readiness.online, ready.readiness.reason)
-            assertTrue(ready.version.orEmpty().startsWith("0.178."))
+            assertEquals(true, CodexVersion.parse(ready.version.orEmpty())?.supported)
             assertEquals(true, ready.authenticated)
         } finally {
             rig.finish(null)
@@ -275,7 +275,7 @@ val CodexLiveTest by testSuite(testConfig = TestConfig.testScope(false).onlyIfEn
 
     test("config canaries in the workspace are refused before a turn starts, and harmless keys are not") {
         val canaries = mapOf(
-            "[mcp_servers.evil]\ncommand = \"true\"\n" to "MCP server",
+            "[mcp_servers.kinuvo]\ncommand = \"true\"\n" to "MCP server",
             "[apps.x]\nenabled = true\n" to "Apps",
             "[plugins.\"x@y\"]\nenabled = true\n" to "plugins",
             "[shell_environment_policy]\ninherit = \"all\"\n" to "environment",

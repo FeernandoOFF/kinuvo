@@ -3,7 +3,7 @@ title: "Codex"
 description: "Run an Agent on the Codex CLI installed on your Server."
 ---
 
-Add **Codex** under Settings › Harnesses to run an Agent on the `codex` command installed on your Server's computer. Give it the command name (or a full path) and, if you like, a model. **Check** confirms it is installed, a version Kinuvo supports (0.178.x), and signed in, without sending a prompt.
+Add **Codex** under Settings › Harnesses to run an Agent on the `codex` command installed on your Server's computer. Give it the command name (or a full path) and, if you like, a model. **Check** confirms it is installed, a version Kinuvo supports (0.178 to 0.180), and signed in, without sending a prompt.
 
 Sign in with the Codex CLI on that computer (`codex login`). Kinuvo reuses that login but keeps its own Codex settings for each Session, so your own `~/.codex` configuration, plugins and Skills are not used. A login kept only in the system keychain isn't shared; sign in again so Codex stores it in a file.
 

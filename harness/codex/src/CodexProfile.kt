@@ -22,14 +22,14 @@ internal data class CodexMcpConfig(val url: String, val tools: Set<String>)
 private val ShellEnvironmentPolicy = JsonObject(mapOf("exclude" to JsonArray(listOf(JsonPrimitive(MCP_CAPABILITY_VAR)))))
 
 /**
- * Every feature the adapter turns off, by the names `codex-cli` 0.178 accepts: images, plan and user-input tools, sub-agents, PTY and unified
+ * Every feature the adapter turns off, by the names `codex-cli` 0.178 to 0.180 accept: images, plan and user-input tools, sub-agents, PTY and unified
  * exec, Apps and connectors, plugins, browser and computer use, JS and Code Mode, goals and the tool-discovery routes.
  */
 internal val DisabledFeatures = listOf(
     "view_image", "image_generation", "imagegenext",
     "request_permissions", "request_permissions_tool",
     "multi_agent", "multi_agent_v2", "collab", "enable_fanout", "agent_message_board", "agent_message_board_mcp",
-    "unified_exec", "unified_exec_tty", "experimental_use_unified_exec_tool", "unified_exec_zsh_fork", "shell_zsh_fork",
+    "incremental_exec_tools", "unified_exec", "unified_exec_tty", "experimental_use_unified_exec_tool", "unified_exec_zsh_fork", "shell_zsh_fork",
     "apps", "connectors", "enable_mcp_apps", "apps_early_resource_discovery",
     "plugins", "plugin_hooks", "remote_plugin", "plugin_sharing",
     "browser_use", "browser_use_external", "computer_use", "in_app_browser",
