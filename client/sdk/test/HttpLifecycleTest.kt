@@ -37,6 +37,7 @@ import kinuvo.protocol.runtime.StreamEvents
 import kinuvo.protocol.runtime.BrowserAuth
 import kinuvo.protocol.session.SessionListParams
 import kinuvo.protocol.session.SessionOperations
+import kinuvo.protocol.agent.AgentOperations
 import kinuvo.protocol.session.SessionPage
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
@@ -467,6 +468,47 @@ val HttpLifecycleTest by testSuite(testConfig = TestConfig.testScope(true)) {
                 body.writeStringUtf8("event: kinuvo:stream\ndata: {\"stream\":\"s\",\"epoch\":\"e\",\"resumed\":false}\n\n")
                 runCurrent()
                 assertEquals(StreamReset.Background, client.streamOpenings?.value?.reason)
+            } finally { client.close(); transport.dispose(); http.close(); runCurrent() }
+        }
+    }
+
+    test("a request made while the stream reopens for new subscriptions waits for it") {
+        with(testScope) {
+            val bodies = Channel<ByteChannel>(Channel.UNLIMITED)
+            val http = HttpClient(MockEngine) {
+                engine {
+                    dispatcher = StandardTestDispatcher(testScheduler)
+                    addHandler { request ->
+                        when (request.url.encodedPath) {
+                            "/auth/device" -> respond(ProtocolJson.encodeToString(BootstrapResult.serializer(),
+                                BootstrapResult("fresh", ConnectionDescription(operations = emptyList(), events = emptyList(), granted = emptySet(),
+                                    serverName = "Fixture", capabilities = ServerCapabilities("fixture")))))
+                            "/events" -> {
+                                val body = ByteChannel(autoFlush = true)
+                                bodies.send(body)
+                                respond(body, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "text/event-stream"))
+                            }
+                            "/operations/agents.list" -> respond("[]")
+                            else -> respond("{}")
+                        }
+                    }
+                }
+            }
+            val transport = HttpTransport("https://example.test", "initial", http)
+            val client = KinuvoClient("https://example.test", "Device", token = "initial", transport = transport, dispatcher = StandardTestDispatcher(testScheduler))
+            suspend fun open(resumed: Boolean) = bodies.receive()
+                .writeStringUtf8("event: kinuvo:stream\ndata: {\"stream\":\"s\",\"epoch\":\"e\",\"resumed\":$resumed}\n\n")
+            try {
+                val connecting = async { client.connect() }
+                open(resumed = false)
+                connecting.await()
+                transport.eventFamilies(setOf("devices.changed")); runCurrent()
+                assertNull(transport.connectedStream.value)
+                val request = async { client.call(AgentOperations.List, Unit) }
+                runCurrent()
+                assertFalse(request.isCompleted)
+                open(resumed = true); runCurrent()
+                assertEquals(emptyList(), request.await())
             } finally { client.close(); transport.dispose(); http.close(); runCurrent() }
         }
     }
