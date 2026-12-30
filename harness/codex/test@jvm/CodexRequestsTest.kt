@@ -22,6 +22,7 @@ import kinuvo.protocol.session.SessionEntry
 import kinuvo.protocol.session.SessionId
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
@@ -219,6 +220,22 @@ val CodexRequestsTest by testSuite(testConfig = TestConfig.testScope(true)) {
             assertTrue(rig.pending().isEmpty())
             assertFalse(rig.requests.hook(hook("t2", "Bash", bash("ls"))).allowed)
         }
+    } }
+
+    test("an Approval nobody answers is refused with a notice before the hook's own timeout") { virtual {
+        val rig = RequestsRig(this)
+        rig.begin()
+        val reply = async { rig.requests.hook(hook("t1", "Bash", bash("ls"))) }
+        advanceTimeBy(APPROVAL_WAIT_MILLIS - 1)
+        runCurrent()
+        assertEquals(1, rig.pending().size)
+        advanceTimeBy(1)
+        runCurrent()
+        assertTrue(APPROVAL_WAIT_MILLIS < HOOK_TIMEOUT_SECONDS * 1000)
+        val result = reply.await()
+        assertTrue(!result.allowed && "no answer" in result.body, result.body)
+        assertTrue(rig.pending().isEmpty())
+        assertTrue("no answer" in rig.notices.single().third)
     } }
 
     test("a hook that is cancelled, as when the helper times out, settles its ask and its call") { virtual {

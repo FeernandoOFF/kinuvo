@@ -24,6 +24,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -235,7 +236,11 @@ internal class CodexRequests(
             ?: return refuse(run, record.id, prefix + DENIED, record)
         return when (decided) {
             HarnessVerdict.Allow -> allow(run, record)
-            HarnessVerdict.Ask -> if (ask(run, record, call)) allow(run, record) else refuse(run, record.id, prefix + "Not approved", record)
+            HarnessVerdict.Ask -> when (withTimeoutOrNull(APPROVAL_WAIT_MILLIS) { ask(run, record, call) }) {
+                true -> allow(run, record)
+                false -> refuse(run, record.id, prefix + "Not approved", record)
+                null -> refuse(run, record.id, prefix + "The Approval had no answer for 10 minutes, so it did not run", record)
+            }
             is HarnessVerdict.Deny -> refuse(run, record.id, prefix + decided.reason, record)
         }
     }
