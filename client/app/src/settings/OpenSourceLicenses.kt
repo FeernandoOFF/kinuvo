@@ -85,6 +85,7 @@ val openSourceLicenses = listOf(
     OpenSourceLicense("creack/pty", "https://github.com/creack/pty", "MIT", "Keith Rarick"),
     OpenSourceLicense("fxamacker/cbor", "https://github.com/fxamacker/cbor", "MIT", "Faye Amacker"),
     OpenSourceLicense("float16", "https://github.com/x448/float16", "MIT", "Montgomery Edwards⁴⁴⁸ and Faye Amacker"),
+    OpenSourceLicense("Lobe Icons", "https://github.com/lobehub/lobe-icons", "MIT", "LobeHub"),
     OpenSourceLicense("bart", "https://github.com/gaissmai/bart", "MIT", "Karl Gaissmaier"),
     OpenSourceLicense("go-ps", "https://github.com/mitchellh/go-ps", "MIT", "Mitchell Hashimoto"),
     OpenSourceLicense("groupcache and btree", "https://github.com/golang/groupcache", "Apache-2.0", "Google Inc."),

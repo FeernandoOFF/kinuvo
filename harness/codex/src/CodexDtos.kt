@@ -1,5 +1,6 @@
 package kinuvo.harness.codex
 
+import kinuvo.protocol.execution.HarnessModel
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -39,6 +40,17 @@ data class AccountKind(val type: String)
 
 @Serializable
 internal data class AccountReadParams(val refreshToken: Boolean)
+
+@Serializable
+internal data class ModelListParams(val cursor: String? = null)
+
+@Serializable
+internal data class ModelListResponse(val data: List<CodexModel>, val nextCursor: String? = null)
+
+@Serializable
+internal data class CodexModel(val model: String, val displayName: String? = null, val description: String? = null, val hidden: Boolean = false, val isDefault: Boolean = false)
+
+internal fun List<CodexModel>.offered() = filter { !it.hidden }.map { HarnessModel(it.model, it.displayName ?: it.model, it.description, it.isDefault) }
 
 @Serializable
 internal data class ConfigReadParams(val includeLayers: Boolean, val cwd: String? = null)

@@ -16,6 +16,7 @@ import kinuvo.protocol.execution.ExecutionProbe
 import kinuvo.protocol.execution.ExecutionReadiness
 import kinuvo.protocol.execution.HarnessConfigOption
 import kinuvo.protocol.execution.HarnessConnection
+import kinuvo.protocol.execution.HarnessModel
 import kinuvo.protocol.session.SessionId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -126,7 +127,7 @@ class CodexExecutionFactory(
             if (connection.readAccount().needsSignIn) return needsSignIn(version)
             val managed = managedStartupHooks(connection.readConfig(directory.path), connection.readConfigRequirements())
             val readiness = if (managed) ExecutionReadiness(true, true, MANAGED_HOOKS_WARNING, "managed_startup_hooks") else ExecutionReadiness(true, true)
-            return ExecutionProbe(readiness, "Codex", version.toString(), true)
+            return ExecutionProbe(readiness, "Codex", version.toString(), true, models = models(connection))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -159,6 +160,17 @@ class CodexExecutionFactory(
         } finally {
             killTree(process)
         }
+    }
+
+    /** Only a convenience for picking one, so a CLI that can't list its models is still ready. */
+    private suspend fun models(connection: CodexConnection): List<HarnessModel> = try {
+        connection.listModels(MODELS_TIMEOUT_MILLIS).offered()
+    } catch (e: CodexTimeoutException) {
+        emptyList()
+    } catch (e: CodexRpcError) {
+        emptyList()
+    } catch (e: CodexProtocolException) {
+        emptyList()
     }
 
     private fun unready(reason: String, code: String, version: String? = null) = ExecutionProbe(ExecutionReadiness(true, false, reason, code), version = version, authenticated = null)
@@ -211,6 +223,8 @@ private fun helperRuns(command: List<String>): Boolean {
         process.destroyForcibly()
     }
 }
+
+private const val MODELS_TIMEOUT_MILLIS = 5_000L
 
 /** The probe never answers an approval: any Codex sends is an error reply. */
 private object ProbeHandler : CodexRequestHandler {

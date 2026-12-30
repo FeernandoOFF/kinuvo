@@ -52,8 +52,8 @@ private class HarnessScreenshotTestFixture {
         AgentRegistration(AgentId("builder"), "Builder", "claude", cwd = "/Users/fer/dev/kinuvo"), AgentRegistration(AgentId("reviewer"), "Reviewer", "codex", cwd = "/Users/fer/dev/kinuvo")))
     val harnesses = HarnessesState(catalog)
 
-    fun settings(route: Route.Settings, acp: AcpForm? = null) =
-        SettingsUi(SettingsState(route, harnesses = harnesses, acp = acp), agents, capabilities = capabilities, serverName = server)
+    fun settings(route: Route.Settings, acp: AcpForm? = null, native: NativeForm? = null) =
+        SettingsUi(SettingsState(route, harnesses = harnesses, acp = acp, native = native), agents, capabilities = capabilities, serverName = server)
 
     fun details(agent: AgentInfo) = AgentDetails(agent, AgentSettings("", "", "", "external"), "", "", managed = true, cwd = "/Users/fer/dev/kinuvo")
 
@@ -77,6 +77,18 @@ val HarnessScreenshotGallery by testSuite(testConfig = TestConfig.testScope(fals
         test("render settings") {
             with(it) {
                 render("harness-settings-list-desktop", 1200, 760) { theme { SettingsContent(settings(Route.Settings(AgentId("main"), SettingsSection.Harnesses)), SettingsActions()) } }
+                render("harness-settings-list-phone", 390, 900) { theme(touch = true) { SettingsContent(settings(Route.Settings(AgentId("main"), SettingsSection.Harnesses)), SettingsActions(), sidebar = false) } }
+                val claudeForm = NativeForm.new(ExecutionKind.ClaudeCode, catalog.connections)
+                val claudeReady = claudeForm.copy(probed = claudeForm.target, probe = ExecutionProbe(ExecutionReadiness(true, true), "Claude Code", "2.1.357", true, models = listOf(
+                    HarnessModel("opus", "Opus 5.6", "For complex work and everyday tasks", default = true), HarnessModel("sonnet", "Sonnet 5.6", "Most efficient for simpler tasks"),
+                    HarnessModel("haiku", "Haiku 5.5", "Fastest for quick answers"), HarnessModel("claude-opus-5-5", "Opus 5.5", "For complex work", older = true), HarnessModel("claude-sonnet-5-5", "Sonnet 5.5", older = true))))
+                val codexForm = NativeForm.new(ExecutionKind.Codex, catalog.connections)
+                val lost = codexForm.copy(probed = codexForm.target, probe = ExecutionProbe(ExecutionReadiness(true, false, "Codex could not be started", "not_found")))
+                for ((name, form) in listOf("checking" to claudeForm.copy(checking = true), "ready" to claudeReady, "picked" to claudeReady.copy(model = "sonnet"), "lost" to lost))
+                    render("harness-settings-native-$name-phone", 390, 980) {
+                        theme(touch = true) { SettingsContent(settings(Route.Settings(AgentId("main"), SettingsSection.Harnesses, if (form.kind == ExecutionKind.Codex) CodexItem else ClaudeCodeItem, editing = true), native = form), SettingsActions(), sidebar = false) }
+                    }
+                render("harness-settings-native-ready-desktop", 1200, 900) { theme { SettingsContent(settings(Route.Settings(AgentId("main"), SettingsSection.Harnesses, ClaudeCodeItem, editing = true), native = claudeReady), SettingsActions()) } }
                 render("harness-settings-detail-phone", 390, 844) {
                     theme { SettingsContent(settings(Route.Settings(AgentId("main"), SettingsSection.Harnesses, "codex")), SettingsActions(), sidebar = false) }
                 }
@@ -110,7 +122,7 @@ val HarnessScreenshotGallery by testSuite(testConfig = TestConfig.testScope(fals
         test("render new agent") {
             with(it) {
                 val start = OnboardingState(step = HarnessStep, steps = agentSteps(HarnessChoice.Kinuvo), agentName = "Wren", avatar = 3, connections = catalog.connections, server = server)
-                val choose: @Composable (OnboardingState, Boolean) -> Unit = { s, acp -> HarnessChoices(s, acp, acp, agents, {}) {} }
+                val choose: @Composable (OnboardingState, Boolean) -> Unit = { s, acp -> HarnessChoices(s, acp, acp, agents, {}, acp, acp) {} }
                 render("harness-new-agent-where-390", 390, 900) { theme { OnboardingContent(start, onClose = {}, harness = { choose(start, true) }) } }
                 val loading = start.copy(connections = null)
                 render("harness-new-agent-where-loading-390", 390, 844) { theme { OnboardingContent(loading, onClose = {}, harness = { choose(loading, true) }) } }

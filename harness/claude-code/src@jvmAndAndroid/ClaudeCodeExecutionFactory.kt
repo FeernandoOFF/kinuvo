@@ -14,6 +14,7 @@ import kinuvo.protocol.execution.ExecutionProbe
 import kinuvo.protocol.execution.ExecutionReadiness
 import kinuvo.protocol.execution.HarnessConfigOption
 import kinuvo.protocol.execution.HarnessConnection
+import kinuvo.protocol.execution.HarnessModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -89,10 +90,11 @@ class ClaudeCodeExecutionFactory(
         if (version == null || !isSupportedClaudeCodeVersion(version)) return unready("Claude Code ${version?.take(40) ?: "(unknown version)"} is not supported. Use $SUPPORTED_CLAUDE_CODE", "incompatible", version)
         val scope = CoroutineScope(SupervisorJob() + io)
         var process: ClaudeCodeProcess? = null
+        val models: List<HarnessModel>
         try {
             process = ClaudeCodeProcess.start(launch.argv(), scope, io, cwd, ClaudeCodeEnvironment, launcher)
             val connection = ClaudeCodeConnection(process, ProbeHandler, scope)
-            connection.initialize(PolicyHooks)
+            models = connection.initialize(PolicyHooks).offeredModels()
             connection.verifyHooks()
             connection.verifySettings()
         } catch (e: CancellationException) {
@@ -110,7 +112,7 @@ class ClaudeCodeExecutionFactory(
             }
         }
         val signedIn = signedIn(launch.executable, cwd) ?: return unready("Claude Code did not report its sign-in", "unavailable", version)
-        return if (signedIn) ExecutionProbe(ExecutionReadiness(true, true), "Claude Code", version, true)
+        return if (signedIn) ExecutionProbe(ExecutionReadiness(true, true), "Claude Code", version, true, models = models)
         else ExecutionProbe(ExecutionReadiness(true, false, "Sign in with Claude Code", "needs_sign_in"), "Claude Code", version, false)
     }
 

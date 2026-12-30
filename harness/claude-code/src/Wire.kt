@@ -1,5 +1,6 @@
 package kinuvo.harness.claudecode
 
+import kinuvo.protocol.execution.HarnessModel
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
@@ -109,7 +110,25 @@ data class InitializeResponse(
     @SerialName("session_state") val sessionState: String? = null,
     @SerialName("work_in_flight") val workInFlight: WorkInFlight? = null,
     val capabilities: List<String> = emptyList(),
+    val models: List<JsonElement> = emptyList(),
 )
+
+/** A model the CLI offers. The entry whose [value] is [DEFAULT] stands for the CLI's own choice, named by its [resolvedModel]. */
+@Serializable
+data class ClaudeCodeModel(val value: String, val displayName: String? = null, val description: String? = null, val resolvedModel: String? = null, val overflow: Boolean = false) {
+    companion object { const val DEFAULT = "default" }
+}
+
+/** The models to choose from; an entry of another shape is left out rather than failing the handshake. */
+internal fun InitializeResponse.offeredModels(): List<HarnessModel> {
+    val listed = models.mapNotNull {
+        try { ClaudeCodeJson.decodeFromJsonElement(ClaudeCodeModel.serializer(), it) } catch (e: SerializationException) { null }
+    }
+    val default = listed.firstOrNull { it.value == ClaudeCodeModel.DEFAULT }?.resolvedModel
+    val named = listed.filter { it.value != ClaudeCodeModel.DEFAULT }
+    val chosen = named.firstOrNull { default != null && it.resolvedModel == default }
+    return named.map { HarnessModel(it.value, it.displayName ?: it.value, it.description, it === chosen, it.overflow) }
+}
 
 @Serializable
 data class WorkInFlight(

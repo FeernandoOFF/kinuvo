@@ -336,6 +336,8 @@ private fun session(input: java.io.BufferedReader) {
                 answer(frame, """{"userAgent":"fake/$version (test)","codexHome":"${System.getenv("CODEX_HOME")}"}""")
             }
             "account/read" -> answer(frame, if (signedIn) """{"requiresOpenaiAuth":true,"account":{"type":"chatgpt"}}""" else """{"requiresOpenaiAuth":true,"account":null}""")
+            "model/list" -> if (System.getenv("FAKE_NO_MODELS") == null) answer(frame, """{"data":[{"model":"gpt-a","displayName":"GPT-A","description":"Best","isDefault":true},{"model":"gpt-b"},{"model":"gpt-c","hidden":true}]}""")
+                else emit("""{"id":${frame["id"]},"error":{"code":-32601,"message":"Unknown method"}}""")
             "thread/start" -> {
                 webJournal("${(((frame["params"] as JsonObject)["config"] as? JsonObject)?.get("web_search"))?.jsonPrimitive?.content}")
                 thread = "thread-${journalLines().count { it == "start" } + 1}"
