@@ -38,9 +38,13 @@ import java.util.TimeZone
 
 private val log by lazy { KotlinLogging.logger("kinuvo.cli") }
 
+private const val ADDRESS_ORDER = "java.net.preferIPv6Addresses"
+
 /** `kinuvo [serve] [--host 0.0.0.0] [--port 8787]`, `kinuvo login`, or a management command (see `--help`). */
 fun main(args: Array<String>): Unit = runBlocking {
     System.setProperty("kotlin-logging.logStartupMessage", "false")
+    // Java tries IPv4 first and only one address, so a network with working IPv6 alone reaches nothing.
+    if (System.getProperty(ADDRESS_ORDER) == null) System.setProperty(ADDRESS_ORDER, "system")
     Kinuvo(LocalAccess, listOf(Serve(), Login(), ServiceCommands(), TailcatReset()), default = { serve("127.0.0.1", JvmServerHost.DEFAULT_PORT) }).main(args)
 }
 

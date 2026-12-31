@@ -10,11 +10,13 @@ fun runError(message: String): RunError {
     val text = message.trim()
     val host = Url.find(text)?.groupValues?.get(1)
     val provider = Client.find(text)?.groupValues?.get(1)
-    val target = host ?: provider ?: "the model provider"
+    val target = when (provider) { null -> host ?: "the model provider"; "codex" -> "ChatGPT"; "openai" -> "OpenAI"; else -> host ?: provider }
     val lower = text.lowercase()
     val (title, hint) = when {
         listOf("appears to be offline", "no network route", "-1009", "network is unreachable", "unknownhost", "unable to resolve host", "nodename nor servname").any { it in lower } ->
             "Couldn't reach $target" to "This device seems to be offline. Check the connection, then send again."
+        listOf("connect timeout", "connect timed out", "unresolvedaddress").any { it in lower } ->
+            "Couldn't reach $target" to "Check the Server's internet connection, then send again."
         listOf("timed out", "timeout", "-1001").any { it in lower } ->
             "$target took too long to answer" to "Send again in a moment."
         listOf("connection refused", "-1004", "could not connect", "connectexception").any { it in lower } ->

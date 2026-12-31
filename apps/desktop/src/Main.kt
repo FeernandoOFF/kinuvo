@@ -133,8 +133,12 @@ private class CuaComputerDriver(private val desktop: DesktopComputer) : Computer
     override suspend fun perform(request: ComputerRequest) = desktop.perform(request)
 }
 
+private const val ADDRESS_ORDER = "java.net.preferIPv6Addresses"
+
 fun main(args: Array<String>) {
     System.setProperty("kotlin-logging.logStartupMessage", "false")
+    // Java tries IPv4 first and only one address, so a network with working IPv6 alone reaches nothing.
+    if (System.getProperty(ADDRESS_ORDER) == null) System.setProperty(ADDRESS_ORDER, "system")
     when (args.firstOrNull()) {
         "--serve" -> exitProcess(serveFromLogin())
         "--service" -> exitProcess(runServiceCommand(args.getOrNull(1)))

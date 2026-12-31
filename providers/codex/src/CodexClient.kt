@@ -95,7 +95,7 @@ internal fun codexHttpClient(
         }
         install(SSE)
         install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true }) }
-        install(HttpTimeout) { requestTimeoutMillis = 15 * 60_000L; socketTimeoutMillis = 5 * 60_000L }
+        install(HttpTimeout) { connectTimeoutMillis = 10_000L; requestTimeoutMillis = 15 * 60_000L; socketTimeoutMillis = 5 * 60_000L }
         // A plugin, not HttpSend.intercept: Koog re-creates the client via config(), which drops interceptors.
         install(createClientPlugin("CodexAuth") {
             on(Send) { request ->

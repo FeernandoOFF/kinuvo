@@ -12,8 +12,14 @@ val RunErrorsTest by testSuite(testConfig = TestConfig.testScope(false)) {
     test("offline names the host") {
                 val e = runError("""Error from client: codex
         Message: Exception in http request: Error Domain=NSURLErrorDomain Code=-1009 "The Internet connection appears to be offline." NSErrorFailingURLKey=https://api.openai.com/v1/responses""")
-                assertEquals("Couldn't reach api.openai.com", e.title)
+                assertEquals("Couldn't reach ChatGPT", e.title)
                 assertEquals(true, e.details?.contains("-1009"))
+    }
+
+    test("a connection that never opened says so, not that the provider was slow") {
+        val e = runError("Error from client: codex\nConnectTimeoutException: Connect timeout has expired [url=https://chatgpt.com/x]")
+        assertEquals("Couldn't reach ChatGPT", e.title)
+        assertEquals("Check the Server's internet connection, then send again.", e.hint)
     }
 
     test("rate limit") {
