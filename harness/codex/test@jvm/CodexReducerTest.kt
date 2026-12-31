@@ -96,7 +96,7 @@ val CodexReducerTest by testSuite(testConfig = TestConfig.testScope(true)) {
             completed(command.copy(status = "completed", exitCode = 0)),
             turnEnd("completed"),
         )
-        assertEquals(AgentEvent.ToolCallStart(ToolCallId("c1"), COMMAND_TOOL, """{"command":"ls","cwd":"/work"}"""), rig.outputs.first())
+        assertEquals(AgentEvent.ToolCallStart(ToolCallId("c1"), COMMAND_TOOL, """{"command":"ls","cwd":"/work"}""", nativeIdentity(COMMAND_TOOL)), rig.outputs.first())
         assertEquals(AgentEvent.ToolCallResult(ToolCallId("c1"), "a\n", false), rig.outputs[1])
         assertEquals(listOf("tool_call", "tool_result"), rig.commits.map { if (it is SessionEntry.ToolCall) "tool_call" else "tool_result" })
         assertEquals(0, rig.commits.filterIsInstance<SessionEntry.ToolResult>().single().exitCode)
@@ -116,7 +116,7 @@ val CodexReducerTest by testSuite(testConfig = TestConfig.testScope(true)) {
         val change = CodexFileChange("a.txt", "+x", buildJsonObject { put("type", "add") })
         val patch = CodexItem("fileChange", "f1", status = "inProgress", changes = listOf(change))
         val rig = Reduction().begin().feed(started(patch), completed(patch.copy(status = "completed")), turnEnd("completed"))
-        assertEquals(AgentEvent.ToolCallStart(ToolCallId("f1"), PATCH_TOOL, """{"changes":[{"path":"a.txt","kind":"add"}]}"""), rig.outputs.first())
+        assertEquals(AgentEvent.ToolCallStart(ToolCallId("f1"), PATCH_TOOL, """{"changes":[{"path":"a.txt","kind":"add"}]}""", nativeIdentity(PATCH_TOOL)), rig.outputs.first())
         assertEquals(listOf("a.txt"), rig.commits.filterIsInstance<SessionEntry.ToolCall>().single().files)
         assertEquals("add a.txt\n--- a.txt\n+x", rig.commits.filterIsInstance<SessionEntry.ToolResult>().single().output)
     }

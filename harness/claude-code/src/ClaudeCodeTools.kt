@@ -3,6 +3,7 @@ package kinuvo.harness.claudecode
 import kinuvo.harness.HarnessNativeToolCall
 import kinuvo.harness.HarnessToolCall
 import kinuvo.harness.HarnessToolCategory
+import kinuvo.harness.shownCommand
 import kinuvo.protocol.plugin.PluginInstanceId
 import kinuvo.protocol.plugin.ToolIdentity
 import kotlinx.serialization.json.JsonObject
@@ -78,12 +79,15 @@ internal fun host(url: String): String? =
     url.takeIf { "://" in it }?.substringAfter("://")?.substringBefore('/')?.substringBefore('?')?.substringBefore('#')
         ?.substringAfterLast('@')?.substringBefore(':')?.takeIf { it.isNotBlank() }
 
+private fun hideAddresses(text: String) = Address.replace(text) { host(it.value) ?: "a link" }
+
 /** Text safe to show: control characters become spaces, addresses shrink to their host, and the length is bounded. */
 internal fun shown(text: String, limit: Int = MAX_SHOWN): String =
-    Address.replace(text) { host(it.value) ?: "a link" }.map { if (it.isISOControl()) ' ' else it }.joinToString("").take(limit)
+    hideAddresses(text).map { if (it.isISOControl()) ' ' else it }.joinToString("").take(limit)
 
 internal fun describe(call: HarnessToolCall): String? {
     val native = call.native ?: return null
-    val text = call.command ?: native.path ?: native.url?.let { "Fetch ${host(it) ?: "a link"}" } ?: (native.arguments["query"] as? JsonPrimitive)?.content
+    call.command?.let { return shownCommand(hideAddresses(it)) }
+    val text = native.path ?: native.url?.let { "Fetch ${host(it) ?: "a link"}" } ?: (native.arguments["query"] as? JsonPrimitive)?.content
     return text?.let(::shown)
 }

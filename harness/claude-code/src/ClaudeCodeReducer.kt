@@ -311,7 +311,8 @@ internal class ClaudeCodeReducer(previousSessionId: String?, private val generat
         val block = message.blocks.getOrPut(index) { Block(kind, entryId(message, index)) }
         if (block.kind != kind) throw ClaudeCodeProtocolException("Conflicting content at block $index")
         val streamed = block.text.toString()
-        if (streamed != full) {
+        // The CLI leaves thinking it streamed out of the final message; what it streamed is all there is to keep.
+        if (streamed != full && (kind == Kind.Text || full.isNotEmpty())) {
             if (!block.done && full.startsWith(streamed)) append(block, full.substring(streamed.length), out)
             else {
                 block.text.clear().append(full)

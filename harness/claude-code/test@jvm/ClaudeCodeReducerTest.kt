@@ -104,6 +104,17 @@ val ClaudeCodeReducerTest by testSuite {
         )
     }
 
+    test("thinking the full message leaves out keeps what was streamed, before the text") {
+        val rig = TurnRig()
+        rig.feed(
+            start("m1"), blockStart(0, """{"type":"thinking","thinking":""}"""),
+            stream("""{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"hmm"}}"""), stop(0),
+            blockStart(1, """{"type":"text","text":"Look"}"""), stop(1),
+            full("m1", """{"type":"thinking","thinking":""},{"type":"text","text":"Look"}"""),
+        )
+        assertEquals(listOf<SessionEntry>(SessionEntry.Reasoning("hmm", messageId = "s1:m1:0"), SessionEntry.AssistantMessage("Look", "s1:m1:1")), rig.commits)
+    }
+
     test("one block per full frame and a repeated frame are committed once") {
         val rig = TurnRig()
         rig.feed(full("m1", """{"type":"text","text":"A"}""", uuid = "f1"), full("m1", """{"type":"text","text":"A"}""", uuid = "f1"), full("m1", TOOL_BLOCK, uuid = "f2"))

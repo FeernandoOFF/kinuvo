@@ -3,6 +3,8 @@ package kinuvo.harness.claudecode
 import de.infix.testBalloon.framework.core.testSuite
 import kinuvo.harness.HarnessToolCategory
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -75,6 +77,13 @@ val ClaudeCodeToolsTest by testSuite {
         assertEquals("tool:claude-code/default/Agent", knownIdentity("Agent")?.key)
         assertNull(knownIdentity("mcp__kinuvo__probe"))
         assertNull(knownIdentity("Future"))
+    }
+
+    test("an Approval keeps every line of a command and says what it leaves out") {
+        fun shownFor(command: String) = describe(nativeCall("Bash", buildJsonObject { put("command", command) }))!!
+        assertEquals("echo one\nrm -rf a", shownFor("echo one\nrm -rf a"))
+        assertTrue(shownFor("echo " + "x".repeat(1_000) + "\nrm -rf a").endsWith("\nrm -rf a"))
+        assertTrue(shownFor("x".repeat(8_010)).endsWith("… 10 more characters aren't shown"))
     }
 
     test("shown text hides control characters and addresses, and is bounded") {
