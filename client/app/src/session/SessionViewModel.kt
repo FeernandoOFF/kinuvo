@@ -302,6 +302,8 @@ data class SessionState(
     /** An external Agent's Session as its harness runs it, with what it waits on. */
     val resuming: Boolean = false,
     /** A message waiting for permission to reach its third-party model provider. */
+    /** The open Session's Agent, once the route resolves. */
+    val agent: AgentInfo? = null,
     val aiConsent: AiConsentRequest? = null,
 ) {
     val pending get() = data?.live?.pending.orEmpty()
@@ -445,8 +447,8 @@ class SessionViewModel(
             else -> client.call(SessionOperations.List, SessionsParams(agent.id, limit = 1)).sessions.firstOrNull()
                 ?.also { info -> state.update { it.copy(info = info, settings = info.settings) } }?.id
         }
-        state.update { it.copy(route = it.route.copy(agentId = agent?.id, sessionId = session), resolving = false) }
-        agent?.id?.let(repo::loadSkills)
+        state.update { it.copy(route = it.route.copy(agentId = agent?.id, sessionId = session), agent = agent, resolving = false) }
+        agent?.takeUnless { it.external }?.id?.let(repo::loadSkills)
         loadModels()
         agent?.id?.let { repo.connection.config.loadDetails(it) }
     }
@@ -456,7 +458,8 @@ class SessionViewModel(
         loadModels()
         val agent = route.agentId ?: return
         repo.connection.config.loadDetails(agent)
-        if (agent !in repo.state.value.skills) repo.loadSkills(agent)
+        if (state.value.agent?.id != agent) client.call(AgentOperations.List, Unit).firstOrNull { it.id == agent }?.let { info -> state.update { it.copy(agent = info) } }
+        if (agent !in repo.state.value.skills && state.value.agent?.external != true) repo.loadSkills(agent)
         loadCapabilities(agent, route.sessionId, state.value.settings)
         val sessionId = route.sessionId ?: return
         val info = try { client.call(SessionOperations.Get, SessionParams(agent, sessionId)) }
@@ -532,7 +535,7 @@ class SessionViewModel(
         if (delivery == SendDelivery.Queue && !current.canQueue) return
         if (delivery == SendDelivery.Steer && !current.canSteer) return
         if (current.capabilities?.chat?.actionable == false && !current.resumeOnSend) return
-        val provider = state.value.settings.provider ?: state.value.defaults?.provider.orEmpty()
+        val provider = consentId(state.value.agent, state.value.settings.provider ?: state.value.defaults?.provider.orEmpty())
         if (consent?.needed(provider) == true) return state.update { it.copy(aiConsent = AiConsentRequest(provider, text, voice, action, delivery)) }
         val submission = pendingSubmission?.takeIf { it.text == text && it.attachments == pending.map { a -> a.id } && it.voice == voice && it.action == action && it.delivery == delivery }
             ?: PendingSubmission(Uuid.random().toString(), text, pending.map { it.id }, voice, action, delivery)
