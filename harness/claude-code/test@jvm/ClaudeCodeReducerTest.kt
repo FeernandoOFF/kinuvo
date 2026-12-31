@@ -115,6 +115,17 @@ val ClaudeCodeReducerTest by testSuite {
         assertEquals(listOf<SessionEntry>(SessionEntry.Reasoning("hmm", messageId = "s1:m1:0"), SessionEntry.AssistantMessage("Look", "s1:m1:1")), rig.commits)
     }
 
+    test("empty thinking shows nothing") {
+        val rig = TurnRig()
+        rig.feed(
+            start("m1"), blockStart(0, """{"type":"thinking","thinking":""}"""),
+            stream("""{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":""}}"""), stop(0),
+            full("m1", """{"type":"thinking","thinking":""}"""),
+        )
+        assertTrue(rig.outputs.none { it is AgentEvent.ThinkingContent })
+        assertTrue(rig.commits.isEmpty())
+    }
+
     test("one block per full frame and a repeated frame are committed once") {
         val rig = TurnRig()
         rig.feed(full("m1", """{"type":"text","text":"A"}""", uuid = "f1"), full("m1", """{"type":"text","text":"A"}""", uuid = "f1"), full("m1", TOOL_BLOCK, uuid = "f2"))

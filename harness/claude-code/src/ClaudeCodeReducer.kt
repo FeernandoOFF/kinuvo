@@ -240,6 +240,7 @@ internal class ClaudeCodeReducer(previousSessionId: String?, private val generat
     }
 
     private fun append(block: Block, delta: String, out: MutableList<ClaudeCodeEffect>) {
+        if (delta.isEmpty()) return
         block.text.append(delta)
         if (block.kind == Kind.Text) answered = true
         out += output(if (block.kind == Kind.Text) AgentEvent.TextMessageContent(block.entryId, delta) else AgentEvent.ThinkingContent(block.entryId, delta))
