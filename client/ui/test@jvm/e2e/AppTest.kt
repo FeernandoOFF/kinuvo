@@ -21,6 +21,7 @@ import kinuvo.app.connection.DeviceCredentials
 import kinuvo.app.connection.Preferences
 import kinuvo.app.connection.Server
 import kinuvo.app.connection.Servers
+import kinuvo.app.session.AiConsent
 import kinuvo.harness.Agent
 import kinuvo.server.plugin.ServerPlugin
 import kinuvo.testing.server.FakeHarness
@@ -76,6 +77,8 @@ internal fun appTest(
     paired: Boolean = false,
     /** Starts with a saved Server dropped for its old WebSocket address. */
     pairingRequired: Boolean = false,
+    /** Asks before messages first go to a third-party provider, as phones do. */
+    aiConsent: Boolean = false,
     block: suspend AppTest.() -> Unit,
 ) = (if (desktop) ::runDesktopTest else ::runPhoneTest) {
     val server = withContext(Dispatchers.Default) {
@@ -92,7 +95,7 @@ internal fun appTest(
                 private var token: String? = null
                 override suspend fun endpoint() = Endpoint("local://test-server", token ?: server.pairDevice().also { token = it }, transport = { server.transport() })
             } else null, logSharing = logSharing,
-            preferences = if (pairingRequired) mapOf("pairingRequired" to "true") else emptyMap(),
+            preferences = if (pairingRequired) mapOf("pairingRequired" to "true") else emptyMap(), aiConsent = aiConsent,
             prepare = { servers -> saved?.let { servers.select(servers.remember(Server.Remote(SERVER_URL), it)) } })
     } finally {
         withContext(Dispatchers.Default + NonCancellable) { server.stop() }
@@ -104,7 +107,7 @@ internal const val REPLY = "Hello from the scripted model"
 
 @OptIn(ExperimentalTestApi::class)
 private suspend fun <T : AppDriver> ComposeUiTest.runApp(connect: (String) -> SdkTransport, app: T, block: suspend T.() -> Unit, mode: InteractionMode = InteractionMode.Touch, dark: Boolean = false, embedded: EmbeddedServer? = null, logSharing: LogSharing? = null,
-    preferences: Map<String, String> = emptyMap(), prepare: (Servers) -> Unit = {}) {
+    preferences: Map<String, String> = emptyMap(), aiConsent: Boolean = false, prepare: (Servers) -> Unit = {}) {
     val values = preferences.toMutableMap()
     val tokens = mutableMapOf<String, String>()
     val stored = object : Preferences {
@@ -125,6 +128,7 @@ private suspend fun <T : AppDriver> ComposeUiTest.runApp(connect: (String) -> Sd
             override suspend fun bundle(): String = error("No logs in tests")
         } }
         single<Preferences> { stored }
+        single { AiConsent(get(), aiConsent) }
         single<DeviceCredentials> { credentials }
         single { Device("Test phone", "UTC", SERVER_URL) }
         single { Servers(get(), embedded, get(), sdkTransport = connect).apply { onboardingComplete = embedded == null } }

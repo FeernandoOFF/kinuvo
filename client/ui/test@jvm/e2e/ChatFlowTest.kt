@@ -74,4 +74,20 @@ val ChatFlowTest by testSuite(testConfig = TestConfig.testScope(false)) {
             }
         }
     }
+
+    test("quick chat asks before its first message reaches a provider") {
+        appTest("quick-chat-consent", aiConsent = true) {
+            pair()
+            tap("Agents and sessions")
+            tap("Message…")
+            type("Hello from quick chat")
+            tap("Send. Long press.*")
+            await("Send your messages to .*")
+            screenshot("consent")
+            requests(ChatOperations.Send, 0)
+            tap("Allow")
+            await(REPLY)
+            requests(ChatOperations.Send, 1)
+        }
+    }
 }

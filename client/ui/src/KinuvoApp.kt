@@ -276,7 +276,6 @@ fun KinuvoApp(app: AppViewModel = koinViewModel(), initialRoute: Route? = null, 
             fun cover(action: () -> Unit) = { homeEdits.leave { action(); shell.revealed = false } }
             val consent = koinInject<AiConsent>()
             var asking by remember { mutableStateOf<Pair<String, CompletableDeferred<Boolean>>?>(null) }
-            AiConsentPrompt(asking != null, asking?.first?.let(::providerName)) { allow -> asking?.second?.complete(allow); asking = null }
             val shellActions = ShellActions(
                 onSelectAgent = { id -> homeEdits.leave { app.selectAgent(id, backStack.lastOrNull(), compact, history::switchTo) } },
                 onAddAgent = cover { guardLeave { history.open(Route.NewAgent) } },
@@ -304,7 +303,7 @@ fun KinuvoApp(app: AppViewModel = koinViewModel(), initialRoute: Route? = null, 
                 onRenameServer = app::rename,
                 onForgetServer = { app.forget(it) },
                 onQuickSend = send@{ agentId, text, open ->
-                    val provider = app.provider(agentId)
+                    val provider = consentId(appState.agents.firstOrNull { it.id == agentId }, app.provider(agentId))
                     if (consent.needed(provider)) {
                         if (!CompletableDeferred<Boolean>().also { asking = provider to it }.await()) return@send false
                         consent.grant(provider)
@@ -659,6 +658,8 @@ fun KinuvoApp(app: AppViewModel = koinViewModel(), initialRoute: Route? = null, 
                         }
                     }
                 } }
+                // Inside the popovers' host: outside it, the question never shows and the message waits forever.
+                AiConsentPrompt(asking != null, asking?.first, appState.agents) { allow -> asking?.second?.complete(allow); asking = null }
                 if (settingsPages.isNotEmpty()) SettingsSheet(app, settingsPages, history::open)
                 inspector?.let { AgentInspectorGuard(it, inspectorHost) }
                 SettingsDiscardDialog(homeEdits)

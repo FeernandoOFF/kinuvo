@@ -7,6 +7,10 @@ import de.infix.testBalloon.framework.core.TestConfig
 import de.infix.testBalloon.framework.core.testScope
 
 import kinuvo.app.connection.Preferences
+import kinuvo.protocol.agent.AgentId
+import kinuvo.protocol.agent.AgentInfo
+import kinuvo.protocol.execution.ExecutionKind
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -38,6 +42,12 @@ val AiConsentTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 assertFalse(afterRestart.needed("openai"))
                 assertTrue(afterRestart.needed("custom/private-server"))
             }
+        }
+
+        test("an Agent on a harness asks for the harness instead of a provider") {
+            val clo = AgentInfo(AgentId("clo"), "Clo", "host", executionKind = ExecutionKind.ClaudeCode, connectionId = "claude")
+            assertEquals("harness:claude", consentId(clo, "codex"))
+            assertEquals("codex", consentId(AgentInfo(AgentId("kin"), "Kin", "host"), "codex"))
         }
     }
 }
