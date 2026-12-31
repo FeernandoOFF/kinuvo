@@ -79,15 +79,16 @@ internal fun host(url: String): String? =
     url.takeIf { "://" in it }?.substringAfter("://")?.substringBefore('/')?.substringBefore('?')?.substringBefore('#')
         ?.substringAfterLast('@')?.substringBefore(':')?.takeIf { it.isNotBlank() }
 
-private fun hideAddresses(text: String) = Address.replace(text) { host(it.value) ?: "a link" }
+/** The sign-in part of an address, the only thing an Approval hides of a command. */
+private val Credentials = Regex("""://[^/\s@'";|&?#]+@""")
 
 /** Text safe to show: control characters become spaces, addresses shrink to their host, and the length is bounded. */
 internal fun shown(text: String, limit: Int = MAX_SHOWN): String =
-    hideAddresses(text).map { if (it.isISOControl()) ' ' else it }.joinToString("").take(limit)
+    Address.replace(text) { host(it.value) ?: "a link" }.map { if (it.isISOControl()) ' ' else it }.joinToString("").take(limit)
 
 internal fun describe(call: HarnessToolCall): String? {
     val native = call.native ?: return null
-    call.command?.let { return shownCommand(hideAddresses(it)) }
+    call.command?.let { return shownCommand(Credentials.replace(it, "://…@")) }
     val text = native.path ?: native.url?.let { "Fetch ${host(it) ?: "a link"}" } ?: (native.arguments["query"] as? JsonPrimitive)?.content
     return text?.let(::shown)
 }

