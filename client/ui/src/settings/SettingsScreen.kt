@@ -1,5 +1,7 @@
 package kinuvo.ui.settings
 
+import org.koin.compose.koinInject
+import kinuvo.app.device.DeviceAccess
 import kinuvo.ui.diagnostics.ShareLogsRow
 import kinuvo.app.connection.*
 import kinuvo.app.session.*
@@ -71,7 +73,8 @@ fun SettingsScreen(
     SettingsContent(
         SettingsUi(state, appState.agents, now, appState.capabilities, (appState.connection as? Connection.Ready)?.server, appState.pairing, appState.pairingBase, appState.pairingError, appState.devices, appState.connection is Connection.Ready && appState.management, appState.servers, appState.sharing,
             (appState.connection as? Connection.Ready)?.let { serverLabel(it) } ?: "this Server", sharingOptions = appState.sharingOptions, sharesInBackground = appState.sharesInBackground,
-            canPair = appState.allows(DeviceOperations.Pairing), listsDevices = appState.allows(DeviceOperations.Paired), canRevoke = appState.allows(DeviceOperations.Revoke)),
+            canPair = appState.allows(DeviceOperations.Pairing), listsDevices = appState.allows(DeviceOperations.Paired), canRevoke = appState.allows(DeviceOperations.Revoke),
+            deviceTools = koinInject<DeviceAccess>().supported.isNotEmpty()),
         SettingsActions(
             onBack = onBack,
             onRenameServer = app::rename,
@@ -172,8 +175,10 @@ data class SettingsUi(val state: SettingsState, val agents: List<AgentInfo> = em
     val sharesInBackground: Boolean = true,
     /** What the Server's catalog lets this Device do with Devices: get pairing codes, list them and revoke them. */
     val canPair: Boolean = true, val listsDevices: Boolean = true, val canRevoke: Boolean = true,
+    /** Whether this Device has tools to offer Agents. */
+    val deviceTools: Boolean = true,
 ) {
-    fun available(section: SettingsSection) = capabilities.allows(section) && (section != SettingsSection.Harnesses || state.harnesses.catalog != null)
+    fun available(section: SettingsSection) = capabilities.allows(section) && (section != SettingsSection.DeviceTools || deviceTools) && (section != SettingsSection.Harnesses || state.harnesses.catalog != null)
     val route get() = state.route
     val agent get() = agents.firstOrNull { it.id == route.agentId }
     val config get() = state.config
@@ -308,7 +313,7 @@ internal val LocalAgentScope = staticCompositionLocalOf<AgentScope?> { null }
 @Composable
 private fun SettingsSections(ui: SettingsUi, selected: SettingsSection?, go: (Route.Settings) -> Unit, wide: Boolean, shareLogs: @Composable (wide: Boolean) -> Unit) {
     // Grouped by what they're for; Routines and Tools live on Home, and what the Server lacks isn't listed.
-    val shown = { list: List<SettingsSection> -> list.filter { it.listed && !it.home && (ui.capabilities == null || ui.available(it)) } }
+    val shown = { list: List<SettingsSection> -> list.filter { it.listed && !it.home && (ui.capabilities == null && it != SettingsSection.DeviceTools || ui.available(it)) } }
     val groups = listOf(
         "This Device" to shown(listOf(SettingsSection.DeviceTools, SettingsSection.Connection)),
         "Models & voice" to shown(listOf(SettingsSection.Providers, SettingsSection.Images, SettingsSection.LocalVoice)),
