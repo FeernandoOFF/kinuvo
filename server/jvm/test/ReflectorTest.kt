@@ -161,6 +161,17 @@ val ReflectorTest by testSuite(testConfig = TestConfig.testScope(false)) {
             }
         }
 
+        test("a message that got no reply waits for one") {
+            with(it) {
+                val agent = harness.store.agents().single()
+                val session = harness.newSession(agent)
+                harness.store.append(agent.id, session.id, SessionEntry.UserMessage("My sister Ana is visiting"))
+                Reflector(harness, CoroutineScope(Dispatchers.Default), busy = { false }).reflect(agent, session.id)
+                assertEquals(0, reflections)
+                assertTrue(harness.store.entries(agent.id, session.id).none { it is SessionEntry.Reflection })
+            }
+        }
+
         test("persists drafts before advancing reflection progress") {
             with(it) {
                 val agent = harness.store.agents().single()

@@ -52,7 +52,7 @@ class Reflector(
         val done = progress()
         val entries = harness.store.entries(agent.id, sessionId)
         val new = entries.drop(done[sessionId] ?: 0)
-        if (new.none { it is SessionEntry.UserMessage }) return 0
+        if (new.none { it is SessionEntry.UserMessage } || new.none { it is SessionEntry.AssistantMessage }) return 0
         val id = Uuid.random().toString()
         harness.log.publish(agent.id, sessionId, AgentEvent.ReflectionStarted(id))
         var result = ReflectionResult()
