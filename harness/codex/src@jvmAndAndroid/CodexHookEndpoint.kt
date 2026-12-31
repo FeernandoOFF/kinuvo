@@ -36,6 +36,9 @@ private fun hmac(token: String, vararg parts: ByteArray): String {
     return mac.doFinal().joinToString("") { "%02x".format(it) }
 }
 
+/** Where the endpoint listens and the helper connects. Spelled out, as the JVM's own loopback is `::1` or `127.0.0.1` depending on options only one of them has. */
+internal fun hookAddress(): InetAddress = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
+
 /** What the helper sends instead of the token: a MAC of the request under it, so a stand-in on a reused port never learns the token. */
 internal fun requestProof(token: String, nonce: String, body: ByteArray): String = hmac(token, "request\n$nonce\n".toByteArray(), body)
 
@@ -152,7 +155,7 @@ internal class CodexHookEndpoint private constructor(
     companion object {
         fun open(scope: CoroutineScope, io: CoroutineDispatcher, handler: suspend (String) -> CodexHookResult): CodexHookEndpoint {
             val token = ByteArray(32).also(SecureRandom()::nextBytes).joinToString("") { "%02x".format(it) }
-            val endpoint = CodexHookEndpoint(ServerSocket(0, MAX_CONNECTIONS, InetAddress.getLoopbackAddress()), token, scope, io, handler)
+            val endpoint = CodexHookEndpoint(ServerSocket(0, MAX_CONNECTIONS, hookAddress()), token, scope, io, handler)
             scope.launch(io) { endpoint.accept() }
             return endpoint
         }

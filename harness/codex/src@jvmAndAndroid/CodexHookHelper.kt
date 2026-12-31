@@ -1,7 +1,6 @@
 package kinuvo.harness.codex
 
 import java.io.File
-import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.security.MessageDigest
@@ -37,7 +36,7 @@ object CodexHookHelper {
         if (input.isEmpty() || input.size > MAX_HOOK_BYTES) return block(UNDECIDED)
         val nonce = ByteArray(16).also(SecureRandom()::nextBytes).joinToString("") { "%02x".format(it) }
         Socket().use { socket ->
-            socket.connect(InetSocketAddress(InetAddress.getLoopbackAddress(), port), CONNECT_TIMEOUT_MILLIS)
+            socket.connect(InetSocketAddress(hookAddress(), port), CONNECT_TIMEOUT_MILLIS)
             socket.getOutputStream().apply {
                 write("$nonce\n${requestProof(token, nonce, input)}\n${input.size}\n".toByteArray())
                 write(input)
