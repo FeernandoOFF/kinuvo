@@ -2,6 +2,7 @@ package kinuvo.ui.design
 
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -35,6 +36,15 @@ internal fun Modifier.dismissMobileKeyboard(): Modifier {
     return nestedScroll(scrolling).pointerInput(focus, keyboard) {
         detectTapGestures(onTap = { focus.clearFocus(); keyboard?.hide() })
     }
+}
+
+/** Hides a touch keyboard when [key] changes, for something new that needs the room. */
+@Composable
+internal fun HideMobileKeyboard(key: Any?) {
+    if (!hasTouchKeyboard) return
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(key) { focus.clearFocus(); keyboard?.hide() }
 }
 
 /** For native views: a tap on one stays its own, so [dismissMobileKeyboard] doesn't hide the keyboard a web page just opened. Drags still scroll what's around it. */

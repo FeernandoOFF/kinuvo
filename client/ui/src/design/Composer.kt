@@ -167,13 +167,13 @@ fun Composer(
     val shape = RoundedCornerShape(Radius.composer)
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Spacing.space6)) {
         Column(Modifier.fillMaxWidth()) {
-            AnimatedVisibility(notice != null || blocked != null,
+            AnimatedVisibility(notice != null || blocked != null, Modifier.weight(1f, fill = false),
                 enter = expandVertically(Motion.resizeSpring(), Alignment.Bottom) + fadeIn(tween(Motion.reveal, delayMillis = Motion.revealDelay)),
                 exit = shrinkVertically(tween(Motion.exit), Alignment.Bottom) + fadeOut(tween(Motion.fast))) {
                 val noticeShape = RoundedCornerShape(Radius.bubble)
                 Column(Modifier.padding(bottom = Spacing.space8).fillMaxWidth().clip(noticeShape)
                     .background(color(panelColor)).border(1.dp, color(borderColor), noticeShape)
-                    .heightIn(max = 320.dp).verticalScroll(rememberScrollState())
+                    .heightIn(max = 440.dp).verticalScroll(rememberScrollState())
                     .padding(horizontal = Spacing.space14, vertical = Spacing.space10), verticalArrangement = Arrangement.spacedBy(Spacing.space10)) {
                     // Keeps the last content while the panel animates away.
                     var shownBlocked by remember { mutableStateOf(blocked) }
