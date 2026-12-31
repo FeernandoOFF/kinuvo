@@ -530,17 +530,18 @@ class SessionViewModel(
     }
 
     /** [voice] marks [text] as transcribed from voice chat, so the reply suits being read aloud. */
-    fun send(text: String, voice: Boolean = false, action: SurfaceAction? = null, delivery: SendDelivery = SendDelivery.Turn) = send(text, voice, action, delivery, asked = false)
+    fun send(text: String, voice: Boolean = false, action: SurfaceAction? = null, delivery: SendDelivery = SendDelivery.Turn) { send(text, voice, action, delivery, asked = false) }
 
-    private fun send(text: String, voice: Boolean, action: SurfaceAction?, delivery: SendDelivery, asked: Boolean) {
-        val agent = route.agentId ?: return
+    /** False when the Session can't take the message now. */
+    private fun send(text: String, voice: Boolean, action: SurfaceAction?, delivery: SendDelivery, asked: Boolean): Boolean {
+        val agent = route.agentId ?: return false
         val pending = state.value.attachments
         val current = state.value
-        if ((text.isBlank() && pending.isEmpty()) || current.sending) return
-        if (current.running && delivery == SendDelivery.Turn) return
-        if (delivery == SendDelivery.Queue && !current.canQueue) return
-        if (delivery == SendDelivery.Steer && !current.canSteer) return
-        if (current.capabilities?.chat?.actionable == false && !current.resumeOnSend) return
+        if ((text.isBlank() && pending.isEmpty()) || current.sending) return false
+        if (current.running && delivery == SendDelivery.Turn) return false
+        if (delivery == SendDelivery.Queue && !current.canQueue) return false
+        if (delivery == SendDelivery.Steer && !current.canSteer) return false
+        if (current.capabilities?.chat?.actionable == false && !current.resumeOnSend) return false
         if (consent != null && !asked) {
             // A cached Session opens before its Agent and settings are known, which decide what to ask about.
             val external = current.agent?.external == true
@@ -550,13 +551,16 @@ class SessionViewModel(
                 viewModelScope.launch {
                     val failure = catching { repo.connection.run { loadForConsent(agent) } }.exceptionOrNull()
                     state.update { it.copy(sending = false) }
-                    if (failure == null) send(text, voice, action, delivery)
+                    if (failure == null) resend(text, voice, action, delivery, asked = false)
                     else state.update { it.copy(unsent = text, errors = it.errors + listOfNotNull((failure as? Exception)?.report())) }
                 }
-                return
+                return true
             }
             val provider = consentId(current.agent, current.settings.provider ?: defaults?.provider.orEmpty())
-            if (consent.needed(provider)) return state.update { it.copy(aiConsent = AiConsentRequest(provider, text, voice, action, delivery)) }
+            if (consent.needed(provider)) {
+                state.update { it.copy(aiConsent = AiConsentRequest(provider, text, voice, action, delivery), unsent = null) }
+                return true
+            }
         }
         val submission = pendingSubmission?.takeIf { it.text == text && it.attachments == pending.map { a -> a.id } && it.voice == voice && it.action == action && it.delivery == delivery }
             ?: PendingSubmission(Uuid.random().toString(), text, pending.map { it.id }, voice, action, delivery)
@@ -578,6 +582,12 @@ class SessionViewModel(
             }
             state.update { it.copy(sending = false) }
         }
+        return true
+    }
+
+    /** Sends a message the input already gave up, putting it back if the Session can't take it any more. */
+    private fun resend(text: String, voice: Boolean, action: SurfaceAction?, delivery: SendDelivery, asked: Boolean) {
+        if (!send(text, voice, action, delivery, asked)) state.update { it.copy(unsent = text) }
     }
 
     private suspend fun loadForConsent(agent: AgentId) {
@@ -610,7 +620,7 @@ class SessionViewModel(
     fun answerAiConsent(allow: Boolean) {
         val request = state.value.aiConsent ?: return
         state.update { it.copy(aiConsent = null, unsent = if (allow) it.unsent else request.text) }
-        if (allow) { consent?.grant(request.provider); send(request.text, request.voice, request.action, request.delivery, asked = true) }
+        if (allow) { consent?.grant(request.provider); resend(request.text, request.voice, request.action, request.delivery, asked = true) }
     }
 
     private suspend fun sendNow(agent: AgentId, text: String, pending: List<PendingAttachment>, uploads: MutableMap<String, Attachment>, voice: Boolean, submissionId: String, action: SurfaceAction?, delivery: SendDelivery) {
