@@ -74,6 +74,7 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.LineBreak
@@ -84,6 +85,8 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import kinuvo.protocol.usage.RequestMetrics
 import kotlinx.serialization.json.JsonElement
+
+private const val FollowSettle = 800L
 
 @Composable
 internal fun Messages(
@@ -119,12 +122,16 @@ internal fun Messages(
                 previous = index to offset
             }
     }
-    LaunchedEffect(content, following) {
+    LaunchedEffect(content, following, bottom) {
         if (following) {
             seen = content
             if (rows.isNotEmpty() || thinking) {
                 listState.scrollToItem((rows.size - if (thinking) 0 else 1).coerceAtLeast(0))
                 listState.scrollBy(100_000f)
+                // Messages still grow just after they appear, e.g. once their Markdown is parsed.
+                withTimeoutOrNull(FollowSettle) {
+                    snapshotFlow { listState.canScrollForward && !listState.isScrollInProgress }.collect { if (it) listState.scrollBy(100_000f) }
+                }
             }
         }
     }
