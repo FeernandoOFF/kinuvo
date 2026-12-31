@@ -43,12 +43,16 @@ import kinuvo.ui.session.ContentWidth
 import kinuvo.ui.navigation.PageAction
 import kinuvo.ui.navigation.PageHeader
 import kinuvo.ui.session.ChangePreviewView
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 /** A Team's shared log with its members' replies and handoffs, what its members wait on, and a composer that @mentions them. */
 @Composable
-fun TeamScreen(model: TeamViewModel, agents: List<AgentInfo>, onOpenSession: (AgentId, SessionId) -> Unit, onBack: (() -> Unit)? = null) {
+fun TeamScreen(model: TeamViewModel, agents: List<AgentInfo>, onOpenSession: (AgentId, SessionId) -> Unit, onBack: (() -> Unit)? = null,
+    /** Whether the user lets messages reach these Agents' providers. */
+    allowed: suspend (List<AgentId>) -> Boolean = { true }) {
     val state by model.state.collectAsState()
+    val scope = rememberCoroutineScope()
     var editing by rememberSaveable { mutableStateOf(false) }
     val team = state.team
     val draft = rememberTextFieldState(state.draft)
@@ -80,7 +84,7 @@ fun TeamScreen(model: TeamViewModel, agents: List<AgentInfo>, onOpenSession: (Ag
             }
             state.error?.let { Text(it, Modifier.widthIn(max = ContentWidth).fillMaxWidth(), style = TextStyles.secondary, color = color(destructiveColor)) }
             TeamComposer(draft, team, agents, state.runningMember != null, state.sending, Modifier.widthIn(max = ContentWidth), onMention = { id -> draft.edit { append("@${id.value} ") } },
-                onSend = model::send, onStop = model::stop)
+                onSend = { scope.launch { if (allowed(team.members.map { it.agentId })) model.send() } }, onStop = model::stop)
         }
     }
 }
