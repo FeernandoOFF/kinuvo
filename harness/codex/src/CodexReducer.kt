@@ -3,6 +3,7 @@ package kinuvo.harness.codex
 import kinuvo.harness.HARNESS_STALLED
 import kinuvo.harness.HarnessEvent
 import kinuvo.protocol.execution.ExecutionPhase
+import kinuvo.protocol.plugin.ToolIdentity
 import kinuvo.protocol.session.AgentEvent
 import kinuvo.protocol.session.RunEndOutcome
 import kinuvo.protocol.session.RunId
@@ -264,17 +265,17 @@ internal class CodexReducer(private val generation: String) {
         val state = when (item.type) {
             "agentMessage" -> Item(Kind.Text, item.type, id).also { items[item.id] = it; item.text?.let { text -> append(it, text, out) } }
             "reasoning" -> Item(Kind.Thinking, item.type, id).also { items[item.id] = it }
-            "commandExecution" -> Item(Kind.Command, item.type, id).also { items[item.id] = it; call(item, COMMAND_TOOL, commandArguments(item), out) }
-            "fileChange" -> Item(Kind.Patch, item.type, id).also { items[item.id] = it; call(item, PATCH_TOOL, patchArguments(item), out) }
+            "commandExecution" -> Item(Kind.Command, item.type, id).also { items[item.id] = it; call(item, COMMAND_TOOL, commandArguments(item), out, nativeIdentity(COMMAND_TOOL)) }
+            "fileChange" -> Item(Kind.Patch, item.type, id).also { items[item.id] = it; call(item, PATCH_TOOL, patchArguments(item), out, nativeIdentity(PATCH_TOOL)) }
             "mcpToolCall" -> if (workspace) Item(Kind.Mcp, item.type, id).also { items[item.id] = it; call(item, mcpName(item), item.arguments?.toString() ?: "{}", out) } else Item(Kind.Ignored, item.type, id).also { items[item.id] = it }
             else -> Item(Kind.Ignored, item.type, id).also { items[item.id] = it }
         }
         if (state.type == "contextCompaction") notice("compacted:$generation:${item.id}", "harness_compacted", "The harness compacted its context.", out)
     }
 
-    private fun call(item: CodexItem, name: String, args: String, out: MutableList<CodexEffect>) {
-        out += output(AgentEvent.ToolCallStart(ToolCallId(item.id), name, args))
-        commit(listOf(SessionEntry.ToolCall(ToolCallId(item.id), name, args, files = item.changes.map { it.path })), out)
+    private fun call(item: CodexItem, name: String, args: String, out: MutableList<CodexEffect>, identity: ToolIdentity? = null) {
+        out += output(AgentEvent.ToolCallStart(ToolCallId(item.id), name, args, identity))
+        commit(listOf(SessionEntry.ToolCall(ToolCallId(item.id), name, args, identity, files = item.changes.map { it.path })), out)
     }
 
     private fun commandArguments(item: CodexItem) = buildJsonObject {

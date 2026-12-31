@@ -129,6 +129,7 @@ val CodexToolsTest by testSuite(testConfig = TestConfig.testScope(true)) {
 
     test("an approval shows the exact command, or every patch path up to a bound") {
         assertEquals("rm -rf x y", describe(nativeCall("Bash", input("command", "rm -rf\u0000x y"))))
+        assertEquals("echo one\nrm -rf a", describe(nativeCall("Bash", input("command", "echo one\nrm -rf a"))))
         val many = nativeCall("apply_patch", input("command", patch(*Array(20) { "*** Add File: f$it" })))
         val text = describe(many)
         assertTrue(text.startsWith("Edit f0, f1") && text.endsWith("and 8 more"), text)

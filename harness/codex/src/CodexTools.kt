@@ -3,6 +3,7 @@ package kinuvo.harness.codex
 import kinuvo.harness.HarnessNativeToolCall
 import kinuvo.harness.HarnessToolCall
 import kinuvo.harness.HarnessToolCategory
+import kinuvo.harness.shownCommand
 import kinuvo.protocol.plugin.PluginInstanceId
 import kinuvo.protocol.plugin.ToolIdentity
 import kotlinx.serialization.json.JsonArray
@@ -260,7 +261,7 @@ private fun JsonObject.text(key: String): String {
 internal fun shown(text: String, limit: Int = MAX_SHOWN): String = text.map { if (it.isISOControl()) ' ' else it }.joinToString("").take(limit)
 
 /** What an Approval shows: the exact command, the MCP tool called, or every file of a patch up to a bound. */
-internal fun describe(call: CodexCall): String = call.command?.let(::shown) ?: call.summary ?: run {
+internal fun describe(call: CodexCall): String = call.command?.let(::shownCommand) ?: call.summary ?: run {
     val listed = call.paths.take(MAX_SHOWN_PATHS).joinToString(", ") { shown(it, 120) }
     val more = call.paths.size - MAX_SHOWN_PATHS
     "Edit $listed" + if (more > 0) " and $more more" else ""
