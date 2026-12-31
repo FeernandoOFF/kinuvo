@@ -84,6 +84,7 @@ val RuntimeDependenciesTest by testSuite(testConfig = TestConfig.testScope(false
                     val agent = fixture.agent.copy(config = fixture.agent.config.copy(tools = listOf("memory")))
                     val session = runtime.newSession(agent)
                     runtime.store.append(agent.id, session.id, SessionEntry.UserMessage("Remember"))
+                    runtime.store.append(agent.id, session.id, SessionEntry.AssistantMessage("Noted"))
                     val reflector = Reflector(runtime, backgroundScope, { false })
                     try {
                         reflector.reflect(agent, session.id)

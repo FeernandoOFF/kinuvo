@@ -85,6 +85,7 @@ val ReflectionActivityTest by testSuite(testConfig = TestConfig.testScope(false)
                 val subscriber = SessionLog.Subscriber { updates += it; true }
                 harness.log.subscribe(agent.id, sessionId, null, 100, subscriber)
                 harness.store.append(agent.id, sessionId, SessionEntry.UserMessage("My sister Ana lives in Dublin. Examples help."))
+                harness.store.append(agent.id, sessionId, SessionEntry.AssistantMessage("Noted"))
                 assertEquals(2, reflector.reflect(agent, sessionId))
                 assertEquals(0, reflector.reflect(agent, sessionId))
                 val saved = harness.store.entries(agent.id, sessionId).filterIsInstance<SessionEntry.Reflection>().single()
@@ -104,9 +105,11 @@ val ReflectionActivityTest by testSuite(testConfig = TestConfig.testScope(false)
 
                 outcome = "empty"
                 harness.store.append(agent.id, sessionId, SessionEntry.UserMessage("Thanks"))
+                harness.store.append(agent.id, sessionId, SessionEntry.AssistantMessage("Noted"))
                 assertEquals(0, reflector.reflect(agent, sessionId))
                 outcome = "failed"
                 harness.store.append(agent.id, sessionId, SessionEntry.UserMessage("Something else"))
+                harness.store.append(agent.id, sessionId, SessionEntry.AssistantMessage("Noted"))
                 assertEquals(0, reflector.reflect(agent, sessionId))
                 val results = harness.store.entries(agent.id, sessionId).filterIsInstance<SessionEntry.Reflection>()
                 assertEquals(3, results.size)
