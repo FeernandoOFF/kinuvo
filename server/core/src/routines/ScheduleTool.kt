@@ -12,6 +12,8 @@ import kinuvo.server.plugin.Assessment
 import kinuvo.protocol.tool.ToolNames
 import kinuvo.server.plugin.requireString
 import kinuvo.server.plugin.string
+import kinuvo.protocol.approval.ChangePreview
+import kinuvo.protocol.approval.FieldChange
 import kinuvo.protocol.routine.Routine
 import kinuvo.protocol.routine.RoutineApprovals
 import kinuvo.protocol.routine.RoutineSpec
@@ -82,8 +84,26 @@ class ScheduleTool(
     )
 
     // Some providers send every optional parameter, blank when unused.
-    override suspend fun execute(args: JsonObject): String =
-        handle(JsonObject(args.filterValues { (it as? JsonPrimitive)?.content?.isNotBlank() != false }))
+    private fun JsonObject.given() = JsonObject(filterValues { (it as? JsonPrimitive)?.content?.isNotBlank() != false })
+
+    override suspend fun preview(args: JsonObject): ChangePreview? {
+        val given = args.given()
+        val action = given.string("action")
+        if (action != "create" && action != "update") return null
+        val old = if (action == "update") given.requireString("id").let { id -> routines.list(agent).firstOrNull { it.id == id } ?: error("No routine '$id'") } else null
+        val spec = spec(given)
+        val changes = listOfNotNull(
+            spec.name?.let { FieldChange("Name", old?.name, it) },
+            (spec.at ?: spec.every?.let { "Every $it" } ?: spec.cron?.let { "Cron $it" })?.let { FieldChange("When", old?.scheduleText(), it) },
+            spec.timeZone?.let { FieldChange("Time zone", old?.timeZone, it) },
+            spec.activeHours?.let { FieldChange("Only between", after = it) },
+            spec.session?.let { FieldChange("Session", after = if (it == NEW_SESSIONS) "A new one each run" else "Continues one") },
+            spec.approvals?.let { FieldChange("Approvals", after = if (it == RoutineApprovals.Deny) "Refused without asking" else "Asks you") },
+        )
+        return ChangePreview(if (old == null) "New Routine" else "Changes to ${old.name}", changes, spec.prompt)
+    }
+
+    override suspend fun execute(args: JsonObject): String = handle(args.given())
 
     private suspend fun handle(args: JsonObject): String {
         val action = args.requireString("action")
