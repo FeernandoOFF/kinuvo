@@ -142,7 +142,7 @@ internal fun providerHttpClient(baseUrl: String, key: suspend () -> String?, req
     defaultRequest { url(baseUrl); contentType(ContentType.Application.Json) }
     install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true; explicitNulls = false }) }
     install(SSE)
-    install(HttpTimeout) { requestTimeoutMillis = 15 * 60_000L; socketTimeoutMillis = 5 * 60_000L }
+    install(HttpTimeout) { connectTimeoutMillis = 10_000L; requestTimeoutMillis = 15 * 60_000L; socketTimeoutMillis = 5 * 60_000L }
     install(createClientPlugin("ProviderAuth") {
         on(Send) { request ->
             val token = key()?.takeIf { it.isNotBlank() }

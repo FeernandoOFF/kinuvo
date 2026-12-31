@@ -146,10 +146,17 @@ private fun finishReason(reason: String?, calls: Boolean): FinishReason = when (
     else -> if (calls) FinishReason.ToolCalls else FinishReason.Other
 }
 
+/** [message] with what [error] was caused by when it doesn't say, e.g. Koog's bare "Error from client: codex". */
+private fun withCause(message: String, error: Throwable): String {
+    val root = generateSequence(error.cause) { it.cause }.lastOrNull() ?: return message
+    val cause = listOfNotNull(root::class.simpleName, root.message).joinToString(": ")
+    return if (root.message?.let { it in message } == true) message else "$message\n$cause"
+}
+
 /** [original] is classified as the executor's retries see it; [reported]'s message, the provider's friendlier one, is what callers get. */
 internal fun modelError(original: Throwable, reported: Throwable = original): ModelError {
     val raw = original.message.orEmpty()
-    val message = reported.message ?: original.message ?: original::class.simpleName ?: "Model request failed"
+    val message = (reported.message ?: original::class.simpleName ?: "Model request failed").let { if (reported === original) withCause(it, original) else it }
     return when {
         AUTH_FAILURE.containsMatchIn(raw) -> ModelError.Auth(message)
         QUOTA_FAILURE.containsMatchIn(raw) -> ModelError.Quota(message)

@@ -86,7 +86,7 @@ internal const val OPENAI_BASE_URL = "https://api.openai.com/v1/"
 internal fun openAIHttpClient(apiKey: suspend () -> String?, engine: HttpClientEngine = codexEngine()) = HttpClient(engine) {
     defaultRequest { url(OPENAI_BASE_URL) }
     install(SSE)
-    install(HttpTimeout) { requestTimeoutMillis = 15 * 60_000L; socketTimeoutMillis = 5 * 60_000L }
+    install(HttpTimeout) { connectTimeoutMillis = 10_000L; requestTimeoutMillis = 15 * 60_000L; socketTimeoutMillis = 5 * 60_000L }
     install(createClientPlugin("OpenAIAuth") {
         on(Send) { request ->
             request.bearerAuth(requireNotNull(apiKey()?.takeIf { it.isNotBlank() }) { "Set OPENAI_API_KEY on the Server" })
