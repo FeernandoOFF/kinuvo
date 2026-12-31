@@ -37,6 +37,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.KeyboardActionHandler
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -232,7 +234,8 @@ fun inputTextStyle(): TextStyle {
 }
 
 /** The keyboard starts sentences with a capital when [capitalize]; off for URLs, IDs, keys and commands. */
-fun inputKeyboard(capitalize: Boolean) = KeyboardOptions(capitalization = if (capitalize) KeyboardCapitalization.Sentences else KeyboardCapitalization.None)
+fun inputKeyboard(capitalize: Boolean, type: KeyboardType = KeyboardType.Unspecified, action: ImeAction = ImeAction.Unspecified) =
+    KeyboardOptions(if (capitalize) KeyboardCapitalization.Sentences else KeyboardCapitalization.None, keyboardType = type, imeAction = action)
 
 /** Bordered text input that stays visible on any surface; [capitalize] for prose such as names and notes. */
 @Composable
@@ -249,6 +252,7 @@ fun Input(
     lineLimits: TextFieldLineLimits = TextFieldLineLimits.SingleLine,
     keyboardOptions: KeyboardOptions = if (secret) KeyboardOptions(keyboardType = KeyboardType.Password) else inputKeyboard(capitalize),
     enabled: Boolean = true,
+    onKeyboardAction: KeyboardActionHandler? = null,
 ) {
     val style = if (compact) TextStyles.caption else inputTextStyle()
     var focused by remember { mutableStateOf(false) }
@@ -266,6 +270,7 @@ fun Input(
         lineLimits = lineLimits,
         outputTransformation = if (secret) OutputTransformation { replace(0, length, "•".repeat(length)) } else null,
         keyboardOptions = keyboardOptions,
+        onKeyboardAction = onKeyboardAction,
         decorator = { inner ->
             Row(
                 Modifier.clip(shape).background(color(backgroundColor), shape)

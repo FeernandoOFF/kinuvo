@@ -266,8 +266,9 @@ internal fun TestGroup(label: String, enabled: Boolean, onTest: () -> Unit, resu
 /** A spinner while server-wide settings load; if loading failed, the error and a way to retry. */
 @Composable
 internal fun ServerLoading(p: Pane, title: String) {
-    val error = p.ui.error ?: return PaneLoading()
+    val error = p.ui.error
     DetailPane(p.back, title) {
-        LoadFailure(error, onAction = p.actions.onReloadServer)
+        if (error == null) Box(Modifier.fillMaxWidth().padding(Spacing.space24), contentAlignment = Alignment.Center) { Spinner() }
+        else LoadFailure(error, onAction = p.actions.onReloadServer)
     }
 }
