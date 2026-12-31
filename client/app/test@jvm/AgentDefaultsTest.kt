@@ -290,6 +290,7 @@ val AgentDefaultsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertEquals("hello", vm.state.value.unsent)
                     assertTrue(script.sent.isEmpty)
                     vm.send("hello")
+                    assertNull(vm.state.value.unsent)
                     vm.answerAiConsent(true)
                     script.sent.receive()
                     assertNull(vm.state.value.aiConsent)
