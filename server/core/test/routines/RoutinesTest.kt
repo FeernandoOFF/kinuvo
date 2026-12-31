@@ -107,8 +107,10 @@ val RoutinesTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     assertEquals(Trigger.Cron("0 9 * * *"), r.trigger)
                     assertEquals("08:00", r.activeHours?.start)
 
-                    val preview = tool.preview(args("action" to "update", "id" to r.id, "prompt" to "Summarize mail", "active_hours" to "none"))!!
-                    assertEquals(listOf(FieldChange("Only between", "08:00-22:00", "Any time"), FieldChange("Prompt", "Summarize", "Summarize mail")), preview.changes)
+                    val preview = tool.preview(args("action" to "update", "id" to r.id, "prompt" to "Summarize mail", "active_hours" to "none", "session" to "attach", "approvals" to "deny"))!!
+                    assertEquals(listOf(FieldChange("Only between", "08:00-22:00", "Any time"),
+                        FieldChange("Session", "A new one each run", "Continues this one"), FieldChange("Approvals", "Asks you", "Refused without asking"),
+                        FieldChange("Prompt", "Summarize", "Summarize mail")), preview.changes)
 
                     tool.execute(args("action" to "update", "id" to r.id, "session" to "attach", "approvals" to "deny", "every" to "2h"))
                     val updated = routines.get(agent, r.id)!!

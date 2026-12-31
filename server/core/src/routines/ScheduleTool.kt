@@ -97,11 +97,23 @@ class ScheduleTool(
             (spec.at ?: spec.every?.let { "Every $it" } ?: spec.cron?.let { "Cron $it" })?.let { FieldChange("When", old?.scheduleText(), it) },
             spec.timeZone?.let { FieldChange("Time zone", old?.timeZone, it) },
             spec.activeHours?.let { FieldChange("Only between", old?.activeHours?.let { h -> "${h.start}-${h.end}" }, if (it == "none") "Any time" else it) },
-            spec.session?.let { FieldChange("Session", after = if (it == NEW_SESSIONS) "A new one each run" else "Continues one") },
-            spec.approvals?.let { FieldChange("Approvals", after = if (it == RoutineApprovals.Deny) "Refused without asking" else "Asks you") },
+            spec.session?.let { FieldChange("Session", old?.let { r -> continues(r.sessionId?.value) }, continues(it.takeUnless { s -> s == NEW_SESSIONS })) },
+            spec.approvals?.let { FieldChange("Approvals", old?.approvals?.shown(), it.shown()) },
             if (old != null) spec.prompt?.let { FieldChange("Prompt", old.prompt, it) } else null,
         )
         return ChangePreview(if (old == null) "New Routine" else "Changes to ${old.name}", changes, spec.prompt.takeIf { old == null })
+    }
+
+    private fun continues(session: String?) = when (session) {
+        null -> "A new one each run"
+        sessionId?.value -> "Continues this one"
+        else -> "Continues $session"
+    }
+
+    private fun RoutineApprovals.shown() = when (this) {
+        RoutineApprovals.Inherit -> "Asks you"
+        RoutineApprovals.Deny -> "Refused without asking"
+        RoutineApprovals.Auto -> "Allowed without asking"
     }
 
     override suspend fun execute(args: JsonObject): String = handle(args.given())
