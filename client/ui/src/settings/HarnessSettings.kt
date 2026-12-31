@@ -128,7 +128,7 @@ private fun HarnessDetail(c: HarnessConnectionStatus, p: Pane) {
             GroupBox {
                 HarnessHeading({ HarnessLogo(c.kind, c.config.connection, 44.dp) },
                     listOfNotNull(probe?.title, probe?.version).joinToString(" ").ifBlank { c.config.name }, c.config.host ?: server) { ReadinessPill(r, checking) }
-                r.message?.let { Text(it, style = TextStyles.secondary, color = color(mutedColor)) }
+                r.message?.takeUnless { probe?.authenticated == false }?.let { Text(it, style = TextStyles.secondary, color = color(mutedColor)) }
                 probe?.let { SignInLines(it, c.config.name, c.config.host ?: server) }
             }
             ActionRow("Check again", Lucide.RefreshCw, { p.actions.onCheckHarness(c.config.id) }, enabled = !checking)
