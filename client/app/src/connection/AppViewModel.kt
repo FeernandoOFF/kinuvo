@@ -437,7 +437,10 @@ class AppViewModel(
     fun settle(sessionId: SessionId, settled: Boolean) = repo.settle(sessionId, settled)
 
     /** The model provider [agentId] uses, empty until its settings load. */
-    fun provider(agentId: AgentId): String = owner.config.state.value[agentId]?.details?.settings?.provider.orEmpty()
+    suspend fun provider(agentId: AgentId): String {
+        if (owner.config.state.value[agentId]?.details == null) owner.config.loadDetails(agentId).join()
+        return owner.config.state.value[agentId]?.details?.settings?.provider.orEmpty()
+    }
 
     /** Starts a Session with [agentId] by sending [text]; returns its ID, or null when it couldn't. */
     suspend fun quickSend(agentId: AgentId, text: String): SessionId? =

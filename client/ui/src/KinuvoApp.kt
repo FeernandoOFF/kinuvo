@@ -276,6 +276,13 @@ fun KinuvoApp(app: AppViewModel = koinViewModel(), initialRoute: Route? = null, 
             fun cover(action: () -> Unit) = { homeEdits.leave { action(); shell.revealed = false } }
             val consent = koinInject<AiConsent>()
             var asking by remember { mutableStateOf<Pair<String, CompletableDeferred<Boolean>>?>(null) }
+            /** Asks once for each provider or harness a message to [agentIds] would reach; false when the user declines one. */
+            suspend fun allowed(agentIds: List<AgentId>): Boolean = agentIds.all { id ->
+                val agent = appState.agents.firstOrNull { it.id == id }
+                val provider = consentId(agent, if (agent?.external == true) "" else app.provider(id))
+                if (!consent.needed(provider)) return@all true
+                CompletableDeferred<Boolean>().also { asking = provider to it }.await().also { if (it) consent.grant(provider) }
+            }
             val shellActions = ShellActions(
                 onSelectAgent = { id -> homeEdits.leave { app.selectAgent(id, backStack.lastOrNull(), compact, history::switchTo) } },
                 onAddAgent = cover { guardLeave { history.open(Route.NewAgent) } },
@@ -303,11 +310,7 @@ fun KinuvoApp(app: AppViewModel = koinViewModel(), initialRoute: Route? = null, 
                 onRenameServer = app::rename,
                 onForgetServer = { app.forget(it) },
                 onQuickSend = send@{ agentId, text, open ->
-                    val provider = consentId(appState.agents.firstOrNull { it.id == agentId }, app.provider(agentId))
-                    if (consent.needed(provider)) {
-                        if (!CompletableDeferred<Boolean>().also { asking = provider to it }.await()) return@send false
-                        consent.grant(provider)
-                    }
+                    if (!allowed(listOf(agentId))) return@send false
                     val id = app.quickSend(agentId, text)
                     if (id != null && open) cover { history.switchTo(Route.Chat(agentId, id)) }()
                     id != null
@@ -441,7 +444,7 @@ fun KinuvoApp(app: AppViewModel = koinViewModel(), initialRoute: Route? = null, 
                                     created.error?.let { Text(it, Modifier.padding(horizontal = Spacing.space16), color = color(destructiveColor)) }
                                 }
                             } else TeamScreen(koinViewModel<TeamViewModel>(key = "team/${app.serverLifetime}/$id") { parametersOf(id) }, appState.agents,
-                                onOpenSession = { agentId, session -> history.open(Route.Chat(agentId, session)) }, onBack = back.takeIf { compact && history.canGoBack })
+                                onOpenSession = { agentId, session -> history.open(Route.Chat(agentId, session)) }, onBack = back.takeIf { compact && history.canGoBack }, allowed = ::allowed)
                         }
                         entry<Route.Board> {
                             BoardScreen(app, koinViewModel<BoardViewModel>(key = "board/${app.serverLifetime}"), onOpenSession = history::open,
