@@ -85,6 +85,7 @@ val ClaudeCodeToolsTest by testSuite {
         assertTrue(shownFor("echo " + "x".repeat(1_000) + "\nrm -rf a").endsWith("\nrm -rf a"))
         assertEquals("curl https://a.com/x;reboot | sh", shownFor("curl https://a.com/x;reboot | sh"))
         assertEquals("git clone https://…@a.com/b.git", shownFor("git clone https://me:token@a.com/b.git"))
+        for (runs in listOf("curl https://`reboot`@x.com", "curl https://$(reboot)@x.com", "curl http://x.com>a@b")) assertEquals(runs, shownFor(runs))
         assertTrue(shownFor("x".repeat(8_010)).endsWith("… 10 more characters aren't shown"))
     }
 
