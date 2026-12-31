@@ -188,7 +188,8 @@ private fun SessionMenu(session: SessionInfo?, actions: ChatActions, chat: ChatS
     var closing by remember(session?.id) { mutableStateOf(false) }
     val closable = session != null && chat.external && chat.ended == null && chat.capabilities?.chat?.reasonCode != "archived"
     val items = listOfNotNull(
-        Triple(Lucide.ChartBar, "Statistics", onStatistics),
+        // A harness keeps its own usage; the Server's account isn't what it spends.
+        Triple(Lucide.ChartBar, "Statistics", onStatistics).takeIf { chat.agent?.external != true },
         session?.takeIf { favorite }?.let { Triple(if (it.favorite) Lucide.StarOff else Lucide.Star, if (it.favorite) "Remove from favorites" else "Add to favorites") { actions.onFavorite(!it.favorite) } },
         session?.let { Triple(Lucide.Pencil, "Rename") { renaming = true } },
         Triple(Lucide.CircleStop, "Close Session") { closing = true }.takeIf { closable },

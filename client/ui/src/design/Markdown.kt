@@ -120,7 +120,7 @@ private fun MarkdownContent(text: String, modifier: Modifier, style: TextStyle, 
     val dimens = markdownDimens(tableCellPadding = 8.dp, tableCellWidth = 120.dp)
     val spans = markdownExtendedSpans {
         remember(border) { ExtendedSpans(RoundedCornerSpanPainter(cornerRadius = 4.sp,
-            stroke = RoundedCornerSpanPainter.Stroke(border), padding = TextPaddingValues(horizontal = 3.sp, vertical = 0.sp))) }
+            stroke = RoundedCornerSpanPainter.Stroke(border), padding = TextPaddingValues(horizontal = 1.5.sp, vertical = 0.sp))) }
     }
     if (streaming) {
         // Replies grow by appending; anything else, e.g. an edited reply, starts a fresh state.

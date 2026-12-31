@@ -56,8 +56,8 @@ val VoiceSettingsScreenshotTest by testSuite(testConfig = TestConfig.testScope(f
                         }).use { scene ->
                             repeat(12) { scene.render(it * 100_000_000L) }
                             val texts = scene.semanticsOwners.flatMap { text(it.rootSemanticsNode) }
-                            assertTrue("Dictation model" in texts)
-                            assertTrue("Spoken replies" in texts)
+                            assertTrue("DICTATION MODEL" in texts)
+                            assertTrue("SPOKEN REPLIES" in texts)
                             assertTrue("Device-local voice" !in texts)
                             assertEquals(downloading, "Cancel" in texts)
                             val suffix = "${width}-${if (dark) "dark" else "light"}-${if (downloading) "downloading" else "ready"}"

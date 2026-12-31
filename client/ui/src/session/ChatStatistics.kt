@@ -27,8 +27,7 @@ internal fun ChatStatisticsContent(usage: Usage?, measurements: List<RequestMetr
     LazyColumn(modifier.heightIn(max = 560.dp), contentPadding = PaddingValues(Spacing.space12), verticalArrangement = Arrangement.spacedBy(Spacing.space12)) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(Spacing.space10)) {
-                Text("Statistics", style = TextStyles.title)
-                Text(usage?.let { "${it.provider} usage${it.plan?.let { plan -> " · $plan" }.orEmpty()}" } ?: "Provider usage", style = TextStyles.caption, color = color(mutedColor))
+                Text(usage?.let { "${providerName(it.provider)} usage${it.plan?.let { plan -> " · ${plan.replaceFirstChar(Char::uppercase)} plan" }.orEmpty()}" } ?: "Provider usage", style = TextStyles.caption, color = color(mutedColor))
                 if (usage == null || usage.windows.isEmpty()) Text("Usage limits not reported", style = TextStyles.caption, color = color(mutedColor))
                 usage?.windows?.forEach { window ->
                     Column(verticalArrangement = Arrangement.spacedBy(Spacing.space6)) {

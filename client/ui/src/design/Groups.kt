@@ -108,7 +108,7 @@ fun GroupRow(
                 Text(title, Modifier.weight(1f, fill = false), maxLines = titleLines, overflow = TextOverflow.Ellipsis, color = tint)
                 badges()
             }
-            subtitle?.takeIf { it.isNotEmpty() }?.let { Text(it, style = TextStyles.secondary, color = color(mutedColor), maxLines = 2, overflow = TextOverflow.Ellipsis) }
+            subtitle?.takeIf { it.isNotEmpty() }?.let { Text(it, style = TextStyles.secondary, color = color(mutedColor), maxLines = 4, overflow = TextOverflow.Ellipsis) }
         }
         value?.let { Text(it, Modifier.widthIn(max = 180.dp), style = TextStyles.secondary, color = color(mutedColor), singleLine = true, overflow = TextOverflow.Ellipsis) }
         trailing()
