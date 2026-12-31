@@ -530,7 +530,9 @@ class SessionViewModel(
     }
 
     /** [voice] marks [text] as transcribed from voice chat, so the reply suits being read aloud. */
-    fun send(text: String, voice: Boolean = false, action: SurfaceAction? = null, delivery: SendDelivery = SendDelivery.Turn) {
+    fun send(text: String, voice: Boolean = false, action: SurfaceAction? = null, delivery: SendDelivery = SendDelivery.Turn) = send(text, voice, action, delivery, asked = false)
+
+    private fun send(text: String, voice: Boolean, action: SurfaceAction?, delivery: SendDelivery, asked: Boolean) {
         val agent = route.agentId ?: return
         val pending = state.value.attachments
         val current = state.value
@@ -539,16 +541,23 @@ class SessionViewModel(
         if (delivery == SendDelivery.Queue && !current.canQueue) return
         if (delivery == SendDelivery.Steer && !current.canSteer) return
         if (current.capabilities?.chat?.actionable == false && !current.resumeOnSend) return
-        // A cached Session opens before its Agent is known, which decides what to ask about.
-        if (consent != null && current.agent == null) {
-            viewModelScope.launch {
-                catching { loadAgent(agent) }
-                if (state.value.agent != null) send(text, voice, action, delivery) else state.update { it.copy(unsent = text) }
+        if (consent != null && !asked) {
+            // A cached Session opens before its Agent and settings are known, which decide what to ask about.
+            val external = current.agent?.external == true
+            val defaults = repo.connection.config.state.value[agent]?.details?.settings
+            if (current.agent == null || (route.sessionId != null && current.info == null) || (!external && defaults == null)) {
+                state.update { it.copy(sending = true, unsent = null) }
+                viewModelScope.launch {
+                    val failure = catching { repo.connection.run { loadForConsent(agent) } }.exceptionOrNull()
+                    state.update { it.copy(sending = false) }
+                    if (failure == null) send(text, voice, action, delivery)
+                    else state.update { it.copy(unsent = text, errors = it.errors + listOfNotNull((failure as? Exception)?.report())) }
+                }
+                return
             }
-            return
+            val provider = consentId(current.agent, current.settings.provider ?: defaults?.provider.orEmpty())
+            if (consent.needed(provider)) return state.update { it.copy(aiConsent = AiConsentRequest(provider, text, voice, action, delivery)) }
         }
-        val provider = consentId(state.value.agent, state.value.settings.provider ?: state.value.defaults?.provider.orEmpty())
-        if (consent?.needed(provider) == true) return state.update { it.copy(aiConsent = AiConsentRequest(provider, text, voice, action, delivery)) }
         val submission = pendingSubmission?.takeIf { it.text == text && it.attachments == pending.map { a -> a.id } && it.voice == voice && it.action == action && it.delivery == delivery }
             ?: PendingSubmission(Uuid.random().toString(), text, pending.map { it.id }, voice, action, delivery)
         pendingSubmission = submission
@@ -571,6 +580,17 @@ class SessionViewModel(
         }
     }
 
+    private suspend fun loadForConsent(agent: AgentId) {
+        loadAgent(agent)
+        checkNotNull(state.value.agent) { "This Agent is no longer on the Server" }
+        val sessionId = route.sessionId
+        if (sessionId != null && state.value.info == null) sessionExists(agent, sessionId)
+        val config = repo.connection.config
+        if (state.value.agent?.external == true || config.state.value[agent]?.details != null) return
+        config.loadDetails(agent).join()
+        checkNotNull(config.state.value[agent]?.details) { "Couldn't load this Agent's settings. Try again." }
+    }
+
     /** The open Session's Agent and ID, starting the Session if it's new; null with no Agent. */
     suspend fun liveSession(): Pair<AgentId, SessionId>? {
         val agent = route.agentId ?: return null
@@ -590,7 +610,7 @@ class SessionViewModel(
     fun answerAiConsent(allow: Boolean) {
         val request = state.value.aiConsent ?: return
         state.update { it.copy(aiConsent = null, unsent = if (allow) it.unsent else request.text) }
-        if (allow) { consent?.grant(request.provider); send(request.text, request.voice, request.action, request.delivery) }
+        if (allow) { consent?.grant(request.provider); send(request.text, request.voice, request.action, request.delivery, asked = true) }
     }
 
     private suspend fun sendNow(agent: AgentId, text: String, pending: List<PendingAttachment>, uploads: MutableMap<String, Attachment>, voice: Boolean, submissionId: String, action: SurfaceAction?, delivery: SendDelivery) {
@@ -835,4 +855,4 @@ class SessionViewModel(
 private data class PendingSubmission(val id: String, val text: String, val attachments: List<String>, val voice: Boolean, val action: SurfaceAction?, val delivery: SendDelivery)
 
 /** How the Server and each harness start the output of a call the user or their rules refused. */
-private val Refusals = listOf("The user denied", "Denied", "Not approved", "Kinuvo did not approve")
+private val Refusals = listOf("The user denied", "Denied", "Not approved", "Kinuvo did not approve", "Blocked by the Deny rule")
