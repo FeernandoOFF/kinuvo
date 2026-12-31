@@ -24,7 +24,7 @@ data class SessionProjection(
             val next = copy(answered = answered || e.routine == null)
             if (title != null) next else {
                 val run = parseTaskPrompt(e.text)
-                next.copy(task = run?.first, title = (run?.second ?: e.text.ifBlank { e.attachments.firstOrNull()?.name.orEmpty() }).take(60))
+                next.copy(task = run?.first, title = shortTitle(run?.second ?: e.text.ifBlank { e.attachments.firstOrNull()?.name.orEmpty() }))
             }
         }
         else -> this
@@ -34,3 +34,9 @@ data class SessionProjection(
         fun of(entries: List<SessionEntry>) = entries.fold(SessionProjection()) { projection, entry -> projection + entry }
     }
 }
+
+private const val TITLE_CHARS = 60
+
+/** [text] cut at a word to fit a list. */
+private fun shortTitle(text: String): String =
+    if (text.length <= TITLE_CHARS) text else text.take(TITLE_CHARS).let { cut -> cut.substringBeforeLast(' ', cut).trimEnd() } + "…"
