@@ -305,7 +305,7 @@ internal fun CommandBox(text: String, maxLines: Int) {
     var expanded by remember(text) { mutableStateOf(false) }
     var cut by remember(text) { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.menu)).background(color(codeColor))) {
-        BasicText(text, Modifier.fillMaxWidth().then(if (expanded) Modifier.heightIn(max = 280.dp).verticalScroll(rememberScrollState()) else Modifier).padding(horizontal = Spacing.space12, vertical = 9.dp),
+        BasicText(text, Modifier.fillMaxWidth().then(if (expanded) Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState()) else Modifier).padding(horizontal = Spacing.space12, vertical = 9.dp),
             style = MonoStyle.copy(color = color(onCodeColor)), maxLines = if (expanded) Int.MAX_VALUE else maxLines, overflow = TextOverflow.Ellipsis,
             onTextLayout = { if (!expanded) cut = it.hasVisualOverflow })
         // Nobody should allow a command without knowing there is more of it.

@@ -62,6 +62,7 @@ internal fun ExternalPrompts(state: ChatState, actions: ChatActions, modifier: M
 /** A harness's permission request: what it's about, then one button per option it offered, with its own labels. */
 @Composable
 private fun ExternalApprovalCard(prompt: PendingInteraction.HarnessApproval, harness: String, actions: ChatActions) {
+    HideMobileKeyboard(prompt.id)
     val question = approvalQuestion(prompt.title)
     val button: @Composable (ExternalApprovalOption, Modifier) -> Unit = { option, modifier ->
         val answer = { actions.onExternal(prompt, approvalAnswer(option.id)) }
