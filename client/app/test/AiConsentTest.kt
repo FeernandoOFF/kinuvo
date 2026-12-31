@@ -44,6 +44,12 @@ val AiConsentTest by testSuite(testConfig = TestConfig.testScope(false)) {
             }
         }
 
+        test("an unknown provider is asked about every time") {
+            val consent = AiConsent(MemoryPreferences(), true)
+            consent.grant("")
+            assertTrue(consent.needed(""))
+        }
+
         test("an Agent on a harness asks for the harness instead of a provider") {
             val clo = AgentInfo(AgentId("clo"), "Clo", "host", executionKind = ExecutionKind.ClaudeCode, connectionId = "claude")
             assertEquals("harness:claude", consentId(clo, "codex"))
