@@ -50,12 +50,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.focus.FocusRequester
@@ -642,13 +640,6 @@ private fun StepForm(
             }
         }
     }
-}
-
-private fun Modifier.fadeBottom(on: Boolean) = if (!on) this else graphicsLayer(compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen).drawWithContent {
-    drawContent()
-    val fade = 56.dp.toPx()
-    drawRect(Brush.verticalGradient(listOf(Color.Black, Color.Transparent), startY = size.height - fade, endY = size.height),
-        topLeft = Offset(0f, size.height - fade), blendMode = androidx.compose.ui.graphics.BlendMode.DstIn)
 }
 
 /** An ACP Agent's working folder, and what its harness owns instead of a Soul. */

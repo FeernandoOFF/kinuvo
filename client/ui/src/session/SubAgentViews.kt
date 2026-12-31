@@ -4,8 +4,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -270,7 +272,8 @@ internal fun ParentBanner(info: SessionInfo, agents: List<AgentInfo>, onOpen: (A
 /** An Approval's changes, field by field: the current value struck through, the new one beside it, then any content to read whole. */
 @Composable
 internal fun ChangePreviewView(preview: ChangePreview) {
-    Column(verticalArrangement = Arrangement.spacedBy(Spacing.space8)) {
+    val scroll = rememberScrollState()
+    Column(Modifier.heightIn(max = 340.dp).fadeBottom(scroll.canScrollForward).verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(Spacing.space8)) {
         Text(preview.title, style = TextStyles.caption, color = color(mutedColor))
         if (preview.changes.isNotEmpty()) Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.menu)).border(1.dp, color(borderColor), RoundedCornerShape(Radius.menu))) {
             preview.changes.forEachIndexed { i, change ->
@@ -279,7 +282,7 @@ internal fun ChangePreviewView(preview: ChangePreview) {
             }
         }
         preview.body?.let { body ->
-            Box(Modifier.fillMaxWidth().heightIn(max = 280.dp).clip(RoundedCornerShape(Radius.menu)).background(color(subtleColor)).padding(Spacing.space12)) { Markdown(body) }
+            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.menu)).background(color(subtleColor)).padding(Spacing.space12)) { Markdown(body) }
         }
         preview.note?.let { Text(it, style = TextStyles.caption, color = color(mutedColor)) }
     }

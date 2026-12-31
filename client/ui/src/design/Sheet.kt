@@ -22,8 +22,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.input.pointer.pointerInput
@@ -104,4 +107,12 @@ private fun Modifier.fadeBottom(background: Color) = drawWithContent {
     drawContent()
     val fade = 24.dp.toPx()
     drawRect(Brush.verticalGradient(listOf(background.copy(alpha = 0f), background), size.height - fade, size.height), Offset(0f, size.height - fade), Size(size.width, fade))
+}
+
+/** Fades the bottom edge out over any background while [on], e.g. while there is more to scroll to. */
+internal fun Modifier.fadeBottom(on: Boolean) = if (!on) this else graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen).drawWithContent {
+    drawContent()
+    val fade = 56.dp.toPx()
+    drawRect(Brush.verticalGradient(listOf(Color.Black, Color.Transparent), startY = size.height - fade, endY = size.height),
+        topLeft = Offset(0f, size.height - fade), blendMode = BlendMode.DstIn)
 }
