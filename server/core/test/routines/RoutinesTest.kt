@@ -15,6 +15,7 @@ import kinuvo.server.plugin.PluginTools
 import kinuvo.server.Tolerance
 import kinuvo.server.Verdict
 import kinuvo.server.plugin.ownedBy
+import kinuvo.protocol.approval.FieldChange
 import kinuvo.protocol.plugin.PluginInstanceId
 import kinuvo.server.plugin.readText
 import kinuvo.protocol.routine.RoutineApprovals
@@ -105,6 +106,9 @@ val RoutinesTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val r = routines.list(agent).single { !it.heartbeat }
                     assertEquals(Trigger.Cron("0 9 * * *"), r.trigger)
                     assertEquals("08:00", r.activeHours?.start)
+
+                    val preview = tool.preview(args("action" to "update", "id" to r.id, "prompt" to "Summarize mail", "active_hours" to "none"))!!
+                    assertEquals(listOf(FieldChange("Only between", "08:00-22:00", "Any time"), FieldChange("Prompt", "Summarize", "Summarize mail")), preview.changes)
 
                     tool.execute(args("action" to "update", "id" to r.id, "session" to "attach", "approvals" to "deny", "every" to "2h"))
                     val updated = routines.get(agent, r.id)!!
