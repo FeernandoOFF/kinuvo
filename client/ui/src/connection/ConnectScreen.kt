@@ -31,6 +31,7 @@ internal fun ConnectScreen(
     onSelectServer: (Server) -> Unit,
     initialUrl: String = "",
     pending: PairLink? = null,
+    pairLinks: Int = 0,
     initialName: String = "",
     connecting: Server? = null,
     onCancel: (() -> Unit)? = null,
@@ -53,7 +54,7 @@ internal fun ConnectScreen(
     }
     // Leaving this Device's own Server, another one is what's wanted: without a camera, its address and code.
     var manual by remember { mutableStateOf(pending != null || elsewhere && scan == null) }
-    LaunchedEffect(pending) { pending?.let { url.setTextAndPlaceCursorAtEnd(it.server); code.setTextAndPlaceCursorAtEnd(it.code); manual = true } }
+    LaunchedEffect(pending, pairLinks) { pending?.let { url.setTextAndPlaceCursorAtEnd(it.server); code.setTextAndPlaceCursorAtEnd(it.code); manual = true } }
     // The same Agents take turns introducing themselves as on the onboarding's first screen.
     val pokes = remember { mutableStateListOf(0, 0, 0, 0) }
     var featured by remember { mutableIntStateOf(0) }

@@ -22,6 +22,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -210,6 +213,10 @@ private fun QrHelp(onManual: (() -> Unit)?, enabled: Boolean) {
 
 @Composable
 private fun ColumnScope.Manual(options: WelcomeOptions) {
+    val address = options.url.text.toString().trim()
+    val ready = address.isNotEmpty() && (options.code.text.isNotBlank() || Links.isTailcatInvite(address))
+    val focus = LocalFocusManager.current
+    val connect = { if (ready && !options.busy) { focus.clearFocus(); options.onPair() } }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.space6)) {
         FloatingBubble(Lucide.ArrowLeft, "Back") { if (!options.busy) options.onManual(false) }
         Text("Connect to a Server", style = displayStyle(26.sp))
@@ -219,19 +226,19 @@ private fun ColumnScope.Manual(options: WelcomeOptions) {
         // An error about the code shows under it; anything else is about reaching the Server.
         val error = options.error
         val codeError = error?.contains("code", ignoreCase = true) == true
-        FieldRow("Server address or pairing link") { Input(options.url, "https://your-server:8787 or a pairing link", error = error != null && !codeError); error?.takeUnless { codeError }?.let { FieldError(it) } }
+        FieldRow("Server address or pairing link") { Input(options.url, "https://your-server:8787 or a pairing link", error = error != null && !codeError, keyboardOptions = inputKeyboard(false, KeyboardType.Uri, ImeAction.Next)); error?.takeUnless { codeError }?.let { FieldError(it) } }
         val invite = Links.isTailcatInvite(options.url.text.toString().trim())
         if (!invite) FieldRow("Pairing code") {
-            Input(options.code, "Code from the Server", error = codeError)
+            Input(options.code, "Code from the Server", error = codeError, keyboardOptions = inputKeyboard(false, KeyboardType.Ascii, ImeAction.Go), onKeyboardAction = { connect() })
             error?.takeIf { codeError }?.let {
                 FieldError(it)
                 Text("Get a new code on your Server: Settings › Servers & devices › Pair a device.", color = color(mutedColor), style = TextStyles.secondary)
             }
         }
-        FieldRow("Name for this Server") { Input(options.name, "e.g. Home server") }
+        FieldRow("Name for this Server") { Input(options.name, "e.g. Home server", capitalize = true, keyboardOptions = inputKeyboard(true, action = ImeAction.Go), onKeyboardAction = { connect() }) }
     }
     Spacer(Modifier.height(Spacing.space4))
-    Cta(OnboardingAction(if (options.busy) "Connecting…" else "Connect", options.url.text.isNotBlank() && (options.code.text.isNotBlank() || Links.isTailcatInvite(options.url.text.toString().trim())), options.onPair),
+    Cta(OnboardingAction(if (options.busy) "Connecting…" else "Connect", ready, connect),
         options.busy, Modifier.fillMaxWidth())
     if (options.servers.isNotEmpty()) RowGroup("Or open a saved Server", Modifier.padding(top = Spacing.space8)) {
         options.servers.forEach { server -> GroupRow(server.label, { options.onServer(server) }, server.address, Lucide.Server, enabled = !options.busy) }

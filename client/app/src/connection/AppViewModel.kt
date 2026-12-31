@@ -73,6 +73,8 @@ data class AppState(
     val usage: Usage? = null,
     val pairing: PairingInfo? = null,
     val pendingPair: PairLink? = null,
+    /** How many pairing links the app was opened with, so opening the same one again fills the form again. */
+    val pairLinks: Int = 0,
     val pairingBase: String? = null,
     val pairingError: String? = null,
     val devices: DevicesState = DevicesState(),
@@ -192,6 +194,7 @@ class AppViewModel(
     }
 
     fun openPairLink(link: PairLink) {
+        state.update { it.copy(pairLinks = it.pairLinks + 1) }
         if (Links.isTailcatInvite(link.server)) {
             if (!servers.tailcatSupported) {
                 disconnect()
@@ -426,7 +429,7 @@ class AppViewModel(
     fun showAgent(agentId: AgentId) {
         state.update { it.copy(agentId = agentId, home = false) }
         repo.showAgent(agentId)
-        if (agentId !in state.value.routines) routines.load(agentId)
+        if (agentId !in state.value.routines && state.value.agents.none { it.id == agentId && it.external }) routines.load(agentId)
     }
 
     fun loadMoreSessions(agentId: AgentId) = repo.loadSessions(agentId, more = true)
@@ -607,7 +610,7 @@ class AppViewModel(
         repo.retainAgents(agents.map { it.id }.toSet())
         agents.filter { it.id !in state.value.sessions.lists }.forEach { repo.loadSessions(it.id) }
         // Home lists every Agent's next and latest runs.
-        agents.filter { it.id !in state.value.routines }.forEach { routines.load(it.id) }
+        agents.filter { !it.external && it.id !in state.value.routines }.forEach { routines.load(it.id) }
     }
 
     override fun onCleared() {

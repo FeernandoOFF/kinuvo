@@ -144,7 +144,7 @@ internal fun OnboardingScreen(app: AppViewModel, onboarding: OnboardingViewModel
     val code = rememberTextFieldState(a.pendingPair?.code.orEmpty())
     val alias = rememberTextFieldState()
     var manual by rememberSaveable { mutableStateOf(a.pendingPair != null) }
-    LaunchedEffect(a.pendingPair) { a.pendingPair?.let { url.setTextAndPlaceCursorAtEnd(it.server); code.setTextAndPlaceCursorAtEnd(it.code); manual = true } }
+    LaunchedEffect(a.pendingPair, a.pairLinks) { a.pendingPair?.let { url.setTextAndPlaceCursorAtEnd(it.server); code.setTextAndPlaceCursorAtEnd(it.code); manual = true } }
     LaunchedEffect(url) {
         snapshotFlow { url.text.toString() }.collect { text -> Links.parsePair(text)?.let {
             url.setTextAndPlaceCursorAtEnd(it.server); code.setTextAndPlaceCursorAtEnd(it.code)
