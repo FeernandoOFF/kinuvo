@@ -375,7 +375,8 @@ internal fun SettingsSection.icon(): ImageVector = when (this) {
     SettingsSection.Mcp -> Lucide.Plug
     SettingsSection.Tasks -> Lucide.SquareKanban
     SettingsSection.Knowledge -> Lucide.Library
-    SettingsSection.Providers, SettingsSection.Images -> Lucide.Sparkles
+    SettingsSection.Providers -> Lucide.Sparkles
+    SettingsSection.Images -> Lucide.Image
     SettingsSection.Harnesses -> Lucide.SquareTerminal
     SettingsSection.Hub -> Lucide.Wrench
     SettingsSection.Secrets -> Lucide.KeyRound

@@ -19,6 +19,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.input.pointer.pointerInput
@@ -86,10 +91,17 @@ fun BottomSheet(
                     header()
                 }
                 CompositionLocalProvider(LocalSheetDrag provides dragModifier, LocalInSheet provides true) {
-                    Column(Modifier.weight(1f).fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)), content = content)
+                    Column(Modifier.weight(1f).fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)).fadeBottom(color(backgroundColor)), content = content)
                 }
                 footer?.let { Box(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)).padding(bottom = Spacing.space12)) { it() } }
             }
         }
     }
+}
+
+/** Fades scrolling content into [background] at its bottom edge instead of cutting it off. */
+private fun Modifier.fadeBottom(background: Color) = drawWithContent {
+    drawContent()
+    val fade = 24.dp.toPx()
+    drawRect(Brush.verticalGradient(listOf(background.copy(alpha = 0f), background), size.height - fade, size.height), Offset(0f, size.height - fade), Size(size.width, fade))
 }

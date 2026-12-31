@@ -122,16 +122,16 @@ private fun HarnessDetail(c: HarnessConnectionStatus, p: Pane) {
     val r = readiness(c, server)
     DetailPane(p.back, c.config.name, error = p.ui.error,
         trailing = { if (c.kind.local) HeaderButton(Lucide.Pencil, "Edit", { p.go(p.ui.route.copy(editing = true)) }) }) {
-        DetailGroup("Status") {
-            HarnessLogo(c.kind, c.config.connection, 44.dp)
-            ReadinessNote(r, c.config.id in h.checking, { a ->
-                when (a) {
-                    ReadinessAction.CheckAgain -> p.actions.onCheckHarness(c.config.id)
-                    ReadinessAction.Edit -> p.go(p.ui.route.copy(editing = true))
-                    ReadinessAction.Remove -> Unit
-                }
-            }, r.actions.ifEmpty { listOf(ReadinessAction.CheckAgain) })
-            h.probes[c.config.id]?.let { ProbeLines(it, c.config.name, c.config.host ?: server) }
+        val probe = h.probes[c.config.id]
+        val checking = c.config.id in h.checking
+        RowGroup {
+            GroupBox {
+                HarnessHeading({ HarnessLogo(c.kind, c.config.connection, 44.dp) },
+                    listOfNotNull(probe?.title, probe?.version).joinToString(" ").ifBlank { c.config.name }, c.config.host ?: server) { ReadinessPill(r, checking) }
+                r.message?.let { Text(it, style = TextStyles.secondary, color = color(mutedColor)) }
+                probe?.let { SignInLines(it, c.config.name, c.config.host ?: server) }
+            }
+            ActionRow("Check again", Lucide.RefreshCw, { p.actions.onCheckHarness(c.config.id) }, enabled = !checking)
         }
         DetailGroup("Runs") {
             DetailRow("On") { Text(c.config.host ?: server) }
@@ -156,10 +156,21 @@ private fun HarnessDetail(c: HarnessConnectionStatus, p: Pane) {
     }
 }
 
-/** What a check found: the harness's name and version, and how it can be signed in to (on its own machine). */
+/** A harness's logo, name and version, and the machine it runs on. */
 @Composable
-private fun ProbeLines(probe: ExecutionProbe, harness: String, host: String) {
-    listOfNotNull(probe.title, probe.version).joinToString(" ").takeIf { it.isNotBlank() }?.let { Text(it, fontWeight = FontWeight.Normal) }
+private fun HarnessHeading(logo: @Composable () -> Unit, title: String, host: String, pill: @Composable () -> Unit) =
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.space12)) {
+        logo()
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Spacing.space2)) {
+            Text(title)
+            Text("On $host", style = TextStyles.secondary, color = color(mutedColor))
+        }
+        pill()
+    }
+
+/** How a harness a check found signed out can be signed in to, on its own machine. */
+@Composable
+private fun SignInLines(probe: ExecutionProbe, harness: String, host: String) {
     if (probe.authenticated == false) Text("$harness on $host isn't signed in.", style = TextStyles.secondary, color = color(mutedColor))
     authMethods(probe).takeIf { it.isNotEmpty() }?.let { methods ->
         Text("Sign in with ${methods.joinToString(" or ")} in $harness on $host, then check again.", style = TextStyles.secondary, color = color(mutedColor))
@@ -212,7 +223,8 @@ private fun AcpFormPane(form: AcpForm, p: Pane) {
                 if (probe == null) Text(if (form.checking) "Checking on $host…" else "Check the command on $host before saving. Checking starts it and closes it; it doesn't start a Session.",
                     style = TextStyles.secondary, color = color(mutedColor))
                 else {
-                    ProbeLines(probe, form.name.ifBlank { probe.title ?: "The harness" }, host)
+                    listOfNotNull(probe.title, probe.version).joinToString(" ").takeIf { it.isNotBlank() }?.let { Text(it) }
+                    SignInLines(probe, form.name.ifBlank { probe.title ?: "The harness" }, host)
                     val r = readiness(probe.readiness.state(), form.name.ifBlank { probe.title ?: "The harness" }, host, command = form.command.trim())
                     // The sign-in lines above already say what to do.
                     ReadinessNote(if (probe.authenticated == false) r.copy(message = null) else r, form.checking, {}, emptyList())
@@ -262,12 +274,7 @@ private fun NativeStatus(form: NativeForm, host: String, valid: Boolean, onCheck
     val r = probe?.let { readiness(it.readiness.state(), harness, host, command = form.executable.trim(), native = true) }
     RowGroup {
         GroupBox {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.space12)) {
-                HarnessLogo(form.kind, size = 44.dp)
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Spacing.space2)) {
-                    Text(listOfNotNull(form.kind.cliName, probe?.version).joinToString(" "))
-                    Text("On $host", style = TextStyles.secondary, color = color(mutedColor))
-                }
+            HarnessHeading({ HarnessLogo(form.kind, size = 44.dp) }, listOfNotNull(form.kind.cliName, probe?.version).joinToString(" "), host) {
                 if (r != null || form.checking) ReadinessPill(r ?: Readiness("Checking…", ReadinessTone.Neutral), form.checking)
             }
             if (!form.checking) {
