@@ -291,31 +291,31 @@ internal fun ChangePreviewView(preview: ChangePreview) {
 @Composable
 private fun FieldChangeRow(change: FieldChange) {
     var expanded by remember(change) { mutableStateOf(false) }
-    val long = listOfNotNull(change.before, change.after).any { '\n' in it || it.length > SHORT_VALUE }
+    var cut by remember(change) { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(horizontal = Spacing.space10, vertical = Spacing.space8), verticalArrangement = Arrangement.spacedBy(Spacing.space4)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(change.field, Modifier.weight(1f), style = TextStyles.caption, fontWeight = FontWeight.Medium, color = color(mutedColor), singleLine = true)
-            if (long) Button(onClick = { expanded = !expanded }, style = ButtonStyle.Ghost, buttonSize = ButtonSize.Small, contentColor = color(accentColor)) {
+            if (cut) Button(onClick = { expanded = !expanded }, style = ButtonStyle.Ghost, buttonSize = ButtonSize.Small, contentColor = color(accentColor)) {
                 Text(if (expanded) "Show less" else "Show all", style = TextStyles.caption, singleLine = true)
             }
         }
         val lines = if (expanded) Int.MAX_VALUE else 3
-        change.before?.let { Value(it, removed = true, lines) }
+        change.before?.let { Value(it, removed = true, lines) { cut = true } }
         val after = change.after
-        if (after != null) Value(after, removed = false, lines)
+        if (after != null) Value(after, removed = false, lines) { cut = true }
         else Text("Removed", style = TextStyles.caption, color = color(destructiveColor))
     }
 }
 
 @Composable
-private fun Value(text: String, removed: Boolean, lines: Int) {
+private fun Value(text: String, removed: Boolean, lines: Int, onCut: () -> Unit) {
     val tone = if (removed) color(destructiveColor) else color(successColor)
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.menu)).background(tone.copy(alpha = 0.08f)).padding(horizontal = Spacing.space8, vertical = Spacing.space4),
         horizontalArrangement = Arrangement.spacedBy(Spacing.space6)) {
         Text(if (removed) "−" else "+", style = MonoStyle, color = tone)
         val strike = removed && '\n' !in text && text.length <= SHORT_VALUE
-        Text(text, Modifier.weight(1f), style = TextStyles.secondary.copy(textDecoration = if (strike) TextDecoration.LineThrough else null),
-            color = if (removed) color(mutedColor) else color(onBackgroundColor), maxLines = lines, overflow = TextOverflow.Ellipsis)
+        BasicText(text, Modifier.weight(1f), style = TextStyles.secondary.copy(textDecoration = if (strike) TextDecoration.LineThrough else null, color = if (removed) color(mutedColor) else color(onBackgroundColor)),
+            maxLines = lines, overflow = TextOverflow.Ellipsis, onTextLayout = { if (it.hasVisualOverflow) onCut() })
     }
 }
 
