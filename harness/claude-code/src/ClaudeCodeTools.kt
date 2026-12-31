@@ -79,8 +79,8 @@ internal fun host(url: String): String? =
     url.takeIf { "://" in it }?.substringAfter("://")?.substringBefore('/')?.substringBefore('?')?.substringBefore('#')
         ?.substringAfterLast('@')?.substringBefore(':')?.takeIf { it.isNotBlank() }
 
-/** The sign-in part of an address, the only thing an Approval hides of a command. */
-private val Credentials = Regex("""://[^/\s@'";|&?#]+@""")
+/** The sign-in part of an address, the only thing an Approval hides of a command; plain characters only, so nothing a shell would run is hidden. */
+private val Credentials = Regex("""://[\w.~%+:-]+@""")
 
 /** Text safe to show: control characters become spaces, addresses shrink to their host, and the length is bounded. */
 internal fun shown(text: String, limit: Int = MAX_SHOWN): String =
