@@ -84,7 +84,7 @@ sealed interface ChatItem {
         val waiting get() = asked || approval != null || questions != null || connect != null
         val trustHint get() = approval?.trustHint
         /** The user said no to it, which isn't a failure. The Server records only its output, so this reads that. */
-        val denied get() = isError && result?.let { it.startsWith("The user denied") || it.startsWith("Denied") } == true
+        val denied get() = isError && result?.let { text -> Refusals.any(text::startsWith) } == true
         val denialNote get() = result?.takeIf { denied }?.substringAfter(" Note: ", "")?.ifBlank { null }
     }
     data class Measurement(override val id: String, val metrics: RequestMetrics) : ChatItem
@@ -301,9 +301,9 @@ data class SessionState(
     val voiceRequested: Boolean = false,
     /** An external Agent's Session as its harness runs it, with what it waits on. */
     val resuming: Boolean = false,
-    /** A message waiting for permission to reach its third-party model provider. */
     /** The open Session's Agent, once the route resolves. */
     val agent: AgentInfo? = null,
+    /** A message waiting for permission to reach its third-party model provider. */
     val aiConsent: AiConsentRequest? = null,
 ) {
     val pending get() = data?.live?.pending.orEmpty()
@@ -453,12 +453,16 @@ class SessionViewModel(
         agent?.id?.let { repo.connection.config.loadDetails(it) }
     }
 
+    private suspend fun loadAgent(id: AgentId) {
+        if (state.value.agent?.id != id) client.call(AgentOperations.List, Unit).firstOrNull { it.id == id }?.let { info -> state.update { it.copy(agent = info) } }
+    }
+
     /** Catches up on the open Session's info, e.g. settings another Device changed while this one was offline. */
     private suspend fun refresh() {
+        route.agentId?.let { loadAgent(it) }
         loadModels()
         val agent = route.agentId ?: return
         repo.connection.config.loadDetails(agent)
-        if (state.value.agent?.id != agent) client.call(AgentOperations.List, Unit).firstOrNull { it.id == agent }?.let { info -> state.update { it.copy(agent = info) } }
         if (agent !in repo.state.value.skills && state.value.agent?.external != true) repo.loadSkills(agent)
         loadCapabilities(agent, route.sessionId, state.value.settings)
         val sessionId = route.sessionId ?: return
@@ -535,6 +539,14 @@ class SessionViewModel(
         if (delivery == SendDelivery.Queue && !current.canQueue) return
         if (delivery == SendDelivery.Steer && !current.canSteer) return
         if (current.capabilities?.chat?.actionable == false && !current.resumeOnSend) return
+        // A cached Session opens before its Agent is known, which decides what to ask about.
+        if (consent != null && current.agent == null) {
+            viewModelScope.launch {
+                catching { loadAgent(agent) }
+                if (state.value.agent != null) send(text, voice, action, delivery) else state.update { it.copy(unsent = text) }
+            }
+            return
+        }
         val provider = consentId(state.value.agent, state.value.settings.provider ?: state.value.defaults?.provider.orEmpty())
         if (consent?.needed(provider) == true) return state.update { it.copy(aiConsent = AiConsentRequest(provider, text, voice, action, delivery)) }
         val submission = pendingSubmission?.takeIf { it.text == text && it.attachments == pending.map { a -> a.id } && it.voice == voice && it.action == action && it.delivery == delivery }
@@ -821,3 +833,6 @@ class SessionViewModel(
 }
 
 private data class PendingSubmission(val id: String, val text: String, val attachments: List<String>, val voice: Boolean, val action: SurfaceAction?, val delivery: SendDelivery)
+
+/** How the Server and each harness start the output of a call the user or their rules refused. */
+private val Refusals = listOf("The user denied", "Denied", "Not approved", "Kinuvo did not approve")

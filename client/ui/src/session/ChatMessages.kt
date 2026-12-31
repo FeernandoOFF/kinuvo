@@ -391,7 +391,8 @@ private fun EmptyState(state: ChatState, modifier: Modifier) {
             // Balanced lines, so a wrap never leaves one word alone.
             Text(state.agent?.let { "Start a Session with ${it.name}" } ?: "Connecting…", style = TextStyles.headline.copy(lineBreak = LineBreak.Heading), lineHeight = 28.sp,
                 fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
-            Text("Ask anything, like “plan my week” or “remind me every Monday to send the report”.", color = color(mutedColor), textAlign = TextAlign.Center, style = LocalTextStyle.current.copy(lineBreak = LineBreak.Heading))
+            Text(if (state.external) "Ask about its working folder, like “what does this project do?” or “run the tests and fix what fails”."
+                else "Ask anything, like “plan my week” or “remind me every Monday to send the report”.", color = color(mutedColor), textAlign = TextAlign.Center, style = LocalTextStyle.current.copy(lineBreak = LineBreak.Heading))
         }
     }
 }
@@ -440,6 +441,9 @@ private fun NoticeRow(message: String) = Row(Modifier.fillMaxWidth().border(1.dp
 private val HarnessTools = setOf("claude-code", "codex")
 
 private val ShellWrapper = Regex("""^(?:/\S+/)?(?:zsh|bash|sh) -l?c (['"])(.*)\1$""", RegexOption.DOT_MATCHES_ALL)
+
+/** Whether the call is a shell command, not another tool that happens to take a `command`. */
+private val ChatItem.ToolCall.runsCommand get() = identity?.instance?.pluginId.let { it in HarnessTools || it == "kinuvo.exec" && identity?.localId == "shell" }
 
 /** The command itself, without the shell a harness starts it in, e.g. Codex's `/bin/zsh -lc '…'`. */
 internal fun bareCommand(command: String) = ShellWrapper.find(command.trim())?.groupValues?.get(2) ?: command
@@ -602,7 +606,7 @@ private fun ToolCallView(item: ChatItem.ToolCall, border: Boolean = true, action
         }
     }, footer = item.denialNote?.let { note -> { DenialNote(note) } }) {
         Column(verticalArrangement = Arrangement.spacedBy(Spacing.space8)) {
-            val command = commandOf(item.args)
+            val command = commandOf(item.args).takeIf { item.runsCommand }
             if (command != null) CodeBlock(bareCommand(command), language = "Command")
             else if (!label.skill && item.args.isNotBlank()) CodeBlock(prettyJson(item.args), language = "Arguments")
             item.result?.let { CodeBlock(it, language = if (item.isError) "Error" else "Result", previewChars = 4000, error = item.isError) }
