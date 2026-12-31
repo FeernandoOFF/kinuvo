@@ -152,9 +152,9 @@ internal fun ImageGenerationSettingsPane(p: Pane) {
     val state = p.ui.state
     DetailPane(p.back, "Image generation", error = p.ui.error,
         info = "Uses the Session’s model when it can generate images, then this fallback.") {
-        RowGroup("Image model") {
+        RowGroup("When the chat's model can't make images") {
             if (state.imageModels.isEmpty()) GroupRow("No image-capable model", subtitle = "Connect a model provider that can generate images.")
-            else PickerRow("Fallback model", listOf(null) + state.imageModels, state.imageModel,
+            else PickerRow("Model", listOf(null) + state.imageModels, state.imageModel,
                 { it?.let { "${it.provider} / ${it.model}" } ?: "Automatic" + state.automaticImageModel?.let { " (${it.model})" }.orEmpty() }, p.actions.onSaveImageModel)
         }
     }

@@ -29,14 +29,14 @@ internal fun ServerVoiceSettings() {
     val model = koinViewModel<ServerVoiceViewModel>()
     val state by model.state.collectAsState()
     state.live.unavailable?.let { LiveVoiceSignIn(it, state.deviceCode) { model.signIn(it.signInProvider) } }
-    if (state.live.available) SwitchRow(
-        "Live voice",
-        state.live.enabled,
-        model::live,
-        subtitle = "Talk with ChatGPT's realtime voice model through your ChatGPT subscription. The call runs on this Device; the Server sets it up. Replaces the models below during Voice chat.",
-    )
-    if (state.live.available) {
+    if (state.live.available) RowGroup {
         val uri = LocalUriHandler.current
+        SwitchRow(
+            "Live voice",
+            state.live.enabled,
+            model::live,
+            subtitle = "Talk with ChatGPT's realtime voice through your ChatGPT subscription, instead of the models below.",
+        )
         ActionRow("About live calls", Lucide.ExternalLink, { runCatching { uri.openUri(LiveCallsGuide) } })
     }
     if (!state.downloadsSupported) {

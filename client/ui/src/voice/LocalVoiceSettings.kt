@@ -152,8 +152,8 @@ private fun VoiceModelRow(
 @Composable
 private fun VoiceSection(title: String, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-        VoiceText(title, muted = true, size = 13)
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.menu)).background(color(panelColor)), content = content)
+        SectionLabel(title, Modifier.padding(start = Spacing.space6))
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.large)).background(color(panelColor)), content = content)
     }
 }
 

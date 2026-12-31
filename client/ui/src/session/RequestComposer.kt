@@ -15,7 +15,10 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.TextFieldState
@@ -298,8 +301,18 @@ internal fun Actions(wide: Boolean, primary: @Composable (Modifier) -> Unit, oth
 }
 
 @Composable
-internal fun CommandBox(text: String, maxLines: Int) = Text(text, Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.menu)).background(color(codeColor)).padding(horizontal = Spacing.space12, vertical = 9.dp),
-    style = MonoStyle, color = color(onCodeColor), maxLines = maxLines, overflow = TextOverflow.Ellipsis)
+internal fun CommandBox(text: String, maxLines: Int) {
+    var expanded by remember(text) { mutableStateOf(false) }
+    var cut by remember(text) { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.menu)).background(color(codeColor))) {
+        BasicText(text, Modifier.fillMaxWidth().then(if (expanded) Modifier.heightIn(max = 280.dp).verticalScroll(rememberScrollState()) else Modifier).padding(horizontal = Spacing.space12, vertical = 9.dp),
+            style = MonoStyle.copy(color = color(onCodeColor)), maxLines = if (expanded) Int.MAX_VALUE else maxLines, overflow = TextOverflow.Ellipsis,
+            onTextLayout = { if (!expanded) cut = it.hasVisualOverflow })
+        // Nobody should allow a command without knowing there is more of it.
+        if (cut) Text(if (expanded) "Show less" else "Show the whole command", Modifier.fillMaxWidth().clickable(role = Role.Button) { expanded = !expanded }
+            .padding(horizontal = Spacing.space12, vertical = Spacing.space10), style = TextStyles.caption, fontWeight = FontWeight.SemiBold, color = color(onCodeColor))
+    }
+}
 
 @Composable
 private fun ApprovalBody(event: PendingInteraction.Approval, input: RequestInput, wide: Boolean, onDecision: (ApprovalDecision) -> Unit) {
@@ -312,7 +325,7 @@ private fun ApprovalBody(event: PendingInteraction.Approval, input: RequestInput
         event.preview?.let { ChangePreviewView(it) }
         val command = if (event.isShell()) commandOf(event.args) else null
         if (command != null) {
-            CommandBox("$ $command", maxLines = 3)
+            CommandBox("$ $command", maxLines = 8)
         }
         val json = prettyJson(event.args)
         // Without a command or preview to show, the arguments are what's being approved; otherwise they and the tool's ID are details.

@@ -432,11 +432,16 @@ private fun NoticeRow(message: String) = Row(Modifier.fillMaxWidth().border(1.dp
 
 private val HarnessTools = setOf("claude-code", "codex")
 
+private val ShellWrapper = Regex("""^(?:/\S+/)?(?:zsh|bash|sh) -l?c (['"])(.*)\1$""", RegexOption.DOT_MATCHES_ALL)
+
+/** The command itself, without the shell a harness starts it in, e.g. Codex's `/bin/zsh -lc '…'`. */
+internal fun bareCommand(command: String) = ShellWrapper.find(command.trim())?.groupValues?.get(2) ?: command
+
 /** The command, file or page a Claude Code or Codex tool call is about; a file by its name, as its folders are often long. */
 private fun harnessTarget(args: String): String? {
     val json = runCatching { ProtocolJson.parseToJsonElement(args).jsonObject }.getOrNull() ?: return null
     fun text(key: String) = (json[key] as? JsonPrimitive)?.contentOrNull?.lineSequence()?.firstOrNull()?.take(80)
-    return text("command") ?: text("cmd") ?: (text("file_path") ?: text("path"))?.substringAfterLast('/') ?: text("url") ?: text("query") ?: text("pattern")
+    return (json["command"] as? JsonPrimitive)?.contentOrNull?.let { bareCommand(it).lineSequence().first().take(80) } ?: text("cmd") ?: (text("file_path") ?: text("path"))?.substringAfterLast('/') ?: text("url") ?: text("query") ?: text("pattern")
 }
 
 private class ToolLabel(val icon: ImageVector, val title: String, val subtitle: String?, val skill: Boolean = false)
@@ -590,7 +595,9 @@ private fun ToolCallView(item: ChatItem.ToolCall, border: Boolean = true, action
         }
     }, footer = item.denialNote?.let { note -> { DenialNote(note) } }) {
         Column(verticalArrangement = Arrangement.spacedBy(Spacing.space8)) {
-            if (!label.skill && item.args.isNotBlank()) CodeBlock(prettyJson(item.args), language = "Arguments")
+            val command = commandOf(item.args)
+            if (command != null) CodeBlock(bareCommand(command), language = "Command")
+            else if (!label.skill && item.args.isNotBlank()) CodeBlock(prettyJson(item.args), language = "Arguments")
             item.result?.let { CodeBlock(it, language = if (item.isError) "Error" else "Result", previewChars = 4000, error = item.isError) }
             ToolAttachments(item.attachments, actions)
         }
