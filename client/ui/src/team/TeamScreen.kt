@@ -53,6 +53,7 @@ fun TeamScreen(model: TeamViewModel, agents: List<AgentInfo>, onOpenSession: (Ag
     allowed: suspend (List<AgentId>) -> Boolean = { true }) {
     val state by model.state.collectAsState()
     val scope = rememberCoroutineScope()
+    var checking by remember { mutableStateOf(false) }
     var editing by rememberSaveable { mutableStateOf(false) }
     val team = state.team
     val draft = rememberTextFieldState(state.draft)
@@ -83,8 +84,13 @@ fun TeamScreen(model: TeamViewModel, agents: List<AgentInfo>, onOpenSession: (Ag
                 }
             }
             state.error?.let { Text(it, Modifier.widthIn(max = ContentWidth).fillMaxWidth(), style = TextStyles.secondary, color = color(destructiveColor)) }
-            TeamComposer(draft, team, agents, state.runningMember != null, state.sending, Modifier.widthIn(max = ContentWidth), onMention = { id -> draft.edit { append("@${id.value} ") } },
-                onSend = { scope.launch { if (allowed(team.members.map { it.agentId })) model.send() } }, onStop = model::stop)
+            TeamComposer(draft, team, agents, state.runningMember != null, state.sending || checking, Modifier.widthIn(max = ContentWidth), onMention = { id -> draft.edit { append("@${id.value} ") } },
+                onSend = {
+                    if (!checking) scope.launch {
+                        checking = true
+                        try { if (allowed(team.members.map { it.agentId })) model.send() } finally { checking = false }
+                    }
+                }, onStop = model::stop)
         }
     }
 }
