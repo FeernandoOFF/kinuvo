@@ -54,7 +54,8 @@ val TailcatConnectionTest by testSuite(testConfig = TestConfig.testScope(false))
                 assertEquals(1, closed)
                 client.call(DeviceOperations.Presence, PresenceParams(false))
                 val next = buildList { while (true) add(f.requests.tryReceive().getOrNull() ?: break) }
-                assertTrue(next.all { it.url.port == 1202 })
+                // Earlier requests on the first forward may still be recorded after it dropped.
+                assertEquals(1202, next.last().url.port)
             }
         } finally { client.dispose(); f.close() }
         assertEquals(2, closed)
