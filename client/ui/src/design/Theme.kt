@@ -7,6 +7,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.text.TextStyle
@@ -26,6 +27,7 @@ import com.composeunstyled.LocalTextStyle
 import com.composeunstyled.theme.Theme
 import com.composeunstyled.theme.ThemeToken
 import com.composeunstyled.theme.buildTheme
+import kotlin.math.pow
 import org.jetbrains.compose.resources.Font
 import ui.generated.resources.Res
 import ui.generated.resources.libron_bold
@@ -70,6 +72,17 @@ private fun Palette.withAccent(accent: Color) = Palette(
     background, sidebar, rail, panel, field, subtle, text, muted, border,
     accent, if (accent.luminance() > 0.4f) Color(0xFF1F1E1B) else Color.White, code, onCode, destructive, warning, success,
 )
+
+/** The accent for text and links: darkened on light backgrounds until it is readable, e.g. a yellow Agent's. */
+internal val accentTextColor: Color @Composable get() {
+    val accent = color(accentColor)
+    val luminance = accent.luminance()
+    if (color(backgroundColor).luminance() < 0.5f || luminance <= READABLE_LUMINANCE) return accent
+    return lerp(Color.Black, accent, (READABLE_LUMINANCE / luminance).pow(1 / 2.2f))
+}
+
+/** About 4.5:1 on white. */
+private const val READABLE_LUMINANCE = 0.165f
 
 private val LocalAccent = compositionLocalOf<Color?> { null }
 

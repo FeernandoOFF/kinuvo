@@ -90,7 +90,7 @@ private fun MarkdownContent(text: String, modifier: Modifier, style: TextStyle, 
         h3 = heading, h4 = heading, h5 = heading, h6 = heading,
         text = style, paragraph = style, list = style, bullet = style, ordered = style, table = style, quote = style,
         code = style.copy(fontFamily = FontFamily.Monospace), inlineCode = style.copy(fontFamily = FontFamily.Monospace),
-        textLink = TextLinkStyles(SpanStyle(color = accent, textDecoration = TextDecoration.None)),
+        textLink = TextLinkStyles(SpanStyle(color = accentTextColor, textDecoration = TextDecoration.None)),
     )
     val annotator = markdownAnnotator { content, node ->
         if (node.type == CODE_SPAN) {
