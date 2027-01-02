@@ -381,6 +381,26 @@ val RemoteViewTest by testSuite(testConfig = TestConfig.testScope(true)) {
             } finally { session.close() }
         }
     }
+    test("a Stop before the Session gets to the prompt still ends its turn") {
+        with(testScope) {
+            val source = ViewSource().apply { sendGate = CompletableDeferred() }
+            val receiving = ViewReceiver(backgroundScope)
+            val session = receiving.open(source)
+            try {
+                source.snapshot(); runCurrent()
+                val first = async { session.submit(receiving.input, SteeringSource.None) }
+                runCurrent()
+                first.cancel(); runCurrent()
+                source.receiptGate = CompletableDeferred()
+                source.snapshot(); runCurrent()
+                val second = async { session.submit(receiving.input.copy(runId = RunId("second-run"), submissionId = "second"), SteeringSource.None) }
+                runCurrent()
+                second.cancel(); runCurrent()
+                assertTrue(HarnessEvent.TurnTerminal(RunId("second-run"), RunEndOutcome.Cancelled) in receiving.events)
+                source.receiptGate!!.complete(Unit); runCurrent()
+            } finally { session.close() }
+        }
+    }
     test("a send that never lands stops being looked up") {
         with(testScope) {
             val source = ViewSource().apply { sendGate = CompletableDeferred() }

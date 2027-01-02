@@ -175,12 +175,12 @@ internal suspend fun openRemoteView(
                 require(input.attachments.isEmpty()) { "Remote attachments are unsupported" }
                 val id = requireNotNull(input.submissionId) { "Remote submission needs its local admission identity" }
                 val run = requireNotNull(input.runId) { "Remote submission needs its admitted run" }
-                lock.withLock { sending += id }
                 try { return deliver(id, run, input) } finally { withContext(NonCancellable) { lock.withLock { sending -= id } } }
             }
             private suspend fun deliver(id: String, run: RunId, input: ExecutionInput): ExecutionAcceptance {
                 val completed = try {
                     lock.withLock {
+                        sending += id
                         check(!cursor.lost && !lostReported) { "The source connection is lost" }
                         settleUndelivered(id)
                         if (cursor.submissions.any { it.key != id && !it.value.terminal }) throw ExecutionRejected("The source is already running a turn")
