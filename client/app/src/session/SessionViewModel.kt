@@ -108,7 +108,7 @@ sealed interface ChatRow {
     data class Steps(val steps: List<ChatItem>) : ChatRow {
         override val key get() = steps.first().id
         val tools get() = steps.filterIsInstance<ChatItem.ToolCall>()
-        val failed get() = tools.count { it.isError }
+        val failed get() = tools.count { it.isError && !it.denied }
     }
 }
 

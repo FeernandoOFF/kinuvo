@@ -89,6 +89,7 @@ val ExecutionSessionStateTest by testSuite(testConfig = TestConfig.testScope(fal
     test("denied tool keeps the users note") {
         val call = ChatItem.ToolCall("t", ToolCallId("t"), "shell", "{}", result = "The user denied this call. Note: not now", isError = true)
         assertTrue(call.denied)
+        assertEquals(0, ChatRow.Steps(listOf(call)).failed)
         assertEquals("not now", call.denialNote)
         assertNull(call.copy(result = "The user denied this call.").denialNote)
     }

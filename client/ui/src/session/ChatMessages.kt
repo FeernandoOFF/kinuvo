@@ -85,6 +85,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import kinuvo.protocol.usage.RequestMetrics
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 
 private const val FollowSettle = 800L
 
@@ -527,7 +528,7 @@ internal fun StepsView(row: ChatRow.Steps, active: Boolean, initiallyExpanded: B
                     if (active) running?.subtitle?.let { Text(it, style = TextStyles.caption, color = color(mutedColor), singleLine = true, overflow = TextOverflow.Ellipsis) }
                     else Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
                         // One icon per kind of tool, red when any of that kind failed.
-                        val kinds = row.tools.groupBy { it.label().icon }.map { (icon, calls) -> icon to calls.any { it.isError } }
+                        val kinds = row.tools.groupBy { it.label().icon }.map { (icon, calls) -> icon to calls.any { it.isError && !it.denied } }
                         kinds.take(MaxStepIcons).forEach { (icon, failed) -> Icon(icon, Modifier.size(12.dp), tint = color(if (failed) destructiveColor else mutedColor)) }
                         if (kinds.size > MaxStepIcons) Text("+${kinds.size - MaxStepIcons}", style = TextStyles.overline, color = color(mutedColor))
                     }
@@ -607,7 +608,10 @@ private fun ToolCallView(item: ChatItem.ToolCall, border: Boolean = true, action
     }, footer = item.denialNote?.let { note -> { DenialNote(note) } }) {
         Column(verticalArrangement = Arrangement.spacedBy(Spacing.space8)) {
             val command = commandOf(item.args).takeIf { item.runsCommand }
-            if (command != null) CodeBlock(bareCommand(command), language = "Command")
+            if (command != null) {
+                CodeBlock(bareCommand(command), language = "Command")
+                otherArguments(item.args)?.let { CodeBlock(it, language = "Arguments") }
+            }
             else if (!label.skill && item.args.isNotBlank()) CodeBlock(prettyJson(item.args), language = "Arguments")
             item.result?.let { CodeBlock(it, language = if (item.isError) "Error" else "Result", previewChars = 4000, error = item.isError) }
             ToolAttachments(item.attachments, actions)
@@ -720,6 +724,10 @@ private fun CompactionMarker(item: ChatItem.Compaction) {
 
 internal fun commandOf(args: String): String? =
     runCatching { Json.parseToJsonElement(args).jsonObject["command"]?.jsonPrimitive?.content }.getOrNull()
+
+/** A command's remaining arguments, e.g. the folder it ran in; null when there are none. */
+private fun otherArguments(args: String): String? = runCatching { Json.parseToJsonElement(args).jsonObject - "command" }.getOrNull()
+    ?.takeIf { it.isNotEmpty() }?.let { prettyJson(JsonObject(it).toString()) }
 
 private val PrettyJson = Json { prettyPrint = true }
 
