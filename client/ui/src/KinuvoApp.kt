@@ -77,6 +77,8 @@ import androidx.navigation3.scene.Scene
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.shrinkHorizontally
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.runtime.*
@@ -276,12 +278,15 @@ fun KinuvoApp(app: AppViewModel = koinViewModel(), initialRoute: Route? = null, 
             fun cover(action: () -> Unit) = { homeEdits.leave { action(); shell.revealed = false } }
             val consent = koinInject<AiConsent>()
             var asking by remember { mutableStateOf<Pair<String, CompletableDeferred<Boolean>>?>(null) }
+            val askingLock = remember { Mutex() }
             /** Asks once for each provider or harness a message to [agentIds] would reach; false when the user declines one. */
-            suspend fun allowed(agentIds: List<AgentId>): Boolean = agentIds.all { id ->
-                val agent = appState.agents.firstOrNull { it.id == id }
-                val provider = consentId(agent, if (agent?.external == true) "" else app.provider(id))
-                if (!consent.needed(provider)) return@all true
-                CompletableDeferred<Boolean>().also { asking = provider to it }.await().also { if (it) consent.grant(provider) }
+            suspend fun allowed(agentIds: List<AgentId>): Boolean = askingLock.withLock {
+                agentIds.all { id ->
+                    val agent = appState.agents.firstOrNull { it.id == id }
+                    val provider = consentId(agent, if (agent?.external == true) "" else app.provider(id))
+                    if (!consent.needed(provider)) return@all true
+                    CompletableDeferred<Boolean>().also { asking = provider to it }.await().also { if (it) consent.grant(provider) }
+                }
             }
             val shellActions = ShellActions(
                 onSelectAgent = { id -> homeEdits.leave { app.selectAgent(id, backStack.lastOrNull(), compact, history::switchTo) } },
