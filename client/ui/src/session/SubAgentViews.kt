@@ -295,7 +295,7 @@ private fun FieldChangeRow(change: FieldChange) {
     Column(Modifier.fillMaxWidth().padding(horizontal = Spacing.space10, vertical = Spacing.space8), verticalArrangement = Arrangement.spacedBy(Spacing.space4)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(change.field, Modifier.weight(1f), style = TextStyles.caption, fontWeight = FontWeight.Medium, color = color(mutedColor), singleLine = true)
-            if (cut) Button(onClick = { expanded = !expanded }, style = ButtonStyle.Ghost, buttonSize = ButtonSize.Small, contentColor = color(accentColor)) {
+            if (cut) Button(onClick = { expanded = !expanded }, style = ButtonStyle.Ghost, buttonSize = ButtonSize.Small, contentColor = accentTextColor) {
                 Text(if (expanded) "Show less" else "Show all", style = TextStyles.caption, singleLine = true)
             }
         }

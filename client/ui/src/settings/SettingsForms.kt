@@ -60,7 +60,7 @@ internal fun DetailPane(back: (() -> Unit)?, title: String, error: String? = nul
         SettingsPageHeader(title, back, subtitle = subtitle, info = info, contentWidth = DetailWidth, trailing = trailing)
         Box(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), contentAlignment = Alignment.TopCenter) {
             Column(
-                Modifier.widthIn(max = DetailWidth).fillMaxWidth().padding(horizontal = Spacing.space16, vertical = Spacing.space12),
+                Modifier.widthIn(max = DetailWidth).fillMaxWidth().padding(start = Spacing.space16, end = Spacing.space16, top = Spacing.space12, bottom = Spacing.space32),
                 verticalArrangement = Arrangement.spacedBy(Spacing.space16),
             ) {
                 error?.let { ErrorMessage(it) }
