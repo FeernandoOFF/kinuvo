@@ -95,7 +95,8 @@ val GatewayRemoteTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 within { admitted.await() }
                 dropped.cancelAndJoin()
                 release.complete(Unit)
-                val retries = coroutineScope { List(8) { async { remote.call(ExecutionOperations.RemoteSend, RemoteSendParams(input, PolicyCeiling(tolerance = "full"))) } }.awaitAll() }
+                // One below the limit: the dropped request may still hold its place.
+                val retries = coroutineScope { List(7) { async { remote.call(ExecutionOperations.RemoteSend, RemoteSendParams(input, PolicyCeiling(tolerance = "full"))) } }.awaitAll() }
                 assertEquals(1, retries.distinct().size)
                 assertTrue(retries.first().queued)
                 val view = RawStream(scope, http, url, token, emptyList(), views = remoteView(session))
