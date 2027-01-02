@@ -37,6 +37,11 @@ data class SessionProjection(
 
 private const val TITLE_CHARS = 60
 
-/** [text] cut at a word to fit a list. */
-private fun shortTitle(text: String): String =
-    if (text.length <= TITLE_CHARS) text else text.take(TITLE_CHARS).let { cut -> cut.substringBeforeLast(' ', cut).trimEnd() } + "…"
+/** [text] on one line, cut at a word to fit a list. */
+internal fun shortTitle(text: String): String {
+    val line = text.trim().replace(Whitespace, " ")
+    if (line.length <= TITLE_CHARS) return line
+    return line.take(TITLE_CHARS + 1).substringBeforeLast(' ', line.take(TITLE_CHARS)) + "…"
+}
+
+private val Whitespace = Regex("\\s+")
