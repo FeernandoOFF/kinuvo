@@ -180,7 +180,8 @@ data class AcpForm(
 
 /**
  * The native CLI connection (Claude Code or Codex, per [kind]) being added or edited: [executable] is its command on the Server's PATH or an
- * absolute path, [model] an optional model name. Kinuvo's own Policy decides each tool call. [probe] is the last check, of [probed].
+ * absolute path, [model] an optional model name. Kinuvo's own Policy decides each tool call. [probe] is the last check, of the command in [probed];
+ * it also lists the models to pick from.
  */
 data class NativeForm(
     val kind: ExecutionKind = ExecutionKind.ClaudeCode,
@@ -192,8 +193,13 @@ data class NativeForm(
     val probed: ExecutionConnection? = null,
     val checking: Boolean = false,
 ) {
-    val typed: ExecutionConnection get() = executable.trim().let { command -> model.trim().ifEmpty { null }.let { if (kind == ExecutionKind.Codex) ExecutionConnection.Codex(command, it) else ExecutionConnection.ClaudeCode(command, it) } }
-    val checked get() = probe != null && probed == typed
+    val typed: ExecutionConnection get() = connecting(model.trim().ifEmpty { null })
+    /** A check covers the command, whichever model is picked after it. */
+    val target: ExecutionConnection get() = connecting(null)
+    val checked get() = probe != null && probed == target
+    val models: List<HarnessModel> get() = probe?.models.orEmpty()
+
+    private fun connecting(model: String?) = executable.trim().let { if (kind == ExecutionKind.Codex) ExecutionConnection.Codex(it, model) else ExecutionConnection.ClaudeCode(it, model) }
 
     fun problems(connections: List<HarnessConnectionStatus>): List<String> = buildList {
         nameProblem(connections)?.let(::add)
@@ -223,6 +229,12 @@ data class NativeForm(
     )
 
     companion object {
+        /** A new form under a name none of [connections] has. */
+        fun new(kind: ExecutionKind, connections: List<HarnessConnectionStatus>): NativeForm {
+            val names = generateSequence(1) { it + 1 }.map { if (it == 1) kind.cliName else "${kind.cliName} $it" }
+            return NativeForm(kind, name = names.first { nameProblem(it, null, connections) == null })
+        }
+
         fun of(status: HarnessConnectionStatus): NativeForm {
             val (executable, model) = when (val c = status.config.connection) { is ExecutionConnection.Codex -> c.executable to c.model; is ExecutionConnection.ClaudeCode -> c.executable to c.model; else -> null to null }
             return NativeForm(status.kind, status.config.id, status.config.name, executable ?: status.kind.cliCommand, model.orEmpty())

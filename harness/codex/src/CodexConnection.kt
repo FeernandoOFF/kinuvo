@@ -124,6 +124,10 @@ class CodexConnection(
 
     suspend fun readAccount() = call("account/read", AccountReadParams(refreshToken = false), AccountReadParams.serializer(), AccountReadResponse.serializer())
 
+    /** The first page of the models this account can use. */
+    internal suspend fun listModels(timeoutMillis: Long = requestTimeoutMillis) =
+        call("model/list", ModelListParams(), ModelListParams.serializer(), ModelListResponse.serializer(), timeoutMillis).data
+
     suspend fun readConfig(cwd: String?, timeoutMillis: Long = requestTimeoutMillis) =
         call("config/read", ConfigReadParams(includeLayers = true, cwd = cwd), ConfigReadParams.serializer(), ConfigReadResponse.serializer(), timeoutMillis)
 

@@ -93,12 +93,22 @@ val HarnessTest by testSuite(testConfig = TestConfig.testScope(false)) {
                 assertFalse(form.saveable(emptyList()))
                 val ok = form.copy(probe = ExecutionProbe(ExecutionReadiness(true, true)), probed = form.typed)
                 assertTrue(ok.saveable(emptyList()))
-                assertFalse(ok.copy(model = "opus").checked)
+                assertTrue(ok.copy(model = "opus").checked)
+                assertFalse(ok.copy(executable = "/opt/claude").checked)
                 assertFalse(ok.copy(probe = ExecutionProbe(ExecutionReadiness(true, false, "x", "incompatible"))).saveable(emptyList()))
                 assertTrue(ok.copy(probe = ExecutionProbe(ExecutionReadiness(true, false, "x", "needs_sign_in"))).saveable(emptyList()))
                 val saved = HarnessConnectionStatus(ok.connection(emptyList()), ExecutionReadiness(true, true))
                 assertEquals(ExecutionKind.ClaudeCode, saved.kind)
                 assertEquals(form.typed, NativeForm.of(saved).typed)
+            }
+        }
+
+        test("a second CLI connection starts under a free name") {
+            with(it) {
+                val first = HarnessConnectionStatus(NativeForm.new(ExecutionKind.ClaudeCode, emptyList()).connection(emptyList()), ExecutionReadiness(true, true))
+                assertEquals("Claude Code", first.config.name)
+                assertEquals("Claude Code 2", NativeForm.new(ExecutionKind.ClaudeCode, listOf(first)).name)
+                assertEquals("Codex", NativeForm.new(ExecutionKind.Codex, listOf(first)).name)
             }
         }
 

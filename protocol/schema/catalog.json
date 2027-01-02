@@ -13775,6 +13775,18 @@
             "type": "json"
           },
           "optional": true
+        },
+        {
+          "name": "models",
+          "shape": {
+            "type": "list",
+            "element": {
+              "type": "ref",
+              "name": "kinuvo.protocol.execution.HarnessModel"
+            },
+            "dropsUnknown": false
+          },
+          "optional": true
         }
       ]
     },
@@ -14118,6 +14130,49 @@
           "shape": {
             "type": "ref",
             "name": "kinuvo.protocol.execution.ExecutionCapabilities"
+          },
+          "optional": true
+        }
+      ]
+    },
+    "kinuvo.protocol.execution.HarnessModel": {
+      "type": "object",
+      "fields": [
+        {
+          "name": "id",
+          "shape": {
+            "type": "string"
+          },
+          "optional": false
+        },
+        {
+          "name": "name",
+          "shape": {
+            "type": "string"
+          },
+          "optional": false
+        },
+        {
+          "name": "description",
+          "shape": {
+            "type": "nullable",
+            "of": {
+              "type": "string"
+            }
+          },
+          "optional": true
+        },
+        {
+          "name": "default",
+          "shape": {
+            "type": "boolean"
+          },
+          "optional": true
+        },
+        {
+          "name": "older",
+          "shape": {
+            "type": "boolean"
           },
           "optional": true
         }

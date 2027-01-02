@@ -10,7 +10,9 @@ import kinuvo.harness.HarnessPolicy
 import kinuvo.harness.HarnessToolCategory
 import kinuvo.protocol.execution.ExecutionConnection
 import kinuvo.protocol.execution.ExecutionProbe
+import kinuvo.protocol.execution.ExecutionReadiness
 import kinuvo.protocol.execution.HarnessConnection
+import kinuvo.protocol.execution.HarnessModel
 import kinuvo.protocol.session.SessionId
 import kinuvo.testing.RealTime
 import kotlinx.coroutines.Dispatchers
@@ -90,9 +92,17 @@ val CodexFactoryTest by testSuite(testConfig = TestConfig.testScope(false)) {
         probing(rig) { probe ->
             assertEquals(true to true, probe.readiness.configured to probe.readiness.online)
             assertEquals("0.178.0" to true, probe.version to probe.authenticated)
+            assertEquals(listOf(HarnessModel("gpt-a", "GPT-A", "Best", default = true), HarnessModel("gpt-b", "gpt-b")), probe.models)
             assertEquals(listOf("codex", "--version"), rig.commands.first())
             assertEquals(listOf("codex", "app-server", "--stdio", "--strict-config"), rig.commands.last())
             assertTrue(rig.environments.last()["CODEX_HOME"]!!.startsWith(rig.temporary.path))
+        }
+    }
+
+    test("a CLI that can't list its models is still ready") {
+        probing(ProbeRig(env = mapOf("FAKE_NO_MODELS" to "1"))) { probe ->
+            assertEquals(ExecutionReadiness(true, true), probe.readiness)
+            assertEquals(emptyList(), probe.models)
         }
     }
 

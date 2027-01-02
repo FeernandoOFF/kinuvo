@@ -29,6 +29,7 @@ import kinuvo.harness.HarnessVerdict
 import kinuvo.protocol.execution.ExecutionConnection
 import kinuvo.protocol.execution.ExecutionReadiness
 import kinuvo.protocol.execution.HarnessConnection
+import kinuvo.protocol.execution.HarnessModel
 import kinuvo.testing.RealTime
 import kotlinx.coroutines.Dispatchers
 import java.io.File
@@ -104,6 +105,7 @@ val ClaudeCodeFactoryTest by testSuite(testConfig = TestConfig.testScope(false))
         assertEquals(ExecutionReadiness(true, true), probe.readiness)
         assertEquals("2.1.341", probe.version)
         assertEquals(true, probe.authenticated)
+        assertEquals(listOf(HarnessModel("opus", "Opus 5.6", "For complex work", default = true), HarnessModel("claude-opus-5-5", "Opus 5.5", older = true)), probe.models)
         assertTrue(rig.directories.all { it != null && !File(it).exists() })
         assertTrue(rig.directories.toSet().size == 1)
     }

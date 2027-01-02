@@ -10013,7 +10013,13 @@
             }
           ]
         },
-        "authMethods": {}
+        "authMethods": {},
+        "models": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/kinuvo.protocol.execution.HarnessModel"
+          }
+        }
       },
       "required": [
         "readiness"
@@ -10282,6 +10288,37 @@
       "required": [
         "config",
         "readiness"
+      ]
+    },
+    "kinuvo.protocol.execution.HarnessModel": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "default": {
+          "type": "boolean"
+        },
+        "older": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "name"
       ]
     },
     "kinuvo.protocol.execution.HarnessOptionValue": {

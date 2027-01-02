@@ -105,8 +105,13 @@ data class ExecutionSnapshot(
 @Serializable
 data class ExternalApprovalOption(val id: String, val label: String, val kind: String)
 
+/** A model a harness offers its account. [default] is the one it uses when none is chosen; [older] ones are kept behind the current line. */
 @Serializable
-data class ExecutionProbe(val readiness: ExecutionReadiness, val title: String? = null, val version: String? = null, val authenticated: Boolean? = null, val authMethods: JsonElement? = null)
+data class HarnessModel(val id: String, val name: String, val description: String? = null, val default: Boolean = false, val older: Boolean = false)
+
+/** [models] is empty when the harness doesn't list them. */
+@Serializable
+data class ExecutionProbe(val readiness: ExecutionReadiness, val title: String? = null, val version: String? = null, val authenticated: Boolean? = null, val authMethods: JsonElement? = null, val models: List<HarnessModel> = emptyList())
 
 /** Input-only link credential; never part of ExecutionCatalog. */
 @Serializable

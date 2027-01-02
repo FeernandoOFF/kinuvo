@@ -152,16 +152,22 @@ class SettingsViewModel(
             config.connected.collect { if (it && state.value.tasks == null && state.value.knowledge == null && state.value.secrets == null && state.value.services.isEmpty() && state.value.serverRules == null) reloadServer() }
         }
         viewModelScope.launch {
+            var checked = false
             config.connection.harnesses.state.collect { h ->
                 state.update { s ->
                     val opening = s.acp == null && s.native == null && route.editing && route.section == SettingsSection.Harnesses
                     val existing = h.connections?.firstOrNull { it.config.id == route.item }
                     val cli = existing?.kind?.takeIf { it.cli } ?: when (route.item) { ClaudeCodeItem -> ExecutionKind.ClaudeCode; CodexItem -> ExecutionKind.Codex; else -> null }
                     when {
-                        opening && cli != null -> s.copy(harnesses = h, native = existing?.let(NativeForm::of) ?: NativeForm(cli))
+                        opening && cli != null && h.connections != null -> s.copy(harnesses = h, native = existing?.let(NativeForm::of) ?: NativeForm.new(cli, h.connections.orEmpty()))
                         opening && (route.item == null || existing != null) -> s.copy(harnesses = h, acp = existing?.let(AcpForm::of) ?: AcpForm())
                         else -> s.copy(harnesses = h)
                     }
+                }
+                // Checking sends no prompt, so a form opens with its state and models already on the way.
+                if (!checked && state.value.native != null) {
+                    checked = true
+                    checkNative()
                 }
             }
         }
@@ -397,7 +403,7 @@ class SettingsViewModel(
         editNative { it.copy(checking = true) }
         try {
             val probe = config.connection.harnesses.probe(form.connection(state.value.harnesses.connections.orEmpty()))
-            editNative { it.copy(probe = probe, probed = form.typed) }
+            editNative { it.copy(probe = probe, probed = form.target) }
         } finally {
             if (config.connection.isCurrent()) editNative { it.copy(checking = false) }
         }

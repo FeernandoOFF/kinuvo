@@ -22,6 +22,12 @@ const val VERIFIED_INITIALIZE_RESPONSE = """{
   "other_hook_ask_outranks_host": true,
   "session_state": "idle",
   "capabilities": ["ui_surface_v1", "mcp_call_result_not_for_model_v1", "future_capability_v9"],
+  "models": [
+    {"value": "default", "resolvedModel": "claude-opus-5-6", "displayName": "Default (recommended)", "description": "Opus 5.6"},
+    {"value": "opus", "resolvedModel": "claude-opus-5-6", "displayName": "Opus 5.6", "description": "For complex work"},
+    {"value": "claude-opus-5-5", "resolvedModel": "claude-opus-5-5", "displayName": "Opus 5.5", "overflow": true},
+    "a future shape"
+  ],
   "work_in_flight": {"background_tasks": 0, "session_crons": 0, "busy": false}
 }"""
 

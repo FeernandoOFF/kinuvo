@@ -8,6 +8,7 @@ import kinuvo.app.navigation.*
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -69,8 +70,9 @@ internal fun HarnessesPane(p: Pane) {
     }
 }
 
-private fun HarnessConnectionStatus.subtitle(server: String) =
-    (when (kind) { ExecutionKind.Acp -> "ACP command"; ExecutionKind.ClaudeCode, ExecutionKind.Codex -> kind.cliName; else -> "Kinuvo Server" }) + config.host?.let { " · $it" }.orEmpty()
+/** What kind of harness it is, unless its name already says so. */
+private val HarnessConnectionStatus.typeName get() =
+    (when (kind) { ExecutionKind.Acp -> "ACP command"; ExecutionKind.ClaudeCode, ExecutionKind.Codex -> kind.cliName; else -> "Kinuvo Server" }).takeIf { it != config.name }
 
 @Composable
 private fun HarnessList(p: Pane) {
@@ -84,30 +86,33 @@ private fun HarnessList(p: Pane) {
         info = "A harness is what runs an Agent. Kinuvo has its own. You can also use Claude Code, Codex or another one you already have on $server, like Gemini CLI.") {
         val catalog = h.catalog ?: return@DetailPane Box(Modifier.fillMaxWidth().padding(Spacing.space24), contentAlignment = Alignment.Center) { Spinner() }
         RowGroup {
-            GroupRow("Kinuvo", subtitle = "Built in · ${agentCount(p.ui.agents.count { !it.external })}", icon = Lucide.Sparkles)
+            GroupRow("Kinuvo", subtitle = "Built in · ${agentCount(p.ui.agents.count { !it.external })}", leading = { LogoTile(Lucide.Sparkles, color(accentColor)) })
             catalog.connections.forEach { c ->
                 val r = readiness(c, server)
-                ItemRow(false, if (c.kind.local) Lucide.SquareTerminal else Lucide.ArrowLeftRight, c.config.name,
-                    "${c.subtitle(server)} · ${agentCount(catalog.agents.count { it.connectionId == c.config.id })}",
-                    { p.go(p.ui.route.copy(item = c.config.id, editing = false)) }) {
-                    ReadinessPill(r, c.config.id in h.checking)
-                }
+                GroupRow(c.config.name, { p.go(p.ui.route.copy(item = c.config.id, editing = false)) },
+                    listOfNotNull(c.typeName, c.config.host, agentCount(catalog.agents.count { it.connectionId == c.config.id })).joinToString(" · "), titleLines = 2,
+                    leading = { HarnessLogo(c.kind, c.config.connection) }, badges = { ReadinessPill(r, c.config.id in h.checking) })
             }
         }
-        RowGroup {
-            if (claude) GroupRow("Add Claude Code", { p.go(p.ui.route.copy(item = ClaudeCodeItem, editing = true)) }, icon = Lucide.Plus,
-                subtitle = "Runs the claude command on $server, under your Risk tolerance")
-            if (codex) GroupRow("Add Codex", { p.go(p.ui.route.copy(item = CodexItem, editing = true)) }, icon = Lucide.Plus,
-                subtitle = "Runs the codex command on $server, under your Risk tolerance")
-            GroupRow("Add ACP command", { p.go(p.ui.route.copy(item = null, editing = true)) }, icon = Lucide.Plus, enabled = acp,
-                subtitle = if (acp) "Run Gemini CLI or another ACP agent on $server" else "Needs a computer Server; $server can't run them")
-            GroupRow("Link a Kinuvo Server", { p.go(p.ui.route.copy(item = LinkItem, editing = true)) }, icon = Lucide.Link, enabled = remote,
+        RowGroup("Add a harness") {
+            if (claude) AddRow("Claude Code", "Uses the Claude Code sign-in on $server", { HarnessLogo(ExecutionKind.ClaudeCode) }) { p.go(p.ui.route.copy(item = ClaudeCodeItem, editing = true)) }
+            if (codex) AddRow("Codex", "Uses the Codex sign-in on $server", { HarnessLogo(ExecutionKind.Codex) }) { p.go(p.ui.route.copy(item = CodexItem, editing = true)) }
+            AddRow("ACP command", if (acp) "Gemini CLI or another ACP agent on $server" else "Needs a computer Server; $server can't run them", { HarnessLogo(ExecutionKind.Acp) }, acp) {
+                p.go(p.ui.route.copy(item = null, editing = true))
+            }
+        }
+        RowGroup("Other Kinuvo Servers") {
+            GroupRow("Link a Kinuvo Server", { p.go(p.ui.route.copy(item = LinkItem, editing = true)) }, leading = { LogoTile(Lucide.Link) }, enabled = remote,
                 subtitle = if (remote) "Use Agents another Server shares" else "Not available on $server")
-            GroupRow("Share Agents", { p.go(p.ui.route.copy(item = ShareItem, editing = true)) }, icon = Lucide.Share2, enabled = remote,
+            GroupRow("Share Agents", { p.go(p.ui.route.copy(item = ShareItem, editing = true)) }, leading = { LogoTile(Lucide.Share2) }, enabled = remote,
                 subtitle = if (remote) "Let another Server use these Agents" else null)
         }
     }
 }
+
+@Composable
+private fun AddRow(name: String, subtitle: String, logo: @Composable () -> Unit, enabled: Boolean = true, onClick: () -> Unit) =
+    GroupRow(name, onClick, subtitle, leading = logo, enabled = enabled, chevron = false) { Icon(Lucide.Plus, Modifier.size(18.dp), tint = color(mutedColor), contentDescription = "Add") }
 
 @Composable
 private fun HarnessDetail(c: HarnessConnectionStatus, p: Pane) {
@@ -118,6 +123,7 @@ private fun HarnessDetail(c: HarnessConnectionStatus, p: Pane) {
     DetailPane(p.back, c.config.name, error = p.ui.error,
         trailing = { if (c.kind.local) HeaderButton(Lucide.Pencil, "Edit", { p.go(p.ui.route.copy(editing = true)) }) }) {
         DetailGroup("Status") {
+            HarnessLogo(c.kind, c.config.connection, 44.dp)
             ReadinessNote(r, c.config.id in h.checking, { a ->
                 when (a) {
                     ReadinessAction.CheckAgain -> p.actions.onCheckHarness(c.config.id)
@@ -131,7 +137,7 @@ private fun HarnessDetail(c: HarnessConnectionStatus, p: Pane) {
             DetailRow("On") { Text(c.config.host ?: server) }
             NativeForm.of(c).takeIf { c.kind.cli }?.let { cli ->
                 DetailRow("Command") { Text(cli.executable, style = MonoStyle) }
-                cli.model.takeIf { it.isNotEmpty() }?.let { DetailRow("Model") { Text(it, style = MonoStyle) } }
+                cli.model.takeIf { it.isNotEmpty() }?.let { DetailRow("Model") { Text(h.probes[c.config.id]?.models?.firstOrNull { m -> m.id == it }?.name ?: it) } }
             }
             (c.config.connection as? ExecutionConnection.Acp)?.let { acp ->
                 DetailRow("Command") { Text(acp.command.first(), style = MonoStyle) }
@@ -224,38 +230,83 @@ private fun NativeFormPane(form: NativeForm, p: Pane) {
     val connections = p.ui.state.harnesses.connections.orEmpty()
     val host = connections.firstOrNull { it.config.id == form.id }?.config?.host ?: p.ui.serverName
     val key = form.id ?: "new-${form.kind.cliCommand}"
-    val problems = form.problems(connections)
-    DetailPane(p.back, if (form.id == null) "Add ${form.kind.cliName}" else "Edit ${form.name}", error = p.ui.error,
-        trailing = { FormActions("Save", form.saveable(connections) && !form.checking, p.ui.state.saved, onSave = p.actions.onSaveNative, onCancel = p.cancel, dirty = formChanged(listOf(form.name, form.executable, form.model), p.ui.state.saved)) }) {
-        RowGroup {
-            FieldRow("Name", error = form.nameProblem(connections).takeIf { form.name.isNotBlank() }) { Input(draftField(AgentId(key), "name", form.name) { v -> p.actions.onEditNative { it.copy(name = v) } }, form.kind.cliName, capitalize = true) }
-            FieldRow("Command", "The ${form.kind.cliCommand} command on $host's PATH, or an absolute path. Kinuvo runs it as is, never through a shell.", form.commandProblem().takeIf { form.executable.isNotBlank() }) {
-                Input(draftField(AgentId(key), "executable", form.executable) { v -> p.actions.onEditNative { it.copy(executable = v) } }, form.kind.cliCommand, capitalize = false)
-            }
-            FieldRow("Model", if (form.kind == ExecutionKind.Codex) "Optional. Blank uses Codex's default." else "Optional, e.g. sonnet. Blank uses Claude Code's default.", form.modelProblem()) {
-                Input(draftField(AgentId(key), "model", form.model) { v -> p.actions.onEditNative { it.copy(model = v) } }, "Default", capitalize = false)
-            }
-        }
-        Text("Runs on $host, in each Agent's working folder. Kinuvo's Risk tolerance and Trust rules decide every tool call ${form.kind.cliName} makes; its own settings, hooks, plugins and Skills aren't used${if (form.kind == ExecutionKind.Codex) " (a project's .codex settings are)" else ""}. Sign in with ${form.kind.cliName} itself on $host.",
-            Modifier.padding(horizontal = Spacing.space6), style = TextStyles.caption, color = color(mutedColor))
-        val probe = form.probe?.takeIf { form.checked }
-        RowGroup("Check") {
-            GroupBox {
-                val harness = form.name.ifBlank { form.kind.cliName }
-                if (probe == null) Text(if (form.checking) "Checking on $host…" else "Check ${form.kind.cliName} on $host before saving. Checking reads its version, setup and sign-in; it doesn't send a prompt.",
-                    style = TextStyles.secondary, color = color(mutedColor))
-                else {
-                    ProbeLines(probe, harness, host)
-                    val r = readiness(probe.readiness.state(), harness, host, command = form.executable.trim(), native = true)
-                    ReadinessNote(if (probe.authenticated == false) r.copy(message = null) else r, form.checking, {}, emptyList())
+    val adding = form.id == null
+    val saveable = form.saveable(connections) && !form.checking
+    val changed = formChanged(listOf(form.name, form.executable, form.model), p.ui.state.saved)
+    if (adding) TrackSettingsEdits(changed)
+    DetailPane(p.back, if (adding) "Add ${form.kind.cliName}" else "Edit ${form.name}", error = p.ui.error,
+        trailing = { if (!adding) FormActions("Save", saveable, p.ui.state.saved, onSave = p.actions.onSaveNative, onCancel = p.cancel, dirty = changed) }) {
+        NativeStatus(form, host, form.commandProblem() == null, p.actions.onCheckNative)
+        ModelChoices(form, AgentId(key), p.actions.onEditNative)
+        // A command that can't be found is fixed here, so it opens by itself.
+        val lost = form.checked && form.probe?.readiness?.reasonCode == "not_found"
+        key(lost) {
+            AdvancedGroup(summary = "Name and command", initiallyOpen = lost || form.nameProblem(connections) != null || form.commandProblem() != null) {
+                FieldRow("Name", error = form.nameProblem(connections)) { Input(draftField(AgentId(key), "name", form.name) { v -> p.actions.onEditNative { it.copy(name = v) } }, form.kind.cliName, capitalize = true) }
+                FieldRow("Command", "The ${form.kind.cliCommand} command on $host's PATH, or an absolute path. Kinuvo runs it as is, never through a shell.", form.commandProblem()) {
+                    Input(draftField(AgentId(key), "executable", form.executable) { v -> p.actions.onEditNative { it.copy(executable = v) } }, form.kind.cliCommand, capitalize = false)
                 }
             }
-            ActionRow(if (form.checking) "Checking…" else if (probe == null) "Check" else "Check again", Lucide.PlugZap, p.actions.onCheckNative, enabled = problems.isEmpty() && !form.checking,
-                subtitle = "Fix the fields above first".takeIf { problems.isNotEmpty() })
         }
-        if (probe != null && !form.saveable(connections) && problems.isEmpty()) Text("Fix what the check found before saving.", Modifier.padding(horizontal = Spacing.space6), style = TextStyles.caption, color = color(mutedColor))
+        if (adding) Button(onClick = p.actions.onSaveNative, modifier = Modifier.fillMaxWidth(), enabled = saveable, style = ButtonStyle.Primary) { Text("Add ${form.kind.cliName}") }
+        Text("Your Risk tolerance and Trust rules decide every tool call. ${form.kind.cliName}'s own settings, hooks, plugins and Skills aren't used${if (form.kind == ExecutionKind.Codex) "; a project's .codex settings are" else ""}.",
+            Modifier.padding(horizontal = Spacing.space6), style = TextStyles.caption, color = color(mutedColor))
     }
 }
+
+/** What the last check found for the CLI in [form], led by its logo, and a way to check again. */
+@Composable
+private fun NativeStatus(form: NativeForm, host: String, valid: Boolean, onCheck: () -> Unit) {
+    val probe = form.probe?.takeIf { form.checked }
+    val harness = form.name.ifBlank { form.kind.cliName }
+    val r = probe?.let { readiness(it.readiness.state(), harness, host, command = form.executable.trim(), native = true) }
+    RowGroup {
+        GroupBox {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.space12)) {
+                HarnessLogo(form.kind, size = 44.dp)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Spacing.space2)) {
+                    Text(listOfNotNull(form.kind.cliName, probe?.version).joinToString(" "))
+                    Text("On $host", style = TextStyles.secondary, color = color(mutedColor))
+                }
+                if (r != null || form.checking) ReadinessPill(r ?: Readiness("Checking…", ReadinessTone.Neutral), form.checking)
+            }
+            if (!form.checking) {
+                if (probe == null) Text("Check it's installed and signed in on $host. This doesn't send a prompt.", style = TextStyles.secondary, color = color(mutedColor))
+                else r?.message?.let { Text(it, style = TextStyles.secondary, color = color(mutedColor)) }
+            }
+        }
+        if (!form.checking && (probe == null || r?.tone != ReadinessTone.Ready)) ActionRow(if (probe == null) "Check" else "Check again", Lucide.RefreshCw, onCheck, enabled = valid,
+            subtitle = "Fix the command below first".takeIf { !valid })
+    }
+}
+
+/** The models the check listed, or a field to type one when the CLI doesn't list any. */
+@Composable
+private fun ModelChoices(form: NativeForm, key: AgentId, onEdit: ((NativeForm) -> NativeForm) -> Unit) {
+    val model = form.model.trim()
+    val listed = form.models
+    var typing by rememberSaveable { mutableStateOf(false) }
+    var older by rememberSaveable { mutableStateOf(false) }
+    val pick = { id: String -> typing = false; onEdit { it.copy(model = id) } }
+    RowGroup("Model") {
+        ModelRow("Default", listed.firstOrNull { it.default }?.let { "${it.name} right now; follows ${form.kind.cliName}" } ?: "Whatever ${form.kind.cliName} picks", model.isEmpty() && !typing) { pick("") }
+        if (form.checking && listed.isEmpty()) GroupRow("Finding models…", leading = { Spinner() })
+        val shown = listed.filter { older || !it.older || it.id == model }
+        shown.forEach { m -> ModelRow(m.name, m.description, m.id == model && !typing) { pick(m.id) } }
+        if (shown.size < listed.size) ActionRow("Show ${listed.size - shown.size} older", Lucide.ChevronDown, { older = true })
+        val custom = model.isNotEmpty() && listed.none { it.id == model }
+        ModelRow("Another model", "Type its name".takeIf { !typing && !custom }, typing || custom) { typing = true }
+        if (typing || custom) FieldRow("Model name", error = form.modelProblem()) {
+            Input(draftField(key, "model", form.model) { v -> onEdit { it.copy(model = v) } }, if (form.kind == ExecutionKind.Codex) "gpt-6.2-sol" else "sonnet", capitalize = false)
+        }
+    }
+}
+
+@Composable
+private fun ModelRow(name: String, description: String?, selected: Boolean, onClick: () -> Unit) =
+    GroupRow(name, onClick, description, chevron = false, trailing = {
+        if (selected) Icon(Lucide.Check, Modifier.size(18.dp), tint = color(accentColor), contentDescription = "Selected")
+    })
 
 /** Links another Kinuvo Server with a link code made there; its code stays on this Server and isn't shown again. */
 @Composable

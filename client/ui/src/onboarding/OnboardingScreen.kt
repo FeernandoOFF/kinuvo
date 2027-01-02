@@ -362,10 +362,10 @@ internal fun HarnessChoices(s: OnboardingState, acp: Boolean, remote: Boolean, a
                 s.connections.orEmpty().filter { it.kind == kind }.forEach { c ->
                     val used = agents.count { it.connectionId == c.config.id }
                     val subtitle = listOfNotNull(NativeForm.of(c).executable, "used by $used Agent${if (used == 1) "" else "s"}".takeIf { used > 0 }).joinToString(" · ")
-                    ChoiceRow(Lucide.SquareTerminal, c.config.name, subtitle, s.harness == HarnessChoice.Acp(c.config.id), enabled = selectable(c),
+                    ChoiceRow(Lucide.SquareTerminal, c.config.name, subtitle, s.harness == HarnessChoice.Acp(c.config.id), enabled = selectable(c), logo = { HarnessLogo(c.kind, c.config.connection) },
                         trailing = { ReadinessPill(readiness(c, s.server)) }) { pick(HarnessChoice.Acp(c.config.id)) }
                 }
-                if (offered) GroupRow("Add ${kind.cliName}", { onAdd(item) }, "Runs the ${kind.cliCommand} command on ${s.server}, under your Risk tolerance.", Lucide.Plus)
+                if (offered) GroupRow("Add ${kind.cliName}", { onAdd(item) }, "Uses the ${kind.cliName} sign-in on ${s.server}.", leading = { HarnessLogo(kind) }, chevron = false) { Icon(Lucide.Plus, Modifier.size(18.dp), tint = color(mutedColor)) }
             }
         }
         RowGroup("Another harness on ${s.server}") {
@@ -374,7 +374,7 @@ internal fun HarnessChoices(s: OnboardingState, acp: Boolean, remote: Boolean, a
                 s.connections.orEmpty().filter { it.kind == ExecutionKind.Acp }.forEach { c ->
                     val used = agents.count { it.connectionId == c.config.id }
                     val subtitle = listOfNotNull((c.config.connection as? ExecutionConnection.Acp)?.command?.firstOrNull(), "used by $used Agent${if (used == 1) "" else "s"}".takeIf { used > 0 }).joinToString(" · ")
-                    ChoiceRow(Lucide.SquareTerminal, c.config.name, subtitle, s.harness == HarnessChoice.Acp(c.config.id), enabled = selectable(c),
+                    ChoiceRow(Lucide.SquareTerminal, c.config.name, subtitle, s.harness == HarnessChoice.Acp(c.config.id), enabled = selectable(c), logo = { HarnessLogo(c.kind, c.config.connection) },
                         trailing = { ReadinessPill(readiness(c, s.server)) }) { pick(HarnessChoice.Acp(c.config.id)) }
                 }
                 GroupRow("Add an ACP command", { onAdd(null) }, "Gemini CLI or another ACP agent on ${s.server}.", Lucide.Plus)
@@ -416,11 +416,12 @@ internal fun PickAgents(s: OnboardingState, onEdit: ((OnboardingState) -> Onboar
 
 /** A row of a [RowGroup] to pick one of: its icon turns into a check in the Agent's tint when [selected]. */
 @Composable
-private fun ChoiceRow(icon: ImageVector, title: String, description: String, selected: Boolean, enabled: Boolean = true, trailing: @Composable () -> Unit = {}, onClick: () -> Unit) {
+private fun ChoiceRow(icon: ImageVector, title: String, description: String, selected: Boolean, enabled: Boolean = true, logo: (@Composable () -> Unit)? = null, trailing: @Composable () -> Unit = {}, onClick: () -> Unit) {
     val tint = LocalTint.current
     val badge by animateColorAsState(if (selected) tint else color(subtleColor))
     GroupRow(title, onClick, description, enabled = enabled, chevron = false, leading = {
-        Box(Modifier.size(32.dp).clip(CircleShape).background(badge), contentAlignment = Alignment.Center) {
+        if (logo != null && !selected) logo()
+        else Box(Modifier.size(32.dp).clip(CircleShape).background(badge), contentAlignment = Alignment.Center) {
             Icon(if (selected) Lucide.Check else icon, Modifier.size(16.dp), tint = if (selected) Color.White else color(mutedColor))
         }
     }) { trailing() }
