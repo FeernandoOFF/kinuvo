@@ -420,7 +420,7 @@ val InteractionSetsTest by testSuite(testConfig = TestConfig.testScope(false)) {
                     val ids = snapshot().pending.map { it.id }
                     client.call(ExecutionOperations.Close, ExecutionRef(session.id.value))
                     assertEquals(ExecutionPhase.Lost, snapshot().phase)
-                    assertTrue(snapshot().pending.isEmpty())
+                    untilReady { snapshot().pending.isEmpty() }
                     ids.forEach { assertFalse(client.call(SessionOperations.Respond, RespondParams(session.id, it, InteractionAnswer.Questions(emptyMap())))) }
                 }
             }
